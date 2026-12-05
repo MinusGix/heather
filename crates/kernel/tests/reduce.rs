@@ -118,7 +118,7 @@ fn wk_id(g: u32, k: u32) -> LocalSubst {
 /// Probe `box (U^{id})` for a global type binding `var` with index context
 /// `(g, k entries)`; after β it becomes `box` of the payload.
 fn box_gty(var: u32, g: u32, k: u32) -> Term {
-    Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(var), subst: wk_id(g, k) }))
+    Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(var), subst: Box::new(wk_id(g, k)) }))
 }
 
 /// Probe `box (u^{id})` for a global term binding, as [`box_gty`].
@@ -419,7 +419,7 @@ fn beta_ctx_app_and_ty_app() {
             ctx: nil_ctx(0),
             arg_level: Level::Zero,
             body_level: Level::Zero,
-            body: rt(Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: empty }))),
+            body: rt(Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: Box::new(empty) }))),
         }),
         arg: rty(Type::Nat),
     };
@@ -436,7 +436,7 @@ fn beta_letbox() {
         code_level: Level::Zero,
         ctx: nil_ctx(0),
         motive: rty(Type::Nat),
-        body: rt(Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: empty.clone() }))),
+        body: rt(Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: Box::new(empty.clone()) }))),
         scrut: rt(Term::BoxTy(rty(Type::Nat))),
     };
     assert_eq!(step_term(&t, &gamma), Some(Term::BoxTy(rty(Type::Nat))));
@@ -911,7 +911,7 @@ fn recursors_block_on_boxed_global_variables() {
         &b,
         Level::Zero,
         nil_ctx(0),
-        Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: empty.clone() })),
+        Term::BoxTy(rty(Type::GlobalTy { var: GlobalVar::index(0), subst: Box::new(empty.clone()) })),
     );
     assert_eq!(step_term(&t, &gamma), None);
     assert!(is_neutral_term(&t));

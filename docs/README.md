@@ -9,11 +9,12 @@ CLAUDE.md says when each one applies.
 
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
+- `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.
+- `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).
 - `compilation-vision.md`: the settled principles of native compilation.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
-- `proof-tools-primer.md`: the older cheat sheet of Heather's proof constructs and tactics.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.

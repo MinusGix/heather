@@ -1,7 +1,33 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
 Status: design agreed by Minus 2026-11-14 ("Good design"); built parts are
-named in §9. It extends `docs/compilation-vision.md` (principle 3, §2.3,
+named in §9.
+
+> **Current State & Consolidation onto `bytes_level` (decided 2026-12-05):**
+> The plan-replayer optimizer described below (`function_ir_replay.hthr`,
+> `function_ir_optimize.hthr`, `registered(RuleEntry)`) is **built and running
+> on `FunctionIR` today** (powering `crates/linked`'s `sha256_*`/`sha512_*` and
+> `scan_token*`), while `owned fn` currently compiles through `bytes_level`
+> without optimization. Because `bytes_level` already translates and lowers all
+> 17 `crates/linked` rows (`issues/bytes-level-translation.md`) and is strictly
+> cleaner as the whole-program IR (first-class references, `Alloc`, plain loops,
+> recursion, `Sys`, and one uniform `Refines` semantics), **the settled
+> direction is to consolidate onto `bytes_level` as the single canonical
+> backend and optimizer IR**:
+> 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
+>    buffer/lowering half (keeping only its pure word-expression nodes inside
+>    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
+> 2. Move the proved plan-replayer (`Refines(p, replay(p, plan))`),
+>    `registered(RuleEntry)`, and memory moves onto `bytes_level`
+>    (`issues/bytes-level-passes.md`), serving both `owned fn` and `runtime fn`.
+> 3. Keep searchers untrusted for soundness, while **also proving useful
+>    properties of baseline Heather searchers** (e.g. termination, always
+>    emitting plans accepted by `replay`, cost monotonicity) so they cannot
+>    silently fail.
+> 4. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
+>    wart (`issues/bytes-level-single-width-locals.md`).
+
+It extends `docs/compilation-vision.md` (principle 3, §2.3,
 §2.4, §6.2) and does not re-derive it. What prompted it is the first
 measurement of emitted code, [linked-sha256-speed](../../issues/linked-sha256-speed.md).
 The brief, in Minus's words: "elegant and extendible, rather than a big naive

@@ -353,7 +353,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 VTy::TyPi { ctx: ca, arg_level: aa, body_level: ba, body },
                 Type::TyPi { ctx: cb, arg_level: ab, body_level: bb, body: b2 },
             ) => {
-                if ca != cb {
+                if ca != &**cb {
                     return bad("(U:Typ)⇒ index context");
                 }
                 self.lev(aa, ab, "(U:Typ)⇒ arg level")?;

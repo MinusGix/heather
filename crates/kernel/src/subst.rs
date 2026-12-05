@@ -616,6 +616,9 @@ macro_rules! cow_child {
     (other_ctx; $f:ident, $m:ident, $at:ident, $pre:ident) => {
         other_ctx_opt($f, $m, $at)
     };
+    (other_ctx_box; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        other_ctx_opt($f, $m, $at).map(Box::new)
+    };
     (iwf_sig; $f:ident, $m:ident, $at:ident, $pre:ident) => {
         sub_iwf_sig_opt($f, $m, $at)
     };
@@ -1088,11 +1091,14 @@ fn map_term<M: Mapper>(t: &Term, m: &mut M, at: Depths) -> Term {
 fn global_ty_opt<M: Mapper>(var: GlobalVar, subst: &LocalSubst, m: &mut M, at: Depths) -> Option<Type> {
     let mapped = map_subst_opt(subst, m, at);
     match m.global_ty(var, mapped.as_ref().unwrap_or(subst), at) {
-        None => mapped.map(|subst| Type::GlobalTy { var, subst }),
+        None => mapped.map(|subst| Type::GlobalTy { var, subst: Box::new(subst) }),
         Some(to) => {
             note(m);
             Some(match to {
-                Reference::Var(var) => Type::GlobalTy { var, subst: mapped.unwrap_or_else(|| subst.clone()) },
+                Reference::Var(var) => Type::GlobalTy {
+                    var,
+                    subst: Box::new(mapped.unwrap_or_else(|| subst.clone())),
+                },
                 Reference::Payload(ty) => ty,
             })
         }
@@ -4179,6 +4185,11 @@ macro_rules! scan_field {
     ($scan:ident, $f:ident, spine) => { $scan.push_tm($f); };
     ($scan:ident, $f:ident, other_tm) => { $scan.push_tm($f); };
     ($scan:ident, $f:ident, other_ctx) => {
+        for e in &$f.entries {
+            $scan.push_ty(&e.ty);
+        }
+    };
+    ($scan:ident, $f:ident, other_ctx_box) => {
         for e in &$f.entries {
             $scan.push_ty(&e.ty);
         }

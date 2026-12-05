@@ -1,0 +1,41 @@
+---
+title: bytes_level: simplify Locals from FunctionIR's width-indexed Valuation to single-width word values
+status: open
+labels: [native,bytes-level,ownership,cleanup]
+area: heather-in-heather
+milestone: [nh-ownership]
+created: 2026-12-05
+updated: 2026-12-05
+---
+
+In `lib/native/bytes_level/bytes_level.hthr`, `Locals` stores word variables in
+`FunctionIR`'s width-indexed `Valuation()` (`(w: Nat) → Nat → BitVec(w)`), where
+a single variable id carries independent views at every width. Because the
+lowering holds each id at one concrete register kind (`Word` or `Narrow(32)`),
+`Instr::Load` and `Instr::Store` had to gain explicit `view` width fields
+([[bytes-level-access-view]]) and `view_word`/`view_ok` checks to bridge
+between multi-width valuations and single-kind registers.
+
+## Why this is a wart
+
+- Every `bytes_level` pass, replayer move, and lowering lemma has to thread
+  `view` width tags and `view_word_agrees` reasoning even though every
+  well-typed `owned fn` and `FunctionIR` variable has a single concrete width
+  at its definition site.
+- Once `FunctionIR`'s old buffer/lowering half is retired and `bytes_level` is
+  the single canonical IR ([[bytes-level-translation]], [[bytes-level-passes]]),
+  carrying `FunctionIR`'s multi-width `Valuation` inside `Locals` is pure
+  historical scaffolding.
+
+## Wanted
+
+Represent word locals in `bytes_level` by a single width per id (e.g.
+`WordKind(w)` on `Typed` or canonical zero-extended 64-bit words paired with
+explicit `Resize` nodes), removing `view` from `Instr::Load`/`Instr::Store` and
+retiring `view_word`/`view_ok` once the `FunctionIR` lowering cutover is
+complete.
+
+## Related
+- [[bytes-level-access-view]]
+- [[bytes-level-translation]]
+- [[bytes-level-passes]]

@@ -25,7 +25,52 @@ use heather_kernel::rc::Rc as Shared;
 use heather_kernel::term::{self, GlobalBinding, GlobalCtx, GlobalRef, GlobalVar, Term};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
+
+#[derive(Default, Clone, Copy)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0 ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
+/// 8-byte-aligned `u128` so `Val` stays 24 B (not 32 B) and `RcBox<ThunkCell>`
+/// fits in one 64 B cache line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct U128([u64; 2]);
+
+impl U128 {
+    #[inline(always)]
+    fn new(v: u128) -> Self {
+        Self([v as u64, (v >> 64) as u64])
+    }
+    #[inline(always)]
+    fn get(self) -> u128 {
+        u128::from(self.0[0]) | (u128::from(self.0[1]) << 64)
+    }
+}
+
+const SMALL_NATS: usize = 64;
 
 /// Why a run stopped without an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +229,7 @@ fn push(env: &Env, value: Thunk) -> Env {
 /// A value to its head: components are read when asked for.
 #[derive(Clone)]
 pub enum Val {
-    Nat(u128),
+    Nat(U128),
     Clo(Rc<Code>, Env),
     Pair(Thunk, Thunk),
     Inl(Thunk),
@@ -210,10 +255,16 @@ pub struct ThunkCell(RefCell<State>);
 enum State {
     Lazy(Rc<Code>, Env),
     /// An `elim_Nat` at a number: the recursive answer a step is handed.
-    NatRec(Rc<Code>, Env, u128),
+    NatRec(Rc<Code>, Env, U128),
     Busy,
     Done(Val),
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::size_of::<Val>() == 24);
+    assert!(std::mem::size_of::<State>() == 40);
+};
 
 fn done(value: Val) -> Thunk {
     Rc::new(ThunkCell(RefCell::new(State::Done(value))))
@@ -234,14 +285,14 @@ const LEVEL: usize = 2048;
 pub struct Machine {
     psi: GlobalCtx,
     prims: Prims,
-    codes: RefCell<HashMap<usize, Rc<Code>>>,
-    closed: RefCell<HashMap<usize, Thunk>>,
-    erased: RefCell<HashMap<(usize, usize), Rc<Code>>>,
+    codes: RefCell<FastMap<usize, Rc<Code>>>,
+    closed: RefCell<FastMap<usize, Thunk>>,
+    erased: RefCell<FastMap<(usize, usize), Rc<Code>>>,
     /// Terms built while erasing, kept so no address in `erased` is reused.
     kept: RefCell<Vec<Shared<Term>>>,
     /// A two-valued definition's answers, or `None` where it is run as
     /// written; a number-valued one's entry says only whether it is trusted.
-    checked: RefCell<HashMap<usize, Option<(Val, Val)>>>,
+    checked: RefCell<FastMap<usize, Option<(Val, Val)>>>,
     written: Cell<bool>,
     steps: Cell<u64>,
     fuel: Cell<u64>,
@@ -250,13 +301,17 @@ pub struct Machine {
     last: Cell<usize>,
     /// Past half the nesting allowed: how often each definition was the
     /// last entered as the run nested further.
-    deep: RefCell<HashMap<usize, u32>>,
+    deep: RefCell<FastMap<usize, u32>>,
     /// How deep a run nests before it answers [`Stuck`].
     deepest: u32,
     /// The positions of the sealed proofs this run opened, reported to the
     /// caller's thread as the kernel's own openings are
     /// (`heather_kernel::unseal`).
     opened: RefCell<std::collections::BTreeSet<usize>>,
+    /// Pre-allocated completed thunks for `Val::Unit` and small numerals `0..64`
+    /// so `delay` and `elim_nat` do not heap-allocate a `ThunkCell` on every use.
+    unit_thunk: Thunk,
+    small_nats: Box<[Thunk]>,
 }
 
 type Job = Box<dyn FnOnce(&mut Machine) + Send>;
@@ -296,6 +351,8 @@ impl Session {
                     deep: RefCell::default(),
                     deepest: (stack / LEVEL) as u32,
                     opened: RefCell::default(),
+                    unit_thunk: done(Val::Unit),
+                    small_nats: (0..SMALL_NATS).map(|n| done(Val::Nat(U128::new(n as u128)))).collect(),
                 };
                 for job in queue {
                     job(&mut machine);
@@ -527,13 +584,23 @@ impl Machine {
         if steps > self.fuel.get() { stuck("the run passed its step bound") } else { Ok(()) }
     }
 
-    fn lookup(&self, env: &Env, index: u32) -> Res<Thunk> {
+    #[inline]
+    fn done_nat(&self, n: u128) -> Thunk {
+        if n < SMALL_NATS as u128 {
+            self.small_nats[n as usize].clone()
+        } else {
+            done(Val::Nat(U128::new(n)))
+        }
+    }
+
+    #[inline]
+    fn lookup_ref<'a>(&self, env: &'a Env, index: u32) -> Res<&'a Thunk> {
         let mut at = env;
         let mut left = index;
         loop {
             let Some(node) = at else { return stuck("a variable outside its environment") };
             if left == 0 {
-                return Ok(node.value.clone());
+                return Ok(&node.value);
             }
             left -= 1;
             at = &node.rest;
@@ -543,9 +610,9 @@ impl Machine {
     /// `code` in `env`, for when it is read.
     fn delay(&self, code: &Rc<Code>, env: &Env) -> Res<Thunk> {
         Ok(match &**code {
-            Code::Var(i) => self.lookup(env, *i)?,
-            Code::Nat(n) => done(Val::Nat(*n)),
-            Code::Unit => done(Val::Unit),
+            Code::Var(i) => self.lookup_ref(env, *i)?.clone(),
+            Code::Nat(n) => self.done_nat(*n),
+            Code::Unit => self.unit_thunk.clone(),
             Code::Lam(body) => done(Val::Clo(body.clone(), env.clone())),
             Code::Global(at, args, linked) if args.is_empty() => linked.value.get_or_init(|| self.closed(*at)).clone(),
             _ => Rc::new(ThunkCell(RefCell::new(State::Lazy(code.clone(), env.clone())))),
@@ -578,12 +645,12 @@ impl Machine {
             State::Lazy(code, env) => {
                 let value = match &*code {
                     // A closed definition's thunk is the call itself: run its body.
-                    Code::Global(at, args, _) if args.is_empty() => self.body(*at).and_then(|body| self.eval(body, None)),
-                    _ => self.eval(code.clone(), env.clone()),
+                    Code::Global(at, args, _) if args.is_empty() => self.body(*at).and_then(|body| self.eval(&body, &None)),
+                    _ => self.eval(&code, &env),
                 };
                 (value, State::Lazy(code, env))
             }
-            State::NatRec(node, env, n) => (self.elim_nat(&node, env.clone(), n), State::NatRec(node, env, n)),
+            State::NatRec(node, env, n) => (self.elim_nat(&node, &env, n.get()), State::NatRec(node, env, n)),
             State::Busy => return stuck("a value that reads itself"),
             State::Done(_) => unreachable!("returned above"),
         };
@@ -599,18 +666,20 @@ impl Machine {
         }
     }
 
-    fn elim_nat(&self, node: &Rc<Code>, env: Env, n: u128) -> Res<Val> {
+    fn elim_nat(&self, node: &Rc<Code>, env: &Env, n: u128) -> Res<Val> {
         let Code::ElimNat { base, step, .. } = &**node else { return stuck("not an elim_Nat") };
         if n == 0 {
-            return self.eval(base.clone(), env);
+            return self.eval(base, env);
         }
-        let rec = Rc::new(ThunkCell(RefCell::new(State::NatRec(node.clone(), env.clone(), n - 1))));
-        self.eval(step.clone(), push(&push(&env, done(Val::Nat(n - 1))), rec))
+        let rec = Rc::new(ThunkCell(RefCell::new(State::NatRec(node.clone(), env.clone(), U128::new(n - 1)))));
+        let next_env = push(&push(env, self.done_nat(n - 1)), rec);
+        self.eval(step, &next_env)
     }
 
+    #[inline]
     fn nat_of(&self, code: &Rc<Code>, env: &Env) -> Res<u128> {
-        match self.eval(code.clone(), env.clone())? {
-            Val::Nat(n) => Ok(n),
+        match self.eval(code, env)? {
+            Val::Nat(n) => Ok(n.get()),
             other => met("a number", &other),
         }
     }
@@ -627,7 +696,7 @@ impl Machine {
     fn child(&self, cell: &IhCell, which: Thunk) -> Res<Val> {
         match cell.tree {
             Tree::Function => match self.force(&cell.children)? {
-                Val::Clo(body, env) => self.eval(body, push(&env, which)),
+                Val::Clo(body, env) => self.eval(&body, &push(&env, which)),
                 _ => stuck("a tree's children were expected to be a function"),
             },
             Tree::Tuple => {
@@ -648,7 +717,7 @@ impl Machine {
         }
     }
 
-    fn eval(&self, code: Rc<Code>, env: Env) -> Res<Val> {
+    fn eval(&self, code: &Rc<Code>, env: &Env) -> Res<Val> {
         let depth = self.depth.get();
         if depth >= self.deepest {
             return stuck("the run nested too deeply");
@@ -662,24 +731,64 @@ impl Machine {
         out
     }
 
-    fn eval_loop(&self, mut code: Rc<Code>, mut env: Env) -> Res<Val> {
+    fn eval_loop(&self, initial_code: &Rc<Code>, initial_env: &Env) -> Res<Val> {
+        enum CodeRef<'a> {
+            Borrowed(&'a Rc<Code>),
+            Owned(Rc<Code>),
+        }
+        impl<'a> CodeRef<'a> {
+            #[inline(always)]
+            fn as_rc(&self) -> &Rc<Code> {
+                match self {
+                    CodeRef::Borrowed(c) => c,
+                    CodeRef::Owned(c) => c,
+                }
+            }
+            #[inline(always)]
+            fn to_rc(&self) -> Rc<Code> {
+                match self {
+                    CodeRef::Borrowed(c) => (*c).clone(),
+                    CodeRef::Owned(c) => c.clone(),
+                }
+            }
+        }
+        enum EnvRef<'a> {
+            Borrowed(&'a Env),
+            Owned(Env),
+        }
+        impl<'a> EnvRef<'a> {
+            #[inline(always)]
+            fn as_env(&self) -> &Env {
+                match self {
+                    EnvRef::Borrowed(e) => e,
+                    EnvRef::Owned(e) => e,
+                }
+            }
+            #[inline(always)]
+            fn into_env(self) -> Env {
+                match self {
+                    EnvRef::Borrowed(e) => e.clone(),
+                    EnvRef::Owned(e) => e,
+                }
+            }
+        }
+
+        let mut code = CodeRef::Borrowed(initial_code);
+        let mut env = EnvRef::Borrowed(initial_env);
         loop {
             self.tick()?;
-            let now = code.clone();
-            match &*now {
-                Code::Var(i) => return self.force(&self.lookup(&env, *i)?),
-                Code::Lam(body) => return Ok(Val::Clo(body.clone(), env)),
+            let next: (CodeRef<'_>, Option<Env>) = match &**code.as_rc() {
+                Code::Var(i) => return self.force(self.lookup_ref(env.as_env(), *i)?),
+                Code::Lam(body) => return Ok(Val::Clo(body.clone(), env.into_env())),
                 Code::App(fun, arg) => {
-                    let fun = self.eval(fun.clone(), env.clone())?;
-                    let arg = self.delay(arg, &env)?;
+                    let fun = self.eval(fun, env.as_env())?;
+                    let arg = self.delay(arg, env.as_env())?;
                     match fun {
-                        Val::Clo(body, closed) => {
-                            env = push(&closed, arg);
-                            code = body;
-                        }
+                        Val::Clo(body, closed) => (CodeRef::Owned(body), Some(push(&closed, arg))),
                         Val::Ih(cell) => {
                             let child = self.child(&cell, arg)?;
-                            (code, env) = self.elim_tree(cell.tree, &cell.step, &cell.env, child)?;
+                            let (next_code, next_env) = self.elim_tree(cell.tree, &cell.step, &cell.env, child)?;
+                            (CodeRef::Owned(next_code), Some(next_env))
                         }
                         other => return met("a function", &other),
                     }
@@ -689,11 +798,11 @@ impl Machine {
                         return self.force(linked.value.get_or_init(|| self.closed(*at)));
                     }
                     let mut callee = None;
+                    let cur_env = env.as_env();
                     for arg in args.iter() {
-                        callee = push(&callee, self.delay(arg, &env)?);
+                        callee = push(&callee, self.delay(arg, cur_env)?);
                     }
-                    env = callee;
-                    code = match linked.body.get() {
+                    let body = match linked.body.get() {
                         Some(body) => body.clone(),
                         None => {
                             let body = self.body(*at)?;
@@ -702,82 +811,95 @@ impl Machine {
                         }
                     };
                     self.last.set(*at);
+                    (CodeRef::Owned(body), Some(callee))
                 }
                 Code::Prim(prim, at, args, known) => {
                     if known.get() == 0 && !self.written.get() {
                         known.set(if self.trusted(*prim, *at)? { 1 } else { 2 });
                     }
+                    let cur_env = env.as_env();
                     if self.written.get() || known.get() != 1 {
                         let mut numbers = [0u128; 2];
                         for (number, arg) in numbers.iter_mut().zip(args.iter()) {
-                            *number = self.nat_of(arg, &env)?;
+                            *number = self.nat_of(arg, cur_env)?;
                         }
                         return self.written_at(*at, &numbers[..args.len()]);
                     }
-                    let a = self.nat_of(&args[0], &env)?;
-                    let b = if args.len() > 1 { self.nat_of(&args[1], &env)? } else { 0 };
+                    let a = self.nat_of(&args[0], cur_env)?;
+                    let b = if args.len() > 1 { self.nat_of(&args[1], cur_env)? } else { 0 };
                     return self.prim(*prim, *at, a, b);
                 }
-                Code::Nat(n) => return Ok(Val::Nat(*n)),
+                Code::Nat(n) => return Ok(Val::Nat(U128::new(*n))),
                 Code::Succ(pred) => {
-                    return match self.nat_of(pred, &env)?.checked_add(1) {
-                        Some(n) => Ok(Val::Nat(n)),
+                    return match self.nat_of(pred, env.as_env())?.checked_add(1) {
+                        Some(n) => Ok(Val::Nat(U128::new(n))),
                         None => stuck("a number past 128 bits"),
                     };
                 }
                 Code::ElimNat { base, step, scrut, owner } => {
                     self.last.set(*owner);
-                    let n = self.nat_of(scrut, &env)?;
+                    let cur_env = env.as_env();
+                    let n = self.nat_of(scrut, cur_env)?;
                     if n == 0 {
-                        code = base.clone();
+                        (CodeRef::Owned(base.clone()), None)
                     } else {
-                        let rec = Rc::new(ThunkCell(RefCell::new(State::NatRec(now.clone(), env.clone(), n - 1))));
-                        env = push(&push(&env, done(Val::Nat(n - 1))), rec);
-                        code = step.clone();
+                        let rec = Rc::new(ThunkCell(RefCell::new(State::NatRec(code.to_rc(), cur_env.clone(), U128::new(n - 1)))));
+                        let next_env = push(&push(cur_env, self.done_nat(n - 1)), rec);
+                        (CodeRef::Owned(step.clone()), Some(next_env))
                     }
                 }
-                Code::Pair(first, second) => return Ok(Val::Pair(self.delay(first, &env)?, self.delay(second, &env)?)),
+                Code::Pair(first, second) => {
+                    let cur_env = env.as_env();
+                    return Ok(Val::Pair(self.delay(first, cur_env)?, self.delay(second, cur_env)?));
+                }
                 Code::Fst(pair) => {
-                    return match self.eval(pair.clone(), env)? {
+                    return match self.eval(pair, env.as_env())? {
                         Val::Pair(first, _) => self.force(&first),
                         other => met("a pair", &other),
                     };
                 }
                 Code::Snd(pair) => {
-                    return match self.eval(pair.clone(), env)? {
+                    return match self.eval(pair, env.as_env())? {
                         Val::Pair(_, second) => self.force(&second),
                         other => met("a pair", &other),
                     };
                 }
-                Code::Inl(value) => return Ok(Val::Inl(self.delay(value, &env)?)),
-                Code::Inr(value) => return Ok(Val::Inr(self.delay(value, &env)?)),
-                Code::Case { left, right, scrut } => match self.eval(scrut.clone(), env.clone())? {
-                    Val::Inl(value) => {
-                        env = push(&env, value);
-                        code = left.clone();
+                Code::Inl(value) => return Ok(Val::Inl(self.delay(value, env.as_env())?)),
+                Code::Inr(value) => return Ok(Val::Inr(self.delay(value, env.as_env())?)),
+                Code::Case { left, right, scrut } => {
+                    let cur_env = env.as_env();
+                    match self.eval(scrut, cur_env)? {
+                        Val::Inl(value) => (CodeRef::Owned(left.clone()), Some(push(cur_env, value))),
+                        Val::Inr(value) => (CodeRef::Owned(right.clone()), Some(push(cur_env, value))),
+                        other => return met("a sum", &other),
                     }
-                    Val::Inr(value) => {
-                        env = push(&env, value);
-                        code = right.clone();
-                    }
-                    other => return met("a sum", &other),
-                },
-                Code::Sup(label, children) => return Ok(Val::Sup(self.delay(label, &env)?, self.delay(children, &env)?)),
+                }
+                Code::Sup(label, children) => {
+                    let cur_env = env.as_env();
+                    return Ok(Val::Sup(self.delay(label, cur_env)?, self.delay(children, cur_env)?));
+                }
                 Code::Elim { tree, step, scrut, owner } => {
                     self.last.set(*owner);
-                    let scrut = self.eval(scrut.clone(), env.clone())?;
-                    (code, env) = self.elim_tree(*tree, step, &env, scrut)?;
+                    let cur_env = env.as_env();
+                    let scrut = self.eval(scrut, cur_env)?;
+                    let (next_code, next_env) = self.elim_tree(*tree, step, cur_env, scrut)?;
+                    (CodeRef::Owned(next_code), Some(next_env))
                 }
                 Code::Let { bound, body } => {
-                    env = push(&env, self.delay(bound, &env)?);
-                    code = body.clone();
+                    let cur_env = env.as_env();
+                    let val = self.delay(bound, cur_env)?;
+                    (CodeRef::Owned(body.clone()), Some(push(cur_env, val)))
                 }
                 Code::Opened(at, proof) => {
                     self.opened.borrow_mut().insert(*at);
-                    code = proof.clone();
+                    (CodeRef::Owned(proof.clone()), None)
                 }
                 Code::Unit => return Ok(Val::Unit),
                 Code::Stuck(why) => return stuck(*why),
+            };
+            code = next.0;
+            if let Some(next_env) = next.1 {
+                env = EnvRef::Owned(next_env);
             }
         }
     }
@@ -802,12 +924,12 @@ impl Machine {
         };
         let mut env = None;
         for n in &numbers[..taken] {
-            env = push(&env, done(Val::Nat(*n)));
+            env = push(&env, self.done_nat(*n));
         }
-        let mut value = self.eval(self.body(at)?, env)?;
+        let mut value = self.eval(&self.body(at)?, &env)?;
         for n in &numbers[taken..] {
             let Val::Clo(body, closed) = value else { return stuck("a function was expected") };
-            value = self.eval(body, push(&closed, done(Val::Nat(*n))))?;
+            value = self.eval(&body, &push(&closed, self.done_nat(*n)))?;
         }
         Ok(value)
     }
@@ -858,7 +980,7 @@ impl Machine {
                 _ => None,
             }
         } else {
-            let agrees = SAMPLES.iter().all(|&(a, b)| matches!(run(a, b), Ok(Val::Nat(n)) if prim.number(a, b) == Some(n)));
+            let agrees = SAMPLES.iter().all(|&(a, b)| matches!(run(a, b), Ok(Val::Nat(n)) if prim.number(a, b) == Some(n.get())));
             agrees.then_some((Val::Unit, Val::Unit))
         };
         let trusted = verdict.is_some();
@@ -873,7 +995,7 @@ impl Machine {
             return Ok(if prim.holds(a, b) { yes.clone() } else { no.clone() });
         }
         match prim.number(a, b) {
-            Some(n) => Ok(Val::Nat(n)),
+            Some(n) => Ok(Val::Nat(U128::new(n))),
             None => stuck("a number past 128 bits"),
         }
     }
@@ -910,13 +1032,13 @@ impl Machine {
 
     /// A number as a value.
     pub fn number(&self, n: u64) -> Thunk {
-        done(Val::Nat(n as u128))
+        self.done_nat(n as u128)
     }
 
     /// A number, where it fits a word.
     pub fn nat(&self, thunk: &Thunk) -> Res<u64> {
         match self.force(thunk)? {
-            Val::Nat(n) => u64::try_from(n).or_else(|_| stuck("a numeral past 64 bits")),
+            Val::Nat(n) => u64::try_from(n.get()).or_else(|_| stuck("a numeral past 64 bits")),
             _ => stuck("a Nat that is not a numeral"),
         }
     }

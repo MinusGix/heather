@@ -468,14 +468,15 @@ pub enum Type {
     /// Has a code (docs/kernel/kernel-m-codes-design.md): `TmM` and four branches.
     M { sig: Rc<MSig>, index: Rc<Term> },
     /// `U^δ` — global type variable under a local substitution.
-    GlobalTy { var: GlobalVar, subst: LocalSubst },
+    /// Boxed to keep `size_of::<Type>() == 32` (`Rc<Type>` fits one 64 B cache line).
+    GlobalTy { var: GlobalVar, subst: Box<LocalSubst> },
     /// `(g : Ctx) ⇒^l T` — meta-function type over context variables; binds
     /// one global (context) variable in `body`. Layer m only.
     CtxPi { level: Level, body: Rc<Type> },
     /// `(U : Typ(Δ, l)) ⇒^{l'} T` — meta-function type over layer-p types;
     /// binds one global (type, layer p) variable in `body`. Layer m only.
     TyPi {
-        ctx: LocalCtx,
+        ctx: Box<LocalCtx>,
         arg_level: Level,
         body_level: Level,
         body: Rc<Type>,
@@ -4076,7 +4077,7 @@ mod size_tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn syntax_nodes_stay_their_size() {
-        assert_eq!(std::mem::size_of::<Type>(), 48);
+        assert_eq!(std::mem::size_of::<Type>(), 32);
         assert_eq!(std::mem::size_of::<Term>(), 64);
     }
 }

@@ -388,6 +388,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         self.fuel
     }
 
+    pub(crate) fn set_fuel(&mut self, fuel: u64) {
+        self.fuel = fuel;
+    }
+
     /// Declare the native frames the *caller* is already standing on, so that
     /// the depth budget bounds the whole stack and not this machine's share
     /// of it. Conversion runs the evaluator from inside its own recursion
