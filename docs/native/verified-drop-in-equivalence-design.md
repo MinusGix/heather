@@ -319,7 +319,82 @@ GCC zeroes with `xor eax, eax` and moves small constants with `mov eax,
 imm32` (no REX, which the model's `MovRI32` always writes), loads bytes
 with `movzx eax, byte [rdi]` (no REX.W), and adds with `lea`. The refusals
 name each by offset, which is the per-function input D5's gray-opcode
-census wants.
+census wants. D2 (below) turns all but the memory `movzx` into lifts.
+
+**D2 (landed 2026-12-05).** The census here is small and direct: eighteen
+GCC 13 `-O2` leaves with Ubuntu's default flags (min/max/clamp, saturating
+and absolute difference, a zero test, a bit select, LEA arithmetic, the
+32-bit truncation and sign extension, a byte load). Every one but the byte
+load now lifts with its contract and checks with `--deny-axioms`. The
+model (`x86_64.hthr`) gains eleven `Instruction` constructors, each in the
+GNU assembler's encoding: `Endbr64`; `Lea` over `LeaAddress`
+(`[base + index*scale]`, with a disp8 or disp32, and `[base + disp8/32]`;
+an index of RSP is no index, and the operand types exclude the encodings
+that mean something else, RBP/R13 as a mod-00 SIB base and RSP/R12 as a
+ModRM base); `Cmov` on all sixteen conditions; `Alu32Low` (MOV, ADD, SUB,
+AND, OR, XOR, CMP, TEST between EAX–EDI with no REX, zero-extending the
+result) and `MovRI32Low`; `TestRI32`, `Test32RI` and `TestRI8` (the
+accumulator's short forms by register); `ExtendRex` and `ExtendLow`
+(MOVZX/MOVSX of a byte or word into 32 or 64 bits; with no REX the byte
+sources of codes 4–7 are AH–BH, modelled); and `Movsxd`. A form whose REX
+is optional takes an operand type that cannot need one (`Gpr32Low`,
+`LowByteGpr`) or is written per register, so every constructor has one
+encoding and `canonical_bytes_unique` still follows from the decoder.
+
+The exact decoder stays complete: the new forms are read last, by
+`decode_foreign` (`foreign_propose` reads fixed byte positions loosely,
+`foreign_form` keeps a proposal only if its encoding is a prefix of the
+bytes, and `decode_foreign` only if it is exactly them), so its
+completeness is one theorem per constructor over field round-trips
+(`foreign_propose_complete`), and nothing the older decoders accepted
+moves. The older decoders had to stop over-reading (a decoder that
+ignored an opcode bit read `0f b6` as SETcc, and `decode_step_form` read
+GCC's LEA as a store; each now checks its opcode), and the step-form
+decoder takes the same new forms after the emitted ones, with
+`ordinary_form_complete` extended. Semantics: flags as the SDM gives them
+(`add_flags32`, `sub_flags32`, `logic_flags32/8`), `reads_defined`,
+`erase_normal_commute`, and the block, kept-register and inventory
+classifications (`x86_64_block`, `x86_64_kept`,
+`function_ir_compile_tests`' clause 9 inventory, now 37). `lift-obj`
+mirrors each form and proposes it, so its refusal list is now RIP-relative
+or base-less LEA, CMOVcc on 32 bits, memory MOVZX/MOVSX, 32-bit operations
+on R8D–R15D, and the 8B/03/… register encodings it names as non-canonical.
+`crates/cli/tests/native_lift_obj.rs` pins GCC's `add2` (its register
+effect is `rdi + rsi` by `refl`), `max_u64`, `sat_sub`, `is_zero` and
+`sel_bit`; `byte_of` refused at the `movzx` after `endbr64` (offset 4);
+and one GNU `as` function with all 94 forms the model has.
+
+**D3 (landed 2026-12-05).** Mode 1 at its smallest:
+`examples/owned-native/mode1.hthr` states `max_spec(a, b) = if b < a { a }
+else { b }`, an `owned fn max_u64` that meets it (`max_u64_meets_spec`,
+`refl`), and `max_spec_by_borrow`, the specification as a machine reads it
+(a select on `!CF` of `cmp b, a`). `native_lift_obj.rs`
+(`lift_obj_mode1_meets_the_owned_fn`) compiles C's `a > b ? a : b` with
+`gcc -O2 -c`, lifts it, and appends the Mode 1 theorems: `c_max_meets_spec`
+(the object's RAX is `max_spec(rdi, rsi)`: its register effect by `refl`,
+then the borrow lemma), `c_max_is_owned` (one `trans` through the
+specification), and `c_max_refines`, the drop-in statement over any memory
+model and load address: entered with a return address, GCC's bytes return
+to it with RAX the `owned fn`'s answer on RDI and RSI, RBX, RBP and
+R12–R15 kept, and memory untouched. It checks with `--deny-axioms`. The
+negative control compiles `a < b ? a : b` instead (one byte differs:
+CMOVBE for CMOVAE): it lifts, its bytes check, and the kernel refuses
+`c_max_meets_spec`, while `c_max_refuted`, the statement that it does
+*not* meet the specification, is proved at the witness `a = 2, b = 1`.
+
+What D3 does not give yet. The Heather side is the `owned fn`'s meaning,
+which `compile-owned` certifies its bytes against through `EndToEnd` at the
+specification world (D0's limitation above), so "the two objects agree" is
+the composition of `c_max_refines` with that certificate, written by a
+reader, not one theorem over two byte strings. The witness is written by
+the test, not found: `counterexample.rs` would find it from a decision
+procedure's failure, but `bv_decide` misreads a bare `borrow_sub_bit`
+(issues/bv-decide-borrow-bit-false-witness.md: it calls the true
+`max_spec_by_borrow` false at `b = 2^63`), so the proof is the two-arm
+case split by hand. The leaf is straight-line; a looping foreign function
+(`memchr`, `adler32`) needs its loop's invariant through `Wp`
+(`linux_x86_64_wp.hthr`, whose blocks run any modelled instruction, D2's
+included), which no generated contract states yet.
 
 ---
 
