@@ -70,9 +70,12 @@ under a read-modify-write `xs[i] := xs[i] + 1`
   replay's obligation was NotConvertible.
 - **Spelling** (`display.rs`, `declarations.rs`, `access.rs`). The
   qualified speller writes a solver argument `name := …`, so `omega`'s
-  re-parsed atoms keep `at`'s proof. The lifted `f#found_N` proofs get an
-  alias, then a designation, under `f::found_N`, so that spelling
-  re-parses to the same term.
+  re-parsed atoms keep `at`'s proof. Each lifted `f#found_N` proof gets an
+  alias under `f::found_N` as soon as it is declared, because a later
+  found proof can read it. It is designated once the declaration is done.
+  The alias also resolves for a type's member (`WordMap::shift_at::induct::found_1`),
+  whose qualifier did not reach it in a `decreases` query's scope
+  (`name_lookup.rs`).
 
 Not covered: `induct_grind()` on a word bound such as `f::run(…) <= n` stalls,
 as it does for a loop with no read; prove those by `induct …; all_goals { bv_omega }`.
