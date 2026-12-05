@@ -73,7 +73,8 @@ tracked in `issues/foreign-binary-contracts.md`.
          │                                      │
          │                              x86-64 GCC ISA Pack:
          │                                ├── D2 straight-line leaves (✓ 17/18 Ubuntu GCC -O2 leaves)
-         │                                ├── D2b memory MOVZX/MOVSX, R8D–R15D, 8b /r, shifts/rotates
+         │                                ├── D2b byte scans (✓ memory MOVZX/MOVSX + CMP r8/imm8, R8D–R15D, NOPs)
+         │                                ├── Next: ADC/SBB, word/RIP-relative memory operands, 64-bit ALU on memory
          │                                └── Later: SSE/AVX, Linux-kernel ABI (-mno-red-zone)
          │                                      │
          └──────────────┬───────────────────────┘
@@ -81,7 +82,7 @@ tracked in `issues/foreign-binary-contracts.md`.
              [Equivalence & Bug-Finding]
                ├── Mode 1 (Spec-in-the-Middle):
                │     ├── Straight-line leaf (D3 ✓: max_u64 + buggy-C negative control)
-               │     ├── Looping buffer functions (D3-loops: Wp loop contracts for memchr, strlen, adler32, crc32)
+               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes + p[i+1] negative control; next memchr, adler32, crc32)
                │     └── Automated counterexamples (fix bv_decide borrow_sub_bit + wire counterexample.rs)
                ├── Mode 2 (DDEC / Semantic Program Alignment, D4):
                │     └── Trace-guided cutpoint invariants + CEGAR for complex C functions without hand-written specs
@@ -90,10 +91,10 @@ tracked in `issues/foreign-binary-contracts.md`.
 ```
 
 ### Status Snapshot
-- **Done:** D0 (`memchr` interposed on libc + `sort_u64` in `crates/cli/tests/native_dropin.rs`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms including `endbr64`, `lea`, `cmovcc`, 32-bit zero-ext, reg `movzx`/`movsx`), straight-line D3 (`examples/owned-native/mode1.hthr` + `native_lift_obj.rs`).
+- **Done:** D0 (`memchr` interposed on libc + `sort_u64` in `crates/cli/tests/native_dropin.rs`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms including `endbr64`, `lea`, `cmovcc`, 32-bit zero-ext, reg `movzx`/`movsx`), straight-line D3 (`examples/owned-native/mode1.hthr` + `native_lift_obj.rs`), D2b (byte memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`: `x86_64_loop_runs.hthr` + `crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr`).
 - **Next unlocks:**
   - Fix `issues/bv-decide-borrow-bit-false-witness.md` + wire `crates/elab/src/counterexample.rs` into D3 so `cmp`/`jb`/`cmovae` proofs close automatically and buggy `.o`s surface concrete witnesses automatically.
-  - D2b (memory `MOVZX`/`MOVSX`, `R8D–R15D`, `8b /r`) + D3-loops (`Wp` multi-block loop contracts for real GCC `-O2` buffer loops like `memchr` / `adler32` / `crc32`).
+  - More D3-loops (GCC's `memchr` / `adler32` / `crc32` byte loops, and a generator for the per-layout loop proof that `c_sum_mode1.hthr` writes by hand) and a concrete-run witness for a buggy loop.
   - Composing Anchor A's `EndToEnd` with Anchor B's `Site::Returns`/`Wp` into a single byte-to-byte theorem, and scaling to real Linux `lib/` & `crypto/` `.o`s.
 
 ---
