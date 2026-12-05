@@ -1,0 +1,9 @@
+name = "core_kernel"
+defaultTargets = ["k0_lean"]
+
+[[lean_lib]]
+name = "CoreKernel"
+
+[[lean_exe]]
+name = "k0_lean"
+root = "Main"

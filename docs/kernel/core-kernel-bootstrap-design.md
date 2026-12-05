@@ -128,10 +128,10 @@ and absolute constant indices (`Const(u32)` — always closed, never shifted):
   (unfolding higher-index / newer `Const` first). No `NatRun`, `BitRun`,
   transducers, environment machines, closure memos, or `bounds` caches.
 
-### 4.2 Wire format (`.k0`)
+### 4.2 Wire format (`.k0`), hash-consing, cone pruning, and CLI
 
 `crates/core-kernel/src/wire.rs` defines a line-oriented acyclic DAG format
-designed to be parsed identically in Rust `K0`, Lean `K0`, and future `K0.5`:
+parsed identically by Rust `K0`, Lean 4 `K0`, and future `K0.5`:
 
 ```text
 k0 1
@@ -140,63 +140,93 @@ n <tag> <args...>          # node 0, 1, 2, ... (children must be < current id)
 d <name> <ty_id> <body_id|->
 ```
 
-Decoding is O(N) non-recursive and preserves full DAG sharing.
+- **Untrusted structural hash-consing in `wire::encode`**: deduplicates
+  identical bottom-up node lines across all declarations, shrinking `.k0`
+  certificates ~5× (`std_list.k0`: 3.1 MB → 632 KB) and maximizing `Rc::ptr_eq`
+  hits after `decode` at zero TCB cost.
+- **Untrusted cone pruning (`wire::prune`)**: restricts a declaration sequence
+  to the transitive dependency cone of target theorems, renumbering `Const`
+  indices densely (`kernel_model.k0`: 4,441 decls / 41.2 MB → 242 decls /
+  431 KB).
+- **Hardening**: `decode` enforces `MAX_WIRE_DEPTH = 2048` before building deep
+  `Rc<Node>` trees (preventing `Drop` stack overflow on adversarial `.k0`
+  files), and `Budget` enforces `DEFAULT_MAX_DEPTH = 1024` across `whnf`,
+  `conv`, and `infer`. `subst.rs` preserves DAG sharing via
+  `map_children_if_changed`, cutting `kernel_model.k0` check time from 0.65s to
+  0.24s.
+- **Standalone CLI**: `crates/core-kernel/src/bin/k0_check.rs` (zero
+  dependencies) checks `.k0` files directly (`--fuel`, `--strict`,
+  `--print-verified`).
 
-### 4.3 Sound fuel-skipping and first sweep results
+### 4.3 Sound fuel-skipping and Rust vs. Lean 4 cross-check results
 
 `check_env` checks declarations `0..N` in order with a per-declaration step
-budget (`CheckConfig { fuel_per_decl, allow_axioms }`). Default
-`allow_axioms = false`:
+budget (`CheckConfig { fuel_per_decl, allow_axioms }`, default
+`allow_axioms = false`):
 
 - A declaration exceeding `fuel_per_decl` is marked `SkippedFuel` and its slot
   stays `None` (never admitted as an axiom).
 - Any later declaration transitively mentioning a skipped/rejected slot is
   marked `SkippedDependsOn(...)` and never checked.
-- `crates/core-kernel/tests/core_tests.rs` pins substitution laws, β/ι/η,
-  `Wf` children η at open tuples, fuel-skipping poison propagation, wire
-  round-tripping, and 7 negative soundness controls (no K/UIP on `Id`,
-  non-cumulativity, `srefl` mismatch, disallowed axioms, self/forward refs,
-  unbound vars, invalid `ElimSquash`).
+- `crates/core-kernel/tests/core_tests.rs` (9 tests) pins substitution laws,
+  β/ι/η, `Wf` open-tuple children η, `Sigma` δ-head chasing before η,
+  wire/runtime depth limits, structural hash-consing, cone pruning,
+  fuel-skipping poison propagation, and 7 negative soundness controls.
 
-Real Heather library sweeps (`crates/core-kernel/tests/library_sweep.rs`,
-round-tripped through `.k0` wire encode/decode, `allow_axioms = false`,
-`fuel_per_decl = 5_000_000`):
+Real Heather certificates round-tripped through `.k0` and verified with
+`allow_axioms = false` by **both** Rust `k0_check` and Lean 4 `k0_lean`
+(100% identical `--print-verified` output on all four `--strict` certificates):
 
-| Closure | Total decls | Verified | Axioms | Skipped (fuel) | Skipped (dep) | Rejected | Wire size |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `lib/std/data/list.hthr` | 870 | **870** | 0 | 0 | 0 | 0 | 3.1 MB |
-| `lib/kernel_model/kernel_runs.hthr` | 4,441 | **4,401** | 0 | 24 | 16 | 0 | 41.2 MB |
-
-In `kernel_runs.hthr`, all 24 fuel-skipped declarations are unrelated
-tactic/mono definitions pulled in transitively (`mono_laws`, `tactic::*`,
-`derive::*`); all five headline kernel-model theorems (`Tm::whnf_inst`,
-`Tm::whnf_inst_settled`, `Tm::fold_affine`, `Tm::fold_affine_peeled`,
-`Tm::fold_sync`) are **Verified with 0 axioms**.
+| Certificate | Source / formers exercised | Decls | Wire | Rust `k0_check` | Lean 4 `k0_lean` |
+|---|---|---:|---:|---|---|
+| `std_list.k0` | `lib/std/data/list.hthr` (full closure: `Nat`, `Bool`, `Option`, `Pair`, `List`/`Wf`, `SEq`) | 870 | 632 KB | **870/870** (0.14s) | **870/870** (0.21s) |
+| `kernel_model.k0` | `lib/kernel_model/kernel_runs.hthr` pruned to all 5 headline theorems | 242 | 431 KB | **242/242** (0.24s) | **242/242** (0.67s) |
+| `std_itree.k0` | `lib/std/itree/itree.hthr` pruned to `bind_ret_r`, `bind_assoc`, `map_id` (tier-2 `W`) | 15 | 141 KB | **15/15** (<0.05s) | **15/15** (<0.05s) |
+| `std_world.k0` | `lib/std/core/world.hthr` pruned to `Squash::exit`, `Trunc::exit_dec` (`Squash`, `UnsquashEmpty`) | 18 | 2.7 KB | **18/18** (<0.01s) | **18/18** (<0.01s) |
+| `std_itree` (unpruned, 500k fuel) | Full `itree.hthr` closure | 3,415 | 3.0 MB | 3,352 ok, 0 rej (25.9s) | 3,356 ok, 0 rej (8.2s) |
+| `std_creal` (unpruned, 200k fuel) | Full `creal.hthr` real-number tower (`SEmpty`, `Squash`, `Rat`, `CReal`) | 6,449 | 5.9 MB | hits 120s rail (see §4.5) | 5,549 ok, 0 rej (77.4s) |
 
 **Real bug caught on day one:** running `K0` with `allow_axioms = false`
 immediately caught that `crates/elab/src/declarations.rs` (`lift_proved`) was
 discarding the proof bodies of 39 anonymous lifted sub-proofs (`aux`) even when
 `keep_proofs_for_export` was enabled, causing `crates/export` to emit them as
-axioms. Fixed in `crates/elab/src/declarations.rs` and `crates/elab/src/lib.rs`
-so lifted opaque proofs are recorded in `export_proofs`.
+axioms. Fixed in `1a9555379`.
 
-### 4.4 Lean counterpart & existing Lean work
+### 4.4 Lean 4 `K0` twin (`crates/core-kernel/lean/`)
 
-Two complementary roles for Lean at Rung 0:
+Implemented a complete Lean 4 twin of `K0` (~1,609 LOC total, zero external
+dependencies, compiles to native `k0_lean` via `lake build`):
 
-1. **External rechecker via `crates/export/` (already working)**: `crates/export`
-   exports layer-free Heather declarations (including `lib/kernel_model/`) to
-   Lean 4 (`scripts/export-recheck`, `issues/heather-proof-export.md`). Staying
-   in Option A means every Stage 1 proof gets a free independent check from
-   Lean's kernel.
-2. **Clean `K0` implementation & metatheory in Lean**:
-   - Implementing `K0` directly in Lean reading the exact same `.k0` wire format
-     gives a second minimal implementation to cross-check against Rust `K0` and
-     a clean base for proving properties of `K0` / `Spec` directly in Lean.
-   - Survey prior Lean work in this space (e.g. Lean4Lean, MetaCoq's PCUIC /
-     SafeChecker, CakeML / Milawa / Candle bootstrap patterns, verified
-     definitional-inversion domain models) before fixing `Spec`'s exact
-     encoding.
+- **100% total (`termination_by fuel`, zero `partial`, zero `sorry`)**:
+  `whnf`, `infer`, `inferSort`, `check`, `isDefEqTy`, `isDefEq`,
+  `tryMeetBeforeEta`, `reduceForEq`, and `eqNeutral` thread linear fuel via
+  `FuelRes α fuel := Except Error (α × { r : Nat // r ≤ fuel })` where the
+  `r ≤ fuel` `Prop` erases completely at runtime.
+- Reads the exact same `.k0` wire format (`CoreKernel/Wire.lean`, enforcing
+  `maxWireDepth = 2048`) and matches Rust `k0_check` declaration-for-declaration
+  across `std_list.k0`, `kernel_model.k0`, `std_itree.k0`, and `std_world.k0`.
+- Because every checker function is total in Lean's logic, declarative `Spec`
+  and soundness proofs (`checkEnv` verified ⇒ `HasType` in `Spec`) can target
+  `CoreKernel` directly with no rewrite.
+
+### 4.5 Known issues and sharp edges (tracked)
+
+- **Unmetered DAG-to-tree expansion in `subst`/`lift`**: on unpruned
+  `std_creal.k0` (6,449 decls), a single `subst_at` on a highly shared proof
+  DAG can walk millions of nodes while spending only one unit of `Budget`.
+  Fix options: charge `Budget` per visited node in `lift`/`subst_at` (so CPU
+  is strictly bounded by fuel) and/or memoize per-call by `(Rc::as_ptr, depth)`.
+- **`infer` inside `eq_neutral` for irrelevant eliminators**: `ElimSEmpty`,
+  `ElimSquash`, and `UnsquashEmpty` call `infer` on their scrutinees during
+  neutral congruence to recover their type/level. Sound, but could re-walk
+  large proof terms if they appear hot in neutral positions.
+- **`NatLit` width cap**: `K0` caps `NatLit` at `u64` to avoid pulling
+  arbitrary-precision arithmetic into the TCB. Any layer-free module using
+  literals > `u64::MAX` is safely refused at the bridge.
+- **No pointer-equality shortcut in Lean 4 `K0` yet**: `CoreKernel/Check.lean`
+  uses `sameLeaf` (O(1) leaf equality) rather than `withPtrEq`; adding safe
+  pointer equality or keeping `sameLeaf` is a nice comparison point once `Spec`
+  soundness proofs start.
 
 ---
 
@@ -289,3 +319,13 @@ binary, `C0` trades all code quality for proof simplicity:
   `lib/kernel_model/kernel_runs.hthr` (0 axioms, 0 rejected, all 5 headline
   kernel-model theorems verified). Caught and fixed an `elab` bug where 39
   anonymous lifted sub-proofs (`aux`) were omitted from `export_proofs`.
+- **2026-12-05**: Hardened Rust `K0` (wire depth cap `MAX_WIRE_DEPTH = 2048`,
+  runtime `Budget` depth limit, `Sigma`/`Pi` newer-head chase before η,
+  sharing-preserving `subst.rs`, structural hash-consing + cone pruning in
+  `wire.rs`, standalone `k0_check` CLI) and built a 100%-total Lean 4 `K0` twin
+  (`crates/core-kernel/lean/`, 1,609 LOC, zero `partial`/`sorry`). Verified
+  100% identical `--strict` output between Rust `k0_check` and Lean 4 `k0_lean`
+  on `std_list.k0` (870/870), `kernel_model.k0` (242/242), `std_itree.k0`
+  (15/15, tier-2 `W`), and `std_world.k0` (18/18, `Squash`/`UnsquashEmpty`);
+  Lean 4 also checked 5,549/6,449 decls of unpruned `std_creal.k0` (0 rejected).
+  Documented remaining sharp edges (§4.5).

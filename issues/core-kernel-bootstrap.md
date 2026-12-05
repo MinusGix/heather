@@ -26,3 +26,19 @@ updated: 2026-12-05
   `lift_proved`): anonymous lifted opaque sub-proofs (`aux`) were not recorded
   in `export_proofs`, causing 39 bindings in `kernel_runs`'s closure to appear as
   bodyless axioms to both `K0` and `crates/export`.
+- 2026-12-05: Hardened Rust `K0` and built the 100%-total Lean 4 `K0` twin
+  (`crates/core-kernel/lean/`, 1,609 LOC, zero `partial`, zero `sorry`):
+
+  - Rust `K0` polish: `MAX_WIRE_DEPTH = 2048` in `wire::decode`, runtime `Budget`
+    depth cap, `Sigma`/`Pi` newer-head chase before η, sharing-preserving
+    `subst.rs` (`map_children_if_changed`, cutting `kernel_model.k0` from 0.65s to
+    0.24s), structural hash-consing + dependency-cone `prune` in `wire.rs`, and
+    standalone `k0_check` CLI binary.
+  - Rust `k0_check` and Lean 4 `k0_lean` match 100% identically (`--strict`,
+    `allow_axioms = false`) on `std_list.k0` (870/870, 0.14s / 0.21s),
+    `kernel_model.k0` (242/242, 0.24s / 0.67s), `std_itree.k0` (15/15, tier-2 `W`),
+    and `std_world.k0` (18/18, `Squash`/`UnsquashEmpty`). On unpruned
+    `std_creal.k0` (6,449 decls), `k0_lean` verified 5,549 with 0 rejected.
+  - Documented remaining sharp edges in
+    `docs/kernel/core-kernel-bootstrap-design.md` §4.5 (notably unmetered
+    DAG-to-tree expansion inside `subst`/`lift` on unpruned `creal` proofs).
