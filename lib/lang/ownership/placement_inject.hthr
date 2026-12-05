@@ -1241,6 +1241,14 @@ theorem trans_lt({a, b, c, d: Nat}, ab: a = b, bc: b = c, lt: c < d): a < d { om
 
 // A store of plain bytes inside one live block, of the bytes the block's
 // new value encodes to there, keeps the injection.
+// A store keeps the block count, so the blocks past it writable.
+theorem room_placed(blocks: Blocks, hb: x86_64_memory_contract::Heap, loc: x86_64_memory_contract::Loc, piece: Piece, room: RoomPast(blocks, hb)): RoomPast(blocks, hb.placed(loc, piece)) {
+    λ b le => {
+        have count: ((hb.placed(loc, piece)).blocks.len() = hb.blocks.len()) = hb.blocks.len_update(loc.block, λ (xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes));
+        room(b, omega(count, le))
+    }
+}
+
 theorem injects_store(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
     b: Nat, o: Obj(tys), live: level2::Heap::obj(tys, h, b) = Some(o), d: Dyn(tys), r: Nat, ys: List<BitVec(8)>, fits: r + ys.len() <= hb.bytes(inj(b)).len(),
     enc: Dyn::encode(tys, strs, d) = Some(hb.bytes(inj(b)).put_window(r, ys))):

@@ -68,6 +68,7 @@ fn Instr::spelled(self instr: Instr) → List<Nat> {
         StoreRef(place, value) => [4, place, value],
         Offset(output, place, amount) => [5, output, place, amount],
         Copy(target, source, length) => [6, target, source, length],
+        Alloc(output, length, fill) => [7, output, length, fill],
     }
 }
 

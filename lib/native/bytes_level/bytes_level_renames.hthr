@@ -4,6 +4,8 @@
 // references and its fixed block facts renamed alike, is the run renamed
 // (`run_renames`), at every fuel; so the words it answers, how it ends and
 // the world it leaves are the same under any renaming (`run_words_alike`).
+// This is for programs that make no block (`Program::allocates`): `Alloc`
+// makes the heap's next block by number, which a renaming does not keep.
 //
 // No operation observes which block a reference names beyond following
 // it: a word node reads words only, a memory node reads the block it is
@@ -228,7 +230,7 @@ theorem LocalsRenamed::words_only(r: Renaming, words: Valuation()): LocalsRename
 // renamed, its blocks renamed alike.
 theorem Instr::step_renames_at(self instr: Instr, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), c: Config,
     refs: Nat → Option<Loc>, m: Heap, refs_renamed: (x: Nat) → refs(x) = c.locals.refs(x).map(λ (t: Loc) => t.rename(r)),
-    memory: HeapRenamed(r, c.memory, m)):
+    memory: HeapRenamed(r, c.memory, m), still: instr.allocates() = False):
     Related<Config>(config_renamed(r), instr.step(blocks, c), instr.step(blocks2, Config(Locals(c.locals.words, refs), m, c.io))) {
     let l = Locals(c.locals.words, refs);
     let locals: LocalsRenamed(r, c.locals, l) = LocalsRenamed(words := refl, refs := refs_renamed);
@@ -261,26 +263,30 @@ theorem Instr::step_renames_at(self instr: Instr, r: Renaming, blocks, blocks2: 
                 related_then(heap_renamed(r), config_renamed(r),
                     c.memory.copy_renames(blocks, r, m, blocks2, memory, written, to, from, c.locals.word(length).toNat()),
                     λ a b h => ConfigRenamed(locals := locals, memory := h, io := refl)))),
+        Alloc(_, _, _) => absurd(still),
     }
 }
 
 // The step of a renamed configuration is the renamed step.
 theorem Instr::step_renames(self instr: Instr, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), c, renamed: Config,
-    rel: ConfigRenamed(r, c, renamed)): Related<Config>(config_renamed(r), instr.step(blocks, c), instr.step(blocks2, renamed)) {
+    rel: ConfigRenamed(r, c, renamed), still: instr.allocates() = False): Related<Config>(config_renamed(r), instr.step(blocks, c), instr.step(blocks2, renamed)) {
     j(sym(rel.locals.words), λ ws _ => Related<Config>(config_renamed(r), instr.step(blocks, c),
             instr.step(blocks2, Config(Locals(ws, renamed.locals.refs), renamed.memory, renamed.io))),
         j(sym(rel.io), λ o _ => Related<Config>(config_renamed(r), instr.step(blocks, c),
                 instr.step(blocks2, Config(Locals(c.locals.words, renamed.locals.refs), renamed.memory, o))),
-            instr.step_renames_at(r, blocks, blocks2, written, c, renamed.locals.refs, renamed.memory, rel.locals.refs, rel.memory)))
+            instr.step_renames_at(r, blocks, blocks2, written, c, renamed.locals.refs, renamed.memory, rel.locals.refs, rel.memory, still)))
 }
 
 theorem run_instrs_renames(r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), instrs: List<Instr>):
-    (c, renamed: Config) → ConfigRenamed(r, c, renamed) →
+    instrs_allocate(instrs) = False → (c, renamed: Config) → ConfigRenamed(r, c, renamed) →
     Related<Config>(config_renamed(r), run_instrs(blocks, instrs, c), run_instrs(blocks2, instrs, renamed)) {
     match instrs {
-        Nil => λ c renamed rel => rel,
-        Cons(instr, rest) => λ c renamed rel => related_then(config_renamed(r), config_renamed(r), instr.step_renames(r, blocks, blocks2, written, c, renamed, rel),
-            λ a b h => run_instrs_renames(r, blocks, blocks2, written, rest, a, b, h)),
+        Nil => λ still c renamed rel => rel,
+        Cons(instr, rest) => λ still c renamed rel => {
+            let parts = instr.allocates().or_false_parts(instrs_allocate(rest), still);
+            related_then(config_renamed(r), config_renamed(r), instr.step_renames(r, blocks, blocks2, written, c, renamed, rel, parts.left),
+                λ a b h => run_instrs_renames(r, blocks, blocks2, written, rest, parts.right, a, b, h))
+        },
     }
 }
 
@@ -422,20 +428,20 @@ fn CallsRenamed(r: Renaming, calls, calls2: Calls()) → Type {
 }
 
 theorem Body::run_renames(self body: Body, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), calls, calls2: Calls(),
-    called: CallsRenamed(r, calls, calls2)): (fuel: Nat) → (c, renamed: Config) → ConfigRenamed(r, c, renamed) →
+    called: CallsRenamed(r, calls, calls2), still: body.allocates() = False): (fuel: Nat) → (c, renamed: Config) → ConfigRenamed(r, c, renamed) →
     RanRelated<Config>(config_renamed(r), body.run(blocks, calls, fuel, c), body.run(blocks2, calls2, fuel, renamed)) {
     match body {
-        Leaf(instrs) => λ fuel c renamed rel => ran_of_related(config_renamed(r), rel.io, run_instrs_renames(r, blocks, blocks2, written, instrs, c, renamed, rel)),
+        Leaf(instrs) => λ fuel c renamed rel => ran_of_related(config_renamed(r), rel.io, run_instrs_renames(r, blocks, blocks2, written, instrs, still, c, renamed, rel)),
         Seq(first, rest) => λ fuel c renamed rel => ran_then(config_renamed(r), config_renamed(r),
-            first.run_renames(r, blocks, blocks2, written, calls, calls2, called, fuel, c, renamed, rel),
-            λ a b h => rest.run_renames(r, blocks, blocks2, written, calls, calls2, called, fuel, a, b, h)),
+            first.run_renames(r, blocks, blocks2, written, calls, calls2, called, (first.allocates().or_false_parts(rest.allocates(), still)).left, fuel, c, renamed, rel),
+            λ a b h => rest.run_renames(r, blocks, blocks2, written, calls, calls2, called, (first.allocates().or_false_parts(rest.allocates(), still)).right, fuel, a, b, h)),
         Branch(condition, yes, no) => λ fuel c renamed rel =>
             j(sym(rel.locals.words), λ ws _ => RanRelated<Config>(config_renamed(r),
                     match c.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) },
                     match ws(1, condition).head_bit() { True => yes.run(blocks2, calls2, fuel, renamed), False => no.run(blocks2, calls2, fuel, renamed) }),
                 match c.locals.words(1, condition).head_bit() {
-                    True => yes.run_renames(r, blocks, blocks2, written, calls, calls2, called, fuel, c, renamed, rel),
-                    False => no.run_renames(r, blocks, blocks2, written, calls, calls2, called, fuel, c, renamed, rel),
+                    True => yes.run_renames(r, blocks, blocks2, written, calls, calls2, called, (yes.allocates().or_false_parts(no.allocates(), still)).left, fuel, c, renamed, rel),
+                    False => no.run_renames(r, blocks, blocks2, written, calls, calls2, called, (yes.allocates().or_false_parts(no.allocates(), still)).right, fuel, c, renamed, rel),
                 }),
         Call(callee, arguments, results) => λ fuel c renamed rel => ran_of_map_then(config_renamed(r), λ (xs: List<Value>) => rename_values(r, xs),
             read_values_renames(r, arguments, c.locals, renamed.locals, rel.locals), rel.io, λ args =>
@@ -447,7 +453,7 @@ theorem Body::run_renames(self body: Body, r: Renaming, blocks, blocks2: Blocks,
             ran_of_map_then(config_renamed(r), λ (xs: List<Value>) => rename_values(r, xs), read_values_renames(r, inputs, c.locals, renamed.locals, rel.locals), rel.io,
                 λ state => ran_then(ended_renamed(r), config_renamed(r),
                     loop_run_renames(r, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner.run(blocks2, calls2, n, pass),
-                        λ n a b h => inner.run_renames(r, blocks, blocks2, written, calls, calls2, called, n, a, b, h),
+                        λ n a b h => inner.run_renames(r, blocks, blocks2, written, calls, calls2, called, still, n, a, b, h),
                         parameters, exit, next, fuel, state, c.memory, renamed.memory, c.io, renamed.io, rel.memory, rel.io),
                     λ end end2 h => rewrite(h.state, ran_of_then(locals_renamed(r), config_renamed(r),
                         bind_values_renames(r, outputs, end.state, c.locals, renamed.locals, rel.locals), h.io,
@@ -461,40 +467,57 @@ theorem Body::run_renames(self body: Body, r: Renaming, blocks, blocks2: Blocks,
 // Routines and programs
 
 theorem Routine::call_renames(self routine: Routine, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2),
-    calls, calls2: Calls(), called: CallsRenamed(r, calls, calls2), fuel: Nat, args: List<Value>, m, renamed: Heap, rel: HeapRenamed(r, m, renamed),
-    io, io2: Io, same: io2 = io):
+    calls, calls2: Calls(), called: CallsRenamed(r, calls, calls2), still: routine.body.allocates() = False, fuel: Nat, args: List<Value>, m, renamed: Heap,
+    rel: HeapRenamed(r, m, renamed), io, io2: Io, same: io2 = io):
     RanRelated<Answer>(answer_renamed(r), routine.call(blocks, calls, fuel, args, m, io), routine.call(blocks2, calls2, fuel, rename_values(r, args), renamed, io2)) {
     ran_of_then(locals_renamed(r), answer_renamed(r),
         bind_values_renames(r, routine.parameters, args, Locals::empty(), Locals::empty(), LocalsRenamed::words_only(r, Valuation::zero())), same,
         λ l l2 hl => ran_then(config_renamed(r), answer_renamed(r),
-            routine.body.run_renames(r, blocks, blocks2, written, calls, calls2, called, fuel, Config(l, m, io), Config(l2, renamed, io2),
+            routine.body.run_renames(r, blocks, blocks2, written, calls, calls2, called, still, fuel, Config(l, m, io), Config(l2, renamed, io2),
                 ConfigRenamed(locals := hl, memory := rel, io := same)),
             λ after after2 h => ran_of_map_then(answer_renamed(r), λ (xs: List<Value>) => rename_values(r, xs),
                 read_values_renames(r, routine.results, after.locals, after2.locals, h.locals), h.io,
                 λ words => AnswerRenamed(words := refl, heap := h.memory, io := h.io))))
 }
 
-theorem program_renames(routines: List<Routine>, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel: Nat):
+// No routine of a list that makes no block makes one.
+theorem routines_allocate_nth(routines: List<Routine>, still: routines_allocate(routines) = False): (f: Nat) → (routine: Routine) → routines.nth(f) = Some(routine) →
+    routine.body.allocates() = False {
+    match routines {
+        Nil => λ f routine none => absurd(none),
+        Cons(first, rest) => λ f => {
+            let parts = first.body.allocates().or_false_parts(routines_allocate(rest), still);
+            match f {
+                Zero => λ routine e => j(Option::some_inj(first, routine, e), λ x _ => x.body.allocates() = False, parts.left),
+                Succ(g) => λ routine e => routines_allocate_nth(rest, parts.right, g, routine, e),
+            }
+        },
+    }
+}
+
+theorem program_renames(routines: List<Routine>, r: Renaming, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2),
+    still: routines_allocate(routines) = False, fuel: Nat):
     CallsRenamed(r, program_calls(routines, blocks, fuel), program_calls(routines, blocks2, fuel)) {
     match fuel {
         Zero => λ f args m renamed rel io io2 same => same,
-        Succ(rest) => λ f args m renamed rel io io2 same => match routines.nth(f) as λ o => RanRelated<Answer>(answer_renamed(r),
+        Succ(rest) => λ f args m renamed rel io io2 same => (match hn: routines.nth(f) as λ o => routines.nth(f) = o → RanRelated<Answer>(answer_renamed(r),
                 match o { None => Stuck(io), Some(routine) => routine.call(blocks, program_calls(routines, blocks, rest), rest, args, m, io) },
                 match o { None => Stuck(io2), Some(routine) => routine.call(blocks2, program_calls(routines, blocks2, rest), rest, rename_values(r, args), renamed, io2) }) {
-            None => same,
-            Some(routine) => routine.call_renames(r, blocks, blocks2, written, program_calls(routines, blocks, rest), program_calls(routines, blocks2, rest),
-                program_renames(routines, r, blocks, blocks2, written, rest), rest, args, m, renamed, rel, io, io2, same),
-        },
+            None => λ _ => same,
+            Some(routine) => λ e => routine.call_renames(r, blocks, blocks2, written, program_calls(routines, blocks, rest), program_calls(routines, blocks2, rest),
+                program_renames(routines, r, blocks, blocks2, written, still, rest), routines_allocate_nth(routines, still, f, routine, e), rest, args, m, renamed, rel,
+                io, io2, same),
+        })(refl),
     }
 }
 
 // A run on a renamed heap, its arguments' references and its blocks
 // renamed alike, is the run renamed: the meaning is unchanged by renaming
 // blocks, at every fuel.
-theorem run_renames(r: Renaming, p: Program, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat, args: List<Value>,
-    heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
+theorem run_renames(r: Renaming, p: Program, still: p.allocates() = False, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat,
+    args: List<Value>, heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
     RanRelated<Answer>(answer_renamed(r), run(p, blocks, fuel, f, args, heap, io), run(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) {
-    program_renames(p.routines, r, blocks, blocks2, written, fuel, f, args, heap, renamed, rel, io, io, refl)
+    program_renames(p.routines, r, blocks, blocks2, written, still, fuel, f, args, heap, renamed, rel, io, io, refl)
 }
 
 // ---------------------------------------------------------------------------
@@ -555,9 +578,9 @@ theorem related_shown(r: Renaming): (a, b: Ran<Answer>) → RanRelated<Answer>(a
 
 // So the words a run answers, how it ends and the world it leaves are the
 // same under any renaming of the blocks it starts with, at every fuel.
-theorem run_words_alike(r: Renaming, p: Program, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat, args: List<Value>,
-    heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
+theorem run_words_alike(r: Renaming, p: Program, still: p.allocates() = False, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat,
+    args: List<Value>, heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
     shown(run(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) = shown(run(p, blocks, fuel, f, args, heap, io)) {
     related_shown(r, run(p, blocks, fuel, f, args, heap, io), run(p, blocks2, fuel, f, rename_values(r, args), renamed, io),
-        run_renames(r, p, blocks, blocks2, written, fuel, f, args, heap, renamed, rel, io))
+        run_renames(r, p, still, blocks, blocks2, written, fuel, f, args, heap, renamed, rel, io))
 }

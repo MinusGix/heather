@@ -350,7 +350,7 @@ theorem sim_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid
 // function's code is inlined at its calls), run at fuel `n`.
 fn PSDone(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Callees(tys), prim: Nat → Bool, placed: Program, n: Nat) → Type {
     (blocks: Blocks) → (g: Nat) → g < fs.len() → prim(g) = False → body_jumps((funcs_at(fs)(g)).body) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) →
-    (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) →
+    (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) →
     ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
     (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
     (a: level2::Answer(tys)) → Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io) = level2::Done(a) →
@@ -419,7 +419,7 @@ theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Ca
     (k1: Nat) → k1 <= n →
     CallsLower(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), how, Run::calls(tys, strs, funcs_at(fs), w, prim, k1), blocks, program_calls(placed.routines, blocks, n))
 {
-    λ k1 le g npp plain vs h io inj hb args hi low fit wl ds ra cod a ran => {
+    λ k1 le g npp plain vs h io inj hb args hi room low fit wl ds ra cod a ran => {
         have parts: ((prim(g) = False) ∧ (fs.len().leb(g) = False)) = or_false(prim(g), fs.len().leb(g), npp);
         have glt: (g < fs.len()) = {
             let nl: ¬(fs.len() <= g) = λ le2 => absurd(trans(sym(Nat::leb_true(fs.len(), g, le2)), parts.right));
@@ -436,7 +436,7 @@ theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Ca
         have lt2: (k2 < n) = omega(le, ek);
         have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
                 AnswerRel(tys, strs, blocks, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
-            below(k2, lt2, blocks, g, glt, parts.left, hp(g, plain), vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, rof);
+            below(k2, lt2, blocks, g, glt, parts.left, hp(g, plain), vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, rof);
         have settled: (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io)).Below(bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io)) =
             run_settled(placed, blocks, k2 + 1, g, args, hb, io, n - (k2 + 1));
         have done: (bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io) = x86_64_call_contract::Done(pd.witness)) =
@@ -457,7 +457,7 @@ theorem inline_lower_at(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
 {
     match d {
         Zero => λ k1 le g at b r npp hw hab => false_elim(how_zero(tys, strs, prim_or_past(prim, fs.len()), fs, g, at, hw)),
-        Succ(d0) => λ k1 le g at b r npp hw hab vs h io inj hb args hi low fit wl ds ra cod a ran => {
+        Succ(d0) => λ k1 le g at b r npp hw hab vs h io inj hb args hi room low fit wl ds ra cod a ran => {
             let pp = prim_or_past(prim, fs.len());
             let how0 = place_how(tys, strs, pp, fs, d0);
             let calls = program_calls(placed.routines, blocks, n);
@@ -472,7 +472,7 @@ theorem inline_lower_at(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                 routine_sound(tys, strs, funcs_at(fs), pp, how0, sim_of(tys, strs, sl, laid, funcs_at(fs), pp, how0), w, prim, funcs_at(fs)(g), g, refl, parts.left, r, b, pl, blocks, calls, k2,
                     λ k3 le3 => ⟨lower_at(tys, strs, fs, w, prim, placed, blocks, n, below, how0, λ g2 e2 => how_plain(tys, strs, pp, fs, d0, g2, e2), k3, Nat::le_trans(k3, k2, n, le3, kn)),
                         inline_lower_at(tys, strs, sl, laid, fs, w, prim, placed, blocks, n, below, d0, k3, Nat::le_trans(k3, k2, n, le3, kn))⟩,
-                    vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, cd.proof.right);
+                    vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, cd.proof.right);
             have call: (r.call(blocks, calls, k2, args, hb, io) = x86_64_call_contract::Done(rg.witness)) = routine_call_of(r, blocks, calls, k2, args, hb, io, rg.witness, rg.proof.left);
             have up: (r.call(blocks, calls, k2, args, hb, io)).Below(r.call(blocks, calls, k2 + 1, args, hb, io)) =
                 Routine::call_below(r, blocks, calls, calls, λ f2 args2 hb2 io2 => (calls(f2, args2, hb2, io2)).below_refl(), k2, args, hb, io);
@@ -487,7 +487,7 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
     fs: List<Func>, placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
     n: Nat, below: (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)): PSDone(tys, strs, fs, w, prim, placed, n)
 {
-    λ blocks g glt np bj vs h io inj hb args hi low fit wl ds ra cod a ran => {
+    λ blocks g glt np bj vs h io inj hb args hi room low fit wl ds ra cod a ran => {
         let pp = prim_or_past(prim, fs.len());
         let how = place_how(tys, strs, pp, fs, fs.len());
         let cx = stage_cx(tys, strs, funcs_at(fs), pp, how);
@@ -514,7 +514,7 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
                 f, g, fg, np, r, 0, rx.proof.right, blocks, program_calls(rs, blocks, n), n,
                 j(sym(pa.proof.right), λ q _ => (k1: Nat) → k1 <= n → Lowers(tys, strs, funcs_at(fs), pp, how, Run::calls(tys, strs, funcs_at(fs), w, prim, k1), blocks,
                     program_calls(q.routines, blocks, n), k1), lower),
-                vs, h, io, inj, hb, args, hi, low, fit, j(fg, λ ff _ => WritesLent(tys, inj, blocks, ff.sig.params, vs), wl), ds, ra,
+                vs, h, io, inj, hb, args, hi, room, low, fit, j(fg, λ ff _ => WritesLent(tys, inj, blocks, ff.sig.params, vs), wl), ds, ra,
                 j(fg, λ ff _ => Dyn::Coded(tys, ds, ff.sig.params), cod), a, ran1);
         have call: (rx.witness.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) = x86_64_call_contract::Done(rg.witness)) =
             routine_call_of(r, blocks, program_calls(rs, blocks, n), n, args, hb, io, rg.witness, rg.proof.left);
@@ -546,13 +546,13 @@ theorem ps_all(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid
 theorem placement_sound(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool):
     PlacementSoundAll(tys, strs, w, prim)
 {
-    λ sl laid fs placed hplace n g glt np bj vs h io inj hb args blocks hi low fit wl ds ra cod =>
+    λ sl laid fs placed hplace n g glt np bj vs h io inj hb args blocks hi room low fit wl ds ra cod =>
         match e: Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io) as λ x =>
                 ran_lowers(tys, strs, (funcs_at(fs)(g)).sig, inj, h, x, bytes_level::run(placed, blocks, n + 1, g, args, hb, io)) {
             Done(a) => {
                 have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
                         AnswerRel(tys, strs, blocks, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
-                    ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, bj, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, e);
+                    ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, bj, vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, e);
                 let ar = pd.proof.right;
                 Exists(pd.witness, ⟨pd.proof.left, Exists(ar.inj2, ⟨ar.evolves.kept, ⟨ar.injects, ⟨ar.words, ar.io⟩⟩⟩)⟩)
             },

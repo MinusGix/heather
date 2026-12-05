@@ -61,7 +61,7 @@ theorem step_to_widen(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: A
 {
     let r = st.rel;
     let g1 = st.grows;
-    StepTo(rel := StageRel(injects := j(sym(mem), λ q _ => HeapInjects(tys, strs, inj2, m2.heap, q), r.injects), na := r.na,
+    StepTo(rel := StageRel(injects := j(sym(mem), λ q _ => HeapInjects(tys, strs, inj2, m2.heap, q), r.injects), room := j(sym(mem), λ q _ => RoomPast(blocks, q), r.room), na := r.na,
             holds := holds_agree(tys, strs, inj2, m2.heap, c2.locals, c3.locals, next2, ag, e2.vars, r.below, m2.env.args ++ m2.env.locs.rev(), r.holds),
             io := trans(io, r.io), writes := r.writes, below := below_weaken(e2.vars, next2, next3, r.below, le), good := r.good,
             base := r.base, args := r.args, owners := r.owners, fits := fits_agree(tys, strs, e2, c2.locals, c3.locals, next2, ag, r.below, r.fits)),

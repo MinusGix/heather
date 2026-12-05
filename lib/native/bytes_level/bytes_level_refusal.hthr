@@ -56,6 +56,7 @@ fn Instr::shown(self i: Instr) → String {
         StoreRef(place, value) => "store_ref at " ++ refusal_number(place) ++ " of " ++ refusal_number(value),
         Offset(output, place, amount) => refusal_number(output) ++ " = offset " ++ refusal_number(place) ++ " by " ++ refusal_number(amount),
         Copy(target, source, length) => "copy " ++ refusal_number(length) ++ " from " ++ refusal_number(source) ++ " to " ++ refusal_number(target),
+        Alloc(output, length, fill) => refusal_number(output) ++ " = alloc " ++ refusal_number(length) ++ " filled with " ++ refusal_number(fill),
     }
 }
 

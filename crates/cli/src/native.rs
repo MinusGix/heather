@@ -321,11 +321,40 @@ pub(crate) fn load_prefix_and_modules(
     Ok((elab, session))
 }
 
+/// Sentinel returned internally by `vouched_only` fast-lane probes when a
+/// request misses the zero-`Elaborator` vouched replay path and must be queued
+/// onto the heavy daemon worker pool. Guarantees no output files were written.
+pub(crate) const FAST_LANE_MISS: &str = "\x00__heather_fast_lane_miss__";
+
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    report_to(compile_in(&cwd, args, false, None, &mut stdout, &mut stderr), &mut stderr)
+    report_to(compile_in(&cwd, args, false, None, false, &mut stdout, &mut stderr), &mut stderr)
+}
+
+fn daemon_result_to_response(
+    result: Result<(), String>,
+    out: Vec<u8>,
+    mut err: Vec<u8>,
+) -> Option<(u8, String, String)> {
+    let code = match result {
+        Ok(()) => 0,
+        Err(error) if error == FAST_LANE_MISS => return None,
+        Err(error) => {
+            if error.starts_with("error: ") {
+                let _ = writeln!(err, "{error}");
+            } else {
+                let _ = writeln!(err, "error: {error}");
+            }
+            1
+        }
+    };
+    Some((
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    ))
 }
 
 pub(crate) fn run_in_daemon(
@@ -335,22 +364,19 @@ pub(crate) fn run_in_daemon(
 ) -> (u8, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let code = match compile_in(cwd, args, false, Some(daemon), &mut out, &mut err) {
-        Ok(()) => 0,
-        Err(error) => {
-            if error.starts_with("error: ") {
-                let _ = writeln!(err, "{error}");
-            } else {
-                let _ = writeln!(err, "error: {error}");
-            }
-            1
-        }
-    };
-    (
-        code,
-        String::from_utf8_lossy(&out).into_owned(),
-        String::from_utf8_lossy(&err).into_owned(),
-    )
+    let res = compile_in(cwd, args, false, Some(daemon), false, &mut out, &mut err);
+    daemon_result_to_response(res, out, err).expect("non-vouched-only compile_in never returns FAST_LANE_MISS")
+}
+
+pub(crate) fn try_vouched_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> Option<(u8, String, String)> {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = compile_in(cwd, args, false, Some(daemon), true, &mut out, &mut err);
+    daemon_result_to_response(res, out, err)
 }
 
 pub(crate) fn reflect_in_daemon(
@@ -360,22 +386,8 @@ pub(crate) fn reflect_in_daemon(
 ) -> (u8, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let code = match compile_in(cwd, args, true, Some(daemon), &mut out, &mut err) {
-        Ok(()) => 0,
-        Err(error) => {
-            if error.starts_with("error: ") {
-                let _ = writeln!(err, "{error}");
-            } else {
-                let _ = writeln!(err, "error: {error}");
-            }
-            1
-        }
-    };
-    (
-        code,
-        String::from_utf8_lossy(&out).into_owned(),
-        String::from_utf8_lossy(&err).into_owned(),
-    )
+    let res = compile_in(cwd, args, true, Some(daemon), false, &mut out, &mut err);
+    daemon_result_to_response(res, out, err).expect("reflect_in_daemon never returns FAST_LANE_MISS")
 }
 
 pub(crate) fn write_elf_in_daemon(
@@ -385,22 +397,19 @@ pub(crate) fn write_elf_in_daemon(
 ) -> (u8, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let code = match elf::write_in(cwd, args, Some(daemon), &mut out, &mut err) {
-        Ok(()) => 0,
-        Err(error) => {
-            if error.starts_with("error: ") {
-                let _ = writeln!(err, "{error}");
-            } else {
-                let _ = writeln!(err, "error: {error}");
-            }
-            1
-        }
-    };
-    (
-        code,
-        String::from_utf8_lossy(&out).into_owned(),
-        String::from_utf8_lossy(&err).into_owned(),
-    )
+    let res = elf::write_in(cwd, args, Some(daemon), false, &mut out, &mut err);
+    daemon_result_to_response(res, out, err).expect("write_elf_in_daemon never returns FAST_LANE_MISS")
+}
+
+pub(crate) fn try_write_elf_vouched_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> Option<(u8, String, String)> {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = elf::write_in(cwd, args, Some(daemon), true, &mut out, &mut err);
+    daemon_result_to_response(res, out, err)
 }
 
 /// `reflect`: a word function's FunctionIR program and the theorem that it
@@ -411,7 +420,7 @@ pub fn reflect(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    report_to(compile_in(&cwd, args, true, None, &mut stdout, &mut stderr), &mut stderr)
+    report_to(compile_in(&cwd, args, true, None, false, &mut stdout, &mut stderr), &mut stderr)
 }
 
 /// `warm-native`: check the modules `compile-x86` would check for the given
@@ -619,7 +628,7 @@ pub fn write_elf(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    report_to(elf::write_in(&cwd, args, None, &mut stdout, &mut stderr), &mut stderr)
+    report_to(elf::write_in(&cwd, args, None, false, &mut stdout, &mut stderr), &mut stderr)
 }
 
 fn report(result: Result<(), String>) -> ExitCode {
@@ -663,6 +672,7 @@ fn compile_in(
     args: &[String],
     program_only: bool,
     daemon: Option<&NativeDaemonCtx<'_>>,
+    vouched_only: bool,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
@@ -834,15 +844,6 @@ fn compile_in(
         (None, None) => Arc::new(heather_cache::Cache::in_process()),
     };
 
-    // What the reads answered on an earlier compile over this store, kept
-    // beside its images (`answers.rs`): keyed by this build, the sources
-    // below and the text of every module a read stands on.
-    let answers = answers::Answers::new(
-        cache.as_deref(),
-        support.modules.iter().map(|m| (m.name.as_str(), m.src.as_str()))
-            .chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
-    );
-
     // Validate any source modules that shadow support library names up front,
     // and build the ordered `(module, lint_profile, is_support)` list + keys.
     let stdlib_dir = support
@@ -876,6 +877,87 @@ fn compile_in(
             to_load.push((module.clone(), profile, false));
         }
     }
+
+    let prefix = format!("{symbol}_native");
+    let certificate_module = format!("{prefix}_certificate");
+    let explain_tag: u8 = match explain {
+        verified::Explain::No => 0,
+        verified::Explain::Used => 1,
+        verified::Explain::All => 2,
+    };
+    let memo_path = (!program_only && freshness == ImageFreshness::Exact && timings.is_none())
+        .then(|| {
+            cache.as_deref().map(|dir| {
+                answers::CompileX86Memo::path(
+                    dir,
+                    &keys,
+                    &root_name,
+                    function,
+                    symbol,
+                    stack,
+                    &entries,
+                    explain_tag,
+                )
+            })
+        })
+        .flatten();
+
+    // Zero-Elaborator vouched replay fast path: when an untrusted
+    // `CompileX86Memo` exists under `<cache>/native-answers/x86-*.bin`,
+    // reconstruct its assembly text and verify a cryptographic voucher in the
+    // verdict store binding `(SemanticsIdentity, transitive source hashes,
+    // certificate_module, certificate_text, assembly_text, explain_out)`.
+    // Any tampering, source edit, or semantics change misses the voucher and
+    // falls through to full elaboration, lowering, and kernel checking.
+    if let Some(path) = &memo_path
+        && let Some(memo) = answers::CompileX86Memo::load(path)
+        && memo.certificate_module == certificate_module
+        && !memo.exported.is_empty()
+    {
+        let assembly_text = program_assembly(&memo.exported, &memo.bytes);
+        let memo_voucher = x86_memo_voucher_key(
+            &keys,
+            &certificate_module,
+            &memo.certificate_text,
+            &assembly_text,
+            &memo.explain_out,
+        );
+        if gate.admits_replay(&memo_voucher) {
+            if !memo.explain_out.is_empty() {
+                let _ = out.write_all(&memo.explain_out);
+            }
+            if unchecked.symlink_metadata().is_ok() {
+                std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
+            }
+            let _ = writeln!(err, "certificate `{certificate_module}` vouched from store");
+            write_new(&certificate, memo.certificate_text.as_bytes())?;
+            write_new(&output, assembly_text.as_bytes())?;
+            let _ = writeln!(
+                out,
+                "{}: {} certified program bytes, `{symbol}` at offset {}, its RET included",
+                output.display(),
+                memo.bytes.len(),
+                memo.exported[0].2,
+            );
+            for (entry, _, at) in &memo.exported[1..] {
+                let _ = writeln!(out, "  `{entry}`, a function of the same program, at offset {at}");
+            }
+            let _ = writeln!(out, "certificate: {}", certificate.display());
+            return Ok(());
+        }
+    }
+    if vouched_only {
+        return Err(FAST_LANE_MISS.into());
+    }
+
+    // What the reads answered on an earlier compile over this store, kept
+    // beside its images (`answers.rs`): keyed by this build, the sources
+    // below and the text of every module a read stands on.
+    let answers = answers::Answers::new(
+        cache.as_deref(),
+        support.modules.iter().map(|m| (m.name.as_str(), m.src.as_str()))
+            .chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
+    );
 
     let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
         // Local `--timings` path: enable instrumentation before loading modules
@@ -921,7 +1003,6 @@ fn compile_in(
         )?;
         (elab, session, None)
     };
-    let prefix = format!("{symbol}_native");
     let source_name = format!("{root_name}::{function}");
     if program_only {
         let program = verified::reflect(&elab, &source_name)?;
@@ -1031,21 +1112,47 @@ fn compile_in(
     // A program in the fragment that the lowering then refuses is a defect
     // of the lowering or its planner, never a reason to certify it another
     // way.
-    let compiled = verified::compile(&elab, &answers, &prefix, &format!("{prefix}_certificate"), &shape, explain, out)
-        .map_err(|why| format!("verified lowering: {why}"))?;
+    let mut explain_buf = Vec::new();
+    let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, explain, &mut explain_buf);
+    if !explain_buf.is_empty() {
+        let _ = out.write_all(&explain_buf);
+    }
+    let compiled = compiled.map_err(|why| format!("verified lowering: {why}"))?;
     let signature = heather_cli::linked::Signature { kinds, stack: compiled.room, results: match (&shape.sret, &shape.rest) {
         (Some((more, _)), _) => more + 1,
         (None, Some(_)) => 2,
         (None, None) => 1,
     } };
     let proof = compiled.text;
-    let certificate_module = format!("{prefix}_certificate");
-    let voucher = (freshness == ImageFreshness::Exact && timings.is_none())
-        .then(|| cert_voucher_key(&keys, &certificate_module, &proof));
+    // The root, then the program's other entries: each a function of words.
+    let mut exported = vec![(symbol.to_string(), signature, compiled.entry)];
+    for ((entry, at), room) in shape.entries.iter().zip(&compiled.entries).zip(&compiled.rooms) {
+        let signature = heather_cli::linked::Signature { kinds: vec![heather_cli::linked::Kind::Word; entry.arity], stack: *room, results: 1 };
+        exported.push((entry.symbol.clone(), signature, *at));
+    }
+    let assembly_text = program_assembly(&exported, &compiled.bytes);
+    let exact_vouch = freshness == ImageFreshness::Exact && timings.is_none();
+    let voucher = exact_vouch.then(|| cert_voucher_key(&keys, &certificate_module, &proof));
+    let memo_voucher = exact_vouch.then(|| {
+        x86_memo_voucher_key(&keys, &certificate_module, &proof, &assembly_text, &explain_buf)
+    });
     if let Some(voucher) = voucher
         && gate.admits_replay(&voucher)
     {
         drop(run_scope);
+        if let Some(mv) = memo_voucher
+            && !gate.admits_replay(&mv)
+        {
+            gate.replay_accepted(&mv);
+            if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+                match (daemon, &cache_scope) {
+                    (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+                    _ => if let Err(e) = store.save() {
+                        let _ = writeln!(err, "cache: could not write verdicts: {e}");
+                    },
+                }
+            }
+        }
         if unchecked.symlink_metadata().is_ok() {
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
@@ -1078,10 +1185,13 @@ fn compile_in(
         );
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(&elab, &certificate_module, &unchecked));
-        if verified.is_ok()
-            && let Some(voucher) = voucher
-        {
-            gate.replay_accepted(&voucher);
+        if verified.is_ok() {
+            if let Some(voucher) = voucher {
+                gate.replay_accepted(&voucher);
+            }
+            if let Some(mv) = memo_voucher {
+                gate.replay_accepted(&mv);
+            }
         }
         // Written whether or not the certificate was accepted: every entry is a
         // declaration the kernel did accept.
@@ -1117,14 +1227,20 @@ fn compile_in(
     if let Err(e) = answers.save() {
         let _ = writeln!(err, "cache: could not write the reads' answers: {e}");
     }
-    write_new(&certificate, proof.as_bytes())?;
-    // The root, then the program's other entries: each a function of words.
-    let mut exported = vec![(symbol.to_string(), signature, compiled.entry)];
-    for ((entry, at), room) in shape.entries.iter().zip(&compiled.entries).zip(&compiled.rooms) {
-        let signature = heather_cli::linked::Signature { kinds: vec![heather_cli::linked::Kind::Word; entry.arity], stack: *room, results: 1 };
-        exported.push((entry.symbol.clone(), signature, *at));
+    if let Some(path) = &memo_path {
+        let memo = answers::CompileX86Memo {
+            certificate_module,
+            certificate_text: proof.clone(),
+            explain_out: explain_buf,
+            bytes: compiled.bytes.clone(),
+            exported: exported.clone(),
+        };
+        if let Err(e) = memo.save(path) {
+            let _ = writeln!(err, "cache: could not write compile-x86 memo: {e}");
+        }
     }
-    write_new(&output, program_assembly(&exported, &compiled.bytes).as_bytes())?;
+    write_new(&certificate, proof.as_bytes())?;
+    write_new(&output, assembly_text.as_bytes())?;
     let _ = writeln!(out, "{}: {} certified program bytes, `{symbol}` at offset {}, its RET included", output.display(), compiled.bytes.len(), compiled.entry);
     for (entry, _, at) in &exported[1..] { let _ = writeln!(out, "  `{entry}`, a function of the same program, at offset {at}"); }
     let _ = writeln!(out, "certificate: {}", certificate.display());
@@ -1159,6 +1275,42 @@ pub(crate) fn cert_voucher_key(
     h.update(cert_module.as_bytes());
     h.update(&(cert_text.len() as u64).to_le_bytes());
     h.update(cert_text.as_bytes());
+    h.finish()
+}
+
+/// Cryptographic voucher key binding a `compile-x86` memo's entire emitted
+/// output (`certificate_module`, `certificate_text`, `assembly_text`, and
+/// `explain_out`) to the exact compiler semantics (`SemanticsIdentity::current()`)
+/// and full ordered transitive source closure `keys`.
+///
+/// Only minted under `ImageFreshness::Exact` with `--timings` disabled, after
+/// the kernel + `refuse_assumptions` have accepted `cert_text`. Tampering with
+/// any byte of `<cache>/native-answers/x86-*.bin` (assembly bytes, signatures,
+/// offsets, explanation lines, or certificate text) invalidates this voucher.
+pub(crate) fn x86_memo_voucher_key(
+    keys: &[(String, [u8; 32])],
+    cert_module: &str,
+    cert_text: &str,
+    assembly_text: &str,
+    explain_out: &[u8],
+) -> [u8; 32] {
+    let mut h = heather_cache::sha256::Sha256::new();
+    h.update(b"heather/compile-x86-output-verified/1\0");
+    h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
+    h.update(&(keys.len() as u64).to_le_bytes());
+    for (name, src_hash) in keys {
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(src_hash);
+    }
+    h.update(&(cert_module.len() as u64).to_le_bytes());
+    h.update(cert_module.as_bytes());
+    h.update(&(cert_text.len() as u64).to_le_bytes());
+    h.update(cert_text.as_bytes());
+    h.update(&(assembly_text.len() as u64).to_le_bytes());
+    h.update(assembly_text.as_bytes());
+    h.update(&(explain_out.len() as u64).to_le_bytes());
+    h.update(explain_out);
     h.finish()
 }
 
