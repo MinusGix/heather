@@ -38,6 +38,9 @@ import tactics;
 import solver_push_inv;
 import owned;
 import owned_laws;
+import owned_spec;
+import spec_closed;
+import owned_union_find_pres;
 
 // ---------------------------------------------------------------------------
 // 1. The program.
@@ -86,6 +89,13 @@ theorem uf_union_halves(): uf_union([1, 2, 3, 3, 4], 5, 0, 4) = Mutated([2, 2, 3
 theorem uf_find_checked(): owned::check_prog_ok(uf_find::schema, uf_find::program, [True, True]) = True { uf_find::checked }
 theorem uf_union_checked(): owned::check_prog_ok(uf_union::schema, uf_union::program, [True, True]) = True { uf_union::checked }
 theorem uf_union_placed(): owned::place_prog_ok(uf_union::schema, uf_union::program) = True { uf_union::placed }
+
+// The level-2 specification's precondition holds at every argument list a
+// caller can pass, coded and with lengths that fit a word
+// (owned_union_find_pres.hthr walks the programs): the theorems the linked
+// exports' certificates name (`<function>_pres_total`).
+theorem uf_find_pres_total(): SpecTotal(spec_tys(uf_find::schema), spec_strs(uf_find::schema), owned::program_fns(uf_find::program), spec_dflt(uf_find::schema)) { find_prog_total() }
+theorem uf_union_pres_total(): SpecTotal(spec_tys(uf_union::schema), spec_strs(uf_union::schema), owned::program_fns(uf_union::program), spec_dflt(uf_union::schema)) { union_prog_total() }
 
 // The surface functions as the elaborator gives them: `uf_find`'s loop is
 // the lifted `uf_find::run(parent, x, fuel)`, its state `uf_find::State`.
