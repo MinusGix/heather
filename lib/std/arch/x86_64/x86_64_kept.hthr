@@ -79,6 +79,8 @@ fn Instruction::writes(self instruction: Instruction) → Option<Gpr> {
         ExtendRex(_, _, destination, _) => Some(destination),
         ExtendLow(_, destination, _) => Some(destination.gpr()),
         Movsxd(destination, _) => Some(destination),
+        Alu32Rex(op, destination, _) => match op { Cmp32 => None, Test32 => None, _ => Some(destination) },
+        Nop(_) => None,
     }
 }
 
@@ -204,6 +206,21 @@ theorem execute_spares<M>(instruction: Instruction, s: MachineState<M>, query: G
         ExtendLow(kind, destination, source) => write_spares(destination.gpr(), query,
             extend_value(kind, False, legacy_source(kind, source, s.gprs)), s.gprs),
         Movsxd(destination, source) => write_spares(destination, query, low32(read_gpr(source, s.gprs)).sign_extend(32), s.gprs),
+        Alu32Rex(op, destination, source) => {
+            let left = low32(read_gpr(destination, s.gprs));
+            let right = low32(read_gpr(source, s.gprs));
+            match op {
+                Mov32 => write_spares(destination, query, widen32(right), s.gprs),
+                Add32 => write_spares(destination, query, widen32(left.add(right)), s.gprs),
+                Sub32 => write_spares(destination, query, widen32(left.sub(right)), s.gprs),
+                And32 => write_spares(destination, query, widen32(left.band(right)), s.gprs),
+                Or32 => write_spares(destination, query, widen32(left.bor(right)), s.gprs),
+                Xor32 => write_spares(destination, query, widen32(left.bxor(right)), s.gprs),
+                Cmp32 => λ _ => refl,
+                Test32 => λ _ => refl,
+            }
+        },
+        Nop(_) => λ _ => refl,
     }
 }
 

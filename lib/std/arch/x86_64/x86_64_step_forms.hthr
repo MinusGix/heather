@@ -731,6 +731,19 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
         ExtendLow(kind, destination, source) => match kind {
             _ => foreign_step_complete(ExtendLow(kind, destination, source), rest, refl, refl) },
         Movsxd(destination, source) => foreign_step_complete(Movsxd(destination, source), rest, refl, refl),
+        Alu32Rex(op, destination, source) => match op {
+            Mov32 => match destination { _ => match source {
+                _ => foreign_step_complete(Alu32Rex(Mov32, destination, source), rest, refl, refl) } },
+            _ => foreign_step_complete(Alu32Rex(op, destination, source), rest, refl, refl),
+        },
+        // The one-byte NOP: the emitted forms look past it to see a pair.
+        Nop(form) => match form {
+            Nop1 => match rest {
+                Nil => foreign_step_complete(Nop(Nop1), Nil, refl, refl),
+                Cons(b, t) => foreign_step_complete(Nop(Nop1), Cons(b, t), refl, refl),
+            },
+            _ => foreign_step_complete(Nop(form), rest, refl, refl),
+        },
     }
 }
 
