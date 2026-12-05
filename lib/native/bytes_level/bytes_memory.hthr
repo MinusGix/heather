@@ -119,6 +119,130 @@ theorem Heap::copy_canonical(self heap: Heap, written: Nat → Bool, target, sou
 }
 
 // ---------------------------------------------------------------------------
+// A new block (issues/owned-io-fresh-buffers.md, Stage 3)
+//
+// The one operation that is not a take or a put: the heap gains a block at
+// its block count, its bytes given, all defined, holding no reference. A
+// pointer the shadow lists in that block (past every block the heap has)
+// is dropped, and so are flags there, so the new block reads as made.
+// Every other block reads as it did (`Heap::alloc_bytes_old`,
+// `alloc_undefined_old`); the shadow only shrinks.
+
+// `n` copies of `pattern`, one after another: a sequence of `n` elements
+// each laid out as `pattern`.
+fn fill_block(pattern: List<BitVec(8)>, n: Nat) → List<BitVec(8)> { match n { Zero => Nil, Succ(k) => pattern ++ fill_block(pattern, k) } }
+
+theorem nat_eq_or_ne(a, b: Nat): (a = b) ∨ ¬(a = b) {
+    match hs: a.same(b) {
+        True => Inl(a.same_sound(b, hs)),
+        False => Inr(λ e => absurd(trans(sym(hs), j(e, λ z _ => a.same(z) = True, a.same_self())))),
+    }
+}
+
+theorem mem_filter_in<A>(xs: List<A>, p: A → Bool, a: A): Mem(a, xs) → p(a) = True → Mem(a, xs.filter(p)) {
+    match xs {
+        Nil => λ m _ => false_elim(m),
+        Cons(h, t) => λ m pa => (match kept: p(h) as λ v => p(h) = v → Mem(a, match v { True => Cons(h, t.filter(p)), False => t.filter(p) }) {
+            True => λ _ => match m { Inl(e) => Inl(e), Inr(mt) => Inr(mem_filter_in(t, p, a, mt, pa)) },
+            False => λ hk => match m {
+                Inl(e) => absurd(trans(sym(pa), trans(cong_fn(p, e), hk))),
+                Inr(mt) => mem_filter_in(t, p, a, mt, pa),
+            },
+        })(refl),
+    }
+}
+
+fn Heap::alloc(self m: Heap, bytes: List<BitVec(8)>) → Heap {
+    Heap(m.blocks ++ [bytes], m.shadow.filter(λ (e: Pointer) => !e.block.same(m.blocks.len())), m.flags.update(m.blocks.len(), λ (_: List<Bool>) => Nil))
+}
+
+theorem fill_block_len(pattern: List<BitVec(8)>, n: Nat): fill_block(pattern, n).len() = n * pattern.len() {
+    match n {
+        Zero => sym(pattern.len().mul_left_zero()),
+        Succ(k) => trans(pattern.len_append(fill_block(pattern, k)), trans(cong_fn(λ (x: Nat) => pattern.len() + x, fill_block_len(pattern, k)),
+            sym(k.mul_succ_left(pattern.len())))),
+    }
+}
+
+theorem Heap::alloc_count(self m: Heap, bytes: List<BitVec(8)>): (m.alloc(bytes)).blocks.len() = m.blocks.len() + 1 {
+    m.blocks.len_append([bytes])
+}
+
+theorem Heap::alloc_bytes_new(self m: Heap, bytes: List<BitVec(8)>): (m.alloc(bytes)).bytes(m.blocks.len()) = bytes {
+    cong_fn(λ (o: Option<List<BitVec(8)>>) => match o { None => [], Some(xs) => xs }, m.blocks.nth_append_at([bytes], m.blocks.len(), refl))
+}
+
+theorem Heap::alloc_bytes_old(self m: Heap, bytes: List<BitVec(8)>, b: Nat, other: b ≠ m.blocks.len()): (m.alloc(bytes)).bytes(b) = m.bytes(b) {
+    let get = λ (o: Option<List<BitVec(8)>>) => match o { None => [], Some(xs) => xs };
+    match b.lt_or_ge(m.blocks.len()) {
+        Inl(lt) => cong_fn(get, m.blocks.nth_append_lt([bytes], b, lt)),
+        Inr(ge) => {
+            let past: ((m.blocks ++ [bytes]).nth(b) = None) = trans(m.blocks.nth_append_ge([bytes], b, omega(ge)),
+                [bytes].nth_past_end(b - m.blocks.len(), { omega(ge, other) }));
+            trans(cong_fn(get, past), cong_fn(get, sym(m.blocks.nth_past_end(b, omega(ge)))))
+        },
+    }
+}
+
+theorem Heap::alloc_undefined_new(self m: Heap, bytes: List<BitVec(8)>, j: Nat): (m.alloc(bytes)).undefined(m.blocks.len(), j) = False {
+    let f = λ (_: List<Bool>) => Nil<Bool>;
+    let at = m.flags.nth_update_map(m.blocks.len(), f);
+    j(sym(at), λ o _ => (match o { None => False, Some(fl) => undefined_at(fl, j) }) = False,
+        match m.flags.nth(m.blocks.len()) { None => refl, Some(_) => refl })
+}
+
+theorem Heap::alloc_undefined_old(self m: Heap, bytes: List<BitVec(8)>, b, j: Nat, other: b ≠ m.blocks.len()):
+    (m.alloc(bytes)).undefined(b, j) = m.undefined(b, j) {
+    cong_fn(λ (o: Option<List<Bool>>) => match o { None => False, Some(fl) => undefined_at(fl, j) },
+        m.flags.nth_update_other(m.blocks.len(), λ (_: List<Bool>) => Nil, b, other))
+}
+
+// The new shadow is the old one, less what lay in the new block.
+theorem Heap::alloc_shadow(self m: Heap, bytes: List<BitVec(8)>, e: Pointer, held: Mem(e, (m.alloc(bytes)).shadow)):
+    Mem(e, m.shadow) ∧ ¬(e.block = m.blocks.len()) {
+    let p = λ (x: Pointer) => !x.block.same(m.blocks.len());
+    let kept: (p(e) = True) = m.shadow.mem_filter_holds(e, p, held);
+    ⟨m.shadow.mem_filter(e, p, held), λ same => absurd(trans(sym(cong_fn(λ (v: Bool) => !v, m.blocks.len().same_self())),
+        j(same, λ z _ => (!z.same(m.blocks.len())) = True, kept)))⟩
+}
+
+// A pointer of the shadow outside the new block is kept.
+theorem Heap::alloc_shadow_kept(self m: Heap, bytes: List<BitVec(8)>, e: Pointer, held: Mem(e, m.shadow), other: ¬(e.block = m.blocks.len())):
+    Mem(e, (m.alloc(bytes)).shadow) {
+    mem_filter_in(m.shadow, λ (x: Pointer) => !x.block.same(m.blocks.len()), e, held, cong_fn(λ (v: Bool) => !v, e.block.same_false_of(m.blocks.len(), other)))
+}
+
+// The pointers kept read the new heap's bytes as they read the old's.
+theorem every_filter_by(m: Heap, bytes: List<BitVec(8)>, sh: List<Pointer>): Every(sh, λ (e: Pointer) => ZeroAt(m.bytes(e.block), e.at)) →
+    Every(sh.filter(λ (e: Pointer) => !e.block.same(m.blocks.len())), λ (e: Pointer) => ZeroAt((m.alloc(bytes)).bytes(e.block), e.at)) {
+    match sh {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ all => (match ks: e.block.same(m.blocks.len()) as λ v =>
+                Every(match !v { True => Cons(e, rest.filter(λ (x: Pointer) => !x.block.same(m.blocks.len()))),
+                    False => rest.filter(λ (x: Pointer) => !x.block.same(m.blocks.len())) },
+                    λ (x: Pointer) => ZeroAt((m.alloc(bytes)).bytes(x.block), x.at)) {
+            True => every_filter_by(m, bytes, rest, all.right),
+            False => ⟨j(sym(m.alloc_bytes_old(bytes, e.block, λ s => absurd(trans(sym(ks), j(s, λ z _ => e.block.same(z) = True, e.block.same_self()))))),
+                    λ xs _ => ZeroAt(xs, e.at), all.left),
+                every_filter_by(m, bytes, rest, all.right)⟩,
+        }),
+    }
+}
+
+// A canonical heap stays canonical: the new block holds no pointer and
+// nothing undefined, and every other block reads as it did.
+theorem Heap::alloc_canonical(self m: Heap, bytes: List<BitVec(8)>, canonical: m.Canonical()): (m.alloc(bytes)).Canonical() {
+    let a = m.alloc(bytes);
+    let every = λ (sh: List<Pointer>) => Every(sh, λ (e: Pointer) => ZeroAt(m.bytes(e.block), e.at));
+    let kept = every_filter_by(m, bytes, m.shadow, canonical.left);
+    ⟨kept, λ c i und => match nat_eq_or_ne(c, m.blocks.len()) {
+        Inl(same) => absurd(trans(sym(j(sym(same), λ z _ => a.undefined(z, i) = False, m.alloc_undefined_new(bytes, i))), und)),
+        Inr(other) => trans(cong_fn(λ (xs: List<BitVec(8)>) => byte_at(xs, i), m.alloc_bytes_old(bytes, c, other)),
+            canonical.right(c, i, trans(sym(m.alloc_undefined_old(bytes, c, i, other)), und))),
+    }⟩
+}
+
+// ---------------------------------------------------------------------------
 // Renaming blocks
 
 record Renaming { there: Nat → Nat, back: Nat → Nat, back_there: (b: Nat) → back(there(b)) = b, there_back: (c: Nat) → there(back(c)) = c }

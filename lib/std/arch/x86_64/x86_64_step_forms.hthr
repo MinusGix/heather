@@ -158,11 +158,11 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
 }
 
 // A register-direct ModRM under a REX without W: the 32-bit forms, MOV
-// r32, r32 onto itself (89 /r) and ROR r/m32, imm8 (C1 /1 ib). Neither reads
-// ModRM.reg; their completeness is all the decoder claims.
-fn decode_register_form32(opcode: BitVec(8), rm: Gpr, rest: List<BitVec(8)>) → Option<StepForm> {
+// r32, r32 onto itself (89 /r, both fields the one register) and ROR r/m32,
+// imm8 (C1 /1 ib).
+fn decode_register_form32(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) → Option<StepForm> {
     match opcode.eq_dec(BitVec::ofNat(0x89)) {
-        Inl(_) => emitted_form(MovSelf32(rm)),
+        Inl(_) => match rm.same(reg) { True => emitted_form(MovSelf32(rm)), False => None },
         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xc1)) {
             Inl(_) => match rest {
                 Nil => None,
@@ -194,7 +194,10 @@ fn decode_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) → Op
             Nil => None,
             Cons(offset, _) => match opcode.eq_dec(BitVec::ofNat(0x89)) {
                 Inl(_) => Some(FormStack(SpillWord(StackStore(source := reg_of(rex, modrm), offset := offset)))),
-                Inr(_) => Some(FormStack(ReloadWord(StackLoad(destination := reg_of(rex, modrm), offset := offset)))),
+                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x8b)) {
+                    Inl(_) => Some(FormStack(ReloadWord(StackLoad(destination := reg_of(rex, modrm), offset := offset)))),
+                    Inr(_) => None,
+                },
             },
         },
     }
@@ -215,7 +218,10 @@ fn decode_far_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) �
                         Nil => None,
                         Cons(b3, _) => match opcode.eq_dec(BitVec::ofNat(0x89)) {
                             Inl(_) => Some(FormStack(SpillFar(StackStoreFar(source := reg_of(rex, modrm), offset := rel32_of_bytes(b0, b1, b2, b3))))),
-                            Inr(_) => Some(FormStack(ReloadFar(StackLoadFar(destination := reg_of(rex, modrm), offset := rel32_of_bytes(b0, b1, b2, b3))))),
+                            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x8b)) {
+                                Inl(_) => Some(FormStack(ReloadFar(StackLoadFar(destination := reg_of(rex, modrm), offset := rel32_of_bytes(b0, b1, b2, b3))))),
+                                Inr(_) => None,
+                            },
                         },
                     },
                 },
@@ -240,6 +246,15 @@ fn decode_lea_form(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<Step
                 },
             },
         },
+    }
+}
+
+// mod 00 with r/m 101: RIP-relative, the only LEA address the emitted forms
+// use (LEA's SIB and displaced-base forms are the leaf-code forms').
+fn lea_rip_modrm(modrm: BitVec(8)) → Bool {
+    match byte_bit6(modrm) {
+        True => False,
+        False => match byte_bit1(modrm) { True => False, False => byte_bit0(modrm) && byte_bit2(modrm) },
     }
 }
 
@@ -312,13 +327,13 @@ fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<S
                 True => decode_far_slot_form(rex, opcode, modrm, tail),
                 False => match byte_bit3(rex) {
                     True => decode_register_form(opcode, rm_of(rex, modrm), reg_of(rex, modrm), tail),
-                    False => decode_register_form32(opcode, rm_of(rex, modrm), tail),
+                    False => decode_register_form32(opcode, rm_of(rex, modrm), reg_of(rex, modrm), tail),
                 },
             },
             False => match stack_slot(modrm) {
                 True => decode_slot_form(rex, opcode, modrm, tail),
                 False => match opcode.eq_dec(BitVec::ofNat(0x8d)) {
-                    Inl(_) => decode_lea_form(rex, modrm, tail),
+                    Inl(_) => match lea_rip_modrm(modrm) { True => decode_lea_form(rex, modrm, tail), False => None },
                     Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x88)) {
                         Inl(_) => Some(FormStore(StoreByte(ByteStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
                         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x8b)) {
@@ -405,8 +420,15 @@ fn decode_load_form(rex: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> 
             Nil => None,
             Cons(modrm, _) => match second.eq_dec(BitVec::ofNat(0xaf)) {
                 Inl(_) => emitted_form(ImulRR(reg_of(rex, modrm), rm_of(rex, modrm))),
-                Inr(_) => Some(FormEmitted(EmitLoad(ByteLoad(
-                    destination := reg_of(rex, modrm), base := rm_of(rex, modrm))))),
+                // B6 with a memory ModRM; with mod 11 it is MOVZX, a leaf-code form.
+                Inr(_) => match second.eq_dec(BitVec::ofNat(0xb6)) {
+                    Inl(_) => match byte_bit7(modrm) {
+                        False => Some(FormEmitted(EmitLoad(ByteLoad(
+                            destination := reg_of(rex, modrm), base := rm_of(rex, modrm))))),
+                        True => None,
+                    },
+                    Inr(_) => None,
+                },
             },
         },
     }
@@ -426,7 +448,10 @@ fn decode_rex_setcc_form(rex: BitVec(8), rest: List<BitVec(8)>) → Option<StepF
                     Inl(_) => emitted_form(SetBelow(low_byte_from_rex_modrm(rex, modrm))),
                     Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x9c)) {
                         Inl(_) => emitted_form(SetLess(low_byte_from_rex_modrm(rex, modrm))),
-                        Inr(_) => emitted_form(SetEqual(low_byte_from_rex_modrm(rex, modrm))),
+                        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x94)) {
+                            Inl(_) => emitted_form(SetEqual(low_byte_from_rex_modrm(rex, modrm))),
+                            Inr(_) => None,
+                        },
                     },
                 },
             },
@@ -436,11 +461,12 @@ fn decode_rex_setcc_form(rex: BitVec(8), rest: List<BitVec(8)>) → Option<StepF
 
 fn decode_rex_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
     match byte_bit7(opcode) {
-        // B8+r, 88, 89 or 85, or F7 (bit 6 set, which B8+r's is not).
+        // B8+r, 88, 89 or 85, or F7 (bit 6 set, which B8+r's is not). A9,
+        // TEST RAX with an imm32, is the leaf-code forms'.
         True => match byte_bit5(opcode) {
             True => match byte_bit6(opcode) {
                 True => decode_modrm_form(rex, opcode, rest),
-                False => decode_mov_ri_form(rex, opcode, rest),
+                False => match byte_bit4(opcode) { True => decode_mov_ri_form(rex, opcode, rest), False => None },
             },
             False => decode_modrm_form(rex, opcode, rest),
         },
@@ -535,13 +561,26 @@ fn decode_plain_form(first: BitVec(8), rest: List<BitVec(8)>) → Option<StepFor
     }
 }
 
-fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
+fn decode_emitted_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     match bytes {
         Nil => None,
         Cons(first, rest) => match rex_like(first) {
             True => match rest { Nil => None, Cons(second, tail) => decode_rex_form(first, second, tail) },
             False => decode_plain_form(first, rest),
         },
+    }
+}
+
+fn foreign_step_of(found: Option<Instruction>) → Option<StepForm> {
+    match found { None => None, Some(instruction) => emitted_form(instruction) }
+}
+
+// The emitted forms, then the leaf-code forms a foreign object's bytes use
+// (`foreign_form`, x86_64), which the forms above pass by.
+fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
+    match decode_emitted_step_form(bytes) {
+        Some(form) => Some(form),
+        None => foreign_step_of(foreign_form(bytes)),
     }
 }
 
@@ -598,6 +637,13 @@ theorem near_form_back(make: BitVec(32) → NearControl, displacement: BitVec(32
         displacement.drop_low(8, 24).drop_low(8, 16).take_low(8, 8),
         displacement.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8)))) = near_form(make(displacement)) {
     cong_fn(λ (d: BitVec(32)) => near_form(make(d)), rel32_round_trip(displacement))
+}
+
+theorem foreign_step_complete(instruction: Instruction, rest: List<BitVec(8)>, foreign: instruction.foreign() = True,
+    unfolds: decode_step_form(canonical_bytes(instruction) ++ rest) = foreign_step_of(foreign_form(canonical_bytes(instruction) ++ rest))):
+    decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
+    trans(unfolds, cong_fn(λ (found: Option<Instruction>) => foreign_step_of(found),
+        foreign_form_complete(instruction, rest, foreign_propose_complete(instruction, rest, foreign))))
 }
 
 theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
@@ -665,6 +711,26 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
             OpShr => cong_fn(λ (d: Gpr) => emitted_form(ShiftCl(OpShr, d)), rm_of_fields(destination, Rbp, True, True)),
             OpSar => cong_fn(λ (d: Gpr) => emitted_form(ShiftCl(OpSar, d)), rm_of_fields(destination, Rdi, True, True)),
         },
+        Endbr64 => foreign_step_complete(Endbr64, rest, refl, refl),
+        Lea(destination, address) => match address {
+            SibPlain(b, i, s) => foreign_step_complete(Lea(destination, SibPlain(b, i, s)), rest, refl, refl),
+            SibDisp8(b, i, s, d) => foreign_step_complete(Lea(destination, SibDisp8(b, i, s, d)), rest, refl, refl),
+            SibDisp32(b, i, s, d) => foreign_step_complete(Lea(destination, SibDisp32(b, i, s, d)), rest, refl, refl),
+            BaseDisp8(b, d) => match b { _ => foreign_step_complete(Lea(destination, BaseDisp8(b, d)), rest, refl, refl) },
+            BaseDisp32(b, d) => match b { _ => foreign_step_complete(Lea(destination, BaseDisp32(b, d)), rest, refl, refl) },
+        },
+        Cmov(cc, destination, source) => match cc { _ => foreign_step_complete(Cmov(cc, destination, source), rest, refl, refl) },
+        Alu32Low(op, destination, source) => match op { _ => foreign_step_complete(Alu32Low(op, destination, source), rest, refl, refl) },
+        MovRI32Low(destination, immediate) => match destination {
+            _ => foreign_step_complete(MovRI32Low(destination, immediate), rest, refl, refl) },
+        TestRI32(left, immediate) => match left { _ => foreign_step_complete(TestRI32(left, immediate), rest, refl, refl) },
+        Test32RI(left, immediate) => match left { _ => foreign_step_complete(Test32RI(left, immediate), rest, refl, refl) },
+        TestRI8(left, immediate) => match left { _ => foreign_step_complete(TestRI8(left, immediate), rest, refl, refl) },
+        ExtendRex(kind, wide, destination, source) => match kind { _ => match wide {
+            _ => foreign_step_complete(ExtendRex(kind, wide, destination, source), rest, refl, refl) } },
+        ExtendLow(kind, destination, source) => match kind {
+            _ => foreign_step_complete(ExtendLow(kind, destination, source), rest, refl, refl) },
+        Movsxd(destination, source) => foreign_step_complete(Movsxd(destination, source), rest, refl, refl),
     }
 }
 
@@ -720,8 +786,15 @@ theorem lea_rip_form_complete(lea: LeaRip, rest: List<BitVec(8)>):
             rel32_round_trip(d)))
 }
 
-theorem indexed_word_load_form_complete(load: IndexedWordLoad, rest: List<BitVec(8)>):
-    decode_step_form(indexed_word_load_bytes(load) ++ rest) = Some(FormEmitted(EmitIndexedWordLoad(load))) {
+// A form the emitted forms' decoder reads is the step decoder's, where the
+// reading is only known up to an equation.
+theorem emitted_step_complete(bytes: List<BitVec(8)>, form: StepForm, found: decode_emitted_step_form(bytes) = Some(form)):
+    decode_step_form(bytes) = Some(form) {
+    j(sym(found), λ o _ => (match o { Some(f) => Some(f), None => foreign_step_of(foreign_form(bytes)) }) = Some(form), refl)
+}
+
+theorem indexed_word_load_emitted(load: IndexedWordLoad, rest: List<BitVec(8)>):
+    decode_emitted_step_form(indexed_word_load_bytes(load) ++ rest) = Some(FormEmitted(EmitIndexedWordLoad(load))) {
     let base = load.base.gpr();
     let index = load.index.gpr();
     let d = load.destination;
@@ -742,6 +815,12 @@ theorem indexed_word_load_form_complete(load: IndexedWordLoad, rest: List<BitVec
                 None => None,
                 Some(b) => Some(FormEmitted(EmitIndexedWordLoad(IndexedWordLoad(destination := d, base := b, index := load.index)))),
             }) = Some(FormEmitted(EmitIndexedWordLoad(load))), refl)))))
+}
+
+theorem indexed_word_load_form_complete(load: IndexedWordLoad, rest: List<BitVec(8)>):
+    decode_step_form(indexed_word_load_bytes(load) ++ rest) = Some(FormEmitted(EmitIndexedWordLoad(load))) {
+    emitted_step_complete(indexed_word_load_bytes(load) ++ rest, FormEmitted(EmitIndexedWordLoad(load)),
+        indexed_word_load_emitted(load, rest))
 }
 
 theorem word_store_form_complete(store: WordStore, rest: List<BitVec(8)>):

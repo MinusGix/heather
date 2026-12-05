@@ -381,7 +381,7 @@ fn compare_report(functions: List<Function>, counts: List<Nat>, placement: List<
 // 17 the frame-slot moves heading it).
 // Empty where the body emits.
 // An instruction as numbers: its kind (0 a word node, 1 a load, 2 a store,
-// 3 and 4 a reference's load and store, 5 an offset, 6 a copy) and its
+// 3 and 4 a reference's load and store, 5 an offset, 6 a copy, 7 a new block) and its
 // fields.
 fn instr_shown(instr: Instr) → List<Nat> {
     match instr {
@@ -392,6 +392,7 @@ fn instr_shown(instr: Instr) → List<Nat> {
         StoreRef(place, value) => [4, place, value],
         Offset(output, place, amount) => [5, output, place, amount],
         Copy(target, source, length) => [6, target, source, length],
+        Alloc(output, length, fill) => [7, output, length, fill],
     }
 }
 

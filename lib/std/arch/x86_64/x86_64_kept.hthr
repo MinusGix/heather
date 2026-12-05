@@ -68,6 +68,17 @@ fn Instruction::writes(self instruction: Instruction) → Option<Gpr> {
         MulR(_) => Some(Rax),
         DivR(_) => Some(Rax),
         ShiftCl(_, destination) => Some(destination),
+        Endbr64 => None,
+        Lea(destination, _) => Some(destination),
+        Cmov(_, destination, _) => Some(destination),
+        Alu32Low(op, destination, _) => match op { Cmp32 => None, Test32 => None, _ => Some(destination.gpr()) },
+        MovRI32Low(destination, _) => Some(destination.gpr()),
+        TestRI32(_, _) => None,
+        Test32RI(_, _) => None,
+        TestRI8(_, _) => None,
+        ExtendRex(_, _, destination, _) => Some(destination),
+        ExtendLow(_, destination, _) => Some(destination.gpr()),
+        Movsxd(destination, _) => Some(destination),
     }
 }
 
@@ -166,6 +177,33 @@ theorem execute_spares<M>(instruction: Instruction, s: MachineState<M>, query: G
         },
         ShiftCl(op, destination) => write_spares(destination, query,
             op.by(read_gpr(destination, s.gprs), cl_count(s.gprs)), s.gprs),
+        Endbr64 => λ _ => refl,
+        Lea(destination, address) => write_spares(destination, query, lea_value(address, s.gprs), s.gprs),
+        Cmov(cc, destination, source) => write_spares(destination, query,
+            cmov_value(condition_holds(cc, s.flags), read_gpr(source, s.gprs), read_gpr(destination, s.gprs)), s.gprs),
+        Alu32Low(op, destination, source) => {
+            let left = low32(read_gpr(destination.gpr(), s.gprs));
+            let right = low32(read_gpr(source.gpr(), s.gprs));
+            match op {
+                Mov32 => write_spares(destination.gpr(), query, widen32(right), s.gprs),
+                Add32 => write_spares(destination.gpr(), query, widen32(left.add(right)), s.gprs),
+                Sub32 => write_spares(destination.gpr(), query, widen32(left.sub(right)), s.gprs),
+                And32 => write_spares(destination.gpr(), query, widen32(left.band(right)), s.gprs),
+                Or32 => write_spares(destination.gpr(), query, widen32(left.bor(right)), s.gprs),
+                Xor32 => write_spares(destination.gpr(), query, widen32(left.bxor(right)), s.gprs),
+                Cmp32 => λ _ => refl,
+                Test32 => λ _ => refl,
+            }
+        },
+        MovRI32Low(destination, immediate) => write_spares(destination.gpr(), query, widen32(immediate), s.gprs),
+        TestRI32(_, _) => λ _ => refl,
+        Test32RI(_, _) => λ _ => refl,
+        TestRI8(_, _) => λ _ => refl,
+        ExtendRex(kind, wide, destination, source) => write_spares(destination, query,
+            extend_value(kind, wide, read_gpr(source, s.gprs)), s.gprs),
+        ExtendLow(kind, destination, source) => write_spares(destination.gpr(), query,
+            extend_value(kind, False, legacy_source(kind, source, s.gprs)), s.gprs),
+        Movsxd(destination, source) => write_spares(destination, query, low32(read_gpr(source, s.gprs)).sign_extend(32), s.gprs),
     }
 }
 

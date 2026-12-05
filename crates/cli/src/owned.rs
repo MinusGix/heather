@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    match compile_in(&cwd, args, None, &mut stdout, &mut stderr) {
+    match compile_in(&cwd, args, None, false, &mut stdout, &mut stderr) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
             eprintln!("{error}");
@@ -78,15 +78,14 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-pub(crate) fn run_in_daemon(
-    cwd: &Path,
-    args: &[String],
-    daemon: &NativeDaemonCtx<'_>,
-) -> (u8, String, String) {
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let code = match compile_in(cwd, args, Some(daemon), &mut out, &mut err) {
+fn owned_daemon_response(
+    result: Result<(), String>,
+    out: Vec<u8>,
+    mut err: Vec<u8>,
+) -> Option<(u8, String, String)> {
+    let code = match result {
         Ok(()) => 0,
+        Err(error) if error == crate::native::FAST_LANE_MISS => return None,
         Err(error) if error.starts_with("usage: ") => {
             let _ = writeln!(err, "{error}");
             2
@@ -100,11 +99,33 @@ pub(crate) fn run_in_daemon(
             1
         }
     };
-    (
+    Some((
         code,
         String::from_utf8_lossy(&out).into_owned(),
         String::from_utf8_lossy(&err).into_owned(),
-    )
+    ))
+}
+
+pub(crate) fn run_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> (u8, String, String) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = compile_in(cwd, args, Some(daemon), false, &mut out, &mut err);
+    owned_daemon_response(res, out, err).expect("non-vouched-only compile_in never returns FAST_LANE_MISS")
+}
+
+pub(crate) fn try_vouched_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> Option<(u8, String, String)> {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = compile_in(cwd, args, Some(daemon), true, &mut out, &mut err);
+    owned_daemon_response(res, out, err)
 }
 
 struct Options {
@@ -227,10 +248,14 @@ fn compile_in(
     cwd: &Path,
     args: &[String],
     daemon: Option<&NativeDaemonCtx<'_>>,
+    vouched_only: bool,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     let o = options_in(cwd, args)?;
+    if vouched_only && (!o.certify || o.freshness != ImageFreshness::Exact || o.cache.is_none()) {
+        return Err(crate::native::FAST_LANE_MISS.into());
+    }
     let imports: Vec<&str> = IMPORTS.iter().chain(REFUSAL_IMPORTS).chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     let (sources, source_hashes, base_len) = match daemon {
         Some(d) => {
@@ -350,9 +375,15 @@ fn compile_in(
                 let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
                 let voucher = crate::native::cert_voucher_key(&keys, &cert_module_name, &certificate_text);
                 let vouched = gate.admits_replay(&voucher);
+                if vouched_only && !vouched {
+                    return Err(crate::native::FAST_LANE_MISS.into());
+                }
                 (defs, lowered, params, results, signature, certificate_text, Some(voucher), vouched)
             }
             cached => {
+            if vouched_only {
+                return Err(crate::native::FAST_LANE_MISS.into());
+            }
             let (mut defs, lowered, params, results, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging))) = cached {
                 // Ensure the source closure itself is loaded & checked even on
                 // `--no-certify` or when the voucher did not apply.
@@ -1228,7 +1259,7 @@ fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
             5 => format!("takes a length as a {} word: lengths are 64-bit", width(c)),
             6 => "takes a view of a word".into(),
             7 => "takes a part that is not a word".into(),
-            8 => "makes a fresh sequence (an allocation)".into(),
+            8 => "makes a fresh sequence other than of bytes at a `u64` count (the one allocation placed)".into(),
             9 => format!("calls {}, a primitive or a function outside the fragment", routine_name(c)),
             10 => "steps through a place that is not laid out (an index that is not a word variable, or a part its type does not have)".into(),
             11 => format!("makes a value with no layout at the bytes level{}", if c == 0 { " (a `Nat`)" } else { "" }),

@@ -1,0 +1,50 @@
+// Mode 1, spec in the middle (stage D3 of
+// docs/native/verified-drop-in-equivalence-design.md): a clean
+// specification, an `owned fn` proved to meet it here, and the lemma a
+// foreign object's proof meets it through. Neither side is compared with
+// the other instruction by instruction: each meets `max_spec`, and the
+// equivalence is one `trans`.
+//
+// - Heather's side: `max_u64` below, compiled and certified by
+//   `heather compile-owned mode1.hthr max_u64 --asm max_u64.s`, whose
+//   certificate carries the unconditional `EndToEnd` from this source to its
+//   bytes (docs/native/owned-native-cli.md §2).
+// - The foreign side: GCC -O2's `max_u64` from C (`a > b ? a : b`), read by
+//   `heather lift-obj` and checked through the model's encoder; its
+//   `Site::Returns` contract reduces RAX to the C object's own register
+//   effect, which `max_spec_by_borrow` meets. `crates/cli/tests/native_lift_obj.rs`
+//   (`lift_obj_mode1_meets_the_owned_fn`) writes that module, states the
+//   equivalence and checks it with no axioms, and checks a mutated C object
+//   (the comparison the wrong way round) is refused with a concrete witness.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import owned;
+
+// The specification: the larger of two unsigned words.
+fn max_spec(a, b: u64) → u64 { if b < a { a } else { b } }
+
+theorem max_spec_left(a, b: u64, h: b < a): max_spec(a, b) = a { max_spec::True(a, b, h) }
+theorem max_spec_right(a, b: u64, h: ¬(b < a)): max_spec(a, b) = b { max_spec::False(a, b, h) }
+
+// Heather's side: an `owned fn` with the C function's signature.
+owned fn max_u64(a, b: u64) → u64 {
+    if b < a { a } else { b }
+}
+
+theorem max_u64_val(): max_u64(3, 9) = 9 { refl }
+theorem max_u64_meets_spec(a, b: u64): max_u64(a, b) = max_spec(a, b) { refl }
+
+// The specification as a machine reads it: `cmp b, a` sets CF to the
+// borrow of `b - a`, and a conditional move on `!CF` (`cmovae`) keeps `b`.
+// Stated as a `match` on the bit, so a lifted program's register effect,
+// which reduces to one by `refl`, meets it by `trans`.
+fn select(condition: Bool, taken, kept: u64) → u64 { match condition { True => taken, False => kept } }
+
+theorem max_spec_by_borrow(a, b: u64): max_spec(a, b) = select(!b.borrow_sub_bit(a), b, a) {
+    match hb: b.borrow_sub_bit(a) {
+        True => max_spec_left(a, b, BitVec::borrow_sub_bit_true_iff(64, b, a).mp(hb)),
+        False => max_spec_right(a, b, λ p => absurd(trans(sym(hb), BitVec::borrow_sub_bit_true_iff(64, b, a).mpr(p)))),
+    }
+}

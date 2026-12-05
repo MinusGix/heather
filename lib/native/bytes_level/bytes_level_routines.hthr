@@ -1206,6 +1206,7 @@ theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File,
         },
         Offset(output, place, amount) => emit_word_nodes_grows(saves, prog, file, [Add(64, output, place, amount)], placement, names),
         Copy(_, _, _) => trivial,
+        Alloc(_, _, _) => trivial,
     }
 }
 
