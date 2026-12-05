@@ -56,12 +56,10 @@ pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     //   argument and writable (`Lendable::apart`, `WritesLent`): `parent` is a
     //   `&mut` borrow, which nothing else holds for the call. Sequences lent
     //   to read may share memory, as `Lendable` lets them.
-    // - the arguments meet the precondition (`spec_pres`): coded at their
-    //   signature, which a Rust word or slice is, the program's loops ending,
-    //   which its `decreases` clauses prove, and what the ownership check
-    //   owes. That is not stated in closed form
-    //   (issues/owned-linked-closed-form-precondition.md); the tests in
-    //   `tests/` check the gap against an independent reference.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
@@ -84,12 +82,10 @@ pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     //   argument and writable (`Lendable::apart`, `WritesLent`): `parent` is a
     //   `&mut` borrow, which nothing else holds for the call. Sequences lent
     //   to read may share memory, as `Lendable` lets them.
-    // - the arguments meet the precondition (`spec_pres`): coded at their
-    //   signature, which a Rust word or slice is, the program's loops ending,
-    //   which its `decreases` clauses prove, and what the ownership check
-    //   owes. That is not stated in closed form
-    //   (issues/owned-linked-closed-form-precondition.md); the tests in
-    //   `tests/` check the gap against an independent reference.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.

@@ -4,6 +4,7 @@
 # C: uint64_t uf_union(uint64_t *parent, uint64_t parent_len, uint64_t n, uint64_t a, uint64_t b);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
 # stack: 928 bytes below the return address (the shim's 56 and the entry's room 872); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# precondition: closed (`owned_union_find_tests_uf_union_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text
 	.globl uf_union
