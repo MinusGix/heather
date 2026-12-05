@@ -25,7 +25,7 @@
 // walking its own bodies with the rules at the end of this file (`wk_`,
 // `mc_`, `od_`), once per program, and concludes `SpecTotal` (`spec_total`);
 // `heather compile-owned`'s certificate restates a source's
-// `<function>_pres_total` (owned_union_find_pres.hthr is the worked case).
+// `<function>_pres_total` (owned_union_find_pres_tests.hthr is the worked case).
 import logic;
 import bool;
 import nat;

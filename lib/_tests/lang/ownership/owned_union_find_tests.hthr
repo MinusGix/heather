@@ -40,7 +40,7 @@ import owned;
 import owned_laws;
 import owned_spec;
 import spec_closed;
-import owned_union_find_pres;
+import owned_union_find_pres_tests;
 
 // ---------------------------------------------------------------------------
 // 1. The program.
@@ -92,7 +92,7 @@ theorem uf_union_placed(): owned::place_prog_ok(uf_union::schema, uf_union::prog
 
 // The level-2 specification's precondition holds at every argument list a
 // caller can pass, coded and with lengths that fit a word
-// (owned_union_find_pres.hthr walks the programs): the theorems the linked
+// (owned_union_find_pres_tests.hthr walks the programs): the theorems the linked
 // exports' certificates name (`<function>_pres_total`).
 theorem uf_find_pres_total(): SpecTotal(spec_tys(uf_find::schema), spec_strs(uf_find::schema), owned::program_fns(uf_find::program), spec_dflt(uf_find::schema)) { find_prog_total() }
 theorem uf_union_pres_total(): SpecTotal(spec_tys(uf_union::schema), spec_strs(uf_union::schema), owned::program_fns(uf_union::program), spec_dflt(uf_union::schema)) { union_prog_total() }

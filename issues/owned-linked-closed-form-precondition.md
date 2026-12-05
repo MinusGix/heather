@@ -48,7 +48,7 @@ comment names this as the one premise taken on the program's shape.
   Smallness is generic (`sm_stmt`, `sm_mean` over `sc_shallow` bodies and an
   `ElemsSmall` schema); the file's rules (`wk_`, `mc_`, `od_`) discharge
   `Closed`'s obligations by walking a body.
-  `lib/_tests/lang/ownership/owned_union_find_pres.hthr` walks `uf_find`'s and
+  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` walks `uf_find`'s and
   `uf_union`'s programs (ranks: fuel, `n + 1`, `n + 2`), and
   `owned_union_find_tests.hthr` restates them at the published programs
   (`uf_find_pres_total`, `uf_union_pres_total`, by conversion).

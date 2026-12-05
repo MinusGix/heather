@@ -183,7 +183,7 @@ meaning reaches is of such arguments at a smaller `rank` (a loop's
 verdict owes holds given smaller callees; `spec_closed.hthr`'s rules
 (`wk_`, `mc_`, `od_`) discharge these over a body by walking it, for bodies
 whose writes keep lengths (`sc_shallow`) over a schema whose sequences hold
-words (`ElemsSmall`). `lib/_tests/lang/ownership/owned_union_find_pres.hthr`
+words (`ElemsSmall`). `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr`
 is the worked case (`uf_find`, `uf_union`). Without such a theorem the
 certificate states none, and the `.s` file says the precondition is open.
 Records and lists of non-word elements are opaque in the lawful schema

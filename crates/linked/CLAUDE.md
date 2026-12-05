@@ -28,7 +28,7 @@ repository root.
   parameter list is written by hand. The wrapper is safe only where the
   source proves `<function>_pres_total` (`SpecTotal`: the precondition at
   every argument a caller can pass, restated by the certificate;
-  `lib/_tests/lang/ownership/owned_union_find_pres.hthr` is the worked
+  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` is the worked
   case), and `unsafe` otherwise. Records, `move`d sequences, view
   answers and guarded programs are refused by name
   (`docs/native/owned-native-cli.md` §7). `src/union_find.rs` is the first
