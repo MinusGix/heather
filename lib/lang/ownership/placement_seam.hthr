@@ -516,7 +516,11 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             Nil => e.get(p.root).map(λ c => [c]),
             Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         },
-        Stmt::Fresh(_, _, _) => None,
+        // A fresh sequence of one-byte elements at a 64-bit count (`Alloc`).
+        Stmt::Fresh(c, n, v) => e.get(n).and_then(λ cn => e.get(v).and_then(λ cv => match Shape::layout(tys, strs, c) {
+            LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+            LRecord(_) => None, LNone => None,
+        })),
         Stmt::Call(g, _, _) => match prim(g) || !Sig::fragment(tys, strs, sigs(g)) {
             True => None,
             False => Some((sigs(g)).results.map(λ r => r.code) ++ (sigs(g)).written().map(λ i => (sigs(g)).params.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat)))),
