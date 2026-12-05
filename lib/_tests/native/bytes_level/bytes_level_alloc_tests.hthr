@@ -5,11 +5,15 @@
 // a row at the next two numbers; a store into it where the run may write
 // it, stuck where it may not; validity's kinds; the renaming theorem's
 // premise (`Program::allocates`); a canonical heap kept; and the lowering
-// refusing the node (no compiled program changes until Stage 5).
+// refusing the node (no compiled program changes until Stage 5). Stage 5's
+// pieces so far: the arena's prophecy, nothing without an arena and
+// nothing of a heap with no arena blocks, and the bump code's registers.
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_canonical;
 import bytes_level_lower;
+import bytes_level_arena;
+import bytes_level_alloc;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -128,3 +132,23 @@ theorem alloc_not_lowered(): (Instr::Alloc(2, 0, 1)).emit(0, Start, File::empty(
 // Control: an offset, its neighbour in the leaf, is lowered.
 theorem offset_lowered(): ((Instr::Offset(4, 2, 3)).emit(0, Start, File::empty().write(Rdi, Some(Held(2, Word))).write(Rsi, Some(Held(3, Word))),
     [Into(Rax)], 0)).is_some() = True { refl }
+
+// ---------------------------------------------------------------------------
+// The arena's prophecy and the bump's registers (Stage 5)
+
+// With no arena the prophecy says nothing.
+theorem no_arena_consistent(spans: Spans, h: Heap): ArenaConsistent(spans, None, h) { trivial }
+
+// Nor of a heap whose blocks are all before the arena's first.
+theorem before_arena_consistent(spans: Spans, a: Arena, h: Heap, before: h.blocks.len() <= a.first): Consistent(spans, a, h) {
+    λ b low short => { let never: False = { omega }; false_elim(never) }
+}
+
+// The bump's three registers apart, its scratch a plain store base.
+theorem bump_code_fits(): AllocCode(Rax, Rcx, Rdx, BitVec::zero(), BitVec::zero()).fits() = True { refl }
+
+// Control: the output and the scratch one register.
+theorem bump_code_shared_refused(): AllocCode(Rax, Rax, Rdx, BitVec::zero(), BitVec::zero()).fits() = False { refl }
+
+// Control: RSP as the scratch, a base no plain store takes.
+theorem bump_code_rsp_refused(): AllocCode(Rax, Rsp, Rdx, BitVec::zero(), BitVec::zero()).fits() = False { refl }
