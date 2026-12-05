@@ -1,0 +1,215 @@
+// Flat enums and packed records in `owned fn`s
+// (issues/owned-packed-records-and-enums-in-buffers.md):
+//
+// - a flat enum (constructors without fields) is a `u64`, its constructor's
+//   position; a multi-arm `match` on one reflects to a chain of `==` tests
+//   (`Join(TEq(…))`), an arm a `_` covers tested once, as the default;
+// - a `List<R>` of a record of words of one width is packed: `R`'s words
+//   end to end (`DList` of that word), record `i`'s field `f` at word
+//   `stride * i + f`. A record read from it is its parts (each field a
+//   load), one written into it a store of each; past its record count
+//   (`len / stride`) a read answers its default and a write does nothing,
+//   as `nth`/`put` do.
+//
+// Each is placed and run at the bytes level, with no axiom: the placement
+// is the one every list of words takes, so its soundness is theirs.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+fn answers(n: Nat, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+fn wrote(blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+// A `u64` in a block: eight little-endian bytes (here below 256).
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+// ---------------------------------------------------------------------------
+// 1. Flat enums and `match`
+
+inductive TokKind { Ident, Num, Punct, Space }
+
+owned fn weight(k: TokKind) → u64 {
+    match k { Ident => 10, Num => 20, Punct => 30, Space => 40 }
+}
+
+// The arms a `_` covers are its default, tested by none: one test each for
+// `Ident` and `Num`.
+owned fn wordish(k: TokKind) → u64 {
+    match k { Ident => 1, Num => 1, _ => 0 }
+}
+
+// A constructor is its position: `Space` is the word 3.
+owned fn classify(b: u8) → TokKind {
+    if b == 32 { Space } else if b < 58 && 47 < b { Num } else if 96 < b && b < 123 { Ident } else { Punct }
+}
+
+theorem weight_ir(): weight::ir.body =
+    Do(Stmt::Lit(WBits(64), 0), Join(TEq(Arg(0), Var::Loc(0)), Do(Stmt::Lit(WBits(64), 10), Ret([Var::Loc(0)])),
+        Do(Stmt::Lit(WBits(64), 1), Join(TEq(Arg(0), Var::Loc(0)), Do(Stmt::Lit(WBits(64), 20), Ret([Var::Loc(0)])),
+            Do(Stmt::Lit(WBits(64), 2), Join(TEq(Arg(0), Var::Loc(0)), Do(Stmt::Lit(WBits(64), 30), Ret([Var::Loc(0)])),
+                Do(Stmt::Lit(WBits(64), 40), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 30), Ret([Var::Loc(0)])))),
+            Do(Stmt::Lit(WBits(64), 20), Ret([Var::Loc(0)])))),
+        Do(Stmt::Lit(WBits(64), 10), Ret([Var::Loc(0)])))) { refl }
+
+theorem wordish_ir(): wordish::ir.body =
+    Do(Stmt::Lit(WBits(64), 0), Join(TEq(Arg(0), Var::Loc(0)), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])),
+        Do(Stmt::Lit(WBits(64), 1), Join(TEq(Arg(0), Var::Loc(0)), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])),
+            Do(Stmt::Lit(WBits(64), 0), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])))),
+        Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])))) { refl }
+
+// The enum is a `u64` parameter and result.
+theorem weight_sig(): weight::ir.sig = Sig([body::Param(SWord(WBits(64)), ByTake)], [Result(SWord(WBits(64)), OFresh)]) { refl }
+theorem classify_sig(): classify::ir.sig.results = [Result(SWord(WBits(64)), OFresh)] { refl }
+
+theorem weight_checked(): owned::check_ok(weight::schema, weight::ir) = True { weight::checked }
+theorem weight_placed(): owned::place_ok(weight::schema, weight::ir) = True { weight::placed }
+theorem wordish_placed(): owned::place_ok(wordish::schema, wordish::ir) = True { wordish::placed }
+theorem classify_placed(): owned::place_ok(classify::schema, classify::ir) = True { classify::placed }
+
+theorem weight_val(): weight(Punct) = 30 { refl }
+theorem wordish_val(): wordish(Space) = 0 { refl }
+
+// The bytes level's run at each constructor's word.
+theorem weight_runs_ident(): runs(weight::schema, [weight::ir], λ _ => False, 8, [word(0)], Nil) = answers(10, Nil) { refl }
+theorem weight_runs_punct(): runs(weight::schema, [weight::ir], λ _ => False, 8, [word(2)], Nil) = answers(30, Nil) { refl }
+theorem weight_runs_space(): runs(weight::schema, [weight::ir], λ _ => False, 8, [word(3)], Nil) = answers(40, Nil) { refl }
+theorem wordish_runs_num(): runs(wordish::schema, [wordish::ir], λ _ => False, 8, [word(1)], Nil) = answers(1, Nil) { refl }
+theorem wordish_runs_space(): runs(wordish::schema, [wordish::ir], λ _ => False, 8, [word(3)], Nil) = answers(0, Nil) { refl }
+theorem classify_runs_digit(): runs(classify::schema, [classify::ir], λ _ => False, 8, [word(55)], Nil) = answers(1, Nil) { refl }
+theorem classify_runs_space(): runs(classify::schema, [classify::ir], λ _ => False, 8, [word(32)], Nil) = answers(3, Nil) { refl }
+theorem classify_runs_other(): runs(classify::schema, [classify::ir], λ _ => False, 8, [word(43)], Nil) = answers(2, Nil) { refl }
+
+theorem weight_lowers(): lowers(weight::schema, [weight::ir]) = True { refl }
+theorem classify_lowers(): lowers(classify::schema, [classify::ir]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Packed records: `List<Tok>` is `Tok`'s three words end to end
+
+record Tok { kind: TokKind, start: u64, end: u64 }
+
+fn tok(k, s, e: Nat) → List<u8> { le64(k) ++ le64(s) ++ le64(e) }
+
+// A read: record `i`'s words, or the default's past the count.
+owned fn span_of(toks: List<Tok>, i: u64) → u64 {
+    let t = toks.nth(i.toNat()).unwrap_or(Tok(Space, 0, 0));
+    t.end - t.start
+}
+
+// A write of a record built whole.
+owned fn set_tok(toks: &mut List<Tok>, i, s, e: u64) {
+    toks[i.toNat()] := Tok(Num, s, e);
+}
+
+// The record count: the length in words over three.
+owned fn tok_count(toks: List<Tok>) → u64 { toks.len_u64() }
+
+// A `match` on a field read from a packed list, in a loop.
+owned fn weigh(toks: List<Tok>, n: u64) → u64 {
+    let mut w: u64 = 0;
+    for i in 0..n {
+        let t = toks.nth(i.toNat()).unwrap_or(Tok(Space, 0, 0));
+        w := w + match t.kind { Ident => 1, Num => 100, _ => 10000 };
+    }
+    w
+}
+
+// Read, then written back changed, each record in place.
+owned fn shift_toks(toks: &mut List<Tok>, n, d: u64) {
+    for i in 0..n {
+        let t = toks.nth(i.toNat()).unwrap_or(Tok(Space, 0, 0));
+        toks[i.toNat()] := Tok(t.kind, t.start + d, t.end + d);
+    }
+}
+
+// The list is a sequence of `u64`s (its words) in the schema.
+theorem span_of_param(): span_of::schema.nth(1) = Some(DList(SWord(WBits(64)))) { refl }
+
+theorem span_of_checked(): owned::check_ok(span_of::schema, span_of::ir) = True { span_of::checked }
+theorem span_of_placed(): owned::place_ok(span_of::schema, span_of::ir) = True { span_of::placed }
+theorem set_tok_placed(): owned::place_ok(set_tok::schema, set_tok::ir) = True { set_tok::placed }
+theorem tok_count_placed(): owned::place_ok(tok_count::schema, tok_count::ir) = True { tok_count::placed }
+theorem weigh_checked(): owned::check_prog_ok(weigh::schema, weigh::program, [True, True]) = True { weigh::checked }
+theorem weigh_placed(): owned::place_prog_ok(weigh::schema, weigh::program) = True { weigh::placed }
+theorem shift_toks_checked(): owned::check_prog_ok(shift_toks::schema, shift_toks::program, [True, True]) = True { shift_toks::checked }
+theorem shift_toks_placed(): owned::place_prog_ok(shift_toks::schema, shift_toks::program) = True { shift_toks::placed }
+
+theorem span_of_val(): span_of([Tok(Ident, 2, 9)], 0) = 7 { refl }
+theorem shift_toks_val(): shift_toks([Tok(Ident, 0, 3), Tok(Num, 4, 6)], 2, 10).after = [Tok(Ident, 10, 13), Tok(Num, 14, 16)] { refl }
+
+// Two records, six words. Record 1 spans 4..9; record 2 is past the
+// count, so its default `Tok(Space, 0, 0)` spans nothing.
+theorem span_of_runs(): runs(span_of::schema, [span_of::ir], λ _ => False, 8, [block(0), word(6), word(1)], [tok(0, 0, 3) ++ tok(1, 4, 9)])
+    = answers(5, [tok(0, 0, 3) ++ tok(1, 4, 9)]) { refl }
+theorem span_of_runs_past(): runs(span_of::schema, [span_of::ir], λ _ => False, 8, [block(0), word(6), word(2)], [tok(0, 0, 3) ++ tok(1, 4, 9)])
+    = answers(0, [tok(0, 0, 3) ++ tok(1, 4, 9)]) { refl }
+
+theorem tok_count_runs(): runs(tok_count::schema, [tok_count::ir], λ _ => False, 8, [block(0), word(6)], [tok(0, 0, 3) ++ tok(1, 4, 9)])
+    = answers(2, [tok(0, 0, 3) ++ tok(1, 4, 9)]) { refl }
+
+// Record 1 written whole; record 5 is past the count, nothing written.
+theorem set_tok_runs(): runs(set_tok::schema, [set_tok::ir], λ b => b.same(0), 8, [block(0), word(6), word(1), word(20), word(30)],
+        [tok(0, 0, 3) ++ tok(2, 4, 9)])
+    = wrote([tok(0, 0, 3) ++ tok(1, 20, 30)]) { refl }
+theorem set_tok_runs_past(): runs(set_tok::schema, [set_tok::ir], λ b => b.same(0), 8, [block(0), word(6), word(5), word(20), word(30)],
+        [tok(0, 0, 3) ++ tok(2, 4, 9)])
+    = wrote([tok(0, 0, 3) ++ tok(2, 4, 9)]) { refl }
+
+theorem weigh_runs(): runs(weigh::schema, weigh::program, λ _ => False, 8, [block(0), word(9), word(3)],
+        [tok(0, 0, 1) ++ tok(1, 2, 3) ++ tok(2, 3, 4)])
+    = answers(10101, [tok(0, 0, 1) ++ tok(1, 2, 3) ++ tok(2, 3, 4)]) { refl }
+
+theorem shift_toks_runs(): runs(shift_toks::schema, shift_toks::program, λ b => b.same(0), 8, [block(0), word(6), word(2), word(10)],
+        [tok(0, 0, 3) ++ tok(1, 4, 6)])
+    = wrote([tok(0, 10, 13) ++ tok(1, 14, 16)]) { refl }
+
+theorem span_of_lowers(): lowers(span_of::schema, [span_of::ir]) = True { refl }
+// A write's lowering (its plan searched in the kernel) is past one
+// declaration's fuel here; `heather compile-owned` stages it
+// (examples/owned-native/records.hthr, crates/cli/tests/native_owned.rs).
+
+// A packed list's words are not its elements: an operation read word by
+// word is refused, by name.
+// expect-error: `for … in` on a list of records is not reflected
+owned fn bad_walk(toks: List<Tok>) → u64 {
+    let mut n: u64 = 0;
+    for t in toks {
+        n := n + t.end;
+    }
+    n
+}

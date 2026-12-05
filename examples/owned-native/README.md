@@ -69,6 +69,24 @@ hash-bucket histogram (`buckets`, `key % cap` for any `cap`) and `div32` on
 heather compile-owned examples/owned-native/arith.hthr gcd --run --arg 1071 --arg 462
 ```
 
+`records.hthr` holds tokens as records and their kinds as an enum:
+`lex_toks` is `lex_tokens` writing one `List<Tok>` (`record Tok { kind:
+TokKind, start: u64, end: u64 }`) instead of three parallel arrays, its
+kinds a flat `inductive TokKind { Word, Digits, Other }`, `score`
+weighs each token by a `match` on its kind, and `empty_words` reads and
+rewrites records in place. A flat enum is a `u64` (its
+constructor's position) and a multi-arm `match` on it a chain of `==`
+tests; a list of records of words of one width is packed, the records'
+words end to end, so `--arg zeros:24` is room for eight tokens and the
+report shows each token as its three words.
+
+```sh
+heather compile-owned examples/owned-native/records.hthr lex_toks --report --run \
+    --arg 'str:ab 123+x' --arg zeros:24
+# ran: answer [4]
+# ran: toks = [0, 0, 2, 1, 3, 6, 2, 6, 7, 0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+```
+
 `dropin.hthr` holds `memchr8`, a byte scan proved against a recursive
 specification (`first_index`) with no axioms: the core of a drop-in
 `memchr` (docs/native/verified-drop-in-equivalence-design.md, stage D0).
