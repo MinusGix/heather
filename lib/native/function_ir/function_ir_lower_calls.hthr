@@ -743,7 +743,7 @@ fn Lending::lend(self lending: Lending, views: List<View>, values: Valuation()) 
 
 // The buffers as spans of memory (x86_64_lending).
 fn Lending::spans(self lending: Lending) → Spans {
-    Spans(λ (b: Nat) => address_of(lending.addresses, b), λ (b: Nat) => buffer_bytes(lending.buffers, b).len(), lending.written)
+    Spans(λ (b: Nat) => address_of(lending.addresses, b), λ (b: Nat) => buffer_bytes(lending.buffers, b).len(), lending.written, None)
 }
 
 // Every buffer is lent to a call entered at `i`: its bytes read at its
@@ -772,6 +772,7 @@ theorem in_memory_injected<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
         sizes := λ b => j(sym(held(b).left), λ x _ => x <= buffer_bytes(lending.buffers, b).len(), buffer_bytes(lending.buffers, b).len().le_refl()),
         bytes := λ b k inside _ _ => held(b).right.right(k, inside),
         refs := trivial,
+        arena := trivial,
     )
 }
 
@@ -923,7 +924,7 @@ theorem Stack::in_memory_span<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<
     let stored = loan.store_injected(Heap::of(now), memory, in_memory_injected(stack, lending, now, memory, held), loc, written, inside, bytes, ok);
     injected_in_memory(lending, loan, store_span(now, b, k, bytes), stack.writes.store(memory, lending.spans().byte(b, k), bytes),
         stored.same_bytes(Heap::of(store_span(now, b, k, bytes)), λ c => sym(Heap::of_store(now, loc, bytes, omega(inside, held(b).left), c)), refl,
-            λ c j => refl),
+            λ c j => refl, refl),
         λ c => trans(Heap::of(now).placed_len(loc, Piece::plain(bytes), omega(fits, held(b).left), c), held(c).left))
 }
 
