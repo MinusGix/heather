@@ -1062,6 +1062,7 @@ async function startSuiteDaemon(heather, config, simCpus = null) {
       try { child.kill("SIGTERM"); } catch {}
     }
     rmSync(socket, { force: true });
+    rmSync(`${socket}.fallback.lock`, { force: true });
   };
   if (exited || !existsSync(socket)) {
     stop();
@@ -1166,10 +1167,11 @@ async function main() {
   }
   const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, sim.availKib);
   const smallHost = hostCores <= 4 || (startAvailKib !== null && startAvailKib < 16 * 1024 * 1024);
+  const smallBuildJobs = hostCores >= 4 && (startAvailKib === null || startAvailKib >= 9 * 1024 * 1024) ? "3" : "2";
   const extraEnv = {
     ...(declsDir ? { HEATHER_TIMINGS_DIR: resolve(declsDir) } : {}),
     ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
-    ...(!process.env.HEATHER_LIBRARY_BUILD_JOBS && smallHost ? { HEATHER_LIBRARY_BUILD_JOBS: "2" } : {}),
+    ...(!process.env.HEATHER_LIBRARY_BUILD_JOBS && smallHost ? { HEATHER_LIBRARY_BUILD_JOBS: smallBuildJobs } : {}),
   };
   const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
   const sampler = new ProcessSampler({

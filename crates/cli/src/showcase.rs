@@ -157,9 +157,20 @@ fn compile_gate() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
     GATE.get_or_init(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()))
 }
 
+fn socket_is_live(sock: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(sock).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        sock.exists()
+    }
+}
+
 fn compile_slot_limit() -> usize {
     match std::env::var_os("HEATHER_DAEMON_SOCKET") {
-        Some(sock) if !sock.is_empty() && Path::new(&sock).exists() => 4,
+        Some(sock) if !sock.is_empty() && socket_is_live(Path::new(&sock)) => 4,
         _ => 1,
     }
 }

@@ -472,7 +472,42 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         || has_socket
         || (!is_suite_sock
             && std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty()));
-    client_request(&sock, req, &forwarded, explicit_daemon, allow_railed_spawn)
+    let resp = client_request(&sock, req, &forwarded, explicit_daemon, allow_railed_spawn);
+    if resp.is_none() && is_suite_sock && !no_daemon {
+        // The suite daemon died or refused the connection mid-run: serialize
+        // local in-process fallback across all CLI children via a lock beside
+        // the suite socket so 4+ in-flight children never OOM the host at once.
+        acquire_suite_fallback_lock(&sock);
+    }
+    resp
+}
+
+/// Hold an exclusive process-lifetime lock beside the suite daemon socket so
+/// multiple children whose daemon connection dropped fall back locally one at
+/// a time instead of stacking 3-4 GiB each in parallel.
+fn acquire_suite_fallback_lock(sock: &Path) {
+    static LOCK_FILE: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    let _ = LOCK_FILE.get_or_init(|| {
+        let mut lock_path = sock.as_os_str().to_os_string();
+        lock_path.push(".fallback.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .or_else(|_| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(std::env::temp_dir().join("heather-suite-fallback.lock"))
+            })
+            .expect("open suite fallback lock");
+        let _ = file.lock();
+        file
+    });
 }
 
 fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
@@ -1821,6 +1856,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
     struct HeavyPoolState {
         queue: HeavyQueue<DaemonJob>,
         active: usize,
+        active_native: usize,
         closed: bool,
     }
     let fast_pool = Arc::new((
@@ -1835,6 +1871,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
         Mutex::new(HeavyPoolState {
             queue: HeavyQueue::new(),
             active: 0,
+            active_native: 0,
             closed: false,
         }),
         Condvar::new(),
@@ -1941,16 +1978,24 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .name(format!("daemon-worker-{worker_id}"))
             .stack_size(16 * 1024 * 1024)
             .spawn(move || loop {
-                let (job, active_key) = {
+                let (job, active_key, is_native) = {
                     let (lock, cvar) = &*pool_w;
                     let mut st = lock.lock().unwrap();
                     loop {
-                        if let Some((mut job, key, waited_for_dup)) = st.queue.pop_ready() {
+                        let rss = current_vm_stats().map(|(rss, _)| rss);
+                        let native_cap = native_concurrency_limit(max_workers, soft_rss_bytes, rss);
+                        let allow_native = st.active_native < native_cap;
+                        if let Some((mut job, key, waited_for_dup, is_native)) =
+                            st.queue.pop_ready_with_native_limit(allow_native)
+                        {
                             if waited_for_dup {
                                 job.retry_fast_lane = true;
                             }
                             st.active += 1;
-                            break (job, key);
+                            if is_native {
+                                st.active_native += 1;
+                            }
+                            break (job, key, is_native);
                         }
                         if st.closed && st.queue.is_empty() {
                             return;
@@ -1997,6 +2042,9 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 let mut st = lock.lock().unwrap();
                 st.queue.finish_native(active_key.as_deref());
                 st.active -= 1;
+                if is_native {
+                    st.active_native -= 1;
+                }
                 cvar.notify_all();
             })
             .expect("spawn daemon worker");
@@ -2254,20 +2302,50 @@ impl<T> HeavyQueue<T> {
         Some((entry.item, entry.dedupe_key, entry.waited_for_dup))
     }
 
+    #[cfg(test)]
     fn pop_ready(&mut self) -> Option<(T, Option<String>, bool)> {
-        if !self.check.is_empty() && (self.native.is_empty() || self.consecutive_checks < 3) {
+        self.pop_ready_with_native_limit(true)
+            .map(|(item, key, waited, _)| (item, key, waited))
+    }
+
+    fn pop_ready_with_native_limit(&mut self, allow_native: bool) -> Option<(T, Option<String>, bool, bool)> {
+        if !self.check.is_empty() && (!allow_native || self.native.is_empty() || self.consecutive_checks < 3) {
             self.consecutive_checks += 1;
-            return self.check.pop_front().map(|item| (item, None, false));
+            return self.check.pop_front().map(|item| (item, None, false, false));
         }
-        if let Some(native) = self.pop_ready_native() {
+        if allow_native && let Some((item, key, waited)) = self.pop_ready_native() {
             self.consecutive_checks = 0;
-            return Some(native);
+            return Some((item, key, waited, true));
         }
         if let Some(item) = self.check.pop_front() {
             self.consecutive_checks = 0;
-            return Some((item, None, false));
+            return Some((item, None, false, false));
         }
         None
+    }
+}
+
+/// Dynamic cap on concurrent heavy native jobs inside the resident daemon:
+/// on small hosts (`soft_rss_bytes <= 5 GiB`), cap to at most 2 concurrent
+/// cold native certifications (never 3, which stacks ~9-10 GiB RSS and hits the
+/// 18 GiB address-space rail) and drop to 1 once RSS passes 75% of soft RSS;
+/// on larger hosts, run up to `max_workers` and drop to 1 once RSS >= soft RSS.
+/// Lightweight `REQ_CHECK` jobs and `fast_pool` vouched hits are unaffected.
+fn native_concurrency_limit(max_workers: usize, soft_rss_bytes: u64, current_rss_bytes: Option<u64>) -> usize {
+    let small_host = soft_rss_bytes <= 5120 * 1024 * 1024;
+    let base_cap = if small_host { max_workers.min(2) } else { max_workers };
+    let Some(rss) = current_rss_bytes else {
+        return base_cap.max(1);
+    };
+    let throttle_at = if small_host {
+        soft_rss_bytes.saturating_mul(3) / 4
+    } else {
+        soft_rss_bytes
+    };
+    if rss >= throttle_at {
+        1
+    } else {
+        base_cap.max(1)
     }
 }
 
@@ -2720,5 +2798,29 @@ Max address space         34359738368          34359738368          bytes
             super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &a),
             super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &c),
         );
+    }
+
+    #[test]
+    fn native_concurrency_limit_throttles_under_rss_pressure() {
+        let mib = 1024 * 1024;
+        // Small host (4608 MiB soft RSS, 3 workers): cap at 2 below 75% (3456 MiB), 1 above.
+        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(2000 * mib)), 2);
+        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(3500 * mib)), 1);
+        // Large host (8192 MiB soft RSS, 6 workers): allow all 6 below soft RSS, 1 above.
+        assert_eq!(super::native_concurrency_limit(6, 8192 * mib, Some(6000 * mib)), 6);
+        assert_eq!(super::native_concurrency_limit(6, 8192 * mib, Some(8200 * mib)), 1);
+    }
+
+    #[test]
+    fn heavy_queue_still_serves_checks_when_native_is_throttled() {
+        let mut q = super::HeavyQueue::new();
+        q.push_native("n1", Some("k1".into()));
+        q.push_check("c1");
+        let (j1, _, _, is_nat) = q.pop_ready_with_native_limit(false).unwrap();
+        assert_eq!((j1, is_nat), ("c1", false));
+        assert!(q.pop_ready_with_native_limit(false).is_none());
+        let (j2, k2, _, is_nat2) = q.pop_ready_with_native_limit(true).unwrap();
+        assert_eq!((j2, is_nat2), ("n1", true));
+        q.finish_native(k2.as_deref());
     }
 }

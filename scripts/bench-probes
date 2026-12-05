@@ -4,7 +4,8 @@ library, one at a time, through the `heather` binary the suite runs.
 
     scripts/bench-probes                     # measure every default case, print
     scripts/bench-probes --filter native     # the cases whose name contains it
-    scripts/bench-probes --heavy             # also the write-elf cases (a minute or more each)
+    scripts/bench-probes --fast --filter ownership  # fast <15s inner loop reusing target/cli-check-images (1 sample, time + peak RSS)
+    scripts/bench-probes --heavy             # also the elf-cold / owned-cold cases
     scripts/bench-probes --check             # compare against perf/bench/results.tsv; exit 1 if a counter grew
     scripts/bench-probes --save              # record this run's rows in perf/bench/results.tsv
     scripts/bench-probes --list              # what is in the suite, and why
@@ -43,6 +44,10 @@ Case kinds (cases.tsv `kind`):
   certificate's verdicts are stored: the floor every write-elf pays.
 - `elf-cold` (heavy): `write-elf` over a fresh copy of the store each sample,
   so the certificate is kernel-checked cold, as on a fresh box.
+- `owned-cold`: `compile-owned` over a hardlinked copy of `modules-v1/` +
+  `entries-v1.tsv` (no `native-answers/`, so read-back, lowering and
+  certification run cold while `lib/` replays warm). Measures full wall/CPU
+  and exact process peak RSS.
 - `cert`: the certificate `write-elf FILE SYMBOL` writes today, then `only`
   over its items whose names match a glob (target `SYMBOL:GLOB`). The
   write-elf is unmeasured and runs once per symbol; the certificate lands
@@ -96,13 +101,12 @@ IMAGE_COLS = ["image_decode_ns", "image_recheck_ns", "image_relocate_ns", "image
 # New counters go at the end: a row saved before one existed is shorter, and
 # `--check` skips a counter the saved row does not have.
 COUNTERS = ["eval_steps", "queries", "conv_misses", "local_subst_nodes", "shift_global_nodes", "check_terms",
-            "reduce_steps", "reduce_frames", "arena_peak_bytes"]
+            "reduce_steps", "reduce_frames", "arena_peak_bytes", "peak_rss_kib"]
 # Peaks: the case's value is the largest of its rows', not their sum.
-PEAKS = {"arena_peak_bytes"}
-# Exact for one tree, except these two: the substitution and rescoping memos
-# are keyed by node address, so what they answer (and so the nodes visited)
-# moves by a little from run to run. They are compared within this fraction.
-APPROX = {"local_subst_nodes", "shift_global_nodes"}
+PEAKS = {"arena_peak_bytes", "peak_rss_kib"}
+# Exact for one tree, except these: the substitution and rescoping memos are
+# keyed by node address, and process RSS varies slightly with allocator paging.
+APPROX = {"local_subst_nodes", "shift_global_nodes", "peak_rss_kib"}
 APPROX_TOLERANCE = 0.05
 # `time` is the headline a case is gated on: the process's CPU for a case
 # that is a whole process (warm, elf-*), the named rows' total for `only`,
@@ -189,15 +193,42 @@ def limits():
 
 
 def run(cmd, log, workers="1"):
-    """Run `cmd` under the rails; returns (exit code, CPU seconds, wall)."""
+    """Run `cmd` under the rails; returns (exit code, CPU seconds, wall, peak_rss_kib)."""
     env = dict(os.environ, HEATHER_KERNEL_WORKERS=workers)
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    start = time.time()
+    env.pop("HEATHER_DAEMON_SOCKET", None)
+    env.pop("HEATHER_SUITE_DAEMON_SOCKET", None)
+    start = time.monotonic()
     with open(log, "w") as out:
-        code = subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=env, preexec_fn=limits).returncode
-    after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
-    return code, cpu, time.time() - start
+        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=env, preexec_fn=limits)
+        _, status, ru = os.wait4(proc.pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    cpu = ru.ru_utime + ru.ru_stime
+    peak_rss_kib = int(ru.ru_maxrss // 1024) if sys.platform == "darwin" else int(ru.ru_maxrss)
+    return code, cpu, time.monotonic() - start, peak_rss_kib
+
+
+def copy_store_fast(src, dst, *, include_answers=True):
+    """Clone a cache store using hardlinks when on the same filesystem."""
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True, exist_ok=True)
+    def link_or_copy(s, d):
+        try:
+            os.link(s, d)
+        except OSError:
+            shutil.copy2(s, d)
+    for entry in src.iterdir():
+        if not include_answers and entry.name == "native-answers":
+            continue
+        target = dst / entry.name
+        if entry.is_dir():
+            shutil.copytree(entry, target, copy_function=link_or_copy)
+        else:
+            # Verdict files may be appended/rewritten during a sample; copy small
+            # metadata files and hardlink immutable .hmi images.
+            if entry.name.startswith("entries-v1"):
+                shutil.copy2(entry, target)
+            else:
+                link_or_copy(entry, target)
 
 
 def build():
@@ -223,8 +254,8 @@ def warm(binary, store, cases):
     folders = sorted(folders, key=gate_order)
     for folder in folders:
         start = time.time()
-        code, cpu, _ = run([str(binary), "check", "--cache", "--cache-dir", str(store), "--expectations", "--world", "lib", folder],
-                           WORK / "warm.log", workers=os.environ.get("HEATHER_KERNEL_WORKERS", "8"))
+        code, cpu, _, _ = run([str(binary), "check", "--no-daemon", "--cache", "--cache-dir", str(store), "--expectations", "--world", "lib", folder],
+                              WORK / "warm.log", workers=os.environ.get("HEATHER_KERNEL_WORKERS", "8"))
         print(f"  warm {folder}: {cpu:.0f} CPU-s, {time.time() - start:.0f} s{'' if code == 0 else '  FAILED, see ' + str(WORK / 'warm.log')}", flush=True)
         if code != 0:
             sys.exit(2)
@@ -256,20 +287,26 @@ def measure_rows(rows):
     return m
 
 
-def case_command(binary, case, store, out, tsv):
+def case_command(binary, case, store, out, tsv, accept_stale=False):
     kind, file, target = case["kind"], case["file"], case["target"]
     flags = case.get("flags", "").split()
+    stale = ["--accept-stale-images"] if accept_stale else []
     if kind == "only":
-        return [str(binary), "check", "--cache", "--cache-dir", str(store), "--world", "lib", *flags,
+        return [str(binary), "check", "--no-daemon", "--cache", "--cache-dir", str(store), "--world", "lib", *stale, *flags,
                 "--only", target, "--timings", str(tsv), file]
     if kind == "warm":
-        return [str(binary), "check", "--cache", "--cache-dir", str(store), "--world", "lib", *flags, "--timings", str(tsv), file]
+        return [str(binary), "check", "--no-daemon", "--cache", "--cache-dir", str(store), "--world", "lib", *stale, *flags, "--timings", str(tsv), file]
     if kind in ("elf-warm", "elf-cold"):
         # write-elf refuses an existing output, and leaves its certificate
         # beside it.
         for old in out.parent.glob(out.name + "*"):
             old.unlink()
-        return [str(binary), "write-elf", file, target, "-o", str(out), "--cache-dir", str(store), "--world", "lib", "--timings", str(tsv)]
+        return [str(binary), "write-elf", "--no-daemon", file, target, "-o", str(out), "--cache-dir", str(store), "--world", "lib", *stale, "--timings", str(tsv)]
+    if kind == "owned-cold":
+        for old in out.parent.glob(out.name + "*"):
+            old.unlink()
+        return [str(binary), "compile-owned", "--no-daemon", "--cache-dir", str(store), *stale, "--kernel-workers", "1",
+                file, target, "--elf", str(out), *flags]
     sys.exit(f"{case['name']}: unknown kind `{kind}`")
 
 
@@ -296,8 +333,8 @@ def certificate_case(binary, store, case, log):
         out.parent.mkdir(parents=True, exist_ok=True)
         for old in out.parent.glob(out.name + "*"):
             old.unlink()
-        cmd = [str(binary), "write-elf", case["file"], symbol, "-o", str(out), "--cache-dir", str(store), "--world", "lib"]
-        code, _, _ = run(cmd, log, workers=os.environ.get("HEATHER_KERNEL_WORKERS", "8"))
+        cmd = [str(binary), "write-elf", "--no-daemon", case["file"], symbol, "-o", str(out), "--cache-dir", str(store), "--world", "lib"]
+        code, _, _, _ = run(cmd, log, workers=os.environ.get("HEATHER_KERNEL_WORKERS", "8"))
         written = out.with_suffix(".certificate.hthr")
         if code != 0 or not written.exists():
             return {"error": f"write-elf {symbol} failed (exit {code}), see {log}"}
@@ -313,7 +350,7 @@ def certificate_case(binary, store, case, log):
     return dict(case, kind="only", file=str(certificate), target=",".join(items))
 
 
-def measure(binary, store, case, samples):
+def measure(binary, store, case, samples, accept_stale=False):
     name = case["name"]
     out = WORK / "out" / name.replace("/", "_")
     out.mkdir(parents=True, exist_ok=True)
@@ -325,8 +362,7 @@ def measure(binary, store, case, samples):
     if case["kind"] == "elf-warm":
         # Its own copy: the priming run stores the certificate's verdicts.
         own = out / "warm-store"
-        shutil.rmtree(own, ignore_errors=True)
-        shutil.copytree(store, own)
+        copy_store_fast(store, own)
         store = own
     if case["kind"] in ("warm", "elf-warm"):
         # Unmeasured, twice: the first publishes the images of the modules
@@ -334,25 +370,40 @@ def measure(binary, store, case, samples):
         # second replays those images once, which records their statements'
         # verdicts, so every measured sample is a hit.
         for _ in range(2):
-            code, _, _ = run(case_command(binary, case, store, out / "elf", tsv), log)
+            code, _, _, _ = run(case_command(binary, case, store, out / "elf", tsv, accept_stale=accept_stale), log)
             if code != 0:
                 return {"error": f"priming run failed, see {log}"}
     if case["kind"] == "only" and not case["file"].startswith("lib/"):
         # A root outside the library (a fixture, a written certificate) has no
         # image until it has been checked once.
-        run([str(binary), "check", "--cache", "--cache-dir", str(store), "--world", "lib", case["file"]], log)
+        stale = ["--accept-stale-images"] if accept_stale else []
+        run([str(binary), "check", "--no-daemon", "--cache", "--cache-dir", str(store), "--world", "lib", *stale, case["file"]], log)
     taken = []
     for _ in range(samples):
         sample_store = store
         if case["kind"] == "elf-cold":
             sample_store = out / "store"
-            shutil.rmtree(sample_store, ignore_errors=True)
-            shutil.copytree(store, sample_store)
+            copy_store_fast(store, sample_store, include_answers=False)
+        elif case["kind"] == "owned-cold":
+            sample_store = out / "store"
+            copy_store_fast(store, sample_store, include_answers=False)
         if tsv.exists():
             tsv.unlink()
-        code, cpu, _ = run(case_command(binary, case, sample_store, out / "elf", tsv), log)
-        if case["kind"] == "elf-cold":
+        code, cpu, wall, peak_rss_kib = run(case_command(binary, case, sample_store, out / "elf", tsv, accept_stale=accept_stale), log)
+        if case["kind"] in ("elf-cold", "owned-cold"):
             shutil.rmtree(sample_store, ignore_errors=True)
+        if case["kind"] == "owned-cold":
+            if code != 0:
+                return {"error": f"exit {code}, see {log}"}
+            m = {k: 0.0 for k in SECONDS}
+            for c in COUNTERS:
+                m[c] = 0
+            m["cpu"] = cpu
+            m["total"] = wall
+            m["time"] = cpu
+            m["peak_rss_kib"] = peak_rss_kib
+            taken.append(m)
+            continue
         if code != 0 or not tsv.exists():
             return {"error": f"exit {code}, see {log}"}
         rows = pick_rows(case, rows_of(tsv))
@@ -361,6 +412,7 @@ def measure(binary, store, case, samples):
         m = measure_rows(rows)
         m["cpu"] = cpu
         m["time"] = m["total"] if case["kind"] == "only" else cpu
+        m["peak_rss_kib"] = peak_rss_kib
         taken.append(m)
     if case["kind"] == "elf-warm":
         shutil.rmtree(store, ignore_errors=True)
@@ -402,25 +454,41 @@ def write_results(env, rows):
 
 
 def fmt(m):
-    return (f"time {m['time']:7.2f}s  cpu {m['cpu']:7.2f}  total {m['total']:7.2f}  kernel {m['kernel']:7.2f}  elab {m['elab']:6.2f}  "
-            f"merkle {m['merkle']:5.2f}  image {m['image']:5.2f}  ×{m['spread']:.2f}  steps {m['eval_steps']:>10}  queries {m['queries']:>8}")
+    rss_mib = m.get("peak_rss_kib", 0) / 1024.0
+    arena_mib = m.get("arena_peak_bytes", 0) / (1024.0 * 1024.0)
+    return (f"time {m['time']:6.2f}s  cpu {m['cpu']:6.2f}  kernel {m['kernel']:6.2f}  elab {m['elab']:6.2f}  "
+            f"rss {rss_mib:5.0f}M  arena {arena_mib:4.0f}M  ×{m['spread']:.2f}  steps {m['eval_steps']:>9}  queries {m['queries']:>8}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--filter", default="", help="only cases whose name contains this")
-    ap.add_argument("--samples", type=int, default=3)
-    ap.add_argument("--heavy", action="store_true", help="include the elf-cold cases (a cold certificate each sample)")
+    ap.add_argument("--samples", type=int, default=None, help="samples per case (default 3, or 1 under --fast)")
+    ap.add_argument("--fast", action="store_true", help="fast inner loop: 1 sample, reuse target/cli-check-images with --accept-stale-images, no warm/copytree")
+    ap.add_argument("--store", default="", help="use this existing image store instead of warming target/bench-probes/store")
+    ap.add_argument("--no-warm", action="store_true", help="skip warming the store")
+    ap.add_argument("--accept-stale-images", action="store_true", help="pass --accept-stale-images to heather")
+    ap.add_argument("--heavy", action="store_true", help="include elf-cold cases (a cold write-elf certificate each sample)")
     ap.add_argument("--check", action="store_true", help="compare against perf/bench/results.tsv")
     ap.add_argument("--save", action="store_true", help="record into perf/bench/results.tsv")
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("--no-build", action="store_true", help="reuse target/bench-probes/heather")
+    ap.add_argument("--no-build", action="store_true", help="reuse target/bench-probes/heather (or target/debug/heather under --fast)")
     args = ap.parse_args()
+
+    if args.fast:
+        if args.samples is None:
+            args.samples = 1
+        if not args.store:
+            args.store = str(Path(os.environ.get("HEATHER_CACHE_DIR", ROOT / "target")) / "cli-check-images")
+        args.no_warm = True
+        args.accept_stale_images = True
+    if args.samples is None:
+        args.samples = 3
 
     cases = [c for c in read_cases() if args.filter in c["name"] and (args.heavy or c["kind"] != "elf-cold")]
     if args.list:
         for c in read_cases():
-            print(f"{c['name']:34} {c['kind']:9} {c['file']}  {c['target']}\n{'':34} {c['why']}")
+            print(f"{c['name']:34} {c['kind']:10} {c['file']}  {c['target']}\n{'':34} {c['why']}")
         return
     if not cases:
         sys.exit("no case matches")
@@ -428,25 +496,34 @@ def main():
     load = os.getloadavg()[0]
     if load > (os.cpu_count() or 1) / 4:
         print(f"⚠ load average {load:.1f} on {os.cpu_count()} CPUs: seconds will be noisy (counters are not)")
-    binary = WORK / "heather" if args.no_build else build()
+    if args.no_build:
+        binary = (ROOT / "target" / "debug" / "heather") if args.fast and (ROOT / "target" / "debug" / "heather").exists() else (WORK / "heather")
+    else:
+        binary = build()
     # The library's images and verdicts, which no case writes to: an elf-*
     # case copies it, so its certificate is cold, and the other cases run
     # over a copy taken here, because priming a fixture publishes its
     # verdicts, and a `cert` case's write-elf publishes its certificate's
     # (which are the ones an elf-* case must check cold).
-    library = WORK / "store"
-    print(f"warming {library} (untimed)…", flush=True)
-    warm(binary, library, cases)
-    store = WORK / "cases-store"
-    shutil.rmtree(store, ignore_errors=True)
-    shutil.copytree(library, store)
+    if args.store:
+        library = Path(args.store).resolve()
+        if not library.is_dir():
+            sys.exit(f"store not found: {library} (run scripts/test -p heather-cli --test library or omit --fast/--store)")
+        store = library
+    else:
+        library = WORK / "store"
+        if not args.no_warm:
+            print(f"warming {library} (untimed)…", flush=True)
+            warm(binary, library, cases)
+        store = WORK / "cases-store"
+        copy_store_fast(library, store)
 
     env = environment()
     old_env, old = read_results()
     comparable = all(old_env.get(k) == env[k] for k in TIME_KEY)
     results, regressed = {}, False
     for case in cases:
-        m = measure(binary, library if case["kind"].startswith("elf-") else store, case, args.samples)
+        m = measure(binary, library if case["kind"] in ("elf-warm", "elf-cold", "owned-cold") else store, case, args.samples, accept_stale=args.accept_stale_images)
         if "error" in m:
             print(f"{case['name']:34} ERROR {m['error']}")
             regressed = True
