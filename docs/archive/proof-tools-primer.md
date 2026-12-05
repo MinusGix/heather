@@ -1,5 +1,7 @@
 # Proof Tools Primer
 
+> **Archived (2026-12-05):** Superseded by [`docs/proof-guide.md`](../proof-guide.md).
+
 A concise reference to the surface constructs and tactics Heather already has
 for writing short, readable proofs. Read alongside `docs/proof-patterns.md`
 (what checks cheaply) and `docs/library/program-and-proof-style.md` (how

@@ -54,10 +54,10 @@ record Blocks { written: Nat → Bool }
 // (`Heap::put_lent`).
 fn Blocks::Lent(self blocks: Blocks, spans: Spans) → Type { (b: Nat) → blocks.written(b) = True → spans.written(b) = True }
 
-// A put the run makes, under a lending whose spans are as long as the
-// heap's blocks: a store into a written span, from a byte inside it, as far
+// A put the run makes, under a lending whose spans are at least as long as
+// the heap's blocks: a store into a written span, from a byte inside it, as far
 // as the span goes; the shape `Stack::Put` and `Loan::store_injected` ask.
-theorem Heap::put_lent(self heap: Heap, blocks: Blocks, spans: Spans, lent: blocks.Lent(spans), sizes: (b: Nat) → heap.bytes(b).len() = spans.size(b),
+theorem Heap::put_lent(self heap: Heap, blocks: Blocks, spans: Spans, lent: blocks.Lent(spans), sizes: (b: Nat) → heap.bytes(b).len() <= spans.size(b),
     loc: Loc, piece: Piece, after: Heap, put: heap.put(blocks.written, loc, piece) = Some(after)):
     (spans.written(loc.block) = True) ∧ ((loc.offset + piece.bytes.len() <= spans.size(loc.block)) ∧ (heap.placed(loc, piece) = after)) {
     let facts = heap.put_some(blocks.written, loc, piece, after, put);

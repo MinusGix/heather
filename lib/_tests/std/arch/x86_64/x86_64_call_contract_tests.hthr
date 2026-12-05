@@ -39,7 +39,9 @@ theorem calls_lent_meets_done<M>(site: Site<M>, stack: Stack<M>(site.fetch, site
         Exists<Buffers()>(λ before => Exists<Buffers()>(λ after => Exists<BitVec(64)>(λ result => Exists<List<BitVec(64)>>(λ rest =>
             ((heap = Heap::of(before)) ∧ ((a.heap = Heap::of(after)) ∧ ((lower_values(lending.spans(), a.words) = Cons(result, rest)) ∧ (a.io = io)))) ∧
             (effects(before, f, lower_values(lending.spans(), args), result, rest, after) ∧
-                ArgsLent(lent_count(lending.counts, f), 0, lower_values(lending.spans(), args), lending.addresses, lending.buffers))))))):
+                ArgsLent(lent_count(lending.counts, f), 0, lower_values(lending.spans(), args), lending.addresses, lending.buffers)))))),
+    sized: (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → (ran: meaning(n, f, args, heap, io) = Done(a)) → (b: Nat) →
+        buffer_bytes(answers(n, f, args, heap, io, a, ran).witness, b).len() = buffer_bytes(lending.buffers, b).len()):
     site.MeetsDone(stack, lending.spans(), top, True, rooms, False, λ (f: Nat) (_: Nat) => rooms(f),
         λ (_: Nat) (_: Nat) (_: List<Value>) (_: Heap) (_: Io) => 0, bound, meaning) {
     λ loan _ f below args heap io s at resident i rsp room passed high inj ret saved _ low n answerable a ran => {
@@ -55,7 +57,7 @@ theorem calls_lent_meets_done<M>(site: Site<M>, stack: Stack<M>(site.fetch, site
         let held_in: Injected<M>(site.data, spans, Heap::of(before), s.memory) =
             j(facts.left.left, λ h _ => Injected<M>(site.data, spans, h, s.memory), inj);
         let ran2 = returns(s, at, resident, i, rsp, room,
-            ⟨⟨passed, ⟨facts.right.left, low⟩⟩, ⟨facts.right.right, ⟨high, injected_in_memory(lending, loan, before, s.memory, held_in)⟩⟩⟩, ret, saved);
+            ⟨⟨passed, ⟨facts.right.left, low⟩⟩, ⟨facts.right.right, ⟨high, injected_in_memory(lending, loan, before, s.memory, held_in, sized(n, f, args, heap, io, a, ran))⟩⟩⟩, ret, saved);
         let t = ran2.witness;
         let done = ran2.proof.right.right.right.right;
         let words: ArgsIn(lower_values(spans, a.words), Cons(Rax, answer_registers()), t.gprs) =

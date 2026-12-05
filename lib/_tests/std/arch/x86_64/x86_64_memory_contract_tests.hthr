@@ -243,7 +243,7 @@ theorem ref_of_bytes_refused(): pair_heap().store(Loc(0, 4), [BitVec::zero(), Bi
 // bytes there differ at (from the experiment's probes): no memory reads
 // both.
 theorem overlap_not_injected<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, memory: M, b, i, c, k: Nat,
-    in_b: i < spans.size(b), in_c: k < spans.size(c), shared: spans.byte(b, i) = spans.byte(c, k),
+    in_b: i < heap.bytes(b).len(), in_c: k < heap.bytes(c).len(), shared: spans.byte(b, i) = spans.byte(c, k),
     plain_b: covered(heap.shadow, b, i) = False, plain_c: covered(heap.shadow, c, k) = False,
     defined_b: heap.undefined(b, i) = False, defined_c: heap.undefined(c, k) = False,
     differ: heap.bytes(b).nth(i) ≠ heap.bytes(c).nth(k)): ¬Injected<M>(data, spans, heap, memory) {

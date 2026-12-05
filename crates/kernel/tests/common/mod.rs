@@ -542,7 +542,7 @@ pub fn gen_type(sc: &Sc, r: &mut Rng, b: u32) -> Rc<Type> {
     // eagerly so they stay common in generated terms.
     if b > 0 && !ty_refs.is_empty() && r.below(3) == 0 {
         let (abs, shape) = ty_refs[r.below(ty_refs.len() as u32) as usize];
-        return Rc::new(Type::GlobalTy { var: sc.db(abs), subst: gen_subst(sc, r, b, shape) });
+        return Rc::new(Type::GlobalTy { var: sc.db(abs), subst: Box::new(gen_subst(sc, r, b, shape)) });
     }
 
     for _ in 0..8 {
@@ -565,7 +565,7 @@ pub fn gen_type(sc: &Sc, r: &mut Rng, b: u32) -> Rc<Type> {
                 let (abs, shape) = ty_refs[r.below(ty_refs.len() as u32) as usize];
                 return Rc::new(Type::GlobalTy {
                     var: sc.db(abs),
-                    subst: gen_subst(sc, r, b, shape),
+                    subst: Box::new(gen_subst(sc, r, b, shape)),
                 });
             }
             3 if b > 0 => {
@@ -607,7 +607,7 @@ pub fn gen_type(sc: &Sc, r: &mut Rng, b: u32) -> Rc<Type> {
                 let mut inner = sc.clone();
                 inner.globals.push(GK::Ty(shape));
                 return Rc::new(Type::TyPi {
-                    ctx,
+                    ctx: Box::new(ctx),
                     arg_level: gen_level(sc, r, 1),
                     body_level: gen_level(sc, r, 1),
                     body: gen_type(&inner, r, b / 2),

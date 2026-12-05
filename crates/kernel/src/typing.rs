@@ -3063,7 +3063,7 @@ impl Tc {
                 self.level_wf(env, body_level)?;
                 self.ctx_wf(env, Layer::Prog, ctx)?;
                 let e = env.push_global(GlobalBinding::Ty {
-                    ctx: ctx.clone(),
+                    ctx: (**ctx).clone(),
                     layer: Layer::Prog,
                     level: arg_level.clone(),
                 });
@@ -5378,7 +5378,7 @@ impl Tc {
                 self.lev_eq(body_level, &lt)?;
                 Ok((
                     Type::TyPi {
-                        ctx: ctx.clone(),
+                        ctx: Box::new(ctx.clone()),
                         arg_level: arg_level.clone(),
                         body_level: body_level.clone(),
                         body: ty,
@@ -5394,7 +5394,7 @@ impl Tc {
                 else {
                     return Err(TypeError::HeadMismatch);
                 };
-                self.ty_check(&env.in_ctx(ctx, Layer::Prog), arg, &arg_level)?;
+                self.ty_check(&env.in_ctx(*ctx, Layer::Prog), arg, &arg_level)?;
                 Ok((
                     body.apply_global(&GlobalSubst::single(GlobalEntry::Ty(Rc::clone(arg)))),
                     body_level,

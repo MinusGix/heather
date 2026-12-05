@@ -236,7 +236,7 @@ fn eta_ctx_pi() {
 fn eta_ty_pi() {
     let psi = psi(vec![]);
     let tpi = Type::TyPi {
-        ctx: nil_ctx(0),
+        ctx: Box::new(nil_ctx(0)),
         arg_level: Level::Zero,
         body_level: Level::Zero,
         body: rty(Type::Nat),
@@ -249,7 +249,7 @@ fn eta_ty_pi() {
         body_level: Level::Zero,
         body: rt(Term::TyApp {
             fun: rt(v(0)),
-            arg: rty(Type::GlobalTy { var: GlobalVar::index(0), subst: empty_subst(vec![]) }),
+            arg: rty(Type::GlobalTy { var: GlobalVar::index(0), subst: Box::new(empty_subst(vec![])) }),
         }),
     };
     ok_tm(&psi, &gamma, &expanded, &v(0), &tpi, &c(0));
@@ -561,7 +561,7 @@ fn elim_code_ty(motives: Rc<Motives>, branches: Rc<Branches>, ty_nat: Term) -> T
         ctx: nil_ctx(0),
         scrut: rt(Term::BoxTy(rty(Type::GlobalTy {
             var: GlobalVar::index(0),
-            subst: empty_subst(vec![]),
+            subst: Box::new(empty_subst(vec![])),
         }))),
     }
 }
@@ -683,7 +683,7 @@ fn recursor_scrut_box_is_syntactic() {
         ctx: nil_ctx(0),
         scrut: rt(Term::BoxTy(rty(Type::GlobalTy {
             var: GlobalVar::index(var),
-            subst: empty_subst(vec![]),
+            subst: Box::new(empty_subst(vec![])),
         }))),
     };
     ok_tm(&psi, &g, &elim(0), &elim(0), &Type::Nat, &c(0));
