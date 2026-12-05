@@ -25,6 +25,7 @@ import owned;
 import placement;
 import bytes_level;
 import bytes_level_plan;
+import bytes_level_routines;
 import place_why;
 import place_diag;
 import linux_world;
@@ -130,6 +131,15 @@ theorem fresh_len_allocates(): has_alloc(placed_body(fresh_len::schema, [fresh_l
 theorem fresh_len_why(): why(fresh_len::schema, [fresh_len::ir]) = [] { refl }
 theorem fresh_len_diag(): diag(fresh_len::schema, [fresh_len::ir]) = [] { refl }
 theorem fresh_len_not_lowered(): lowers(fresh_len::schema, [fresh_len::ir]) = False { refl }
+
+// The lowering's own check refuses it, for allocating: the arena's
+// prophecy is threaded through the facts, but no statement of the
+// lowering keeps one yet.
+fn settles(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Option<Bool> {
+    owned::place_program(ds, fs).map(λ (q: bytes_level::Program) => rooms_settled(q.routines, program_guards(q.routines), routine_rooms(q.routines)))
+}
+
+theorem fresh_len_unsettled(): settles(fresh_len::schema, [fresh_len::ir]) = Some(False) { refl }
 
 // Control: a fresh sequence of 64-bit words is refused (a wider element's
 // fill is not one byte repeated): fault 8 at statement 1.
