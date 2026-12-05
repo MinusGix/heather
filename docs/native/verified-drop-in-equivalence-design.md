@@ -1,6 +1,6 @@
 # Verified Drop-In `.o` Replacements & Binary Equivalence Design
 
-Status: **design**, 2026-12-04.
+Status: **design; stages D0 and D1 landed** (2026-12-05, §6.1).
 Builds on: `docs/surveys/foreign-binaries-survey.md` (2026-11-11, owner
 `issues/foreign-binary-contracts.md`), `docs/native/owned-native-cli.md`, and
 `docs/native/owned-ergonomics-and-magick-roadmap.md`.
@@ -252,6 +252,74 @@ Each stage is self-contained, zero-axiom, and immediately demonstrable:
   Batch runner over a corpus of `.o` files producing the Green/Yellow/Red/Gray
   report + missing-opcode ranking, paired with a reproducible QEMU Linux / C
   library demo running swapped-in verified Heather `.o` modules.
+
+### 6.1 Progress
+
+**D0 (landed 2026-12-05).** `examples/owned-native/dropin.hthr` holds
+`memchr8(s, c, n)`, a byte scan that answers the first `c` below `n` (or
+where it stopped: `n`, or `s`'s length), proved against a recursive
+specification `first_index(s, c)` with no axioms: `memchr8_found` (where
+`first_index < n`, the answer is it) and `memchr8_absent` (otherwise the
+answer is `n`), for any list whose length fits a word; `first_index_hit`,
+`first_index_least` and `first_index_miss` say it is the least index
+holding `c`. `compile-owned --asm` certifies it through `EndToEnd` (134
+bytes, two routines). `crates/cli/tests/native_dropin.rs` assembles that
+`.s` and `sort_u64`'s (`nested.hthr`) with GNU `as` into ordinary ET_REL
+objects, links them behind a ten-line C adapter with libc's own signature
+(`void *memchr(const void *, int, size_t)`, the executable's definition
+interposing on libc's), and runs plain C that calls `memchr` against a C
+reference (20 000 random cases, a counter in the adapter proving the calls
+reached it) and `sort_u64` against `qsort`. The adapter and the `.s` shim
+(callee-saved pushes, the narrow-word clear, the stack floor) are outside
+the proof, as `docs/native/owned-native-cli.md` §4 says.
+
+What D0 does not give yet: `EndToEnd`'s precondition is `spec_pres`, not
+the surface's, so "the `.o` computes `first_index`" is the composition of
+`memchr8_found`/`memchr8_absent` with `EndToEnd` at the program's
+specification, written by a reader rather than stated as one theorem
+(issues/owned-behavioral-proof-ergonomics.md item 4). CRC-32 and SHA-256
+cores are not added: `schedule` (kernels.hthr) is SHA-256's message
+schedule and certifies, but no specification is proved of it here.
+
+**D1 (landed 2026-12-05).** `heather lift-obj <file.o> <symbol> [-o
+out.hthr]` (`crates/cli/src/lift_obj.rs`) reads an ELF64 object's symbol
+table, takes the symbol's bytes from its section (refusing an undefined or
+non-executable symbol, size 0, or any relocation landing in it, with its
+offset), and digests the object and the bytes with SHA-256. An untrusted
+decoder proposes an `Asm` item per instruction, checked against its own
+mirror of the library's encoder: bytes no modelled form starts with
+(LEA, CMOVcc, PUSH, ENDBR64, a 32-bit operation, …) and a modelled
+operation in an encoding the model does not write (`8b /r` for `mov r, r`,
+a byte store without REX) are refused naming the byte offset and the bytes;
+so is a jump that leaves the symbol or lands inside an instruction. The
+module it writes states the bytes and the proposed `Prog` (instructions
+joined into blocks, cut where a jump lands; a block that divides is
+`Guarded`) and proves `<p>_lifted: assemble(no_fills(), <p>_prog(), Nil) =
+<p>_bytes()` by `refl`, through the encoder, never `decode_step_form`. A
+program that is one register block and a `ret` (no division, no write to
+RSP) also gets its contract `<p>_returns`: `Site::Returns` over any memory
+model and origin, by `Site::returns_by` over `Site::moves_block`, with the
+register effect `<p>_regs` (the block's execution as a function of the
+registers) and memory untouched; a caller reduces `<p>_regs` by `refl`.
+
+`crates/cli/tests/native_lift_obj.rs` pins it: GCC 13's `-O2
+-fcf-protection=none` `mix` (`(a ^ b) - (a & b)`, `mov/and/xor/sub/ret`)
+lifts with its contract and checks with `--deny-axioms`, a client
+theorem reducing RAX to `(rdi ^ rsi) - (rdi & rsi)` and RBX/RBP/R12 kept; a
+changed byte of the literal is refused at `mix_lifted`; GCC's `add2` is
+refused at offset 0 for its LEA (the survey's §3.2 finding, now a
+diagnostic), as is `8b c7`; and one GNU `as` function holding every form
+the model has (51 items: every register form, the immediates, the shifts,
+SETcc, BSWAP, MUL/DIV, word and byte loads and stores, the stack slots,
+short and near JCC/JMP, CALL, SYSCALL, RET) lifts and checks, so the
+mirror encoder agrees with GNU `as` and with `x86_64_asm`'s on all of them.
+
+Seen on the way, for D2: Ubuntu's GCC emits `endbr64` first by default;
+GCC zeroes with `xor eax, eax` and moves small constants with `mov eax,
+imm32` (no REX, which the model's `MovRI32` always writes), loads bytes
+with `movzx eax, byte [rdi]` (no REX.W), and adds with `lea`. The refusals
+name each by offset, which is the per-function input D5's gray-opcode
+census wants.
 
 ---
 
