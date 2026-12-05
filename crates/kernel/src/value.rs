@@ -2978,13 +2978,13 @@ mod tests {
         // must ride inside the enum `Val::Pair` already sizes: a `u128` would
         // raise the alignment to 16 and round every value up, which is why
         // §3.4's preferred `WIDTH_CAP` is not the one that shipped.
-        assert_eq!(std::mem::size_of::<Val<'_>>(), 56);
+        assert_eq!(std::mem::size_of::<Val<'_>>(), 48);
         // Types and eliminations ride the evaluator's and conversion's
         // recursion; a former with many components keeps them behind one
-        // pointer (`VIWfSig`) instead of growing every one. A `Level` is one
-        // word (`issues/kernel-level-eight-bytes.md`).
-        assert_eq!(std::mem::size_of::<VTy<'_>>(), 48);
-        assert_eq!(std::mem::size_of::<Elim<'_>>(), 80);
+        // pointer (`VIWfSig`) instead of growing every one. A `Level` is
+        // four bytes (`crates/kernel/src/level.rs`).
+        assert_eq!(std::mem::size_of::<VTy<'_>>(), 40);
+        assert_eq!(std::mem::size_of::<Elim<'_>>(), 72);
     }
 
     #[test]

@@ -137,12 +137,14 @@ pub(crate) struct ArmTypeProbe {
 }
 
 /// The marker level: a universe variable no declaration binds.
-pub(crate) const ARM_PROBE_LEVEL: Level = Level::Var(UnivVar(u32::MAX - 1));
+pub(crate) fn arm_probe_level() -> Level {
+    Level::Var(UnivVar(u32::MAX - 1))
+}
 
 /// The marker motive's type, `Unit` at the marker level. Closed, so shifting
 /// and substitution leave it alone, and in whnf.
 pub(crate) fn arm_probe_marker() -> Type {
-    Type::Unit { level: ARM_PROBE_LEVEL }
+    Type::Unit { level: arm_probe_level() }
 }
 
 /// Whether `ty` mentions the marker level (an arm that returned its own
@@ -435,11 +437,11 @@ fn probe_arm_type(
     let _ = match eqbind {
         None => elab.lower_constant_match(
             &pcx, form, generated, arms, scrutinee_term, &scrutinee_type, &scrutinee_level,
-            marker, ARM_PROBE_LEVEL, span,
+            marker, arm_probe_level(), span,
         ),
         Some(h) => elab.lower_constant_convoy(
             &pcx, form, generated, h, arms, scrutinee_term, &scrutinee_type, &scrutinee_level,
-            marker.clone(), ARM_PROBE_LEVEL, &marker, span,
+            marker.clone(), arm_probe_level(), &marker, span,
         ),
     };
     sink.found.lock().ok()?.take()

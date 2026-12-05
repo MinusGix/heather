@@ -54,7 +54,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::num::NonZeroU64;
+use std::num::NonZeroU32;
 use std::sync::RwLock;
 
 /// A universe variable: de Bruijn index into the universe context `L`.
@@ -69,23 +69,27 @@ pub struct UnivVar(pub u32);
 /// through the constructors, which is what keeps every `Level` canonical.
 /// Read a level's components with [`Level::parts`].
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Level(NonZeroU64);
+pub struct Level(NonZeroU32);
 
 // The word: a tag in the low three bits (never zero, so `Option<Level>` is a
-// word too) and a payload above it.
+// 4-byte word too) and a 29-bit payload above it.
 
 const TAG_BITS: u32 = 3;
-/// The constant `k`, for `k < 2^61`: the payload is `k`.
-const CONST: u64 = 1;
-/// `n + ℓ`, for `n < 2^29`: the payload is `ℓ` in its low 32 bits and `n`
-/// above them.
-const LIFT: u64 = 2;
+/// The constant `k`, for `k < 2^29`: the payload is `k`.
+const CONST: u32 = 1;
+/// `n + ℓ`, for `ℓ < 2^16` and `n < 2^13`: the payload is `ℓ` in its low 16
+/// bits and `n` above them.
+const LIFT: u32 = 2;
 /// Any other finite level: the payload is its index in the join table.
-const JOIN: u64 = 3;
-const OMEGA: u64 = 4;
+const JOIN: u32 = 3;
+const OMEGA: u32 = 4;
 
-const CONST_LIMIT: u64 = 1 << (64 - TAG_BITS);
-const OFFSET_LIMIT: u64 = 1 << (64 - TAG_BITS - 32);
+const VAR_BITS: u32 = 16;
+const VAR_LIMIT: u32 = 1 << VAR_BITS;
+const VAR_MASK: u32 = VAR_LIMIT - 1;
+const CONST_LIMIT: u64 = 1 << (32 - TAG_BITS);
+const OFFSET_LIMIT: u64 = 1 << (32 - TAG_BITS - VAR_BITS);
+const JOIN_LIMIT: usize = 1 << (32 - TAG_BITS);
 
 /// What a word spells.
 enum Form {
@@ -137,7 +141,8 @@ fn intern(join: Join) -> Level {
             match joins.ids.get_key_value(&join) {
                 Some((&kept, &id)) => (kept, id),
                 None => {
-                    let id = u32::try_from(joins.all.len()).expect("more than 2^32 distinct universe joins");
+                    assert!(joins.all.len() < JOIN_LIMIT, "more than 2^29 distinct universe joins");
+                    let id = joins.all.len() as u32;
                     let kept: &'static Join = Box::leak(Box::new(join));
                     joins.ids.insert(kept, id);
                     joins.all.push(kept);
@@ -148,14 +153,14 @@ fn intern(join: Join) -> Level {
         seen.ids.insert(kept, id);
         id
     });
-    Level::word(JOIN, u64::from(id))
+    Level::word(JOIN, id)
 }
 
 /// The join a [`JOIN`] word indexes. Out of line: no run measured holds a
 /// join, and the three forms that are a word must not pay for this one's
 /// frame ([`Level::form`]).
 #[inline(never)]
-fn interned(id: u64) -> &'static Join {
+fn interned(id: u32) -> &'static Join {
     SEEN.with(|seen| {
         let mut seen = seen.borrow_mut();
         if let Some(&join) = seen.all.get(id as usize) {
@@ -199,10 +204,10 @@ impl Hash for Level {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self.form() {
             Form::Join(join) => {
-                state.write_u64(JOIN);
+                state.write_u32(JOIN);
                 join.hash(state);
             }
-            _ => state.write_u64(self.0.get()),
+            _ => state.write_u32(self.0.get()),
         }
     }
 }
@@ -272,14 +277,20 @@ impl Level {
     pub const Omega: Level = Level::word(OMEGA, 0);
 
     /// The level `ℓ`.
-    pub const fn Var(v: UnivVar) -> Level {
-        Level::word(LIFT, v.0 as u64)
+    #[inline]
+    pub fn Var(v: UnivVar) -> Level {
+        if v.0 < VAR_LIMIT {
+            Level::word(LIFT, v.0)
+        } else {
+            Level::lift(Some(v), 0)
+        }
     }
 }
 
 impl Level {
-    const fn word(tag: u64, payload: u64) -> Level {
-        match NonZeroU64::new(payload << TAG_BITS | tag) {
+    #[inline]
+    const fn word(tag: u32, payload: u32) -> Level {
+        match NonZeroU32::new(payload << TAG_BITS | tag) {
             Some(word) => Level(word),
             None => panic!("a level's tag is never zero"),
         }
@@ -290,8 +301,8 @@ impl Level {
         let word = self.0.get();
         let payload = word >> TAG_BITS;
         match word & ((1 << TAG_BITS) - 1) {
-            CONST => Form::Const(payload),
-            LIFT => Form::Lift(UnivVar(payload as u32), payload >> 32),
+            CONST => Form::Const(u64::from(payload)),
+            LIFT => Form::Lift(UnivVar(payload & VAR_MASK), u64::from(payload >> VAR_BITS)),
             JOIN => Form::Join(interned(payload)),
             _ => Form::Omega,
         }
@@ -355,8 +366,10 @@ impl Level {
     /// that spells it when one does.
     fn lift(base: Option<UnivVar>, by: u64) -> Level {
         match base {
-            None if by < CONST_LIMIT => Level::word(CONST, by),
-            Some(v) if by < OFFSET_LIMIT => Level::word(LIFT, by << 32 | u64::from(v.0)),
+            None if by < CONST_LIMIT => Level::word(CONST, by as u32),
+            Some(v) if v.0 < VAR_LIMIT && by < OFFSET_LIMIT => {
+                Level::word(LIFT, ((by as u32) << VAR_BITS) | v.0)
+            }
             None => intern(Join { konst: Some(by), vars: Box::new([]) }),
             Some(v) => intern(Join { konst: None, vars: Box::new([(v, by)]) }),
         }
@@ -576,9 +589,9 @@ mod tests {
     }
 
     #[test]
-    fn level_is_one_word() {
-        assert_eq!(std::mem::size_of::<Level>(), 8);
-        assert_eq!(std::mem::size_of::<Option<Level>>(), 8);
+    fn level_is_four_bytes() {
+        assert_eq!(std::mem::size_of::<Level>(), 4);
+        assert_eq!(std::mem::size_of::<Option<Level>>(), 4);
     }
 
     #[test]
@@ -677,7 +690,8 @@ mod tests {
         assert!(!is_join(Level::constant(5)));
         assert!(!is_join(Level::max(Level::constant(1), Level::constant(5))));
         assert!(!is_join(Level::max(var(3), Level::succ(var(3)))));
-        assert!(!is_join(var(u32::MAX).plus(OFFSET_LIMIT - 1)));
+        assert!(!is_join(var(VAR_LIMIT - 1).plus(OFFSET_LIMIT - 1)));
+        assert!(is_join(var(VAR_LIMIT)));
         assert!(is_join(Level::max(var(0), Level::constant(1))));
         assert!(is_join(Level::max(var(0), var(1))));
         // a join that collapses back to one component returns to inline
@@ -713,7 +727,7 @@ mod tests {
     /// A variable and its offset do not run into each other in the word.
     #[test]
     fn the_word_keeps_variable_and_offset_apart() {
-        for v in [0, 1, 7, u32::MAX - 1, u32::MAX] {
+        for v in [0, 1, 7, VAR_LIMIT - 1, VAR_LIMIT, u32::MAX - 1, u32::MAX] {
             for n in [0, 1, 2, OFFSET_LIMIT - 1, OFFSET_LIMIT, u64::from(u32::MAX) + 9] {
                 let l = var(v).plus(n);
                 let (konst, vars) = l.parts().unwrap();
@@ -755,7 +769,7 @@ mod tests {
             assert_eq!(konst, None);
             assert_eq!(vars.collect::<Vec<_>>(), vec![(UnivVar(900 + i), 0), (UnivVar(950 + 2 * i), u64::from(*i))]);
         }
-        let distinct: std::collections::BTreeSet<u64> = a.iter().map(|(_, l)| l.0.get()).collect();
+        let distinct: std::collections::BTreeSet<u32> = a.iter().map(|(_, l)| l.0.get()).collect();
         assert_eq!(distinct.len(), a.len());
     }
 

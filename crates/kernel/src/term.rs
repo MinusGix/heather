@@ -4037,7 +4037,7 @@ mod size_tests {
     #[cfg(target_pointer_width = "64")]
     fn syntax_nodes_stay_their_size() {
         assert_eq!(std::mem::size_of::<Type>(), 48);
-        assert_eq!(std::mem::size_of::<Term>(), 80);
+        assert_eq!(std::mem::size_of::<Term>(), 64);
     }
 }
 
