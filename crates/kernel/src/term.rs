@@ -2452,15 +2452,41 @@ impl PartialEq for GlobalBindings {
         if self.len() != other.len() {
             return false;
         }
-        if self.sealed.len() == other.sealed.len() {
-            return self
-                .sealed
-                .iter()
-                .zip(other.sealed.iter())
-                .all(|(a, b)| Rc::ptr_eq(&a.bindings, &b.bindings) || a.bindings == b.bindings)
-                && self.tail == other.tail;
+        let mut skip_chunks = 0;
+        let mut skip_elems = 0;
+        for (a, b) in self.sealed.iter().zip(other.sealed.iter()) {
+            if Rc::ptr_eq(&a.bindings, &b.bindings) {
+                skip_chunks += 1;
+                skip_elems += a.bindings.len();
+            } else {
+                break;
+            }
         }
-        self.iter().eq(other.iter())
+        if skip_elems == self.len() {
+            return true;
+        }
+        if self.sealed.len() == other.sealed.len() {
+            let aligned = self.sealed[skip_chunks..]
+                .iter()
+                .zip(other.sealed[skip_chunks..].iter())
+                .all(|(a, b)| a.bindings.len() == b.bindings.len());
+            if aligned {
+                return self.sealed[skip_chunks..]
+                    .iter()
+                    .zip(other.sealed[skip_chunks..].iter())
+                    .all(|(a, b)| Rc::ptr_eq(&a.bindings, &b.bindings) || a.bindings == b.bindings)
+                    && self.tail == other.tail;
+            }
+        }
+        let a_rest = self.sealed[skip_chunks..]
+            .iter()
+            .flat_map(|c| c.bindings.iter())
+            .chain(self.tail.iter());
+        let b_rest = other.sealed[skip_chunks..]
+            .iter()
+            .flat_map(|c| c.bindings.iter())
+            .chain(other.tail.iter());
+        a_rest.eq(b_rest)
     }
 }
 

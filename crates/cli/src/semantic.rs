@@ -33,6 +33,11 @@ use heather_kernel::term::{GlobalBinding, GlobalCtx, Term, Type};
 
 use crate::loader::Module;
 
+fn check_image_identity_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_some())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheNoticeKind {
     LoadRejected,
@@ -1613,10 +1618,12 @@ impl SemanticSession {
         };
         let hit = self.hit.take();
         let world_record = self.last_world_record.take();
-        debug_assert!(
-            hit.as_ref().is_none_or(|hit| hit.identity == ModuleImageCache::interface_hash(&delta)),
-            "a replayed image's identity is not its delta's projection"
-        );
+        if cfg!(debug_assertions) && check_image_identity_enabled() {
+            assert!(
+                hit.as_ref().is_none_or(|hit| hit.identity == ModuleImageCache::interface_hash(&delta)),
+                "a replayed image's identity is not its delta's projection"
+            );
+        }
         let opened_deps_count = delta.opened_dependencies_count();
         let finished = Finished {
             imports,

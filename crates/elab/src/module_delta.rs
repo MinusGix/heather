@@ -949,8 +949,7 @@ impl DeltasMut<'_> {
         let previous = &plan.previous;
         let exact = previous.module == module
             && previous.scope_at_entry.as_ref() == Some(&scope)
-            && previous.dependency_psi.bindings.len() == self.psi.bindings.len()
-            && previous.dependency_psi.bindings.iter().eq(self.psi.bindings.iter());
+            && previous.dependency_psi.bindings == self.psi.bindings;
         // A dependency theorem whose proof changed under an unchanged
         // statement leaves the prefix exact; only the items that opened it
         // have to be elaborated again.
