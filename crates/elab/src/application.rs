@@ -948,6 +948,30 @@ pub(crate) struct ParamDefault {
     pub(crate) index: usize,
 }
 
+impl ParamMeta {
+    /// Whether a call may leave this parameter's proof to a search that
+    /// reads the caller's context: a default that is one
+    /// ([`crate::defaults::is_context_search`]), or a solver (`h: i <
+    /// xs.len() := infer`) whose goal is an order, which resolution leaves
+    /// to `omega` and `bv_omega` over the hypotheses in scope
+    /// (`arithmetic_default`). Such a proof is lifted out of a `decreases`
+    /// body (`measure::lift_found`), so every copy names one term
+    /// (issues/loop-test-double-proven-read-kernel-refusal.md).
+    pub(crate) fn searches_context(&self) -> bool {
+        self.default.as_ref().is_some_and(|d| crate::defaults::is_context_search(&d.expr))
+            || self.solver.as_deref().is_some_and(order_goal)
+    }
+}
+
+/// A written goal that is an order between two terms (`i < xs.len()`,
+/// `a <= b`): what `arithmetic_default` may answer.
+fn order_goal(ty: &Ty) -> bool {
+    let TyKind::OfExpr(e) = &ty.kind else { return false };
+    let ExprKind::App { head, args, .. } = &e.kind else { return false };
+    args.len() == 2
+        && matches!(&head.kind, ExprKind::OpSymbol { symbol, .. } if matches!(symbol.as_str(), "<" | "<=" | "≤" | ">" | ">=" | "≥"))
+}
+
 /// Synthesize the parameter table a value callee offers from its skeleton.
 pub(crate) fn skel_params(skel: &Skel) -> Rc<Vec<ParamMeta>> {
     Rc::new(

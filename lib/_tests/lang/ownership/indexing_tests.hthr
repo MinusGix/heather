@@ -206,3 +206,84 @@ owned fn word_read_unbounded(xs: List<u8>, i: u64) → u8 { xs[i] }
 
 // expect-error: toNat(i) < len(xs)
 owned fn word_put_unbounded(xs: &mut List<u8>, i: u64) { xs[i] := 1; }
+
+// ---------------------------------------------------------------------------
+// Several writes under one bound (issues/word-index-write-forgets-length.md):
+// each `xs[i] := v` rebinds `xs` to `xs.put_at(…)`, and `omega` states
+// `len(xs′) = len(xs)` for each such equation in scope
+// (`List::len_eq_put_at`), so the next write is bounded by the same test —
+// at a word index or at a literal one.
+
+owned fn word_put_twice(xs: &mut List<u8>, i: u64) {
+    if i < xs.len_u64() { xs[i] := 1; xs[i] := 2; }
+}
+
+theorem word_put_twice_lens(): lens(word_put_twice::ir.body) = 1 { refl }
+theorem word_put_twice_checked(): owned::check_ok(word_put_twice::schema, word_put_twice::ir) = True { word_put_twice::checked }
+theorem word_put_twice_runs_inside():
+    answer(word_put_twice::schema, word_put_twice::ir, λ _ => True, [block(0), word(3), word(1)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([[10, 2, 30]], Nil, Nil), io0())) { refl }
+
+owned fn word_put_thrice(xs: &mut List<u8>, i: u64) {
+    if i < xs.len_u64() { xs[i] := 1; xs[i] := 2; xs[i] := 3; }
+}
+
+theorem word_put_thrice_checked(): owned::check_ok(word_put_thrice::schema, word_put_thrice::ir) = True { word_put_thrice::checked }
+
+owned fn word_puts_literal(xs: &mut List<u8>) {
+    if 1 < xs.len_u64() { let z: u64 = 0; let o: u64 = 1; xs[z] := 7; xs[o] := 8; xs[z] := 9; }
+}
+
+theorem word_puts_literal_checked(): owned::check_ok(word_puts_literal::schema, word_puts_literal::ir) = True { word_puts_literal::checked }
+theorem word_puts_literal_runs():
+    answer(word_puts_literal::schema, word_puts_literal::ir, λ _ => True, [block(0), word(3)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([[9, 8, 30]], Nil, Nil), io0())) { refl }
+
+// ---------------------------------------------------------------------------
+// An operator over proven reads, unbound
+// (issues/operator-on-proven-list-read-no-carrier.md): the carrier probe
+// infers `xs.at(i)`, whose bound a search under the `if` finds once the
+// match binds its test; the probe's rollback no longer forgets that the
+// search asked for it.
+
+fn at_sum(xs: List<u64>, i: Nat) → u64 {
+    if i < xs.len() { xs.at(i) + xs.at(i) } else { 0 }
+}
+
+theorem at_sum_value(): at_sum([1, 2, 3], 1) = 4 ∧ at_sum([1, 2, 3], 3) = 0 { ⟨refl, refl⟩ }
+
+owned fn word_add(dst, src: List<u64>, i: u64) → u64 {
+    if i < dst.len_u64() && i < src.len_u64() { dst[i] + src[i] } else { 0 }
+}
+
+theorem word_add_value(): word_add([1, 2, 3], [10, 20], 1) = 22 ∧ word_add([1, 2, 3], [10, 20], 2) = 0 { ⟨refl, refl⟩ }
+theorem word_add_checked(): owned::check_ok(word_add::schema, word_add::ir) = True { word_add::checked }
+
+// ---------------------------------------------------------------------------
+// A loop's test reading one element twice
+// (issues/loop-test-double-proven-read-kernel-refusal.md): each read's bound
+// is lifted into `f#run#found_N` (an order the solver leaves to `omega` is a
+// context search), so the `#body` and the obligation stating the test's
+// equation name one proof.
+
+owned fn lower_run(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    while i < n && i < text.len_u64() decreases (n - i).toNat() {
+        if !(b'a' <= text[i] && text[i] <= b'z') { break; }
+        i += 1;
+    }
+    i
+}
+
+theorem lower_run_value(): lower_run([104, 105, 32, 120], 4, 0) = 2 ∧ lower_run([104, 105], 9, 1) = 2 { ⟨refl, refl⟩ }
+
+owned fn lower_run_at(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    while i < n && i < text.len_u64() decreases (n - i).toNat() {
+        if !(b'a' <= text.at(i.toNat()) && text.at(i.toNat()) <= b'z') { break; }
+        i += 1;
+    }
+    i
+}
+
+theorem lower_run_at_value(): lower_run_at([104, 105, 32, 120], 4, 0) = 2 { refl }

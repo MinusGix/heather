@@ -585,7 +585,16 @@ impl Operators<'_> {
         // forgets the request, so it is made again outside it: the
         // declaration then restarts instead of reporting an operator with no
         // carrier (issues/operator-on-call-with-defaulted-argument.md).
+        //
+        // So is one whose proof a search under a plain `if` could not find
+        // because it reads the arm's test only once the match asks for its
+        // equation (`dst.at(i) + …` under `if i < dst.len()`, `at`'s `h :=
+        // infer`): the search records that it wanted the equation, the
+        // rollback forgets that too, and it is recorded again outside, so the
+        // match is elaborated again as its convoy and the probe finds the
+        // bound there (issues/operator-on-proven-list-read-no-carrier.md).
         let mut wanted = 0;
+        let mut wanted_eqs: Vec<u32> = Vec::new();
         let leaf = operator_carrier_leaf(args.first()?, |leaf| {
             if AppUnify(self).is_checking_only(cx, leaf) {
                 return true;
@@ -593,11 +602,18 @@ impl Operators<'_> {
             let Some(found) = self.probe(|| {
                 let Ok((_, ty, _)) = self.elab_infer(cx, leaf) else {
                     wanted = self.attempt.goal_arena.requested_base().max(wanted);
+                    wanted_eqs.extend(self.attempt.match_eq_wanted.borrow().iter().copied());
                     return None;
                 };
                 Some(Carriers(self).carrier_of_ty(cx, &ty, span))
             }) else {
                 self.attempt.goal_arena.request_base(wanted);
+                let mut kept = self.attempt.match_eq_wanted.borrow_mut();
+                for id in wanted_eqs.drain(..) {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
                 return true;
             };
             carrier = found;

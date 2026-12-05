@@ -284,7 +284,9 @@ impl Inference<'_> {
     pub(crate) fn word_index(&self, cx: &Cx, e: &Expr) -> Option<Expr> {
         let ExprKind::Dot { recv, name, tyargs, args: Some(args), named } = &e.kind else { return None };
         let (arity, proven) = match name.as_str() { "at" => (1, "at"), "put" => (2, "put_at"), _ => return None };
-        if args.len() != arity || !tyargs.is_empty() || !named.is_empty() {
+        // The bound may be given by name (`h := …`), as a `decreases` body's
+        // lifted proof is (`measure::lift_found`); it is the proven form's.
+        if args.len() != arity || !tyargs.is_empty() || named.iter().any(|a| a.name != "h") {
             return None;
         }
         let list = self.lookup_inductive("List")?.tag;
@@ -304,7 +306,7 @@ impl Inference<'_> {
         let span = args[0].span;
         let index = args[0].clone();
         args[0] = Expr { kind: ExprKind::Dot { recv: Box::new(index), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span };
-        Some(Expr { kind: ExprKind::Dot { recv: recv.clone(), name: proven.into(), tyargs: vec![], args: Some(args), named: vec![] }, span: e.span })
+        Some(Expr { kind: ExprKind::Dot { recv: recv.clone(), name: proven.into(), tyargs: vec![], args: Some(args), named: named.clone() }, span: e.span })
     }
 
     pub(crate) fn elab_infer_at(&self, cx: &Cx, e: &Expr, expected: Option<&Type>) -> R<(Term, Type, Level)> {

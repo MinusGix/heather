@@ -16,12 +16,11 @@ import list_words;
 // Where the identifier starting at `start` ends: a lexer's scanner, its
 // tests of several comparisons under `&&`. The loop test's `i <
 // text.len_u64()` bounds the reads in the pass, so `text[i]` is a plain
-// load (lib/std/data/list_words.hthr).
+// load (lib/std/data/list_words.hthr), read where the test needs it.
 owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
     while i < n && i < text.len_u64() decreases (n - i).toNat() {
-        let b = text[i];
-        if !(b'a' <= b && b <= b'z') { break; }
+        if !(b'a' <= text[i] && text[i] <= b'z') { break; }
         i += 1;
     }
     i
@@ -110,9 +109,7 @@ owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
     for i in 0..n {
         if i < dst.len_u64() {
             if i < src.len_u64() {
-                let a = dst[i];
-                let b = src[i];
-                dst[i] := a + b;
+                dst[i] := dst[i] + src[i];
             }
         }
     }
