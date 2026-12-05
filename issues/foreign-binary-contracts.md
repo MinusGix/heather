@@ -4,7 +4,7 @@ status: open
 labels: [native, x86, linking, analysis]
 area: heather-in-heather
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-05
 milestone: [none]
 ---
 
@@ -89,3 +89,19 @@ notion to build first, whether this is a horizon area of its own beside
   extending the survey in the replacement direction (two-anchor clean MIT/Apache
   Heather core + thin C-ABI `.o` swap-in, Mode 1 spec-in-the-middle and Mode 2
   DDEC/CEGAR refinement against GCC `.o` bytes, stages D0–D5).
+- 2026-12-05: Stages D0 and D1 of the drop-in design landed
+  (`docs/native/verified-drop-in-equivalence-design.md` §6.1). D0:
+  `memchr8` (`examples/owned-native/dropin.hthr`) proved against a
+  `first_index` spec with no axioms, compiled with its `EndToEnd`
+  certificate, assembled by GNU `as` to a `.o` and linked behind a C
+  adapter with libc's `memchr` signature (`crates/cli/tests/native_dropin.rs`).
+  D1: `heather lift-obj <file.o> <symbol>` reads an ELF symbol's bytes
+  (SHA-256 pinned, relocations refused), proposes a `Prog` with an untrusted
+  decoder checked against a mirror of the encoder, and writes a module
+  proving `assemble(no_fills(), prog, Nil) = bytes` by `refl`, plus
+  `Site::Returns` with the register effect for one-block leaves; unmodelled
+  or non-canonical bytes are refused by offset (`crates/cli/tests/native_lift_obj.rs`:
+  GCC `-O2` `mix` lifts and checks with `--deny-axioms`; GCC's `add2` LEA is
+  refused; every modelled form round-trips through GNU `as`). This is the
+  survey's round of reading a binary (§3.1 b); the contract it proves is
+  rung 1 of §4 for straight-line code.
