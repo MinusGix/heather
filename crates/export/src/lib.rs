@@ -1048,45 +1048,103 @@ pub struct Exported {
 
 pub fn export(src: &Source) -> Vec<Exported> {
     let psi = src.psi;
-    let mut out: Vec<Exported> = Vec::new();
-    let mut refused = vec![false; psi.bindings.len()];
+    let total = psi.bindings.len();
+    type PreSpelled = R<(bool, Vec<Rc<Type>>, Rc<Type>, Option<Rc<Term>>)>;
+    let spell_one = |abs: usize, proof: Option<Rc<Term>>| -> PreSpelled {
+        let b = &psi.bindings[abs];
+        let GlobalBinding::Tm { ctx, ty, level, .. } = b else {
+            return refuse("context or type global binding");
+        };
+        if ctx.base != CtxBase::Nil {
+            return refuse("global over a context variable");
+        }
+        let prefix = psi.prefix(abs);
+        let entries: Vec<_> = ctx.entries.iter().cloned().collect();
+        let spelled_ctx = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                spell_checked_for_export_ty(&prefix, 0, Layer::Prog, &ctx.prefix(i), e.ty.clone(), &e.level, DEFAULT_FUEL)
+                    .map_err(|e| Refusal(format!("context spelling: {e:?}")))
+            })
+            .collect::<R<Vec<_>>>()?;
+        let spelled_ty = spell_checked_for_export_ty(&prefix, 0, Layer::Prog, ctx, ty.clone(), level, DEFAULT_FUEL)
+            .map_err(|e| Refusal(format!("statement spelling: {e:?}")))?;
+        // A body the eager checker cannot spell keeps its checked
+        // spellings, which print as holes for the target to fill.
+        let spelled = proof.map(|t| {
+            spell_checked_for_export(&prefix, 0, Layer::Code, ctx, Rc::clone(&t), ty, level, DEFAULT_FUEL).unwrap_or(t)
+        });
+        Ok((entries.is_empty(), spelled_ctx, spelled_ty, spelled))
+    };
+
+    // Collect proof terms up front (`Source::proof` is not `Sync`) and run
+    // the independent per-binding kernel spelling pass across worker threads
+    // when exporting a non-trivial library.
+    let proofs: Vec<Option<Rc<Term>>> = (0..total)
+        .map(|abs| match &psi.bindings[abs] {
+            GlobalBinding::Tm { ctx, body, .. } if ctx.base == CtxBase::Nil => {
+                body.clone().or_else(|| psi.sealed_proof(abs).cloned()).or_else(|| (src.proof)(abs))
+            }
+            _ => None,
+        })
+        .collect();
+    let workers = if total >= 16 {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 4)
+    } else {
+        1
+    };
+    let mut pre_spelled: Vec<Option<PreSpelled>> = (0..total).map(|_| None).collect();
+    if workers <= 1 {
+        for (abs, proof) in proofs.into_iter().enumerate() {
+            pre_spelled[abs] = Some(spell_one(abs, proof));
+        }
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: std::sync::Mutex<Vec<Option<PreSpelled>>> = std::sync::Mutex::new(pre_spelled);
+        let proofs_ref = &proofs;
+        let spell_ref = &spell_one;
+        let results_ref = &results;
+        let next_ref = &next;
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                std::thread::Builder::new()
+                    .name("export-spell".into())
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn_scoped(scope, move || {
+                        let mut local: Vec<(usize, PreSpelled)> = Vec::new();
+                        loop {
+                            let abs = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if abs >= total {
+                                break;
+                            }
+                            local.push((abs, spell_ref(abs, proofs_ref[abs].clone())));
+                        }
+                        let mut guard = results_ref.lock().unwrap();
+                        for (abs, res) in local {
+                            guard[abs] = Some(res);
+                        }
+                    })
+                    .expect("spawn export spelling worker");
+            }
+        });
+        pre_spelled = results.into_inner().unwrap();
+    }
+
+    let mut out: Vec<Exported> = Vec::with_capacity(total);
+    let mut refused = vec![false; total];
     let table = wf::WfTable::new(src);
     let mut interned = Interned::default();
-    for (abs, b) in psi.bindings.iter().enumerate() {
+    for (abs, (b, pre)) in psi.bindings.iter().zip(pre_spelled.into_iter()).enumerate() {
         let prefix = psi.prefix(abs);
         let tr = Tr { at: abs, psi: &prefix, ctx: RefCell::new(Vec::new()), wf: &table, memo: RefCell::default() };
         let mut name = (src.name)(abs);
         let decl = (|| -> R<Decl> {
-            let GlobalBinding::Tm { ctx, ty, body, level, .. } = b else {
-                return refuse("context or type global binding");
+            let (entries_empty, spelled_ctx, spelled_ty, spelled) = pre.unwrap()?;
+            let GlobalBinding::Tm { body, .. } = b else {
+                unreachable!("non-Tm binding rejected in pre_spelled");
             };
-            if ctx.base != CtxBase::Nil {
-                return refuse("global over a context variable");
-            }
-            let proof = body.clone().or_else(|| psi.sealed_proof(abs).cloned()).or_else(|| (src.proof)(abs));
-            // The checked spellings first: the kernel's own `⌊·⌋` writes
-            // each one's components back, so the translation never guesses
-            // them (design §5.6). Statements are types, checked at layer p.
-            // A global over a local context Δ (a helper the elaborator
-            // abstracted out of a body) is exported closed, over Δ's
-            // entries, and its uses `g[σ]` apply it to σ's terms.
-            let entries: Vec<_> = ctx.entries.iter().cloned().collect();
-            let spelled_ctx = entries
-                .iter()
-                .enumerate()
-                .map(|(i, e)| {
-                    spell_checked_for_export_ty(&prefix, 0, Layer::Prog, &ctx.prefix(i), e.ty.clone(), &e.level, DEFAULT_FUEL)
-                        .map_err(|e| Refusal(format!("context spelling: {e:?}")))
-                })
-                .collect::<R<Vec<_>>>()?;
-            let spelled_ty = spell_checked_for_export_ty(&prefix, 0, Layer::Prog, ctx, ty.clone(), level, DEFAULT_FUEL)
-                .map_err(|e| Refusal(format!("statement spelling: {e:?}")))?;
-            // A body the eager checker cannot spell keeps its checked
-            // spellings, which print as holes for the target to fill.
-            let spelled = proof.map(|t| {
-                spell_checked_for_export(&prefix, 0, Layer::Code, ctx, Rc::clone(&t), ty, level, DEFAULT_FUEL).unwrap_or(t)
-            });
-            let registered = match body.as_ref().filter(|_| entries.is_empty()) {
+            let registered = match body.as_ref().filter(|_| entries_empty) {
                 Some(code) => tr.register_wf(name.as_deref(), code, ty_tag_ctors(src, &prefix, code))?,
                 None => None,
             };

@@ -105,8 +105,50 @@ enum StackFrom {
     Segment,
 }
 
-struct LazyElfFork<'a> {
-    elab: &'a Elaborator,
+struct LazyWorld<'a> {
+    loaded: Option<(Elaborator, SemanticSession)>,
+    daemon: Option<&'a NativeDaemonCtx<'a>>,
+    cache: Option<&'a Path>,
+    cache_scope: &'a Option<PathBuf>,
+    freshness: ImageFreshness,
+    kernel_workers: Option<usize>,
+    gate: Arc<dyn heather_elab::gate::KernelGate>,
+    to_load: &'a [(loader::Module, LintProfile, bool)],
+    keys: &'a [(String, [u8; 32])],
+    base_len: usize,
+}
+
+impl<'a> LazyWorld<'a> {
+    fn ensure(
+        &mut self,
+        err: &mut dyn std::io::Write,
+    ) -> Result<&mut (Elaborator, SemanticSession), String> {
+        if self.loaded.is_none() {
+            let loaded = load_prefix_and_modules(
+                self.daemon,
+                self.cache,
+                self.cache_scope,
+                self.freshness,
+                self.kernel_workers,
+                Arc::clone(&self.gate),
+                self.to_load,
+                self.keys,
+                self.base_len,
+                err,
+            )?;
+            self.loaded = Some(loaded);
+        }
+        Ok(self.loaded.as_mut().unwrap())
+    }
+
+    fn fork(&mut self, err: &mut dyn std::io::Write) -> Result<Elaborator, String> {
+        Ok(self.ensure(err)?.0.fork())
+    }
+}
+
+struct LazyElfFork<'a, 'b> {
+    world: &'a mut LazyWorld<'b>,
+    err: &'a mut dyn std::io::Write,
     fork: Option<Elaborator>,
     probes_loaded: bool,
     rooms_loaded: bool,
@@ -114,13 +156,20 @@ struct LazyElfFork<'a> {
     read_loaded: bool,
 }
 
-impl<'a> LazyElfFork<'a> {
-    fn new(elab: &'a Elaborator) -> Self {
-        Self { elab, fork: None, probes_loaded: false, rooms_loaded: false, parts_loaded: None, read_loaded: false }
+impl<'a, 'b> LazyElfFork<'a, 'b> {
+    fn new(world: &'a mut LazyWorld<'b>, err: &'a mut dyn std::io::Write) -> Self {
+        Self { world, err, fork: None, probes_loaded: false, rooms_loaded: false, parts_loaded: None, read_loaded: false }
+    }
+
+    fn fork_base(&mut self) -> Result<Elaborator, String> {
+        self.world.fork(self.err)
     }
 
     fn ensure_probes(&mut self, probe: &str, probes: &str) -> Result<&mut Elaborator, String> {
-        let f = self.fork.get_or_insert_with(|| self.elab.fork());
+        if self.fork.is_none() {
+            self.fork = Some(self.world.fork(self.err)?);
+        }
+        let f = self.fork.as_mut().unwrap();
         if !self.probes_loaded {
             f.elab_module_source(probe, probes).map_err(|e| e.render(probes))?;
             self.probes_loaded = true;
@@ -278,7 +327,7 @@ pub(super) fn write_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
-    let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
+    let (eager_loaded, run_scope) = if let Some(path) = &timings {
         let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
         elab.set_kernel_workers(
             kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
@@ -292,21 +341,21 @@ pub(super) fn write_in(
         for (module, profile, _) in &to_load {
             check_file_to(&mut elab, &mut session, module, *profile, err)?;
         }
-        (elab, session, run_scope)
+        (Some((elab, session)), run_scope)
     } else {
-        let (elab, session) = load_prefix_and_modules(
-            daemon,
-            cache.as_deref(),
-            &cache_scope,
-            freshness,
-            kernel_workers,
-            Arc::clone(&gate),
-            &to_load,
-            &keys,
-            base_len,
-            err,
-        )?;
-        (elab, session, None)
+        (None, None)
+    };
+    let mut world = LazyWorld {
+        loaded: eager_loaded,
+        daemon,
+        cache: cache.as_deref(),
+        cache_scope: &cache_scope,
+        freshness,
+        kernel_workers,
+        gate: Arc::clone(&gate),
+        to_load: &to_load,
+        keys: &keys,
+        base_len,
     };
 
     let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
@@ -336,7 +385,7 @@ pub(super) fn write_in(
         let tool_probe = format!("{p}_tool");
         let tool_text = format!("import {root};\n{imports}\nfn {p}_is_tool() → Tool {{ {symbol}() }}\n\
             fn {p}_whole() → Nat {{ {symbol}().opened(0).procedures.len() + {symbol}().opened(0).functions.len() }}\n");
-        let mut tool_fork = elab.fork();
+        let mut tool_fork = world.fork(err)?;
         let is_tool = !path && tool_fork.elab_module_source(&tool_probe, &tool_text).is_ok();
         let in_parts = is_tool && function_ir_source::evaluate_number(&tool_fork, &format!("{tool_probe}::{p}_whole")).map_err(|e| format!("`{symbol}` (procedures): {e}"))? == 0;
         drop(tool_fork);
@@ -345,7 +394,7 @@ pub(super) fn write_in(
     };
     let source = if is_tool { format!("{symbol}().source()") } else if path { symbol.to_string() } else { format!("{symbol}()") };
     let (src, lowered, lowered_is, shapes) = if in_parts {
-        let stated = tool_parts(&elab, p, symbol, &root, &imports, &mut elf_answers)?;
+        let stated = tool_parts(&mut world, err, p, symbol, &root, &imports, &mut elf_answers)?;
         (format!("{p}_lowered"), stated.defs, stated.theorems, Some(stated.shapes))
     } else {
         let spelled = if let Some(cached) = elf_answers.get("spelled") {
@@ -353,7 +402,7 @@ pub(super) fn write_in(
         } else {
             let spelling = format!("{p}_spelling");
             let spelling_text = format!("import {root};\n{imports}\nfn {p}_spelled() → List<Nat> {{ {source}.spelled() }}\n");
-            let mut fork = elab.fork();
+            let mut fork = world.fork(err)?;
             fork.elab_module_source(&spelling, &spelling_text).map_err(|e| e.render(&spelling_text))?;
             let spelled = {
                 let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, &spelling, &format!("{p}_spelled"));
@@ -394,12 +443,12 @@ fn {p}_plan_row(plan: List<Place>) → List<Nat> {{ Cons(plan.len(), plan.map({p
 fn {p}_plans(functions: List<Function>) → List<Nat> {{ match functions {{ Nil => [], Cons(last, earlier) => {p}_plans(earlier) ++ {p}_plan_row(last.plan()) }} }}
 fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
 ");
-    let mut lazy = LazyElfFork::new(&elab);
+    let mut lazy = LazyElfFork::new(&mut world, err);
     let numbers = |fork: &Elaborator, module: &str, name: &str| {
         let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, module, name);
         function_ir_source::evaluate_numbers(fork, &format!("{module}::{name}")).map_err(|e| format!("`{symbol}` ({name}): {e}"))
     };
-    let read_probe = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+    let read_probe = |lazy: &mut LazyElfFork<'_, '_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
         if let Some(cached) = elf_answers.get(tag) {
             return Ok(cached.to_vec());
         }
@@ -512,7 +561,7 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
     if !allocation.is_empty() {
         return Err(refused(symbol, &allocation));
     }
-    let read_part = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+    let read_part = |lazy: &mut LazyElfFork<'_, '_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
         if let Some(cached) = elf_answers.get(tag) {
             return Ok(cached.to_vec());
         }
@@ -537,7 +586,7 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
             } else {
                 let reading = format!("{p}_budget_probe");
                 let text = format!("import {root};\nfn {p}_budget() → List<Nat> {{ [{owner}::stack] }}\n");
-                let mut probing = elab.fork();
+                let mut probing = lazy.fork_base()?;
                 let res = match probing.elab_module_source(&reading, &text) {
                     Err(_) => None,
                     Ok(_) => match numbers(&probing, &reading, &format!("{p}_budget"))?[..] {
@@ -669,7 +718,7 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
         fn {p}_enter_numbers() → List<Nat> {{ {enter_code}.map(λ (b: BitVec(8)) => b.toNat()) }}\n\
         fn {p}_contract_numbers() → List<Nat> {{ {contract}.spelled() }}\n", header_of(&format!("{contract}.note().len()")));
     let read = format!("{p}_read");
-    let read_out = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+    let read_out = |lazy: &mut LazyElfFork<'_, '_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
         if let Some(cached) = elf_answers.get(tag) {
             return Ok(cached.to_vec());
         }
@@ -881,44 +930,60 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
     file.extend_from_slice(&bytes);
     file.extend_from_slice(&note);
 
-    let unchecked = certificate.with_extension("unchecked.hthr");
-    if unchecked.symlink_metadata().is_ok() {
+    let cert_module = format!("{p}_certificate");
+    let voucher = (freshness == ImageFreshness::Exact && timings.is_none())
+        .then(|| super::cert_voucher_key(&keys, &cert_module, &text));
+    if let Some(voucher) = voucher
+        && gate.admits_replay(&voucher)
+    {
+        drop(run_scope);
+        let _ = writeln!(err, "certificate `{cert_module}` vouched from store");
+    } else {
+        let unchecked = certificate.with_extension("unchecked.hthr");
+        if unchecked.symlink_metadata().is_ok() {
+            std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
+        }
+        write_new(&unchecked, text.as_bytes())?;
+        let (elab, session) = world.ensure(err)?;
+        let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
+        let checked = check_file_to(
+            elab,
+            session,
+            &loader::Module {
+                name: cert_module.clone(),
+                path: unchecked.clone(),
+                src: text.clone(),
+            },
+            LintProfile::Default,
+            err,
+        );
+        drop(run_scope);
+        let verified = checked.and_then(|()| refuse_assumptions(elab, &cert_module, &unchecked));
+        if verified.is_ok()
+            && let Some(voucher) = voucher
+        {
+            gate.replay_accepted(&voucher);
+        }
+        if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+            match (daemon, &cache_scope) {
+                (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+                _ => if let Err(e) = store.save() {
+                    let _ = writeln!(err, "cache: could not write verdicts: {e}");
+                },
+            }
+        }
+        // Before the refusal, which is the build worth attributing.
+        if let Some(path) = &timings {
+            heather_elab::stats::dump(&heather_elab::stats::Dest::File(path.clone()), &elab.take_item_timings())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        verified?;
         std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     }
-    write_new(&unchecked, text.as_bytes())?;
-    let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
-    let checked = check_file_to(
-        &mut elab,
-        &mut session,
-        &loader::Module {
-            name: format!("{p}_certificate"),
-            path: unchecked.clone(),
-            src: text.clone(),
-        },
-        LintProfile::Default,
-        err,
-    );
-    drop(run_scope);
-    if let (Some(store), Some(dir)) = (&verdicts, &cache) {
-        match (daemon, &cache_scope) {
-            (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
-            _ => if let Err(e) = store.save() {
-                let _ = writeln!(err, "cache: could not write verdicts: {e}");
-            },
-        }
-    }
-    // Before the refusal, which is the build worth attributing.
-    if let Some(path) = &timings {
-        heather_elab::stats::dump(&heather_elab::stats::Dest::File(path.clone()), &elab.take_item_timings())
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    checked?;
-    refuse_assumptions(&elab, &format!("{p}_certificate"), &unchecked)?;
     if let Err(e) = elf_answers.save() {
         let _ = writeln!(err, "cache: could not write the reads' answers: {e}");
     }
     write_new(&certificate, text.as_bytes())?;
-    std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     write_executable(&output, &file)?;
     let _ = writeln!(out, "{}: {} bytes and a {size}-byte data segment, `{symbol}` compiled into the I/O profile's ELF as the kernel checked it",
         output.display(), file.len());
@@ -964,7 +1029,8 @@ fn presumes(numbers: &[u64]) -> Option<Presumed> {
 /// A tool's lowering, read and stated a part at a time (`parts`): the
 /// definitions of `{p}_lowered()` and the theorems that the tool lowers to it.
 fn tool_parts(
-    elab: &Elaborator,
+    world: &mut LazyWorld<'_>,
+    err: &mut dyn std::io::Write,
     p: &str,
     symbol: &str,
     root: &str,
@@ -980,7 +1046,8 @@ fn tool_parts(
     let mut fork: Option<Elaborator> = None;
     fn ensure_shape<'f>(
         fork: &'f mut Option<Elaborator>,
-        elab: &Elaborator,
+        world: &mut LazyWorld<'_>,
+        err: &mut dyn std::io::Write,
         root: &str,
         imports: &str,
         p: &str,
@@ -989,7 +1056,7 @@ fn tool_parts(
     ) -> Result<&'f mut Elaborator, String> {
         if fork.is_none() {
             let shape_text = format!("import {root};\n{imports}\n{}", parts::shape_text(p, tool));
-            let mut f = elab.fork();
+            let mut f = world.fork(err)?;
             f.elab_module_source(shape, &shape_text).map_err(|e| e.render(&shape_text))?;
             *fork = Some(f);
         }
@@ -998,7 +1065,7 @@ fn tool_parts(
     let shape_nums = if let Some(cached) = elf_answers.get("tp_shape") {
         cached.to_vec()
     } else {
-        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let f = ensure_shape(&mut fork, world, err, root, imports, p, &tool, &shape)?;
         let out = numbers(f, &shape, &format!("{p}_shape"))?;
         elf_answers.record("tp_shape", out.clone());
         out
@@ -1007,7 +1074,7 @@ fn tool_parts(
     let buffers = if let Some(cached) = elf_answers.get("tp_buffers") {
         cached.to_vec()
     } else {
-        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let f = ensure_shape(&mut fork, world, err, root, imports, p, &tool, &shape)?;
         let out = numbers(f, &shape, &format!("{p}_buffers_spelled"))?;
         elf_answers.record("tp_buffers", out.clone());
         out
@@ -1015,7 +1082,7 @@ fn tool_parts(
     let traced = if let Some(cached) = elf_answers.get("tp_trace") {
         cached.to_vec()
     } else {
-        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let f = ensure_shape(&mut fork, world, err, root, imports, p, &tool, &shape)?;
         let trace = format!("{p}_trace");
         let trace_text = format!("import {root};\nimport {shape};\n{imports}\n{}", plan.text);
         f.elab_module_source(&trace, &trace_text).map_err(|e| e.render(&trace_text))?;

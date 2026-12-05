@@ -116,16 +116,16 @@ pub struct Entry {
     pub iface: Hash,
     /// Human-facing only. Identity is the key (Unison's rule: names are
     /// metadata over hashes).
-    pub name: String,
+    pub name: Box<str>,
 }
 
 /// A loaded (or fresh) cache: this kernel's section of the file.
 pub struct Store {
     pub dir: PathBuf,
-    /// Ordered by key hex, so the written file is a deterministic function of
-    /// its contents — a cache that rewrote itself differently each run would
-    /// be unreviewable and would defeat the checksum's purpose.
-    pub entries: BTreeMap<String, Entry>,
+    /// Ordered by key bytes (identical to lowercase hex order), so the written
+    /// file is a deterministic function of its contents without heap-allocating
+    /// a 64-byte hex String per key.
+    pub entries: BTreeMap<Hash, Entry>,
     pub dirty: bool,
     /// The loaded section's last-used stamp (unix seconds), when there was
     /// one: what [`Store::wants_save`] reads to keep a warm kernel from
@@ -137,7 +137,7 @@ pub struct Store {
     /// The keys inserted since the last save: what a journal save writes.
     /// Behind a lock because a save takes `&self` (the build worker saves
     /// after every module and keeps the store).
-    fresh: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    fresh: std::sync::Mutex<std::collections::BTreeSet<Hash>>,
 }
 
 /// Why a cache file was not usable. Every variant ends the same way — this
@@ -197,9 +197,9 @@ impl Store {
     /// long-lived resident daemon pick up verdicts appended by external
     /// processes (e.g. `--build-worker`) without re-reading a large base file
     /// or discarding its in-memory Merkle world prefixes.
-    pub fn load_journal_entries(dir: &Path, kernel_semantics: &str) -> (BTreeMap<String, Entry>, Option<u64>) {
+    pub fn load_journal_entries(dir: &Path, kernel_semantics: &str) -> (BTreeMap<Hash, Entry>, Option<u64>) {
         let journal = read_journal(dir);
-        let mut extra: BTreeMap<String, Entry> = BTreeMap::new();
+        let mut extra: BTreeMap<Hash, Entry> = BTreeMap::new();
         let mut extra_used: Option<u64> = None;
         for (_, text) in &journal {
             let Ok(sections) = parse(text) else { continue };
@@ -219,7 +219,7 @@ impl Store {
     pub fn load(dir: PathBuf, kernel_semantics: &str) -> Result<Store, (Store, Rejected)> {
         let base = Store::load_base(&dir, kernel_semantics);
         let journal = read_journal(&dir);
-        let mut extra: BTreeMap<String, Entry> = BTreeMap::new();
+        let mut extra: BTreeMap<Hash, Entry> = BTreeMap::new();
         let mut extra_used: Option<u64> = None;
         let mut other_kernels = std::collections::BTreeSet::new();
         let mut other_entries = 0;
@@ -290,17 +290,16 @@ impl Store {
     }
 
     pub fn insert(&mut self, key: Hash, iface: Hash, name: &str) {
-        let k = hex(&key);
-        if self.entries.contains_key(&k) {
+        if self.entries.contains_key(&key) {
             return;
         }
-        self.entries.insert(k.clone(), Entry { iface, name: name.to_string() });
-        self.fresh.get_mut().unwrap_or_else(|e| e.into_inner()).insert(k);
+        self.entries.insert(key, Entry { iface, name: name.into() });
+        self.fresh.get_mut().unwrap_or_else(|e| e.into_inner()).insert(key);
         self.dirty = true;
     }
 
     pub fn contains(&self, key: &Hash) -> bool {
-        self.entries.contains_key(&hex(key))
+        self.entries.contains_key(key)
     }
 
     /// Whether a save at `now` would change anything worth writing: new
@@ -352,12 +351,12 @@ impl Store {
 
     /// Write the entries added since the last save as one journal file.
     fn append(&self, kernel_semantics: &str, now: u64) -> std::io::Result<()> {
-        let fresh: Vec<String> = std::mem::take(&mut *self.fresh.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
+        let fresh: Vec<Hash> = std::mem::take(&mut *self.fresh.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
         if fresh.is_empty() {
             return Ok(());
         }
-        let entries: BTreeMap<String, Entry> =
-            fresh.iter().filter_map(|k| self.entries.get(k).map(|e| (k.clone(), e.clone()))).collect();
+        let entries: BTreeMap<Hash, Entry> =
+            fresh.iter().filter_map(|k| self.entries.get(k).map(|e| (*k, e.clone()))).collect();
         let body = body(&entries);
         let sum = hex(&crate::sha256::sha256(body.as_bytes()));
         let text = format!("heather-cache\t{FORMAT}\nkernel\t{kernel_semantics}\t{now}\t{sum}\n{body}");
@@ -539,11 +538,11 @@ fn read_journal(dir: &Path) -> Vec<(PathBuf, String)> {
     paths.into_iter().filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t))).collect()
 }
 
-fn body(entries: &BTreeMap<String, Entry>) -> String {
+fn body(entries: &BTreeMap<Hash, Entry>) -> String {
     use std::fmt::Write as _;
     let mut s = String::with_capacity(entries.len() * 150);
     for (k, e) in entries {
-        let _ = writeln!(s, "ok\t{k}\t{}\t{}", hex(&e.iface), e.name);
+        let _ = writeln!(s, "ok\t{}\t{}\t{}", hex(k), hex(&e.iface), e.name);
     }
     s
 }
@@ -582,7 +581,7 @@ impl<'a> Section<'a> {
     }
 
     /// The section's entries, or why it cannot be trusted.
-    fn entries(&self) -> Result<BTreeMap<String, Entry>, Rejected> {
+    fn entries(&self) -> Result<BTreeMap<Hash, Entry>, Rejected> {
         let bad = |why: &str| Rejected::Malformed(why.to_string());
         if !self.checksum_matches() {
             return Err(bad("the cache file's checksum does not match its contents"));
@@ -590,7 +589,7 @@ impl<'a> Section<'a> {
         let mut entries = BTreeMap::new();
         for line in self.body.lines() {
             let mut f = line.split('\t');
-            let (Some(verdict), Some(key), Some(iface_hex), Some(name)) =
+            let (Some(verdict), Some(key_hex), Some(iface_hex), Some(name)) =
                 (f.next(), f.next(), f.next(), f.next())
             else {
                 return Err(bad("the cache file has a malformed entry line"));
@@ -603,10 +602,8 @@ impl<'a> Section<'a> {
             }
             let iface =
                 unhex(iface_hex).ok_or_else(|| bad("a cache entry's interface hash is not a hash"))?;
-            if unhex(key).is_none() {
-                return Err(bad("a cache entry's key is not a hash"));
-            }
-            entries.insert(key.to_string(), Entry { iface, name: name.to_string() });
+            let key = unhex(key_hex).ok_or_else(|| bad("a cache entry's key is not a hash"))?;
+            entries.insert(key, Entry { iface, name: name.into() });
         }
         Ok(entries)
     }

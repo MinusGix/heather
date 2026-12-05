@@ -280,7 +280,7 @@ impl Cache {
 
     /// Every check key recorded, in sorted order. Test-facing, same reason.
     pub fn keys(&self) -> Vec<String> {
-        self.shared.lock().unwrap().store.entries.keys().cloned().collect()
+        self.shared.lock().unwrap().store.entries.keys().map(sha256::hex).collect()
     }
 
     /// Recorded entries by name: `name → (check key, interface hash)`.
@@ -296,7 +296,7 @@ impl Cache {
             .store
             .entries
             .iter()
-            .map(|(k, e)| (e.name.clone(), (k.clone(), sha256::hex(&e.iface))))
+            .map(|(k, e)| (e.name.to_string(), (sha256::hex(k), sha256::hex(&e.iface))))
             .collect()
     }
 

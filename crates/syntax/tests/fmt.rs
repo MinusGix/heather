@@ -38,17 +38,81 @@ fn corpus() -> Vec<PathBuf> {
     files
 }
 
+fn par_for_each<T: Sync>(items: &[T], f: impl Fn(&T) + Sync) {
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4)
+        .min(items.len().max(1));
+    if workers <= 1 {
+        for item in items {
+            f(item);
+        }
+        return;
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next_ref = &next;
+    let f_ref = &f;
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(move || loop {
+                let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= items.len() {
+                    break;
+                }
+                f_ref(&items[i]);
+            });
+        }
+    });
+}
+
 fn formatted_corpus() -> &'static [(PathBuf, String, String)] {
     static FORMATTED: OnceLock<Vec<(PathBuf, String, String)>> = OnceLock::new();
     FORMATTED.get_or_init(|| {
-        corpus()
-            .into_iter()
-            .map(|path| {
-                let src = std::fs::read_to_string(&path).unwrap();
-                let out = format_source(&src);
-                (path, src, out)
-            })
-            .collect()
+        let paths = corpus();
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 4)
+            .min(paths.len().max(1));
+        if workers <= 1 {
+            return paths
+                .into_iter()
+                .map(|path| {
+                    let src = std::fs::read_to_string(&path).unwrap();
+                    let out = format_source(&src);
+                    (path, src, out)
+                })
+                .collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: std::sync::Mutex<Vec<Option<(PathBuf, String, String)>>> =
+            std::sync::Mutex::new((0..paths.len()).map(|_| None).collect());
+        let paths_ref = &paths;
+        let next_ref = &next;
+        let results_ref = &results;
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+                    loop {
+                        let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= paths_ref.len() {
+                            break;
+                        }
+                        let path = paths_ref[i].clone();
+                        let src = std::fs::read_to_string(&path).unwrap();
+                        let out = format_source(&src);
+                        local.push((i, (path, src, out)));
+                    }
+                    let mut guard = results_ref.lock().unwrap();
+                    for (i, entry) in local {
+                        guard[i] = Some(entry);
+                    }
+                });
+            }
+        });
+        results.into_inner().unwrap().into_iter().map(Option::unwrap).collect()
     })
 }
 
@@ -69,33 +133,33 @@ fn line_splits(src: &str) -> Vec<bool> {
 
 #[test]
 fn formatting_preserves_the_token_stream() {
-    for (path, src, out) in formatted_corpus() {
+    par_for_each(formatted_corpus(), |(path, src, out)| {
         assert_eq!(
             kinds(out),
             kinds(src),
             "{}: formatting changed the token stream",
             path.display()
         );
-    }
+    });
 }
 
 #[test]
 fn formatting_moves_no_line_break() {
-    for (path, src, out) in formatted_corpus() {
+    par_for_each(formatted_corpus(), |(path, src, out)| {
         assert_eq!(
             line_splits(out),
             line_splits(src),
             "{}: formatting moved a line break",
             path.display()
         );
-    }
+    });
 }
 
 #[test]
 fn formatting_is_idempotent() {
-    for (path, _, once) in formatted_corpus() {
+    par_for_each(formatted_corpus(), |(path, _, once)| {
         assert_eq!(format_source(once), *once, "{}: formatting is not stable", path.display());
-    }
+    });
 }
 
 /// The reformat must be invisible to `git diff -w`, which is what makes a
@@ -105,14 +169,14 @@ fn formatting_changes_only_whitespace() {
     fn squeeze(s: &str) -> String {
         s.chars().filter(|c| !c.is_whitespace()).collect()
     }
-    for (path, src, out) in formatted_corpus() {
+    par_for_each(formatted_corpus(), |(path, src, out)| {
         assert_eq!(
             squeeze(out),
             squeeze(src),
             "{}: formatting changed more than whitespace",
             path.display()
         );
-    }
+    });
 }
 
 fn check(input: &str, want: &str) {

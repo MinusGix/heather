@@ -477,9 +477,19 @@ export function parseProcStat(text) {
   const close = text.lastIndexOf(")");
   if (close < 0) return null;
   const fields = text.slice(close + 2).trim().split(/\s+/);
-  // After the name: state(3) ppid(4) … utime(14) stime(15) … starttime(22).
+  // After the name: state(3) ppid(4) … utime(14) stime(15) … starttime(22) vsize(23) rss(24).
   if (fields.length < 20) return null;
-  return { ppid: Number(fields[1]), ticks: Number(fields[11]) + Number(fields[12]), start: fields[19] };
+  const rssPages = fields.length > 21 ? Number(fields[21]) || 0 : 0;
+  return { ppid: Number(fields[1]), ticks: Number(fields[11]) + Number(fields[12]), start: fields[19], rssPages };
+}
+
+function pageSizeKib() {
+  try {
+    const bytes = Number(execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" }).trim());
+    return bytes > 0 ? Math.max(1, Math.round(bytes / 1024)) : 4;
+  } catch {
+    return 4;
+  }
 }
 
 // A process's command, short: its program's file name and its first
@@ -496,18 +506,23 @@ function clockTicks() {
 }
 
 export class ProcessSampler {
-  constructor({ proc = "/proc", intervalMs = PROCESS_SAMPLE_MS } = {}) {
+  constructor({ proc = "/proc", intervalMs = PROCESS_SAMPLE_MS, cgroupMax = "", cgroupCurrentFn = null } = {}) {
     this.proc = proc;
     this.intervalMs = intervalMs;
     this.enabled = process.platform === "linux";
     this.ticks = this.enabled ? clockTicks() : 100;
-    this.roots = new Map(); // root pid -> Map(key -> { pid, command, cpu, root })
+    this.pageKib = this.enabled ? pageSizeKib() : 4;
+    this.cgroupMax = cgroupMax;
+    this.cgroupCurrentFn = cgroupCurrentFn;
+    this.roots = new Map(); // root pid -> { seen: Map(key -> { pid, command, cpu, peakRssKib, root }), peakRssKib }
+    this.peakTotalRssKib = 0;
+    this.minAvailKib = null;
     this.timer = null;
   }
 
   watch(pid) {
     if (!this.enabled || !pid) return;
-    this.roots.set(pid, new Map());
+    this.roots.set(pid, { seen: new Map(), peakRssKib: 0 });
     if (!this.timer) {
       this.timer = setInterval(() => this.sample(), this.intervalMs);
       this.timer.unref();
@@ -515,14 +530,22 @@ export class ProcessSampler {
     this.sample();
   }
 
-  // The processes seen below `pid` (and `pid` itself), busiest first, each
-  // `{ command, cpu }` in seconds; the root is marked `root: true`.
-  stop(pid) {
-    const seen = this.roots.get(pid);
+  // Stop watching `pid` and return `{ processes, peakRssKib }`.
+  stopWithStats(pid) {
+    const state = this.roots.get(pid);
     this.roots.delete(pid);
     if (!this.roots.size && this.timer) { clearInterval(this.timer); this.timer = null; }
-    if (!seen) return [];
-    return [...seen.values()].sort((a, b) => b.cpu - a.cpu);
+    if (!state) return { processes: [], peakRssKib: 0 };
+    return {
+      processes: [...state.seen.values()].sort((a, b) => b.cpu - a.cpu),
+      peakRssKib: state.peakRssKib,
+    };
+  }
+
+  // The processes seen below `pid` (and `pid` itself), busiest first, each
+  // `{ command, cpu, peakRssKib }` in seconds/KiB; the root is marked `root: true`.
+  stop(pid) {
+    return this.stopWithStats(pid).processes;
   }
 
   sample() {
@@ -538,24 +561,40 @@ export class ProcessSampler {
     }
     const children = new Map();
     for (const [pid, { ppid }] of stats) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-    for (const [root, seen] of this.roots) {
+    let totalRssKib = 0;
+    for (const [root, state] of this.roots) {
       const queue = [root];
+      let rootRssKib = 0;
       while (queue.length) {
         const pid = queue.pop();
         const stat = stats.get(pid);
         if (!stat) continue;
         queue.push(...(children.get(pid) ?? []));
+        const rssKib = (stat.rssPages || 0) * this.pageKib;
+        rootRssKib += rssKib;
         const key = `${pid}:${stat.start}`;
-        let entry = seen.get(key);
+        let entry = state.seen.get(key);
         if (!entry) {
           let argv = [];
           try { argv = readFileSync(`${this.proc}/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); } catch {}
-          entry = { pid, command: shortCommand(argv), cpu: 0, root: pid === root };
-          seen.set(key, entry);
+          entry = { pid, command: shortCommand(argv), cpu: 0, peakRssKib: 0, root: pid === root };
+          state.seen.set(key, entry);
         }
         entry.cpu = Math.max(entry.cpu, stat.ticks / this.ticks);
+        entry.peakRssKib = Math.max(entry.peakRssKib, rssKib);
       }
+      state.peakRssKib = Math.max(state.peakRssKib, rootRssKib);
+      totalRssKib += rootRssKib;
     }
+    this.peakTotalRssKib = Math.max(this.peakTotalRssKib, totalRssKib);
+    try {
+      const meminfo = readFileSync(`${this.proc}/meminfo`, "utf8");
+      const cgCur = this.cgroupCurrentFn ? this.cgroupCurrentFn() : "";
+      const avail = availableMemoryKib(meminfo, this.cgroupMax, cgCur);
+      if (avail !== null) {
+        this.minAvailKib = this.minAvailKib === null ? avail : Math.min(this.minAvailKib, avail);
+      }
+    } catch {}
   }
 }
 
@@ -627,7 +666,17 @@ function readOwnCgroupValue(name) {
 // `ready(prerequisite)` resolves to whether its readers may start before it
 // finishes (`probe` over the manifest's `heather`; none, they never do),
 // asked every `probeSeconds`.
-export async function runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv = {}, ready = null, probeSeconds = PROBE_SECONDS, sampler = new ProcessSampler()) {
+export async function runTargets(
+  targets,
+  jobs,
+  libtestArgs,
+  keepGoing,
+  extraEnv = {},
+  ready = null,
+  probeSeconds = PROBE_SECONDS,
+  sampler = new ProcessSampler(),
+  canSpawnMore = null,
+) {
   const pending = [...targets];
   const completed = [];
   const finished = new Set();
@@ -635,6 +684,8 @@ export async function runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv
   const released = new Set();
   const probing = new Set();
   const timers = new Set();
+  let backpressureTimer = null;
+  let backpressureLogged = false;
   let active = 0;
   let failed = false;
   return new Promise((resolve) => {
@@ -661,9 +712,27 @@ export async function runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv
     const pump = () => {
       if ((!pending.length || (failed && !keepGoing)) && active === 0) {
         for (const timer of timers) clearTimeout(timer);
+        if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
         return resolve(completed);
       }
       while (active < jobs && pending.length && !(failed && !keepGoing)) {
+        // Dynamic memory backpressure: when at least one target is already
+        // running, pause launching more parallel targets while host RAM is low.
+        if (active >= 1 && canSpawnMore) {
+          const check = canSpawnMore(active);
+          if (check && !check.ok) {
+            if (!backpressureLogged) {
+              backpressureLogged = true;
+              process.stdout.write(`[memory backpressure: ${check.reason}; holding at ${active} active target${active === 1 ? "" : "s"}]\n`);
+            }
+            if (!backpressureTimer) {
+              backpressureTimer = setTimeout(() => { backpressureTimer = null; pump(); }, 1000);
+              backpressureTimer.unref();
+            }
+            break;
+          }
+          backpressureLogged = false;
+        }
         // The first target whose prerequisites have finished or released it;
         // with nothing running and nothing ready, the head, so a cycle
         // cannot hang.
@@ -682,7 +751,9 @@ export async function runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv
           : limitedCommand(target.executable, args, extraEnv, cpuRail(target.name));
         sampler.watch(command.pid);
         collect(command).then((run) => {
-          run.processes = sampler.stop(command.pid);
+          const sampled = sampler.stopWithStats(command.pid);
+          run.processes = sampled.processes;
+          run.peakRssKib = sampled.peakRssKib;
           run.wall = Number(process.hrtime.bigint() - started) / 1e9;
           run.target = target;
           ({ cpu: run.cpu, output: run.output } = parseCpu(run.output));
@@ -765,7 +836,13 @@ async function startSuiteDaemon(heather, config) {
     `ulimit -c 0; ulimit -v ${config.limitKib}; exec "$@"`,
     "heather-suite-daemon", heather, "daemon", "--quiet", "--socket", socket, "--idle-secs", "1800"], {
     cwd: process.cwd(),
-    env: { ...process.env, HEATHER_DAEMON_WORKERS: process.env.HEATHER_DAEMON_WORKERS || String(config.workers) },
+    env: {
+      ...process.env,
+      HEATHER_DAEMON_WORKERS: process.env.HEATHER_DAEMON_WORKERS || String(config.workers),
+      HEATHER_DAEMON_SOFT_RSS_MB: process.env.HEATHER_DAEMON_SOFT_RSS_MB
+        || String(Math.max(6144, Math.min(10240, Math.floor((config.limitKib / 1024) * 0.4)))),
+      MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
+    },
     stdio: "ignore",
   });
   child.on("exit", (code, signal) => {
@@ -874,16 +951,43 @@ async function main() {
     ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
   };
   const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
+  const sampler = new ProcessSampler({
+    cgroupMax,
+    cgroupCurrentFn: () => readOwnCgroupValue("memory.current"),
+  });
+  if (daemon?.child?.pid) sampler.watch(daemon.child.pid);
+  const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
+  const memoryFloorKib = startAvailKib !== null && startAvailKib >= 8 * 1024 * 1024
+    ? 4 * 1024 * 1024
+    : RESERVE_KIB;
+  const canSpawnMore = () => {
+    try {
+      const liveMeminfo = readFileSync("/proc/meminfo", "utf8");
+      const liveAvail = availableMemoryKib(liveMeminfo, cgroupMax, readOwnCgroupValue("memory.current"));
+      if (liveAvail !== null && liveAvail < memoryFloorKib) {
+        return {
+          ok: false,
+          reason: `${(liveAvail / 1024 / 1024).toFixed(1)} GiB available < ${(memoryFloorKib / 1024 / 1024).toFixed(1)} GiB floor`,
+        };
+      }
+    } catch {}
+    return { ok: true };
+  };
+  const suiteStarted = process.hrtime.bigint();
   let runs;
+  let daemonStats = { processes: [], peakRssKib: 0 };
   try {
-    runs = await runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv, ready);
+    runs = await runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv, ready, PROBE_SECONDS, sampler, canSpawnMore);
   } finally {
     if (daemon) {
+      if (daemon.child?.pid) daemonStats = sampler.stopWithStats(daemon.child.pid);
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);
       daemon.stop();
     }
   }
+  const suiteWallSec = Number(process.hrtime.bigint() - suiteStarted) / 1e9;
+  const daemonCpu = daemonStats.processes.reduce((sum, p) => sum + (p.cpu || 0), 0);
   // Complete target blocks are emitted in stable label order, never interleaved.
   runs.sort((a, b) => a.target.label.localeCompare(b.target.label));
   for (const run of runs) {
@@ -931,8 +1035,30 @@ async function main() {
     ? "".padStart(16)
     : `${cpu.toFixed(1).padStart(7)} CPU-s ${Math.round(100 * cpu / CPU_RAIL_SECONDS).toString().padStart(3)}%`;
   for (const [seconds, label, cpu] of visible) console.log(`${seconds.toFixed(2).padStart(8)}s ${cpuCell(cpu)}  ${label}`);
-  console.log(`reported target time: ${timingRows.reduce((sum, row) => sum + row[0], 0).toFixed(2)}s across ${total.resultLines} targets; ` +
-    `CPU ${timingRows.reduce((sum, row) => sum + (row[2] ?? 0), 0).toFixed(1)}s`);
+  const targetSumSec = timingRows.reduce((sum, row) => sum + row[0], 0);
+  const targetCpuSec = timingRows.reduce((sum, row) => sum + (row[2] ?? 0), 0);
+  console.log(`reported target time: ${targetSumSec.toFixed(2)}s across ${total.resultLines} targets; ` +
+    `CPU ${targetCpuSec.toFixed(1)}s${daemon ? ` (+ ${daemonCpu.toFixed(1)}s suite daemon)` : ""}`);
+  if (sampler.enabled) {
+    const peakTotalGib = (sampler.peakTotalRssKib / 1024 / 1024).toFixed(2);
+    const daemonGib = (daemonStats.peakRssKib / 1024 / 1024).toFixed(2);
+    const minAvailStr = sampler.minAvailKib === null
+      ? "unknown"
+      : `${(sampler.minAvailKib / 1024 / 1024).toFixed(2)} GiB`;
+    console.log(`memory summary: peak concurrent RSS ${peakTotalGib} GiB` +
+      `${daemon ? ` (suite daemon peak ${daemonGib} GiB)` : ""}, min host available ${minAvailStr}`);
+    const heaviest = runs
+      .filter((r) => (r.peakRssKib || 0) >= 64 * 1024)
+      .sort((a, b) => (b.peakRssKib || 0) - (a.peakRssKib || 0))
+      .slice(0, 10);
+    if (heaviest.length) {
+      console.log(`== heaviest test targets (peak RSS; sampled every ${(PROCESS_SAMPLE_MS / 1000).toFixed(1)} s) ==`);
+      for (const r of heaviest) {
+        const mib = (r.peakRssKib / 1024).toFixed(0).padStart(6);
+        console.log(`${mib} MiB  ${r.target.label}`);
+      }
+    }
+  }
   // The margin nobody could see before: a target past half the rail is
   // named, every run, so its drift has a history before it becomes a kill.
   const nearRail = timingRows.filter(([, , cpu]) => cpu !== null && cpu !== undefined && cpu >= CPU_WARN_FRACTION * CPU_RAIL_SECONDS);
@@ -952,11 +1078,45 @@ async function main() {
   }
   const runId = new Date().toISOString();
   if (declsDir) writeFileSync(`${declsDir}/run.txt`, `${runId}\n`);
-  // Row: run, reported seconds, label, CPU seconds (empty when unknown).
-  // Older rows have two or three fields and still read (`loadHistory`).
-  appendFileSync(timingsPath, runs.map((run) =>
-    `${runId}\t${(run.result.duration || run.wall).toFixed(3)}\t${run.target.label}\t${run.cpu === null ? "" : run.cpu.toFixed(3)}`).join("\n") + "\n");
+  // Row: run, reported seconds, label, CPU seconds (empty when unknown), peak RSS MiB.
+  // Older rows have two to four fields and still read (`loadHistory`).
+  appendFileSync(timingsPath, runs.map((run) => {
+    const rssMib = run.peakRssKib ? (run.peakRssKib / 1024).toFixed(1) : "";
+    return `${runId}\t${(run.result.duration || run.wall).toFixed(3)}\t${run.target.label}\t${run.cpu === null ? "" : run.cpu.toFixed(3)}\t${rssMib}`;
+  }).join("\n") + "\n");
   trimHistory(timingsPath, 4000);
+  // Persistent per-run summary diary (`target/test-run-history.tsv`) tracking
+  // wall time, CPU, daemon stats, and peak RSS across runs over time.
+  try {
+    const historyPath = join(dirname(timingsPath), "test-run-history.tsv");
+    const laneMatch = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath);
+    const lane = laneMatch ? laneMatch[1] : "custom";
+    let gitSha = "";
+    try {
+      gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
+    } catch {}
+    const header = "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\n";
+    if (!existsSync(historyPath)) writeFileSync(historyPath, header);
+    const row = [
+      runId,
+      gitSha,
+      lane,
+      suiteWallSec.toFixed(2),
+      targetSumSec.toFixed(2),
+      targetCpuSec.toFixed(1),
+      daemon ? daemonCpu.toFixed(1) : "",
+      total.passed,
+      total.failed,
+      total.ignored,
+      jobs,
+      daemonConfig ? daemonConfig.workers : 0,
+      sampler.enabled ? (sampler.peakTotalRssKib / 1024).toFixed(1) : "",
+      daemon && sampler.enabled ? (daemonStats.peakRssKib / 1024).toFixed(1) : "",
+      sampler.minAvailKib !== null ? (sampler.minAvailKib / 1024).toFixed(1) : "",
+    ].join("\t");
+    appendFileSync(historyPath, `${row}\n`);
+    trimHistory(historyPath, 2000);
+  } catch {}
   if (TEST_TIMES) {
     // The latest run only, overwritten: `scripts/perf snapshot` is what keeps
     // a dated copy. Beside the target history, one per lane.

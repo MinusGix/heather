@@ -133,6 +133,19 @@ impl NativeWorldCache {
         self.bases.retain(|s| &s.cache_scope != cache_scope);
         self.fulls.retain(|s| &s.cache_scope != cache_scope);
     }
+
+    /// Evict older resident snapshots under memory pressure while keeping the
+    /// most recently used base/full snapshots hot.
+    pub(crate) fn trim_for_memory_pressure(&mut self) {
+        if self.fulls.len() > 2 {
+            let drain = self.fulls.len() - 2;
+            self.fulls.drain(0..drain);
+        }
+        if self.bases.len() > 3 {
+            let drain = self.bases.len() - 3;
+            self.bases.drain(0..drain);
+        }
+    }
 }
 
 /// Callbacks and shared resident state supplied by `daemon.rs` when serving
@@ -1015,59 +1028,77 @@ fn compile_in(
         (None, None) => 1,
     } };
     let proof = compiled.text;
-    let _ = writeln!(err, "checking the lowering, source agreement, bytes and return certificate in {}", unchecked.display());
     let certificate_module = format!("{prefix}_certificate");
-    // The certificate is a module like any other, and goes through the
-    // session like one: a repeated build at the same compiler and sources
-    // replays its image instead of re-elaborating it, a build after an edit
-    // replays the unchanged declarations from the previous image's slices,
-    // and `check_module`
-    // opens the module row that totals them. A miss elaborates on the
-    // journalled delta path, which costs what `elab_module_source` does since
-    // a clone stopped copying the journal
-    // (issues/check-module-delta-certificate-cost.md).
-    if unchecked.symlink_metadata().is_ok() {
+    let voucher = (freshness == ImageFreshness::Exact && timings.is_none())
+        .then(|| cert_voucher_key(&keys, &certificate_module, &proof));
+    if let Some(voucher) = voucher
+        && gate.admits_replay(&voucher)
+    {
+        drop(run_scope);
+        if unchecked.symlink_metadata().is_ok() {
+            std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
+        }
+        let _ = writeln!(err, "certificate `{certificate_module}` vouched from store");
+    } else {
+        let _ = writeln!(err, "checking the lowering, source agreement, bytes and return certificate in {}", unchecked.display());
+        // The certificate is a module like any other, and goes through the
+        // session like one: a repeated build at the same compiler and sources
+        // replays its image instead of re-elaborating it, a build after an edit
+        // replays the unchanged declarations from the previous image's slices,
+        // and `check_module`
+        // opens the module row that totals them. A miss elaborates on the
+        // journalled delta path, which costs what `elab_module_source` does since
+        // a clone stopped copying the journal
+        // (issues/check-module-delta-certificate-cost.md).
+        if unchecked.symlink_metadata().is_ok() {
+            std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
+        }
+        write_new(&unchecked, proof.as_bytes())?;
+        let checked = check_file_to(
+            &mut elab,
+            &mut session,
+            &loader::Module {
+                name: certificate_module.clone(),
+                path: unchecked.clone(),
+                src: proof.clone(),
+            },
+            LintProfile::Default,
+            err,
+        );
+        drop(run_scope);
+        let verified = checked.and_then(|()| refuse_assumptions(&elab, &certificate_module, &unchecked));
+        if verified.is_ok()
+            && let Some(voucher) = voucher
+        {
+            gate.replay_accepted(&voucher);
+        }
+        // Written whether or not the certificate was accepted: every entry is a
+        // declaration the kernel did accept.
+        if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+            match (daemon, &cache_scope) {
+                (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+                _ => if let Err(e) = store.save() {
+                    let _ = writeln!(err, "cache: could not write verdicts: {e}");
+                },
+            }
+        }
+        // A refused certificate is the case worth attributing, so the table is
+        // written before the failure is reported.
+        if let Some(path) = &timings {
+            heather_elab::stats::dump(
+                &heather_elab::stats::Dest::File(path.clone()),
+                &elab.take_item_timings(),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+            if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
+                let beside = path.with_extension("conv-miss.txt");
+                std::fs::write(&beside, report).map_err(|e| format!("{}: {e}", beside.display()))?;
+                let _ = writeln!(err, "conversion-miss report in {}", beside.display());
+            }
+        }
+        verified?;
         std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     }
-    write_new(&unchecked, proof.as_bytes())?;
-    let checked = check_file_to(
-        &mut elab,
-        &mut session,
-        &loader::Module {
-            name: certificate_module.clone(),
-            path: unchecked.clone(),
-            src: proof.clone(),
-        },
-        LintProfile::Default,
-        err,
-    );
-    drop(run_scope);
-    // Written whether or not the certificate was accepted: every entry is a
-    // declaration the kernel did accept.
-    if let (Some(store), Some(dir)) = (&verdicts, &cache) {
-        match (daemon, &cache_scope) {
-            (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
-            _ => if let Err(e) = store.save() {
-                let _ = writeln!(err, "cache: could not write verdicts: {e}");
-            },
-        }
-    }
-    // A refused certificate is the case worth attributing, so the table is
-    // written before the failure is reported.
-    if let Some(path) = &timings {
-        heather_elab::stats::dump(
-            &heather_elab::stats::Dest::File(path.clone()),
-            &elab.take_item_timings(),
-        )
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
-            let beside = path.with_extension("conv-miss.txt");
-            std::fs::write(&beside, report).map_err(|e| format!("{}: {e}", beside.display()))?;
-            let _ = writeln!(err, "conversion-miss report in {}", beside.display());
-        }
-    }
-    checked?;
-    refuse_assumptions(&elab, &certificate_module, &unchecked)?;
     // The answers the certificate stands on, now that it has checked: a
     // read that went into a refused one is never remembered.
     let (remembered, evaluated) = answers.counts();
@@ -1076,7 +1107,6 @@ fn compile_in(
         let _ = writeln!(err, "cache: could not write the reads' answers: {e}");
     }
     write_new(&certificate, proof.as_bytes())?;
-    std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     // The root, then the program's other entries: each a function of words.
     let mut exported = vec![(symbol.to_string(), signature, compiled.entry)];
     for ((entry, at), room) in shape.entries.iter().zip(&compiled.entries).zip(&compiled.rooms) {
@@ -1088,6 +1118,37 @@ fn compile_in(
     for (entry, _, at) in &exported[1..] { let _ = writeln!(out, "  `{entry}`, a function of the same program, at offset {at}"); }
     let _ = writeln!(out, "certificate: {}", certificate.display());
     Ok(())
+}
+
+/// Cryptographic voucher key proving that under the current compiler semantics
+/// (`SemanticsIdentity::current()`), checking the exact ordered transitive
+/// closure `keys` (every loaded module's name and source SHA-256) followed by
+/// `cert_module` with exact source `cert_text` passed the kernel with zero
+/// errors and zero axiom dependencies (`refuse_assumptions`).
+///
+/// Only valid under `ImageFreshness::Exact` (never `AcceptStale`, never when
+/// `--item-timings` is requested). Because every dependency's exact source
+/// hash is included (not merely its interface hash), changing an imported
+/// module's proof to introduce an axiom invalidates this voucher immediately.
+pub(crate) fn cert_voucher_key(
+    keys: &[(String, [u8; 32])],
+    cert_module: &str,
+    cert_text: &str,
+) -> [u8; 32] {
+    let mut h = heather_cache::sha256::Sha256::new();
+    h.update(b"heather/cert-verified-axiom-free/1\0");
+    h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
+    h.update(&(keys.len() as u64).to_le_bytes());
+    for (name, src_hash) in keys {
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(src_hash);
+    }
+    h.update(&(cert_module.len() as u64).to_le_bytes());
+    h.update(cert_module.as_bytes());
+    h.update(&(cert_text.len() as u64).to_le_bytes());
+    h.update(cert_text.as_bytes());
+    h.finish()
 }
 
 /// A certificate proves what it says only as far as the axioms it reaches

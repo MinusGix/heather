@@ -19,13 +19,16 @@
 //! quoted. A value of any other type is read a layer at a time by its
 //! constructors (`heather_elab::show_global`): `R(f := 1, g := [C(2)])` as
 //! the declarations name them, with `--limit` counting the layers read.
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use heather_cache::module_image::ImageFreshness;
-use heather_cli::{loader, semantic::SemanticSession};
-use heather_elab::{function_ir_source, Elaborator};
+use heather_cli::loader;
+use heather_elab::{function_ir_source, LintProfile};
+
+use crate::native::{load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 
 /// The modules the probes import besides the file's own: the encoders name
 /// these types' constructors.
@@ -39,7 +42,10 @@ const DEFAULT_LIMIT: usize = 1 << 16;
 const USAGE: &str = "usage: heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]";
 
 pub fn run(args: &[String]) -> ExitCode {
-    match eval(args) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    match eval_in(&cwd, args, None, &mut stdout, &mut stderr) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
             eprintln!("{error}");
@@ -52,24 +58,62 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn eval(args: &[String]) -> Result<(), String> {
+pub(crate) fn run_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> (u8, String, String) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = match eval_in(cwd, args, Some(daemon), &mut out, &mut err) {
+        Ok(()) => 0,
+        Err(error) if error.starts_with("usage: ") => {
+            let _ = writeln!(err, "{error}");
+            2
+        }
+        Err(error) if error.starts_with("error: ") => {
+            let _ = writeln!(err, "{error}");
+            1
+        }
+        Err(error) => {
+            let _ = writeln!(err, "error: {error}");
+            1
+        }
+    };
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+fn eval_in(
+    cwd: &Path,
+    args: &[String],
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut cache = None;
     let mut freshness = ImageFreshness::Exact;
     let mut limit = DEFAULT_LIMIT;
     let mut kernel_workers = None;
     let mut at_type = None;
-    let mut search = vec![PathBuf::from("lib/std"), PathBuf::from("lib")];
+    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--cache" => { cache.get_or_insert_with(heather_cache::default_dir); }
+            "--daemon" | "--no-daemon" => {}
+            "--socket" => { let _ = args.next(); }
+            _ if arg.starts_with("--socket=") => {}
+            "--cache" => { cache.get_or_insert_with(|| resolve_in(cwd, &heather_cache::default_dir())); }
             "--accept-stale-images" => freshness = ImageFreshness::AcceptStale,
             // The type the term is checked at, for a term that only checks
             // (a list literal, a numeral meant as another type).
             "--type" => at_type = Some(args.next().ok_or("--type needs a type")?.as_str()),
             "-L" | "--cache-dir" => {
-                let value = PathBuf::from(args.next().ok_or_else(|| format!("{arg} needs a path"))?);
+                let value = resolve_in(cwd, Path::new(args.next().ok_or_else(|| format!("{arg} needs a path"))?));
                 if arg == "-L" {
                     if !search.contains(&value) { search.push(value); }
                 } else {
@@ -88,30 +132,78 @@ fn eval(args: &[String]) -> Result<(), String> {
         }
     }
     let [source, term] = positional[..] else { return Err(USAGE.into()) };
-    let source = Path::new(source);
-    let sources = loader::load_with(source, &search, IMPORTS).map_err(|e| e.msg)?;
+    let source = resolve_in(cwd, Path::new(source));
+    let (sources, source_hashes, base_len) = match daemon {
+        Some(d) => {
+            let mut scan = d.scan_cache.lock().unwrap();
+            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan)).map_err(|e| e.msg)?
+        }
+        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None).map_err(|e| e.msg)?,
+    };
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
-    let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
-    elab.set_kernel_workers(
-        kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
-    );
-    let verdicts = cache.as_ref().map(|dir| {
-        let (store, rejected) = heather_cache::Cache::open(dir.clone());
-        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-            eprintln!("{msg}");
+    let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&cache, daemon) {
+        (Some(dir), Some(d)) => {
+            let (scope, store) = (d.open_cache)(dir, err);
+            (Some(scope), Some(store))
         }
-        Arc::new(store)
-    });
-    let gate = verdicts.clone().unwrap_or_else(|| Arc::new(heather_cache::Cache::in_process()));
-    elab.set_gate(gate as Arc<dyn heather_elab::gate::KernelGate>);
-    let mut session = SemanticSession::new(cache).with_freshness(freshness);
-    let checked = sources.iter().try_for_each(|module| crate::native::check_file(&mut elab, &mut session, module));
-    if let Some(store) = verdicts && let Err(err) = store.save() {
-        eprintln!("cache: could not write verdicts: {err}");
-    }
-    checked?;
+        (Some(dir), None) => {
+            let (store, rejected) = heather_cache::Cache::open(dir.clone());
+            if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+                let _ = writeln!(err, "{msg}");
+            }
+            (None, Some(Arc::new(store)))
+        }
+        (None, _) => (None, None),
+    };
+    let gate: Arc<dyn heather_elab::gate::KernelGate> = match (&verdicts, daemon) {
+        (Some(store), _) => Arc::clone(store) as Arc<dyn heather_elab::gate::KernelGate>,
+        (None, Some(d)) => Arc::new(d.in_process_cache.fork()),
+        (None, None) => Arc::new(heather_cache::Cache::in_process()),
+    };
+    let save = |verdicts: &Option<Arc<heather_cache::Cache>>, err: &mut dyn Write| {
+        if let Some(store) = verdicts {
+            if let (Some(d), Some(dir), Some(scope)) = (daemon, &cache, &cache_scope) {
+                (d.save_cache)(dir, scope, store, err);
+            } else if let Err(e) = store.save() {
+                let _ = writeln!(err, "cache: could not write verdicts: {e}");
+            }
+        }
+    };
+
+    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+    let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
+        .iter()
+        .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+        .collect();
+    let keys: Vec<(String, [u8; 32])> = sources
+        .iter()
+        .zip(source_hashes.iter())
+        .map(|(m, &h)| (m.name.clone(), h))
+        .collect();
+
+    let (mut elab, _session) = match load_prefix_and_modules(
+        daemon,
+        cache.as_deref(),
+        &cache_scope,
+        freshness,
+        kernel_workers,
+        gate,
+        &to_load,
+        &keys,
+        base_len,
+        err,
+    ) {
+        Ok(loaded) => {
+            save(&verdicts, err);
+            loaded
+        }
+        Err(e) => {
+            save(&verdicts, err);
+            return Err(e);
+        }
+    };
 
     // The term, over the file and what the file imports: its imports are
     // the root's own lines, listed names included, so a bare name the file
@@ -129,16 +221,18 @@ fn eval(args: &[String]) -> Result<(), String> {
     elab.elab_module_source(VALUE_MODULE, &value_text).map_err(|e| term_error(e, &value_text, head.len(), term))?;
     let value = format!("{VALUE_MODULE}::eval_value");
     let spelled = heather_elab::global_type_source(&elab, &value);
-    let label = |ty: &str| eprintln!("evaluating `{}` : {ty} (an evaluation: untrusted, it proves nothing and is not a check)", term.trim());
+    let mut label = |ty: &str| {
+        let _ = writeln!(err, "evaluating `{}` : {ty} (an evaluation: untrusted, it proves nothing and is not a check)", term.trim());
+    };
     // Any other type is read a layer at a time, by its constructors
     // (`heather_elab::show_global`): slower, as each layer is a weak head
     // of its own, but it reads whatever the display can spell.
     let Some(shape) = spelled.as_deref().and_then(Shape::parse) else {
         label(spelled.as_deref().unwrap_or("(a type with no spelling)"));
         let (shown, cut) = heather_elab::show_global(&elab, &value, limit).map_err(|e| format!("evaluation: {e}"))?;
-        println!("{shown}");
+        let _ = writeln!(out, "{shown}");
         if cut {
-            eprintln!("cut at {limit} nodes (`--limit`)");
+            let _ = writeln!(err, "cut at {limit} nodes (`--limit`)");
         }
         return Ok(());
     };
@@ -158,9 +252,9 @@ fn eval(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("evaluation: {e}"))?;
     let mut numbers = numbers.into_iter();
     let shown = shape.show(&mut numbers, true).ok_or("the encoding did not read back (a defect of `heather eval`)")?;
-    println!("{shown}");
+    let _ = writeln!(out, "{shown}");
     if cut {
-        eprintln!("cut at {limit} encoded numbers (`--limit`)");
+        let _ = writeln!(err, "cut at {limit} encoded numbers (`--limit`)");
     }
     Ok(())
 }

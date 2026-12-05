@@ -429,6 +429,22 @@ impl SharedDeltaCache {
         None
     }
 
+    /// Evict oldest cached deltas down to `keep` under memory pressure.
+    pub fn trim_to(&self, keep: usize) {
+        let mut st = self.state.lock().unwrap();
+        while st.entries.len() > keep {
+            let Some(oldest) = st
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, u))| *u)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            st.entries.remove(&oldest);
+        }
+    }
+
     fn contains(&self, key: &SharedDeltaKey) -> bool {
         self.state.lock().unwrap().entries.contains_key(key)
     }
@@ -554,6 +570,14 @@ impl HotCache {
             max_modules: 1024,
             max_states: 4,
             max_previous: 64,
+        }
+    }
+
+    /// Drop heavy cumulative `SemanticImage` snapshots under memory pressure
+    /// while keeping lightweight per-module metadata/deltas resident.
+    pub fn drop_states(&mut self) {
+        for m in self.modules.values_mut() {
+            m.state = None;
         }
     }
 

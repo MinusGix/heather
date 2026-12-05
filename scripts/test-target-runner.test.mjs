@@ -305,8 +305,8 @@ test("a /proc stat line is read after the command name, whatever the name holds"
   const fields = (ppid, utime, stime, start) =>
     `S ${ppid} 1 1 0 -1 4194304 100 0 0 0 ${utime} ${stime} 0 0 20 0 1 0 ${start} 1000 10`;
   assert.deepEqual(parseProcStat(`4242 (heather) ${fields(17, 2500, 120, 9001)}`),
-    { ppid: 17, ticks: 2620, start: "9001" });
-  assert.deepEqual(parseProcStat(`7 (a) (b c)) ${fields(3, 1, 2, 5)}`), { ppid: 3, ticks: 3, start: "5" });
+    { ppid: 17, ticks: 2620, start: "9001", rssPages: 10 });
+  assert.deepEqual(parseProcStat(`7 (a) (b c)) ${fields(3, 1, 2, 5)}`), { ppid: 3, ticks: 3, start: "5", rssPages: 10 });
   assert.equal(parseProcStat("garbage"), null);
 });
 
@@ -393,4 +393,54 @@ test("suite daemon config activates only for CLI runs with sufficient memory and
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON: "off" }, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON_SOCKET: "/tmp/custom.sock" }, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: true }), null);
+});
+
+test("sampler tracks peak RSS per root and globally, and backpressure throttles concurrent spawns", async () => {
+  const proc = mkdtempSync(join(tmpdir(), "heather-rss-"));
+  const put = (pid, name, ppid, ticks, start, rssPages, argv) => {
+    mkdirSync(join(proc, String(pid)), { recursive: true });
+    writeFileSync(join(proc, String(pid), "stat"),
+      `${pid} (${name}) S ${ppid} 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 ${start} 1000 ${rssPages}`);
+    writeFileSync(join(proc, String(pid), "cmdline"), argv.join("\0") + "\0");
+  };
+  try {
+    writeFileSync(join(proc, "meminfo"), "MemTotal: 67108864 kB\nMemAvailable: 20971520 kB\n");
+    const sampler = new ProcessSampler({ proc, intervalMs: 60_000 });
+    sampler.enabled = true;
+    sampler.ticks = 100;
+    sampler.pageKib = 4;
+    put(10, "root", 1, 10, 1, 100, ["root"]);
+    put(11, "child", 10, 20, 2, 250, ["child"]);
+    sampler.watch(10);
+    const stats = sampler.stopWithStats(10);
+    assert.equal(stats.peakRssKib, 350 * 4);
+    assert.equal(sampler.peakTotalRssKib, 350 * 4);
+    assert.equal(sampler.minAvailKib, 20971520);
+  } finally {
+    rmSync(proc, { recursive: true, force: true });
+  }
+
+  // Dynamic backpressure: while blocked, only 1 target runs at a time.
+  const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+  const targets = [1, 2].map((i) => ({
+    label: `bp-${i}.rs`,
+    name: `bp_${i}`,
+    executable: "bash",
+    args: ["-c", `sleep 0.05; printf "%s\\n" "$1"`, `bp_${i}`, summary],
+  }));
+  let maxSeenActive = 0;
+  const write = process.stdout.write;
+  try {
+    process.stdout.write = function(chunk, ...args) {
+      return /^\[(start|done |memory backpressure)/.test(chunk.toString()) ? true : write.call(this, chunk, ...args);
+    };
+    const runs = await runTargets(targets, 2, [], true, {}, null, 10, new ProcessSampler({ intervalMs: 60_000 }), (active) => {
+      maxSeenActive = Math.max(maxSeenActive, active);
+      return { ok: false, reason: "simulated low RAM" };
+    });
+    assert.equal(runs.length, 2);
+    assert.equal(maxSeenActive, 1);
+  } finally {
+    process.stdout.write = write;
+  }
 });

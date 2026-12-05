@@ -154,13 +154,20 @@ fn the_untrusted_evaluator_and_the_kernels_agree() {
         ("text", "[greeting(\"wörld\")]", "List<String>", "[\"hello, wörld!\"]"),
         ("witness", "witnessed_squares(5)", "List<Nat>", "[1, 4, 9, 16, 25]"),
     ];
-    for (tag, term, ty, value) in cases {
-        let (code, out, err) = eval_reading(&format!("check-{tag}"), &[term, "--type", ty], Some("check"));
-        assert_eq!(code, Some(0), "`{term}`: {err}");
-        assert_eq!(out.trim_end(), value, "`{term}`");
-        let (code, kernel, err) = eval_reading(&format!("kernel-{tag}"), &[term, "--type", ty], Some("kernel"));
-        assert_eq!((code, kernel.as_str()), (Some(0), out.as_str()), "`{term}` by the kernel's evaluator: {err}");
-    }
+    let queue = std::sync::Mutex::new((0..cases.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
+                let (tag, term, ty, value) = cases[idx];
+                let (code, out, err) = eval_reading(&format!("check-{tag}"), &[term, "--type", ty], Some("check"));
+                assert_eq!(code, Some(0), "`{term}`: {err}");
+                assert_eq!(out.trim_end(), value, "`{term}`");
+                let (code, kernel, err) = eval_reading(&format!("kernel-{tag}"), &[term, "--type", ty], Some("kernel"));
+                assert_eq!((code, kernel.as_str()), (Some(0), out.as_str()), "`{term}` by the kernel's evaluator: {err}");
+            });
+        }
+    });
 }
 
 #[test]

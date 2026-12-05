@@ -33,6 +33,7 @@ const REQ_COMPILE_X86: u8 = 4;
 const REQ_WRITE_ELF: u8 = 5;
 const REQ_REFLECT: u8 = 6;
 const REQ_COMPILE_OWNED: u8 = 7;
+const REQ_EVAL: u8 = 8;
 const EXIT_STALE_BINARY: u8 = 254;
 const DEFAULT_IDLE_SECS: u64 = 1800;
 
@@ -110,6 +111,20 @@ pub fn default_socket_path() -> PathBuf {
 
 /// Identifies this exact compiler binary so the client auto-restarts a daemon
 /// left running from an older build.
+#[cfg(target_os = "linux")]
+fn current_rss_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let rss_kb: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse().ok())?;
+    Some(rss_kb.saturating_mul(1024))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_rss_bytes() -> Option<u64> {
+    None
+}
+
 fn binary_stamp() -> String {
     let sem = SemanticsIdentity::current().short();
     let exe = std::env::current_exe().ok();
@@ -164,6 +179,8 @@ fn has_process_scoped_env() -> bool {
         "HEATHER_ELF_ALLOCATOR",
         "HEATHER_OPTIMIZE",
         "HEATHER_OPTIMIZE_TRACE",
+        "HEATHER_READS",
+        "HEATHER_READ_TRACE",
     ];
     VARS.iter().any(|k| std::env::var_os(k).is_some())
 }
@@ -183,11 +200,12 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         }
         return None;
     }
-    if cmd == "compile-x86" || cmd == "write-elf" || cmd == "reflect" || cmd == "compile-owned" {
+    if cmd == "compile-x86" || cmd == "write-elf" || cmd == "reflect" || cmd == "compile-owned" || cmd == "eval" {
         let req = match cmd.as_str() {
             "compile-x86" => REQ_COMPILE_X86,
             "write-elf" => REQ_WRITE_ELF,
             "compile-owned" => REQ_COMPILE_OWNED,
+            "eval" => REQ_EVAL,
             _ => REQ_REFLECT,
         };
         return try_native_client_fast_path(req, rest);
@@ -385,11 +403,15 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         {
             has_timings = true;
         }
+        if a == "--" {
+            forwarded.extend(rest[i..].iter().cloned());
+            break;
+        }
         let takes_next = matches!(
             a.as_str(),
             "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
                 | "--symbol" | "--entry" | "--stack" | "--world" | "--support-dir"
-                | "--elf" | "--asm" | "--arg"
+                | "--elf" | "--asm" | "--arg" | "--type" | "--limit"
         );
         if takes_next {
             forwarded.push(a.clone());
@@ -422,6 +444,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     if !has_support_dir
         && req != REQ_WRITE_ELF
         && req != REQ_COMPILE_OWNED
+        && req != REQ_EVAL
         && let Ok(dir) = std::env::var("HEATHER_LIB_DIR")
         && !dir.is_empty()
     {
@@ -486,6 +509,7 @@ pub struct ResidentState {
     /// Single-flight lock serializing the first cold load of a shared base
     /// native prefix (`SUPPORT` / `WRITE_ELF_IMPORTS`) across concurrent clients.
     native_base_lock: Mutex<()>,
+    last_trim: Mutex<Option<Instant>>,
     started_at: Instant,
     requests: AtomicU64,
     total_hot_hits: AtomicU64,
@@ -508,6 +532,7 @@ impl ResidentState {
             shared_deltas: Arc::new(SharedDeltaCache::new()),
             native_worlds: Mutex::new(crate::native::NativeWorldCache::default()),
             native_base_lock: Mutex::new(()),
+            last_trim: Mutex::new(None),
             started_at: Instant::now(),
             requests: AtomicU64::new(0),
             total_hot_hits: AtomicU64::new(0),
@@ -588,6 +613,13 @@ impl ResidentState {
         let arc = Arc::new(c);
         let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
         let mut caches = self.caches.lock().unwrap();
+        if !caches.contains_key(&key) && caches.len() >= 12 {
+            caches.retain(|p, _| p.exists());
+            while caches.len() >= 12 {
+                let Some(evict) = caches.keys().find(|p| *p != &key).cloned() else { break };
+                caches.remove(&evict);
+            }
+        }
         let entry = caches.entry(key.clone()).or_insert_with(|| (Arc::clone(&arc), stamp_now));
         (key, Arc::new(entry.0.fork()))
     }
@@ -621,6 +653,36 @@ impl ResidentState {
         }
     }
 
+    pub fn maybe_trim_memory(&self, soft_rss_bytes: u64) {
+        if soft_rss_bytes == 0 {
+            return;
+        }
+        {
+            let mut last = self.last_trim.lock().unwrap();
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+                return;
+            }
+            let Some(rss) = current_rss_bytes() else {
+                return;
+            };
+            if rss < soft_rss_bytes {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+        self.native_worlds.lock().unwrap().trim_for_memory_pressure();
+        self.shared_deltas.trim_to(32);
+        {
+            let mut caches = self.caches.lock().unwrap();
+            caches.retain(|p, _| p.exists());
+        }
+        let mut scopes = self.hot_by_scope.lock().unwrap();
+        scopes.retain(|k, _| k.as_ref().is_none_or(|p| p.exists()));
+        for hot in scopes.values_mut() {
+            hot.drop_states();
+        }
+    }
+
     pub fn run_native(&self, req: u8, cwd: &Path, args: &[String]) -> (u8, String, String) {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let open_cache = |dir: &Path, err: &mut dyn Write| self.open_cached_store(dir, err);
@@ -642,6 +704,7 @@ impl ResidentState {
             REQ_WRITE_ELF => crate::native::write_elf_in_daemon(cwd, args, &ctx),
             REQ_REFLECT => crate::native::reflect_in_daemon(cwd, args, &ctx),
             REQ_COMPILE_OWNED => crate::owned::run_in_daemon(cwd, args, &ctx),
+            REQ_EVAL => crate::eval::run_in_daemon(cwd, args, &ctx),
             _ => (2, String::new(), "error: unknown daemon request\n".to_string()),
         }
     }
@@ -1543,6 +1606,11 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .map_or(2, |n| n.get())
             .clamp(2, 6)
     };
+    let soft_rss_bytes: u64 = std::env::var("HEATHER_DAEMON_SOFT_RSS_MB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|mb| mb.saturating_mul(1024 * 1024))
+        .unwrap_or(4096 * 1024 * 1024);
     let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
 
     // Zero-latency idle watchdog: main thread blocks directly in `accept()`;
@@ -1599,7 +1667,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 shutting_down.store(true, Ordering::Relaxed);
                 break;
             }
-            req @ (REQ_CHECK | REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_REFLECT | REQ_COMPILE_OWNED) => {
+            req @ (REQ_CHECK | REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_REFLECT | REQ_COMPILE_OWNED | REQ_EVAL) => {
                 let Ok(client_stamp) = read_str(&mut stream) else { continue };
                 let Ok(cwd_str) = read_str(&mut stream) else { continue };
                 let mut colors = [0u8; 2];
@@ -1665,6 +1733,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         };
                         *last_activity.lock().unwrap() = Instant::now();
                         let _ = write_response(&mut stream, code, &stdout, &stderr);
+                        state.maybe_trim_memory(soft_rss_bytes);
                     });
                 if spawned.is_err() {
                     let (lock, cvar) = &*workers;
@@ -2030,7 +2099,7 @@ mod tests {
     #[test]
     fn a_native_command_with_limits_runs_locally() {
         for limits in [&["--limits", "dev"][..], &["--limits=dev,cpu=60"]] {
-            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT, super::REQ_COMPILE_OWNED] {
+            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT, super::REQ_COMPILE_OWNED, super::REQ_EVAL] {
                 let args: Vec<String> = ["m.hthr", "f", "--daemon"].iter().chain(limits).map(|a| a.to_string()).collect();
                 assert!(super::try_native_client_fast_path(req, &args).is_none(), "{args:?}");
             }

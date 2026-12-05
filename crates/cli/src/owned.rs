@@ -187,11 +187,16 @@ fn cached_owned_reads(
     answers: &ElfAnswers,
     budget: u64,
     names: &Option<Vec<String>>,
-) -> Option<(bool, ReadPayload)> {
+) -> Option<(bool, Option<bool>, ReadPayload)> {
     let has_program = match answers.get("has_program")? {
         [1] => true,
         [0] => false,
         _ => return None,
+    };
+    let has_pres = match answers.get("has_pres") {
+        Some([1]) => Some(true),
+        Some([0]) => Some(false),
+        _ => None,
     };
     let layout = answers.get("oc_layout")?;
     let kinds = answers.get("oc_kinds")?;
@@ -215,7 +220,7 @@ fn cached_owned_reads(
     let parts = staged::parts(answers.get("oc_parts")?, routines.len()).ok()?;
     let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone() };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
-    Some((has_program, (lowered, params, results, places, staging)))
+    Some((has_program, has_pres, (lowered, params, results, places, staging)))
 }
 
 fn compile_in(
@@ -277,25 +282,6 @@ fn compile_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
-    let (mut elab, mut session) = match load_prefix_and_modules(
-        daemon,
-        o.cache.as_deref(),
-        &cache_scope,
-        o.freshness,
-        o.kernel_workers,
-        gate,
-        &to_load,
-        &keys,
-        base_len,
-        err,
-    ) {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            save(&verdicts, err);
-            return Err(e);
-        }
-    };
-
     let f = format!("{}::{}", root.name, o.function);
     let names = source_params(&root.src, o.function.rsplit("::").next().unwrap());
     let mut answers = ElfAnswers::new_owned(
@@ -304,122 +290,208 @@ fn compile_in(
         &o.function,
         o.budget,
     );
+    let prefix = format!("{}_{}", root.name, o.function.replace("::", "_"));
+    let recheck = o.search.iter().map(|d| format!("-L {} ", d.display())).collect::<String>()
+        + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
+    let cert_module_name = format!("{prefix}_certificate");
 
-    let (mut defs, lowered, params, results) = if let Some((has_program, (lowered, params, results, places, staging))) =
-        cached_owned_reads(&answers, o.budget, &names)
-    {
-        let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-        let defs = Defs {
-            root: &root.name,
-            schema: format!("{f}::schema"),
-            program,
-            budget: o.budget,
-            places: Some(places.join(", ")),
-            staging: Some(staging),
-            pres: None,
-        };
-        (defs, lowered, params, results)
-    } else {
-        // The function's published program: `<name>::program` where it has
-        // loops, else its one function. Each is asked for by elaborating a
-        // module that names it, on a fork, so a name the file does not publish
-        // is a resolution error there and nothing here.
-        let names_it = |ty: &str, term: &str| {
-            let mut fork = elab.fork();
-            fork.elab_module_source("heather_owned_exists", &format!("import {};\nimport owned;\nfn e() → {ty} {{ {term} }}\n", root.name)).is_ok()
-        };
-        if !names_it("List<owned::TypeDesc>", &format!("{f}::schema")) {
-            return Err(format!("`{}` is not an `owned fn` of `{}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
-                o.function, root.name));
-        }
-        let has_program = names_it("List<body::Func>", &format!("{f}::program"));
-        let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-        let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None };
-
-        let probe = defs.probe();
-        let mut probe_elab = elab.fork();
-        probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
-        let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
-        let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
-            let stage = read(reads, "oc_stage")?;
-            if stage.first() != Some(&0) { return Ok(Err(stage)); }
-            let layout = read(reads, "oc_layout")?;
-            let kinds = read(reads, "oc_kinds")?;
-            let shapes = read(reads, "oc_params")?;
-            let bytes = read(reads, "oc_bytes")?;
-            let raw_places = read(reads, "oc_places")?;
-            let places = places_literal(&raw_places)?;
-            let raw_routines = read(reads, "oc_routines")?;
-            let routines = staged::routines(&raw_routines)?;
-            let raw_emits = read(reads, "oc_emits")?;
-            let emits = staged::emits(&raw_emits, routines.len())?;
-            let (cyclic, raw_cyclic) = match layout.get(2) {
-                Some(&1) => {
-                    let raw_stop = read(reads, "oc_stop")?;
-                    let (stop, stop_lens) = staged::stop(&raw_stop)?;
-                    let raw_guards = read(reads, "oc_guards")?;
-                    let rooms = read(reads, "oc_rooms")?;
-                    let cyc = staged::Cyclic { guards: staged::lists(&raw_guards)?, rooms: rooms.clone(), stop, stop_lens };
-                    (Some(cyc), Some((raw_stop, raw_guards, rooms)))
+    // Fast path: when cached read-back answers AND `has_pres` are present,
+    // construct the certificate in pure Rust and check whether the exact
+    // `(SemanticsIdentity, transitive source hashes, certificate)` voucher is
+    // already admitted by the verdict store. A hit skips loading the module
+    // world and re-checking the certificate while preserving the exact same
+    // soundness guarantee (the voucher was minted only after full kernel
+    // checking and `refuse_assumptions` over these exact bytes).
+    let cached = cached_owned_reads(&answers, o.budget, &names);
+    let mut world: Option<(heather_elab::Elaborator, heather_cli::semantic::SemanticSession)> = None;
+    let load_world = |world: &mut Option<(heather_elab::Elaborator, heather_cli::semantic::SemanticSession)>,
+                      err: &mut dyn std::io::Write|
+     -> Result<(), String> {
+        if world.is_none() {
+            let loaded = match load_prefix_and_modules(
+                daemon,
+                o.cache.as_deref(),
+                &cache_scope,
+                o.freshness,
+                o.kernel_workers,
+                Arc::clone(&gate),
+                &to_load,
+                &keys,
+                base_len,
+                err,
+            ) {
+                Ok(loaded) => loaded,
+                Err(e) => {
+                    save(&verdicts, err);
+                    return Err(e);
                 }
-                _ => (None, None),
             };
-            let raw_parts = read(reads, "oc_parts")?;
-            let parts = staged::parts(&raw_parts, routines.len())?;
-            let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone() };
-            let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
-            answers.record("has_program", vec![u64::from(has_program)]);
-            answers.record("oc_layout", layout);
-            answers.record("oc_kinds", kinds);
-            answers.record("oc_params", shapes);
-            answers.record("oc_bytes", bytes);
-            answers.record("oc_places", raw_places);
-            answers.record("oc_routines", raw_routines);
-            answers.record("oc_emits", raw_emits);
-            answers.record("oc_parts", raw_parts);
-            if let Some((raw_stop, raw_guards, rooms)) = raw_cyclic {
-                answers.record("oc_stop", raw_stop);
-                answers.record("oc_guards", raw_guards);
-                answers.record("oc_rooms", rooms);
-            }
-            Ok(Ok((lowered, params, results, places, staging)))
-        })?;
-        let (lowered, params, results) = match read_out {
-            Ok((lowered, params, results, places, staging)) => {
-                defs.places = Some(places.join(", "));
-                defs.staging = Some(staging);
-                (lowered, params, results)
-            }
-            Err(stage) => {
-                let said = refusal(&o.function, &stage, &names, o.budget);
-                // The planner's or the lowering's own report, where one of them
-                // refused (bytes_level_refusal.hthr): the routine, the way down
-                // to the node, and what each register held.
-                let report = if needs_report(&stage) {
-                    refusal_report(&mut probe_elab, &defs)
-                        .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})"))
-                } else {
-                    String::new()
+            *world = Some(loaded);
+        }
+        Ok(())
+    };
+
+    let (defs, lowered, params, results, signature, certificate_text, cert_voucher, cert_vouched) =
+        match cached {
+            Some((has_program, Some(has_pres), (lowered, params, results, places, staging)))
+                if o.certify && o.freshness == ImageFreshness::Exact =>
+            {
+                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
+                let defs = Defs {
+                    root: &root.name,
+                    schema: format!("{f}::schema"),
+                    program,
+                    budget: o.budget,
+                    places: Some(places.join(", ")),
+                    staging: Some(staging),
+                    pres: has_pres.then(|| format!("{f}_pres_total")),
                 };
-                save(&verdicts, err);
-                return Err(said + &report);
+                let signature = image::signature(&o.function, &params, &results);
+                let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
+                let voucher = crate::native::cert_voucher_key(&keys, &cert_module_name, &certificate_text);
+                let vouched = gate.admits_replay(&voucher);
+                (defs, lowered, params, results, signature, certificate_text, Some(voucher), vouched)
+            }
+            cached => {
+            let (mut defs, lowered, params, results, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging))) = cached {
+                // Ensure the source closure itself is loaded & checked even on
+                // `--no-certify` or when the voucher did not apply.
+                load_world(&mut world, err)?;
+                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
+                let defs = Defs {
+                    root: &root.name,
+                    schema: format!("{f}::schema"),
+                    program,
+                    budget: o.budget,
+                    places: Some(places.join(", ")),
+                    staging: Some(staging),
+                    pres: None,
+                };
+                (defs, lowered, params, results, has_pres)
+            } else {
+                load_world(&mut world, err)?;
+                let (elab, _) = world.as_mut().unwrap();
+                // The function's published program: `<name>::program` where it has
+                // loops, else its one function. Each is asked for by elaborating a
+                // module that names it, on a fork, so a name the file does not publish
+                // is a resolution error there and nothing here.
+                let names_it = |ty: &str, term: &str| {
+                    let mut fork = elab.fork();
+                    fork.elab_module_source("heather_owned_exists", &format!("import {};\nimport owned;\nfn e() → {ty} {{ {term} }}\n", root.name)).is_ok()
+                };
+                if !names_it("List<owned::TypeDesc>", &format!("{f}::schema")) {
+                    return Err(format!("`{}` is not an `owned fn` of `{}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
+                        o.function, root.name));
+                }
+                let has_program = names_it("List<body::Func>", &format!("{f}::program"));
+                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
+                let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None };
+
+                let probe = defs.probe();
+                let mut probe_elab = elab.fork();
+                probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
+                let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
+                let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
+                    let stage = read(reads, "oc_stage")?;
+                    if stage.first() != Some(&0) { return Ok(Err(stage)); }
+                    let layout = read(reads, "oc_layout")?;
+                    let kinds = read(reads, "oc_kinds")?;
+                    let shapes = read(reads, "oc_params")?;
+                    let bytes = read(reads, "oc_bytes")?;
+                    let raw_places = read(reads, "oc_places")?;
+                    let places = places_literal(&raw_places)?;
+                    let raw_routines = read(reads, "oc_routines")?;
+                    let routines = staged::routines(&raw_routines)?;
+                    let raw_emits = read(reads, "oc_emits")?;
+                    let emits = staged::emits(&raw_emits, routines.len())?;
+                    let (cyclic, raw_cyclic) = match layout.get(2) {
+                        Some(&1) => {
+                            let raw_stop = read(reads, "oc_stop")?;
+                            let (stop, stop_lens) = staged::stop(&raw_stop)?;
+                            let raw_guards = read(reads, "oc_guards")?;
+                            let rooms = read(reads, "oc_rooms")?;
+                            let cyc = staged::Cyclic { guards: staged::lists(&raw_guards)?, rooms: rooms.clone(), stop, stop_lens };
+                            (Some(cyc), Some((raw_stop, raw_guards, rooms)))
+                        }
+                        _ => (None, None),
+                    };
+                    let raw_parts = read(reads, "oc_parts")?;
+                    let parts = staged::parts(&raw_parts, routines.len())?;
+                    let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone() };
+                    let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
+                    answers.record("has_program", vec![u64::from(has_program)]);
+                    answers.record("oc_layout", layout);
+                    answers.record("oc_kinds", kinds);
+                    answers.record("oc_params", shapes);
+                    answers.record("oc_bytes", bytes);
+                    answers.record("oc_places", raw_places);
+                    answers.record("oc_routines", raw_routines);
+                    answers.record("oc_emits", raw_emits);
+                    answers.record("oc_parts", raw_parts);
+                    if let Some((raw_stop, raw_guards, rooms)) = raw_cyclic {
+                        answers.record("oc_stop", raw_stop);
+                        answers.record("oc_guards", raw_guards);
+                        answers.record("oc_rooms", rooms);
+                    }
+                    Ok(Ok((lowered, params, results, places, staging)))
+                })?;
+                let (lowered, params, results) = match read_out {
+                    Ok((lowered, params, results, places, staging)) => {
+                        defs.places = Some(places.join(", "));
+                        defs.staging = Some(staging);
+                        (lowered, params, results)
+                    }
+                    Err(stage) => {
+                        let said = refusal(&o.function, &stage, &names, o.budget);
+                        // The planner's or the lowering's own report, where one of them
+                        // refused (bytes_level_refusal.hthr): the routine, the way down
+                        // to the node, and what each register held.
+                        let report = if needs_report(&stage) {
+                            refusal_report(&mut probe_elab, &defs)
+                                .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})"))
+                        } else {
+                            String::new()
+                        };
+                        save(&verdicts, err);
+                        return Err(said + &report);
+                    }
+                };
+                (defs, lowered, params, results, None)
+            };
+            // The precondition in closed form: a theorem `<function>_pres_total` of
+            // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
+            // at every argument list coded at the signature whose sequences' lengths
+            // fit a word), which the certificate restates. Without one the
+            // precondition is open, and `crates/linked` declares the export's
+            // wrapper `unsafe` (`heather_cli::linked::owned_rs`).
+            defs.pres = if o.certify {
+                let has_pres = match cached_pres {
+                    Some(b) => b,
+                    None => {
+                        load_world(&mut world, err)?;
+                        let (elab, _) = world.as_mut().unwrap();
+                        let name = format!("{f}_pres_total");
+                        let mut fork = elab.fork();
+                        let b = fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
+                            theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
+                            root.name, defs.program)).is_ok();
+                        answers.record("has_pres", vec![u64::from(b)]);
+                        b
+                    }
+                };
+                has_pres.then(|| format!("{f}_pres_total"))
+            } else {
+                None
+            };
+            let signature = image::signature(&o.function, &params, &results);
+            let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
+            let voucher = (o.certify && o.freshness == ImageFreshness::Exact)
+                .then(|| crate::native::cert_voucher_key(&keys, &cert_module_name, &certificate_text));
+            let vouched = voucher.is_some_and(|v| gate.admits_replay(&v));
+            (defs, lowered, params, results, signature, certificate_text, voucher, vouched)
             }
         };
-        (defs, lowered, params, results)
-    };
-    // The precondition in closed form: a theorem `<function>_pres_total` of
-    // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
-    // at every argument list coded at the signature whose sequences' lengths
-    // fit a word), which the certificate restates. Without one the
-    // precondition is open, and `crates/linked` declares the export's
-    // wrapper `unsafe` (`heather_cli::linked::owned_rs`).
-    defs.pres = o.certify.then(|| format!("{f}_pres_total")).filter(|name| {
-        let mut fork = elab.fork();
-        fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
-            theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
-            root.name, defs.program)).is_ok()
-    });
-    let signature = image::signature(&o.function, &params, &results);
+    let _ = &defs;
     let routines = lowered.labels.len();
     let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
         o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
@@ -449,11 +521,6 @@ fn compile_in(
         None
     };
 
-    // The certificate, checked before anything is written.
-    let prefix = format!("{}_{}", root.name, o.function.replace("::", "_"));
-    let recheck = o.search.iter().map(|d| format!("-L {} ", d.display())).collect::<String>()
-        + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
-    let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
     // Beside the first output, named so `heather check -L <the source's
     // directory>` rechecks it: a module's name is its file's stem.
     let certificate_path = o.elf.as_ref().or(o.asm.as_ref()).map(|out| {
@@ -463,28 +530,38 @@ fn compile_in(
         out.with_file_name(format!("{stem}_certificate.hthr"))
     });
     if o.certify {
-        let module = format!("{prefix}_certificate");
-        let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
-        let cert_module = loader::Module {
-            name: module.clone(),
-            path: unchecked.clone(),
-            src: certificate_text.clone(),
-        };
-        let accepted = crate::native::check_file_to(
-            &mut elab,
-            &mut session,
-            &cert_module,
-            LintProfile::Default,
-            err,
-        );
-        save(&verdicts, err);
-        if let Err(e) = accepted {
-            if let Some(path) = certificate_path.as_ref() { let _ = std::fs::write(path.with_extension("unchecked"), &certificate_text); }
-            return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{e}",
-                unchecked.display()));
+        if !cert_vouched {
+            load_world(&mut world, err)?;
+            let (elab, session) = world.as_mut().unwrap();
+            let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
+            let cert_module = loader::Module {
+                name: cert_module_name.clone(),
+                path: unchecked.clone(),
+                src: certificate_text.clone(),
+            };
+            let accepted = crate::native::check_file_to(
+                elab,
+                session,
+                &cert_module,
+                LintProfile::Default,
+                err,
+            );
+            if let Err(e) = accepted {
+                save(&verdicts, err);
+                if let Some(path) = certificate_path.as_ref() { let _ = std::fs::write(path.with_extension("unchecked"), &certificate_text); }
+                return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{e}",
+                    unchecked.display()));
+            }
+            if let Err(e) = crate::native::refuse_assumptions(elab, &cert_module_name, &unchecked) {
+                save(&verdicts, err);
+                return Err(e);
+            }
+            if let Some(voucher) = cert_voucher {
+                gate.replay_accepted(&voucher);
+            }
+            save(&verdicts, err);
+            let _ = answers.save();
         }
-        crate::native::refuse_assumptions(&elab, &module, &unchecked)?;
-        let _ = answers.save();
         if let Some(path) = &certificate_path {
             std::fs::write(path, &certificate_text).map_err(|e| format!("{}: {e}", path.display()))?;
             let _ = writeln!(out, "certificate: {} (kernel-checked: placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them)", path.display());
