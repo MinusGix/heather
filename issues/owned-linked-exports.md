@@ -60,7 +60,7 @@ verified `owned fn` code cleanly without bootstrap circularity.
     to a running daemon, which refused it, failing every `scripts/linked`
     compile; such runs now stay local, as `check`'s do.
 
-  Left open: the wrappers take `spec_pres` on the program's shape
-  ([[owned-linked-closed-form-precondition]]). Not yet linked: a
+  The wrappers' precondition (`spec_pres`) is now proved in closed form per
+  export ([[owned-linked-closed-form-precondition]], closed). Not yet linked: a
   blackboard congruence-closure core or a native owned lexer (the next
   clients this enables).

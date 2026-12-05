@@ -402,6 +402,11 @@ pub struct OwnedSignature {
     /// Whether some call of the program is guarded, and so may exit the
     /// process when the room above the floor is spent.
     pub guarded: bool,
+    /// Whether the certificate states the precondition in closed form
+    /// (`<p>_pres_total`, `SpecTotal`): `spec_pres` at every argument list a
+    /// Rust caller's words and slices make. Without it the wrapper is
+    /// `unsafe`, its caller owing the precondition.
+    pub closed: bool,
 }
 
 /// The bytes of a word type the signature names (`u8` … `u64`).
@@ -463,7 +468,12 @@ impl OwnedSignature {
             Some(_) => true,
             None => return Err(missing("stack")),
         };
-        Ok(OwnedSignature { params: named, results, stack, guarded })
+        let closed = match assembly.lines().find_map(|line| line.strip_prefix("# precondition: ")) {
+            Some(line) if line.starts_with("closed ") => true,
+            Some(line) if line.starts_with("open") => false,
+            _ => return Err(missing("precondition")),
+        };
+        Ok(OwnedSignature { params: named, results, stack, guarded, closed })
     }
 }
 
@@ -486,7 +496,7 @@ pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", 
     "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
-    "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
+    "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed"];
 pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 
 /// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned
@@ -581,6 +591,27 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
         };
         raw.push_str(&format!("    unsafe extern \"sysv64\" {{\n        pub unsafe fn {symbol}({}){raw_answer};\n    }}\n", declared.join(", ")));
         let doc = format!("/// `owned fn {}` of `{}`. STACK: {} bytes.", row.function, row.module, signature.stack);
+        // The precondition: proved at every argument list a caller's words
+        // and slices make (`closed`), or the caller's to meet, and the
+        // wrapper `unsafe`.
+        let (doc, unsafety, precondition) = if signature.closed {
+            (doc, "", "
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.")
+        } else {
+            (format!("{doc}
+///
+/// # Safety
+///
+/// The arguments meet the program's precondition (`spec_pres`): its loops
+/// end at them and what the ownership check owes holds along its meaning.
+/// The certificate does not state it in closed form (the source has no
+/// `{}_pres_total`).", row.function), "unsafe ", "
+    // - the arguments meet the precondition (`spec_pres`): this function's
+    //   `# Safety`, the caller's to meet.")
+        };
         let lending = if lent.is_empty() { String::new() } else { format!("
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for {}; the
@@ -593,19 +624,13 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
     //   to read may share memory, as `Lendable` lets them.", written.join(", ")) };
         wrappers.push_str(&format!("
 {doc}
-pub fn {symbol}({taken}){answer} {{
+pub {unsafety}fn {symbol}({taken}){answer} {{
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
     // - the arguments are the entry's words as System V passes them; the
     //   shim (outside the proof) keeps the callee-saved registers, passes a
     //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.{lending}{writing}
-    // - the arguments meet the precondition (`spec_pres`): coded at their
-    //   signature, which a Rust word or slice is, the program's loops ending,
-    //   which its `decreases` clauses prove, and what the ownership check
-    //   owes. That is not stated in closed form
-    //   (issues/owned-linked-closed-form-precondition.md); the tests in
-    //   `tests/` check the gap against an independent reference.
+    //   word.{lending}{writing}{precondition}
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
@@ -1078,12 +1103,18 @@ mod tests {
     }
 
     // An `owned fn`'s `.s` header, as `compile-owned --asm` writes it
-    // (`owned_image::signature` at the symbol, `owned_image::stack_line`).
+    // (`owned_image::signature` at the symbol, `owned_image::stack_line`,
+    // the precondition closed or open).
     fn owned_stated(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool) -> String {
+        owned_stated_at(symbol, params, results, guarded, true)
+    }
+
+    fn owned_stated_at(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool, closed: bool) -> String {
         use crate::owned_image as image;
         let lowered = image::Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: params.iter().flat_map(|p| p.layout.kinds().to_vec()).collect(),
             results: vec![false; results.len()], budget: 4096, guarded, room: 40 };
-        format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n\t.intel_syntax noprefix\n",
+        let precondition = if closed { format!("closed (`m_{symbol}_pres_total`, `SpecTotal`): …") } else { format!("open: no `{symbol}_pres_total` …") };
+        format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
             image::signature(symbol, params, results), image::stack_line(&lowered))
     }
 
@@ -1102,8 +1133,11 @@ mod tests {
         for (results, words) in [(vec![], vec![]), (vec![Layout::Word(4)], vec![4]), (vec![Layout::Word(8), Layout::Word(2)], vec![8, 2])] {
             let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
             assert_eq!(read, OwnedSignature { params: vec![("parent".into(), OwnedParam::Seq { elem: 8, write: true }), ("text".into(), OwnedParam::Seq { elem: 1, write: false }),
-                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 56 + 40, guarded: false });
+                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 56 + 40, guarded: false, closed: true });
         }
+        assert!(!OwnedSignature::read(&owned_stated_at("uf", &[], &[], false, false), "uf").unwrap().closed);
+        let unstated = owned_stated("uf", &[], &[], false).replace("# precondition:", "# pre:");
+        assert!(OwnedSignature::read(&unstated, "uf").unwrap_err().contains("states no precondition"));
         assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], true), "uf").unwrap().guarded);
         assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], false), "u").unwrap_err().contains("states no signature"));
         assert!(OwnedSignature::read("# signature: uf() -> u64\n", "uf").unwrap_err().contains("states no stack"));
@@ -1129,8 +1163,8 @@ mod tests {
         let assembly = |symbol: &str| Ok(match symbol {
             "uf_union" => owned_stated("uf_union", &[owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("n", Layout::Word(8), Mode::Read),
                 owned_param("type", Layout::Word(4), Mode::Read)], &[Layout::Word(8)], false),
-            "scan" => owned_stated("scan", &[owned_param("text", Layout::Seq(1), Mode::Read), owned_param("i", Layout::Word(8), Mode::Read)],
-                &[Layout::Word(8), Layout::Word(4)], false),
+            "scan" => owned_stated_at("scan", &[owned_param("text", Layout::Seq(1), Mode::Read), owned_param("i", Layout::Word(8), Mode::Read)],
+                &[Layout::Word(8), Layout::Word(4)], false, false),
             "spin" => owned_stated("spin", &[], &[], true),
             other => return Err(format!("{other}.s was read")),
         });
@@ -1142,7 +1176,12 @@ mod tests {
         assert!(text.contains("`parent` is a\n    //   `&mut` borrow"), "{text}");
         assert!(text.contains("pub struct scan_answer {"), "{text}");
         assert!(text.contains("pub unsafe fn scan(text: *const u8, text_len: u64, i: u64) -> scan_answer;"), "{text}");
-        assert!(text.contains("pub fn scan(text: &[u8], i: u64) -> (u64, u32) {"), "{text}");
+        // Closed: safe, the certificate's `_pres_total` cited; open: `unsafe`,
+        // the precondition the caller's.
+        assert!(text.contains("`_pres_total` (`SpecTotal`, spec_closed.hthr) proves it"), "{text}");
+        assert!(text.contains("/// # Safety\n///\n/// The arguments meet the program's precondition (`spec_pres`)"), "{text}");
+        assert!(text.contains("pub unsafe fn scan(text: &[u8], i: u64) -> (u64, u32) {"), "{text}");
+        assert!(text.contains("`# Safety`, the caller's to meet."), "{text}");
         assert!(text.contains("(answer.first as u64, answer.second as u32)"), "{text}");
         for (table, runtime, why) in [
             ("m.hthr\tspin\n", "", "has a guarded call"),

@@ -23,9 +23,13 @@ repository root.
 - **An `owned fn` export** is one line of `generated/OWNED.tsv`
   (`<module>\t<function>`): `scripts/linked` compiles it with
   `heather compile-owned --asm` (its zero-axiom `EndToEnd` certificate
-  checked) and writes its safe wrapper into `generated/owned.rs` from the
+  checked) and writes its wrapper into `generated/owned.rs` from the
   signature the `.s` states (`heather_cli::linked::owned_rs`); no
-  parameter list is written by hand. Records, `move`d sequences, view
+  parameter list is written by hand. The wrapper is safe only where the
+  source proves `<function>_pres_total` (`SpecTotal`: the precondition at
+  every argument a caller can pass, restated by the certificate;
+  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` is the worked
+  case), and `unsafe` otherwise. Records, `move`d sequences, view
   answers and guarded programs are refused by name
   (`docs/native/owned-native-cli.md` §7). `src/union_find.rs` is the first
   client.

@@ -3,10 +3,10 @@
 //! `heather compile-owned --asm` (`generated/OWNED.tsv`, `generated/owned.rs`).
 //!
 //! Their certificate says the code answers the source function's meaning;
-//! what it cannot reach is the platform around the call (the System V shim,
-//! the assembler and linker, the precondition's closed form:
-//! issues/owned-linked-closed-form-precondition.md). These are the checks on
-//! that side:
+//! its `_pres_total` that every argument a caller can pass meets the
+//! precondition. What it cannot reach is the platform around the call (the
+//! System V shim, the assembler and linker). These are the checks on that
+//! side:
 //!
 //! - against the source transcribed into Rust, read for read and write for
 //!   write (`nth(i).unwrap_or(0)`, a total write), on arrays that are no
