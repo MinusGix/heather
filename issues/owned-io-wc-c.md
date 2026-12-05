@@ -5,7 +5,7 @@ labels: [ownership,io,native]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-05
 ---
 
 `wc -c` as an `owned fn` (count the bytes of standard input, then write
@@ -41,3 +41,4 @@ Blockers: [[owned-callees-not-in-program]], [[owned-steps-loop-captures]],
 
 - 2026-12-03: Two blockers closed: [[owned-callees-not-in-program]] (a `&mut` helper is now called once per call, its result bound) and [[owned-conditional-write-then-use]]. Left: [[owned-steps-loop-captures]], the checker refusal of a write indexed by a loop's word result, the planner's registers, and narrowing.
 - 2026-12-03: Landed: `wc_c` in examples/owned-native/filters.hthr, piped in crates/cli/tests/native_owned.rs (empty input, one byte, 10 … 1 234 567 bytes over several reads, a failed write). Per blocker: callees are spliced; loops are inlined; the world is erased (no words); [[owned-steps-loop-captures]] is fixed; `buf[out] := 10` after a loop shifts its index past the loop's locals (owned.hthr `Atom::shift_locs`). The planner no longer folds a constant read after a later loop, and a system call keeps only as many of RAX/RCX/R11 as R8–R10 have room for (bytes_level_lower.hthr `sys_kept`; a word read after it is in the frame). The digits are three loops in a row (no division; a `u8` digit counter): nested loops and nested joins in a pass hit [[owned-nested-loop-pass-words]] and [[bytes-level-plan-nested-join-in-pass]].
+- 2026-12-05: Division landed ([[owned-div-rem-and-stack-arrays]]); the digit loops can use % 10 and / 10 once a u64 can be stored as a u8 ([[owned-word-width-casts]]).
