@@ -22,7 +22,7 @@ once**.
 |---|---|---|
 | **Kernel, Elab & Perf** | Zero-axiom kernel (`DeLaM` + `W`/`M` inductives & codata), parallel kernel gate, semantic images, incremental `--cache`, `LazyDecl`, packed `Level`, DAG-memoized unifier/`omega`, vouched cert replay. | Moving reflection/certgen/passes out of Rust into Heather; proof modularity (`lang-proof-modularity`) so large proofs stay opaque at boundaries and don't re-elaborate internals. |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/x86_64.hthr` models **94** canonical GNU `as` forms (64-bit ALU, shifts, `MUL`/`DIV`, `BSWAP`, `SETcc`, `Endbr64`, `Lea`, `Cmov` all 16 cc, 32-bit zero-extending ops on low regs, reg `MOVZX`/`MOVSX`, `Movsxd`, jumps/calls/syscalls); `linux_x86_64_wp.hthr`, `elf64.hthr`, and coinductive interaction trees (`CoTree`/`Eutt` **all done**). | Memory-operand `MOVZX`/`MOVSX`, 32-bit `R8D–R15D`, non-canonical `8b /r` encodings, signed `IDIV`, variable shifts, SIMD/SSE, and foreign ABI edges (red zone, 16-byte stack alignment). |
-| **Native IRs & Ownership** | Two zero-axiom pipelines: (A) `runtime fn` → `FunctionIR` → x86/ELF (9 GNU tools, linked `sha256_*`/`sha512_*`, linked `scan_token`/`scan_tokens` in `crates/linked/generated/`), and (B) `owned fn` → `placement` → `lib/native/bytes_level/` → x86/ELF/System V `.s` (`uf_find`/`uf_union` with closed-form `spec_closed.hthr`, `sort_u64`, `lex_toks`, `wc_c`, `memchr8`, `arith.hthr`). | Completing & unifying onto `bytes_level`: `Fresh` Stage 5 (grown-spans x86 contract + ELF bump arena), small stack arrays (`[u64; N]`/`[u8; N]`), mixed-width packed records, and verified `Refines` optimizer plans/searchers over `bytes_level`. |
+| **Native IRs & Ownership** | Two zero-axiom pipelines exist today: (A) `runtime fn` → `FunctionIR` (which has the full plan-replayer optimizer `function_ir_replay.hthr` + `registered(RuleEntry)`, powering 9 GNU tools, linked `sha256_*`/`sha512_*`, and linked `scan_token*`), and (B) `owned fn` → `placement` → `lib/native/bytes_level/` → x86/ELF/System V `.s` (`uf_find`/`uf_union` with closed-form `spec_closed.hthr`, `sort_u64`, `lex_toks`, `wc_c`, `memchr8`, `arith.hthr`). `bytes_level` already translates and lowers all 17 `crates/linked` rows (`issues/bytes-level-translation.md`). | **Consolidating onto `bytes_level` as the single canonical IR** (settled 2026-12-05): finish `translated_runs_as_old` and retire `FunctionIR`'s separate buffer/lowering half; move the proved plan-replayer optimizer onto `bytes_level` (`Refines`, plus proved properties of baseline Heather searchers); complete `Fresh` Stage 5 (ELF bump arena); clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`); add small stack arrays (`[u64; N]`). |
 | **Stdlib & Math** | Constructive `Nat`/`Int`/`BitVec` (`bitvec_bounds.hthr` named moduli/min/max), full IEEE + P3109 floats (`float-*` mostly done), `CoTree`/`Eutt`, parser library, SHA-256/512. | Settled algebra/order class hierarchy, finite maps/big-ops, Reals/analysis, and `datarepr` separation between logical and runtime layouts. |
 
 ---
@@ -51,11 +51,14 @@ natively.*
 ```
 
 ### Status Snapshot
-- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **4/5 stages done** (surface, weakened placement invariant, bytes-level `Alloc`, `Fresh` → `Alloc` placement).
+- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **4/5 stages done** (Stage 5 in flight). `bytes_level_from_function_ir.hthr` already translates and lowers all 17 `crates/linked` rows.
+- **Settled consolidation (2026-12-05, `docs/native/optimizer-design.md`):**
+  - Converge onto **`bytes_level` as the single canonical IR** (finish `translated_runs_as_old`, retire `FunctionIR`'s separate buffer/lowering half, keep pure word nodes inside `Compute`).
+  - Move the proved plan-replayer optimizer (`Refines(p, replay(p, plan))` + `registered(RuleEntry)` + memory moves) onto `bytes_level`, proving baseline Heather searcher properties (termination / no-rejection) alongside untrusted experimental searchers (`issues/bytes-level-passes.md`).
+  - Clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`) after cutover.
 - **Next unlocks:**
   - `Fresh` Stage 5 (`issues/owned-io-fresh-buffers.md`) — runtime heap allocation in x86/ELF.
-  - `bytes_level` optimizer replayer/passes (`issues/bytes-level-passes.md`, `docs/native/optimizer-design.md`) and/or small stack arrays (`issues/owned-div-rem-and-stack-arrays.md` Part 2).
-  - Packed-record follow-ups (`issues/owned-packed-records-followups.md`: mixed-width records, loop-state records, hoisting `packed_count` `DIV`).
+  - Small stack arrays (`issues/owned-div-rem-and-stack-arrays.md` Part 2) and packed-record follow-ups (`issues/owned-packed-records-followups.md`).
 
 ---
 
@@ -122,11 +125,15 @@ state or concrete counterexamples when stuck.*
 ```
 
 ### Status Snapshot
-- **Done:** `tac-in-heather`, `blackboard.hthr` + 10 micro-solvers, `cs_grind`, `induct_grind` (with functional induction and proven `xs[i]` loop reads), `omega`/`bv_omega`/`bv_decide`/`ring`/`linarith`/`simp`/`calc`, `register def` + `registered(T)` (used by `mono` and `cs_grind`), `cases h`.
+- **Done:** `tac-in-heather` (~28k LOC in `lib/std/tactic/`), `blackboard.hthr` + 10 micro-solvers, `cs_grind`, `induct_grind` (with functional induction and proven `xs[i]` loop reads), `omega`/`bv_omega`/`bv_decide`/`ring`/`linarith`/`simp`/`calc`, `register def` + `registered(T)` (used by `mono` and `cs_grind`), `cases h`, zero-axiom `EGraph::add_den`/`ematch_at`.
+- **Settled architecture (`docs/tactics/tactic-reflection-and-snapshot-design.md`, 2026-12-05):**
+  - Batched `Snapshot` request in `Tac` (1 host call → hash-consed term DAG, killing per-node round-trip overhead).
+  - Shared Reflection & `AtomTable` kit in `lib/std/tactic/` (canonical `AtomId` reification insulating decision procedures from `Expr`/implicit/binder/spelling quirks) + proof-by-reflection (`decide_sound`) for compact proof terms (`issues/certificates-as-terms.md`).
+  - Port core tactic engines (`EGraph`/`grind`, `simp`, `omega`/CutSat, `Wp`) into Heather so they can be proved and then compiled natively via `bytes_level` → `crates/linked` as a real compiler/optimizer dogfooding flywheel.
 - **Next unlocks:**
   - `issues/bv-decide-borrow-bit-false-witness.md` + `counterexample.rs` integration (`issues/tactics-differential-counterexample-diagnostics.md`).
   - `Wp` obligation tactic for looping x86 / foreign binaries (`issues/wp-obligation-tactic.md`).
-  - Finishing registry migration (`issues/automation-lemma-registries.md`) and deciding which tactic cores move into Heather next vs stay native Rust primitives.
+  - Finishing `registered(T)` migration (`issues/automation-lemma-registries.md`).
 
 ---
 
@@ -146,5 +153,5 @@ Work that advances **multiple** trees simultaneously:
 1. **`bv_decide` `borrow_sub_bit` fix + `counterexample.rs` in D3** — advances *Tactics*, *x86 proofs*, and *Verified Linux* (auto-proving `cmp`/`cmovcc` + automatic bug witnesses).
 2. **Drop-in D2b (memory `MOVZX`/`MOVSX`, `R8D–R15D`, `8b /r`) + D3-loops (`Wp` loop contracts for GCC `-O2` `memchr`/`adler32`/`crc32`)** — advances *x86-64 model*, *Verified Linux*, and *`Wp` proof automation*.
 3. **`Fresh` Stage 5 (grown-spans x86 contract + ELF bump arena)** — completes dynamic allocation in *Heather-in-Heather* (`owned-io-fresh-buffers.md`), unlocking self-allocating native tools & `Vec`/arena handles.
-4. **Optimizer replayer / passes on `bytes_level` + small stack arrays** — opens the *Optimizer* branch (`docs/native/optimizer-design.md`, `issues/bytes-level-passes.md`, `issues/owned-div-rem-and-stack-arrays.md`) compounding across lexer, crypto, and drop-in `.o`s. *(Design discussion pending.)*
-5. **Tactics-in-Heather & registries** — finishing `registered(T)` across remaining tactics, `Wp` automation, and moving core tactic logic into Heather cleanly. *(Design discussion pending.)*
+4. **Consolidate onto `bytes_level` + proved plan-replayer optimizer** — finish `translated_runs_as_old` (`issues/bytes-level-translation.md`), retire `FunctionIR`'s separate lowering, move the proved plan-replayer + `registered(RuleEntry)` + memory moves onto `bytes_level` (`docs/native/optimizer-design.md`, `issues/bytes-level-passes.md`), prove baseline searcher properties, and clean up `issues/bytes-level-single-width-locals.md`.
+5. **Tactic `Snapshot` + Reflection/`AtomTable` kit + Heather-compiled solver flywheel** — batched DAG `Snapshot` in `Tac`, canonical reflection layer insulating decision procedures from `Expr` quirks, proof-by-reflection (`issues/certificates-as-terms.md`), finishing `registered(T)`, and compiling proved Heather tactic cores (`EGraph`, `omega`, `simp`, `Wp`) via `bytes_level` → `crates/linked` (`docs/tactics/tactic-reflection-and-snapshot-design.md`).
