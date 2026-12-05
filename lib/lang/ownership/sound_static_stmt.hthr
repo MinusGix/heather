@@ -451,6 +451,16 @@ theorem len_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         step_push_plain(tys, strs, sg, s, ok, SWord(w)))
 }
 
+theorem cast_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, sg: Sig,
+    s: CSt, ok: StaticOk(tys, strs, sg, s), v: Var, w: Width, nx: checker::Next,
+    hv: (Cast(v, w)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    Post(tys, strs, sg, s, nx.st)
+{
+    have ex = opt_map_some(s.read_var(tys, strs, v), λ g => checker::Next(s.push(CVar(SWord(w), KPlain)), g.rs), nx, hv);
+    post_of_next(tys, strs, sg, s, s.push(CVar(SWord(w), KPlain)), ex.witness.rs, nx, ex.proof.right,
+        step_push_plain(tys, strs, sg, s, ok, SWord(w)))
+}
+
 theorem fresh_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, sg: Sig,
     s: CSt, ok: StaticOk(tys, strs, sg, s), c: Shape, n, v: Var, nx: checker::Next,
     hv: (Fresh(c, n, v)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
@@ -2997,6 +3007,7 @@ theorem stmt_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
         Write(p, v) => λ _ _ h => write_static(tys, strs, sigs, prim, mo, sg, s, ok, p, v, nx, h),
         Back(p, v) => λ _ _ h => back_static(tys, strs, sigs, prim, mo, sg, s, ok, p, v, nx, h),
         Len(p, w) => λ _ _ h => len_static(tys, strs, sigs, prim, mo, sg, s, ok, p, w, nx, h),
+        Cast(v, w) => λ _ _ h => cast_static(tys, strs, sigs, prim, mo, sg, s, ok, v, w, nx, h),
         View(p, md) => λ _ _ h => view_static(tys, strs, sigs, prim, mo, sg, s, ok, p, md, nx, h),
         Take(p) => λ _ w h => take_static(tys, strs, sigs, prim, mo, sg, s, ok, pending_false_of_wb_s(s.pending(), w), p, nx, h),
         Fresh(c, k, v) => λ _ _ h => fresh_static(tys, strs, sigs, prim, mo, sg, s, ok, c, k, v, nx, h),

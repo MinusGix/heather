@@ -484,6 +484,9 @@ fn settle(bits, src, next: Nat) → List<Instr> {
 
 fn settled(bits, src, next: Nat) → Nat { match bits.same(64) { True => src, False => next + 1 } }
 
+// The next id after `settle`: none taken at 64 bits, two below.
+fn settle_next(bits, next: Nat) → Nat { match bits.same(64) { True => next, False => next + 2 } }
+
 // What a statement leaves: its code (a region, since a call is one), the
 // environment after, the next id.
 record SOut { code: bytes_level::Body, env: PEnv, next: Nat }
@@ -863,6 +866,26 @@ fn inline_body(params: List<Typed>, body: bytes_level::Body, res, passed, rets: 
     }
 }
 
+// A word read at width `w` (`Stmt::Cast`): the source's 64-bit view
+// settled to `w` (`settle`), so widening takes no node (a word is held
+// zero-extended, as a load leaves it) and narrowing is `Resize(64, w)` and
+// back, whose stage lemma is `BitVec::resize` itself.
+fn PEnv::cast(self e: PEnv, w: Width, sv: PSlot, next: Nat) → Option<SOut> {
+    match sv.code {
+        SNamed(_) => None,
+        SWord(wa) => match wa.size() {
+            None => None,
+            Some(_) => match w.size() {
+                None => None,
+                Some(_) => match sv.word() {
+                    None => None,
+                    Some(t) => Some(SOut(leaf(settle(w.bits(), t.id, next)), e.push(PSlot(SWord(w), [word_id(settled(w.bits(), t.id, next))])), settle_next(w.bits(), next))),
+                },
+            },
+        },
+    }
+}
+
 fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
     inline_body(r.parameters, r.body, r.results, passed, rets, next)
 }
@@ -911,6 +934,7 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
                 },
             },
         },
+        Stmt::Cast(v, w) => match e.get(v) { None => None, Some(sv) => e.cast(w, sv, next) },
         View(p, _) => match e.locate(tys, strs, p, next) {
             None => None,
             Some(at) => match Shape::layout(tys, strs, at.code) {

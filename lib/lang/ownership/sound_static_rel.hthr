@@ -705,6 +705,7 @@ theorem nw_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         Write(p, v) => nw_write(s, tys, strs, p, v, nx, then_e(e)),
         Back(p, v) => nw_write(s, tys, strs, p, v, nx, then_e(e)),
         Len(_, _) => map_p(NWN(s), e, λ g _ => ⟨refl, λ l h => h⟩),
+        Cast(_, _) => map_p(NWN(s), e, λ g _ => ⟨refl, λ l h => h⟩),
         View(p, md) => nw_view(tys, strs, s, p, md, nx, e),
         Take(p) => nw_take(tys, strs, s, p, nx, e),
         Fresh(_, _, _) => and_then_p(NWN(s), e, λ gn _ e1 => map_p(NWN(s), e1, λ gv _ => ⟨refl, λ l h => h⟩)),

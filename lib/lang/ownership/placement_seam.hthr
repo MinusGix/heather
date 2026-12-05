@@ -503,6 +503,8 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             LSeq(_, _, _) => match (SWord(w)).is_wide() { True => Some([SWord(w)]), False => None },
             LRecord(_) => None, LNone => None,
         }),
+        // A width conversion of a word of any size, to any size.
+        Stmt::Cast(v, w) => e.get(v).and_then(λ c => match c.word_size() { Some(_) => w.size().map(λ _ => [SWord(w)]), None => None }),
         // A view of a sequence (its reference and length) or of a record (its
         // reference); a view of a word has no slots here (C2).
         View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => Some([c]), LNone => None }),
@@ -841,6 +843,9 @@ fn StageBack(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
 }
 fn StageLen(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
     (p: body::Place) → (w: Width) → LeafStage(tys, strs, fns, prim, how, call, blocks, Stmt::Len(p, w))
+}
+fn StageCast(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
+    (v: Var) → (w: Width) → LeafStage(tys, strs, fns, prim, how, call, blocks, Stmt::Cast(v, w))
 }
 fn StageView(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
     (p: body::Place) → (md: Mode) → LeafStage(tys, strs, fns, prim, how, call, blocks, View(p, md))

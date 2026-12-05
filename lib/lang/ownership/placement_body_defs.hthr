@@ -68,6 +68,7 @@ record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
     take: StageTake(tys, strs, fns, prim, how, call, blocks),
     death: StageDeath(tys, strs, fns, prim, how, call, blocks),
     calling: StageCall(tys, strs, fns, prim, how, call, calls, blocks),
+    cast: StageCast(tys, strs, fns, prim, how, call, blocks),
     test: StageTest(tys, strs, blocks),
     ret: StageRet(blocks),
     jump: StageJump(blocks),

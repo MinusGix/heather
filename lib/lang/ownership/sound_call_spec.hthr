@@ -2851,6 +2851,7 @@ theorem stmt_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
         Lit(wd, n) => hk(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, n)))), refl),
         Read(p) => match Mach::place(tys, strs, m, p) { Some(d) => hk(Mach::push(tys, m, Cell::plain(tys, d)), refl), None => trivial },
         Len(p, wd) => match Mach::place(tys, strs, m, p) { Some(d) => hk(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, strs, d))))), refl), None => trivial },
+        Cast(x, wd) => match Mach::val(tys, strs, m, x) { Some(d) => hk(Mach::push(tys, m, Cell::plain(tys, Dyn::cast(tys, wd, d))), refl), None => trivial },
         Write(p, x) => write_run_io_ok(tys, strs, act, m, p, x, k, hk),
         Back(p, x) => match (REnv::get(tys, m.env, x)).v {
             Refer(_) => hk(m, refl),

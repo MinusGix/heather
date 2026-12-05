@@ -330,7 +330,8 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
   run twice (`issues/owned-callees-not-in-program.md`): `untab` works a byte
   at a time instead. A loop inside another loop's pass loses the outer
   words it does not carry (`issues/owned-nested-loop-pass-words.md`):
-  `wc_c` (`wc -c`) writes its digits with three loops in a row.
+  `wc_c` (`wc -c`) runs three loops in a row (reads, digit count, digits
+  by `% 10`, `/ 10` and `.as_u8()`).
 
 `crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
 pipes bytes through each ELF and checks its standard output byte for

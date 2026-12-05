@@ -324,6 +324,28 @@ theorem op_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
         inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, res, ga.code, res_code))))
 }
 
+// A width conversion reads its word as `Op` does and pushes a plain word
+// of its target width, as `Lit` does.
+theorem cast_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
+    vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), m: Mach(tys),
+    me, fuel: Nat, call: Caller(tys), a: Var, wd: Width,
+    inv: Inv(tys, p.strs, h0, act, vs0, ds0, s, e, m),
+    nx: Next, hv: Cast(a, wd).verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, p.measured(tys, me), s) = Some(nx)):
+    StmtStep(tys, p, h0, act, vs0, ds0, nx.st, Cast(a, wd).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m, me, fuel, call, Cast(a, wd))
+{
+    let inv0 = inv.proof;
+    let obj_ref = inv.witness;
+    let ex = opt_map_some(s.read_var(tys, p.strs, a), λ g => Next(s.push(CVar(SWord(wd), KPlain)), g.rs), nx, hv);
+    let ra = inv_read_var_any(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, a, ex.witness, ex.proof.left);
+    let d = Dyn::cast(tys, wd, Env::get(tys, e, a));
+    let eq_st: (s.push(CVar(SWord(wd), KPlain)) = nx.st) = cong_fn(λ (x: Next) => x.st, ex.proof.right);
+    let m2 = Mach::push(tys, m, Cell::plain(tys, d));
+    StepOk(m2, λ k => cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::cast(tys, wd, dv)))), None => Stuck }, ra.left), refl,
+        λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(obj_ref,
+        j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, obj_ref),
+            inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, d, SWord(wd), refl))))
+}
+
 theorem lit_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
     vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), m: Mach(tys),
     me, fuel: Nat, call: Caller(tys), wd: Width, n: Nat,

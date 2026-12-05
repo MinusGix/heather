@@ -336,6 +336,7 @@ fn Stmt::code_ok(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         Write(p, v) => match Shape::steps_ok(tys, strs, p.steps, s.code(p.root)) { Some(c) => s.code(v).same(c), None => False },
         Back(p, v) => match Shape::steps_ok(tys, strs, p.steps, s.code(p.root)) { Some(c) => s.code(v).same(c), None => False },
         Len(p, _) => match Shape::steps_ok(tys, strs, p.steps, s.code(p.root)) { Some(c) => Shape::is_seq(tys, strs, c), None => False },
+        Cast(v, _) => s.code(v).is_word(),
         View(p, _) => s.place_ok(tys, strs, p),
         Take(p) => s.place_ok(tys, strs, p),
         Fresh(c, n, v) => match c {
@@ -776,6 +777,7 @@ fn Stmt::verdict(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         Write(p, v) => (!s.back_of(p, v)).then(s.write(tys, strs, p, v)),
         Back(p, v) => s.back_of(p, v).then(s.write(tys, strs, p, v)),
         Len(p, w) => s.read(tys, strs, p).map(λ g => Next(s.push(CVar(SWord(w), KPlain)), g.rs ++ Residual::len_fits(p, w))),
+        Cast(v, w) => s.read_var(tys, strs, v).map(λ g => Next(s.push(CVar(SWord(w), KPlain)), g.rs)),
         View(p, md) => s.view(tys, strs, p, md),
         Take(p) => s.take(tys, strs, p),
         Fresh(c, n, v) => s.read_var(tys, strs, n).and_then(λ gn => s.read_var(tys, strs, v).map(λ gv => Next(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj(), gn.rs ++ gv.rs))),

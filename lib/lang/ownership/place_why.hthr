@@ -92,6 +92,7 @@ fn why_stmt(st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
         Stmt::Write(p, _) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [4, 0] },
         Stmt::Back(_, _) => [10, 0],
         Stmt::Len(p, w) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [5, why_width(w)] },
+        Stmt::Cast(v, w) => match e.get(v) { Some(c) => match c.word_size() { Some(_) => [13, why_width(w)], None => [1, why_shape_width(c)] }, None => [10, 0] },
         View(p, _) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [6, 0] },
         Take(p) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [7, 0] },
         Stmt::Fresh(_, _, _) => [8, 0],
