@@ -27,6 +27,8 @@ struct Node<T> {
     /// Length of the spine ending at this node: `rest.len() + 1`.
     len: u32,
     rest: Spine<T>,
+    /// Myers' skew-binary jump pointer: O(1) push/clone, O(log n) `get` and `truncate`.
+    jump: Option<Rc<Node<T>>>,
 }
 
 impl<T> Clone for Spine<T> {
@@ -48,7 +50,12 @@ impl<T> Drop for Spine<T> {
         let mut cur = self.0.take();
         while let Some(node) = cur {
             match Rc::try_unwrap(node) {
-                Ok(mut node) => cur = node.rest.0.take(),
+                Ok(mut node) => {
+                    // `node.rest` still holds the chain containing `node.jump`,
+                    // so clearing `jump` never triggers recursive drops.
+                    node.jump = None;
+                    cur = node.rest.0.take();
+                }
                 Err(_) => break,
             }
         }
@@ -81,7 +88,17 @@ impl<T> Spine<T> {
     pub(crate) fn push(&mut self, item: T) {
         let len = self.len() as u32 + 1;
         let rest = Spine(self.0.take());
-        self.0 = Some(Rc::new(Node { item, len, rest }));
+        let jump = rest.0.as_ref().map(|r1| {
+            if let Some(r2) = r1.jump.as_ref()
+                && let Some(r3) = r2.jump.as_ref()
+                && r1.len - r2.len == r2.len - r3.len
+            {
+                Rc::clone(r3)
+            } else {
+                Rc::clone(r1)
+            }
+        });
+        self.0 = Some(Rc::new(Node { item, len, rest, jump }));
     }
 
     pub(crate) fn clear(&mut self) {
@@ -136,13 +153,23 @@ impl<T> Spine<T> {
         v.into_iter()
     }
 
-    /// The item at position `i` from the outermost end.
+    /// The item at position `i` from the outermost end — O(log n) via Myers' jump pointers.
     pub(crate) fn get(&self, i: usize) -> Option<&T> {
-        let n = self.len();
-        if i >= n {
+        let mut cur = self.0.as_deref()?;
+        let want = u32::try_from(i).ok()?.checked_add(1)?;
+        if want > cur.len {
             return None;
         }
-        self.iter_inner().nth(n - 1 - i)
+        while cur.len > want {
+            if let Some(j) = cur.jump.as_deref()
+                && j.len >= want
+            {
+                cur = j;
+            } else {
+                cur = cur.rest.0.as_deref()?;
+            }
+        }
+        Some(&cur.item)
     }
 
     /// The position (from the outermost end) of the innermost item `pred`
@@ -155,12 +182,27 @@ impl<T> Spine<T> {
     /// Cut back to the outermost `k` items, sharing them. Like
     /// `Vec::truncate`, a `k` past the end leaves the spine as it is.
     pub(crate) fn truncate(&mut self, k: usize) {
-        let mut cur = self.clone();
-        while cur.len() > k {
-            let rest = cur.0.as_ref().expect("length is cached").rest.clone();
-            cur = rest;
+        if k == 0 {
+            self.0 = None;
+            return;
         }
-        *self = cur;
+        let Some(mut cur) = self.0.as_ref() else {
+            return;
+        };
+        let want = match u32::try_from(k) {
+            Ok(w) if w < cur.len => w,
+            _ => return,
+        };
+        while cur.len > want {
+            if let Some(j) = cur.jump.as_ref()
+                && j.len >= want
+            {
+                cur = j;
+            } else {
+                cur = cur.rest.0.as_ref().expect("length is cached");
+            }
+        }
+        self.0 = Some(Rc::clone(cur));
     }
 
     /// The outermost `k` items (all of them if `k` is past the end).

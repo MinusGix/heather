@@ -592,12 +592,39 @@ impl Spine {
 /// on every comparison of two values, which was most of what comparing
 /// declared-inductive data cost (`issues/nominal-tag-conversion-cost.md`).
 pub(crate) fn tag_type(k: u32) -> Type {
-    let k = Rc::new(nat_lit(k as usize));
+    const CACHE_CAP: usize = 4096;
+    thread_local! {
+        static TAG_NAT: Rc<Type> = Rc::new(Type::Nat);
+        static TAG_CACHE: std::cell::RefCell<Vec<Option<Type>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let idx = k as usize;
+    if idx < CACHE_CAP {
+        return TAG_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if idx >= cache.len() {
+                cache.resize_with(idx + 1, || None);
+            }
+            if let Some(ty) = &cache[idx] {
+                return ty.clone();
+            }
+            let nat = TAG_NAT.with(Rc::clone);
+            let lit = Rc::new(nat_lit(idx));
+            let ty = Type::SEq {
+                level: Level::Zero,
+                ty: nat,
+                lhs: Rc::clone(&lit),
+                rhs: lit,
+            };
+            cache[idx] = Some(ty.clone());
+            ty
+        });
+    }
+    let lit = Rc::new(nat_lit(idx));
     Type::SEq {
         level: Level::Zero,
-        ty: Rc::new(Type::Nat),
-        lhs: Rc::clone(&k),
-        rhs: k,
+        ty: TAG_NAT.with(Rc::clone),
+        lhs: Rc::clone(&lit),
+        rhs: lit,
     }
 }
 

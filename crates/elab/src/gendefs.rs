@@ -30,7 +30,6 @@
 //!   behavior verbatim rather than an error at a span the user never wrote.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use heather_kernel::rc::Rc;
 
 use crate::layered::NameMap;
@@ -429,15 +428,11 @@ impl Holes<'_> {
     }
 
     /// [`Self::see_through`] at a **code**: the inline copy a code reference
-    /// names, quoted again. [`Elaborator::unspell_here`] reads the `El`'s
-    /// code and never its level, so the level here is scaffolding for that
-    /// call and not a claim about the code's sort.
-    fn see_through_code(&self, t: &Term) -> Option<Term> {
-        let el = Type::El {
-            level: Level::Zero,
-            tm: Rc::new(t.clone()),
-        };
-        crate::code::code_of(&self.see_through(&el)?)
+    /// names, quoted again via `code_of_rc_root` so cached `Rc<Type>`s hit
+    /// `CODE_CACHE` and return a canonical `Rc<Term>`.
+    fn see_through_code(&self, t: &Term) -> Option<Rc<Term>> {
+        let ty = self.el.unspell_code_here_rc(t)?;
+        crate::code::code_of_rc_root(&ty)
     }
 
     /// Whether two codes recovered for one hole are two spellings of one type,
@@ -452,7 +447,9 @@ impl Holes<'_> {
     fn agree_as_codes(&self, a: &Rc<Term>, b: &Rc<Term>) -> Option<Rc<Term>> {
         let ia = self.see_through_code(a);
         let ib = self.see_through_code(b);
-        (ia.as_ref().unwrap_or(&**a) == ib.as_ref().unwrap_or(&**b))
+        let lhs = ia.as_ref().unwrap_or(a);
+        let rhs = ib.as_ref().unwrap_or(b);
+        (Rc::ptr_eq(lhs, rhs) || *lhs == *rhs)
             .then(|| if ia.is_some() { Rc::clone(a) } else { Rc::clone(b) })
     }
 
@@ -993,31 +990,39 @@ fn pi_arity(stmt: &Type) -> usize {
 /// handed out again, which also makes equal instances one piece of syntax to
 /// everything downstream that stops at a shared node.
 fn instance_of_template(entry: &TyCodeFn, args: &[Rc<Term>]) -> Type {
+    (*instance_of_template_rc(entry, args)).clone()
+}
+
+fn instance_of_template_rc(entry: &TyCodeFn, args: &[Rc<Term>]) -> Rc<Type> {
     // A template nothing else holds was computed for this one question
     // (`Elaborator::constructor_spelling`) and will not be asked about again.
     // The count is a filter and never part of the answer.
     if Rc::strong_count(&entry.template) == 1 {
-        return instance_of_template_built(entry, args);
+        return Rc::new(instance_of_template_built(entry, args));
     }
     INSTANCES.with(|kept| {
         if let Some(known) = kept.borrow().find_by_ptr(entry, args) {
             #[cfg(debug_assertions)]
             if crate::readback::sampled() {
-                assert!(known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
+                assert!(*known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
             }
             return known;
         }
-        let key = (Rc::as_ptr(&entry.template) as usize, args_shape(args));
+        let shape = {
+            let mut tbl = kept.borrow_mut();
+            args_shape_with(args, &mut tbl.shape_seen)
+        };
+        let key = (Rc::as_ptr(&entry.template) as usize, shape);
         let found = kept.borrow().find(key, entry, args);
         if let Some(known) = found {
             #[cfg(debug_assertions)]
             if crate::readback::sampled() {
-                assert!(known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
+                assert!(*known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
             }
             kept.borrow_mut().remember_ptr(entry, args, &known);
             return known;
         }
-        let at = instance_of_template_built(entry, args);
+        let at = Rc::new(instance_of_template_built(entry, args));
         kept.borrow_mut().keep(key, entry, args, &at);
         at
     })
@@ -1033,7 +1038,7 @@ fn instance_of_template_built(entry: &TyCodeFn, args: &[Rc<Term>]) -> Type {
     crate::inductive::decode_deep(&at).unwrap_or(at)
 }
 
-type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+type FastMap<K, V> = NameMap<K, V>;
 
 /// The template instances this thread has built
 /// ([`instance_of_template`]), by the template's address and the outer shape
@@ -1041,8 +1046,9 @@ type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<crate::layered:
 /// for repeated calls with the exact same `Rc<Term>` argument pointers.
 #[derive(Default)]
 struct Instances {
-    by_ptr: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
-    by_shape: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
+    by_ptr: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Rc<Type>)>>,
+    by_shape: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Rc<Type>)>>,
+    shape_seen: FastMap<usize, u64>,
     held: usize,
     ptr_held: usize,
 }
@@ -1050,7 +1056,7 @@ struct Instances {
 #[inline]
 fn args_ptr_hash(args: &[Rc<Term>]) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut h = crate::layered::WordHasher::default();
+    let mut h = crate::layered::NameHasher::default();
     args.len().hash(&mut h);
     for a in args {
         (Rc::as_ptr(a) as usize).hash(&mut h);
@@ -1059,13 +1065,13 @@ fn args_ptr_hash(args: &[Rc<Term>]) -> u64 {
 }
 
 impl Instances {
-    /// Past this many instances the table starts over. The askings for one
-    /// instance come close together, so a small table answers nearly all of
-    /// them (a table of one answers a fifth), and a table that kept every
-    /// instance of a long run would hold types nothing else needs.
+    /// Past this many instances the shape table starts over.
     const BOUND: usize = 1 << 8;
+    /// Pointer-identity fast-path capacity; cleared independently of `by_shape`
+    /// so freshly built unshared argument pointers keep getting cached.
+    const PTR_BOUND: usize = 1 << 12;
 
-    fn find_by_ptr(&self, entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Type> {
+    fn find_by_ptr(&self, entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Rc<Type>> {
         let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
         self.by_ptr
             .get(&ptr_key)?
@@ -1075,30 +1081,31 @@ impl Instances {
                     && known.len() == args.len()
                     && known.iter().zip(args).all(|(a, b)| Rc::ptr_eq(a, b))
             })
-            .map(|(_, _, at)| at.clone())
+            .map(|(_, _, at)| Rc::clone(at))
     }
 
-    fn find(&self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Type> {
+    fn find(&self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Rc<Type>> {
         self.by_shape
             .get(&key)?
             .iter()
             .find(|(template, known, _)| Rc::ptr_eq(template, &entry.template) && known[..] == *args)
-            .map(|(_, _, at)| at.clone())
+            .map(|(_, _, at)| Rc::clone(at))
     }
 
-    fn remember_ptr(&mut self, entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
-        if self.ptr_held >= Self::BOUND {
-            return;
+    fn remember_ptr(&mut self, entry: &TyCodeFn, args: &[Rc<Term>], at: &Rc<Type>) {
+        if self.ptr_held >= Self::PTR_BOUND {
+            self.by_ptr.clear();
+            self.ptr_held = 0;
         }
         self.ptr_held += 1;
         let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
         self.by_ptr
             .entry(ptr_key)
             .or_default()
-            .push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
+            .push((Rc::clone(&entry.template), args.to_vec(), Rc::clone(at)));
     }
 
-    fn keep(&mut self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
+    fn keep(&mut self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>], at: &Rc<Type>) {
         if self.held >= Self::BOUND {
             self.by_ptr.clear();
             self.by_shape.clear();
@@ -1107,8 +1114,8 @@ impl Instances {
         }
         self.held += 1;
         let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
-        self.by_ptr.entry(ptr_key).or_default().push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
-        self.by_shape.entry(key).or_default().push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
+        self.by_ptr.entry(ptr_key).or_default().push((Rc::clone(&entry.template), args.to_vec(), Rc::clone(at)));
+        self.by_shape.entry(key).or_default().push((Rc::clone(&entry.template), args.to_vec(), Rc::clone(at)));
     }
 }
 
@@ -1130,35 +1137,53 @@ thread_local! {
 /// (`issues/template-instance-table-deep-compare.md`). A shared node is
 /// hashed once per call, so the walk is linear in the arguments' DAG and
 /// not in their tree.
+#[cfg(test)]
 fn args_shape(args: &[Rc<Term>]) -> u64 {
+    let mut seen = FastMap::default();
+    args_shape_with(args, &mut seen)
+}
+
+fn args_shape_with(args: &[Rc<Term>], seen: &mut FastMap<usize, u64>) -> u64 {
     use std::hash::{Hash, Hasher};
-    struct Walk {
-        /// The hash of each shared node walked, by address. Every node here
-        /// is reachable from `args`, which the call borrows, so no address
-        /// is reused while the map lives. Allocated lazily so small leaf args
-        /// pay zero HashMap overhead.
-        seen: Option<FastMap<usize, u64>>,
+    seen.clear();
+    struct Walk<'a> {
+        /// The hash of each shared compound node walked, by address. Reused
+        /// across calls via `Instances::shape_seen` so small walks pay zero
+        /// HashMap allocation/rehash overhead.
+        seen: &'a mut FastMap<usize, u64>,
     }
-    impl Walk {
+    impl Walk<'_> {
         fn node(&mut self, t: &Rc<Term>) -> u64 {
+            let is_leaf = matches!(
+                &**t,
+                Term::Var(_)
+                    | Term::Zero
+                    | Term::NatLit(_)
+                    | Term::Triv { .. }
+                    | Term::TmNat
+                    | Term::TmTy(_)
+                    | Term::TmUnit { .. }
+                    | Term::TmEmpty { .. }
+                    | Term::TmSEmpty { .. }
+            ) || matches!(&**t, Term::GlobalTm { subst, .. } if subst.terms.is_empty());
+            if is_leaf {
+                return self.hash(t);
+            }
             let shared = Rc::strong_count(t) > 1;
             let at = Rc::as_ptr(t) as usize;
-            if shared
-                && let Some(seen) = self.seen.as_ref()
-                && let Some(&h) = seen.get(&at)
-            {
+            if shared && let Some(&h) = self.seen.get(&at) {
                 return h;
             }
             let h = self.hash(t);
             if shared {
-                self.seen.get_or_insert_with(FastMap::default).insert(at, h);
+                self.seen.insert(at, h);
             }
             h
         }
         fn hash(&mut self, t: &Term) -> u64 {
             let mut h = crate::layered::WordHasher::default();
             std::mem::discriminant(t).hash(&mut h);
-            let sub = |c: &Rc<Term>, h: &mut crate::layered::WordHasher, w: &mut Walk| w.node(c).hash(h);
+            let sub = |c: &Rc<Term>, h: &mut crate::layered::WordHasher, w: &mut Walk<'_>| w.node(c).hash(h);
             match t {
                 Term::Var(v) => v.hash(&mut h),
                 Term::NatLit(n) => n.hash(&mut h),
@@ -1197,13 +1222,15 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
             h.finish()
         }
     }
-    let mut walk = Walk { seen: None };
-    let mut h = crate::layered::WordHasher::default();
+    let mut walk = Walk { seen };
+    let mut h = crate::layered::NameHasher::default();
     args.len().hash(&mut h);
     for arg in args {
         walk.node(arg).hash(&mut h);
     }
-    h.finish()
+    let out = h.finish();
+    walk.seen.clear();
+    out
 }
 
 /// The guard copies of one non-recursive declaration's spine codes
@@ -3868,18 +3895,32 @@ impl Elaborator {
     pub(crate) fn unspell_here(&self, ty: &Type) -> Option<Type> {
         GeneratedDefs(self).unspell_ref(ty)
     }
+
+    pub(crate) fn unspell_code_here_rc(&self, tm: &Term) -> Option<Rc<Type>> {
+        GeneratedDefs(self).unspell_ref_tm_rc(tm)
+    }
 }
 
 impl GeneratedDefs<'_> {
     /// [`Elaborator::unspell_here`].
     fn unspell_ref(&self, ty: &Type) -> Option<Type> {
+        self.unspell_ref_rc(ty).map(|r| (*r).clone())
+    }
+
+    /// [`Self::unspell_ref`] preserving shared `Rc<Type>` identity so nested
+    /// `inlined_arguments` hit `CODE_CACHE` and `Instances::by_ptr`.
+    fn unspell_ref_rc(&self, ty: &Type) -> Option<Rc<Type>> {
+        let Type::El { tm, .. } = ty else { return None };
+        self.unspell_ref_tm_rc(tm)
+    }
+
+    fn unspell_ref_tm_rc(&self, tm: &Term) -> Option<Rc<Type>> {
         let gdefs = self.types.gdefs();
         if !gdefs.has_ty_codes() && !gdefs.has_ty_code_fns() {
             return None;
         }
-        let Type::El { tm, .. } = ty else { return None };
-        if let Term::GlobalTm { var, .. } = &**tm {
-            return self.inline_of_code_key(self.gen_def_of(*var)?);
+        if let Term::GlobalTm { var, .. } = tm {
+            return self.inline_of_code_key_rc(self.gen_def_of(*var)?);
         }
         // `El (app(D#tycode_fn^δ; ā))`, the applied spelling
         // (`docs/inductives/per-instantiation-type-codes-design.md` §4.2). Without this
@@ -3890,8 +3931,8 @@ impl GeneratedDefs<'_> {
             return None;
         };
         let entry = self.ty_code_fn_entry(tag)?;
-        let args = self.inlined_arguments(&entry, &args, |el| self.unspell_ref(el))?;
-        Some(instance_of_template(&entry, &args))
+        let args = self.inlined_arguments(&entry, &args, |el| self.unspell_ref_rc(el))?;
+        Some(instance_of_template_rc(&entry, &args))
     }
 
     /// A code function's arguments with every **type** argument replaced by a
@@ -3904,7 +3945,7 @@ impl GeneratedDefs<'_> {
         &self,
         entry: &TyCodeFn,
         args: &[Rc<Term>],
-        mut unspell: impl FnMut(&Type) -> Option<Type>,
+        mut unspell: impl FnMut(&Type) -> Option<Rc<Type>>,
     ) -> Option<Vec<Rc<Term>>> {
         if args.len() != pi_arity(&entry.stmt) {
             return None;
@@ -3920,8 +3961,8 @@ impl GeneratedDefs<'_> {
                         level: level.clone(),
                         tm: Rc::clone(arg),
                     };
-                    match unspell(&el).as_ref().and_then(crate::code::code_of) {
-                        Some(code) => Rc::new(code),
+                    match unspell(&el).and_then(|ty| crate::code::code_of_rc_root(&ty)) {
+                        Some(code) => code,
                         None => Rc::clone(arg),
                     }
                 })
@@ -3932,15 +3973,15 @@ impl GeneratedDefs<'_> {
     /// The registry's inline copy behind a code key that names a type
     /// occurrence — the whole lowering, a payload, or a suffix sum. `None`
     /// for every other key.
-    fn inline_of_code_key(&self, key: GenDef) -> Option<Type> {
+    fn inline_of_code_key_rc(&self, key: GenDef) -> Option<Rc<Type>> {
         let gdefs = self.types.gdefs();
         match key {
             GenDef::TyCode(tag) => {
                 let (inline, _) = gdefs.ty_code(&tag)?;
-                Some((**inline).clone())
+                Some(Rc::clone(inline))
             }
-            GenDef::PayloadCode(tag, k) => self.with_spine(tag, |codes| (*codes.ctors[k].0).clone()),
-            GenDef::SuffixCode(tag, k) => self.with_spine(tag, |codes| (*codes.nodes[k + 1].0).clone()),
+            GenDef::PayloadCode(tag, k) => self.with_spine(tag, |codes| Rc::clone(&codes.ctors[k].0)),
+            GenDef::SuffixCode(tag, k) => self.with_spine(tag, |codes| Rc::clone(&codes.nodes[k + 1].0)),
             _ => None,
         }
     }
@@ -4060,7 +4101,7 @@ impl GeneratedDefs<'_> {
             return None;
         }
         let mut memo: NameMap<usize, (Rc<Type>, Option<Rc<Type>>)> = NameMap::default();
-        self.unspell_ty_deep_in(ty, &mut memo)
+        self.unspell_ty_deep_in(ty, &mut memo).map(|r| (*r).clone())
     }
 
     fn unspell_ty_deep_rc(
@@ -4069,13 +4110,13 @@ impl GeneratedDefs<'_> {
         memo: &mut NameMap<usize, (Rc<Type>, Option<Rc<Type>>)>,
     ) -> Option<Rc<Type>> {
         if Rc::strong_count(ty) == 1 {
-            return self.unspell_ty_deep_in(ty, memo).map(Rc::new);
+            return self.unspell_ty_deep_in(ty, memo);
         }
         let key = Rc::as_ptr(ty) as usize;
         if let Some((_, cached)) = memo.get(&key) {
             return cached.clone();
         }
-        let res = self.unspell_ty_deep_in(ty, memo).map(Rc::new);
+        let res = self.unspell_ty_deep_in(ty, memo);
         memo.insert(key, (Rc::clone(ty), res.clone()));
         res
     }
@@ -4084,11 +4125,11 @@ impl GeneratedDefs<'_> {
         &self,
         ty: &Type,
         memo: &mut NameMap<usize, (Rc<Type>, Option<Rc<Type>>)>,
-    ) -> Option<Type> {
+    ) -> Option<Rc<Type>> {
         if let Type::El { tm, .. } = ty
             && let Term::GlobalTm { var, .. } = &**tm
             && let Some(key) = self.gen_def_of(*var)
-            && let Some(inline) = self.inline_of_code_key(key)
+            && let Some(inline) = self.inline_of_code_key_rc(key)
         {
             return Some(inline);
         }
@@ -4102,7 +4143,7 @@ impl GeneratedDefs<'_> {
             && let Some(args) =
                 self.inlined_arguments(&entry, &args, |el| self.unspell_ty_deep_in(el, memo))
         {
-            let inline = instance_of_template(&entry, &args);
+            let inline = instance_of_template_rc(&entry, &args);
             // An argument that is itself a type constructor — a partial
             // application `app(E#tycode_fn^δ; b̄)`, the carrier of a class over
             // a type constructor (docs/language/classes/lambda-carrier-instances-design.md
@@ -4134,12 +4175,12 @@ impl GeneratedDefs<'_> {
                 if ndom.is_none() && ncod.is_none() {
                     return None;
                 }
-                Some(Type::Pi {
+                Some(Rc::new(Type::Pi {
                     dom_level: dom_level.clone(),
                     cod_level: cod_level.clone(),
                     dom: or(dom, ndom),
                     cod: or(cod, ncod),
-                })
+                }))
             }
             Type::Sigma {
                 fst_level,
@@ -4152,12 +4193,12 @@ impl GeneratedDefs<'_> {
                 if nfst.is_none() && nsnd.is_none() {
                     return None;
                 }
-                Some(Type::Sigma {
+                Some(Rc::new(Type::Sigma {
                     fst_level: fst_level.clone(),
                     snd_level: snd_level.clone(),
                     fst: or(fst, nfst),
                     snd: or(snd, nsnd),
-                })
+                }))
             }
             Type::Sum {
                 lhs_level,
@@ -4170,20 +4211,20 @@ impl GeneratedDefs<'_> {
                 if nl.is_none() && nr.is_none() {
                     return None;
                 }
-                Some(Type::Sum {
+                Some(Rc::new(Type::Sum {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
                     lhs: or(lhs, nl),
                     rhs: or(rhs, nr),
-                })
+                }))
             }
             Type::Vec { level, elem, len } => {
                 let ne = self.unspell_ty_deep_rc(elem, memo)?;
-                Some(Type::Vec {
+                Some(Rc::new(Type::Vec {
                     level: level.clone(),
                     elem: ne,
                     len: Rc::clone(len),
-                })
+                }))
             }
             Type::Wf {
                 level,
@@ -4195,11 +4236,11 @@ impl GeneratedDefs<'_> {
                 if ns.is_none() && na.is_none() {
                     return None;
                 }
-                Some(Type::Wf {
+                Some(Rc::new(Type::Wf {
                     level: level.clone(),
                     shape: or(shape, ns),
                     arity: na.map_or_else(|| Rc::clone(arity), Rc::new),
-                })
+                }))
             }
             Type::Id {
                 level,
@@ -4208,12 +4249,12 @@ impl GeneratedDefs<'_> {
                 rhs,
             } => {
                 let nt = self.unspell_ty_deep_rc(ty, memo)?;
-                Some(Type::Id {
+                Some(Rc::new(Type::Id {
                     level: level.clone(),
                     ty: nt,
                     lhs: Rc::clone(lhs),
                     rhs: Rc::clone(rhs),
-                })
+                }))
             }
             Type::SEq {
                 level,
@@ -4222,12 +4263,12 @@ impl GeneratedDefs<'_> {
                 rhs,
             } => {
                 let nt = self.unspell_ty_deep_rc(ty, memo)?;
-                Some(Type::SEq {
+                Some(Rc::new(Type::SEq {
                     level: level.clone(),
                     ty: nt,
                     lhs: Rc::clone(lhs),
                     rhs: Rc::clone(rhs),
-                })
+                }))
             }
             _ => None,
         }

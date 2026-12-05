@@ -35,7 +35,7 @@ struct CodeCache {
 }
 
 impl CodeCache {
-    const BOUND: usize = 1 << 9;
+    const BOUND: usize = 1 << 11;
 
     fn new() -> Self {
         Self { entries: PtrMemo::default() }

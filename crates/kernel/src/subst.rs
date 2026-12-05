@@ -1209,16 +1209,27 @@ impl Drop for ShiftLocal {
 
 /// Which renumbering a [`ShiftMemoScope`] table is for: a local shift by
 /// the amount ([`ShiftLocal`]) or its inverse ([`UnshiftLocal`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Weakening {
     Up(u32),
     Down(u32),
 }
 
+struct ShiftMemoFrame {
+    memos: crate::value::PtrMap<Weakening, NodeMemo>,
+    total: usize,
+}
+
+impl ShiftMemoFrame {
+    fn new() -> Self {
+        Self { memos: crate::value::PtrMap::default(), total: 0 }
+    }
+}
+
 thread_local! {
     /// The open [`ShiftMemoScope`]s on this thread, innermost last: per
     /// renumbering, the memo the calls in that scope have built so far.
-    static SHIFT_MEMOS: std::cell::RefCell<Vec<Vec<(Weakening, NodeMemo)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SHIFT_MEMOS: std::cell::RefCell<Vec<ShiftMemoFrame>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// While open, every local shift on this thread by the same amount shares
@@ -1256,8 +1267,13 @@ const SHIFT_MEMO_CAP: usize = 1 << 18;
 
 impl ShiftMemoScope {
     pub fn enter() -> ShiftMemoScope {
-        SHIFT_MEMOS.with(|s| s.borrow_mut().push(Vec::new()));
+        SHIFT_MEMOS.with(|s| s.borrow_mut().push(ShiftMemoFrame::new()));
         ShiftMemoScope(std::marker::PhantomData)
+    }
+
+    #[inline]
+    fn memo_size(m: &NodeMemo) -> usize {
+        m.tables.as_ref().map_or(0, |t| t.terms.len() + t.types.len())
     }
 
     /// The memo the scope kept for `op`, taken out of the frame for the
@@ -1270,8 +1286,11 @@ impl ShiftMemoScope {
             .try_with(|s| {
                 let Ok(mut s) = s.try_borrow_mut() else { return NodeMemo::default() };
                 let Some(frame) = s.last_mut() else { return NodeMemo::default() };
-                match frame.iter().position(|(at, _)| *at == op) {
-                    Some(i) => frame.swap_remove(i).1,
+                match frame.memos.remove(&op) {
+                    Some(memo) => {
+                        frame.total = frame.total.saturating_sub(Self::memo_size(&memo));
+                        memo
+                    }
                     None => NodeMemo::persistent(),
                 }
             })
@@ -1287,27 +1306,31 @@ impl ShiftMemoScope {
     /// renumbering starts empty. Whatever is not kept is dropped outside the
     /// cell's borrow.
     fn give_back(op: Weakening, memo: NodeMemo) {
-        let size = |m: &NodeMemo| m.tables.as_ref().map_or(0, |t| t.terms.len() + t.types.len());
         if memo.tables.is_none() {
             return;
         }
+        let incoming = Self::memo_size(&memo);
         // `try_with`: a call run while the thread's locals are torn down
         // has nowhere to give its memo back to.
         let _unkept = SHIFT_MEMOS
             .try_with(|s| {
                 let Ok(mut s) = s.try_borrow_mut() else { return Some(memo) };
                 let Some(frame) = s.last_mut() else { return Some(memo) };
-                let others: usize = frame.iter().filter(|(at, _)| *at != op).map(|(_, m)| size(m)).sum();
-                match frame.iter_mut().find(|(at, _)| *at == op) {
-                    Some((_, kept)) if size(&memo) > size(kept) && others + size(&memo) <= SHIFT_MEMO_CAP => {
+                if let Some(kept) = frame.memos.get_mut(&op) {
+                    let kept_size = Self::memo_size(kept);
+                    let others = frame.total.saturating_sub(kept_size);
+                    if incoming > kept_size && others + incoming <= SHIFT_MEMO_CAP {
+                        frame.total = others + incoming;
                         Some(std::mem::replace(kept, memo))
+                    } else {
+                        Some(memo)
                     }
-                    Some(_) => Some(memo),
-                    None if others + size(&memo) <= SHIFT_MEMO_CAP => {
-                        frame.push((op, memo));
-                        None
-                    }
-                    None => Some(memo),
+                } else if frame.total + incoming <= SHIFT_MEMO_CAP {
+                    frame.total += incoming;
+                    frame.memos.insert(op, memo);
+                    None
+                } else {
+                    Some(memo)
                 }
             })
             .ok()
