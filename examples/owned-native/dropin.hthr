@@ -1,0 +1,135 @@
+// Drop-in replacements for C functions (stage D0 of
+// docs/native/verified-drop-in-equivalence-design.md): clean `owned fn`
+// cores with a mathematical specification proved here with no axioms,
+// compiled by `heather compile-owned --asm` to System V code whose
+// certificate carries the unconditional `EndToEnd` from source to bytes
+// (docs/native/owned-native-cli.md §2). `crates/cli/tests/native_dropin.rs`
+// assembles the `.s` to an ordinary `.o` with GNU `as`, links it behind a
+// thin C adapter that has libc's `memchr` signature, and runs C code that
+// calls `memchr` (and `sort_u64` from nested.hthr) against C references.
+//
+// `memchr8(s, c, n)` scans `s` for the byte `c`, stopping at `n` bytes or at
+// `s`'s end, and answers where it stopped. The C adapter maps that to
+// libc's answer: `s + k` where `k < n`, else `NULL`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import tactics;
+import owned;
+import owned_laws;
+
+// The core: the first `c` in `s` below `n`, else where the scan stopped
+// (`n`, or `s`'s length where that is shorter).
+owned fn memchr8(s: List<u8>, c: u8, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n && i < s.len_u64() decreases (n - i).toNat() {
+        if s.nth(i.toNat()).unwrap_or(0) == c { break; }
+        i += 1;
+    }
+    i
+}
+
+theorem memchr8_val(): memchr8([1, 2, 3, 2], 3, 4) = 2 { refl }
+theorem memchr8_none(): memchr8([1, 2, 3, 2], 9, 4) = 4 { refl }
+theorem memchr8_short(): memchr8([1, 2], 9, 4) = 2 { refl }
+
+// ---------------------------------------------------------------------------
+// The specification: the index of the first `c`, `s.len()` where there is none.
+fn first_index(s: List<u8>, c: u8) → Nat {
+    match s { Nil => 0, Cons(x, rest) => if x == c { 0 } else { first_index(rest, c) + 1 } }
+}
+
+// It is at most the length, a `c` is there when it is below the length, it
+// is at or below every `c`, and no `c` comes before it.
+theorem first_index_le(s: List<u8>, c: u8): first_index(s, c) <= s.len() {
+    induct first_index(s, c); all_goals { omega }
+}
+
+theorem first_index_hit(s: List<u8>, c: u8, h: first_index(s, c) < s.len()): s.nth(first_index(s, c)).unwrap_or(0) = c {
+    induct first_index(s, c) {
+        Nil => false_elim(h),
+        Cons::True => h2,
+        Cons::False => ih(omega),
+    }
+}
+
+theorem first_index_least(s: List<u8>, c: u8): (j: Nat) → j < s.len() → s.nth(j).unwrap_or(0) = c → first_index(s, c) <= j {
+    induct first_index(s, c) {
+        Nil => λ j lt e => false_elim(omega),
+        Cons::True => λ j lt e => omega,
+        Cons::False => λ j => match j {
+            Zero => λ lt e => false_elim(h(e)),
+            Succ(k) => λ lt e => { let r = ih(k, omega, e); omega },
+        },
+    }
+}
+
+theorem first_index_miss(s: List<u8>, c: u8, j: Nat, h: j < first_index(s, c), e: s.nth(j).unwrap_or(0) = c): False {
+    let le = first_index_le(s, c);
+    let least = first_index_least(s, c, j, omega, e);
+    omega
+}
+
+// The length as a word, read back: below it is below the length, and not
+// below it is at or past the length where the length fits a word.
+theorem below_len(s: List<u8>, i: u64, h: i < s.len_u64()): i.toNat() < s.len() {
+    let h1: i < BitVec::ofNat(s.len()) = h;
+    bv_omega
+}
+theorem past_len(s: List<u8>, i: u64, fits: s.len() < 18446744073709551616, h: i < s.len_u64() → False): s.len() <= i.toNat() {
+    let h1: i < BitVec::ofNat(s.len()) → False = h;
+    bv_omega
+}
+
+// ---------------------------------------------------------------------------
+// The loop, by induction on its lifted `memchr8::run`: entered at `i`, with
+// no `c` before `i` and `i <= n`, it leaves at the first `c` where that is
+// below `n`, and at `n` where it is not.
+theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < 18446744073709551616, hi: i.toNat() <= first_index(s, c), hn: i <= n):
+    (first_index(s, c) < n.toNat() → memchr8::run(s, c, n, i).toNat() = first_index(s, c)) ∧
+    (n.toNat() <= first_index(s, c) → memchr8::run(s, c, n, i) = n) {
+    induct memchr8::run(s, c, n, i) {
+        True::True::True => {
+            let lt = below_len(s, i, h2);
+            let le = first_index_least(s, c, i.toNat(), lt, h3);
+            let iln: i.toNat() < n.toNat() = bv_omega;
+            ⟨λ _ => omega, λ k => false_elim(omega)⟩
+        },
+        True::True::False => {
+            let lt = below_len(s, i, h2);
+            let ne: (i.toNat() = first_index(s, c)) → False = λ e => {
+                let hit = first_index_hit(s, c, omega);
+                h3(j(sym(e), λ k _ => s.nth(k).unwrap_or(0) = c, hit))
+            };
+            let lt2: i.toNat() < first_index(s, c) = omega;
+            ih(fits, bv_omega, bv_omega)
+        },
+        True::False => {
+            let ge = past_len(s, i, fits, h2);
+            let le = first_index_le(s, c);
+            let iln: i.toNat() < n.toNat() = bv_omega;
+            ⟨λ _ => omega, λ k => false_elim(omega)⟩
+        },
+        False => {
+            let ein: (i.toNat() = n.toNat()) = bv_omega;
+            ⟨λ k => false_elim(omega), λ _ => bv_omega⟩
+        },
+    }
+}
+
+// `memchr8(s, c, n)` is the index of the first `c` in `s` where that is
+// below `n`, and `n` where it is not (for a list whose length fits a word).
+theorem memchr8_found(s: List<u8>, c: u8, n: u64, fits: s.len() < 18446744073709551616, h: first_index(s, c) < n.toNat()):
+    memchr8(s, c, n).toNat() = first_index(s, c) {
+    let ⟨found, _⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
+    found(h)
+}
+theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len() < 18446744073709551616, h: n.toNat() <= first_index(s, c)):
+    memchr8(s, c, n) = n {
+    let ⟨_, absent⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
+    absent(h)
+}
