@@ -1,0 +1,376 @@
+// A new block's code: the arena's bump (issues/owned-io-fresh-buffers.md
+// Stage 5).
+//
+// `Alloc(output, length, fill)` lowers to a bump of the arena's word at
+// `head`: the bump is loaded into the output's register, the room left
+// before `end` is computed in a scratch register and compared with the
+// length, and where the length does not fit the code jumps to the stop
+// (the stack's out-of-room stop, `stop_code`: the reserved status, Linux's
+// exit). Otherwise the bump plus the length is stored back, and the output
+// holds the old bump: the new block's first byte. The block's bytes are
+// already zero (the arena's clause); only a zero fill is lowered.
+//
+//     MOV  temp, head
+//     MOV  out, [temp]
+//     MOV  temp, end
+//     SUB  temp, out          ; room: end - bump (no borrow, bump <= end)
+//     CMP  temp, length
+//     JB   stop
+//     ADD  out, length
+//     MOV  temp, head
+//     MOV  [temp], out
+//     SUB  out, length
+//
+// `Site::alloc_claims` is the code as a claim at no system call and bound
+// zero: from a state whose bump word reads `bump` and whose length register
+// reads `len`, it arrives with the output holding `bump`, the scratch
+// holding `head` and every other register as it was, the bump word storing
+// `bump + len`; or, where `bump + len` passes `end`, it escapes at the
+// stop's SYSCALL, the memory and the world as they were.
+import bytes_level_lower;
+import function_ir_lower;
+import function_ir_eval;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import x86_64_call_contract;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import omega;
+
+// The registers and the arena's two addresses.
+record AllocCode { out: Gpr, temp: Gpr, length: Gpr, head: BitVec(64), end: BitVec(64) }
+
+// The registers apart, and the scratch a base the store takes plainly.
+fn AllocCode::fits(self code: AllocCode) → Bool {
+    !code.out.same(code.temp) && (!code.out.same(code.length) && (!code.temp.same(code.length) && store_base_plain(code.temp)))
+}
+
+fn AllocCode::test(self code: AllocCode) → Test { Compare(B, code.temp, RightRegister(code.length)) }
+
+fn Prog::alloc_headed(self prog: Prog, code: AllocCode) → Prog { At(prog, 0, Block([MovRI(code.temp, code.head)])) }
+fn Prog::alloc_loaded(self prog: Prog, code: AllocCode) → Prog { At(prog.alloc_headed(code), 0, Load(WordLoad(code.out, code.temp))) }
+fn Prog::alloc_ended(self prog: Prog, code: AllocCode) → Prog { At(prog.alloc_loaded(code), 0, Block([MovRI(code.temp, code.end)])) }
+fn Prog::alloc_roomed(self prog: Prog, code: AllocCode) → Prog { At(prog.alloc_ended(code), 0, Block([SubRR(code.temp, code.out)])) }
+fn Prog::alloc_branched(self prog: Prog, code: AllocCode, stop: Nat) → Prog { prog.alloc_roomed(code).branched_by(code.test(), stop, False) }
+fn Prog::alloc_added(self prog: Prog, code: AllocCode, stop: Nat) → Prog { At(prog.alloc_branched(code, stop), 0, Block([AddRR(code.out, code.length)])) }
+fn Prog::alloc_reheaded(self prog: Prog, code: AllocCode, stop: Nat) → Prog { At(prog.alloc_added(code, stop), 0, Block([MovRI(code.temp, code.head)])) }
+fn Prog::alloc_stored(self prog: Prog, code: AllocCode, stop: Nat) → Prog {
+    At(prog.alloc_reheaded(code, stop), 0, asm_word_store(WordStore(code.temp, code.out)))
+}
+fn Prog::alloc_bumped(self prog: Prog, code: AllocCode, stop: Nat) → Prog { At(prog.alloc_stored(code, stop), 0, Block([SubRR(code.out, code.length)])) }
+
+// The registers the code leaves: the output and the scratch written,
+// every other as it was.
+fn alloc_left(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs { write_gpr(code.out, bump, write_gpr(code.temp, code.head, g)) }
+
+// The registers at each step, from `g`.
+fn alloc_g1(code: AllocCode, g: Gprs) → Gprs { write_gpr(code.temp, code.head, g) }
+fn alloc_g2(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs { write_gpr(code.out, bump, alloc_g1(code, g)) }
+fn alloc_g3(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs { write_gpr(code.temp, code.end, alloc_g2(code, bump, g)) }
+fn alloc_g4(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs {
+    write_gpr(code.temp, read_gpr(code.temp, alloc_g3(code, bump, g)).sub(read_gpr(code.out, alloc_g3(code, bump, g))), alloc_g3(code, bump, g))
+}
+fn alloc_g5(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs {
+    write_gpr(code.out, read_gpr(code.out, alloc_g4(code, bump, g)).add(read_gpr(code.length, alloc_g4(code, bump, g))), alloc_g4(code, bump, g))
+}
+fn alloc_g6(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs { write_gpr(code.temp, code.head, alloc_g5(code, bump, g)) }
+fn alloc_g7(code: AllocCode, bump: BitVec(64), g: Gprs) → Gprs {
+    write_gpr(code.out, read_gpr(code.out, alloc_g6(code, bump, g)).sub(read_gpr(code.length, alloc_g6(code, bump, g))), alloc_g6(code, bump, g))
+}
+
+// What each step reads.
+record AllocReads(code: AllocCode, bump: BitVec(64), g: Gprs) {
+    room: read_gpr(code.temp, alloc_g4(code, bump, g)) = code.end.sub(bump),
+    length4: read_gpr(code.length, alloc_g4(code, bump, g)) = read_gpr(code.length, g),
+    out4: read_gpr(code.out, alloc_g4(code, bump, g)) = bump,
+    out6: read_gpr(code.out, alloc_g6(code, bump, g)) = bump.add(read_gpr(code.length, g)),
+    length6: read_gpr(code.length, alloc_g6(code, bump, g)) = read_gpr(code.length, g),
+    left: GprsAgree(alloc_g7(code, bump, g), alloc_left(code, bump, g)),
+}
+
+theorem same_flip(a, b: Gpr, differ: a.same(b) = False): b.same(a) = False {
+    match e: b.same(a) {
+        False => refl,
+        True => absurd(trans(sym(a.same_self()), trans(cong_fn<Gpr, Bool>(λ x => a.same(x), sym(b.same_sound(a, e))), differ))),
+    }
+}
+
+theorem alloc_reads(code: AllocCode, bump: BitVec(64), g: Gprs, apart: code.fits() = True): AllocReads(code, bump, g) {
+    let p1 = Bool::and_true_parts(!code.out.same(code.temp), !code.out.same(code.length) && (!code.temp.same(code.length) && store_base_plain(code.temp)), apart);
+    let p2 = Bool::and_true_parts(!code.out.same(code.length), !code.temp.same(code.length) && store_base_plain(code.temp), p1.right);
+    let p3 = Bool::and_true_parts(!code.temp.same(code.length), store_base_plain(code.temp), p2.right);
+    let ot: (code.out.same(code.temp) = False) = Bool::false_of_not_true(p1.left);
+    let ol: (code.out.same(code.length) = False) = Bool::false_of_not_true(p2.left);
+    let tl: (code.temp.same(code.length) = False) = Bool::false_of_not_true(p3.left);
+    let to: (code.temp.same(code.out) = False) = same_flip(code.out, code.temp, ot);
+    let len = read_gpr(code.length, g);
+    let g1 = alloc_g1(code, g);
+    let g2 = alloc_g2(code, bump, g);
+    let g3 = alloc_g3(code, bump, g);
+    let g4 = alloc_g4(code, bump, g);
+    let g5 = alloc_g5(code, bump, g);
+    let g6 = alloc_g6(code, bump, g);
+    let g7 = alloc_g7(code, bump, g);
+    let t3: (read_gpr(code.temp, g3) = code.end) = read_gpr_self(code.temp, code.end, g2);
+    let o2: (read_gpr(code.out, g2) = bump) = read_gpr_self(code.out, bump, g1);
+    let o3: (read_gpr(code.out, g3) = bump) = trans(read_gpr_other(code.temp, code.out, code.end, g2, to), o2);
+    let l1: (read_gpr(code.length, g1) = len) = read_gpr_other(code.temp, code.length, code.head, g, tl);
+    let l2: (read_gpr(code.length, g2) = len) = trans(read_gpr_other(code.out, code.length, bump, g1, ol), l1);
+    let l3: (read_gpr(code.length, g3) = len) = trans(read_gpr_other(code.temp, code.length, code.end, g2, tl), l2);
+    let room: (read_gpr(code.temp, g4) = code.end.sub(bump)) =
+        trans(read_gpr_self(code.temp, read_gpr(code.temp, g3).sub(read_gpr(code.out, g3)), g3),
+            eq2(λ (x: BitVec(64)) (y: BitVec(64)) => x.sub(y), t3, o3));
+    let l4: (read_gpr(code.length, g4) = len) = trans(read_gpr_other(code.temp, code.length, read_gpr(code.temp, g3).sub(read_gpr(code.out, g3)), g3, tl), l3);
+    let o4: (read_gpr(code.out, g4) = bump) = trans(read_gpr_other(code.temp, code.out, read_gpr(code.temp, g3).sub(read_gpr(code.out, g3)), g3, to), o3);
+    let o5: (read_gpr(code.out, g5) = bump.add(len)) =
+        trans(read_gpr_self(code.out, read_gpr(code.out, g4).add(read_gpr(code.length, g4)), g4), eq2(λ (x: BitVec(64)) (y: BitVec(64)) => x.add(y), o4, l4));
+    let l5: (read_gpr(code.length, g5) = len) =
+        trans(read_gpr_other(code.out, code.length, read_gpr(code.out, g4).add(read_gpr(code.length, g4)), g4, ol), l4);
+    let o6: (read_gpr(code.out, g6) = bump.add(len)) = trans(read_gpr_other(code.temp, code.out, code.head, g5, to), o5);
+    let l6: (read_gpr(code.length, g6) = len) = trans(read_gpr_other(code.temp, code.length, code.head, g5, tl), l5);
+    let back: (read_gpr(code.out, g6).sub(read_gpr(code.length, g6)) = bump) =
+        trans(eq2(λ (x: BitVec(64)) (y: BitVec(64)) => x.sub(y), o6, l6), BitVec::add_sub_cancel(64, bump, len));
+    AllocReads(
+        room := room,
+        length4 := l4,
+        out4 := o4,
+        out6 := o6,
+        length6 := l6,
+        left := λ x => match xo: code.out.same(x) {
+            True => {
+                let at: (code.out = x) = code.out.same_sound(x, xo);
+                j(at, λ y _ => read_gpr(y, g7) = read_gpr(y, alloc_left(code, bump, g)),
+                    trans(trans(read_gpr_self(code.out, read_gpr(code.out, g6).sub(read_gpr(code.length, g6)), g6), back),
+                        sym(read_gpr_self(code.out, bump, g1))))
+            },
+            False => match xt: code.temp.same(x) {
+                True => {
+                    let at: (code.temp = x) = code.temp.same_sound(x, xt);
+                    let ox: (code.out.same(code.temp) = False) = ot;
+                    j(at, λ y _ => read_gpr(y, g7) = read_gpr(y, alloc_left(code, bump, g)),
+                        trans(trans(read_gpr_other(code.out, code.temp, read_gpr(code.out, g6).sub(read_gpr(code.length, g6)), g6, ox),
+                                read_gpr_self(code.temp, code.head, g5)),
+                            sym(trans(read_gpr_other(code.out, code.temp, bump, g1, ox), read_gpr_self(code.temp, code.head, g)))))
+                },
+                False => {
+                    let v6 = read_gpr(code.out, g6).sub(read_gpr(code.length, g6));
+                    let v5 = read_gpr(code.out, g4).add(read_gpr(code.length, g4));
+                    let v4 = read_gpr(code.temp, g3).sub(read_gpr(code.out, g3));
+                    trans(read_gpr_other(code.out, x, v6, g6, xo), trans(read_gpr_other(code.temp, x, code.head, g5, xt),
+                    trans(read_gpr_other(code.out, x, v5, g4, xo), trans(read_gpr_other(code.temp, x, v4, g3, xt),
+                    trans(read_gpr_other(code.temp, x, code.end, g2, xt), trans(read_gpr_other(code.out, x, bump, g1, xo),
+                    trans(read_gpr_other(code.temp, x, code.head, g, xt),
+                        sym(trans(read_gpr_other(code.out, x, bump, g1, xo), read_gpr_other(code.temp, x, code.head, g, xt))))))))))
+                },
+            },
+        },
+    )
+}
+
+// The JCC is taken exactly where the length passes the room: with the bump
+// at or below the end, the room is their difference.
+theorem alloc_taken(code: AllocCode, bump: BitVec(64), g: Gprs, reads: AllocReads(code, bump, g), low: bump.toNat() <= code.end.toNat()):
+    ((code.test().taken(alloc_g4(code, bump, g)) = True) → code.end.toNat() < bump.toNat() + read_gpr(code.length, g).toNat()) ∧
+    ((code.test().taken(alloc_g4(code, bump, g)) = False) → bump.toNat() + read_gpr(code.length, g).toNat() <= code.end.toNat()) {
+    let g4 = alloc_g4(code, bump, g);
+    let left = read_gpr(code.temp, g4);
+    let right = read_gpr(code.length, g4);
+    let room: (left.toNat() = code.end.toNat() - bump.toNat()) =
+        trans(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), reads.room), bitvec_nat::toNat_sub(64, code.end, bump, low));
+    let len: (right.toNat() = read_gpr(code.length, g).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), reads.length4);
+    let is: (code.test().taken(g4) = left.unsigned_lt_bit(right)) = refl;
+    ⟨λ yes => { let lt = bitvec_omega::unsigned_true(64, left, right, trans(sym(is), yes)); omega },
+     λ no => { let ge = bitvec_omega::unsigned_false(64, left, right, trans(sym(is), no)); omega }⟩
+}
+
+// The code as a claim at no system call and bound zero. From a state
+// satisfying `pre`, whose bump word reads some `bump` at or below the end:
+// where the length fits, it arrives with the registers `alloc_left` and the
+// bump word storing `bump + len` (`arrives`); where it does not, it reaches
+// the stop's SYSCALL, the memory and the world as they were (`fires`).
+theorem Site::alloc_claims<M, W>(self site: Site<M>, writes: ByteWrites<M>, kernel: Kernel<M, W>, fits: FillsFit(site.program, no_fills()),
+    prog: Prog, code: AllocCode, stop: Nat, apart: code.fits() = True,
+    within: prog.alloc_bumped(code, stop).Within(site.program),
+    stop_k: Nat, stop_prog: Prog, stop_at: asm_back(site.program, stop_k) = At(stop_prog, stop, Block(stop_code())),
+    stop_lands: JccLands(asm_labels(site.program), prog_len(prog.alloc_roomed(code).tested(code.test())), False, code.test().cc(), stop,
+        prog_len(stop_prog)),
+    pre: Gprs → M → W → Type, post, esc: Running<M, W> → Type,
+    canonical: code.head.toNat() + 8 <= Nat::pow(2, 47),
+    word: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) →
+        Exists<BitVec(64)>(λ bump => (read_word(site.data, m, code.head) = Some(bump)) ∧ (bump.toNat() <= code.end.toNat())),
+    room: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) → (bump: BitVec(64)) → read_word(site.data, m, code.head) = Some(bump) →
+        bump.toNat() + read_gpr(code.length, g).toNat() <= code.end.toNat() →
+        writes.writable(m, code.head, 8) ∧ site.Resident(writes.store(m, code.head, word_bytes(bump.add(read_gpr(code.length, g))))),
+    arrives: (r, t: Running<M, W>) → pre(r.state.gprs, r.state.memory, r.io) → (bump: BitVec(64)) →
+        read_word(site.data, r.state.memory, code.head) = Some(bump) →
+        bump.toNat() + read_gpr(code.length, r.state.gprs).toNat() <= code.end.toNat() →
+        GprsAgree(t.state.gprs, alloc_left(code, bump, r.state.gprs)) →
+        t.state.memory = writes.store(r.state.memory, code.head, word_bytes(bump.add(read_gpr(code.length, r.state.gprs)))) → t.io = r.io → post(t),
+    fires: (r, t: Running<M, W>) → pre(r.state.gprs, r.state.memory, r.io) → (bump: BitVec(64)) →
+        read_word(site.data, r.state.memory, code.head) = Some(bump) →
+        code.end.toNat() < bump.toNat() + read_gpr(code.length, r.state.gprs).toNat() →
+        t.state.memory = r.state.memory → t.io = r.io → site.StopAt(prog_len(stop_prog) + block_length(stop_code()), t.state) → esc(t)):
+    site.ClaimsOr(writes, kernel, 0, 0, prog_len(prog), λ (r: Running<M, W>) => pre(r.state.gprs, r.state.memory, r.io),
+        site.Arrived(prog_len(prog.alloc_bumped(code, stop)), post), esc) {
+    λ r here resident held => {
+        let program = site.program;
+        let s = r.state;
+        let g0 = s.gprs;
+        let m0 = s.memory;
+        let len = read_gpr(code.length, g0);
+        let goal = site.Arrived(prog_len(prog.alloc_bumped(code, stop)), post);
+        let got = word(g0, m0, r.io, held);
+        let bump = got.witness;
+        let read_bump: (read_word(site.data, m0, code.head) = Some(bump)) = got.proof.left;
+        let reads = alloc_reads(code, bump, g0, apart);
+        let which = alloc_taken(code, bump, g0, reads, got.proof.right);
+        let stored_in = prog.alloc_stored(code, stop).within_before(0, Block([SubRR(code.out, code.length)]), program, within);
+        let reheaded_in = prog.alloc_reheaded(code, stop).within_before(0, asm_word_store(WordStore(code.temp, code.out)), program, stored_in);
+        let added_in = prog.alloc_added(code, stop).within_before(0, Block([MovRI(code.temp, code.head)]), program, reheaded_in);
+        let branched_in = prog.alloc_branched(code, stop).within_before(0, Block([AddRR(code.out, code.length)]), program, added_in);
+        let tested_in = prog.alloc_roomed(code).tested(code.test()).within_before(0, jcc_item(False, code.test().cc(), stop), program, branched_in);
+        let roomed_in = prog.alloc_roomed(code).within_before(0, Block([code.test().instruction()]), program, tested_in);
+        let ended_in = prog.alloc_ended(code).within_before(0, Block([SubRR(code.temp, code.out)]), program, roomed_in);
+        let loaded_in = prog.alloc_loaded(code).within_before(0, Block([MovRI(code.temp, code.end)]), program, ended_in);
+        let headed_in = prog.alloc_headed(code).within_before(0, Load(WordLoad(code.out, code.temp)), program, loaded_in);
+        // MOV temp, head.
+        let a1 = site.moves_block(writes, fits, headed_in.witness, prog, 0, [MovRI(code.temp, code.head)], headed_in.proof, refl,
+            λ (g: Gprs) (m: M) => (g = g0) ∧ (m = m0), λ (g: Gprs) (m: M) => (g = alloc_g1(code, g0)) ∧ (m = m0),
+            λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([MovRI(code.temp, code.head)], x).gprs = write_gpr(code.temp, code.head, y), refl),
+                h.right⟩)(s, here, resident, ⟨refl, refl⟩);
+        let u1 = a1.witness;
+        // MOV out, [temp].
+        let a2 = site.moves_word_load(writes, fits, loaded_in.witness, prog.alloc_headed(code), 0, WordLoad(code.out, code.temp), loaded_in.proof,
+            λ (x: MachineState<M>) => (x.gprs = alloc_g1(code, g0)) ∧ (x.memory = m0),
+            λ (x: MachineState<M>) => (x.gprs = alloc_g2(code, bump, g0)) ∧ (x.memory = m0),
+            λ x h => {
+                let base: (read_gpr(code.temp, x.gprs) = code.head) =
+                    trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(code.temp, g), h.left), read_gpr_self(code.temp, code.head, g0));
+                Exists(bump, ⟨j(sym(base), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), canonical),
+                    ⟨j(sym(h.right), λ m _ => read_word(site.data, m, read_gpr(code.temp, x.gprs)) = Some(bump),
+                        j(sym(base), λ a _ => read_word(site.data, m0, a) = Some(bump), read_bump)),
+                     ⟨cong_fn<Gprs, Gprs>(λ g => write_gpr(code.out, bump, g), h.left), h.right⟩⟩⟩)
+            })(u1, a1.proof.right.left, a1.proof.right.right.left, a1.proof.right.right.right);
+        let u2 = a2.witness;
+        // MOV temp, end.
+        let a3 = site.moves_block(writes, fits, ended_in.witness, prog.alloc_loaded(code), 0, [MovRI(code.temp, code.end)], ended_in.proof, refl,
+            λ (g: Gprs) (m: M) => (g = alloc_g2(code, bump, g0)) ∧ (m = m0), λ (g: Gprs) (m: M) => (g = alloc_g3(code, bump, g0)) ∧ (m = m0),
+            λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([MovRI(code.temp, code.end)], x).gprs = write_gpr(code.temp, code.end, y), refl),
+                h.right⟩)(u2, a2.proof.right.left, a2.proof.right.right.left, a2.proof.right.right.right);
+        let u3 = a3.witness;
+        // SUB temp, out.
+        let a4 = site.moves_block(writes, fits, roomed_in.witness, prog.alloc_ended(code), 0, [SubRR(code.temp, code.out)], roomed_in.proof, refl,
+            λ (g: Gprs) (m: M) => (g = alloc_g3(code, bump, g0)) ∧ (m = m0), λ (g: Gprs) (m: M) => (g = alloc_g4(code, bump, g0)) ∧ (m = m0),
+            λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([SubRR(code.temp, code.out)], x).gprs =
+                write_gpr(code.temp, read_gpr(code.temp, y).sub(read_gpr(code.out, y)), y), refl), h.right⟩)(u3, a3.proof.right.left,
+            a3.proof.right.right.left, a3.proof.right.right.right);
+        let u4 = a4.witness;
+        let u4_gprs: (u4.gprs = alloc_g4(code, bump, g0)) = a4.proof.right.right.right.left;
+        let u4_memory: (u4.memory = m0) = a4.proof.right.right.right.right;
+        let to_u4 = machine_steps_trans(site.fetch, site.data, writes, s, u3, u4,
+            machine_steps_trans(site.fetch, site.data, writes, s, u2, u3,
+                machine_steps_trans(site.fetch, site.data, writes, s, u1, u2, a1.proof.left, a2.proof.left), a3.proof.left), a4.proof.left);
+        // CMP temp, length; JB stop.
+        let found = site.test_by_steps(writes, fits, prog.alloc_roomed(code), code.test(), stop, False, tested_in.witness, tested_in.proof,
+            branched_in.witness, branched_in.proof, prog_len(stop_prog), stop_lands, u4, a4.proof.right.left, a4.proof.right.right.left);
+        let v = found.witness;
+        let v_gprs: (v.gprs = alloc_g4(code, bump, g0)) = trans(found.proof.right.left.left, u4_gprs);
+        let v_memory: (v.memory = m0) = trans(found.proof.right.left.right, u4_memory);
+        let to_v = machine_steps_trans(site.fetch, site.data, writes, s, u4, v, to_u4, found.proof.left);
+        let v_resident = j(sym(v_memory), λ memory _ => site.Resident(memory), resident);
+        let taken_at: (code.test().taken(u4.gprs) = code.test().taken(alloc_g4(code, bump, g0))) =
+            cong_fn<Gprs, Bool>(λ g => code.test().taken(g), u4_gprs);
+        match taken: code.test().taken(alloc_g4(code, bump, g0)) {
+            False => {
+                let fit: (bump.toNat() + len.toNat() <= code.end.toNat()) = which.right(taken);
+                let roomy = room(g0, m0, r.io, held, bump, read_bump, fit);
+                let m1 = writes.store(m0, code.head, word_bytes(bump.add(len)));
+                // ADD out, length.
+                let a5 = site.moves_block(writes, fits, added_in.witness, prog.alloc_branched(code, stop), 0, [AddRR(code.out, code.length)],
+                    added_in.proof, refl,
+                    λ (g: Gprs) (m: M) => (g = alloc_g4(code, bump, g0)) ∧ (m = m0), λ (g: Gprs) (m: M) => (g = alloc_g5(code, bump, g0)) ∧ (m = m0),
+                    λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([AddRR(code.out, code.length)], x).gprs =
+                        write_gpr(code.out, read_gpr(code.out, y).add(read_gpr(code.length, y)), y), refl), h.right⟩)(v,
+                    found.proof.right.right.left(trans(taken_at, taken)), v_resident, ⟨v_gprs, v_memory⟩);
+                let u5 = a5.witness;
+                // MOV temp, head.
+                let a6 = site.moves_block(writes, fits, reheaded_in.witness, prog.alloc_added(code, stop), 0, [MovRI(code.temp, code.head)],
+                    reheaded_in.proof, refl,
+                    λ (g: Gprs) (m: M) => (g = alloc_g5(code, bump, g0)) ∧ (m = m0), λ (g: Gprs) (m: M) => (g = alloc_g6(code, bump, g0)) ∧ (m = m0),
+                    λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([MovRI(code.temp, code.head)], x).gprs = write_gpr(code.temp, code.head, y),
+                        refl), h.right⟩)(u5, a5.proof.right.left, a5.proof.right.right.left, a5.proof.right.right.right);
+                let u6 = a6.witness;
+                // MOV [temp], out.
+                let a7 = site.moves_word_store(writes, fits, stored_in.witness, prog.alloc_reheaded(code, stop), 0, WordStore(code.temp, code.out),
+                    stored_in.proof,
+                    λ (x: MachineState<M>) => (x.gprs = alloc_g6(code, bump, g0)) ∧ (x.memory = m0),
+                    λ (x: MachineState<M>) => (x.gprs = alloc_g6(code, bump, g0)) ∧ (x.memory = m1),
+                    λ x h _ => {
+                        let base: (read_gpr(code.temp, x.gprs) = code.head) =
+                            trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(code.temp, g), h.left),
+                                read_gpr_self(code.temp, code.head, alloc_g5(code, bump, g0)));
+                        let value: (read_gpr(code.out, x.gprs) = bump.add(len)) =
+                            trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(code.out, g), h.left), reads.out6);
+                        let after: (word_store_after(writes, WordStore(code.temp, code.out), x).memory = m1) =
+                            trans(cong_fn<M, M>(λ m => writes.store(m, read_gpr(code.temp, x.gprs), word_bytes(read_gpr(code.out, x.gprs))), h.right),
+                                eq2(λ (a: BitVec(64)) (b: BitVec(64)) => writes.store(m0, a, word_bytes(b)), base, value));
+                        let plain = Bool::and_true_parts(!code.temp.same(code.length), store_base_plain(code.temp),
+                            Bool::and_true_parts(!code.out.same(code.length), !code.temp.same(code.length) && store_base_plain(code.temp),
+                                Bool::and_true_parts(!code.out.same(code.temp),
+                                    !code.out.same(code.length) && (!code.temp.same(code.length) && store_base_plain(code.temp)), apart).right).right).right;
+                        ⟨plain, ⟨j(sym(h.right), λ m _ => writes.writable(m, read_gpr(code.temp, x.gprs), 8),
+                                j(sym(base), λ a _ => writes.writable(m0, a, 8), roomy.left)),
+                            ⟨j(sym(after), λ m _ => site.Resident(m), roomy.right), ⟨h.left, after⟩⟩⟩⟩
+                    })(u6, a6.proof.right.left, a6.proof.right.right.left, a6.proof.right.right.right);
+                let u7 = a7.witness;
+                // SUB out, length.
+                let a8 = site.moves_block(writes, fits, within.witness, prog.alloc_stored(code, stop), 0, [SubRR(code.out, code.length)], within.proof,
+                    refl,
+                    λ (g: Gprs) (m: M) => (g = alloc_g6(code, bump, g0)) ∧ (m = m1), λ (g: Gprs) (m: M) => (g = alloc_g7(code, bump, g0)) ∧ (m = m1),
+                    λ x m h => ⟨j(h.left, λ y _ => execute_block_normal([SubRR(code.out, code.length)], x).gprs =
+                        write_gpr(code.out, read_gpr(code.out, y).sub(read_gpr(code.length, y)), y), refl), h.right⟩)(u7, a7.proof.right.left,
+                    a7.proof.right.right.left, a7.proof.right.right.right);
+                let t = a8.witness;
+                let t_gprs: (t.gprs = alloc_g7(code, bump, g0)) = a8.proof.right.right.right.left;
+                let steps = machine_steps_trans(site.fetch, site.data, writes, s, u7, t,
+                    machine_steps_trans(site.fetch, site.data, writes, s, u6, u7,
+                        machine_steps_trans(site.fetch, site.data, writes, s, u5, u6,
+                            machine_steps_trans(site.fetch, site.data, writes, s, v, u5, to_v, a5.proof.left), a6.proof.left), a7.proof.left),
+                    a8.proof.left);
+                let agree: GprsAgree(t.gprs, alloc_left(code, bump, g0)) =
+                    j(sym(t_gprs), λ g _ => GprsAgree(g, alloc_left(code, bump, g0)), reads.left);
+                site.performs_or_steps(writes, kernel, goal, esc, r, t, steps,
+                    ⟨⟨a8.proof.right.left, a8.proof.right.right.left⟩,
+                     arrives(r, Running(t, r.io), held, bump, read_bump, fit, agree, a8.proof.right.right.right.right, refl)⟩)
+            },
+            True => {
+                // The stop: the status, the exit's number, the SYSCALL.
+                let short: (code.end.toNat() < bump.toNat() + len.toNat()) = which.left(taken);
+                let stopped = site.moves_block(writes, fits, stop_k, stop_prog, stop, stop_code(), stop_at, refl,
+                    λ (g: Gprs) (m: M) => m = m0,
+                    λ (g: Gprs) (m: M) => ((read_gpr(Rdi, g) = BitVec::ofNat(spent_status())) ∧ (read_gpr(Rax, g) = BitVec::ofNat(60))) ∧ (m = m0),
+                    λ x m h => ⟨⟨refl, refl⟩, h⟩)(v, found.proof.right.right.right(trans(taken_at, taken)), v_resident, v_memory);
+                let t = stopped.witness;
+                let t_memory: (t.memory = m0) = stopped.proof.right.right.right.right;
+                let steps = machine_steps_trans(site.fetch, site.data, writes, s, v, t, to_v, stopped.proof.left);
+                site.performs_or_escape(writes, kernel, goal, esc, 0, 0, r, t, steps.witness, steps.proof,
+                    fires(r, Running(t, r.io), held, bump, read_bump, short, t_memory, refl,
+                        ⟨⟨stopped.proof.right.left, stopped.proof.right.right.left⟩, stopped.proof.right.right.right.left⟩))
+            },
+        }
+    }
+}

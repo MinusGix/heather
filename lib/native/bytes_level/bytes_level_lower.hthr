@@ -2378,13 +2378,17 @@ theorem undefined_at_all(n: Nat): (t: Nat) → t < n → undefined_at(List::repl
 // An injection holds of a heap with more bytes undefined.
 theorem injected_undefining<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, memory: M, inj: Injected<M>(data, spans, heap, memory),
     other: Heap, same: (b: Nat) → other.bytes(b) = heap.bytes(b), shadow: other.shadow = heap.shadow,
-    defined: (b, k: Nat) → other.undefined(b, k) = False → heap.undefined(b, k) = False): Injected<M>(data, spans, other, memory) {
+    defined: (b, k: Nat) → other.undefined(b, k) = False → heap.undefined(b, k) = False, count: other.blocks.len() = heap.blocks.len()):
+    Injected<M>(data, spans, other, memory) {
     Injected(
-        sizes := λ b => trans(cong_fn<List<BitVec(8)>, Nat>(λ l => l.len(), same(b)), inj.sizes(b)),
-        bytes := λ b k inside none undefined => trans(inj.bytes(b, k, inside, trans(cong_fn<List<Pointer>, Bool>(λ sh => covered(sh, b, k), sym(shadow)), none),
+        sizes := λ b => j(sym(cong_fn<List<BitVec(8)>, Nat>(λ l => l.len(), same(b))), λ x _ => x <= spans.size(b), inj.sizes(b)),
+        bytes := λ b k inside none undefined => trans(inj.bytes(b, k, j(cong_fn<List<BitVec(8)>, Nat>(λ l => l.len(), same(b)), λ x _ => k < x, inside), trans(cong_fn<List<Pointer>, Bool>(λ sh => covered(sh, b, k), sym(shadow)), none),
                 defined(b, k, undefined)),
             cong_fn<List<BitVec(8)>, Option<BitVec(8)>>(λ l => l.nth(k), sym(same(b)))),
         refs := j(sym(shadow), λ sh _ => Every(sh, λ (e: Pointer) => e.Held(data, spans, memory)), inj.refs),
+        arena := arena_in_moved<M>(data, spans, spans.arena, heap, memory, inj.arena, other, memory, count,
+            λ bd => j(sym(count), λ c _ => Every(other.shadow, λ (e: Pointer) => e.block < c),
+                j(sym(shadow), λ sh _ => Every(sh, λ (e: Pointer) => e.block < heap.blocks.len()), bd)), λ b k _ _ => refl),
     )
 }
 
@@ -2440,19 +2444,22 @@ theorem read_failed_kept<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data
                 (match v { True => undefined_at(Nil, i - k), False => heap.undefined(c, i) }) = False {
                 True => λ _ => refl,
                 False => λ h => h,
-            })(trans(sym(heap.placed_undefined_at(loc, piece, c, i)), und))));
+            })(trans(sym(heap.placed_undefined_at(loc, piece, c, i)), und))),
+        trans(heap.placed_count(loc, piece), sym(heap.placed_count(loc, Piece::plain(zeros)))));
     let uncovered = λ (t: Nat) (short: t < zeros.len()) =>
         unheld_uncovered(b, k, zeros.len(), t, short, cleared(heap.shadow, b, k, zeros.len()), every_cleared_apart(b, k, zeros.len(), heap.shadow));
+    let outside_at = λ (c: Nat) (i: Nat) (short: i < spans.size(c)) (side: (b ≠ c) ∨ ((i < k) ∨ (k + n <= i))) =>
+        trans(loan.apart(memory, b, k, facts.left, inside, junk, jfits, c, i, short, match side {
+                Inl(differs) => Inl(differs),
+                Inr(order) => Inr(match order { Inl(below) => Inl(below), Inr(above) => Inr({ omega }) }),
+            }),
+            sym(loan.apart(memory, b, k, facts.left, inside, zeros, zfits, c, i, short, match side {
+                Inl(differs) => Inl(differs),
+                Inr(order) => Inr(match order { Inl(below) => Inl(below), Inr(above) => Inr({ omega }) }),
+            })));
+    let heap_fits: (k + zeros.len() <= heap.bytes(b).len()) = heap.fits_parts(loc, zeros.len(), ok).left;
     let inj3 = inj2.undefined_change(other, λ c i short either => {
-        let outside = λ (side: (b ≠ c) ∨ ((i < k) ∨ (k + n <= i))) =>
-            trans(loan.apart(memory, b, k, facts.left, inside, junk, jfits, c, i, short, match side {
-                    Inl(differs) => Inl(differs),
-                    Inr(order) => Inr(match order { Inl(below) => Inl(below), Inr(above) => Inr({ omega }) }),
-                }),
-                sym(loan.apart(memory, b, k, facts.left, inside, zeros, zfits, c, i, short, match side {
-                    Inl(differs) => Inl(differs),
-                    Inr(order) => Inr(match order { Inl(below) => Inl(below), Inr(above) => Inr({ omega }) }),
-                })));
+        let outside = outside_at(c, i, short);
         match b.eq_dec(c) {
             Inr(differs) => outside(Inl(differs)),
             Inl(same) => match i.lt_or_ge(k) {
@@ -2475,7 +2482,14 @@ theorem read_failed_kept<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data
                 },
             },
         }
-    });
+    }, λ c i low short => outside_at(c, i, short, match n.lt_or_ge(1) as λ _ => (b ≠ c) ∨ ((i < k) ∨ (k + n <= i)) {
+        Inl(zero) => Inr(match i.lt_or_ge(k) as λ _ => (i < k) ∨ (k + n <= i) { Inl(below) => Inl(below), Inr(from) => Inr({ omega(zero, from) }) }),
+        Inr(some) => Inl({
+            let lt: (b < heap.blocks.len()) = heap.has_block(b, k, zeros.len(), heap_fits, { omega(some, zlen) });
+            let low2: (heap.blocks.len() <= c) = j(heap.placed_count(loc, piece), λ x _ => x <= c, low);
+            λ (same: b = c) => false_elim({ omega(lt, low2, same) })
+        }),
+    }));
     ⟨stack.wrote_in_store(d, spans, memory, b, k, facts.left, inside, junk, jfits),
      j(facts.right.right, λ h _ => Injected<M>(site.data, spans, h, other), inj3)⟩
 }
@@ -2503,7 +2517,7 @@ theorem injected_placed_nothing<M>(data: ByteReadAccess<M>, spans: Spans, heap: 
         Inr(from) => Inr(Inr({ omega })),
     };
     Injected(
-        sizes := λ c => trans(heap.placed_len(loc, piece, parts.left, c), inj.sizes(c)),
+        sizes := λ c => j(sym(heap.placed_len(loc, piece, parts.left, c)), λ x _ => x <= spans.size(c), inj.sizes(c)),
         bytes := λ c i short uncovered defined => {
             let side = outside(c, i);
             let cleared_none: (covered(cleared(heap.shadow, b, k, n), c, i) = False) =
@@ -2512,11 +2526,15 @@ theorem injected_placed_nothing<M>(data: ByteReadAccess<M>, spans: Spans, heap: 
                 Inl(stored) => false_elim({ let lo = stored.right.left; let hi = stored.right.right; omega }),
                 Inr(was) => was,
             };
-            trans(inj.bytes(c, i, short, old, trans(sym(heap.placed_undefined_outside(loc, piece, c, i, side)), defined)),
+            trans(inj.bytes(c, i, j(heap.placed_len(loc, piece, parts.left, c), λ x _ => i < x, short), old, trans(sym(heap.placed_undefined_outside(loc, piece, c, i, side)), defined)),
                 sym(heap.placed_outside(loc, piece, parts.left, c, i, side)))
         },
         refs := j(sym(none), λ ps _ => Every(ps ++ cleared(heap.shadow, b, k, n), λ (e: Pointer) => e.Held(data, spans, memory)),
             every_cleared(λ (e: Pointer) => e.Held(data, spans, memory), b, k, n, heap.shadow, inj.refs)),
+        arena := arena_in_moved<M>(data, spans, spans.arena, heap, memory, inj.arena, heap.placed(loc, piece), memory, heap.placed_count(loc, piece),
+            λ bd => j(sym(heap.placed_count(loc, piece)), λ x _ => Every(heap.placed(loc, piece).shadow, λ (e: Pointer) => e.block < x),
+                j(sym(none), λ ps _ => Every(ps ++ cleared(heap.shadow, b, k, n), λ (e: Pointer) => e.block < heap.blocks.len()),
+                    every_cleared(λ (e: Pointer) => e.block < heap.blocks.len(), b, k, n, heap.shadow, bd))), λ c i _ _ => refl),
     )
 }
 
@@ -2695,7 +2713,7 @@ theorem sys_read_resumes<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetc
     let fit_parts = Bool::and_true_parts(before.heap.fits(loc, n), no_slots(slots_within(before.heap.shadow, b, k, n)), open_parts.right);
     let written: (spans.written(b) = True) = lent(b, open_parts.left);
     let fits: (k + n <= before.heap.bytes(b).len()) = before.heap.fits_parts(loc, n, fit_parts.left).left;
-    let size: (before.heap.bytes(b).len() = spans.size(b)) = inj.sizes(b);
+    let size: (before.heap.bytes(b).len() <= spans.size(b)) = inj.sizes(b);
     let span_fits: (k + n <= spans.size(b)) = { omega };
     let post = λ (junk: List<BitVec(8)>) (rcx: BitVec(64)) (r11: BitVec(64)) (wrote: stack.WroteIn(d, spans, s0.memory,
             stack.writes.store(s.memory, read_gpr(Rsi, s.gprs), read_stored(a, junk))))

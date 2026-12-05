@@ -158,8 +158,9 @@ slow).
 
 Words: `+ - *`, negation, `& | bxor`, `complement`, `<< >>` by a numeral,
 numerals, `zero_extend`, `truncate`, `take_low`, `drop_low`,
-`sign_extend`, `concat`. Booleans: `&& || !`, `xor`, `bool_eq`, `eq_bit`,
-`unsigned_lt_bit`, `signed_lt_bit`, `bit_at` at a numeral, `head_bit`.
+`sign_extend`, `concat`, `tail_bits`. Booleans: `&& || !`, `xor`, `bool_eq`, `eq_bit`,
+`unsigned_lt_bit` and `borrow_sub_bit` (the same bit, CMP's CF),
+`signed_lt_bit`, `bit_at` at a numeral, `head_bit`.
 Atoms are locals, and a word-valued call that takes an argument the
 bit-blaster cannot model (a list: `s.byte_within(n, i)`), taken whole: one
 atom per call, two calls the same by conversion being one atom
@@ -176,7 +177,16 @@ equation. The goal is one; so is every hypothesis the reader can take, and
 a local it cannot read (a `Nat`, a claim over other types) is passed over,
 which is sound since dropping a hypothesis only weakens what is refuted. The
 predicate refuted is `¬h₁ ∨ … ∨ ¬hₖ ∨ goal` over one set of atoms, so a
-counterexample names values that meet every hypothesis. The read-back is
+counterexample names values that meet every hypothesis it read. A model is
+reported as "the claim is false at …" only when nothing was passed over and
+no word was taken whole: a statement it passed over (an equation, a
+comparison, a connective) may be what excludes the model, so the tactic then
+says it is undecided and names that hypothesis (`bv_set_aside`); and a word
+taken whole may be tied to the others (two reads of one register), so its
+value is shown as an assumption the counterexample rests on. A split's case
+equation is a hypothesis like any other, which is how a test the reader could
+not read once produced a false counterexample
+(issues/bv-decide-borrow-bit-false-witness.md). The read-back is
 the goal's, below `k` uses of `layout_imp`, each fed its hypothesis's proof
 carried to the layout by `layout_*_hyp`, the converse of the goal's
 bridge.
@@ -249,6 +259,36 @@ as functions, so a part nested under another is a λ whose binder the host
 places under the enclosing part's (`assume(…, under)`); placed at the root
 it is not in scope there. `¬P` reads only as a negation of a statement it
 can read; `P → False` with `P` a claim keeps its claim reading.
+
+**A machine's register file and flags** (2026-12-05). A lifted program's
+effect is a register read of the state its block computes
+(`read_gpr(Rax, c_max_popped(c_max_regs(g)))`), which takes the register
+file, a type the blaster cannot model. Before taking such a call whole the
+reader spells it on (`Spell`, `bv_spelled_or_whole`) and reads what it
+becomes, so a register read reaches the word a write put there. A field of a
+record a call builds (`sub_flags(b, a).cf`, `….rax`) has no definition at
+its head, so `Unfold` refuses it; the reader spells it on too, to the
+field's value (`b.borrow_sub_bit(a)`). A `match` on a closed test that
+computes (a register file's dispatch on `same(Rax, Rax)`) is read as the arm
+its test's value selects, taken by β and ι on the match abstracted over its
+test so it stays in the goal's scope (`bv_computed_arm`), and is not a case
+to split on. The statement-level ite reading (`bv_ite_of`) follows the same
+steps to a CMOV's select on `condition_holds(cc, flags)`, and is tried
+whenever a plain reading had to take a word whole. A split's case runs its
+bridge's λs under the case equation's binder (`BVCx::under`): under the
+root's, the terms read in the case are in a sibling scope.
+
+A word read bit by bit (CMP's ZF is `is_zero_bits(64, a - b)`, `head_bit` of
+`tail_bits` of it 64 deep) is read once per bit but memoized by handle
+(`BVSeen`), and a slice's tail stays one slice (`bv_tail_of`,
+`bv_head_of`), so the predicate is linear in the bits. The blaster does not
+share, though, so each bit blasts the subtractor again: the tactic estimates
+the circuit (`bv_cost_p`, after normalizing) and declines a claim past
+`bv_blast_budget` instead of letting the kernel's evaluator build the
+clauses until it runs out of memory (issues/bv-decide-shared-subcircuits.md).
+On such a refusal `counterexample.rs` still searches small values and names
+an evaluated counterexample, which is how the Mode 1 negative control
+(docs/native/verified-drop-in-equivalence-design.md, D3) finds its witness.
 
 ## Open
 

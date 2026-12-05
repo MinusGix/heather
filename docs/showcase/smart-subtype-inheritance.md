@@ -1,10 +1,8 @@
 # Choosing what a subtype inherits
 
-Design sketch; automatic discovery below is not implemented. The
-[positive-natural round](positive-subtype-round.md) supplies the checked manual
-expansion for the first case.
-The [explicit template round](explicit-subtype-lift-round.md) implements the
-narrow emission step with supplied closure evidence.
+Design sketch; automatic discovery below is not implemented
+(see [`positive_subtype.hthr`](positive_subtype.hthr) and [`lift_positive.hthr`](lift_positive.hthr)
+for the checked manual prototypes; historical round notes at `@794b47cf8`).
 
 For a new user: a subtype gives you values with an extra guarantee. Reusing an
 existing function can mean accepting those values as inputs, promising that

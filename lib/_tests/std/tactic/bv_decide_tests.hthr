@@ -173,7 +173,9 @@ theorem table_three_false(b, c1, c2, c3: u8, h: table_length(b, c1, c2, c3) = 3)
 fn byte_of(s: List<u8>, i: Nat) → u8 { match s.nth(i) { Some(b) => b, None => 0 } }
 theorem byte_atom(s: List<u8>, i: Nat, h: byte_of(s, i) < 0x80): byte_of(s, i) & 0x80 = 0 { by bv_decide() }
 theorem byte_atoms(s: List<u8>, i: Nat, h: byte_of(s, i) & 0xC0 = 0x80, k: byte_of(s, i + 1) < 0x80): 0x80 <= byte_of(s, i) ∧ byte_of(s, i + 1) ≠ 0x80 { by bv_decide() }
-// expect-error: the claim is false at
+// Its refusal names the words read whole and the values the solver gave
+// them: a model is a counterexample only if those values are possible.
+// expect-error: bv_decide: the claim fails where the words it read whole take the values below
 theorem byte_atoms_differ(s: List<u8>, i: Nat, h: byte_of(s, i) < 0x80): byte_of(s, i + 1) < 0x80 { by bv_decide() }
 // A table of tests on bytes read from a list: the call is read as the
 // word its tests choose, not taken whole.

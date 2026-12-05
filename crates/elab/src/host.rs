@@ -627,6 +627,10 @@ pub enum Request {
     /// the goal's locals, the hypotheses and the lemmas among the facts
     /// (`blackboard.rs`, [`Host::congruence_request`]).
     Congruence(u64, Vec<RExpr>),
+    /// The goal, its locals' types and the root handles read as one
+    /// hash-consed DAG, to a depth and a node budget
+    /// ([`Host::snapshot_request`]).
+    Snapshot(Vec<u64>, u64, u64),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -730,6 +734,48 @@ pub struct SpineView {
     pub args: Vec<(u64, bool)>,
 }
 
+/// A snapshot node's head (`tactic::SHead`): `View`'s head, with a field
+/// read normalised to `Field` whether or not its record registers a
+/// projection definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapHead {
+    Global(u64, String),
+    Local(u64),
+    Field(String),
+    Ctor(u64, u64, String),
+    Lit(u64),
+    Eq,
+    Pi,
+    Lam,
+    Match,
+    Hole,
+    Opaque,
+    /// Not read: past the depth or the node budget.
+    Cut,
+}
+
+/// One node of a snapshot (`tactic::SNode`): its handle, its head, the
+/// children `View` lists and the call arguments it leaves out (`hidden`),
+/// each a node's position, every child before its parent.
+#[derive(Clone, Debug)]
+pub struct SnapNode {
+    pub handle: u64,
+    pub head: SnapHead,
+    pub args: Vec<usize>,
+    pub hidden: Vec<usize>,
+}
+
+/// A snapshot (`tactic::SnapInfo`): the goal's node, each local with its
+/// type's node (the most recent first), the requested roots' nodes and the
+/// nodes.
+#[derive(Clone, Debug)]
+pub struct SnapView {
+    pub target: usize,
+    pub locals: Vec<(LocalView, usize)>,
+    pub roots: Vec<usize>,
+    pub nodes: Vec<SnapNode>,
+}
+
 /// An answer, at the request's own kind. `Err` carries the reason a request
 /// that may be refused was.
 #[derive(Clone, Debug)]
@@ -769,6 +815,8 @@ pub enum Answer {
     ReturnTuple(Result<Vec<(String, ReturnViewData)>, String>),
     /// A redex's value and λ (`Redex`).
     Redex(Result<(u64, u64), String>),
+    /// A snapshot of the goal and the roots (`Snapshot`).
+    Snapshot(Result<SnapView, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -1296,7 +1344,47 @@ impl<B: Values> Interpreted<B> {
             Answer::ReturnTuple(Err(why)) => self.call("host_no_rt", vec![self.string_value(why)?]),
             Answer::Redex(Ok((value, body))) => self.call("host_redex", vec![self.lit(*value), self.lit(*body)]),
             Answer::Redex(Err(why)) => self.call("host_no_redex", vec![self.string_value(why)?]),
+            Answer::Snapshot(Ok(snap)) => self.snapshot_answer(snap),
+            Answer::Snapshot(Err(why)) => self.call("host_no_snap", vec![self.string_value(why)?]),
         }
+    }
+
+    /// A snapshot, built back to front so that each step is a `Cons`: the
+    /// nodes from the last, each followed by its children from the last,
+    /// then the roots and the locals.
+    fn snapshot_answer(&self, snap: &SnapView) -> Result<B::V, String> {
+        let mut out = self.call("host_snap", vec![self.lit(snap.target as u64)])?;
+        for (l, node) in snap.locals.iter().rev() {
+            let name = self.string_value(&l.name)?;
+            out = self.call("host_snap_local", vec![out, self.lit(l.id), name, self.lit(l.ty), self.lit(*node as u64)])?;
+        }
+        for r in snap.roots.iter().rev() {
+            out = self.call("host_snap_root_node", vec![out, self.lit(*r as u64)])?;
+        }
+        for node in snap.nodes.iter().rev() {
+            let head = match &node.head {
+                SnapHead::Global(g, name) => self.call("host_sh_global", vec![self.lit(*g), self.string_value(name)?])?,
+                SnapHead::Local(x) => self.call("host_sh_local", vec![self.lit(*x)])?,
+                SnapHead::Field(name) => self.call("host_sh_field", vec![self.string_value(name)?])?,
+                SnapHead::Ctor(ty, i, name) => self.call("host_sh_ctor", vec![self.lit(*ty), self.lit(*i), self.string_value(name)?])?,
+                SnapHead::Lit(n) => self.call("host_sh_lit", vec![self.lit(*n)])?,
+                SnapHead::Eq => self.call("host_sh_eq", vec![])?,
+                SnapHead::Pi => self.call("host_sh_pi", vec![])?,
+                SnapHead::Lam => self.call("host_sh_lam", vec![])?,
+                SnapHead::Match => self.call("host_sh_match", vec![])?,
+                SnapHead::Hole => self.call("host_sh_hole", vec![])?,
+                SnapHead::Opaque => self.call("host_sh_opaque", vec![])?,
+                SnapHead::Cut => self.call("host_sh_cut", vec![])?,
+            };
+            out = self.call("host_snap_node", vec![out, self.lit(node.handle), head])?;
+            for a in node.args.iter().rev() {
+                out = self.call("host_snap_arg", vec![out, self.lit(*a as u64)])?;
+            }
+            for h in node.hidden.iter().rev() {
+                out = self.call("host_snap_hidden", vec![out, self.lit(*h as u64)])?;
+            }
+        }
+        Ok(out)
     }
 
     /// A returned view, as `ReturnView`'s accepted answer spells it; a
@@ -1501,6 +1589,19 @@ impl<B: Values> Interpreted<B> {
             45 => Ok(Step::Ask(Request::ParamNames(self.nat_of("host_handle", vec![tree])?))),
             46 => Ok(Step::Ask(Request::ReturnTuple(self.nat_of("host_handle", vec![tree])?))),
             47 => Ok(Step::Ask(Request::Redex(self.nat_of("host_handle", vec![tree])?))),
+            49 => {
+                let count = self.nat_of("host_snap_root_count", vec![tree])?;
+                if count > READ_BUDGET as u64 {
+                    return Err(format!("a snapshot of {count} roots"));
+                }
+                let mut roots = Vec::with_capacity(count as usize);
+                for i in 0..count {
+                    roots.push(self.nat_of("host_snap_root", vec![tree, self.lit(i)])?);
+                }
+                let depth = self.nat_of("host_snap_depth", vec![tree])?;
+                let budget = self.nat_of("host_snap_budget", vec![tree])?;
+                Ok(Step::Ask(Request::Snapshot(roots, depth, budget)))
+            }
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -1792,6 +1893,133 @@ struct Scope {
 pub(crate) enum Held {
     Type(Type, Level),
     Term(Term, Type, Level),
+}
+
+/// A snapshot being read ([`Host::snapshot_request`]): its nodes in the
+/// order they were met, and an index from a node's scope and the shape of
+/// what it holds to the nodes of that shape, compared by `==` (the kernel's
+/// α-equality, which shares the walk of a DAG with itself).
+#[derive(Default)]
+struct SnapBuild {
+    nodes: Vec<SnapBuilt>,
+    index: std::collections::HashMap<(usize, u64), Vec<usize>>,
+}
+
+struct SnapBuilt {
+    handle: u64,
+    held: Held,
+    read: bool,
+    head: SnapHead,
+    args: Vec<usize>,
+    hidden: Vec<usize>,
+}
+
+impl SnapBuild {
+    /// The node `h` stands for: an earlier one holding the same term or type
+    /// in the same scope, or a new, unread one.
+    fn intern(&mut self, run: &Run, h: u64) -> Result<usize, Fault> {
+        let (scope, held) = run.held(h)?;
+        let key = (scope, held_shape(&held));
+        let bucket = self.index.entry(key).or_default();
+        for &id in bucket.iter() {
+            let same = match (&self.nodes[id].held, &held) {
+                (Held::Type(a, _), Held::Type(b, _)) => a == b,
+                (Held::Term(a, ..), Held::Term(b, ..)) => a == b,
+                _ => false,
+            };
+            if same {
+                return Ok(id);
+            }
+        }
+        let id = self.nodes.len();
+        bucket.push(id);
+        self.nodes.push(SnapBuilt { handle: h, held, read: false, head: SnapHead::Cut, args: Vec::new(), hidden: Vec::new() });
+        Ok(id)
+    }
+
+    /// The nodes reachable from the roots, renumbered children first.
+    fn finish(self, target: usize, locals: Vec<(LocalView, usize)>, roots: Vec<usize>) -> SnapView {
+        let mut order: Vec<Option<usize>> = vec![None; self.nodes.len()];
+        let mut out: Vec<usize> = Vec::with_capacity(self.nodes.len());
+        let mut on_stack = vec![false; self.nodes.len()];
+        let starts = std::iter::once(target).chain(locals.iter().map(|(_, n)| *n)).chain(roots.iter().copied()).collect::<Vec<_>>();
+        for start in starts {
+            if order[start].is_some() {
+                continue;
+            }
+            // Iterative post-order: each entry is a node and the next of
+            // its children to visit. Terms are finite, so the walk is too;
+            // a node already on the stack is not entered again all the
+            // same, and an edge back to it is dropped below.
+            let mut stack = vec![(start, 0usize)];
+            on_stack[start] = true;
+            while let Some(top) = stack.len().checked_sub(1) {
+                let (n, next) = stack[top];
+                let node = &self.nodes[n];
+                if next < node.args.len() + node.hidden.len() {
+                    stack[top].1 += 1;
+                    let k = if next < node.args.len() { node.args[next] } else { node.hidden[next - node.args.len()] };
+                    if order[k].is_none() && !on_stack[k] {
+                        on_stack[k] = true;
+                        stack.push((k, 0));
+                    }
+                    continue;
+                }
+                stack.pop();
+                on_stack[n] = false;
+                if order[n].is_none() {
+                    order[n] = Some(out.len());
+                    out.push(n);
+                }
+            }
+        }
+        let at = |n: usize| order[n].expect("a reachable node is numbered");
+        let mut nodes = Vec::with_capacity(out.len());
+        for (i, &n) in out.iter().enumerate() {
+            let b = &self.nodes[n];
+            let below = |ks: &[usize]| ks.iter().filter_map(|&k| order[k].filter(|&o| o < i)).collect();
+            nodes.push(SnapNode { handle: b.handle, head: b.head.clone(), args: below(&b.args), hidden: below(&b.hidden) });
+        }
+        SnapView {
+            target: at(target),
+            locals: locals.into_iter().map(|(l, n)| (l, at(n))).collect(),
+            roots: roots.into_iter().map(at).collect(),
+            nodes,
+        }
+    }
+}
+
+/// A cheap fingerprint of what a handle holds, for [`SnapBuild`]'s index:
+/// whether it is a type, and a few layers of its syntax's shape. Equal
+/// syntax has equal shapes; the index compares within a shape with `==`.
+fn held_shape(held: &Held) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn term(t: &Term, h: &mut std::collections::hash_map::DefaultHasher, depth: u32) {
+        std::mem::discriminant(t).hash(h);
+        match t {
+            Term::Var(LocalVar(i)) => i.hash(h),
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg } if depth > 0 => {
+                term(fun, h, depth - 1);
+                term(arg, h, depth - 1);
+            }
+            _ => {}
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match held {
+        Held::Type(t, _) => {
+            0u8.hash(&mut h);
+            std::mem::discriminant(t).hash(&mut h);
+            if let Type::El { tm, .. } = t {
+                term(tm, &mut h, 3);
+            }
+        }
+        Held::Term(t, ..) => {
+            1u8.hash(&mut h);
+            term(t, &mut h, 3);
+        }
+    }
+    h.finish()
 }
 
 /// A handle: what it stands for, in which scope, and in the world of how
@@ -2975,6 +3203,12 @@ impl Host<'_> {
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
+                Request::Snapshot(..) if run.generator => {
+                    Answer::Snapshot(Err("a generator has no goal to snapshot".into()))
+                }
+                Request::Snapshot(roots, depth, budget) => {
+                    Answer::Snapshot(refusable(self.snapshot_request(run, &roots, depth, budget))?)
+                }
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
                 Request::Absurd(e, goal) => Answer::Handle(refusable(self.absurd_request(run, &e, goal, span))?),
@@ -4122,6 +4356,120 @@ impl Host<'_> {
         let value = run.issue_shared(at, arg, aty, alevel);
         let body = run.issue_shared(at, fun, fty, flevel);
         Ok((value, body))
+    }
+
+    /// `Snapshot(roots, depth, budget)`: the goal's statement, its locals'
+    /// types and `roots`, read breadth first as one DAG of `View` layers
+    /// (docs/tactics/tactic-reflection-and-snapshot-design.md §2.1). Every
+    /// handle met is interned by what it stands for ([`SnapBuild::intern`]):
+    /// two handles to the same term or type in the same scope are one node,
+    /// so the DAG shares what the terms share and a reflector numbering
+    /// nodes numbers terms, implicit arguments included. A node is read
+    /// with `View` (and, for a call, `Spine`, for the arguments `View` leaves
+    /// out) when it is at most `depth` layers below a root and fewer than
+    /// `budget` nodes have been read; the rest are `Cut`, their handles
+    /// still good for a `View`. A node `View` declines on is `Opaque`, not
+    /// a refusal of the whole read. The nodes come back children first.
+    fn snapshot_request(&self, run: &mut Run, roots: &[u64], depth: u64, budget: u64) -> Result<SnapView, Fault> {
+        /// What one request may read, whatever the budget says.
+        const SNAPSHOT_NODES: u64 = 1 << 16;
+        let budget = budget.min(SNAPSHOT_NODES);
+        let goal = self.goal_view(&run.scopes[0].cx.clone(), run);
+        let mut st = SnapBuild::default();
+        let target = st.intern(run, goal.target)?;
+        let mut locals = Vec::with_capacity(goal.locals.len());
+        for l in goal.locals {
+            let node = st.intern(run, l.ty)?;
+            locals.push((l, node));
+        }
+        let mut root_ids = Vec::with_capacity(roots.len());
+        for &h in roots {
+            root_ids.push(st.intern(run, h)?);
+        }
+        let mut queue: std::collections::VecDeque<(usize, u64)> = (0..st.nodes.len()).map(|id| (id, 0)).collect();
+        let mut read = 0u64;
+        while let Some((id, d)) = queue.pop_front() {
+            if st.nodes[id].read || d > depth || read >= budget {
+                continue;
+            }
+            st.nodes[id].read = true;
+            read += 1;
+            let handle = st.nodes[id].handle;
+            let Ok(view) = self.view_request(run, handle) else {
+                st.nodes[id].head = SnapHead::Opaque;
+                continue;
+            };
+            let (mut head, kids) = match view {
+                HeadView::Pi(dom) => (SnapHead::Pi, vec![dom]),
+                HeadView::Eq(l, r) => (SnapHead::Eq, vec![l, r]),
+                HeadView::Global(g, name, args) => (SnapHead::Global(g, name), args),
+                HeadView::Local(x, args) => (SnapHead::Local(x), args),
+                HeadView::Field(r, name, args) => (SnapHead::Field(name), std::iter::once(r).chain(args).collect()),
+                HeadView::Lit(n) => (SnapHead::Lit(n), vec![]),
+                HeadView::Match(scrut) => (SnapHead::Match, vec![scrut]),
+                HeadView::Hole => (SnapHead::Hole, vec![]),
+                HeadView::Lam(dom) => (SnapHead::Lam, vec![dom]),
+                HeadView::Ctor(ty, i, name, fields) => (SnapHead::Ctor(ty, i, name), fields),
+                HeadView::Other => (SnapHead::Opaque, vec![]),
+            };
+            let is_term = matches!(st.nodes[id].held, Held::Term(..));
+            // A projection definition applied (`HGlobal` of `R::f`) is the
+            // field read `HField` shows for a record without one.
+            if is_term
+                && matches!(head, SnapHead::Global(..))
+                && let Held::Term(t, ..) = &st.nodes[id].held
+                && let Some(name) = self.projection_field_name(t)
+            {
+                head = SnapHead::Field(name);
+            }
+            let mut args = Vec::with_capacity(kids.len());
+            for k in kids {
+                args.push(st.intern(run, k)?);
+            }
+            // A call's arguments `View` leaves out: the spine's, less the
+            // written ones, matched in order.
+            let mut hidden = Vec::new();
+            if is_term
+                && matches!(head, SnapHead::Global(..) | SnapHead::Local(_) | SnapHead::Field(_))
+                && let Ok(sp) = self.spine_request(run, handle)
+            {
+                let mut j = 0;
+                for (a, _) in sp.args {
+                    let a = st.intern(run, a)?;
+                    if j < args.len() && args[j] == a {
+                        j += 1;
+                    } else {
+                        hidden.push(a);
+                    }
+                }
+            }
+            for &k in args.iter().chain(&hidden) {
+                queue.push_back((k, d + 1));
+            }
+            let node = &mut st.nodes[id];
+            node.head = head;
+            node.args = args;
+            node.hidden = hidden;
+        }
+        Ok(st.finish(target, locals, root_ids))
+    }
+
+    /// The field a projection definition (`GenDef::RecProj`) applied to its
+    /// instantiation and receiver reads, by name (its number where it has
+    /// none), as the diagnostics' `field_head` recognises it.
+    fn projection_field_name(&self, t: &Term) -> Option<String> {
+        let (inner, args) = crate::spelling::app_spine(t);
+        let Term::GlobalTm { var, subst } = inner else { return None };
+        if !subst.terms.is_empty() {
+            return None;
+        }
+        let crate::gendefs::GenDef::RecProj(tag, field) = self.gen_def_of(*var)? else { return None };
+        let record = self.types.by_tag(tag)?;
+        if !record.is_record || args.len() < record.params.len() + record.valparams.len() + 1 {
+            return None;
+        }
+        let (name, _) = record.ctors[0].fields.get(field)?;
+        Some(name.clone().unwrap_or_else(|| field.to_string()))
     }
 
     fn spine_request(&self, run: &mut Run, h: u64) -> Result<SpineView, Fault> {
