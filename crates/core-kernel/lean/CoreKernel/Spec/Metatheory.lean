@@ -299,7 +299,7 @@ private theorem lift_pi_ne (a b : Expr) (k c : Nat) (hnk : (k == 0) = false) :
     lift (.pi a b) k c = .pi (lift a k c) (lift b k (c + 1)) := by
   rw [lift]; simp [hnk]
 
-private theorem lift_elimW_step_ctx {shape pos m : Expr} {k c : Nat} :
+theorem lift_elimW_step_ctx {shape pos m : Expr} {k c : Nat} :
     lift (.pi pos (lift (.w shape pos) 2 0)) k (c + 1) =
       .pi (lift pos k (c + 1)) (lift (.w (lift shape k c) (lift pos k (c + 1))) 2 0) ∧
     lift (.pi (lift pos 1 0) (subst (lift m 3 1) (.app (.var 1) (.var 0)))) k (c + 2) =
@@ -336,7 +336,7 @@ private theorem lift_elimW_step_ctx {shape pos m : Expr} {k c : Nat} :
     · simp only [lift_subst, show c + 3 + 1 = c + 4 by omega, hm3,
         lift, hnk, Bool.false_eq_true, ↓reduceIte, hs3, hp3, h1, h2]
 
-private theorem lift_elimWf_step_ctx {l : Level} {shape arity m : Expr} {k c : Nat} :
+theorem lift_elimWf_step_ctx {l : Level} {shape arity m : Expr} {k c : Nat} :
     lift (mkVec l (lift (.wf l shape arity) 1 0) arity) k (c + 1) =
       mkVec l (lift (.wf l (lift shape k c) (lift arity k (c + 1))) 1 0) (lift arity k (c + 1)) ∧
     lift (.pi (mkFin (lift arity 1 0))
@@ -1534,5 +1534,52 @@ theorem subst2_defEq {env : Env} (hClosed : EnvClosed env)
     (hu : HasType env ctx u a) (hv : HasType env ctx v (subst b u)) :
     DefEq env ctx (subst2 e1 u v) (subst2 e2 u v) :=
   subst_defEq hClosed (substAt_defEq hClosed hu he (.push b .zero)) hv
+
+theorem subst3_hasType {env : Env} (hClosed : EnvClosed env)
+    {ctx : Ctx} {a b c e ty w u v : Expr}
+    (he : HasType env (((ctx.push a).push b).push c) e ty)
+    (hw : HasType env ctx w a)
+    (hu : HasType env ctx u (subst b w))
+    (hv : HasType env ctx v (subst2 c w u)) :
+    HasType env ctx (subst3 e w u v) (subst3 ty w u v) :=
+  subst_hasType hClosed
+    (substAt_hasType hClosed hu
+      (substAt_hasType hClosed hw he (.push c (.push b .zero)))
+      (.push (substAt c w 1) .zero))
+    hv
+
+/-- Every `ctx : Ctx` extends `#[]` by `ctx.size` binders. -/
+theorem extCtx_empty (ctx : Ctx) : ExtCtx #[] ctx.size ctx := by
+  induction hsz : ctx.size generalizing ctx with
+  | zero =>
+    have heq : ctx = #[] := Array.eq_empty_of_size_eq_zero hsz
+    subst heq; exact .zero
+  | succ n ih =>
+    have hne : ctx.size > 0 := by omega
+    have hpop : ctx.pop.push (ctx[ctx.size - 1]'(by omega)) = ctx := by
+      apply Array.ext
+      · simp [Array.size_pop]; omega
+      · intro i hi1 hi2
+        by_cases hlt : i < ctx.size - 1
+        · rw [Array.getElem_push_lt (by simp [Array.size_pop]; omega), Array.getElem_pop]
+        · have heq : i = ctx.size - 1 := by omega
+          subst heq
+          simp [Array.getElem_push, Array.size_pop]
+    rw [← hpop]
+    exact .push _ (ih ctx.pop (by simp [Array.size_pop]; omega))
+
+/-- Every declaration stored in `env` has a well-typed type and (when defined)
+    well-typed body in the empty context `#[]`. -/
+def EnvWellTyped (env : Env) : Prop :=
+  ∀ id d, env.get id = some d →
+    (∃ l, HasType env #[] d.ty (.sort l)) ∧
+    (∀ b, d.body = some b → HasType env #[] b d.ty)
+
+/-- Well-typed global environments are automatically closed (`EnvClosed`). -/
+theorem EnvWellTyped.envClosed {env : Env} (h : EnvWellTyped env) : EnvClosed env := by
+  intro id d hGet
+  obtain ⟨⟨_, hty⟩, hbody⟩ := h id d hGet
+  exact ⟨Nat.eq_zero_of_le_zero (hasType_looseBvars hty),
+    fun b hb => Nat.eq_zero_of_le_zero (hasType_looseBvars (hbody b hb))⟩
 
 end CoreKernel.Spec

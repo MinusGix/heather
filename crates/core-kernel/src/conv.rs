@@ -195,20 +195,54 @@ fn is_def_eq_inner(
                 return Ok(true);
             };
             match &*ty_w {
-                Node::Nat => match (&*a, &*b) {
-                    (Node::Zero, Node::Zero)
-                    | (Node::Zero, Node::NatLit(0))
-                    | (Node::NatLit(0), Node::Zero) => Ok(true),
-                    (Node::NatLit(x), Node::NatLit(y)) => Ok(x == y),
-                    (Node::Succ(x), Node::Succ(y)) => is_def_eq(env, ctx, x, y, &ty_w, budget),
-                    (Node::NatLit(n), Node::Succ(y)) | (Node::Succ(y), Node::NatLit(n))
-                        if *n > 0 =>
-                    {
-                        let pred = rc(if *n == 1 { Node::Zero } else { Node::NatLit(*n - 1) });
-                        is_def_eq(env, ctx, &pred, y, &ty_w, budget)
+                Node::Nat => {
+                    // Peel unary `Succ` / `NatLit` chains iteratively so large
+                    // computed naturals (e.g. `2^11 = 2048`, `2^16 = 65536`)
+                    // never overflow the recursion-depth guard.
+                    let mut cur_a = a;
+                    let mut cur_b = b;
+                    loop {
+                        match (&*cur_a, &*cur_b) {
+                            (Node::Zero, Node::Zero)
+                            | (Node::Zero, Node::NatLit(0))
+                            | (Node::NatLit(0), Node::Zero) => return Ok(true),
+                            (Node::NatLit(x), Node::NatLit(y)) => return Ok(x == y),
+                            (Node::Succ(x), Node::Succ(y)) => {
+                                let (nx, ny) = (x.clone(), y.clone());
+                                budget.spend()?;
+                                if same_leaf(&nx, &ny) {
+                                    return Ok(true);
+                                }
+                                match reduce_for_eq(env, ctx, &nx, &ny, budget)? {
+                                    None => return Ok(true),
+                                    Some((ra, rb)) => {
+                                        cur_a = ra;
+                                        cur_b = rb;
+                                    }
+                                }
+                            }
+                            (Node::NatLit(n), Node::Succ(y)) | (Node::Succ(y), Node::NatLit(n))
+                                if *n > 0 =>
+                            {
+                                let pred =
+                                    rc(if *n == 1 { Node::Zero } else { Node::NatLit(*n - 1) });
+                                let ny = y.clone();
+                                budget.spend()?;
+                                if same_leaf(&pred, &ny) {
+                                    return Ok(true);
+                                }
+                                match reduce_for_eq(env, ctx, &pred, &ny, budget)? {
+                                    None => return Ok(true),
+                                    Some((ra, rb)) => {
+                                        cur_a = ra;
+                                        cur_b = rb;
+                                    }
+                                }
+                            }
+                            _ => return Ok(eq_neutral(env, ctx, &cur_a, &cur_b, budget)?.is_some()),
+                        }
                     }
-                    _ => Ok(eq_neutral(env, ctx, &a, &b, budget)?.is_some()),
-                },
+                }
 
                 Node::Sum(l_ty, r_ty) => match (&*a, &*b) {
                     (Node::Inl(_, _, x), Node::Inl(_, _, y)) => {

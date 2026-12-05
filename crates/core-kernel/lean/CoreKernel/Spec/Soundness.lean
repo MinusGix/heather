@@ -414,26 +414,61 @@ theorem isType_of_ne_sort {env : Env} {ctx : Ctx} {e : Expr}
 /-- Syntax-directed inversion predicate for every constructor of `HasType`. -/
 private def HasTypeInv (env : Env) (ctx : Ctx) (e T : Expr) : Prop :=
   match e with
+  | .var i =>
+      ∃ ty, ctx.lookup i = some ty ∧ DefEq env ctx ty T
+  | .const id =>
+      ∃ d, env.get id = some d ∧ DefEq env ctx d.ty T
+  | .sort l =>
+      l ≠ UInt64.size.toUInt64 - 1 ∧ DefEq env ctx (.sort (l + 1)) T
   | .pi d c =>
       ∃ l1 l2, HasType env ctx d (.sort l1) ∧ HasType env (ctx.push d) c (.sort l2) ∧
         DefEq env ctx (.sort (max l1 l2)) T
+  | .lam dom body =>
+      ∃ l1 cod, HasType env ctx dom (.sort l1) ∧ HasType env (ctx.push dom) body cod ∧
+        DefEq env ctx (.pi dom cod) T
   | .sigma a b =>
       ∃ l1 l2, HasType env ctx a (.sort l1) ∧ HasType env (ctx.push a) b (.sort l2) ∧
         DefEq env ctx (.sort (max l1 l2)) T
+  | .pair aT bT a b =>
+      ∃ l1 l2, HasType env ctx aT (.sort l1) ∧ HasType env (ctx.push aT) bT (.sort l2) ∧
+        HasType env ctx a aT ∧ HasType env ctx b (subst bT a) ∧
+        DefEq env ctx (.sigma aT bT) T
+  | .unit l =>
+      DefEq env ctx (.sort l) T
+  | .triv l =>
+      DefEq env ctx (.unit l) T
+  | .empty l =>
+      DefEq env ctx (.sort l) T
   | .w s p =>
       ∃ l1 l2, HasType env ctx s (.sort l1) ∧ HasType env (ctx.push s) p (.sort l2) ∧
         DefEq env ctx (.sort (max l1 l2)) T
   | .sum a b =>
       ∃ l1 l2, HasType env ctx a (.sort l1) ∧ HasType env ctx b (.sort l2) ∧
         DefEq env ctx (.sort (max l1 l2)) T
+  | .nat =>
+      DefEq env ctx (.sort 0) T
+  | .zero =>
+      DefEq env ctx .nat T
+  | .natLit _ =>
+      DefEq env ctx .nat T
   | .id t l r =>
       ∃ lv, HasType env ctx t (.sort lv) ∧ HasType env ctx l t ∧ HasType env ctx r t ∧
         DefEq env ctx (.sort lv) T
   | .sEq t l r =>
       ∃ lv, HasType env ctx t (.sort lv) ∧ HasType env ctx l t ∧ HasType env ctx r t ∧
         DefEq env ctx (.sort lv) T
+  | .sRefl t a =>
+      ∃ l, HasType env ctx t (.sort l) ∧ HasType env ctx a t ∧
+        DefEq env ctx (.sEq t a a) T
+  | .sEmpty l =>
+      DefEq env ctx (.sort l) T
   | .squash t =>
       ∃ lv, HasType env ctx t (.sort lv) ∧ DefEq env ctx (.sort lv) T
+  | .mkSquash t a =>
+      ∃ l, HasType env ctx t (.sort l) ∧ HasType env ctx a t ∧
+        DefEq env ctx (.squash t) T
+  | .unsquashEmpty s =>
+      ∃ l, HasType env ctx s (.squash (.empty l)) ∧ DefEq env ctx (.empty l) T
   | .wf l s n =>
       l ≠ UInt64.size.toUInt64 - 1 ∧
       HasType env ctx s (.sort l) ∧ HasType env (ctx.push s) n .nat ∧
@@ -514,18 +549,32 @@ private def HasTypeInv (env : Env) (ctx : Ctx) (e T : Expr) : Prop :=
                 (mkNth l (lift (.wf l shape arity) 3 0) (lift arity 2 0) (.var 1) (.var 0)))))
           st (subst (lift m 3 1) (.supf l (lift shape 3 0) (lift arity 3 1) (.var 2) (.var 1))) ∧
         DefEq env ctx (subst m s) T
-  | _ => True
 
 private theorem hasTypeInv_conv {env : Env} {ctx : Ctx} {e T1 T2 : Expr}
     (h : HasTypeInv env ctx e T1) (hc : DefEq env ctx T1 T2) : HasTypeInv env ctx e T2 := by
   cases e with
+  | var i => obtain ⟨ty, h1, hd⟩ := h; exact ⟨ty, h1, .trans hd hc⟩
+  | const id => obtain ⟨d, h1, hd⟩ := h; exact ⟨d, h1, .trans hd hc⟩
+  | sort l => obtain ⟨hl, hd⟩ := h; exact ⟨hl, .trans hd hc⟩
   | pi d c => obtain ⟨l1, l2, h1, h2, hd⟩ := h; exact ⟨l1, l2, h1, h2, .trans hd hc⟩
+  | lam dom body => obtain ⟨l1, cod, h1, h2, hd⟩ := h; exact ⟨l1, cod, h1, h2, .trans hd hc⟩
   | sigma a b => obtain ⟨l1, l2, h1, h2, hd⟩ := h; exact ⟨l1, l2, h1, h2, .trans hd hc⟩
+  | pair aT bT a b => obtain ⟨l1, l2, h1, h2, h3, h4, hd⟩ := h; exact ⟨l1, l2, h1, h2, h3, h4, .trans hd hc⟩
+  | unit l => exact .trans h hc
+  | triv l => exact .trans h hc
+  | empty l => exact .trans h hc
   | w s p => obtain ⟨l1, l2, h1, h2, hd⟩ := h; exact ⟨l1, l2, h1, h2, .trans hd hc⟩
   | sum a b => obtain ⟨l1, l2, h1, h2, hd⟩ := h; exact ⟨l1, l2, h1, h2, .trans hd hc⟩
+  | nat => exact .trans h hc
+  | zero => exact .trans h hc
+  | natLit n => exact .trans h hc
   | id t l r => obtain ⟨lv, h1, h2, h3, hd⟩ := h; exact ⟨lv, h1, h2, h3, .trans hd hc⟩
   | sEq t l r => obtain ⟨lv, h1, h2, h3, hd⟩ := h; exact ⟨lv, h1, h2, h3, .trans hd hc⟩
+  | sRefl t a => obtain ⟨l, h1, h2, hd⟩ := h; exact ⟨l, h1, h2, .trans hd hc⟩
+  | sEmpty l => exact .trans h hc
   | squash t => obtain ⟨lv, h1, hd⟩ := h; exact ⟨lv, h1, .trans hd hc⟩
+  | mkSquash t a => obtain ⟨l, h1, h2, hd⟩ := h; exact ⟨l, h1, h2, .trans hd hc⟩
+  | unsquashEmpty s => obtain ⟨l, h1, hd⟩ := h; exact ⟨l, h1, .trans hd hc⟩
   | wf l s n => obtain ⟨hl, h1, h2, hd⟩ := h; exact ⟨hl, h1, h2, .trans hd hc⟩
   | succ n => obtain ⟨h1, hd⟩ := h; exact ⟨h1, .trans hd hc⟩
   | inl a b x => obtain ⟨l1, l2, h1, h2, h3, hd⟩ := h; exact ⟨l1, l2, h1, h2, h3, .trans hd hc⟩
@@ -544,19 +593,33 @@ private theorem hasTypeInv_conv {env : Env} {ctx : Ctx} {e T1 T2 : Expr}
   | j m b eq => obtain ⟨aTy, lhs, rhs, lm, h1, h2, h3, hd⟩ := h; exact ⟨aTy, lhs, rhs, lm, h1, h2, h3, .trans hd hc⟩
   | elimW m st s => obtain ⟨shape, pos, lm, h1, h2, h3, hd⟩ := h; exact ⟨shape, pos, lm, h1, h2, h3, .trans hd hc⟩
   | elimWf m st s => obtain ⟨l, shape, arity, lm, h1, h2, h3, hd⟩ := h; exact ⟨l, shape, arity, lm, h1, h2, h3, .trans hd hc⟩
-  | _ => trivial
 
 /-- Unconditional syntax-directed inversion for `HasType`. -/
 private theorem hasType_inv {env : Env} {ctx : Ctx} {e T : Expr}
     (h : HasType env ctx e T) : HasTypeInv env ctx e T :=
   match h with
+  | .var h1 => ⟨_, h1, .refl _⟩
+  | .const h1 => ⟨_, h1, .refl _⟩
+  | .sort hl => ⟨hl, .refl _⟩
   | .pi h1 h2 => ⟨_, _, h1, h2, .refl _⟩
+  | .lam h1 h2 => ⟨_, _, h1, h2, .refl _⟩
   | .sigma h1 h2 => ⟨_, _, h1, h2, .refl _⟩
+  | .pair h1 h2 h3 h4 => ⟨_, _, h1, h2, h3, h4, .refl _⟩
+  | .unit => .refl _
+  | .triv => .refl _
+  | .empty => .refl _
   | .w h1 h2 => ⟨_, _, h1, h2, .refl _⟩
   | .sum h1 h2 => ⟨_, _, h1, h2, .refl _⟩
+  | .nat => .refl _
+  | .zero => .refl _
+  | .natLit => .refl _
   | .id h1 h2 h3 => ⟨_, h1, h2, h3, .refl _⟩
   | .sEq h1 h2 h3 => ⟨_, h1, h2, h3, .refl _⟩
+  | .sRefl h1 h2 => ⟨_, h1, h2, .refl _⟩
+  | .sEmpty => .refl _
   | .squash h1 => ⟨_, h1, .refl _⟩
+  | .mkSquash h1 h2 => ⟨_, h1, h2, .refl _⟩
+  | .unsquashEmpty h1 => ⟨_, h1, .refl _⟩
   | .wf hl h1 h2 => ⟨hl, h1, h2, .refl _⟩
   | .succ h1 => ⟨h1, .refl _⟩
   | .inl h1 h2 h3 => ⟨_, _, h1, h2, h3, .refl _⟩
@@ -576,32 +639,29 @@ private theorem hasType_inv {env : Env} {ctx : Ctx} {e T : Expr}
   | .elimW h1 h2 h3 => ⟨_, _, _, h1, h2, h3, .refl _⟩
   | .elimWf h1 h2 h3 => ⟨_, _, _, _, h1, h2, h3, .refl _⟩
   | .conv h' hc => hasTypeInv_conv (hasType_inv h') hc
-  | .var _ | .const _ | .sort _ | .lam _ _ | .pair _ _ _ _ | .unit | .triv | .empty
-  | .nat | .zero | .natLit | .sRefl _ _ | .sEmpty | .mkSquash _ _ | .unsquashEmpty _ => trivial
 
 -- ============================================================================
 -- Section 3: Minimal semantic metatheory interface (`SoundnessMeta`)
 -- ============================================================================
 
-/-- Pure semantic MLTT + `Wf` metatheory assumptions for a verified environment `env`.
-    All structural/syntactic properties (de Bruijn algebra, generalized weakening,
-    lift-congruence, context conversion, substitution typing, and fixed-value
-    substitution congruence) are proved unconditionally in `DeBruijn.lean` and
-    `Metatheory.lean` and derived as methods below. -/
+/-- Minimal semantic MLTT + `Wf` metatheory assumptions for a verified environment `env`
+    (13 fields). All structural/syntactic metatheory (de Bruijn algebra, generalized
+    weakening, lift-congruence, context conversion, substitution typing, fixed-value
+    substitution congruence, `EnvClosed`, `typeUniqueness`, and `subjectReduction`) is
+    proved in `DeBruijn.lean`, `Metatheory.lean`, and below. Full βιδ confluence and
+    βιδ type-former injectivity are proved unconditionally in `Confluence.lean`. -/
 structure SoundnessMeta (env : Env) : Prop where
-  -- Global declarations are closed (proved for every decl accepted by `checkDecl`)
-  envClosed : EnvClosed env
-  -- Subject reduction, validity, uniqueness of types
-  subjectReduction : ∀ {ctx e e' ty},
-    HasType env ctx e ty → Reduces env e e' → HasType env ctx e' ty
+  -- Global declarations are well-typed (maintained inductively by `checkDecl_sound`)
+  envWellTyped : EnvWellTyped env
+  -- Typing validity (every inferred type is a valid type or top-level sort)
   validity : ∀ {ctx e ty},
     HasType env ctx e ty → IsType env ctx ty
-  typeUniqueness : ∀ {ctx e t1 t2},
-    HasType env ctx e t1 → HasType env ctx e t2 → DefEq env ctx t1 t2
   -- Value-varying substitution congruence
   substValCong : ∀ {ctx e v1 v2},
     DefEq env ctx v1 v2 → DefEq env ctx (subst e v1) (subst e v2)
-  -- Type-former injectivity under `DefEq`
+  -- Type-former injectivity under full typed `DefEq` (including η and proof-irrelevance)
+  sortInj : ∀ {ctx l1 l2},
+    DefEq env ctx (.sort l1) (.sort l2) → l1 = l2
   piInj : ∀ {ctx d1 c1 d2 c2},
     DefEq env ctx (.pi d1 c1) (.pi d2 c2) →
     DefEq env ctx d1 d2 ∧ DefEq env (ctx.push d1) c1 c2
@@ -630,6 +690,9 @@ structure SoundnessMeta (env : Env) : Prop where
 namespace SoundnessMeta
 
 -- ---- Proved structural metatheory (delegating to `DeBruijn.lean` & `Metatheory.lean`) ----
+
+theorem envClosed {env : Env} (M : SoundnessMeta env) : EnvClosed env :=
+  M.envWellTyped.envClosed
 
 theorem ctxConvHasType {env : Env} (M : SoundnessMeta env) {ctx1 ctx2 : Ctx} {e ty : Expr}
     (hCtx : CtxDefEq env ctx1 ctx2) (h : HasType env ctx2 e ty) : HasType env ctx1 e ty :=
@@ -732,18 +795,110 @@ theorem ext5 {env : Env} (_M : SoundnessMeta env) (ctx : Ctx) (d1 d2 d3 d4 d5 : 
     ExtCtx ctx 5 (((((ctx.push d1).push d2).push d3).push d4).push d5) :=
   .push d5 (.push d4 (.push d3 (.push d2 (.push d1 .zero))))
 
-theorem isType_reduces {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b : Expr}
-    (h : IsType env ctx a) (hr : Reduces env a b) :
-    IsType env ctx b := by
-  rcases h with ⟨ty, ht⟩ | ⟨l, rfl⟩
-  · exact Or.inl ⟨ty, M.subjectReduction ht hr⟩
-  · rw [reduces_sort_eq hr]; exact Or.inr ⟨l, rfl⟩
-
-theorem wellTyped_reduces {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b : Expr}
-    (h : WellTyped env ctx a) (hr : Reduces env a b) :
-    WellTyped env ctx b :=
-  let ⟨ty, ht⟩ := h
-  ⟨ty, M.subjectReduction ht hr⟩
+theorem typeUniqueness {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {e t1 t2 : Expr}
+    (h1 : HasType env ctx e t1) (h2 : HasType env ctx e t2) : DefEq env ctx t1 t2 :=
+  match h1 with
+  | .var h1 => by
+    obtain ⟨ty2, h2', hc⟩ := hasType_inv h2
+    rw [h1] at h2'; cases h2'; exact hc
+  | .const h1 => by
+    obtain ⟨d2, h2', hc⟩ := hasType_inv h2
+    rw [h1] at h2'; cases h2'; exact hc
+  | .sort _ => by
+    obtain ⟨_, hc⟩ := hasType_inv h2
+    exact hc
+  | .pi h1a h1b => by
+    obtain ⟨l1', l2', h2a, h2b, hc⟩ := hasType_inv h2
+    have e1 := M.sortInj (M.typeUniqueness h1a h2a)
+    have e2 := M.sortInj (M.typeUniqueness h1b h2b)
+    subst e1; subst e2; exact hc
+  | .lam _ h1b => by
+    obtain ⟨_, cod2, _, h2b, hc⟩ := hasType_inv h2
+    exact .trans (.congPi (.refl _) (M.typeUniqueness h1b h2b)) hc
+  | .app h1f h1a => by
+    obtain ⟨dom2, cod2, h2f, _, hc⟩ := hasType_inv h2
+    have ⟨_, eqCod⟩ := M.piInj (M.typeUniqueness h1f h2f)
+    exact .trans (subst_defEq M.envClosed eqCod h1a) hc
+  | .sigma h1a h1b => by
+    obtain ⟨l1', l2', h2a, h2b, hc⟩ := hasType_inv h2
+    have e1 := M.sortInj (M.typeUniqueness h1a h2a)
+    have e2 := M.sortInj (M.typeUniqueness h1b h2b)
+    subst e1; subst e2; exact hc
+  | .pair _ _ _ _ => by
+    obtain ⟨_, _, _, _, _, _, hc⟩ := hasType_inv h2
+    exact hc
+  | .fst h1p => by
+    obtain ⟨aT2, bT2, h2p, hc⟩ := hasType_inv h2
+    have ⟨eqA, _⟩ := M.sigmaInj (M.typeUniqueness h1p h2p)
+    exact .trans eqA hc
+  | .snd h1p => by
+    obtain ⟨aT2, bT2, h2p, hc⟩ := hasType_inv h2
+    have ⟨_, eqB⟩ := M.sigmaInj (M.typeUniqueness h1p h2p)
+    exact .trans (subst_defEq M.envClosed eqB (.fst h1p)) hc
+  | .unit | .triv | .empty | .nat | .zero | .natLit | .sEmpty =>
+    hasType_inv h2
+  | .elimEmpty _ _ => by
+    obtain ⟨_, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .sum h1a h1b => by
+    obtain ⟨l1', l2', h2a, h2b, hc⟩ := hasType_inv h2
+    have e1 := M.sortInj (M.typeUniqueness h1a h2a)
+    have e2 := M.sortInj (M.typeUniqueness h1b h2b)
+    subst e1; subst e2; exact hc
+  | .inl _ _ _ | .inr _ _ _ => by
+    obtain ⟨_, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .case _ _ _ _ => by
+    obtain ⟨_, _, _, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .succ _ => by
+    obtain ⟨_, hc⟩ := hasType_inv h2; exact hc
+  | .elimNat _ _ _ _ => by
+    obtain ⟨_, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .id h1t _ _ => by
+    obtain ⟨lv2, h2t, _, _, hc⟩ := hasType_inv h2
+    have e := M.sortInj (M.typeUniqueness h1t h2t)
+    subst e; exact hc
+  | .refl _ _ => by
+    obtain ⟨_, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .j h1eq _ _ => by
+    obtain ⟨_, _, _, _, h2eq, _, _, hc⟩ := hasType_inv h2
+    have ⟨_, _, eqRhs⟩ := M.idInj (M.typeUniqueness h1eq h2eq)
+    exact .trans (M.subst2ValCong eqRhs (.refl _)) hc
+  | .sEq h1t _ _ => by
+    obtain ⟨lv2, h2t, _, _, hc⟩ := hasType_inv h2
+    have e := M.sortInj (M.typeUniqueness h1t h2t)
+    subst e; exact hc
+  | .sRefl _ _ => by
+    obtain ⟨_, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .elimSEmpty _ _ => by
+    obtain ⟨_, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .squash h1t => by
+    obtain ⟨lv2, h2t, hc⟩ := hasType_inv h2
+    have e := M.sortInj (M.typeUniqueness h1t h2t)
+    subst e; exact hc
+  | .mkSquash _ _ => by
+    obtain ⟨_, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .elimSquash _ _ _ => by
+    obtain ⟨_, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .unsquashEmpty h1s => by
+    obtain ⟨l2, h2s, hc⟩ := hasType_inv h2
+    have e := M.emptyInj (M.squashInj (M.typeUniqueness h1s h2s))
+    subst e; exact hc
+  | .w h1a h1b => by
+    obtain ⟨l1', l2', h2a, h2b, hc⟩ := hasType_inv h2
+    have e1 := M.sortInj (M.typeUniqueness h1a h2a)
+    have e2 := M.sortInj (M.typeUniqueness h1b h2b)
+    subst e1; subst e2; exact hc
+  | .sup _ _ _ _ => by
+    obtain ⟨_, _, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .elimW _ _ _ => by
+    obtain ⟨_, _, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .wf _ _ _ => by
+    obtain ⟨_, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .supf _ _ _ _ _ => by
+    obtain ⟨_, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .elimWf _ _ _ => by
+    obtain ⟨_, _, _, _, _, _, _, hc⟩ := hasType_inv h2; exact hc
+  | .conv h1' hc =>
+    .trans (.symm hc) (M.typeUniqueness h1' h2)
 
 theorem hasType_mkVec {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level} {elem len : Expr}
     (hl : l ≠ UInt64.size.toUInt64 - 1)
@@ -1052,6 +1207,472 @@ theorem defEq_mkNth {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level}
     apply DefEq.congLam (.refl _)
     exact DefEq.congCase (lTy := .unit 0) (rTy := mkFin (.var 2)) (.refl _)
       (M.liftCong (M.ext5 ctx _ _ _ _ _) he) (.refl _) (.refl _)
+
+private theorem substAt_lift1 (e v : Expr) : substAt (lift e 1 0) v 0 = e :=
+  substLift1_uncond e v
+
+/-- Single-step subject reduction for `K0`: proved from `EnvWellTyped`,
+    typing inversion, substitution, and type-former injectivity. -/
+theorem subjectReduction_step {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {e e' ty : Expr}
+    (h : HasType env ctx e ty) (hs : Step env e e') : HasType env ctx e' ty := by
+  induction hs generalizing ty with
+  | @delta id body hBody =>
+    obtain ⟨d, hGet, hConv⟩ := hasType_inv h
+    simp only [Env.body, hGet] at hBody
+    have hWT := (M.envWellTyped id d hGet).2 body hBody
+    have ⟨hTyCl, hBCl⟩ := M.envClosed id d hGet
+    have hWk := M.weaken (extCtx_empty ctx) hWT
+    rw [lift_noop body ctx.size 0 (by rw [hBCl body hBody]; omega),
+        lift_noop d.ty ctx.size 0 (by rw [hTyCl]; omega)] at hWk
+    exact .conv hWk hConv
+  | @betaApp dom body arg =>
+    obtain ⟨dom0, cod0, hLam, hArg, hConv⟩ := hasType_inv h
+    obtain ⟨_, cod, _, hBody, hPiEq⟩ := hasType_inv hLam
+    have ⟨eqDom, eqCod⟩ := M.piInj hPiEq
+    have hArg' : HasType env ctx arg dom := .conv hArg (.symm eqDom)
+    have hSub := M.substHasType hBody hArg'
+    exact .conv hSub (.trans (subst_defEq M.envClosed eqCod hArg') hConv)
+  | @betaFst aT bT a b =>
+    obtain ⟨aT0, bT0, hPair, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, _, _, ha, _, hSigEq⟩ := hasType_inv hPair
+    have ⟨eqA, _⟩ := M.sigmaInj hSigEq
+    exact .conv ha (.trans eqA hConv)
+  | @betaSnd aT bT a b =>
+    obtain ⟨aT0, bT0, hPair, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, _, _, ha, hb, hSigEq⟩ := hasType_inv hPair
+    have ⟨_, eqB⟩ := M.sigmaInj hSigEq
+    have h1 := subst_defEq M.envClosed eqB ha
+    have h2 : DefEq env ctx (subst bT0 a) (subst bT0 (.fst (.pair aT bT a b))) :=
+      M.substValCong (.symm (.step .betaFst))
+    exact .conv hb (.trans (.trans h1 h2) hConv)
+  | iotaNatZero =>
+    obtain ⟨_, _, hb, _, _, hConv⟩ := hasType_inv h
+    exact .conv hb hConv
+  | iotaNatLitZero =>
+    obtain ⟨_, _, hb, _, _, hConv⟩ := hasType_inv h
+    exact .conv hb (.trans (M.substValCong (.symm .natLitZero)) hConv)
+  | @iotaNatLitSucc m b st n hn =>
+    obtain ⟨_, hm, hb, hst, _, hConv⟩ := hasType_inv h
+    let k : Expr := if n == 1 then .zero else .natLit (n - 1)
+    have hk : HasType env ctx k .nat := by
+      dsimp only [k]
+      split
+      · exact .zero
+      · exact .natLit
+    have hih : HasType env ctx (.elimNat m b st k) (subst m k) :=
+      .elimNat hm hb hst hk
+    have hsub := M.subst2HasType hst hk hih
+    have htyEq : subst2 (subst (lift m 2 1) (.succ (.var 1))) k (.elimNat m b st k) =
+        subst m (.succ k) := by
+      simp only [subst2, subst]
+      rw [substAt_substAt (lift m 2 1) (.succ (.var 1)) k 0 1 (Nat.zero_le 1),
+          substAt_substAt (substAt (lift m 2 1) k 2) (substAt (.succ (.var 1)) k 1)
+            (.elimNat m b st k) 0 0 (Nat.le_refl 0),
+          substAt_lift_same m k 2 2 1 (by omega) (by omega),
+          substAt_lift_same m (.elimNat m b st k) 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_self, lift_zero, substAt, beq_self_eq_true, ↓reduceIte, substAt_lift1]
+    rw [htyEq] at hsub
+    exact .conv hsub (.trans (M.substValCong (.symm (.natLitSucc hn))) hConv)
+  | @iotaNatSucc m b st k =>
+    obtain ⟨_, hm, hb, hst, hsk, hConv⟩ := hasType_inv h
+    obtain ⟨hk, _⟩ := hasType_inv hsk
+    have hih : HasType env ctx (.elimNat m b st k) (subst m k) :=
+      .elimNat hm hb hst hk
+    have hsub := M.subst2HasType hst hk hih
+    have htyEq : subst2 (subst (lift m 2 1) (.succ (.var 1))) k (.elimNat m b st k) =
+        subst m (.succ k) := by
+      simp only [subst2, subst]
+      rw [substAt_substAt (lift m 2 1) (.succ (.var 1)) k 0 1 (Nat.zero_le 1),
+          substAt_substAt (substAt (lift m 2 1) k 2) (substAt (.succ (.var 1)) k 1)
+            (.elimNat m b st k) 0 0 (Nat.le_refl 0),
+          substAt_lift_same m k 2 2 1 (by omega) (by omega),
+          substAt_lift_same m (.elimNat m b st k) 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_self, lift_zero, substAt, beq_self_eq_true, ↓reduceIte, substAt_lift1]
+    rw [htyEq] at hsub
+    exact .conv hsub hConv
+  | @iotaCaseInl m cl cr aT bT a =>
+    obtain ⟨lTy, rTy, _, hsInl, _, hcl, _, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, _, _, ha, hSumEq⟩ := hasType_inv hsInl
+    have ⟨eqL, _⟩ := M.sumInj hSumEq
+    have ha' : HasType env ctx a lTy := .conv ha eqL
+    have hsub := M.substHasType hcl ha'
+    have htyEq : subst (subst (lift m 1 1) (.inl (lift lTy 1 0) (lift rTy 1 0) (.var 0))) a =
+        subst m (.inl lTy rTy a) := by
+      simp only [subst]
+      rw [substAt_substAt (lift m 1 1) (.inl (lift lTy 1 0) (lift rTy 1 0) (.var 0)) a 0 0 (Nat.le_refl 0),
+          substAt_lift_same m a 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_self, lift_zero, substAt, beq_self_eq_true, ↓reduceIte, substAt_lift1]
+    rw [htyEq] at hsub
+    have ⟨_, hSumWT⟩ := isType_of_ne_sort (M.validity hsInl) (fun _ h => by cases h)
+    obtain ⟨_, _, hlTyWT, hrTyWT, _⟩ := hasType_inv hSumWT
+    have hInlEq : DefEq env ctx (.inl lTy rTy a) (.inl aT bT a) :=
+      .congInl (.refl a) (.inl hlTyWT hrTyWT ha') hsInl
+    exact .conv hsub (.trans (M.substValCong hInlEq) hConv)
+  | @iotaCaseInr m cl cr aT bT b =>
+    obtain ⟨lTy, rTy, _, hsInr, _, _, hcr, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, _, _, hb, hSumEq⟩ := hasType_inv hsInr
+    have ⟨_, eqR⟩ := M.sumInj hSumEq
+    have hb' : HasType env ctx b rTy := .conv hb eqR
+    have hsub := M.substHasType hcr hb'
+    have htyEq : subst (subst (lift m 1 1) (.inr (lift lTy 1 0) (lift rTy 1 0) (.var 0))) b =
+        subst m (.inr lTy rTy b) := by
+      simp only [subst]
+      rw [substAt_substAt (lift m 1 1) (.inr (lift lTy 1 0) (lift rTy 1 0) (.var 0)) b 0 0 (Nat.le_refl 0),
+          substAt_lift_same m b 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_self, lift_zero, substAt, beq_self_eq_true, ↓reduceIte, substAt_lift1]
+    rw [htyEq] at hsub
+    have ⟨_, hSumWT⟩ := isType_of_ne_sort (M.validity hsInr) (fun _ h => by cases h)
+    obtain ⟨_, _, hlTyWT, hrTyWT, _⟩ := hasType_inv hSumWT
+    have hInrEq : DefEq env ctx (.inr lTy rTy b) (.inr aT bT b) :=
+      .congInr (.refl b) (.inr hlTyWT hrTyWT hb') hsInr
+    exact .conv hsub (.trans (M.substValCong hInrEq) hConv)
+  | @iotaJ m b aT a =>
+    obtain ⟨aTy, lhs, rhs, _, hRefl, _, hb, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, _, hIdEq⟩ := hasType_inv hRefl
+    have ⟨_, eqL, eqR⟩ := M.idInj hIdEq
+    have eqLR : DefEq env ctx lhs rhs := .trans (.symm eqL) eqR
+    have ⟨_, hIdWT⟩ := isType_of_ne_sort (M.validity hRefl) (fun _ h => by cases h)
+    obtain ⟨_, haTyWT, hlhsWT, _, _⟩ := hasType_inv hIdWT
+    have hReflLhs : HasType env ctx (.refl aTy lhs) (.id aTy lhs rhs) :=
+      .conv (.refl haTyWT hlhsWT) (.congId (.refl aTy) (.refl lhs) eqLR)
+    have hReflEq : DefEq env ctx (.refl aTy lhs) (.refl aT a) :=
+      .congRefl (.symm eqL) hReflLhs hRefl
+    exact .conv hb (.trans (M.subst2ValCong eqLR hReflEq) hConv)
+  | @iotaSquash m c aT a =>
+    obtain ⟨srcTy, _, hMk, _, hc, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, ha, hSqEq⟩ := hasType_inv hMk
+    have eqSrc := M.squashInj hSqEq
+    have ha' : HasType env ctx a srcTy := .conv ha eqSrc
+    have hsub := M.substHasType hc ha'
+    have htyEq : subst (.squash (subst (lift m 1 1) (.mkSquash (lift srcTy 1 0) (.var 0)))) a =
+        .squash (subst m (.mkSquash srcTy a)) := by
+      simp only [subst, substAt]
+      congr 1
+      rw [substAt_substAt (lift m 1 1) (.mkSquash (lift srcTy 1 0) (.var 0)) a 0 0 (Nat.le_refl 0),
+          substAt_lift_same m a 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_self, lift_zero, substAt, beq_self_eq_true, ↓reduceIte, substAt_lift1]
+    rw [htyEq] at hsub
+    have ⟨_, hSqWT⟩ := isType_of_ne_sort (M.validity hMk) (fun _ h => by cases h)
+    obtain ⟨_, hsrcWT, _⟩ := hasType_inv hSqWT
+    have hMkEq : DefEq env ctx (.mkSquash srcTy a) (.mkSquash aT a) :=
+      .squashIrr (.mkSquash hsrcWT ha') hMk
+    exact .conv hsub (.trans (.congSquash (M.substValCong hMkEq)) hConv)
+  | @iotaUnsquashEmpty aT a =>
+    obtain ⟨l, hMk, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, ha, hSqEq⟩ := hasType_inv hMk
+    exact .conv ha (.trans (M.squashInj hSqEq) hConv)
+  | @iotaW m st shape pos a f =>
+    obtain ⟨shape0, pos0, lm, hSup, hm, hst, hConv⟩ := hasType_inv h
+    obtain ⟨_, _, hshape, hpos, ha, hf, hwEq⟩ := hasType_inv hSup
+    have ⟨eqShape, eqPos⟩ := M.wInj hwEq
+    have eqDom : DefEq env ctx (subst pos a) (subst pos0 a) :=
+      subst_defEq M.envClosed eqPos ha
+    have ha0 : HasType env ctx a shape0 := .conv ha eqShape
+    have hf0 : HasType env ctx f (subst (.pi pos0 (lift (.w shape0 pos0) 2 0)) a) := by
+      have hty : subst (.pi pos0 (lift (.w shape0 pos0) 2 0)) a =
+          .pi (subst pos0 a) (lift (.w shape0 pos0) 1 0) := by
+        simp only [subst, substAt, substAt_lift_same (.w shape0 pos0) a 2 1 0 (by omega) (by omega)]
+      rw [hty]
+      exact .conv hf (.congPi eqDom (M.liftCong (M.ext1 ctx _) hwEq))
+    -- Type the recursive call `ih`
+    let dom := subst pos a
+    have hdomWT := M.substHasType hpos ha
+    let ctx1 := ctx.push dom
+    have hExt1 : ExtCtx ctx 1 ctx1 := M.ext1 ctx dom
+    have hApp : HasType env ctx1 (.app (lift f 1 0) (.var 0))
+        (.w (lift shape0 1 0) (lift pos0 1 1)) := by
+      have hf1 : HasType env ctx1 (lift f 1 0)
+          (.pi (lift dom 1 0) (lift (.w shape pos) 2 0)) := by
+        have h := M.weaken hExt1 hf
+        have hty : lift (.pi dom (lift (.w shape pos) 1 0)) 1 0 =
+            .pi (lift dom 1 0) (lift (.w shape pos) 2 0) := by
+          change Expr.pi (lift dom 1 0) (lift (lift (.w shape pos) 1 0) 1 1) = _
+          rw [lift_lift (.w shape pos) 1 1 0 1 (by omega) (by omega)]
+        rwa [hty] at h
+      have hv0 : HasType env ctx1 (.var 0) (lift dom 1 0) :=
+        .var (ctx_lookup_push_zero ctx dom)
+      have ha1 := HasType.app hf1 hv0
+      have hsub : subst (lift (.w shape pos) 2 0) (.var 0) = lift (.w shape pos) 1 0 :=
+        substAt_lift_same (.w shape pos) (.var 0) 2 0 0 (by omega) (by omega)
+      rw [hsub] at ha1
+      exact .conv ha1 (M.liftCong hExt1 hwEq)
+    have hm1 : HasType env (ctx1.push (.w (lift shape0 1 0) (lift pos0 1 1)))
+        (lift m 1 1) (.sort lm) := by
+      simpa [lift] using M.weakenUnder1 hExt1 hm
+    have hst1 : HasType env
+        (((ctx1.push (lift shape0 1 0)).push
+            (.pi (lift pos0 1 1) (lift (.w (lift shape0 1 0) (lift pos0 1 1)) 2 0))).push
+          (.pi (lift (lift pos0 1 1) 1 0) (subst (lift (lift m 1 1) 3 1) (.app (.var 1) (.var 0)))))
+        (lift st 1 3)
+        (subst (lift (lift m 1 1) 3 1)
+          (.sup (lift (lift shape0 1 0) 3 0) (lift (lift pos0 1 1) 3 1) (.var 2) (.var 1))) := by
+      have hIns : InsertCtx 1 3
+          (((ctx.push shape0).push (.pi pos0 (lift (.w shape0 pos0) 2 0))).push
+            (.pi (lift pos0 1 0) (subst (lift m 3 1) (.app (.var 1) (.var 0)))))
+          (((ctx1.push (lift shape0 1 0)).push
+            (lift (.pi pos0 (lift (.w shape0 pos0) 2 0)) 1 1)).push
+            (lift (.pi (lift pos0 1 0) (subst (lift m 3 1) (.app (.var 1) (.var 0)))) 1 2)) :=
+        .push _ (.push _ (.push _ (.zero hExt1)))
+      have hWk := weaken_hasType M.envClosed hst hIns
+      have ⟨he1, he2, he3⟩ := lift_elimW_step_ctx (shape := shape0) (pos := pos0) (m := m) (k := 1) (c := 0)
+      rw [he1, he2, he3] at hWk
+      exact hWk
+    have hihBody : HasType env ctx1
+        (.elimW (lift m 1 1) (lift st 1 3) (.app (lift f 1 0) (.var 0)))
+        (subst (lift m 1 1) (.app (lift f 1 0) (.var 0))) :=
+      .elimW hApp hm1 hst1
+    have hih0 : HasType env ctx
+        (.lam dom (.elimW (lift m 1 1) (lift st 1 3) (.app (lift f 1 0) (.var 0))))
+        (subst2 (.pi (lift pos0 1 0) (subst (lift m 3 1) (.app (.var 1) (.var 0)))) a f) := by
+      have hty : subst2 (.pi (lift pos0 1 0) (subst (lift m 3 1) (.app (.var 1) (.var 0)))) a f =
+          .pi (subst pos0 a) (subst (lift m 1 1) (.app (lift f 1 0) (.var 0))) := by
+        simp only [subst2, subst, substAt]
+        rw [substAt_lift_ge pos0 a 1 0 1 (by omega),
+            show (1 : Nat) - 1 = 0 from rfl,
+            substAt_lift1,
+            substAt_substAt (lift m 3 1) (.app (.var 1) (.var 0)) a 0 2 (Nat.zero_le 2),
+            substAt_lift_same m a 3 3 1 (by omega) (by omega),
+            substAt_substAt (lift m 2 1) (substAt (.app (.var 1) (.var 0)) a 2) f 0 1 (Nat.zero_le 1),
+            substAt_lift_same m f 2 2 1 (by omega) (by omega)]
+        simp [substAt]
+      rw [hty]
+      exact .conv (.lam hdomWT hihBody) (.congPi eqDom (.refl _))
+    have hSub := subst3_hasType M.envClosed hst ha0 hf0 hih0
+    have hResTy : subst3
+        (subst (lift m 3 1) (.sup (lift shape0 3 0) (lift pos0 3 1) (.var 2) (.var 1)))
+        a f (.lam dom (.elimW (lift m 1 1) (lift st 1 3) (.app (lift f 1 0) (.var 0)))) =
+        subst m (.sup shape0 pos0 a f) := by
+      let ih := Expr.lam dom (.elimW (lift m 1 1) (lift st 1 3) (.app (lift f 1 0) (.var 0)))
+      change substAt (substAt (substAt
+        (substAt (lift m 3 1) (.sup (lift shape0 3 0) (lift pos0 3 1) (.var 2) (.var 1)) 0)
+        a 2) f 1) ih 0 = substAt m (.sup shape0 pos0 a f) 0
+      rw [substAt_substAt (lift m 3 1) _ a 0 2 (Nat.zero_le 2),
+          substAt_lift_same m a 3 3 1 (by omega) (by omega),
+          substAt_substAt (lift m 2 1) _ f 0 1 (Nat.zero_le 1),
+          substAt_lift_same m f 2 2 1 (by omega) (by omega),
+          substAt_substAt (lift m 1 1) _ ih 0 0 (Nat.le_refl 0),
+          substAt_lift_same m ih 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_zero, Nat.sub_self, lift_zero]
+      congr 1
+      simp only [substAt,
+        substAt_lift_same shape0 a 3 2 0 (by omega) (by omega),
+        substAt_lift_same shape0 f 2 1 0 (by omega) (by omega),
+        substAt_lift_same pos0 a 3 3 1 (by omega) (by omega),
+        substAt_lift_same pos0 f 2 2 1 (by omega) (by omega),
+        substAt_lift_same pos0 ih 1 1 1 (by omega) (by omega),
+        show (2 : Nat) - 1 = 1 from rfl,
+        show (1 == 2) = false from rfl, show ¬ (1 > 2) from by omega, Bool.false_eq_true,
+        beq_self_eq_true, ↓reduceIte,
+        substAt_lift_same a f 2 1 0 (by omega) (by omega),
+        Nat.sub_self, lift_zero, substAt_lift1]
+    rw [hResTy] at hSub
+    have ⟨_, hw0WT⟩ := isType_of_ne_sort (M.validity hSup) (fun _ h => by cases h)
+    obtain ⟨_, _, hshape0, hpos0, _⟩ := hasType_inv hw0WT
+    have hf0' : HasType env ctx f (.pi (subst pos0 a) (lift (.w shape0 pos0) 1 0)) := by
+      have hty : subst (.pi pos0 (lift (.w shape0 pos0) 2 0)) a =
+          .pi (subst pos0 a) (lift (.w shape0 pos0) 1 0) := by
+        simp only [subst, substAt, substAt_lift_same (.w shape0 pos0) a 2 1 0 (by omega) (by omega)]
+      rwa [hty] at hf0
+    have hSupEq : DefEq env ctx (.sup shape0 pos0 a f) (.sup shape pos a f) :=
+      .congSup (.refl a) (.refl f) (.sup hshape0 hpos0 ha0 hf0') hSup
+    exact .conv hSub (.trans (M.substValCong hSupEq) hConv)
+  | @iotaWf l m st shape arity a cs =>
+    obtain ⟨l0, shape0, arity0, lm, hSupf, hm, hst, hConv⟩ := hasType_inv h
+    obtain ⟨hl, hshape, harity, ha, hcs, hwfEq⟩ := hasType_inv hSupf
+    have ⟨hlEq, eqShape, eqArity⟩ := M.wfInj hwfEq
+    subst hlEq
+    have eqNA : DefEq env ctx (subst arity a) (subst arity0 a) :=
+      subst_defEq M.envClosed eqArity ha
+    have ha0 : HasType env ctx a shape0 := .conv ha eqShape
+    have hcs0 : HasType env ctx cs (subst (mkVec l (lift (.wf l shape0 arity0) 1 0) arity0) a) := by
+      have hty : subst (mkVec l (lift (.wf l shape0 arity0) 1 0) arity0) a =
+          mkVec l (.wf l shape0 arity0) (subst arity0 a) := by
+        simp only [subst, substAt_mkVec, substAt_lift1]
+      rw [hty]
+      exact .conv hcs (M.defEq_mkVec hwfEq eqNA)
+    -- Type the recursive call `ih`
+    let wfTy := Expr.wf l shape arity
+    let wfTy0 := Expr.wf l shape0 arity0
+    let nA := subst arity a
+    let nA0 := subst arity0 a
+    have hnAWT : HasType env ctx nA .nat := M.substHasType harity ha
+    have hFinWT : HasType env ctx (mkFin nA) (.sort 0) := hasType_mkFin hnAWT
+    let ctx1 := ctx.push (mkFin nA)
+    have hExt1 : ExtCtx ctx 1 ctx1 := M.ext1 ctx (mkFin nA)
+    let child := mkNth l (lift wfTy 1 0) (lift nA 1 0) (lift cs 1 0) (.var 0)
+    have hChild : HasType env ctx1 child (.wf l (lift shape0 1 0) (lift arity0 1 1)) := by
+      have hwf1 : HasType env ctx1 (lift wfTy 1 0) (.sort l) :=
+        M.weaken hExt1 (HasType.wf hl hshape harity)
+      have hnA1 : HasType env ctx1 (lift nA 1 0) .nat :=
+        M.weaken hExt1 hnAWT
+      have hcs1 : HasType env ctx1 (lift cs 1 0) (mkVec l (lift wfTy 1 0) (lift nA 1 0)) := by
+        simpa [lift_mkVec] using M.weaken hExt1 hcs
+      have hv0 : HasType env ctx1 (.var 0) (mkFin (lift nA 1 0)) := by
+        have hv : HasType env ctx1 (.var 0) (lift (mkFin nA) 1 0) :=
+          .var (ctx_lookup_push_zero ctx (mkFin nA))
+        rwa [lift_mkFin] at hv
+      have hnth := M.hasType_mkNth hl hwf1 hnA1 hcs1 hv0
+      exact .conv hnth (M.liftCong hExt1 hwfEq)
+    have hm1 : HasType env (ctx1.push (.wf l (lift shape0 1 0) (lift arity0 1 1)))
+        (lift m 1 1) (.sort lm) := by
+      simpa [lift] using M.weakenUnder1 hExt1 hm
+    have hst1 : HasType env
+        (((ctx1.push (lift shape0 1 0)).push
+            (mkVec l (lift (.wf l (lift shape0 1 0) (lift arity0 1 1)) 1 0) (lift arity0 1 1))).push
+          (.pi (mkFin (lift (lift arity0 1 1) 1 0))
+            (subst (lift (lift m 1 1) 3 1)
+              (mkNth l (lift (.wf l (lift shape0 1 0) (lift arity0 1 1)) 3 0)
+                (lift (lift arity0 1 1) 2 0) (.var 1) (.var 0)))))
+        (lift st 1 3)
+        (subst (lift (lift m 1 1) 3 1)
+          (.supf l (lift (lift shape0 1 0) 3 0) (lift (lift arity0 1 1) 3 1) (.var 2) (.var 1))) := by
+      have hIns : InsertCtx 1 3
+          (((ctx.push shape0).push (mkVec l (lift (.wf l shape0 arity0) 1 0) arity0)).push
+            (.pi (mkFin (lift arity0 1 0))
+              (subst (lift m 3 1)
+                (mkNth l (lift (.wf l shape0 arity0) 3 0) (lift arity0 2 0) (.var 1) (.var 0)))))
+          (((ctx1.push (lift shape0 1 0)).push
+            (lift (mkVec l (lift (.wf l shape0 arity0) 1 0) arity0) 1 1)).push
+            (lift (.pi (mkFin (lift arity0 1 0))
+              (subst (lift m 3 1)
+                (mkNth l (lift (.wf l shape0 arity0) 3 0) (lift arity0 2 0) (.var 1) (.var 0)))) 1 2)) :=
+        .push _ (.push _ (.push _ (.zero hExt1)))
+      have hWk := weaken_hasType M.envClosed hst hIns
+      have ⟨he1, he2, he3⟩ := lift_elimWf_step_ctx (l := l) (shape := shape0) (arity := arity0) (m := m) (k := 1) (c := 0)
+      rw [he1, he2, he3] at hWk
+      exact hWk
+    have hihBody : HasType env ctx1
+        (.elimWf (lift m 1 1) (lift st 1 3) child)
+        (subst (lift m 1 1) child) :=
+      .elimWf hChild hm1 hst1
+    let ih := Expr.lam (mkFin nA) (.elimWf (lift m 1 1) (lift st 1 3) child)
+    have hih0 : HasType env ctx ih
+        (subst2 (.pi (mkFin (lift arity0 1 0))
+          (subst (lift m 3 1)
+            (mkNth l (lift wfTy0 3 0) (lift arity0 2 0) (.var 1) (.var 0)))) a cs) := by
+      have hty : subst2 (.pi (mkFin (lift arity0 1 0))
+          (subst (lift m 3 1)
+            (mkNth l (lift wfTy0 3 0) (lift arity0 2 0) (.var 1) (.var 0)))) a cs =
+          .pi (mkFin nA0)
+            (subst (lift m 1 1) (mkNth l (lift wfTy0 1 0) (lift nA0 1 0) (lift cs 1 0) (.var 0))) := by
+        simp only [subst2, subst, substAt, substAt_mkFin]
+        rw [substAt_lift_ge arity0 a 1 0 1 (by omega),
+            show (1 : Nat) - 1 = 0 from rfl,
+            substAt_lift1,
+            substAt_substAt (lift m 3 1) _ a 0 2 (Nat.zero_le 2),
+            substAt_lift_same m a 3 3 1 (by omega) (by omega),
+            substAt_substAt (lift m 2 1) _ cs 0 1 (Nat.zero_le 1),
+            substAt_lift_same m cs 2 2 1 (by omega) (by omega)]
+        congr 1
+        simp only [Nat.sub_zero, show (2 : Nat) - 1 = 1 from rfl]
+        congr 1
+        simp only [substAt_mkNth,
+          substAt_lift_same wfTy0 a 3 2 0 (by omega) (by omega),
+          substAt_lift_same wfTy0 cs 2 1 0 (by omega) (by omega),
+          substAt_lift_ge arity0 a 2 0 2 (by omega),
+          Nat.sub_self,
+          substAt_lift_same (substAt arity0 a 0) cs 2 1 0 (by omega) (by omega),
+          substAt]
+        rfl
+      rw [hty]
+      have hChildEq : DefEq env ctx1 child
+          (mkNth l (lift wfTy0 1 0) (lift nA0 1 0) (lift cs 1 0) (.var 0)) :=
+        M.defEq_mkNth (M.liftCong hExt1 hwfEq) (M.liftCong hExt1 eqNA) (.refl _) (.refl _)
+      exact .conv (.lam hFinWT hihBody)
+        (.congPi (defEq_mkFin eqNA) (M.substValCong hChildEq))
+    have hSub := subst3_hasType M.envClosed hst ha0 hcs0 hih0
+    have hResTy : subst3
+        (subst (lift m 3 1) (.supf l (lift shape0 3 0) (lift arity0 3 1) (.var 2) (.var 1)))
+        a cs ih = subst m (.supf l shape0 arity0 a cs) := by
+      change substAt (substAt (substAt
+        (substAt (lift m 3 1) (.supf l (lift shape0 3 0) (lift arity0 3 1) (.var 2) (.var 1)) 0)
+        a 2) cs 1) ih 0 = substAt m (.supf l shape0 arity0 a cs) 0
+      rw [substAt_substAt (lift m 3 1) _ a 0 2 (Nat.zero_le 2),
+          substAt_lift_same m a 3 3 1 (by omega) (by omega),
+          substAt_substAt (lift m 2 1) _ cs 0 1 (Nat.zero_le 1),
+          substAt_lift_same m cs 2 2 1 (by omega) (by omega),
+          substAt_substAt (lift m 1 1) _ ih 0 0 (Nat.le_refl 0),
+          substAt_lift_same m ih 1 1 1 (by omega) (by omega)]
+      simp only [Nat.sub_zero, Nat.sub_self, lift_zero]
+      congr 1
+      simp only [substAt,
+        substAt_lift_same shape0 a 3 2 0 (by omega) (by omega),
+        substAt_lift_same shape0 cs 2 1 0 (by omega) (by omega),
+        substAt_lift_same arity0 a 3 3 1 (by omega) (by omega),
+        substAt_lift_same arity0 cs 2 2 1 (by omega) (by omega),
+        substAt_lift_same arity0 ih 1 1 1 (by omega) (by omega),
+        show (2 : Nat) - 1 = 1 from rfl,
+        show (1 == 2) = false from rfl, show ¬ (1 > 2) from by omega, Bool.false_eq_true,
+        beq_self_eq_true, ↓reduceIte,
+        substAt_lift_same a cs 2 1 0 (by omega) (by omega),
+        Nat.sub_self, lift_zero, substAt_lift1]
+    rw [hResTy] at hSub
+    have ⟨_, hwf0WT⟩ := isType_of_ne_sort (M.validity hSupf) (fun _ h => by cases h)
+    obtain ⟨_, hshape0, harity0, _⟩ := hasType_inv hwf0WT
+    have hcs0' : HasType env ctx cs (mkVec l (.wf l shape0 arity0) (subst arity0 a)) := by
+      have hty : subst (mkVec l (lift (.wf l shape0 arity0) 1 0) arity0) a =
+          mkVec l (.wf l shape0 arity0) (subst arity0 a) := by
+        simp only [subst, substAt_mkVec, substAt_lift1]
+      rwa [hty] at hcs0
+    have hSupfEq : DefEq env ctx (.supf l shape0 arity0 a cs) (.supf l shape arity a cs) :=
+      .congSupf (.refl a) (.refl cs) (.supf hl hshape0 harity0 ha0 hcs0') hSupf
+    exact .conv hSub (.trans (M.substValCong hSupfEq) hConv)
+  | congApp hs ih =>
+    obtain ⟨dom, cod, hf, ha, hConv⟩ := hasType_inv h
+    exact .conv (.app (ih hf) ha) hConv
+  | congFst hs ih =>
+    obtain ⟨aT, bT, hp, hConv⟩ := hasType_inv h
+    exact .conv (.fst (ih hp)) hConv
+  | congSnd hs ih =>
+    obtain ⟨aT, bT, hp, hConv⟩ := hasType_inv h
+    exact .conv (.snd (ih hp)) (.trans (M.substValCong (.symm (.congFst (.step hs)))) hConv)
+  | congElimEmpty hs ih =>
+    obtain ⟨ls, lm, hsc, hm, hConv⟩ := hasType_inv h
+    exact .conv (.elimEmpty (ih hsc) hm) (.trans (M.substValCong (.symm (.step hs))) hConv)
+  | congElimSEmpty hs ih =>
+    obtain ⟨ls, lm, hsc, hm, hConv⟩ := hasType_inv h
+    exact .conv (.elimSEmpty (ih hsc) hm) (.trans (M.substValCong (.symm (.step hs))) hConv)
+  | congElimNat hs ih =>
+    obtain ⟨lm, hm, hb, hst, hsc, hConv⟩ := hasType_inv h
+    exact .conv (.elimNat hm hb hst (ih hsc)) (.trans (M.substValCong (.symm (.step hs))) hConv)
+  | congCase hs ih =>
+    obtain ⟨lTy, rTy, lm, hsc, hm, hcl, hcr, hConv⟩ := hasType_inv h
+    exact .conv (.case (ih hsc) hm hcl hcr) (.trans (M.substValCong (.symm (.step hs))) hConv)
+  | congJ hs ih =>
+    obtain ⟨aTy, lhs, rhs, lm, heq, hm, hb, hConv⟩ := hasType_inv h
+    exact .conv (.j (ih heq) hm hb) (.trans (M.subst2ValCong (.refl _) (.symm (.step hs))) hConv)
+  | congElimSquash hs ih =>
+    obtain ⟨srcTy, lm, hsc, hm, hc, hConv⟩ := hasType_inv h
+    exact .conv (.elimSquash (ih hsc) hm hc) (.trans (.congSquash (M.substValCong (.symm (.step hs)))) hConv)
+  | congUnsquashEmpty hs ih =>
+    obtain ⟨l, hsc, hConv⟩ := hasType_inv h
+    exact .conv (.unsquashEmpty (ih hsc)) hConv
+  | congElimW hs ih =>
+    obtain ⟨shape, pos, lm, hsc, hm, hst, hConv⟩ := hasType_inv h
+    exact .conv (.elimW (ih hsc) hm hst) (.trans (M.substValCong (.symm (.step hs))) hConv)
+  | congElimWf hs ih =>
+    obtain ⟨l, shape, arity, lm, hsc, hm, hst, hConv⟩ := hasType_inv h
+    exact .conv (.elimWf (ih hsc) hm hst) (.trans (M.substValCong (.symm (.step hs))) hConv)
+
+/-- Multi-step subject reduction for `K0`. -/
+theorem subjectReduction {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {e e' ty : Expr}
+    (h : HasType env ctx e ty) (hr : Reduces env e e') : HasType env ctx e' ty := by
+  induction hr with
+  | refl => exact h
+  | step hs _ ih => exact ih (M.subjectReduction_step h hs)
+
+theorem isType_reduces {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b : Expr}
+    (h : IsType env ctx a) (hr : Reduces env a b) :
+    IsType env ctx b := by
+  rcases h with ⟨ty, ht⟩ | ⟨l, rfl⟩
+  · exact Or.inl ⟨ty, M.subjectReduction ht hr⟩
+  · rw [reduces_sort_eq hr]; exact Or.inr ⟨l, rfl⟩
+
+theorem wellTyped_reduces {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b : Expr}
+    (h : WellTyped env ctx a) (hr : Reduces env a b) :
+    WellTyped env ctx b :=
+  let ⟨ty, ht⟩ := h
+  ⟨ty, M.subjectReduction ht hr⟩
 
 end SoundnessMeta
 

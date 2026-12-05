@@ -275,7 +275,12 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         Node::Nat => Ok(sort(0)),
         Node::Zero | Node::NatLit(_) => Ok(rc(Node::Nat)),
         Node::Succ(n) => {
-            check(env, ctx, n, &rc(Node::Nat), budget)?;
+            let mut cur = n;
+            while let Node::Succ(inner) = &**cur {
+                budget.spend()?;
+                cur = inner;
+            }
+            check(env, ctx, cur, &rc(Node::Nat), budget)?;
             Ok(rc(Node::Nat))
         }
 

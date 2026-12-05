@@ -365,11 +365,24 @@ fn depth_limits_and_hash_consing_and_pruning() {
         Err(WireError::DepthLimit { max, .. }) if max == MAX_WIRE_DEPTH
     ));
 
-    // 2. Runtime Budget depth cap rejects overly nested terms cleanly without overflow.
+    // 2. Runtime Budget depth cap rejects overly nested terms cleanly without overflow,
+    //    while iterative `Succ`/`NatLit` peeling handles large unary naturals in O(1) depth.
     let env = Env::new();
     let mut ctx = Ctx::new();
     let mut tight = Budget::with_max_depth(100_000, 16);
-    assert_eq!(infer(&env, &mut ctx, &num(30), &mut tight), Err(Error::DepthLimit));
+    let mut deep_lam = var(0);
+    for _ in 0..30 {
+        deep_lam = lam(nat(), deep_lam);
+    }
+    assert_eq!(infer(&env, &mut ctx, &deep_lam, &mut tight), Err(Error::DepthLimit));
+    let mut nat_budget = Budget::with_max_depth(100_000, 16);
+    let big_unary = num(2500);
+    let big_lit = rc(Node::NatLit(2500));
+    assert_eq!(infer(&env, &mut ctx, &big_unary, &mut nat_budget), Ok(nat()));
+    assert_eq!(
+        is_def_eq(&env, &mut ctx, &big_lit, &big_unary, &nat(), &mut nat_budget),
+        Ok(true)
+    );
 
     // 3. Structural hash-consing deduplicates identical independently allocated subterms.
     let a = Decl { name: "a".into(), ty: nat(), body: Some(num(5)) };

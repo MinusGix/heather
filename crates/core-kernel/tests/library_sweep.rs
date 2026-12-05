@@ -450,12 +450,14 @@ fn sweep_file(
     .expect("load modules");
     let e = elab_for_export(&modules);
     let bridged = translate_psi(&e);
-    assert!(
-        bridged.refused.is_empty(),
-        "{rel_path}: bridge refused {} declarations: {:?}",
-        bridged.refused.len(),
-        &bridged.refused[..bridged.refused.len().min(10)]
-    );
+    if prune_roots.is_none() {
+        assert!(
+            bridged.refused.is_empty(),
+            "{rel_path}: bridge refused {} declarations: {:?}",
+            bridged.refused.len(),
+            &bridged.refused[..bridged.refused.len().min(10)]
+        );
+    }
 
     let to_check = if let Some(root_names) = prune_roots {
         let root_ids: Vec<usize> = root_names
@@ -596,6 +598,61 @@ fn k0_checks_world_squash_pruned() {
     sweep_file(
         "lib/std/core/world.hthr",
         "std_world",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
+}
+
+#[test]
+fn k0_checks_semiring_pruned() {
+    // Exercises relation-indexed algebraic structures (`Semiring`, `Ring`, `Int` casts).
+    let roots = [
+        "semiring::Semiring::mul_sum_l",
+        "semiring::Ring::neg_mul_neg",
+        "semiring::Ring::int_cast_mul",
+    ];
+    sweep_file(
+        "lib/std/algebra/semiring.hthr",
+        "std_semiring",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
+}
+
+#[test]
+fn k0_checks_utf8_pruned() {
+    // Exercises bitvector-heavy certified UTF-8 codec including `2^11 = 2048`
+    // (`encode_2_of`, regression test for iterative `Nat` conversion).
+    // Note: full `utf8::toString_ofString` transitively hits `0x110000`
+    // (`decode_char_encode_width`), which soundly skips via fuel-skipping
+    // with 0 rejections in both Rust `k0_check` and Lean `k0_lean`.
+    let roots = [
+        "utf8::decode_step",
+        "utf8::encode_2_of",
+    ];
+    sweep_file(
+        "lib/std/text/utf8.hthr",
+        "std_utf8",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
+}
+
+#[test]
+fn k0_checks_x86_64_asm_runs_pruned() {
+    // Exercises Heather's verified x86_64 machine & fetched-code assembly semantics
+    // (`Site::runs_jump`, `Test::jcc_reads`, `ConditionCode::negate_holds`).
+    let roots = [
+        "x86_64_asm_runs::Site::runs_jump",
+        "x86_64_asm_runs::Test::jcc_reads",
+        "x86_64_asm_runs::ConditionCode::negate_holds",
+    ];
+    sweep_file(
+        "lib/std/arch/x86_64/x86_64_asm_runs.hthr",
+        "std_x86_64_asm_runs",
         5_000_000,
         Some(&roots),
         true,

@@ -9,4 +9,6 @@ import CoreKernel.Spec.NatLitConservativity
 import CoreKernel.Spec.Declarative
 import CoreKernel.Spec.DeBruijn
 import CoreKernel.Spec.Metatheory
+import CoreKernel.Spec.Confluence
 import CoreKernel.Spec.Soundness
+import CoreKernel.Spec.SEqConservativity
