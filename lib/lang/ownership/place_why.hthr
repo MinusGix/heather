@@ -81,7 +81,7 @@ fn why_results(tys: Nat → Type, strs: Strs(tys), rs: List<Result>, i: Nat) →
     }
 }
 
-fn why_op(op: Prim) → Nat { match op { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8 } }
+fn why_op(op: Prim) → Nat { match op { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8, PUDiv => 9, PURem => 10 } }
 
 // Why `Stmt::fragment` answers `None`: `[fault, detail]`.
 fn why_stmt(st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → List<Nat> {

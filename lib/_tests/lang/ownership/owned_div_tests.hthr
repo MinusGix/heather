@@ -1,0 +1,85 @@
+// Word division and remainder in `owned fn`s
+// (issues/owned-div-rem-and-stack-arrays.md): `/` and `%` reflect to
+// `PUDiv` and `PURem`, placement guards the divide (`divide_nodes`), and
+// the bytes level's run answers Heather's total `udiv` and `urem`, a zero
+// divisor included (all ones and the dividend), at 64 bits and at a
+// narrow width held zero-extended.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_div;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+owned fn quot(a, b: u64) → u64 { a / b }
+
+owned fn modulo(a, b: u64) → u64 { a % b }
+
+// Narrow: `u32`s held zero-extended, divided at 64 bits and settled.
+owned fn quot32(a, b: u32) → u32 { a / b }
+
+owned fn modulo8(a, b: u8) → u8 { a % b }
+
+// A decimal digit and the rest of the number: the divisor a literal.
+owned fn last_digit(n: u64) → (d: u64, rest: u64) { (n % 10, n / 10) }
+
+theorem quot_ir(): quot::ir.body = Do(Stmt::Op(PUDiv, Arg(0), Arg(1)), Ret([Var::Loc(0)])) { refl }
+theorem modulo_ir(): modulo::ir.body = Do(Stmt::Op(PURem, Arg(0), Arg(1)), Ret([Var::Loc(0)])) { refl }
+
+theorem quot_checked(): owned::check_ok(quot::schema, quot::ir) = True { quot::checked }
+theorem quot_placed(): owned::place_ok(quot::schema, quot::ir) = True { quot::placed }
+theorem modulo_checked(): owned::check_ok(modulo::schema, modulo::ir) = True { modulo::checked }
+theorem modulo_placed(): owned::place_ok(modulo::schema, modulo::ir) = True { modulo::placed }
+theorem quot32_placed(): owned::place_ok(quot32::schema, quot32::ir) = True { quot32::placed }
+theorem modulo8_placed(): owned::place_ok(modulo8::schema, modulo8::ir) = True { modulo8::placed }
+theorem last_digit_placed(): owned::place_ok(last_digit::schema, last_digit::ir) = True { last_digit::placed }
+
+// The bytes level's run: the guard leaves a divisor that is not zero
+// alone, and at zero the answer is Heather's.
+theorem quot_runs(): runs(quot::schema, [quot::ir], 8, [word(1000), word(7)]) = answers(142) { refl }
+theorem modulo_runs(): runs(modulo::schema, [modulo::ir], 8, [word(1000), word(7)]) = answers(6) { refl }
+theorem quot_by_zero(): runs(quot::schema, [quot::ir], 8, [word(1000), word(0)]) = answers(18446744073709551615) { refl }
+theorem modulo_by_zero(): runs(modulo::schema, [modulo::ir], 8, [word(1000), word(0)]) = answers(1000) { refl }
+theorem quot_top(): runs(quot::schema, [quot::ir], 8, [word(18446744073709551615), word(2)]) = answers(9223372036854775807) { refl }
+theorem quot32_runs(): runs(quot32::schema, [quot32::ir], 8, [word(4294967295), word(16)]) = answers(268435455) { refl }
+theorem quot32_by_zero(): runs(quot32::schema, [quot32::ir], 8, [word(5), word(0)]) = answers(4294967295) { refl }
+theorem modulo8_runs(): runs(modulo8::schema, [modulo8::ir], 8, [word(200), word(7)]) = answers(4) { refl }
+theorem modulo8_by_zero(): runs(modulo8::schema, [modulo8::ir], 8, [word(200), word(0)]) = answers(200) { refl }
+
+// The meaning is Heather's own `/` and `%` (by evaluation of the source).
+theorem quot_meaning(): quot(1000, 0) = BitVec::all_ones() { refl }
+theorem modulo_meaning(): modulo(1000, 0) = BitVec::ofNat(1000) { refl }
+
+theorem quot_lowers(): lowers(quot::schema, [quot::ir]) = True { refl }
+theorem modulo_lowers(): lowers(modulo::schema, [modulo::ir]) = True { refl }
+theorem quot32_lowers(): lowers(quot32::schema, [quot32::ir]) = True { refl }
+theorem last_digit_lowers(): lowers(last_digit::schema, [last_digit::ir]) = True { refl }

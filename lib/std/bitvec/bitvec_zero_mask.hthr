@@ -1,0 +1,26 @@
+// A word's zero test as a mask, with no comparison and no branch
+// (issues/owned-div-rem-and-stack-arrays.md): the top bit of
+// `!y & (y - 1)` is set exactly where `y` is zero, since nothing else has
+// its own top bit clear and its predecessor's set. Placement guards a
+// divide with it (lib/lang/ownership/placement.hthr, `divide_guard`): the
+// divisor or'd with the bit is never zero, and is the divisor wherever that
+// is not zero. The complement is the xor with all ones, as the guard's
+// nodes compute it.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bv_decide;
+
+// The guard's bit, at 64 bits: one where the divisor is zero, else zero.
+fn zero_bit(y: BitVec(64)) → BitVec(64) { (BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63) }
+
+// The bit is one at zero, and elsewhere zero.
+theorem zero_bit_cases(y: BitVec(64)): (y.eq_bit(BitVec::ofNat(0)) || (BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63).eq_bit(BitVec::ofNat(0))) = True {
+    by bv_decide()
+}
+
+// The guarded divisor is never zero.
+theorem guarded_nonzero(y: BitVec(64)): (!(y.bor((BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63))).eq_bit(BitVec::ofNat(0))) = True {
+    by bv_decide()
+}

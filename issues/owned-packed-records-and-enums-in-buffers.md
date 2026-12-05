@@ -5,7 +5,7 @@ labels: [ownership,native,bytes-level,ergonomics]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 Today an `owned fn` that stores structured records or tagged values in a buffer
@@ -28,3 +28,7 @@ manually split them into parallel `List<u64>` arrays (`kinds`, `starts`,
 - [[owned-ergonomics-and-magick]]
 - [[holds-bytes-enum-payload]]
 - [[bytes-level-copy-and-halfwords]]
+
+## Log
+
+- 2026-12-05: Scoped (not started) in the div/rem round: owned's TypeDesc has only DList/DRecord/DOpaque (no enum shape), and match reflection takes only Bool/Decidable arms, so both halves need a new TypeDesc case plus checker, placement and stage-lemma arms in owned.hthr/placement_seam.hthr; the smallest slice is multi-arm match on a word tag lowered as an if-chain of equal64 tests (no new type), then flat records as strided List<u64> windows.

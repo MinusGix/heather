@@ -14,6 +14,7 @@ use std::process::{Command, Output};
 const KERNELS: &str = "examples/owned-native/kernels.hthr";
 const FILTERS: &str = "examples/owned-native/filters.hthr";
 const NESTED: &str = "examples/owned-native/nested.hthr";
+const ARITH: &str = "examples/owned-native/arith.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -269,6 +270,37 @@ fn owned_nested_loops_compile_certify_and_run() {
     }
     let stdout = compiled_in(NESTED, "count_up", &["--report", "--run", "--arg", "6"]);
     assert!(stdout.contains("ran: answer [6]"), "{stdout}");
+}
+
+// Word division and remainder (examples/owned-native/arith.hthr,
+// issues/owned-div-rem-and-stack-arrays.md): `/` and `%` by a divisor the
+// program reads are the machine's `DIV` behind placement's guard, so a zero
+// divisor answers Heather's total `udiv`/`urem` (all ones, the dividend)
+// instead of faulting; each certified with no axiom and run.
+#[test]
+fn owned_div_rem_compile_certify_and_run() {
+    let cases: [(&str, &[&str], &str); 8] = [
+        ("gcd", &["1071", "462"], "ran: answer [21]"),
+        // A zero divisor: Euclid's loop ends at once.
+        ("gcd", &["7", "0"], "ran: answer [7]"),
+        ("digit_sum", &["1234567"], "ran: answer [28]"),
+        ("digit_sum", &["18446744073709551615"], "ran: answer [87]"),
+        ("decimal_len", &["10000000000000000000"], "ran: answer [20]"),
+        // `u32`s divided in 64-bit registers: 100 / 7 + 100 % 7, and by zero
+        // `0xffffffff + 5` wrapped at 32 bits.
+        ("div32", &["100", "7"], "ran: answer [16]"),
+        ("div32", &["5", "0"], "ran: answer [4]"),
+        // `key % 5` over six keys; by zero each key is its own bucket.
+        ("buckets", &["zeros:5", "3,8,13,21,34,55", "6", "5"], "ran: counts = [1, 1, 0, 3, 1]"),
+    ];
+    for (function, args, want) in cases {
+        let mut flags = vec!["--report", "--run"];
+        for a in args { flags.extend(["--arg", a]); }
+        let stdout = compiled_in(ARITH, function, &flags);
+        assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
+    }
+    let stdout = compiled_in(ARITH, "buckets", &["--report", "--run", "--arg", "zeros:5", "--arg", "1,2,3", "--arg", "3", "--arg", "0"]);
+    assert!(stdout.contains("ran: counts = [0, 1, 1, 1, 0]"), "{stdout}");
 }
 
 // A recursion's guarded calls stop at the floor: with too little stack

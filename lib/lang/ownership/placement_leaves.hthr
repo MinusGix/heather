@@ -17,6 +17,9 @@ import pair;
 import bitvec;
 import bitvec_nat;
 import bitvec_resize;
+import bitvec_div;
+import bitvec_div_resize;
+import bitvec_zero_mask;
 import span_set;
 import store;
 import atom;
@@ -34,6 +37,7 @@ import bytes_memory;
 import bytes_level;
 import function_ir;
 import function_ir_eval;
+import function_ir_operation;
 import function_ir_state;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -608,6 +612,7 @@ fn Prim::wide(self op: Prim, bits: Nat, x, y: BitVec(64)) → BitVec(64) {
         PAdd => Width::op(WBits(64), op, x, y), PSub => Width::op(WBits(64), op, x, y), PMul => Width::op(WBits(64), op, x, y),
         PAnd => Width::op(WBits(64), op, x, y), POr => Width::op(WBits(64), op, x, y), PXor => Width::op(WBits(64), op, x, y),
         PShl(_) => Width::op(WBits(64), op, x, y), PShr(_) => Width::op(WBits(64), op, x, y),
+        PUDiv => Width::op(WBits(64), op, x, y), PURem => Width::op(WBits(64), op, x, y),
     }
 }
 
@@ -636,7 +641,17 @@ theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b
                 trans(cong_fn(λ (z: BitVec(b)) => z.bor((x.resize(64).shift_left(b - k)).resize(b)), hi),
                     cong_fn(λ (z: BitVec(b)) => x.shift_right(k).bor(z), lo)))
         },
+        PUDiv => BitVec::resize_udiv(b, 64, fits, x, y),
+        PURem => BitVec::resize_urem(b, 64, fits, x, y),
     }
+}
+
+// Whether an operation's 64-bit node divides, which requires its divisor
+// not to be zero: placement emits a guard before it (`divide_nodes`), never
+// the node alone.
+fn Prim::divides(self op: Prim) → Bool {
+    match op { PUDiv => True, PURem => True, PAdd => False, PSub => False, PMul => False, PAnd => False, POr => False, PXor => False,
+        PShl(_) => False, PShr(_) => False, PRotr(_) => False }
 }
 
 // An operation's 64-bit node: its output the operation on its operands.
@@ -646,24 +661,27 @@ record NodeRan(blocks: Blocks, c: Config, nd: Node, next: Nat, r: BitVec(64)) {
     at64: value(64) = r,
 }
 
-theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat):
+theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat, total: op.divides() = False):
     NodeRan(blocks, c, op.node64(next, ta, tb), next, Width::op(WBits(64), op, c.locals.word(ta), c.locals.word(tb)))
 {
     let ws = c.locals.words;
-    match op as λ o2 => NodeRan(blocks, c, o2.node64(next, ta, tb), next, Width::op(WBits(64), o2, c.locals.word(ta), c.locals.word(tb))) {
+    match op as λ o2 => o2.divides() = False → NodeRan(blocks, c, o2.node64(next, ta, tb), next, Width::op(WBits(64), o2, c.locals.word(ta), c.locals.word(tb))) {
         // FunctionIR's `Apply(Mul, …)`: the low word of the product, which
         // requires nothing of its operands.
-        PMul => NodeRan(value := λ w => ws(w, ta).mul(ws(w, tb)), step := refl, at64 := refl),
-        PAdd => NodeRan(value := λ w => ws(w, ta).add(ws(w, tb)), step := refl, at64 := refl),
-        PSub => NodeRan(value := λ w => ws(w, ta).sub(ws(w, tb)), step := refl, at64 := refl),
-        PAnd => NodeRan(value := λ w => ws(w, ta).band(ws(w, tb)), step := refl, at64 := refl),
-        POr => NodeRan(value := λ w => ws(w, ta).bor(ws(w, tb)), step := refl, at64 := refl),
-        PXor => NodeRan(value := λ w => ws(w, ta).bxor(ws(w, tb)), step := refl, at64 := refl),
-        PShl(k) => NodeRan(value := λ w => ws(w, ta).shift_left(k), step := refl, at64 := refl),
-        PShr(k) => NodeRan(value := λ w => ws(w, ta).shift_right(k), step := refl, at64 := refl),
+        PMul => λ _ => NodeRan(value := λ w => ws(w, ta).mul(ws(w, tb)), step := refl, at64 := refl),
+        PAdd => λ _ => NodeRan(value := λ w => ws(w, ta).add(ws(w, tb)), step := refl, at64 := refl),
+        PSub => λ _ => NodeRan(value := λ w => ws(w, ta).sub(ws(w, tb)), step := refl, at64 := refl),
+        PAnd => λ _ => NodeRan(value := λ w => ws(w, ta).band(ws(w, tb)), step := refl, at64 := refl),
+        POr => λ _ => NodeRan(value := λ w => ws(w, ta).bor(ws(w, tb)), step := refl, at64 := refl),
+        PXor => λ _ => NodeRan(value := λ w => ws(w, ta).bxor(ws(w, tb)), step := refl, at64 := refl),
+        PShl(k) => λ _ => NodeRan(value := λ w => ws(w, ta).shift_left(k), step := refl, at64 := refl),
+        PShr(k) => λ _ => NodeRan(value := λ w => ws(w, ta).shift_right(k), step := refl, at64 := refl),
         // Not what placement emits for a rotation (`Prim::nodes`).
-        PRotr(k) => NodeRan(value := λ w => ws(w, ta).rotr(k), step := refl, at64 := refl),
-    }
+        PRotr(k) => λ _ => NodeRan(value := λ w => ws(w, ta).rotr(k), step := refl, at64 := refl),
+        // A divide alone may meet a zero divisor: placement guards it.
+        PUDiv => λ never => absurd(never),
+        PURem => λ never => absurd(never),
+    }(total)
 }
 
 // What an operation's code leaves: only ids at or past `next` set, and the
@@ -677,10 +695,10 @@ record OpRan(blocks: Blocks, c: Config, is: List<Instr>, next, out: Nat, r: BitV
 }
 
 // One node: its output set, nothing under it touched.
-theorem one_node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat):
+theorem one_node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat, total: op.divides() = False):
     OpRan(blocks, c, [Compute(op.node64(next, ta, tb))], next, next, Width::op(WBits(64), op, c.locals.word(ta), c.locals.word(tb)))
 {
-    let nr = node_runs(blocks, c, op, next, ta, tb);
+    let nr = node_runs(blocks, c, op, next, ta, tb, total);
     OpRan(l2 := Locals(Valuation::set(c.locals.words, next, nr.value), c.locals.refs),
         run := cong_fn(λ (q: Option<Config>) => q.and_then(λ (after: Config) => run_instrs(blocks, Nil, after)), nr.step),
         agree := Locals::agree_set(c.locals, next, nr.value, next, Nat::le_refl(next)), past := Nat::le_refl(next),
@@ -719,20 +737,245 @@ theorem rotr_nodes_run(blocks: Blocks, c: Config, k, bits, next, ta: Nat, lt: ta
             trans(cong_fn(λ (z: BitVec(64)) => z.bor(w2(64, next + 1)), at_next), cong_fn(λ (z: BitVec(64)) => ws(64, ta).shift_right(k).bor(z), at_next1))))
 }
 
+// ---------------------------------------------------------------------------
+// A guarded divide (`divide_nodes`)
+
+theorem zero_bit_of_nonzero(y: BitVec(64), h: y.eq_bit(BitVec::ofNat(0)) = False): zero_bit(y) = BitVec::ofNat(0) {
+    BitVec::eq_of_eq_bit(64, zero_bit(y), BitVec::ofNat(0), j(h, λ v _ => (v || zero_bit(y).eq_bit(BitVec::ofNat(0))) = True, zero_bit_cases(y)))
+}
+
+// The quotient by the guarded divisor or'd with the mask is the quotient:
+// all ones by zero (`BitVec::udiv_zero`).
+theorem udiv_patched(x, y: BitVec(64)): (x.udiv(y.bor(zero_bit(y)))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(y))) = x.udiv(y) {
+    (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (x.udiv(y.bor(zero_bit(y)))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(y))) = x.udiv(y) {
+        True => λ h => {
+            let at: ((x.udiv(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64)))) = x.udiv(BitVec::ofNat(0, n := 64))) = {
+                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) = refl;
+                let q = x.udiv(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))));
+                trans(cong_fn(λ (m: BitVec(64)) => q.bor(m), all), trans(BitVec::bor_all_ones_r(64, q), sym(BitVec::udiv_zero(64, x))))
+            };
+            j(sym(BitVec::eq_of_eq_bit(64, y, BitVec::ofNat(0, n := 64), h)), λ v _ => (x.udiv(v.bor(zero_bit(v)))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(v))) = x.udiv(v), at)
+        },
+        False => λ h => {
+            let at: ((x.udiv(y.bor(BitVec::ofNat(0, n := 64)))).bor(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(0, n := 64))) = x.udiv(y)) =
+                trans(cong_args(λ (q: BitVec(64)) (m: BitVec(64)) => q.bor(m), cong_fn(λ (d: BitVec(64)) => x.udiv(d), BitVec::bor_zero_r(64, y)),
+                    BitVec::sub_zero(64, BitVec::ofNat(0, n := 64))), BitVec::bor_zero_r(64, x.udiv(y)));
+            j(sym(zero_bit_of_nonzero(y, h)), λ v _ => (x.udiv(y.bor(v))).bor(BitVec::ofNat(0, n := 64).sub(v)) = x.udiv(y), at)
+        },
+    })(refl)
+}
+
+// The remainder by the guarded divisor or'd with the dividend masked is the
+// remainder: the dividend by zero (`BitVec::urem_zero`), where the
+// remainder by one is zero.
+theorem urem_patched(x, y: BitVec(64)): (x.urem(y.bor(zero_bit(y)))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(y)))) = x.urem(y) {
+    (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (x.urem(y.bor(zero_bit(y)))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(y)))) = x.urem(y) {
+        True => λ h => {
+            let at: ((x.urem(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))))) = x.urem(BitVec::ofNat(0, n := 64))) = {
+                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) = refl;
+                let one: (BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::ofNat(1, n := 64)) = refl;
+                let r0: (x.urem(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64)))) = BitVec::zero()) =
+                    trans(cong_fn(λ (d: BitVec(64)) => x.urem(d), one), BitVec::urem_of_toNat_one(64, x, BitVec::ofNat(1, n := 64), refl));
+                let kept: (x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64)))) = x) = trans(cong_fn(λ (m: BitVec(64)) => x.band(m), all), BitVec::band_all_ones_r(64, x));
+                trans(cong_args(λ (r: BitVec(64)) (t: BitVec(64)) => r.bor(t), r0, kept), trans(BitVec::bor_zero_l(64, x), sym(BitVec::urem_zero(64, x))))
+            };
+            j(sym(BitVec::eq_of_eq_bit(64, y, BitVec::ofNat(0, n := 64), h)), λ v _ => (x.urem(v.bor(zero_bit(v)))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(v)))) = x.urem(v), at)
+        },
+        False => λ h => {
+            let gone: (x.band(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(0, n := 64))) = BitVec::zero()) = trans(cong_fn(λ (m: BitVec(64)) => x.band(m), BitVec::sub_zero(64, BitVec::ofNat(0, n := 64))), BitVec::band_zero_r(64, x));
+            let at: ((x.urem(y.bor(BitVec::ofNat(0, n := 64)))).bor(x.band(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(0, n := 64)))) = x.urem(y)) =
+                trans(cong_args(λ (r: BitVec(64)) (t: BitVec(64)) => r.bor(t), cong_fn(λ (d: BitVec(64)) => x.urem(d), BitVec::bor_zero_r(64, y)), gone),
+                    BitVec::bor_zero_r(64, x.urem(y)));
+            j(sym(zero_bit_of_nonzero(y, h)), λ v _ => (x.urem(y.bor(v))).bor(x.band(BitVec::ofNat(0, n := 64).sub(v))) = x.urem(y), at)
+        },
+    })(refl)
+}
+
+// The guard and the divide (`divide_nodes`) run from `c`: the ten ids
+// from `next` set, nothing under it touched, and at `next + 8` the
+// operation on the dividend and the guarded divisor, at `next + 9` the mask.
+record DivideRan(blocks: Blocks, c: Config, op: Operation, next, ta, tb: Nat) {
+    words: Valuation(),
+    run: run_instrs(blocks, divide_nodes(op, next, ta, tb), c) = Some(Config(Locals(words, c.locals.refs), c.memory, c.io)),
+    agree: Locals::Agree(c.locals, Locals(words, c.locals.refs), next),
+    dividend: words(64, ta) = c.locals.word(ta),
+    result: words(64, next + 8) = op.run(c.locals.word(ta), c.locals.word(tb).bor(zero_bit(c.locals.word(tb)))),
+    mask: words(64, next + 9) = BitVec::ofNat(0, n := 64).sub(zero_bit(c.locals.word(tb))),
+}
+
+theorem divide_runs(blocks: Blocks, c: Config, op: Operation, next, ta, tb: Nat, la: ta < next, lb: tb < next,
+    guarded: (y: BitVec(64)) → op.requires_bit(c.locals.word(ta), y.bor(zero_bit(y))) = True): DivideRan(blocks, c, op, next, ta, tb)
+{
+    let ws = c.locals.words;
+    let rf = c.locals.refs;
+    let n0 = Const(64, next, 0);
+    let w1 = Valuation::set(ws, next, n0.value(ws));
+    let n1 = Const(64, next + 1, 1);
+    let w2 = Valuation::set(w1, next + 1, n1.value(w1));
+    let n2 = Const(64, next + 2, 18446744073709551615);
+    let w3 = Valuation::set(w2, next + 2, n2.value(w2));
+    let n3 = function_ir::Sub(64, next + 3, tb, next + 1);
+    let w4 = Valuation::set(w3, next + 3, n3.value(w3));
+    let n4 = BitXor(64, next + 4, next + 2, tb);
+    let w5 = Valuation::set(w4, next + 4, n4.value(w4));
+    let n5 = BitAnd(64, next + 5, next + 4, next + 3);
+    let w6 = Valuation::set(w5, next + 5, n5.value(w5));
+    let n6 = LogicalShiftRight(64, next + 6, next + 5, 63);
+    let w7 = Valuation::set(w6, next + 6, n6.value(w6));
+    let n7 = BitOr(64, next + 7, tb, next + 6);
+    let w8 = Valuation::set(w7, next + 7, n7.value(w7));
+    let n8 = Apply(op, 64, next + 8, ta, next + 7);
+    let w9 = Valuation::set(w8, next + 8, n8.value(w8));
+    let n9 = function_ir::Sub(64, next + 9, next, next + 6);
+    let w10 = Valuation::set(w9, next + 9, n9.value(w9));
+    let x = ws(64, ta);
+    let y = ws(64, tb);
+    let y0: (ws(64, tb) = y) = refl;
+    let y1: (w1(64, tb) = y) = trans(Valuation::set_other(ws, next, n0.value(ws), 64, tb, λ h => { omega(lb, h) }), y0);
+    let y2: (w2(64, tb) = y) = trans(Valuation::set_other(w1, next + 1, n1.value(w1), 64, tb, λ h => { omega(lb, h) }), y1);
+    let y3: (w3(64, tb) = y) = trans(Valuation::set_other(w2, next + 2, n2.value(w2), 64, tb, λ h => { omega(lb, h) }), y2);
+    let y4: (w4(64, tb) = y) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, tb, λ h => { omega(lb, h) }), y3);
+    let y5: (w5(64, tb) = y) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, tb, λ h => { omega(lb, h) }), y4);
+    let y6: (w6(64, tb) = y) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, tb, λ h => { omega(lb, h) }), y5);
+    let y7: (w7(64, tb) = y) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, tb, λ h => { omega(lb, h) }), y6);
+    let y8: (w8(64, tb) = y) = trans(Valuation::set_other(w7, next + 7, n7.value(w7), 64, tb, λ h => { omega(lb, h) }), y7);
+    let x0: (ws(64, ta) = x) = refl;
+    let x1: (w1(64, ta) = x) = trans(Valuation::set_other(ws, next, n0.value(ws), 64, ta, λ h => { omega(la, h) }), x0);
+    let x2: (w2(64, ta) = x) = trans(Valuation::set_other(w1, next + 1, n1.value(w1), 64, ta, λ h => { omega(la, h) }), x1);
+    let x3: (w3(64, ta) = x) = trans(Valuation::set_other(w2, next + 2, n2.value(w2), 64, ta, λ h => { omega(la, h) }), x2);
+    let x4: (w4(64, ta) = x) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, ta, λ h => { omega(la, h) }), x3);
+    let x5: (w5(64, ta) = x) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, ta, λ h => { omega(la, h) }), x4);
+    let x6: (w6(64, ta) = x) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, ta, λ h => { omega(la, h) }), x5);
+    let x7: (w7(64, ta) = x) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, ta, λ h => { omega(la, h) }), x6);
+    let x8: (w8(64, ta) = x) = trans(Valuation::set_other(w7, next + 7, n7.value(w7), 64, ta, λ h => { omega(la, h) }), x7);
+    let x9: (w9(64, ta) = x) = trans(Valuation::set_other(w8, next + 8, n8.value(w8), 64, ta, λ h => { omega(la, h) }), x8);
+    let x10: (w10(64, ta) = x) = trans(Valuation::set_other(w9, next + 9, n9.value(w9), 64, ta, λ h => { omega(la, h) }), x9);
+    let z1: (w1(64, next) = BitVec::ofNat(0, n := 64)) = Valuation::set_here(ws, next, n0.value(ws), 64);
+    let z2: (w2(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w1, next + 1, n1.value(w1), 64, next, λ h => { omega(h) }), z1);
+    let z3: (w3(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w2, next + 2, n2.value(w2), 64, next, λ h => { omega(h) }), z2);
+    let z4: (w4(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next, λ h => { omega(h) }), z3);
+    let z5: (w5(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next, λ h => { omega(h) }), z4);
+    let z6: (w6(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next, λ h => { omega(h) }), z5);
+    let z7: (w7(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, next, λ h => { omega(h) }), z6);
+    let z8: (w8(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w7, next + 7, n7.value(w7), 64, next, λ h => { omega(h) }), z7);
+    let z9: (w9(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w8, next + 8, n8.value(w8), 64, next, λ h => { omega(h) }), z8);
+    let z10: (w10(64, next) = BitVec::ofNat(0, n := 64)) = trans(Valuation::set_other(w9, next + 9, n9.value(w9), 64, next, λ h => { omega(h) }), z9);
+    let o2: (w2(64, next + 1) = BitVec::ofNat(1, n := 64)) = Valuation::set_here(w1, next + 1, n1.value(w1), 64);
+    let o3: (w3(64, next + 1) = BitVec::ofNat(1, n := 64)) = trans(Valuation::set_other(w2, next + 2, n2.value(w2), 64, next + 1, λ h => { omega(h) }), o2);
+    let o4: (w4(64, next + 1) = BitVec::ofNat(1, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next + 1, λ h => { omega(h) }), o3);
+    let a3: (w3(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = Valuation::set_here(w2, next + 2, n2.value(w2), 64);
+    let a4: (w4(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next + 2, λ h => { omega(h) }), a3);
+    let a5: (w5(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next + 2, λ h => { omega(h) }), a4);
+    let p4: (w4(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_here(w3, next + 3, n3.value(w3), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.sub(b), y3, o3));
+    let p5: (w5(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next + 3, λ h => { omega(h) }), p4);
+    let p6: (w6(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next + 3, λ h => { omega(h) }), p5);
+    let c5: (w5(64, next + 4) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y)) = trans(Valuation::set_here(w4, next + 4, n4.value(w4), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bxor(b), a4, y4));
+    let c6: (w6(64, next + 4) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y)) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next + 4, λ h => { omega(h) }), c5);
+    let u6: (w6(64, next + 5) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_here(w5, next + 5, n5.value(w5), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), c5, p5));
+    let u7: (w7(64, next + 5) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, next + 5, λ h => { omega(h) }), u6);
+    let e7: (w7(64, next + 6) = zero_bit(y)) = trans(Valuation::set_here(w6, next + 6, n6.value(w6), 64), cong_fn(λ (a: BitVec(64)) => a.shift_right(63), u6));
+    let e8: (w8(64, next + 6) = zero_bit(y)) = trans(Valuation::set_other(w7, next + 7, n7.value(w7), 64, next + 6, λ h => { omega(h) }), e7);
+    let e9: (w9(64, next + 6) = zero_bit(y)) = trans(Valuation::set_other(w8, next + 8, n8.value(w8), 64, next + 6, λ h => { omega(h) }), e8);
+    let e10: (w10(64, next + 6) = zero_bit(y)) = trans(Valuation::set_other(w9, next + 9, n9.value(w9), 64, next + 6, λ h => { omega(h) }), e9);
+    let d8: (w8(64, next + 7) = y.bor(zero_bit(y))) = trans(Valuation::set_here(w7, next + 7, n7.value(w7), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bor(b), y7, e7));
+    let q9: (w9(64, next + 8) = op.run(x, y.bor(zero_bit(y)))) = trans(Valuation::set_here(w8, next + 8, n8.value(w8), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => op.run(a, b), x8, d8));
+    let q10: (w10(64, next + 8) = op.run(x, y.bor(zero_bit(y)))) = trans(Valuation::set_other(w9, next + 9, n9.value(w9), 64, next + 8, λ h => { omega(h) }), q9);
+    let m10: (w10(64, next + 9) = BitVec::ofNat(0, n := 64).sub(zero_bit(y))) = trans(Valuation::set_here(w9, next + 9, n9.value(w9), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.sub(b), z9, e9));
+    // The divide's requirement at the guarded divisor.
+    let def: (n8.defined(w8) = True) = j(sym(cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => op.requires_bit(a, b), x8, d8)),
+        λ v _ => v = True, guarded(y));
+    let c8 = Config(Locals(w8, rf), c.memory, c.io);
+    let c9 = Config(Locals(w9, rf), c.memory, c.io);
+    let c10 = Config(Locals(w10, rf), c.memory, c.io);
+    let first: (run_instrs(blocks, divide_guard(next, tb), c) = Some(c8)) = refl;
+    let rest: (run_instrs(blocks, [Compute(n8), Compute(n9)], c8) = Some(c10)) =
+        j(sym(def), λ v _ => (match v as λ _ => Option<Config> { False => None, True => Some(c9) })
+            .and_then(λ (after: Config) => run_instrs(blocks, [Compute(n9)], after)) = Some(c10), refl);
+    let g1: Locals::Agree(c.locals, Locals(w1, rf), next) = Locals::agree_set(c.locals, next, n0.value(ws), next, Nat::le_refl(next));
+    let g2: Locals::Agree(Locals(w1, rf), Locals(w2, rf), next) = Locals::agree_set(Locals(w1, rf), next + 1, n1.value(w1), next, { omega });
+    let g3: Locals::Agree(Locals(w2, rf), Locals(w3, rf), next) = Locals::agree_set(Locals(w2, rf), next + 2, n2.value(w2), next, { omega });
+    let g4: Locals::Agree(Locals(w3, rf), Locals(w4, rf), next) = Locals::agree_set(Locals(w3, rf), next + 3, n3.value(w3), next, { omega });
+    let g5: Locals::Agree(Locals(w4, rf), Locals(w5, rf), next) = Locals::agree_set(Locals(w4, rf), next + 4, n4.value(w4), next, { omega });
+    let g6: Locals::Agree(Locals(w5, rf), Locals(w6, rf), next) = Locals::agree_set(Locals(w5, rf), next + 5, n5.value(w5), next, { omega });
+    let g7: Locals::Agree(Locals(w6, rf), Locals(w7, rf), next) = Locals::agree_set(Locals(w6, rf), next + 6, n6.value(w6), next, { omega });
+    let g8: Locals::Agree(Locals(w7, rf), Locals(w8, rf), next) = Locals::agree_set(Locals(w7, rf), next + 7, n7.value(w7), next, { omega });
+    let g9: Locals::Agree(Locals(w8, rf), Locals(w9, rf), next) = Locals::agree_set(Locals(w8, rf), next + 8, n8.value(w8), next, { omega });
+    let g10: Locals::Agree(Locals(w9, rf), Locals(w10, rf), next) = Locals::agree_set(Locals(w9, rf), next + 9, n9.value(w9), next, { omega });
+    DivideRan(words := w10,
+        run := run_then(blocks, divide_guard(next, tb), [Compute(n8), Compute(n9)], c, c8, c10, first, rest),
+        agree := Locals::agree_trans(c.locals, Locals(w1, rf), Locals(w10, rf), next, g1, Locals::agree_trans(Locals(w1, rf), Locals(w2, rf), Locals(w10, rf), next, g2, Locals::agree_trans(Locals(w2, rf), Locals(w3, rf), Locals(w10, rf), next, g3, Locals::agree_trans(Locals(w3, rf), Locals(w4, rf), Locals(w10, rf), next, g4, Locals::agree_trans(Locals(w4, rf), Locals(w5, rf), Locals(w10, rf), next, g5, Locals::agree_trans(Locals(w5, rf), Locals(w6, rf), Locals(w10, rf), next, g6, Locals::agree_trans(Locals(w6, rf), Locals(w7, rf), Locals(w10, rf), next, g7, Locals::agree_trans(Locals(w7, rf), Locals(w8, rf), Locals(w10, rf), next, g8, Locals::agree_trans(Locals(w8, rf), Locals(w9, rf), Locals(w10, rf), next, g9, g10))))))))),
+        dividend := x10, result := q10, mask := m10)
+}
+
+// A quotient's nodes: the guarded divide, then the quotient or'd with the
+// mask at `next + 10`, which is `udiv` at every divisor.
+theorem udiv_nodes_run(blocks: Blocks, c: Config, next, ta, tb: Nat, la: ta < next, lb: tb < next):
+    OpRan(blocks, c, PUDiv.nodes(64, next, ta, tb), next, next + 10, c.locals.word(ta).udiv(c.locals.word(tb)))
+{
+    let dr = divide_runs(blocks, c, UDiv, next, ta, tb, la, lb, guarded_nonzero);
+    let w10 = dr.words;
+    let rf = c.locals.refs;
+    let n10 = BitOr(64, next + 10, next + 8, next + 9);
+    let w11 = Valuation::set(w10, next + 10, n10.value(w10));
+    let c10 = Config(Locals(w10, rf), c.memory, c.io);
+    let c11 = Config(Locals(w11, rf), c.memory, c.io);
+    let last: (run_instrs(blocks, [Compute(n10)], c10) = Some(c11)) = refl;
+    let out: (w11(64, next + 10) = c.locals.word(ta).udiv(c.locals.word(tb))) = trans(Valuation::set_here(w10, next + 10, n10.value(w10), 64),
+        trans(cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bor(b), dr.result, dr.mask), udiv_patched(c.locals.word(ta), c.locals.word(tb))));
+    OpRan(l2 := Locals(w11, rf), run := run_then(blocks, divide_nodes(UDiv, next, ta, tb), [Compute(n10)], c, c10, c11, dr.run, last),
+        agree := Locals::agree_trans(c.locals, Locals(w10, rf), Locals(w11, rf), next, dr.agree,
+            Locals::agree_set(Locals(w10, rf), next + 10, n10.value(w10), next, { omega })),
+        past := { omega }, word := out)
+}
+
+// A remainder's nodes: the guarded divide, the dividend masked at
+// `next + 10`, and the remainder or'd with it at `next + 11`, which is
+// `urem` at every divisor.
+theorem urem_nodes_run(blocks: Blocks, c: Config, next, ta, tb: Nat, la: ta < next, lb: tb < next):
+    OpRan(blocks, c, PURem.nodes(64, next, ta, tb), next, next + 11, c.locals.word(ta).urem(c.locals.word(tb)))
+{
+    let dr = divide_runs(blocks, c, URem, next, ta, tb, la, lb, guarded_nonzero);
+    let w10 = dr.words;
+    let rf = c.locals.refs;
+    let n10 = BitAnd(64, next + 10, ta, next + 9);
+    let w11 = Valuation::set(w10, next + 10, n10.value(w10));
+    let n11 = BitOr(64, next + 11, next + 8, next + 10);
+    let w12 = Valuation::set(w11, next + 11, n11.value(w11));
+    let c10 = Config(Locals(w10, rf), c.memory, c.io);
+    let c12 = Config(Locals(w12, rf), c.memory, c.io);
+    let last: (run_instrs(blocks, [Compute(n10), Compute(n11)], c10) = Some(c12)) = refl;
+    let x = c.locals.word(ta);
+    let y = c.locals.word(tb);
+    let t11: (w11(64, next + 10) = x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(y)))) = trans(Valuation::set_here(w10, next + 10, n10.value(w10), 64),
+        cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), dr.dividend, dr.mask));
+    let r11: (w11(64, next + 8) = x.urem(y.bor(zero_bit(y)))) =
+        trans(Valuation::set_other(w10, next + 10, n10.value(w10), 64, next + 8, λ h => { omega(h) }), dr.result);
+    let out: (w12(64, next + 11) = x.urem(y)) = trans(Valuation::set_here(w11, next + 11, n11.value(w11), 64),
+        trans(cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bor(b), r11, t11), urem_patched(x, y)));
+    let a11: Locals::Agree(Locals(w10, rf), Locals(w11, rf), next) = Locals::agree_set(Locals(w10, rf), next + 10, n10.value(w10), next, { omega });
+    let a12: Locals::Agree(Locals(w11, rf), Locals(w12, rf), next) = Locals::agree_set(Locals(w11, rf), next + 11, n11.value(w11), next, { omega });
+    OpRan(l2 := Locals(w12, rf), run := run_then(blocks, divide_nodes(URem, next, ta, tb), [Compute(n10), Compute(n11)], c, c10, c12, dr.run, last),
+        agree := Locals::agree_trans(c.locals, Locals(w10, rf), Locals(w12, rf), next, dr.agree,
+            Locals::agree_trans(Locals(w10, rf), Locals(w11, rf), Locals(w12, rf), next, a11, a12)),
+        past := { omega }, word := out)
+}
+
 // An operation's nodes: its top id, at or past `next`, holds `Prim::wide`.
-theorem nodes_run(blocks: Blocks, c: Config, op: Prim, bits, next, ta, tb: Nat, lt: ta < next):
+theorem nodes_run(blocks: Blocks, c: Config, op: Prim, bits, next, ta, tb: Nat, lt: ta < next, ltb: tb < next):
     OpRan(blocks, c, op.nodes(bits, next, ta, tb), next, op.top(next), op.wide(bits, c.locals.word(ta), c.locals.word(tb)))
 {
     match op as λ o => OpRan(blocks, c, o.nodes(bits, next, ta, tb), next, o.top(next), o.wide(bits, c.locals.word(ta), c.locals.word(tb))) {
         PRotr(k) => rotr_nodes_run(blocks, c, k, bits, next, ta, lt),
-        PAdd => one_node_runs(blocks, c, PAdd, next, ta, tb),
-        PSub => one_node_runs(blocks, c, PSub, next, ta, tb),
-        PMul => one_node_runs(blocks, c, PMul, next, ta, tb),
-        PAnd => one_node_runs(blocks, c, PAnd, next, ta, tb),
-        POr => one_node_runs(blocks, c, POr, next, ta, tb),
-        PXor => one_node_runs(blocks, c, PXor, next, ta, tb),
-        PShl(k) => one_node_runs(blocks, c, PShl(k), next, ta, tb),
-        PShr(k) => one_node_runs(blocks, c, PShr(k), next, ta, tb),
+        PAdd => one_node_runs(blocks, c, PAdd, next, ta, tb, refl),
+        PSub => one_node_runs(blocks, c, PSub, next, ta, tb, refl),
+        PMul => one_node_runs(blocks, c, PMul, next, ta, tb, refl),
+        PAnd => one_node_runs(blocks, c, PAnd, next, ta, tb, refl),
+        POr => one_node_runs(blocks, c, POr, next, ta, tb, refl),
+        PXor => one_node_runs(blocks, c, PXor, next, ta, tb, refl),
+        PShl(k) => one_node_runs(blocks, c, PShl(k), next, ta, tb, refl),
+        PShr(k) => one_node_runs(blocks, c, PShr(k), next, ta, tb, refl),
+        PUDiv => udiv_nodes_run(blocks, c, next, ta, tb, lt, ltb),
+        PURem => urem_nodes_run(blocks, c, next, ta, tb, lt, ltb),
     }
 }
 
@@ -768,10 +1011,10 @@ theorem settle_runs(blocks: Blocks, c: Config, b, src: Nat, r: BitVec(64), at: c
 }
 
 // An operation's code (`op_code`): its nodes, then their top settled.
-theorem op_runs(blocks: Blocks, c: Config, op: Prim, b, next, ta, tb: Nat, lt: ta < next):
+theorem op_runs(blocks: Blocks, c: Config, op: Prim, b, next, ta, tb: Nat, lt: ta < next, ltb: tb < next):
     OpRan(blocks, c, op_code(op, b, next, ta, tb), next, op_id(op, b, next), (op.wide(b, c.locals.word(ta), c.locals.word(tb))).resize(b).resize(64))
 {
-    let nr = nodes_run(blocks, c, op, b, next, ta, tb, lt);
+    let nr = nodes_run(blocks, c, op, b, next, ta, tb, lt, ltb);
     let c1 = Config(nr.l2, c.memory, c.io);
     let sr = settle_runs(blocks, c1, b, op.top(next), op.wide(b, c.locals.word(ta), c.locals.word(tb)), nr.word);
     OpRan(l2 := sr.l2, run := run_then(blocks, op.nodes(b, next, ta, tb), settle(b, op.top(next), op.top(next) + 1), c, c1, Config(sr.l2, c.memory, c.io), nr.run, sr.run),
@@ -811,7 +1054,8 @@ theorem op_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Cal
         let ol = op_lowers(tys, strs, inj, m.heap, bits, s, sz, op, dx, dy, trans(wsa.code, ca), trans(wsb.code, cb));
         let out = op_id(op, bits, next);
         let lt: (ta.id < next) = slot_below(e, next, rel.below, a, sa, ga, ta, word_mem(sa, ta, wa));
-        let orun = op_runs(blocks, c, op, bits, next, ta.id, tb.id, lt);
+        let ltb: (tb.id < next) = slot_below(e, next, rel.below, b, sb, gb, tb, word_mem(sb, tb, wb));
+        let orun = op_runs(blocks, c, op, bits, next, ta.id, tb.id, lt, ltb);
         let xa: (c.locals.word(ta.id) = ol.x.resize(64)) = trans(wsa.word, ol.vx);
         let yb: (c.locals.word(tb.id) = ol.y.resize(64)) = trans(wsb.word, ol.vy);
         let wide: (op.wide(bits, c.locals.word(ta.id), c.locals.word(tb.id)) = op.wide(bits, ol.x.resize(64), ol.y.resize(64))) =

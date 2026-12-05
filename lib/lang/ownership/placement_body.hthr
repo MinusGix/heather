@@ -546,6 +546,7 @@ theorem bs_op_id_past(op: Prim, bits, next: Nat): next <= op_id(op, bits, next) 
         PAdd => Nat::le_refl(next), PSub => Nat::le_refl(next), PMul => Nat::le_refl(next),
         PAnd => Nat::le_refl(next), POr => Nat::le_refl(next), PXor => Nat::le_refl(next),
         PShl(_) => Nat::le_refl(next), PShr(_) => Nat::le_refl(next),
+        PUDiv => { omega }, PURem => { omega },
     };
     Nat::le_trans(next, op.top(next), op_id(op, bits, next), top, bs_settled_past(bits, op.top(next)))
 }

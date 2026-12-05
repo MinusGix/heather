@@ -823,6 +823,25 @@ fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, ke
     }
 }
 
+// The registers a node's row writes besides its destination
+// (`Node::row_writes`): a divide's.
+fn instr_row_writes(i: Instr) → List<Gpr> { match i { Compute(node) => node.row_writes(), _ => Nil } }
+
+// Before a call: each word read after it in a register the call writes,
+// which no other register or slot holds, stored.
+fn Top::save_clobbered(self st: Top, saves: Nat, rs: List<Gpr>, live: Reads()) → Option<Top> {
+    match rs {
+        Nil => Some(st),
+        Cons(r, rest) => match st.file.at(r) {
+            None => st.save_clobbered(saves, rest, live),
+            Some(held) => match reads_has(live, held.id) && (!frame_holds(st.frame, held.id) && !st.file.holds_elsewhere(held.id, r, full_pool(saves))) {
+                False => st.save_clobbered(saves, rest, live),
+                True => match st.move(saves, frame_free(st.frame, live, 0), r, False) { None => None, Some(next) => next.save_clobbered(saves, rest, live) },
+            },
+        },
+    }
+}
+
 // What is read after each node of a leaf, `k` after the leaf: built from
 // its end, each the next's and the next node's reads.
 fn leaf_afters(is: List<Instr>, k: Reads()) → List<Reads()> {
@@ -843,23 +862,14 @@ fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → O
             Cons(after, later) => shared<List<Nat>, Option<Top>>(plan_instr_reads(i), λ (reads: List<Nat>) =>
                 match st.reload_all(cx, reads, reads, plan_after(after, reads), rest) {
                     None => None,
-                    Some(ready) => match ready.value(cx, i, after, rest.is_empty(), reads, rest) { None => None, Some(done) => top_instrs(cx, done, rest, later) },
+                    // A row that writes registers besides its destination (a
+                    // divide's RAX and RDX): the words read after it there,
+                    // which no other register or slot holds, stored first.
+                    Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes(i), after) {
+                        None => None,
+                        Some(saved) => match saved.value(cx, i, after, rest.is_empty(), reads, rest) { None => None, Some(done) => top_instrs(cx, done, rest, later) },
+                    },
                 }),
-        },
-    }
-}
-
-// Before a call: each word read after it in a register the call writes,
-// which no other register or slot holds, stored.
-fn Top::save_clobbered(self st: Top, saves: Nat, rs: List<Gpr>, live: Reads()) → Option<Top> {
-    match rs {
-        Nil => Some(st),
-        Cons(r, rest) => match st.file.at(r) {
-            None => st.save_clobbered(saves, rest, live),
-            Some(held) => match reads_has(live, held.id) && (!frame_holds(st.frame, held.id) && !st.file.holds_elsewhere(held.id, r, full_pool(saves))) {
-                False => st.save_clobbered(saves, rest, live),
-                True => match st.move(saves, frame_free(st.frame, live, 0), r, False) { None => None, Some(next) => next.save_clobbered(saves, rest, live) },
-            },
         },
     }
 }

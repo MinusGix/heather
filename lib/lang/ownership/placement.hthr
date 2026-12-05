@@ -103,6 +103,7 @@ import shape;
 import body;
 import sequences;
 import function_ir;
+import function_ir_operation;
 import bytes_level;
 
 // ---------------------------------------------------------------------------
@@ -424,7 +425,31 @@ fn Prim::node64(self op: Prim, out, a, b: Nat) → Node {
         PAnd => BitAnd(64, out, a, b), POr => BitOr(64, out, a, b), PXor => BitXor(64, out, a, b),
         PShl(k) => ShiftLeft(64, out, a, k), PShr(k) => LogicalShiftRight(64, out, a, k),
         PRotr(k) => RotateRight(64, out, a, k),
+        PUDiv => Apply(UDiv, 64, out, a, b), PURem => Apply(URem, 64, out, a, b),
     }
+}
+
+// A divide's guard (docs/native/partial-operations-design.md: the machine's
+// divide requires a divisor that is not zero, and the owned meaning is
+// Heather's total `/` and `%`), from `next`: the words zero, one and all
+// ones; the divisor `b` less one; its complement; their and; that shifted
+// down to its top bit, which is one exactly where `b` is zero (nothing but
+// zero has its top bit clear and its predecessor's set) at `next + 6`; and
+// `b` or'd with that bit at `next + 7`, which is never zero and is `b`
+// wherever `b` is not. Every node is one the lowering takes at 64 bits
+// (a comparison's bit is held as a bit, not as a word).
+fn divide_guard(next, b: Nat) → List<Instr> {
+    [Compute(Const(64, next, 0)), Compute(Const(64, next + 1, 1)), Compute(Const(64, next + 2, 18446744073709551615)),
+     Compute(Sub(64, next + 3, b, next + 1)), Compute(BitXor(64, next + 4, next + 2, b)), Compute(BitAnd(64, next + 5, next + 4, next + 3)),
+     Compute(LogicalShiftRight(64, next + 6, next + 5, 63)), Compute(BitOr(64, next + 7, b, next + 6))]
+}
+
+// After the guard, the divide at `next + 8` and the word zero less the
+// bit at `next + 9`: all ones where the divisor was zero, zero elsewhere.
+// The quotient or'd with it is `udiv`'s all ones at a zero divisor; the
+// remainder or'd with the dividend masked by it is `urem`'s dividend there.
+fn divide_nodes(op: Operation, next, a, b: Nat) → List<Instr> {
+    divide_guard(next, b) ++ [Compute(Apply(op, 64, next + 8, a, next + 7)), Compute(Sub(64, next + 9, next, next + 6))]
 }
 
 // The 64-bit nodes of an operation at `bits`, ids from `next`; the last,
@@ -439,11 +464,14 @@ fn Prim::nodes(self op: Prim, bits, next, a, b: Nat) → List<Instr> {
         PAdd => [Compute(op.node64(next, a, b))], PSub => [Compute(op.node64(next, a, b))], PMul => [Compute(op.node64(next, a, b))],
         PAnd => [Compute(op.node64(next, a, b))], POr => [Compute(op.node64(next, a, b))], PXor => [Compute(op.node64(next, a, b))],
         PShl(_) => [Compute(op.node64(next, a, b))], PShr(_) => [Compute(op.node64(next, a, b))],
+        PUDiv => divide_nodes(UDiv, next, a, b) ++ [Compute(BitOr(64, next + 10, next + 8, next + 9))],
+        PURem => divide_nodes(URem, next, a, b) ++ [Compute(BitAnd(64, next + 10, a, next + 9)), Compute(BitOr(64, next + 11, next + 8, next + 10))],
     }
 }
 
 fn Prim::top(self op: Prim, next: Nat) → Nat {
-    match op { PRotr(_) => next + 1 + 1, PAdd => next, PSub => next, PMul => next, PAnd => next, POr => next, PXor => next, PShl(_) => next, PShr(_) => next }
+    match op { PRotr(_) => next + 1 + 1, PAdd => next, PSub => next, PMul => next, PAnd => next, POr => next, PXor => next, PShl(_) => next, PShr(_) => next,
+        PUDiv => next + 10, PURem => next + 11 }
 }
 
 // A word of `bits` bits from the 64-bit word at `src`, its ids from
