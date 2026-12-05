@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use heather_kernel::rc::Rc;
 
+use heather_kernel::subst::{GlobalReindexer, ReindexConstMiss};
 use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalRef, LocalVar, SealedProof, Term, Type};
 
 use crate::gendefs::{SpineCodes, TyCodeFn, WfSlots};
@@ -74,15 +75,20 @@ struct Mover<'a> {
     old_base: usize,
     new_base: usize,
     map: &'a mut dyn FnMut(usize) -> Option<usize>,
+    reindexer: GlobalReindexer,
 }
 
 impl Mover<'_> {
-    fn abs(&mut self, a: usize) -> Option<usize> {
-        if a >= self.old_base {
-            Some(a - self.old_base + self.new_base)
+    fn abs_map(old_base: usize, new_base: usize, map: &mut dyn FnMut(usize) -> Option<usize>, a: usize) -> Option<usize> {
+        if a >= old_base {
+            Some(a - old_base + new_base)
         } else {
-            (self.map)(a)
+            map(a)
         }
+    }
+
+    fn abs(&mut self, a: usize) -> Option<usize> {
+        Self::abs_map(self.old_base, self.new_base, self.map, a)
     }
 
     /// A position the module itself bound (a registration's, a generated
@@ -111,58 +117,101 @@ impl Mover<'_> {
 
     /// The free index `i` of a term scoped at old length `p`, at new length
     /// `p2`: through the absolute position it names.
-    fn index(&mut self, p: usize, p2: usize, i: u32) -> Option<u32> {
+    fn index_map(old_base: usize, new_base: usize, map: &mut dyn FnMut(usize) -> Option<usize>, p: usize, p2: usize, i: u32) -> Option<u32> {
         let a = p.checked_sub(1)?.checked_sub(i as usize)?;
-        let a2 = self.abs(a)?;
+        let a2 = Self::abs_map(old_base, new_base, map, a)?;
         u32::try_from(p2.checked_sub(1)?.checked_sub(a2)?).ok()
     }
 
-    /// [`Self::index`] for either spelling: a constant is the absolute
+    /// [`Self::index_map`] for either spelling: a constant is the absolute
     /// position already, and moves to its counterpart's.
-    fn reference(&mut self, p: usize, p2: usize, r: GlobalRef) -> Option<GlobalRef> {
+    fn reference_map(old_base: usize, new_base: usize, map: &mut dyn FnMut(usize) -> Option<usize>, p: usize, p2: usize, r: GlobalRef) -> Option<GlobalRef> {
         match r {
-            GlobalRef::Var(i) => self.index(p, p2, i).map(GlobalRef::Var),
-            GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(self.abs(a as usize)?).ok()?)),
+            GlobalRef::Var(i) => Self::index_map(old_base, new_base, map, p, p2, i).map(GlobalRef::Var),
+            GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(Self::abs_map(old_base, new_base, map, a as usize)?).ok()?)),
         }
     }
 
-    fn ty(&mut self, p: usize, t: &Type) -> Result<Type, RelocationRefusal> {
+    fn ty_rc(&mut self, p: usize, t: &Rc<Type>) -> Result<Rc<Type>, RelocationRefusal> {
         let p2 = self.scope(p)?;
-        t.reindex_global(&mut |r| self.reference(p, p2, r)).ok_or(NO_COUNTERPART)
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        match self.reindexer.try_reindex_ty_rc(t, &mut |a| {
+            u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok()
+        }) {
+            Ok(out) => Ok(out),
+            Err(ReindexConstMiss::NoCounterpart) => Err(NO_COUNTERPART),
+            Err(ReindexConstMiss::FreeVar) => t
+                .reindex_global(&mut |r| Self::reference_map(old_base, new_base, *map, p, p2, r))
+                .map(Rc::new)
+                .ok_or(NO_COUNTERPART),
+        }
     }
 
-    fn tm(&mut self, p: usize, t: &Term) -> Result<Term, RelocationRefusal> {
+    fn tm_rc(&mut self, p: usize, t: &Rc<Term>) -> Result<Rc<Term>, RelocationRefusal> {
         let p2 = self.scope(p)?;
-        t.reindex_global(&mut |r| self.reference(p, p2, r)).ok_or(NO_COUNTERPART)
-    }
-
-    /// A payload that names committed definitions only: each constant moves
-    /// to its counterpart, and a free global variable is refused.
-    fn closed(&mut self, r: GlobalRef) -> Option<GlobalRef> {
-        match r {
-            GlobalRef::Var(_) => None,
-            GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(self.abs(a as usize)?).ok()?)),
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        match self.reindexer.try_reindex_tm_rc(t, &mut |a| {
+            u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok()
+        }) {
+            Ok(out) => Ok(out),
+            Err(ReindexConstMiss::NoCounterpart) => Err(NO_COUNTERPART),
+            Err(ReindexConstMiss::FreeVar) => t
+                .reindex_global(&mut |r| Self::reference_map(old_base, new_base, *map, p, p2, r))
+                .map(Rc::new)
+                .ok_or(NO_COUNTERPART),
         }
     }
 
     fn closed_ty(&mut self, t: &Type) -> Result<Type, RelocationRefusal> {
-        t.reindex_global(&mut |r| self.closed(r)).ok_or(NOT_CLOSED)
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        self.reindexer
+            .try_reindex_ty(t, &mut |a| u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok())
+            .map_err(|_| NOT_CLOSED)
     }
 
-    fn closed_tm(&mut self, t: &Term) -> Result<Term, RelocationRefusal> {
-        t.reindex_global(&mut |r| self.closed(r)).ok_or(NOT_CLOSED)
+    fn closed_ty_rc(&mut self, t: &Rc<Type>) -> Result<Rc<Type>, RelocationRefusal> {
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        self.reindexer
+            .try_reindex_ty_rc(t, &mut |a| u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok())
+            .map_err(|_| NOT_CLOSED)
+    }
+
+    fn closed_tm_rc(&mut self, t: &Rc<Term>) -> Result<Rc<Term>, RelocationRefusal> {
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        self.reindexer
+            .try_reindex_tm_rc(t, &mut |a| u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok())
+            .map_err(|_| NOT_CLOSED)
     }
 
     /// A payload of the dependency prefix, scoped at its old position `p`
     /// there: an opened proof.
-    fn dependency_tm(&mut self, p: usize, t: &Term) -> Result<Term, RelocationRefusal> {
+    fn dependency_tm_rc(&mut self, p: usize, t: &Rc<Term>) -> Result<Rc<Term>, RelocationRefusal> {
         let p2 = self.abs(p).ok_or(NO_COUNTERPART)?;
-        t.reindex_global(&mut |r| self.reference(p, p2, r)).ok_or(NO_COUNTERPART)
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        match self.reindexer.try_reindex_tm_rc(t, &mut |a| {
+            u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok()
+        }) {
+            Ok(out) => Ok(out),
+            Err(ReindexConstMiss::NoCounterpart) => Err(NO_COUNTERPART),
+            Err(ReindexConstMiss::FreeVar) => t
+                .reindex_global(&mut |r| Self::reference_map(old_base, new_base, *map, p, p2, r))
+                .map(Rc::new)
+                .ok_or(NO_COUNTERPART),
+        }
     }
 
     fn binding(&mut self, p: usize, b: &GlobalBinding) -> Result<GlobalBinding, RelocationRefusal> {
         let p2 = self.scope(p)?;
-        b.reindex_global(&mut |r| self.reference(p, p2, r)).ok_or(NO_COUNTERPART)
+        let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
+        match self.reindexer.try_reindex_binding(b, &mut |a| {
+            u32::try_from(Self::abs_map(old_base, new_base, *map, a as usize)?).ok()
+        }) {
+            Ok(out) => Ok(out),
+            Err(ReindexConstMiss::NoCounterpart) => Err(NO_COUNTERPART),
+            Err(ReindexConstMiss::FreeVar) => b
+                .reindex_global(&mut |r| Self::reference_map(old_base, new_base, *map, p, p2, r))
+                .ok_or(NO_COUNTERPART),
+        }
     }
 
     fn event(&mut self, e: &DeltaEvent) -> Result<DeltaEvent, RelocationRefusal> {
@@ -176,14 +225,14 @@ impl Mover<'_> {
             DeltaEvent::GenDef { key, abs } => DeltaEvent::GenDef { key: *key, abs: self.own(*abs)? },
             DeltaEvent::GenTyCode { tag, inline, level } => DeltaEvent::GenTyCode {
                 tag: *tag,
-                inline: Rc::new(self.closed_ty(inline)?),
+                inline: self.closed_ty_rc(inline)?,
                 level: level.clone(),
             },
             DeltaEvent::GenTyCodeFn { tag, entry } => DeltaEvent::GenTyCodeFn {
                 tag: *tag,
                 entry: TyCodeFn {
-                    template: Rc::new(self.closed_ty(&entry.template)?),
-                    stmt: Rc::new(self.closed_ty(&entry.stmt)?),
+                    template: self.closed_ty_rc(&entry.template)?,
+                    stmt: self.closed_ty_rc(&entry.stmt)?,
                     ..entry.clone()
                 },
             },
@@ -191,7 +240,7 @@ impl Mover<'_> {
                 let mut moved = |parts: &[(Rc<Type>, heather_kernel::level::Level)]| {
                     parts
                         .iter()
-                        .map(|(ty, l)| Ok((Rc::new(self.closed_ty(ty)?), l.clone())))
+                        .map(|(ty, l)| Ok((self.closed_ty_rc(ty)?, l.clone())))
                         .collect::<Result<Vec<_>, RelocationRefusal>>()
                 };
                 let ctors = moved(&codes.ctors)?;
@@ -201,9 +250,9 @@ impl Mover<'_> {
             DeltaEvent::GenWfSlots { tag, slots } => DeltaEvent::GenWfSlots {
                 tag: *tag,
                 slots: WfSlots {
-                    shape: Rc::new(self.closed_ty(&slots.shape)?),
-                    shape_decoded: Rc::new(self.closed_ty(&slots.shape_decoded)?),
-                    arity: Rc::new(self.closed_tm(&slots.arity)?),
+                    shape: self.closed_ty_rc(&slots.shape)?,
+                    shape_decoded: self.closed_ty_rc(&slots.shape_decoded)?,
+                    arity: self.closed_tm_rc(&slots.arity)?,
                     level: slots.level.clone(),
                 },
             },
@@ -217,8 +266,8 @@ impl Mover<'_> {
                 name: name.clone(),
                 slot: *slot,
                 definition: MetaDef {
-                    term: Rc::new(self.tm(definition.psi_len as usize, &definition.term)?),
-                    stmt: Rc::new(self.ty(definition.psi_len as usize, &definition.stmt)?),
+                    term: self.tm_rc(definition.psi_len as usize, &definition.term)?,
+                    stmt: self.ty_rc(definition.psi_len as usize, &definition.stmt)?,
                     psi_len: self.scope32(definition.psi_len)?,
                     order: definition.order.clone(),
                 },
@@ -250,11 +299,34 @@ impl ModuleDelta {
     /// The result is as untrusted as a decoded image, and is installed only
     /// through [`crate::Elaborator::replay_module_delta`].
     pub fn relocate(&self, to: RelocationTarget<'_>) -> Result<ModuleDelta, RelocationRefusal> {
+        self.relocate_inner(to, None)
+    }
+
+    /// Like [`Self::relocate`], but when `lazy_map` is total over `0..old_base`
+    /// (every dependency module exists in the destination world, e.g. moving a
+    /// canonical module into the process world), keeps every [`SealedProof`]
+    /// lazy via [`SealedProof::derived`] instead of eagerly decoding and
+    /// reindexing hundreds of sealed proofs that are never opened.
+    pub fn relocate_lazy_sealed(
+        &self,
+        to: RelocationTarget<'_>,
+        lazy_map: std::sync::Arc<dyn Fn(usize) -> Option<usize> + Send + Sync>,
+    ) -> Result<ModuleDelta, RelocationRefusal> {
+        self.relocate_inner(to, Some(lazy_map))
+    }
+
+    fn relocate_inner(
+        &self,
+        to: RelocationTarget<'_>,
+        lazy_sealed: Option<std::sync::Arc<dyn Fn(usize) -> Option<usize> + Send + Sync>>,
+    ) -> Result<ModuleDelta, RelocationRefusal> {
         let old_base = self.dependency_psi.bindings.len();
+        let new_base = to.dependency_psi.bindings.len();
         let mut m = Mover {
             old_base,
-            new_base: to.dependency_psi.bindings.len(),
+            new_base,
             map: to.map,
+            reindexer: GlobalReindexer::new(),
         };
         let extension = self
             .extension
@@ -263,18 +335,59 @@ impl ModuleDelta {
             .map(|(i, b)| m.binding(old_base + i, b))
             .collect::<Result<Vec<_>, _>>()?;
         // A sealed proof is its theorem's body, scoped like the binding.
-        let sealed = self
-            .sealed
-            .iter()
-            .map(|(i, proof)| Ok((*i, Rc::new(SealedProof::new(Rc::new(m.tm(old_base + i, proof.term())?))))))
-            .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+        let sealed = if let Some(lazy_map) = lazy_sealed {
+            self.sealed
+                .iter()
+                .map(|(i, proof)| {
+                    let i = *i;
+                    let map = std::sync::Arc::clone(&lazy_map);
+                    let p = old_base + i;
+                    let p2 = new_base + i;
+                    let derived = SealedProof::derived(Rc::clone(proof), move |term| {
+                        let abs = |a: usize| if a >= old_base { Some(a - old_base + new_base) } else { map(a) };
+                        term.reindex_global(&mut |r| match r {
+                            GlobalRef::Var(idx) => {
+                                let a = p.checked_sub(1)?.checked_sub(idx as usize)?;
+                                let a2 = abs(a)?;
+                                u32::try_from(p2.checked_sub(1)?.checked_sub(a2)?).ok().map(GlobalRef::Var)
+                            }
+                            GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(abs(a as usize)?).ok()?)),
+                        })
+                        .expect("total lazy_sealed map covers every dependency position")
+                    });
+                    Ok((i, Rc::new(derived)))
+                })
+                .collect::<Result<Vec<_>, RelocationRefusal>>()?
+        } else {
+            self.sealed
+                .iter()
+                .map(|(i, proof)| {
+                    let moved_tm = m.tm_rc(old_base + i, proof.term())?;
+                    let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
+                        Rc::clone(proof)
+                    } else {
+                        Rc::new(SealedProof::new(moved_tm))
+                    };
+                    Ok((*i, moved_proof))
+                })
+                .collect::<Result<Vec<_>, RelocationRefusal>>()?
+        };
         // A dependency's proof as it was opened, scoped at its theorem's
         // position like any sealed proof; the replay compares it, byte for
         // byte, with the proof now at the moved position.
         let opened_dependencies = self
             .opened_dependencies
             .iter()
-            .map(|(a, proof)| Ok((m.abs(*a).ok_or(NO_COUNTERPART)?, Rc::new(SealedProof::new(Rc::new(m.dependency_tm(*a, proof.term())?))))))
+            .map(|(a, proof)| {
+                let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
+                let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
+                let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
+                    Rc::clone(proof)
+                } else {
+                    Rc::new(SealedProof::new(moved_tm))
+                };
+                Ok((target_a, moved_proof))
+            })
             .collect::<Result<Vec<_>, RelocationRefusal>>()?;
         let items = self
             .items

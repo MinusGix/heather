@@ -110,6 +110,15 @@ pub const JOURNAL: &str = "entries-v1.d";
 /// The version lives in the header, and the `v1` in the name is a fossil.
 pub const FILE: &str = "entries-v1.tsv";
 
+/// Verified binary key-only sidecar index beside [`FILE`], built when the base
+/// file is at least [`JOURNAL_ABOVE_BYTES`]. Lets processes load a large store
+/// in milliseconds without allocating a 100+ MB text buffer or hundreds of
+/// thousands of per-entry `Box<str>` names. Always validated against
+/// `entries-v1.tsv`'s size, mtime, inode, and its own SHA-256 checksums; on
+/// any mismatch, transparently falls back to `entries-v1.tsv`.
+pub const INDEX_FILE: &str = "entries-v1.idx";
+const INDEX_MAGIC: &[u8; 8] = b"HTHIDX\0\x01";
+
 /// One recorded verdict. Keyed by check key; the rest is metadata.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -124,8 +133,13 @@ pub struct Store {
     pub dir: PathBuf,
     /// Ordered by key bytes (identical to lowercase hex order), so the written
     /// file is a deterministic function of its contents without heap-allocating
-    /// a 64-byte hex String per key.
+    /// a 64-byte hex String per key. For large base stores loaded through
+    /// [`INDEX_FILE`], holds only journal / newly added entries while base keys
+    /// live compactly in `base_keys`.
     pub entries: BTreeMap<Hash, Entry>,
+    /// Sorted, deduplicated verdict keys loaded from a large base file
+    /// (`>= JOURNAL_ABOVE_BYTES`). Empty for small stores.
+    base_keys: Vec<Hash>,
     pub dirty: bool,
     /// The loaded section's last-used stamp (unix seconds), when there was
     /// one: what [`Store::wants_save`] reads to keep a warm kernel from
@@ -182,7 +196,15 @@ pub fn now_secs() -> u64 {
 
 impl Store {
     pub fn empty(dir: PathBuf) -> Store {
-        Store { dir, entries: BTreeMap::new(), dirty: false, used: None, needs_prune: false, fresh: Default::default() }
+        Store {
+            dir,
+            entries: BTreeMap::new(),
+            base_keys: Vec::new(),
+            dirty: false,
+            used: None,
+            needs_prune: false,
+            fresh: Default::default(),
+        }
     }
 
     pub fn journal(dir: &Path) -> PathBuf {
@@ -191,6 +213,93 @@ impl Store {
 
     pub fn path(dir: &Path) -> PathBuf {
         dir.join(FILE)
+    }
+
+    pub fn index_path(dir: &Path) -> PathBuf {
+        dir.join(INDEX_FILE)
+    }
+
+    pub fn len(&self) -> usize {
+        if self.base_keys.is_empty() {
+            return self.entries.len();
+        }
+        let extra = self
+            .entries
+            .keys()
+            .filter(|k| self.base_keys.binary_search(k).is_err())
+            .count();
+        self.base_keys.len() + extra
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.base_keys.is_empty() && self.entries.is_empty()
+    }
+
+    pub fn all_keys(&self) -> Vec<Hash> {
+        if self.base_keys.is_empty() {
+            return self.entries.keys().copied().collect();
+        }
+        let mut out = Vec::with_capacity(self.base_keys.len() + self.entries.len());
+        let mut bi = 0;
+        let mut ei = self.entries.keys().copied().peekable();
+        while bi < self.base_keys.len() {
+            let bk = self.base_keys[bi];
+            match ei.peek().copied() {
+                Some(ek) if ek < bk => {
+                    out.push(ek);
+                    ei.next();
+                }
+                Some(ek) if ek == bk => {
+                    out.push(bk);
+                    bi += 1;
+                    ei.next();
+                }
+                _ => {
+                    out.push(bk);
+                    bi += 1;
+                }
+            }
+        }
+        out.extend(ei);
+        out
+    }
+
+    pub fn recorded_entries(&self, kernel_semantics: &str) -> BTreeMap<Hash, Entry> {
+        if self.base_keys.is_empty() {
+            return self.entries.clone();
+        }
+        let mut out = match std::fs::read_to_string(Store::path(&self.dir)) {
+            Ok(text) => parse(&text)
+                .ok()
+                .and_then(|sections| {
+                    sections
+                        .into_iter()
+                        .find(|s| s.kernel == kernel_semantics)
+                        .and_then(|s| s.entries().ok())
+                })
+                .unwrap_or_default(),
+            Err(_) => BTreeMap::new(),
+        };
+        for (k, e) in &self.entries {
+            out.entry(*k).or_insert_with(|| e.clone());
+        }
+        out
+    }
+
+    pub fn merge_from(&mut self, other: Store) {
+        if !other.base_keys.is_empty() {
+            if self.base_keys.is_empty() {
+                self.base_keys = other.base_keys;
+            } else {
+                self.base_keys.extend(other.base_keys);
+                self.base_keys.sort_unstable();
+                self.base_keys.dedup();
+            }
+        }
+        for (k, e) in other.entries {
+            self.entries.entry(k).or_insert(e);
+        }
+        self.used = self.used.max(other.used);
     }
 
     /// Read only the journal files under `dir` for `kernel_semantics`. Lets a
@@ -264,6 +373,16 @@ impl Store {
     fn load_base(dir: &Path, kernel_semantics: &str) -> Result<Store, (Store, Rejected)> {
         let dir = dir.to_path_buf();
         let path = Store::path(&dir);
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(_) => return Err((Store::empty(dir), Rejected::Absent)),
+        };
+        let large = meta.len() >= JOURNAL_ABOVE_BYTES;
+        if large
+            && let Some(indexed) = load_from_index(&dir, &meta, kernel_semantics)
+        {
+            return indexed;
+        }
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(_) => return Err((Store::empty(dir), Rejected::Absent)),
@@ -273,6 +392,9 @@ impl Store {
             Err(r) => return Err((Store::empty(dir), r)),
         };
         let needs_prune = sections.len() > MAX_KERNELS;
+        if large {
+            return build_index_and_load(dir, &meta, &sections, kernel_semantics, needs_prune);
+        }
         let Some(mine) = sections.iter().find(|s| s.kernel == kernel_semantics) else {
             let entries = sections.iter().map(Section::line_count).sum();
             let kernels = sections.len();
@@ -284,13 +406,21 @@ impl Store {
         // kernel's damage is that kernel's miss (and is dropped by the next
         // save), never this reader's.
         match mine.entries() {
-            Ok(entries) => Ok(Store { dir, entries, dirty: false, used: mine.used, needs_prune, fresh: Default::default() }),
+            Ok(entries) => Ok(Store {
+                dir,
+                entries,
+                base_keys: Vec::new(),
+                dirty: false,
+                used: mine.used,
+                needs_prune,
+                fresh: Default::default(),
+            }),
             Err(r) => Err((Store::empty(dir), r)),
         }
     }
 
     pub fn insert(&mut self, key: Hash, iface: Hash, name: &str) {
-        if self.entries.contains_key(&key) {
+        if self.contains(&key) {
             return;
         }
         self.entries.insert(key, Entry { iface, name: name.into() });
@@ -299,7 +429,7 @@ impl Store {
     }
 
     pub fn contains(&self, key: &Hash) -> bool {
-        self.entries.contains_key(key)
+        self.entries.contains_key(key) || self.base_keys.binary_search(key).is_ok()
     }
 
     /// Whether a save at `now` would change anything worth writing: new
@@ -507,6 +637,7 @@ impl Store {
         let tmp = self.dir.join(format!("{FILE}.{}.tmp", unique_name()));
         std::fs::write(&tmp, out)?;
         std::fs::rename(&tmp, Store::path(&self.dir))?;
+        let _ = std::fs::remove_file(Store::index_path(&self.dir));
         // Only the journal files read above: one written meanwhile stays for
         // the next compaction.
         for (path, _) in &journal {
@@ -606,6 +737,255 @@ impl<'a> Section<'a> {
             entries.insert(key, Entry { iface, name: name.into() });
         }
         Ok(entries)
+    }
+
+    /// Validate this section identically to [`Self::entries`] but keep only
+    /// its sorted, deduplicated verdict keys — zero per-entry `Box<str>`
+    /// allocations.
+    fn keys_only(&self) -> Result<Vec<Hash>, Rejected> {
+        let bad = |why: &str| Rejected::Malformed(why.to_string());
+        if !self.checksum_matches() {
+            return Err(bad("the cache file's checksum does not match its contents"));
+        }
+        let mut keys = Vec::with_capacity(self.body.len() / 150);
+        for line in self.body.lines() {
+            let mut f = line.split('\t');
+            let (Some(verdict), Some(key_hex), Some(iface_hex), Some(_name)) =
+                (f.next(), f.next(), f.next(), f.next())
+            else {
+                return Err(bad("the cache file has a malformed entry line"));
+            };
+            if verdict != "ok" {
+                return Err(bad("the cache file has a malformed entry line"));
+            }
+            if unhex(iface_hex).is_none() {
+                return Err(bad("a cache entry's interface hash is not a hash"));
+            }
+            let key = unhex(key_hex).ok_or_else(|| bad("a cache entry's key is not a hash"))?;
+            keys.push(key);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(keys)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    ino: u64,
+}
+
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        let (mtime_secs, mtime_nanos) = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+        #[cfg(unix)]
+        let ino = {
+            use std::os::unix::fs::MetadataExt as _;
+            meta.ino()
+        };
+        #[cfg(not(unix))]
+        let ino = 0;
+        FileStamp { len: meta.len(), mtime_secs, mtime_nanos, ino }
+    }
+}
+
+const INDEX_FIXED_HEADER: usize = 8 + 8 + 8 + 4 + 8 + 1 + 4 + 8;
+const INDEX_SECTION_RECORD: usize = 32 + 1 + 1 + 8 + 8 + 8 + 32;
+
+fn load_from_index(
+    dir: &Path,
+    base_meta: &std::fs::Metadata,
+    kernel_semantics: &str,
+) -> Option<Result<Store, (Store, Rejected)>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let want_kernel = unhex(kernel_semantics)?;
+    let want_stamp = FileStamp::of(base_meta);
+    let mut file = std::fs::File::open(Store::index_path(dir)).ok()?;
+    let mut fixed = [0u8; INDEX_FIXED_HEADER];
+    file.read_exact(&mut fixed).ok()?;
+    if &fixed[0..8] != INDEX_MAGIC {
+        return None;
+    }
+    let stamp = FileStamp {
+        len: u64::from_le_bytes(fixed[8..16].try_into().unwrap()),
+        mtime_secs: u64::from_le_bytes(fixed[16..24].try_into().unwrap()),
+        mtime_nanos: u32::from_le_bytes(fixed[24..28].try_into().unwrap()),
+        ino: u64::from_le_bytes(fixed[28..36].try_into().unwrap()),
+    };
+    if stamp != want_stamp {
+        return None;
+    }
+    let needs_prune = fixed[36] != 0;
+    let section_count = u32::from_le_bytes(fixed[37..41].try_into().unwrap()) as usize;
+    let total_entries = u64::from_le_bytes(fixed[41..49].try_into().unwrap()) as usize;
+    if section_count > 1024 {
+        return None;
+    }
+    let dir_bytes_len = section_count.checked_mul(INDEX_SECTION_RECORD)?;
+    let mut rest = vec![0u8; dir_bytes_len + 32];
+    file.read_exact(&mut rest).ok()?;
+    let mut h = crate::sha256::Sha256::new();
+    h.update(&fixed);
+    h.update(&rest[..dir_bytes_len]);
+    if h.finish() != rest[dir_bytes_len..] {
+        return None;
+    }
+    let mut found = None;
+    for i in 0..section_count {
+        let rec = &rest[i * INDEX_SECTION_RECORD..(i + 1) * INDEX_SECTION_RECORD];
+        let mut kh = [0u8; 32];
+        kh.copy_from_slice(&rec[0..32]);
+        if kh == want_kernel {
+            let valid = rec[32] != 0;
+            if !valid {
+                // Fall back to entries-v1.tsv to report the exact Malformed error.
+                return None;
+            }
+            let has_used = rec[33] != 0;
+            let used = has_used.then(|| u64::from_le_bytes(rec[34..42].try_into().unwrap()));
+            let count = u64::from_le_bytes(rec[42..50].try_into().unwrap()) as usize;
+            let offset = u64::from_le_bytes(rec[50..58].try_into().unwrap());
+            let mut sum = [0u8; 32];
+            sum.copy_from_slice(&rec[58..90]);
+            found = Some((used, count, offset, sum));
+            break;
+        }
+    }
+    let Some((used, count, offset, sum)) = found else {
+        let mut empty = Store::empty(dir.to_path_buf());
+        empty.needs_prune = needs_prune;
+        return Some(Err((empty, Rejected::KernelChanged { entries: total_entries, kernels: section_count })));
+    };
+    let byte_len = count.checked_mul(32)?;
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut raw = vec![0u8; byte_len];
+    file.read_exact(&mut raw).ok()?;
+    if crate::sha256::sha256(&raw) != sum {
+        return None;
+    }
+    let mut base_keys = Vec::with_capacity(count);
+    for chunk in raw.chunks_exact(32) {
+        let mut k = [0u8; 32];
+        k.copy_from_slice(chunk);
+        base_keys.push(k);
+    }
+    Some(Ok(Store {
+        dir: dir.to_path_buf(),
+        entries: BTreeMap::new(),
+        base_keys,
+        dirty: false,
+        used,
+        needs_prune,
+        fresh: Default::default(),
+    }))
+}
+
+fn build_index_and_load(
+    dir: PathBuf,
+    base_meta: &std::fs::Metadata,
+    sections: &[Section<'_>],
+    kernel_semantics: &str,
+    needs_prune: bool,
+) -> Result<Store, (Store, Rejected)> {
+    let stamp = FileStamp::of(base_meta);
+    let mut parsed_sections: Vec<(Hash, Option<u64>, Result<Vec<Hash>, Rejected>, usize)> =
+        Vec::with_capacity(sections.len());
+    let mut total_entries = 0usize;
+    let mut mine_idx = None;
+    for (idx, s) in sections.iter().enumerate() {
+        let is_mine = s.kernel == kernel_semantics;
+        if is_mine {
+            mine_idx = Some(idx);
+        }
+        let kh = unhex(s.kernel).unwrap_or([0u8; 32]);
+        let keys_res = s.keys_only();
+        let count = match &keys_res {
+            Ok(ks) => ks.len(),
+            Err(_) => s.line_count(),
+        };
+        total_entries += count;
+        parsed_sections.push((kh, s.used, keys_res, count));
+    }
+
+    // Best-effort atomic write of the verified binary index beside entries-v1.tsv.
+    let header_len = INDEX_FIXED_HEADER + parsed_sections.len() * INDEX_SECTION_RECORD + 32;
+    let data_bytes: usize = parsed_sections
+        .iter()
+        .map(|(_, _, r, _)| r.as_ref().map_or(0, |ks| ks.len() * 32))
+        .sum();
+    let mut out = Vec::with_capacity(header_len + data_bytes);
+    out.extend_from_slice(INDEX_MAGIC);
+    out.extend_from_slice(&stamp.len.to_le_bytes());
+    out.extend_from_slice(&stamp.mtime_secs.to_le_bytes());
+    out.extend_from_slice(&stamp.mtime_nanos.to_le_bytes());
+    out.extend_from_slice(&stamp.ino.to_le_bytes());
+    out.push(u8::from(needs_prune));
+    out.extend_from_slice(&(parsed_sections.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(total_entries as u64).to_le_bytes());
+    let mut offset = header_len as u64;
+    let mut section_payloads: Vec<Vec<u8>> = Vec::with_capacity(parsed_sections.len());
+    for (kh, used, keys_res, _) in &parsed_sections {
+        out.extend_from_slice(kh);
+        match keys_res {
+            Ok(ks) => {
+                let mut raw = Vec::with_capacity(ks.len() * 32);
+                for k in ks {
+                    raw.extend_from_slice(k);
+                }
+                let sum = crate::sha256::sha256(&raw);
+                out.push(1);
+                out.push(u8::from(used.is_some()));
+                out.extend_from_slice(&used.unwrap_or(0).to_le_bytes());
+                out.extend_from_slice(&(ks.len() as u64).to_le_bytes());
+                out.extend_from_slice(&offset.to_le_bytes());
+                out.extend_from_slice(&sum);
+                offset += raw.len() as u64;
+                section_payloads.push(raw);
+            }
+            Err(_) => {
+                out.push(0);
+                out.push(u8::from(used.is_some()));
+                out.extend_from_slice(&used.unwrap_or(0).to_le_bytes());
+                out.extend_from_slice(&0u64.to_le_bytes());
+                out.extend_from_slice(&offset.to_le_bytes());
+                out.extend_from_slice(&[0u8; 32]);
+            }
+        }
+    }
+    let header_sum = crate::sha256::sha256(&out);
+    out.extend_from_slice(&header_sum);
+    for raw in section_payloads {
+        out.extend_from_slice(&raw);
+    }
+    let tmp = dir.join(format!("{INDEX_FILE}.{}.tmp", unique_name()));
+    if std::fs::write(&tmp, &out).is_ok() {
+        let _ = std::fs::rename(&tmp, Store::index_path(&dir));
+    }
+
+    let Some(idx) = mine_idx else {
+        let mut empty = Store::empty(dir);
+        empty.needs_prune = needs_prune;
+        return Err((empty, Rejected::KernelChanged { entries: total_entries, kernels: sections.len() }));
+    };
+    let (_, used, keys_res, _) = parsed_sections.swap_remove(idx);
+    match keys_res {
+        Ok(base_keys) => Ok(Store {
+            dir,
+            entries: BTreeMap::new(),
+            base_keys,
+            dirty: false,
+            used,
+            needs_prune,
+            fresh: Default::default(),
+        }),
+        Err(r) => Err((Store::empty(dir), r)),
     }
 }
 

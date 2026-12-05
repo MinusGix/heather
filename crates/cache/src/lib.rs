@@ -252,7 +252,7 @@ impl Cache {
     }
 
     pub fn entries(&self) -> usize {
-        self.shared.lock().unwrap().store.entries.len()
+        self.shared.lock().unwrap().store.len()
     }
 
     /// Write the file back if anything was added, or if this kernel's
@@ -280,7 +280,7 @@ impl Cache {
 
     /// Every check key recorded, in sorted order. Test-facing, same reason.
     pub fn keys(&self) -> Vec<String> {
-        self.shared.lock().unwrap().store.entries.keys().map(sha256::hex).collect()
+        self.shared.lock().unwrap().store.all_keys().iter().map(sha256::hex).collect()
     }
 
     /// Recorded entries by name: `name → (check key, interface hash)`.
@@ -294,7 +294,7 @@ impl Cache {
             .lock()
             .unwrap()
             .store
-            .entries
+            .recorded_entries(KERNEL_SEMANTICS)
             .iter()
             .map(|(k, e)| (e.name.to_string(), (sha256::hex(k), sha256::hex(&e.iface))))
             .collect()
@@ -331,10 +331,7 @@ impl Cache {
     /// while preserving existing in-memory verdicts and `Shared::worlds`.
     pub fn merge_store(&self, other: Store) {
         let mut shared = self.shared.lock().unwrap();
-        for (k, e) in other.entries {
-            shared.store.entries.entry(k).or_insert(e);
-        }
-        shared.store.used = shared.store.used.max(other.used);
+        shared.store.merge_from(other);
     }
 
     /// Start a new elaboration against this cache.

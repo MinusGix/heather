@@ -2620,16 +2620,279 @@ fn put_sealed(w: &mut Writer, (at, proof): &(usize, Rc<SealedProof>)) {
     }
 }
 
+/// Zero-allocation structural validator for an encoded [`Term`] in a sealed
+/// proof: checks every tag, depth/node/sequence budget, and `SHARED` index
+/// identically to [`get_term`] without building or dropping `Rc<Term>`/`Rc<Type>`
+/// trees.
+fn skip_level(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
+    r.node(|r| match r.byte()? {
+        tag::LEVEL_NF => {
+            match r.byte()? {
+                0 => {}
+                1 => { r.take(8)?; }
+                tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "level constant", tag }),
+            }
+            let len = r.len()?;
+            let bytes = len.checked_mul(12).ok_or(ModuleImageDecodeError::Truncated)?;
+            r.take(bytes)?;
+            Ok(())
+        }
+        tag::LEVEL_OMEGA => Ok(()),
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "level", tag }),
+    })
+}
+
+fn skip_numeral(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
+    let len = r.len()?;
+    let bytes = len.checked_mul(8).ok_or(ModuleImageDecodeError::Truncated)?;
+    r.take(bytes)?;
+    Ok(())
+}
+
+fn skip_base(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
+    match r.byte()? {
+        tag::BASE_NIL => Ok(()),
+        tag::BASE_VAR => { r.take(4)?; Ok(()) }
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "context base", tag }),
+    }
+}
+
+fn skip_ctx(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    skip_base(r)?;
+    let len = r.len()?;
+    for _ in 0..len {
+        skip_type(r, terms, types)?;
+        skip_level(r)?;
+    }
+    Ok(())
+}
+
+fn skip_subst(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    match r.byte()? {
+        tag::TAIL_EMPTY => {}
+        tag::TAIL_WK => { r.take(8)?; }
+        tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "substitution tail", tag }),
+    }
+    let len = r.len()?;
+    for _ in 0..len {
+        skip_term(r, terms, types)?;
+    }
+    Ok(())
+}
+
+fn skip_iwf_sig(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    skip_level(r)?; skip_level(r)?;
+    skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+    skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+}
+
+fn skip_m_sig(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    skip_level(r)?; skip_level(r)?; skip_level(r)?;
+    skip_type(r, terms, types)?; skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+    skip_term(r, terms, types)
+}
+
+fn skip_type(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    if let Some(at) = r.shared()? {
+        return if at < *types as usize {
+            Ok(())
+        } else {
+            Err(ModuleImageDecodeError::InvalidStructure("shared type index"))
+        };
+    }
+    r.node(|r| match r.byte()? {
+        0 => Ok(()),
+        1 | 9 | 12 | 13 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)
+        }
+        2 | 7 | 10 | 11 => skip_level(r),
+        3 => { r.take(4)?; skip_level(r)?; skip_type(r, terms, types) }
+        4 => { skip_level(r)?; skip_term(r, terms, types) }
+        5 | 6 => {
+            skip_level(r)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        8 | 18 => { skip_level(r)?; skip_type(r, terms, types) }
+        14 | 16 => { skip_level(r)?; skip_type(r, terms, types)?; skip_term(r, terms, types) }
+        15 => skip_term(r, terms, types),
+        17 => { r.take(4)?; skip_subst(r, terms, types) }
+        19 => {
+            skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)
+        }
+        20 => { skip_ctx(r, terms, types)?; skip_level(r) }
+        21 => { skip_ctx(r, terms, types)?; skip_type(r, terms, types)?; skip_level(r) }
+        22 => { skip_level(r)?; skip_term(r, terms, types)?; skip_type(r, terms, types) }
+        23 => { skip_iwf_sig(r, terms, types)?; skip_term(r, terms, types) }
+        24 => { skip_m_sig(r, terms, types)?; skip_term(r, terms, types) }
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "type", tag }),
+    })?;
+    *types += 1;
+    Ok(())
+}
+
+fn skip_term(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
+    if let Some(at) = r.shared()? {
+        return if at < *terms as usize {
+            Ok(())
+        } else {
+            Err(ModuleImageDecodeError::InvalidStructure("shared term index"))
+        };
+    }
+    r.node(|r| match r.byte()? {
+        0 => { r.take(4)?; Ok(()) }
+        1 | 16 => Ok(()),
+        2 | 8 | 11 | 12 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        3 | 6 | 9 | 10 | 29 => skip_level(r),
+        4 | 5 => {
+            skip_level(r)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        7 | 43 | 72 => { skip_level(r)?; skip_term(r, terms, types) }
+        13 | 15 | 68 => { skip_level(r)?; skip_term(r, terms, types)?; skip_term(r, terms, types) }
+        14 | 17 | 48 | 57 | 58 | 60 | 61 => skip_term(r, terms, types),
+        18 | 36 => {
+            skip_level(r)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        19 | 21 | 22 => { skip_level(r)?; skip_type(r, terms, types)?; skip_term(r, terms, types) }
+        20 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_term(r, terms, types)?;
+            skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        24 | 30 | 38 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_term(r, terms, types)
+        }
+        25 | 26 | 34 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        27 | 28 | 31 | 32 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)
+        }
+        33 => {
+            skip_level(r)?; skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        35 => {
+            skip_level(r)?; skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        37 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_term(r, terms, types)?;
+            skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        39 => {
+            skip_term(r, terms, types)?;
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)
+        }
+        40 => { r.take(4)?; skip_level(r)?; skip_term(r, terms, types) }
+        41 => {
+            skip_term(r, terms, types)?;
+            let len = r.len()?;
+            for _ in 0..len { skip_level(r)?; }
+            Ok(())
+        }
+        42 => { r.take(4)?; skip_subst(r, terms, types) }
+        44 => { skip_term(r, terms, types)?; skip_ctx(r, terms, types) }
+        45 => { skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?; skip_term(r, terms, types) }
+        46 => { skip_term(r, terms, types)?; skip_type(r, terms, types) }
+        47 => skip_type(r, terms, types),
+        49 => {
+            skip_level(r)?; skip_level(r)?; skip_ctx(r, terms, types)?;
+            skip_type(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        50 => {
+            skip_level(r)?; skip_level(r)?; skip_ctx(r, terms, types)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        51 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            for _ in 0..66 { skip_term(r, terms, types)?; }
+            skip_level(r)?; skip_ctx(r, terms, types)?; skip_term(r, terms, types)
+        }
+        52 => {
+            skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            for _ in 0..66 { skip_term(r, terms, types)?; }
+            skip_level(r)?; skip_ctx(r, terms, types)?;
+            skip_type(r, terms, types)?; skip_term(r, terms, types)
+        }
+        53 => skip_numeral(r),
+        54 => { skip_type(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types) }
+        55 | 56 => { skip_type(r, terms, types)?; skip_term(r, terms, types) }
+        59 | 62 => { skip_term(r, terms, types)?; skip_term(r, terms, types) }
+        63 => { skip_iwf_sig(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types) }
+        64 => {
+            skip_level(r)?; skip_level(r)?; skip_level(r)?;
+            skip_type(r, terms, types)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)?;
+            skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        65 => {
+            skip_m_sig(r, terms, types)?; skip_level(r)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types)
+        }
+        66 => { skip_m_sig(r, terms, types)?; skip_term(r, terms, types)?; skip_term(r, terms, types) }
+        67 => {
+            skip_level(r)?; skip_level(r)?; skip_level(r)?;
+            for _ in 0..5 { skip_term(r, terms, types)?; }
+            Ok(())
+        }
+        69 => {
+            skip_level(r)?; skip_level(r)?;
+            for _ in 0..6 { skip_term(r, terms, types)?; }
+            Ok(())
+        }
+        70 => {
+            skip_level(r)?; skip_type(r, terms, types)?;
+            skip_term(r, terms, types)?; skip_term(r, terms, types)?;
+            r.take(12)?;
+            Ok(())
+        }
+        71 => {
+            skip_level(r)?; skip_type(r, terms, types)?;
+            let n = r.len()?;
+            if n == 0 {
+                return Err(ModuleImageDecodeError::InvalidTag { sort: "term", tag: 71 });
+            }
+            for _ in 0..n { skip_term(r, terms, types)?; }
+            Ok(())
+        }
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "term", tag }),
+    })?;
+    *terms += 1;
+    Ok(())
+}
+
 /// A sealed proof as an image encodes it, kept unloaded
-/// (`issues/sealed-proof-memory.md`). The decode is checked, then let go: a
-/// warm run holds each kept proof as its encoding until something opens
-/// it, and an opened one is decoded again from these bytes.
+/// (`issues/sealed-proof-memory.md`). The encoding is validated in place
+/// without allocating syntax trees, so a warm run holds each kept proof only
+/// as its encoded bytes until something opens it.
 fn get_sealed(r: &mut Reader<'_>) -> Result<(usize, Rc<SealedProof>), ModuleImageDecodeError> {
     let at = r.usize()?;
     let (start, budget) = (r.at, r.nodes_left);
-    let outer = (std::mem::take(&mut r.terms), std::mem::take(&mut r.types));
-    drop(get_term(r)?);
-    (r.terms, r.types) = outer;
+    let (mut terms, mut types) = (0u32, 0u32);
+    skip_term(r, &mut terms, &mut types)?;
     let image = ImageProof { bytes: r.bytes[start..r.at].into(), nodes: budget - r.nodes_left, limits: r.limits };
     Ok((at, Rc::new(SealedProof::lazy(image))))
 }

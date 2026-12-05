@@ -2291,21 +2291,24 @@ impl SemanticSession {
         let opened = delta.opened_dependencies_count();
         let replay = content.and_then(|c| match canonical {
             true => self.replay_key_for(before, &c, opened),
-            false if opened == 0 => {
-                Some(self.moved_replay_key(&f.canon.order, before.iter().map(String::as_str), &c))
-            }
-            false => None,
+            false => self.moved_replay_key_for(&f.canon.order, before.iter().map(String::as_str), &c, opened),
         });
         let moved = if canonical {
             delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
         } else {
-            let map = self.move_map(&f.canon.order, before.iter().map(String::as_str));
+            let map = Arc::new(self.move_map(&f.canon.order, before.iter().map(String::as_str)));
             stats::timed(stats::Timer::ImageRelocate, || {
-                delta.relocate(RelocationTarget {
+                let target = RelocationTarget {
                     dependency_psi: world.psi().clone(),
                     dependencies: delta.dependencies().clone(),
                     map: &mut |a| map.at(a),
-                })
+                };
+                if map.is_total() {
+                    let lazy = Arc::clone(&map);
+                    delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                } else {
+                    delta.relocate(target)
+                }
             })
             .map_err(|e| format!("moving `{name}`: {e}"))?
         };
@@ -2390,6 +2393,55 @@ impl SemanticSession {
         }
     }
 
+    /// Like [`Self::moved_replay_key`], also binding every dependency's full
+    /// semantic content hash (including sealed theorem proofs) for moved
+    /// modules that opened a dependency theorem proof (`opened_deps > 0`).
+    fn moved_replay_key_with_proofs<'a>(
+        &self,
+        from: &[String],
+        to: impl Iterator<Item = &'a str> + ExactSizeIterator,
+        content: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        let mut h = Sha256::new();
+        h.update(b"heather/module-replay-moved-proofs/1\0");
+        h.update(&SemanticsIdentity::current().bytes());
+        h.update(&(self.base.as_ref().expect("base").len as u64).to_le_bytes());
+        h.update(&(from.len() as u64).to_le_bytes());
+        for m in from {
+            let f = &self.done[m];
+            let dep_content = f.content?;
+            h.update(&(m.len() as u64).to_le_bytes());
+            h.update(m.as_bytes());
+            h.update(&f.identity);
+            h.update(&dep_content);
+        }
+        h.update(&(to.len() as u64).to_le_bytes());
+        for m in to {
+            let f = &self.done[m];
+            let dep_content = f.content?;
+            h.update(&(m.len() as u64).to_le_bytes());
+            h.update(m.as_bytes());
+            h.update(&f.identity);
+            h.update(&dep_content);
+        }
+        h.update(content);
+        Some(h.finish())
+    }
+
+    fn moved_replay_key_for<'a>(
+        &self,
+        from: &[String],
+        to: impl Iterator<Item = &'a str> + ExactSizeIterator,
+        content: &[u8; 32],
+        opened_deps: usize,
+    ) -> Option<[u8; 32]> {
+        if opened_deps == 0 {
+            Some(self.moved_replay_key(from, to, content))
+        } else {
+            self.moved_replay_key_with_proofs(from, to, content)
+        }
+    }
+
     /// A world's modules, in order, by name and interface hash.
     fn hash_world<'a>(&self, h: &mut Sha256, world: impl Iterator<Item = &'a str> + ExactSizeIterator) {
         h.update(&(world.len() as u64).to_le_bytes());
@@ -2406,13 +2458,19 @@ impl SemanticSession {
         let replay = self.done[name]
             .content
             .map(|c| self.moved_replay_key(&order, self.process.iter().map(|(n, _)| n.as_str()), &c));
-        let map = self.move_map(&order, self.process.iter().map(|(n, _)| n.as_str()));
+        let map = Arc::new(self.move_map(&order, self.process.iter().map(|(n, _)| n.as_str())));
         let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
+            let target = RelocationTarget {
                 dependency_psi: elab.psi().clone(),
                 dependencies: delta.dependencies().clone(),
                 map: &mut |a| map.at(a),
-            })
+            };
+            if map.is_total() {
+                let lazy = Arc::clone(&map);
+                delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+            } else {
+                delta.relocate(target)
+            }
         })
         .map_err(|e| format!("moving `{name}`: {e}"))?;
         stats::timed(stats::Timer::ImageRecheck, || {
@@ -2465,13 +2523,19 @@ impl SemanticSession {
         }
         let start = elab.psi().bindings.len();
         let replay = self.moved_replay_key(&canon.order, self.process.iter().map(|(n, _)| n.as_str()), &loaded.content);
-        let map = self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str()));
+        let map = Arc::new(self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str())));
         let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            loaded.delta.relocate(RelocationTarget {
+            let target = RelocationTarget {
                 dependency_psi: elab.psi().clone(),
                 dependencies: dependencies.clone(),
                 map: &mut |a| map.at(a),
-            })
+            };
+            if map.is_total() {
+                let lazy = Arc::clone(&map);
+                loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+            } else {
+                loaded.delta.relocate(target)
+            }
         })
         .ok()?;
         stats::timed(stats::Timer::ImageRecheck, || elab.replay_module_delta_keyed(&moved, dependencies, Some(&replay)))
@@ -2498,7 +2562,7 @@ impl SemanticSession {
                 digest: OnceLock::new(),
                 hashes: None,
                 delta: None,
-                content: None,
+                content: Some(loaded.content),
                 opened_deps_count,
                 verified_in_process: false,
                 world_record: loaded.world.map(Arc::new),
@@ -3823,6 +3887,10 @@ impl MoveMap {
         let i = self.ranges.partition_point(|&(_, end, _)| end <= a);
         let &(start, end, new) = self.ranges.get(i)?;
         (start..end).contains(&a).then_some(new? + (a - start))
+    }
+
+    fn is_total(&self) -> bool {
+        self.ranges.iter().all(|(_, _, new)| new.is_some())
     }
 }
 

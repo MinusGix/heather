@@ -469,6 +469,17 @@ trait Mapper {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         None
     }
+
+    /// Which binder depths this mapper's result actually depends on, used as
+    /// the depth component of [`NodeMemo`] keys. Single-namespace operations
+    /// zero out the unrelated namespaces so a shared subtree reached under
+    /// different unrelated binders (e.g. a type reached at local depths 0..20
+    /// during a global reindex) hits one memo entry instead of rebuilding per
+    /// unrelated depth.
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        at
+    }
 }
 
 /// A level by the mapper's hook: `None` when it stays.
@@ -504,7 +515,7 @@ fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>
         }
         return None;
     }
-    let key = (Rc::as_ptr(t) as usize, at);
+    let key = (Rc::as_ptr(t) as usize, m.memo_depths(at));
     let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
     if shared {
         if let Some(kept) = m.memo().and_then(|memo| memo.ty(&key)) {
@@ -762,7 +773,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
             }
         };
     }
-    let key = (Rc::as_ptr(t) as usize, at);
+    let key = (Rc::as_ptr(t) as usize, m.memo_depths(at));
     let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
     if shared {
         if let Some(kept) = m.memo().and_then(|memo| memo.term(&key)) {
@@ -806,8 +817,9 @@ fn sub_tm_walked_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, shared: boo
     );
     let out = mapped.map(|tm| m.build_tm(t, tm, at));
     if shared {
+        let key = (Rc::as_ptr(t) as usize, m.memo_depths(at));
         if let Some(memo) = m.memo() {
-            memo.keep_term((Rc::as_ptr(t) as usize, at), t, out.as_ref().map(Rc::clone));
+            memo.keep_term(key, t, out.as_ref().map(Rc::clone));
         }
     }
     out
@@ -869,8 +881,9 @@ fn sub_tm_spine_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc
         );
         let out = mapped.map(|tm| m.build_tm(node, tm, at));
         if shared {
+            let key = (Rc::as_ptr(node) as usize, m.memo_depths(at));
             if let Some(memo) = m.memo() {
-                memo.keep_term((Rc::as_ptr(node) as usize, at), node, out.as_ref().map(Rc::clone));
+                memo.keep_term(key, node, out.as_ref().map(Rc::clone));
             }
         }
         acc_changed = out.is_some();
@@ -1366,6 +1379,10 @@ impl Mapper for ShiftLocal {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
     }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: 0, global: 0, local: at.local }
+    }
 }
 
 /// [`ShiftLocal`]'s inverse: strengthen past `by` locals at the traversal
@@ -1461,6 +1478,10 @@ impl Mapper for UnshiftLocal {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
     }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: 0, global: 0, local: at.local }
+    }
 }
 
 /// A context base under a renaming of global variables (`None` from
@@ -1542,6 +1563,10 @@ impl Mapper for ShiftGlobal {
 
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
+    }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: 0, global: at.global, local: 0 }
     }
 
     // A weakening moves free variables and nothing else: a subtree with
@@ -1634,6 +1659,10 @@ impl Mapper for ReindexGlobal<'_> {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
     }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: 0, global: at.global, local: 0 }
+    }
 
     fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
         self.var(var, at).map(Reference::Var)
@@ -1649,6 +1678,183 @@ impl Mapper for ReindexGlobal<'_> {
 
     fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         renamed_tail(tail, |g| self.var(g, at))
+    }
+}
+
+/// Why a constant-only pass of [`GlobalReindexer`] did not produce a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReindexConstMiss {
+    /// A `GlobalRef::Const` had no counterpart in the caller's map.
+    NoCounterpart,
+    /// A free `GlobalRef::Var` was encountered, whose remapping depends on
+    /// the outer Ψ length `p` (so the caller should fall back to scoped
+    /// `reindex_global`).
+    FreeVar,
+}
+
+/// Constant-only mapper used by [`GlobalReindexer`]. Because `GlobalRef::Const`
+/// names an absolute Ψ position independent of the binding's scope `p`, one
+/// persistent [`NodeMemo`] can be shared across every binding, sealed proof,
+/// and event of a relocated module — keeping `.hmi` DAG `Rc` sharing intact
+/// across the whole module instead of exploding it per binding.
+struct ReindexConst<'a> {
+    map_const: &'a mut dyn FnMut(u32) -> Option<u32>,
+    miss: Option<ReindexConstMiss>,
+    changes: Changes,
+    memo: &'a mut NodeMemo,
+}
+
+impl ReindexConst<'_> {
+    fn var(&mut self, v: GlobalVar, at: Depths) -> Option<GlobalVar> {
+        match v.view() {
+            GlobalRef::Var(i) if i < at.global => None,
+            GlobalRef::Var(_) => {
+                self.miss.get_or_insert(ReindexConstMiss::FreeVar);
+                None
+            }
+            GlobalRef::Const(a) => match (self.map_const)(a) {
+                Some(to) => {
+                    let moved = GlobalVar::constant(to);
+                    (moved != v).then_some(moved)
+                }
+                None => {
+                    self.miss.get_or_insert(ReindexConstMiss::NoCounterpart);
+                    None
+                }
+            },
+        }
+    }
+}
+
+impl Mapper for ReindexConst<'_> {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "reindex_const";
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn memo(&mut self) -> Option<&mut NodeMemo> {
+        self.miss.is_none().then_some(self.memo)
+    }
+
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: 0, global: at.global, local: 0 }
+    }
+
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.var(var, at).map(Reference::Var)
+    }
+
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.var(var, at).map(Reference::Var)
+    }
+
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        renamed_base(base, |g| self.var(g, at))
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        renamed_tail(tail, |g| self.var(g, at))
+    }
+}
+
+/// Cross-binding global reindexer for `ModuleDelta::relocate`. Holds one
+/// persistent [`NodeMemo`] across all constant-only bindings, types, terms,
+/// and events in a module so shared DAG nodes are moved once and stay shared
+/// in the relocated module.
+pub struct GlobalReindexer {
+    memo: NodeMemo,
+}
+
+impl Default for GlobalReindexer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GlobalReindexer {
+    pub fn new() -> Self {
+        GlobalReindexer { memo: NodeMemo::persistent() }
+    }
+
+    pub fn try_reindex_ty_rc(
+        &mut self,
+        t: &Rc<Type>,
+        map_const: &mut dyn FnMut(u32) -> Option<u32>,
+    ) -> Result<Rc<Type>, ReindexConstMiss> {
+        let mut m = ReindexConst { map_const, miss: None, changes: Changes::default(), memo: &mut self.memo };
+        let out = sub_ty(t, &mut m, Depths::default());
+        match m.miss {
+            None => Ok(out),
+            Some(miss) => Err(miss),
+        }
+    }
+
+    pub fn try_reindex_tm_rc(
+        &mut self,
+        t: &Rc<Term>,
+        map_const: &mut dyn FnMut(u32) -> Option<u32>,
+    ) -> Result<Rc<Term>, ReindexConstMiss> {
+        let mut m = ReindexConst { map_const, miss: None, changes: Changes::default(), memo: &mut self.memo };
+        let out = sub_tm(t, &mut m, Depths::default());
+        match m.miss {
+            None => Ok(out),
+            Some(miss) => Err(miss),
+        }
+    }
+
+    pub fn try_reindex_ty(
+        &mut self,
+        t: &Type,
+        map_const: &mut dyn FnMut(u32) -> Option<u32>,
+    ) -> Result<Type, ReindexConstMiss> {
+        let mut m = ReindexConst { map_const, miss: None, changes: Changes::default(), memo: &mut self.memo };
+        let out = map_type(t, &mut m, Depths::default());
+        match m.miss {
+            None => Ok(out),
+            Some(miss) => Err(miss),
+        }
+    }
+
+    pub fn try_reindex_tm(
+        &mut self,
+        t: &Term,
+        map_const: &mut dyn FnMut(u32) -> Option<u32>,
+    ) -> Result<Term, ReindexConstMiss> {
+        let mut m = ReindexConst { map_const, miss: None, changes: Changes::default(), memo: &mut self.memo };
+        let out = map_term(t, &mut m, Depths::default());
+        match m.miss {
+            None => Ok(out),
+            Some(miss) => Err(miss),
+        }
+    }
+
+    pub fn try_reindex_binding(
+        &mut self,
+        b: &GlobalBinding,
+        map_const: &mut dyn FnMut(u32) -> Option<u32>,
+    ) -> Result<GlobalBinding, ReindexConstMiss> {
+        let mut m = ReindexConst { map_const, miss: None, changes: Changes::default(), memo: &mut self.memo };
+        let at = Depths::default();
+        let out = match b {
+            GlobalBinding::Ctx => GlobalBinding::Ctx,
+            GlobalBinding::Ty { ctx, layer, level } => {
+                GlobalBinding::Ty { ctx: map_ctx(ctx, &mut m, at), layer: *layer, level: level.clone() }
+            }
+            GlobalBinding::Tm { ctx, layer, ty, level, body } => GlobalBinding::Tm {
+                ctx: map_ctx(ctx, &mut m, at),
+                layer: *layer,
+                ty: sub_ty(ty, &mut m, at),
+                level: level.clone(),
+                body: body.as_ref().map(|b| sub_tm(b, &mut m, at)),
+            },
+        };
+        match m.miss {
+            None => Ok(out),
+            Some(miss) => Err(miss),
+        }
     }
 }
 
@@ -1710,6 +1916,10 @@ impl Mapper for ShiftUniv {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
     }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: at.univ, global: 0, local: 0 }
+    }
 
     fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {
         moved(l.shift(self.by, at.univ), l)
@@ -1739,6 +1949,10 @@ impl Mapper for SubstUniv<'_> {
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
     }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: at.univ, global: 0, local: 0 }
+    }
 
     fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {
         moved(l.subst_at(self.phi, at.univ), l)
@@ -1766,6 +1980,10 @@ impl Mapper for InstUniv<'_> {
 
     fn memo(&mut self) -> Option<&mut NodeMemo> {
         Some(&mut self.memo)
+    }
+    #[inline(always)]
+    fn memo_depths(&self, at: Depths) -> Depths {
+        Depths { univ: at.univ, global: 0, local: 0 }
     }
 
     fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {

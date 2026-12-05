@@ -1266,3 +1266,71 @@ fn a_longer_divergent_psi_does_not_inherit_the_last_ones_hashes() {
     assert_eq!(cache.interface_hashes(), fresh.interface_hashes());
     assert_eq!(fresh.interface_hashes().len(), 2, "the second Ψ's bindings were hashed");
 }
+
+/// Large base stores (`>= JOURNAL_ABOVE_BYTES`) build and reload through the
+/// verified binary sidecar index (`entries-v1.idx`), report `KernelChanged`
+/// from the index without reading the text base, fall back on a corrupt index,
+/// and invalidate the index when `entries-v1.tsv` is rewritten.
+#[test]
+fn large_store_sidecar_index_loads_validates_and_invalidates() {
+    let dir = tempdir("sidecar-index");
+    let mut store = Store::empty(dir.clone());
+    // ~150 bytes/line -> 8,000 entries is ~1.2 MiB (> JOURNAL_ABOVE_BYTES).
+    for i in 0u32..8_000 {
+        let mut key = [0u8; 32];
+        key[..4].copy_from_slice(&i.to_le_bytes());
+        let mut iface = [0u8; 32];
+        iface[..4].copy_from_slice(&(!i).to_le_bytes());
+        store.insert(key, iface, "synthetic_verdict_entry");
+    }
+    store.rewrite_at(KERNEL_SEMANTICS, 1_700_000_000).expect("rewrite base");
+    let idx = Store::index_path(&dir);
+    assert!(!idx.exists(), "rewrite removes any stale sidecar index");
+
+    // First load builds the sidecar index.
+    let loaded = Store::load(dir.clone(), KERNEL_SEMANTICS).ok().expect("first load");
+    assert!(idx.exists(), "first large load writes entries-v1.idx");
+    assert_eq!(loaded.len(), 8_000);
+    let mut probe = [0u8; 32];
+    probe[..4].copy_from_slice(&42u32.to_le_bytes());
+    assert!(loaded.contains(&probe));
+
+    // Second load reads from the verified sidecar index.
+    let loaded2 = Store::load(dir.clone(), KERNEL_SEMANTICS).ok().expect("indexed load");
+    assert_eq!(loaded2.len(), 8_000);
+    assert!(loaded2.contains(&probe));
+
+    // Another kernel gets KernelChanged straight from the index.
+    let other_kernel = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    match Store::load(dir.clone(), other_kernel) {
+        Err((s, Rejected::KernelChanged { entries, kernels })) => {
+            assert!(s.is_empty());
+            assert_eq!(entries, 8_000);
+            assert_eq!(kernels, 1);
+        }
+        other => panic!("expected KernelChanged from index, got {}", other.is_ok()),
+    }
+
+    // Corrupting the index falls back cleanly to entries-v1.tsv and heals it.
+    let mut bytes = std::fs::read(&idx).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&idx, &bytes).unwrap();
+    let healed = Store::load(dir.clone(), KERNEL_SEMANTICS).ok().expect("fallback on corrupt index");
+    assert_eq!(healed.len(), 8_000);
+    assert!(healed.contains(&probe));
+
+    // Inserting a new entry and rewriting invalidates the old index and keeps all keys.
+    let mut extra_key = [0xeeu8; 32];
+    extra_key[0] = 0xab;
+    let mut loaded3 = healed;
+    loaded3.insert(extra_key, [0x11u8; 32], "extra_entry");
+    loaded3.rewrite_at(KERNEL_SEMANTICS, 1_700_000_010).expect("rewrite with extra");
+    assert!(!idx.exists(), "rewrite removes stale index");
+    let final_store = Store::load(dir.clone(), KERNEL_SEMANTICS).ok().expect("reload after rewrite");
+    assert_eq!(final_store.len(), 8_001);
+    assert!(final_store.contains(&probe));
+    assert!(final_store.contains(&extra_key));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
