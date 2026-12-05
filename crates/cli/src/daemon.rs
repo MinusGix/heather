@@ -526,6 +526,7 @@ pub struct ResidentState {
     started_at: Instant,
     requests: AtomicU64,
     total_hot_hits: AtomicU64,
+    fast_lane_hits: AtomicU64,
     stamp: String,
 }
 
@@ -549,6 +550,7 @@ impl ResidentState {
             started_at: Instant::now(),
             requests: AtomicU64::new(0),
             total_hot_hits: AtomicU64::new(0),
+            fast_lane_hits: AtomicU64::new(0),
             stamp: binary_stamp(),
         })
     }
@@ -696,6 +698,36 @@ impl ResidentState {
         }
     }
 
+    /// Lightweight zero-`Elaborator` fast-lane probe for native requests.
+    /// Returns `Some(response)` when the request hits a cryptographically
+    /// vouched replay (or fails early CLI validation before any elaboration),
+    /// and `None` when it must be queued onto the heavy worker pool.
+    pub fn try_vouched_native(&self, req: u8, cwd: &Path, args: &[String]) -> Option<(u8, String, String)> {
+        let open_cache = |dir: &Path, err: &mut dyn Write| self.open_cached_store(dir, err);
+        let save_cache = |dir: &Path, key: &Path, store: &Cache, err: &mut dyn Write| {
+            self.save_cached_store(dir, key, store, err);
+        };
+        let ctx = crate::native::NativeDaemonCtx {
+            prelude_image: &self.prelude_image,
+            scan_cache: &self.scan_cache,
+            worlds: &self.native_worlds,
+            base_lock: &self.native_base_lock,
+            open_cache: &open_cache,
+            save_cache: &save_cache,
+            in_process_cache: &self.in_process_cache,
+            shared_deltas: &self.shared_deltas,
+        };
+        let resp = match req {
+            REQ_COMPILE_X86 => crate::native::try_vouched_in_daemon(cwd, args, &ctx),
+            REQ_WRITE_ELF => crate::native::try_write_elf_vouched_in_daemon(cwd, args, &ctx),
+            REQ_COMPILE_OWNED => crate::owned::try_vouched_in_daemon(cwd, args, &ctx),
+            _ => None,
+        }?;
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        self.fast_lane_hits.fetch_add(1, Ordering::Relaxed);
+        Some(resp)
+    }
+
     pub fn run_native(&self, req: u8, cwd: &Path, args: &[String]) -> (u8, String, String) {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let open_cache = |dir: &Path, err: &mut dyn Write| self.open_cached_store(dir, err);
@@ -744,10 +776,11 @@ impl ResidentState {
             None => String::new(),
         };
         format!(
-            "running (pid {}, uptime {}s, requests {}, hot modules {}, hot worlds {}, previous deltas {}, total hot hits {}, semantics {}{}, hot scopes {}, hot deltas {}, shared deltas {}, native worlds {}+{} [{} states, {} deltas], stores {} [{} verdicts])",
+            "running (pid {}, uptime {}s, requests {}, fast-lane hits {}, hot modules {}, hot worlds {}, previous deltas {}, total hot hits {}, semantics {}{}, hot scopes {}, hot deltas {}, shared deltas {}, native worlds {}+{} [{} states, {} deltas], stores {} [{} verdicts])",
             std::process::id(),
             uptime,
             self.requests.load(Ordering::Relaxed),
+            self.fast_lane_hits.load(Ordering::Relaxed),
             hot_mods,
             hot_worlds,
             prev_deltas,
@@ -1657,6 +1690,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
         .and_then(|v| v.parse::<u64>().ok())
         .map(|mb| mb.saturating_mul(1024 * 1024))
         .unwrap_or(4096 * 1024 * 1024);
+    let fast_workers = if caller_has_tight_rlimits() { 1 } else { 2 };
     struct DaemonJob {
         req: u8,
         cwd: String,
@@ -1664,14 +1698,27 @@ fn serve_unix(args: &[String]) -> ExitCode {
         colors: [u8; 2],
         stream: UnixStream,
     }
-    struct PoolState {
+    struct FastPoolState {
         queue: std::collections::VecDeque<DaemonJob>,
         active: usize,
         closed: bool,
     }
-    let pool = Arc::new((
-        Mutex::new(PoolState {
+    struct HeavyPoolState {
+        queue: HeavyQueue<DaemonJob>,
+        active: usize,
+        closed: bool,
+    }
+    let fast_pool = Arc::new((
+        Mutex::new(FastPoolState {
             queue: std::collections::VecDeque::new(),
+            active: 0,
+            closed: false,
+        }),
+        Condvar::new(),
+    ));
+    let heavy_pool = Arc::new((
+        Mutex::new(HeavyPoolState {
+            queue: HeavyQueue::new(),
             active: 0,
             closed: false,
         }),
@@ -1685,7 +1732,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
     if idle_secs > 0 {
         let last = Arc::clone(&last_activity);
         let stop_flag = Arc::clone(&shutting_down);
-        let pool_watch = Arc::clone(&pool);
+        let fast_watch = Arc::clone(&fast_pool);
+        let heavy_watch = Arc::clone(&heavy_pool);
         let sock = socket_path.clone();
         let timeout = Duration::from_secs(idle_secs);
         std::thread::spawn(move || {
@@ -1694,12 +1742,16 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 if stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
-                let busy = {
-                    let st = pool_watch.0.lock().unwrap();
+                let fast_busy = {
+                    let st = fast_watch.0.lock().unwrap();
+                    st.active > 0 || !st.queue.is_empty()
+                };
+                let heavy_busy = {
+                    let st = heavy_watch.0.lock().unwrap();
                     st.active > 0 || !st.queue.is_empty()
                 };
                 let elapsed = last.lock().unwrap().elapsed();
-                if !busy && elapsed >= timeout {
+                if !fast_busy && !heavy_busy && elapsed >= timeout {
                     if let Ok(mut stream) = UnixStream::connect(&sock) {
                         let _ = stream.write_all(MAGIC);
                         let _ = stream.write_all(&[REQ_STOP]);
@@ -1711,12 +1763,62 @@ fn serve_unix(args: &[String]) -> ExitCode {
         });
     }
 
-    // Persistent fixed-size worker pool: reusing `max_workers` threads across
-    // all requests avoids hundreds of abandoned per-thread mimalloc segments
-    // and repeated `DecodeWorker` thread spawn/teardown churn.
+    // Fast-lane worker pool: serves zero-`Elaborator` vouched replay hits for
+    // `compile-x86`, `write-elf`, and `compile-owned` in ~3ms without stalling
+    // behind multi-second elaborations or refusals on the heavy pool. Any miss
+    // is handed off immediately to the heavy pool's `native` queue.
+    let mut fast_handles = Vec::with_capacity(fast_workers);
+    for worker_id in 0..fast_workers {
+        let fast_w = Arc::clone(&fast_pool);
+        let heavy_w = Arc::clone(&heavy_pool);
+        let state_w = Arc::clone(&state);
+        let last_w = Arc::clone(&last_activity);
+        let handle = std::thread::Builder::new()
+            .name(format!("daemon-fast-{worker_id}"))
+            .stack_size(4 * 1024 * 1024)
+            .spawn(move || loop {
+                let job = {
+                    let (lock, cvar) = &*fast_w;
+                    let mut st = lock.lock().unwrap();
+                    while st.queue.is_empty() && !st.closed {
+                        st = cvar.wait(st).unwrap();
+                    }
+                    match st.queue.pop_front() {
+                        Some(job) => {
+                            st.active += 1;
+                            job
+                        }
+                        None => break,
+                    }
+                };
+                if let Some((code, stdout, stderr)) =
+                    state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
+                {
+                    let mut stream = job.stream;
+                    *last_w.lock().unwrap() = Instant::now();
+                    let _ = write_response(&mut stream, code, &stdout, &stderr);
+                } else {
+                    let (lock, cvar) = &*heavy_w;
+                    let mut st = lock.lock().unwrap();
+                    st.queue.push_native(job);
+                    cvar.notify_one();
+                }
+                let (lock, cvar) = &*fast_w;
+                let mut st = lock.lock().unwrap();
+                st.active -= 1;
+                cvar.notify_all();
+            })
+            .expect("spawn daemon fast-lane worker");
+        fast_handles.push(handle);
+    }
+
+    // Persistent fixed-size heavy worker pool: reusing `max_workers` threads
+    // across all elaborating requests avoids abandoned per-thread mimalloc
+    // segments and repeated `DecodeWorker` churn while prioritizing lightweight
+    // `REQ_CHECK` / `REQ_EVAL` requests ahead of heavy native misses.
     let mut worker_handles = Vec::with_capacity(max_workers);
     for worker_id in 0..max_workers {
-        let pool_w = Arc::clone(&pool);
+        let pool_w = Arc::clone(&heavy_pool);
         let state_w = Arc::clone(&state);
         let last_w = Arc::clone(&last_activity);
         let handle = std::thread::Builder::new()
@@ -1729,7 +1831,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     while st.queue.is_empty() && !st.closed {
                         st = cvar.wait(st).unwrap();
                     }
-                    match st.queue.pop_front() {
+                    match st.queue.pop() {
                         Some(job) => {
                             st.active += 1;
                             job
@@ -1820,23 +1922,50 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     shutting_down.store(true, Ordering::Relaxed);
                     break;
                 }
-                let (lock, cvar) = &*pool;
-                let mut st = lock.lock().unwrap();
-                st.queue.push_back(DaemonJob {
+                let job = DaemonJob {
                     req,
                     cwd: cwd_str,
                     args: req_args,
                     colors,
                     stream,
-                });
-                cvar.notify_one();
+                };
+                match req {
+                    REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_COMPILE_OWNED => {
+                        let (lock, cvar) = &*fast_pool;
+                        let mut st = lock.lock().unwrap();
+                        st.queue.push_back(job);
+                        cvar.notify_one();
+                    }
+                    REQ_CHECK | REQ_EVAL => {
+                        let (lock, cvar) = &*heavy_pool;
+                        let mut st = lock.lock().unwrap();
+                        st.queue.push_check(job);
+                        cvar.notify_one();
+                    }
+                    _ => {
+                        let (lock, cvar) = &*heavy_pool;
+                        let mut st = lock.lock().unwrap();
+                        st.queue.push_native(job);
+                        cvar.notify_one();
+                    }
+                }
             }
             _ => {}
         }
     }
-    // Drain queued/in-flight responses before exiting.
+    // Drain fast-lane workers first so any fast-lane misses finish enqueueing
+    // onto `heavy_pool` before `heavy_pool` closes.
     {
-        let (lock, cvar) = &*pool;
+        let (lock, cvar) = &*fast_pool;
+        let mut st = lock.lock().unwrap();
+        st.closed = true;
+        cvar.notify_all();
+    }
+    for handle in fast_handles {
+        let _ = handle.join();
+    }
+    {
+        let (lock, cvar) = &*heavy_pool;
         let mut st = lock.lock().unwrap();
         st.closed = true;
         cvar.notify_all();
@@ -1845,6 +1974,50 @@ fn serve_unix(args: &[String]) -> ExitCode {
         let _ = handle.join();
     }
     ExitCode::SUCCESS
+}
+
+/// Priority queue for the heavy daemon worker pool: favors lightweight
+/// `REQ_CHECK` / `REQ_EVAL` jobs ahead of heavy native compilations while
+/// capping consecutive check pops at 3 so native jobs never starve.
+struct HeavyQueue<T> {
+    check: std::collections::VecDeque<T>,
+    native: std::collections::VecDeque<T>,
+    consecutive_checks: usize,
+}
+
+impl<T> HeavyQueue<T> {
+    fn new() -> Self {
+        Self {
+            check: std::collections::VecDeque::new(),
+            native: std::collections::VecDeque::new(),
+            consecutive_checks: 0,
+        }
+    }
+
+    fn push_check(&mut self, item: T) {
+        self.check.push_back(item);
+    }
+
+    fn push_native(&mut self, item: T) {
+        self.native.push_back(item);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.check.is_empty() && self.native.is_empty()
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if !self.check.is_empty() && (self.native.is_empty() || self.consecutive_checks < 3) {
+            self.consecutive_checks += 1;
+            self.check.pop_front()
+        } else if let Some(item) = self.native.pop_front() {
+            self.consecutive_checks = 0;
+            Some(item)
+        } else {
+            self.consecutive_checks = 0;
+            self.check.pop_front()
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -2226,5 +2399,22 @@ Max cpu time              unlimited            unlimited            seconds
 Max address space         34359738368          34359738368          bytes
 ";
         assert!(!parse_tight_rlimits(as_generous_32gib));
+    }
+
+    #[test]
+    fn heavy_queue_prioritizes_checks_without_starving_native() {
+        let mut q = super::HeavyQueue::new();
+        q.push_native("n1");
+        q.push_native("n2");
+        q.push_check("c1");
+        q.push_check("c2");
+        q.push_check("c3");
+        q.push_check("c4");
+        q.push_check("c5");
+        let mut order = Vec::new();
+        while let Some(item) = q.pop() {
+            order.push(item);
+        }
+        assert_eq!(order, vec!["c1", "c2", "c3", "n1", "c4", "c5", "n2"]);
     }
 }
