@@ -34,6 +34,7 @@ import level2;
 import run;
 import placement;
 import placement_seam;
+import placement_inject;
 import placement_stages;
 import bytes_memory;
 import bytes_level;
@@ -760,9 +761,10 @@ theorem lv_level_cell(tys: Nat → Type, e: PEnv, en: REnv(tys), na: e.na = en.a
     })(el)
 }
 
-// A variable's slot holds its cell, which is live.
+// A variable's word slot holds its cell, which is plain.
 theorem lv_slot_of(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
-    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, eg: e.get(v) = Some(s)): SlotIs(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals)
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, eg: e.get(v) = Some(s), t: Typed, sw: s.word() = Some(t)):
+    SlotIs(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals)
 {
     let cs = m.env.args ++ m.env.locs.rev();
     let b = lv_bind_some(e.level(v), λ (l: Nat) => e.vars.nth(l), s, eg);
@@ -771,7 +773,7 @@ theorem lv_slot_of(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
     let cl = ex.witness;
     let lens = holds_len(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds);
     let eqc = lv_level_cell(tys, e, m.env, rel.na, lens, v, l, b.proof.left, cl, ex.proof.left);
-    let live = (rel.good(cl, List::nth_mem(cs, l, cl, ex.proof.left))).left;
+    let live = slot_live_word(tys, m.heap, s, cl, cong_fn(λ (o: Option<Typed>) => o.is_some(), sw));
     j(sym(eqc), λ x _ => SlotIs(tys, strs, inj, m.heap, s, x, c.locals), ex.proof.right(live))
 }
 
@@ -994,8 +996,8 @@ theorem lv_cmp(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blo
     let b4 = lv_bind_some<Typed, Pair<List<Instr>, Bool>>(sb.word(), λ (tb: Typed) => lv_cmp_k6(ta, tb, sa, sb, op, swap, next), tested, b3.proof.right);
     let tb = b4.witness;
     let k6 = lv_bool_some(sb.code.same(sa.code), Pair([Compute(op(next, ta.id, tb.id))], swap), tested, b4.proof.right);
-    let s_a = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, b1.proof.left);
-    let s_b = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, b2.proof.left);
+    let s_a = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, b1.proof.left, ta, b3.proof.left);
+    let s_b = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, b2.proof.left, tb, b4.proof.left);
     let wa = lv_word_val(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, ta, b3.proof.left, x, hx);
     let wb = lv_word_val(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, s_b, tb, b4.proof.left, y, hy);
     let xcode = lv_code_of(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, x, hx);
@@ -1033,6 +1035,10 @@ theorem lv_bit_set(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
             writes := rel.writes,
             below := λ k s e2 t mm => { let x = rel.below(k, s, e2, t, mm); omega(x) },
             good := rel.good,
+            base := rel.base,
+            args := rel.args,
+            owners := rel.owners,
+            fits := fits_agree(tys, strs, e, c.locals, l2, next, ag, rel.below, rel.fits),
         ), ag⟩⟩
 }
 

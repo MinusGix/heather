@@ -166,14 +166,80 @@ theorem below_snoc(ss: List<PSlot>, s: PSlot, next, next2: Nat, b: slots_below(s
     }
 }
 
-// The cells with one more at the end: each good, the new one good.
+// Every slot fitting, kept by locals alike below the next id.
+theorem fits_agree(tys: Nat → Type, strs: Strs(tys), e: PEnv, l, l2: Locals, next: Nat, a: Locals::Agree(l, l2, next), b: e.Below(next),
+    f: EnvFits(tys, strs, e, l)): EnvFits(tys, strs, e, l2)
+{
+    λ k s g => {
+        let q = f(k, s, g);
+        ⟨trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => o.is_some(), read_values_agree(l, l2, next, a, s.ids, λ t m => b(k, s, g, t, m))), q.left), q.right⟩
+    }
+}
+
+theorem slots_fit_agree(tys: Nat → Type, strs: Strs(tys), ss: List<PSlot>, l, l2: Locals, next: Nat, a: Locals::Agree(l, l2, next), b: slots_below(ss, next),
+    f: SlotsFit(tys, strs, ss, l)): SlotsFit(tys, strs, ss, l2)
+{
+    fits_agree(tys, strs, PEnv(0, ss), l, l2, next, a, b, f)
+}
+
+theorem fits_snoc(tys: Nat → Type, strs: Strs(tys), e: PEnv, s: PSlot, l: Locals, f: EnvFits(tys, strs, e, l), fs: SlotFits(tys, strs, s, l)): EnvFits(tys, strs, e.push(s), l) {
+    λ k s2 g => match nth_snoc(e.vars, s, k, s2, g) {
+        Inl(p) => f(k, s2, p.right),
+        Inr(p) => j(sym(p.right), λ y _ => SlotFits(tys, strs, y, l), fs),
+    }
+}
+
+// A slot holding a live cell fits, at its code's count.
+theorem fits_of_is(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals,
+    si: SlotIs(tys, strs, inj, h, s, c, l), sz: s.ids.len() = code_len(tys, strs, s.code)): SlotFits(tys, strs, s, l)
+{
+    ⟨trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => o.is_some(), si.reads), si.lowers), sz⟩
+}
+
+// A fresh slot's ids: as many as its code has.
+theorem fresh_len(tys: Nat → Type, strs: Strs(tys), c: Shape, k: Nat, a: Ids, fr: PSlot::fresh(tys, strs, c, k) = Some(a)): a.ids.len() = code_len(tys, strs, c) {
+    (match c.word_size() as λ z => (c.word_size() = z) → (match z { Some(_) => Some(Ids([word_id(k)], k + 1)), None => match Shape::layout(tys, strs, c) {
+            LSeq(_, _, _) => Some(Ids([ref_id(k), word_id(k + 1)], k + 2)), LRecord(_) => Some(Ids([ref_id(k)], k + 1)), LNone => None } }) = Some(a) →
+            a.ids.len() = code_len(tys, strs, c) {
+        Some(sz) => λ hz e => trans(cong_fn(λ (q: Ids) => q.ids.len(), sym(Option::some_inj(Ids([word_id(k)], k + 1), a, e))), sym(bs_code_len_word(tys, strs, c, sz, hz))),
+        None => λ hz => (match Shape::layout(tys, strs, c) as λ ly => (Shape::layout(tys, strs, c) = ly) → (match ly { LSeq(_, _, _) => Some(Ids([ref_id(k), word_id(k + 1)], k + 2)),
+                LRecord(_) => Some(Ids([ref_id(k)], k + 1)), LNone => None }) = Some(a) → a.ids.len() = code_len(tys, strs, c) {
+            LSeq(x, y, z) => λ hl e => {
+                let cl: (code_len(tys, strs, c) = 2) = j(sym(hz), λ w _ => (match w { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }) = 2,
+                    j(sym(hl), λ ly2 _ => (match ly2 { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }) = 2, refl));
+                trans(cong_fn(λ (q: Ids) => q.ids.len(), sym(Option::some_inj(Ids([ref_id(k), word_id(k + 1)], k + 2), a, e))), sym(cl))
+            },
+            LRecord(x) => λ hl e => {
+                let cl: (code_len(tys, strs, c) = 1) = j(sym(hz), λ w _ => (match w { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }) = 1,
+                    j(sym(hl), λ ly2 _ => (match ly2 { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }) = 1, refl));
+                trans(cong_fn(λ (q: Ids) => q.ids.len(), sym(Option::some_inj(Ids([ref_id(k)], k + 1), a, e))), sym(cl))
+            },
+            LNone => λ _ no => absurd(no),
+        })(refl),
+    })(refl, fr)
+}
+
+// The cells with one more at the end: each good, the new one live.
 theorem good_snoc(tys: Nat → Type, h: level2::Heap(tys), cs: List<Cell(tys)>, g: CellsGood(tys, h, cs), cell: Cell(tys),
-    live: value_live(tys, h, cell.v) = True, owns: cell.own = True → Value::refers(tys, cell.v) = False): CellsGood(tys, h, cs ++ [cell])
+    live: value_live(tys, h, cell.v) = True): CellsGood(tys, h, cs ++ [cell])
 {
     λ c2 m => match cs.mem_append([cell], c2, m) {
         Inl(mc) => g(c2, mc),
         Inr(mn) => match mn {
-            Inl(e) => j(sym(e), λ x _ => (value_live(tys, h, x.v) = True) ∧ (x.own = True → Value::refers(tys, x.v) = False), ⟨live, owns⟩),
+            Inl(e) => j(sym(e), λ x _ => value_below(tys, h, x.v) = True, live_below(tys, h, cell.v, live)),
+            Inr(f) => false_elim(f),
+        },
+    }
+}
+
+// The cells with one more at the end: each owner's block the activation's.
+theorem owners_snoc(tys: Nat → Type, lo: Nat, cs: List<Cell(tys)>, g: OwnersNew(tys, lo, cs), cell: Cell(tys),
+    ow: cell.own = True → value_new(tys, lo, cell.v) = True): OwnersNew(tys, lo, cs ++ [cell])
+{
+    λ c2 m => match cs.mem_append([cell], c2, m) {
+        Inl(mc) => g(c2, mc),
+        Inr(mn) => match mn {
+            Inl(e) => j(sym(e), λ x _ => x.own = True → value_new(tys, lo, x.v) = True, ow),
             Inr(f) => false_elim(f),
         },
     }
@@ -191,10 +257,12 @@ theorem push_cells(tys: Nat → Type, m: Mach(tys), cell: Cell(tys)):
 theorem rel_push(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), l2: Locals, ag: Locals::Agree(c.locals, l2, next), s: PSlot, cell: Cell(tys), next2: Nat, le: next <= next2,
     sb: (t: Typed) → Mem(t, s.ids) → t.id < next2, sh: SlotHolds(tys, strs, inj, m.heap, s, cell, l2),
-    live: value_live(tys, m.heap, cell.v) = True, owns: cell.own = True → Value::refers(tys, cell.v) = False):
+    live: value_live(tys, m.heap, cell.v) = True, ow: cell.own = True → value_new(tys, act.h0, cell.v) = True):
     StageRel(tys, strs, inj, blocks, act, e.push(s), Mach::push(tys, m, cell), Config(l2, c.memory, c.io), next2)
 {
     let cs = m.env.args ++ m.env.locs.rev();
+    let si = sh(slot_live_of(tys, m.heap, s, cell, live));
+    let sz = bs_slot_len(tys, strs, inj, m.heap, c.memory, rel.injects, s, cell, l2, si);
     let held = holds_agree(tys, strs, inj, m.heap, c.locals, l2, next, ag, e.vars, rel.below, cs, rel.holds);
     let held2 = holds_snoc(tys, strs, inj, m.heap, l2, e.vars, cs, held, s, cell, sh);
     StageRel(
@@ -204,31 +272,37 @@ theorem rel_push(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: B
         io := rel.io,
         writes := rel.writes,
         below := below_snoc(e.vars, s, next, next2, rel.below, le, sb),
-        good := j(sym(push_cells(tys, m, cell)), λ x _ => CellsGood(tys, m.heap, x), good_snoc(tys, m.heap, cs, rel.good, cell, live, owns)),
+        good := j(sym(push_cells(tys, m, cell)), λ x _ => CellsGood(tys, m.heap, x), good_snoc(tys, m.heap, cs, rel.good, cell, live)),
+        base := rel.base,
+        args := rel.args,
+        owners := j(sym(push_cells(tys, m, cell)), λ x _ => OwnersNew(tys, act.h0, x), owners_snoc(tys, act.h0, cs, rel.owners, cell, ow)),
+        fits := fits_snoc(tys, strs, e, s, l2, fits_agree(tys, strs, e, c.locals, l2, next, ag, rel.below, rel.fits),
+            fits_of_is(tys, strs, inj, m.heap, s, cell, l2, si, sz)),
     )
 }
 
 // The heap unchanged: every value lowers and reads alike.
 theorem evolves_refl(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys)): HeapEvolves(tys, strs, inj, h, inj, h) {
-    HeapEvolves(live := λ b => refl, kept := λ b o _ => refl, reads := λ v d hd => Exists(d, ⟨hd, ⟨refl, refl⟩⟩))
+    HeapEvolves(live := λ b l => Inl(l), grows := Nat::le_refl(h.len()), kept := λ b o _ _ => refl, reads := λ v d hd _ => Exists(d, ⟨hd, ⟨refl, refl⟩⟩))
 }
 
 // A leaf that binds one slot over the same heap: the step it takes.
 theorem step_push(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), l2: Locals, ag: Locals::Agree(c.locals, l2, next), s: PSlot, cell: Cell(tys), next2: Nat, le: next <= next2,
     sb: (t: Typed) → Mem(t, s.ids) → t.id < next2, sh: SlotHolds(tys, strs, inj, m.heap, s, cell, l2),
-    live: value_live(tys, m.heap, cell.v) = True, owns: cell.own = True → Value::refers(tys, cell.v) = False):
+    live: value_live(tys, m.heap, cell.v) = True, ow: cell.own = True → value_new(tys, act.h0, cell.v) = True):
     StepTo(tys, strs, blocks, act, inj, m, c, next, e.push(s), next2, inj, Mach::push(tys, m, cell), Config(l2, c.memory, c.io))
 {
-    StepTo(rel := rel_push(tys, strs, inj, blocks, act, e, m, c, next, rel, l2, ag, s, cell, next2, le, sb, sh, live, owns),
-        agree := ag, evolves := evolves_refl(tys, strs, inj, m.heap), grows := le)
+    StepTo(rel := rel_push(tys, strs, inj, blocks, act, e, m, c, next, rel, l2, ag, s, cell, next2, le, sb, sh, live, ow),
+        agree := ag, evolves := evolves_refl(tys, strs, inj, m.heap), grows := le, stays := stays_refl(tys, act.h0, m.heap))
 }
 
 // A leaf with no code that changes nothing: the step it takes.
 theorem step_same(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)): StepTo(tys, strs, blocks, act, inj, m, c, next, e, next, inj, m, c)
 {
-    StepTo(rel := rel, agree := Locals::agree_refl(c.locals, next), evolves := evolves_refl(tys, strs, inj, m.heap), grows := Nat::le_refl(next))
+    StepTo(rel := rel, agree := Locals::agree_refl(c.locals, next), evolves := evolves_refl(tys, strs, inj, m.heap), grows := Nat::le_refl(next),
+        stays := stays_refl(tys, act.h0, m.heap))
 }
 
 // A slot of one word id at `next`.
@@ -273,7 +347,7 @@ theorem lit_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
             SlotIs(reads := trans(read, sym(lowered)), lowers := j(sym(lowered), λ x _ => x.is_some() = True, refl), coded := refl);
         Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => refl, Exists(Config(l2, c.memory, c.io), ⟨refl,
             step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, l2, Locals::agree_set(c.locals, next, λ (w: Nat) => BitVec::ofNat(v), next, { omega }),
-                PSlot(SWord(WBits(b)), [word_id(next)]), cell, next + 1, { omega }, one_below(next), sh, refl, λ no => absurd(no))⟩)⟩))
+                PSlot(SWord(WBits(b)), [word_id(next)]), cell, next + 1, { omega }, one_below(next), sh, refl, λ _ => refl)⟩)⟩))
     }
 }
 
@@ -292,8 +366,8 @@ theorem stage_lit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
 }
 
 // ---------------------------------------------------------------------------
-// `Death`: no code; level 2 kills only an owner's block, and no cell owns a
-// reference (`CellsGood`), so it kills nothing
+// `Death`: no code; level 2 kills an owner's block, every cell over it then
+// dead and inert
 
 theorem mem_into_rev<A>(xs: List<A>, a: A): Mem(a, xs) → Mem(a, xs.rev()) {
     match xs {
@@ -320,47 +394,154 @@ theorem renv_get_mem(tys: Nat → Type, en: REnv(tys), x: Var): Mem(REnv::get(ty
     }
 }
 
-// No cell owns a reference, so a death changes nothing.
+// A variable's cell, where it owns, owns a block the activation made.
+theorem var_owner(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), x: Var): (REnv::get(tys, m.env, x)).own = True → value_new(tys, act.h0, (REnv::get(tys, m.env, x)).v) = True
+{
+    match renv_get_mem(tys, m.env, x) {
+        Inl(mem) => rel.owners(REnv::get(tys, m.env, x), mem),
+        Inr(none) => λ o => absurd(trans(sym(cong_fn(λ (y: Cell(tys)) => y.own, none)), o)),
+    }
+}
+
+// Where a death leaves level 2: the machine as it was, or with the block
+// its owner refers to killed; none where that block is dead already.
+fn death_next(tys: Nat → Type, m: Mach(tys), st: List<Step>, own: Bool, v: level2::Value(tys)) → Option<Mach(tys)> {
+    match st {
+        Cons(_, _) => Some(m),
+        Nil => match own {
+            False => Some(m),
+            True => match v {
+                Plain(_) => Some(m),
+                Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) { Some(_) => Some(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => None },
+            },
+        },
+    }
+}
+
+theorem death_next_runs(tys: Nat → Type, m: Mach(tys), k: Mach(tys) → level2::Ran(tys), st: List<Step>, own: Bool, v: level2::Value(tys)):
+    (match st {
+        Cons(_, _) => k(m),
+        Nil => match own {
+            False => k(m),
+            True => match v {
+                Plain(_) => k(m),
+                Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => level2::Stuck },
+            },
+        },
+    }) = (match death_next(tys, m, st, own, v) as λ _ => level2::Ran(tys) { Some(m2) => k(m2), None => level2::Stuck })
+{
+    match st {
+        Cons(_, _) => refl,
+        Nil => match own {
+            False => refl,
+            True => match v {
+                Plain(_) => refl,
+                Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) as λ o =>
+                        (match o as λ _ => level2::Ran(tys) { Some(_) => k(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => level2::Stuck }) =
+                        (match (match o as λ _ => Option<Mach(tys)> { Some(_) => Some(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => None })
+                            as λ _ => level2::Ran(tys) { Some(m2) => k(m2), None => level2::Stuck }) {
+                    Some(_) => refl,
+                    None => refl,
+                },
+            },
+        },
+    }
+}
+
+theorem death_next_shape(tys: Nat → Type, lo: Nat, m, m2: Mach(tys), st: List<Step>, own: Bool, v: level2::Value(tys),
+    ow: own = True → value_new(tys, lo, v) = True, e: death_next(tys, m, st, own, v) = Some(m2)):
+    (m2 = m) ∨ Exists<Nat>(λ b => (m2 = Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io)) ∧ (lo <= b))
+{
+    (match st as λ s0 => death_next(tys, m, s0, own, v) = Some(m2) → (m2 = m) ∨ Exists<Nat>(λ b => (m2 = Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io)) ∧ (lo <= b)) {
+        Cons(_, _) => λ e2 => Inl(sym(Option::some_inj(m, m2, e2))),
+        Nil => (match own as λ o0 => (o0 = True → value_new(tys, lo, v) = True) → death_next(tys, m, Nil, o0, v) = Some(m2) →
+                (m2 = m) ∨ Exists<Nat>(λ b => (m2 = Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io)) ∧ (lo <= b)) {
+            False => λ _ e2 => Inl(sym(Option::some_inj(m, m2, e2))),
+            True => λ ow1 => (match v as λ v0 => value_new(tys, lo, v0) = True → death_next(tys, m, Nil, True, v0) = Some(m2) →
+                    (m2 = m) ∨ Exists<Nat>(λ b => (m2 = Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io)) ∧ (lo <= b)) {
+                Plain(_) => λ _ e2 => Inl(sym(Option::some_inj(m, m2, e2))),
+                Refer(r) => λ nw => (match level2::Heap::obj(tys, m.heap, r.b) as λ o =>
+                        (match o as λ _ => Option<Mach(tys)> { Some(_) => Some(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => None }) = Some(m2) →
+                        (m2 = m) ∨ Exists<Nat>(λ b => (m2 = Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io)) ∧ (lo <= b)) {
+                    Some(_) => λ e2 => Inr(Exists(r.b, ⟨sym(Option::some_inj(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io), m2, e2)), owner_new(tys, lo, r, nw)⟩)),
+                    None => λ e2 => absurd(e2),
+                }),
+            })(ow1(refl)),
+        })(ow),
+    })(e)
+}
+
+// Every slot holding its cell, kept by a death.
+theorem slots_kill(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), b: Nat,
+    l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj, run::Heap::kill(tys, h, b), ss, cs, l)
+{
+    match ss {
+        Nil => λ cs hs => match cs as λ q => SlotsHold(tys, strs, inj, h, Nil, q, l) → SlotsHold(tys, strs, inj, run::Heap::kill(tys, h, b), Nil, q, l) {
+            Nil => λ x => x,
+            Cons(_, _) => λ f => f,
+        }(hs),
+        Cons(s0, sr) => λ cs => (match cs as λ q => SlotsHold(tys, strs, inj, h, Cons(s0, sr), q, l) → SlotsHold(tys, strs, inj, run::Heap::kill(tys, h, b), Cons(s0, sr), q, l) {
+            Nil => λ f => f,
+            Cons(c0, cr) => λ hs => ⟨slot_kill(tys, strs, inj, h, hb, hi, b, s0, c0, l, hs.left), slots_kill(tys, strs, inj, h, hb, hi, b, l, sr, cr, hs.right)⟩,
+        }),
+    }
+}
+
+// A death of an owner: its block killed, every slot still holding (one
+// over the block now constrains nothing), every other block as it was.
+theorem step_kill(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), b: Nat, le: act.h0 <= b):
+    StepTo(tys, strs, blocks, act, inj, m, c, next, e, next, inj, Mach(run::Heap::kill(tys, m.heap, b), m.env, m.io), c)
+{
+    let h2 = run::Heap::kill(tys, m.heap, b);
+    have same_len: (h2.len() = m.heap.len()) = m.heap.len_update(b, λ (_: Block(tys)) => Dead);
+    StepTo(
+        rel := StageRel(
+            injects := injects_kill(tys, strs, inj, m.heap, c.memory, rel.injects, b),
+            na := rel.na,
+            holds := slots_kill(tys, strs, inj, m.heap, c.memory, rel.injects, b, c.locals, e.vars, m.env.args ++ m.env.locs.rev(), rel.holds),
+            io := rel.io,
+            writes := λ b2 ss may o2 ob => rel.writes(b2, ss, may, o2, (obj_kill(tys, m.heap, b, b2, o2, ob)).right),
+            below := rel.below,
+            good := good_grows(tys, m.heap, h2, omega(same_len), m.env.args ++ m.env.locs.rev(), rel.good),
+            base := { let q = rel.base; omega(q, same_len) },
+            args := args_stay(tys, act.h0, m.heap, h2, stays_kill(tys, act.h0, m.heap, b, le), m.env.args, rel.args),
+            owners := rel.owners,
+            fits := rel.fits,
+        ),
+        agree := Locals::agree_refl(c.locals, next),
+        evolves := evolves_kill(tys, strs, inj, m.heap, c.memory, rel.injects, b),
+        grows := Nat::le_refl(next),
+        stays := stays_kill(tys, act.h0, m.heap, b, le),
+    )
+}
+
+// A death: no code. Level 2 kills the block an owner refers to (a cell may
+// own its block: `CellsGood`), stuck where it is dead already; any other
+// death changes nothing.
 theorem death_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, p: body::Place, e: PEnv, next: Nat):
     LeafGoal(tys, strs, fns, call, blocks, Death(p), e, next, SOut(leaf(Nil), e, next))
 {
     λ act inj m c rel => {
         let cl = REnv::get(tys, m.env, p.root);
-        // Owning, its value plain: a death of it kills nothing.
-        have plain_if_own: (cl.own = True → Value::refers(tys, cl.v) = False) = match renv_get_mem(tys, m.env, p.root) {
-            Inl(mc) => (rel.good(cl, mc)).right,
-            Inr(none) => j(sym(none), λ x _ => x.own = True → Value::refers(tys, x.v) = False, λ no => absurd(no)),
-        };
-        have same: ((k: Mach(tys) → level2::Ran(tys)) → (Death(p)).run(tys, strs, fns, call, act, m, k) = k(m)) = λ k =>
-            (match p.steps as λ st => (match st {
-                    Cons(_, _) => k(m),
-                    Nil => match cl.own {
-                        False => k(m),
-                        True => match cl.v {
-                            Plain(_) => k(m),
-                            Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => level2::Stuck },
-                        },
-                    },
-                }) = k(m) {
-                Cons(_, _) => refl,
-                Nil => (match ow: cl.own as λ b => (b = True → Value::refers(tys, cl.v) = False) → (match b {
-                            False => k(m),
-                            True => match cl.v {
-                                Plain(_) => k(m),
-                                Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => level2::Stuck },
-                            },
-                        }) = k(m) {
-                    False => λ _ => refl,
-                    True => λ pl => (match cv: cl.v as λ v => Value::refers(tys, v) = False → (match v {
-                                Plain(_) => k(m),
-                                Refer(r) => match level2::Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(run::Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => level2::Stuck },
-                            }) = k(m) {
-                        Plain(_) => λ _ => refl,
-                        Refer(_) => λ no => absurd(no),
-                    })(pl(refl)),
-                })(plain_if_own),
-            });
-        Inr(Exists(m, ⟨same, Exists(c, ⟨refl, step_same(tys, strs, inj, blocks, act, e, m, c, next, rel)⟩)⟩))
+        // An owner's block is the activation's own (`OwnersNew`).
+        have ow: (cl.own = True → value_new(tys, act.h0, cl.v) = True) = var_owner(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root);
+        have runs: ((k: Mach(tys) → level2::Ran(tys)) → (Death(p)).run(tys, strs, fns, call, act, m, k) =
+                (match death_next(tys, m, p.steps, cl.own, cl.v) as λ _ => level2::Ran(tys) { Some(m2) => k(m2), None => level2::Stuck })) =
+            λ k => death_next_runs(tys, m, k, p.steps, cl.own, cl.v);
+        (match dn: death_next(tys, m, p.steps, cl.own, cl.v) as λ o =>
+                ((k: Mach(tys) → level2::Ran(tys)) → (Death(p)).run(tys, strs, fns, call, act, m, k) = (match o as λ _ => level2::Ran(tys) { Some(m2) => k(m2), None => level2::Stuck })) →
+                Halts(tys, strs, fns, call, act, Death(p), m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, Death(p), m, m2) ∧
+                    Exists<Config>(λ c2 => (run_instrs(blocks, Nil, c) = Some(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, e, next, inj, m2, c2))) {
+            None => λ r => Inl(halts_stuck(tys, strs, fns, call, act, Death(p), m, r)),
+            Some(m2) => λ r => Inr(Exists(m2, ⟨r, Exists(c, ⟨refl, match death_next_shape(tys, act.h0, m, m2, p.steps, cl.own, cl.v, ow, dn) {
+                Inl(same) => j(sym(same), λ x _ => StepTo(tys, strs, blocks, act, inj, m, c, next, e, next, inj, x, c), step_same(tys, strs, inj, blocks, act, e, m, c, next, rel)),
+                Inr(ex) => j(sym(ex.proof.left), λ x _ => StepTo(tys, strs, blocks, act, inj, m, c, next, e, next, inj, x, c),
+                    step_kill(tys, strs, inj, blocks, act, e, m, c, next, rel, ex.witness, ex.proof.right)),
+            }⟩)⟩)),
+        })(runs)
     }
 }
 

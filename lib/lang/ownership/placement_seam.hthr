@@ -8,7 +8,8 @@
 //   fragment, is at `inj(b)` as its value's bytes, read through its code's
 //   layout (`Dyn::encode`): a sequence's elements one after another at their
 //   size, a record's fields packed in order; every byte there defined, and
-//   no reference there. Live blocks go to distinct blocks. A dead level-2
+//   no reference there. Live blocks go to distinct blocks, each one the
+//   bytes level has (below its block count). A dead level-2
 //   block constrains nothing (the bytes level has no `dead`: §15.10's code
 //   is later).
 // - **Values lowered** (`value_lower`): a plain word is its word; a
@@ -20,7 +21,7 @@
 //   level allowed to write every block a parameter lent to change reaches:
 //   where level 2's run is done, the bytes level's at `n + 1` is done, its
 //   heap injected under an injection agreeing with `inj` on the blocks that
-//   were live, its words the lowering of level 2's results (results, then
+//   were live and still are, its words the lowering of level 2's results (results, then
 //   written words; a written sequence is not returned), and the same world;
 //   where level 2's exits, the bytes level's exits alike; where level 2's is
 //   going, the bytes level's history at `n + 1` extends it. One fuel more on
@@ -115,16 +116,21 @@ fn Heap::NoPointerIn(hb: x86_64_memory_contract::Heap, c: Nat) → Type { (e: Po
 
 // Level 2's heap in the bytes level's under `inj`: each live block's value's
 // bytes at its image, all defined, no reference among them, fewer than 2^64
-// of them (an offset is a word: §25.8, F5); live blocks to distinct images.
+// of them (an offset is a word: §25.8, F5), the image one of the bytes
+// level's blocks (a block made next is no live block's image); live blocks
+// to distinct images.
 fn HeapInjects(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap) → Type {
     ((b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) →
         (o.holes = Nil) ∧ ((Dyn::encode(tys, strs, o.val) = Some(hb.bytes(inj(b)))) ∧ (((j: Nat) → hb.undefined(inj(b), j) = False) ∧
-            (Heap::NoPointerIn(hb, inj(b)) ∧ (hb.bytes(inj(b)).len() < Nat::pow(2, 64)))))) ∧
+            (Heap::NoPointerIn(hb, inj(b)) ∧ ((hb.bytes(inj(b)).len() < Nat::pow(2, 64)) ∧ (inj(b) < hb.blocks.len())))))) ∧
     ((b, c: Nat) → (o, o2: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → level2::Heap::obj(tys, h, c) = Some(o2) → inj(b) = inj(c) → b = c)
 }
 
-// `inj2` agrees with `inj` on the blocks live in `h`.
-fn inj_extends(tys: Nat → Type, inj2, inj: Nat → Nat, h: level2::Heap(tys)) → Type { (b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → inj2(b) = inj(b) }
+// `inj2` agrees with `inj` on the blocks live in `h` and still live in `h2`
+// (a block a death kills has no image to keep).
+fn inj_extends(tys: Nat → Type, inj2, inj: Nat → Nat, h, h2: level2::Heap(tys)) → Type {
+    (b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → (level2::Heap::obj(tys, h2, b)).is_some() = True → inj2(b) = inj(b)
+}
 
 // Where selections reach in a value: the byte offset, and the value there.
 fn Sel::locate(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), ss: List<Sel>, off: Nat) → Option<Pair<Nat, Dyn(tys)>> {
@@ -205,9 +211,10 @@ fn WritesLent(tys: Nat → Type, inj: Nat → Nat, blocks: Blocks, ps: List<Para
 fn funcs_at(fs: List<Func>) → Nat → Func { λ g => fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))) }
 
 // The answers related: level 2's done answer and the bytes level's, under
-// an injection agreeing with `inj` where `h` was live.
+// an injection agreeing with `inj` where `h` was live and the answer's heap
+// still is.
 fn AnswerLowers(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), a2: x86_64_call_contract::Answer) → Type {
-    Exists<Nat → Nat>(λ inj2 => inj_extends(tys, inj2, inj, h) ∧ (HeapInjects(tys, strs, inj2, a.heap, a2.heap) ∧
+    Exists<Nat → Nat>(λ inj2 => inj_extends(tys, inj2, inj, h, a.heap) ∧ (HeapInjects(tys, strs, inj2, a.heap, a2.heap) ∧
         ((values_lower(tys, strs, inj2, a.heap, sig.returned(tys, a.results)) = Some(a2.words)) ∧ (a2.io = a.io))))
 }
 
@@ -608,10 +615,15 @@ record SlotIs(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::H
     coded: (Value::get(tys, strs, h, c.v, Nil)).map(λ (d: Dyn(tys)) => d.code) = Some(s.code),
 }
 
+// Whether a slot constrains its cell: where the cell is live, or the slot
+// is a word, whose cell is plain (a word slot holds a plain value at every
+// heap, so a death leaves it holding).
+fn slot_live(tys: Nat → Type, h: level2::Heap(tys), s: PSlot, c: Cell(tys)) → Bool { value_live(tys, h, c.v) || s.word().is_some() }
+
 // A cell referring to a dead block constrains nothing, as a dead block
 // constrains nothing in `HeapInjects` (§25.9, F7).
 fn SlotHolds(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals) → Type {
-    value_live(tys, h, c.v) = True → SlotIs(tys, strs, inj, h, s, c, l)
+    slot_live(tys, h, s, c) = True → SlotIs(tys, strs, inj, h, s, c, l)
 }
 
 fn SlotsHold(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), ss: List<PSlot>, cs: List<Cell(tys)>, l: Locals) → Type {
@@ -630,18 +642,78 @@ fn ActWrites(tys: Nat → Type, inj: Nat → Nat, blocks: Blocks, act: Act, h: l
     (b: Nat) → (ss: List<Sel>) → act.may(b, ss) = True → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → blocks.written(inj(b)) = True
 }
 
-// Every cell is over a live block, and owns no reference: `place` takes no
-// object (P2) and makes none, so no death kills a block and nothing a
-// variable refers to dies.
+// Whether a value refers below the heap's end: a plain one always.
+fn value_below(tys: Nat → Type, h: level2::Heap(tys), v: level2::Value(tys)) → Bool {
+    match v { Plain(_) => True, Refer(r) => (r.b + 1).leb(h.len()) }
+}
+
+// Every cell refers below the heap's end, so a block made later is no
+// cell's. A cell may own its block, and a death may kill it: a cell over a
+// dead block is inert (its slot constrains nothing, and level 2 is stuck
+// reading it or handing it on: `Cell::lend_all`, `Run::answer`), so a stage
+// learns a cell live from level 2 going on past its read.
 fn CellsGood(tys: Nat → Type, h: level2::Heap(tys), cs: List<Cell(tys)>) → Type {
-    (c: Cell(tys)) → Mem(c, cs) → (value_live(tys, h, c.v) = True) ∧ (c.own = True → Value::refers(tys, c.v) = False)
+    (c: Cell(tys)) → Mem(c, cs) → value_below(tys, h, c.v) = True
+}
+
+// A slot's id count, by its code: a word one, a sequence by reference two
+// (the reference and its length), a record one.
+fn code_len(tys: Nat → Type, strs: Strs(tys), c: Shape) → Nat {
+    match c.word_size() { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }
+}
+
+// A slot fits the locals whatever its cell: its ids read something, as
+// many as its code has. A dead cell's slot reads its last lowering still
+// (no leaf unbinds an id), so a yield can copy it like any other.
+fn SlotFits(tys: Nat → Type, strs: Strs(tys), s: PSlot, l: Locals) → Type {
+    ((read_values(s.ids, l)).is_some() = True) ∧ (s.ids.len() = code_len(tys, strs, s.code))
+}
+
+fn EnvFits(tys: Nat → Type, strs: Strs(tys), e: PEnv, l: Locals) → Type {
+    (k: Nat) → (s: PSlot) → e.vars.nth(k) = Some(s) → SlotFits(tys, strs, s, l)
+}
+
+// The same, of a list of slots (`EnvFits` is it of the environment's).
+fn SlotsFit(tys: Nat → Type, strs: Strs(tys), ss: List<PSlot>, l: Locals) → Type {
+    (k: Nat) → (s: PSlot) → ss.nth(k) = Some(s) → SlotFits(tys, strs, s, l)
+}
+
+// Whether a value refers below `lo` (to a block older than the
+// activation, `Act::h0`): a plain one always.
+fn value_old(tys: Nat → Type, lo: Nat, v: level2::Value(tys)) → Bool {
+    match v { Plain(_) => True, Refer(r) => (r.b + 1).leb(lo) }
+}
+
+// Whether a value refers at or past `lo` (to a block the activation made):
+// a plain one always.
+fn value_new(tys: Nat → Type, lo: Nat, v: level2::Value(tys)) → Bool {
+    match v { Plain(_) => True, Refer(r) => lo.leb(r.b) }
+}
+
+// The arguments: live, and over blocks older than the activation (an
+// argument is rebound only to a plain value).
+fn ArgsOld(tys: Nat → Type, lo: Nat, h: level2::Heap(tys), cs: List<Cell(tys)>) → Type {
+    (c: Cell(tys)) → Mem(c, cs) → (value_live(tys, h, c.v) = True) ∧ (value_old(tys, lo, c.v) = True)
+}
+
+// Every owner owns a block the activation made, so a death kills no block
+// older than the activation: no argument's (`ArgsOld`), none a caller holds.
+fn OwnersNew(tys: Nat → Type, lo: Nat, cs: List<Cell(tys)>) → Type {
+    (c: Cell(tys)) → Mem(c, cs) → c.own = True → value_new(tys, lo, c.v) = True
+}
+
+// Every block below `lo` live before is live after.
+fn Stays(tys: Nat → Type, lo: Nat, h, h2: level2::Heap(tys)) → Type {
+    (b: Nat) → b < lo → (level2::Heap::obj(tys, h, b)).is_some() = True → (level2::Heap::obj(tys, h2, b)).is_some() = True
 }
 
 // The stage invariant: the heap injected, every variable's slots holding
 // its value at its code (the environment by level: arguments, then locals
 // oldest first), the same world, the activation's stores only where the
-// bytes level may write, every slot's ids below the next id, and every cell
-// live and owning nothing.
+// bytes level may write, every slot's ids below the next id, every cell
+// below the heap's end, the heap no shorter than at the activation's start,
+// the arguments live and older than the activation, every owner's block
+// the activation's own, every slot fitting the locals.
 record StageRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat) {
     injects: HeapInjects(tys, strs, inj, m.heap, c.memory),
     na: e.na = m.env.args.len(),
@@ -650,24 +722,33 @@ record StageRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Bl
     writes: ActWrites(tys, inj, blocks, act, m.heap),
     below: e.Below(next),
     good: CellsGood(tys, m.heap, m.env.args ++ m.env.locs.rev()),
+    base: act.h0 <= m.heap.len(),
+    args: ArgsOld(tys, act.h0, m.heap, m.env.args),
+    owners: OwnersNew(tys, act.h0, m.env.args ++ m.env.locs.rev()),
+    fits: EnvFits(tys, strs, e, c.locals),
 }
 
 // Locals agreeing below an id: every id a later leaf writes is at or past it.
 fn Locals::Agree(l, l2: Locals, next: Nat) → Type { (t: Typed) → t.id < next → l2.read(t) = l.read(t) }
 
-// The heap after a step, against the heap before: the same blocks live, the
-// injection kept on them, and every value read before read after at the
-// same code and lowered alike (stores keep lengths and codes: `Strs::Laid`).
+// The heap after a step, against the heap before: a block live after was
+// live before or is made by the step (past the heap's end before: a death
+// may kill a block, a fresh object make one), the heap no shorter, the
+// injection kept on the blocks live before, and every value read before and
+// still live read after at the same code and lowered alike (stores keep
+// lengths and codes: `Strs::Laid`).
 record HeapEvolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys)) {
-    live: (b: Nat) → (level2::Heap::obj(tys, h2, b)).is_some() = (level2::Heap::obj(tys, h, b)).is_some(),
-    kept: inj_extends(tys, inj2, inj, h),
-    reads: (v: level2::Value(tys)) → (d: Dyn(tys)) → Value::get(tys, strs, h, v, Nil) = Some(d) →
+    live: (b: Nat) → (level2::Heap::obj(tys, h2, b)).is_some() = True → ((level2::Heap::obj(tys, h, b)).is_some() = True) ∨ (h.len() <= b),
+    grows: h.len() <= h2.len(),
+    kept: inj_extends(tys, inj2, inj, h, h2),
+    reads: (v: level2::Value(tys)) → (d: Dyn(tys)) → Value::get(tys, strs, h, v, Nil) = Some(d) → value_live(tys, h2, v) = True →
         Exists<Dyn(tys)>(λ d2 => (Value::get(tys, strs, h2, v, Nil) = Some(d2)) ∧ ((d2.code = d.code) ∧
             (value_lower(tys, strs, inj2, h2, v) = value_lower(tys, strs, inj, h, v)))),
 }
 
 // What a step keeps: the relation at the next environment, the locals
-// below the next id, the heap's values' lowerings.
+// below the next id, the heap's values' lowerings, every block older than
+// the activation live.
 record StepTo(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, next: Nat,
     e2: PEnv, next2: Nat, inj2: Nat → Nat, m2: Mach(tys), c2: Config)
 {
@@ -675,6 +756,7 @@ record StepTo(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj:
     agree: Locals::Agree(c.locals, c2.locals, next),
     evolves: HeapEvolves(tys, strs, inj, m.heap, inj2, m2.heap),
     grows: next <= next2,
+    stays: Stays(tys, act.h0, m.heap, m2.heap),
 }
 
 // Level 2's statement hands every continuation the machine `m2`.
@@ -691,12 +773,17 @@ fn Halts(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys
 }
 
 // The answers related (internal to the proof, stronger than
-// `AnswerLowers`): the heap's values evolved, the answer's values coded as
-// the signature says (`Sig::ret_codes`: results, then every written
-// parameter).
-record AnswerRel(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), a2: x86_64_call_contract::Answer) {
+// `AnswerLowers`): the heap's values evolved, every block the call made
+// (past `h`'s end) and left live writable by the bytes level (the callee's
+// own stores reach it: `ActWrites`, carried to the caller's), every block
+// live before it live after (a callee kills only what it made), the answer's
+// values coded as the signature says (`Sig::ret_codes`: results, then every
+// written parameter).
+record AnswerRel(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), a2: x86_64_call_contract::Answer) {
     inj2: Nat → Nat,
     evolves: HeapEvolves(tys, strs, inj, h, inj2, a.heap),
+    made: (b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, a.heap, b) = Some(o) → h.len() <= b → blocks.written(inj2(b)) = True,
+    stays: Stays(tys, h.len(), h, a.heap),
     injects: HeapInjects(tys, strs, inj2, a.heap, a2.heap),
     words: values_lower(tys, strs, inj2, a.heap, sig.returned(tys, a.results)) = Some(a2.words),
     io: a2.io = a.io,
@@ -713,7 +800,7 @@ fn CallLowerAt(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Call
         WritesLent(tys, inj, blocks, (fns(g)).sig.params, vs) →
         (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (fns(g)).sig.params) →
         (a: level2::Answer(tys)) → call(g, vs, h, io) = level2::Done(a) →
-        Exists<x86_64_call_contract::Answer>(λ a2 => (calls(g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧ AnswerRel(tys, strs, (fns(g)).sig, inj, h, a, a2))
+        Exists<x86_64_call_contract::Answer>(λ a2 => (calls(g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧ AnswerRel(tys, strs, blocks, (fns(g)).sig, inj, h, a, a2))
 }
 
 // Every call the routines answer as a call (`Callee::Plain`): a loop

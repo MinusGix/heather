@@ -128,12 +128,21 @@ is proved with zero axioms, and `ownership_end_to_end` (`placement_sound.hthr`) 
 the out-of-room stop (§3.3): entered with its room by routine, the code returns the source
 function's answer or stops spent. Its layers:
 
-1. **The stage invariant** `StageRel` (`placement_seam`): the heap injected, every variable's slots
-   reading its value lowered at its code (`SlotIs`), the activation's stores writable, ids below the
-   next, every cell live and owning nothing (`CellsGood`). A step concludes `StepTo`: the relation at
-   the next environment, the locals below the next id (`Locals::Agree`), and `HeapEvolves` (every value
-   read before reads at the same code and lowers alike: stores keep lengths and codes under
-   `Strs::Laid`, `evolves_store`). A statement either steps or halts whatever follows (`Halts`).
+1. **The stage invariant** `StageRel` (`placement_seam`): the heap injected (every live image below
+   the bytes level's block count), every variable's slots reading its value lowered at its code
+   (`SlotIs`) where the cell is live or the slot a word (`slot_live`), the activation's stores
+   writable, ids below the next, every cell below the heap's end (`CellsGood`; a cell may own its
+   block and a death may kill it: a dead cell is inert, level 2 stuck reading or handing it on), the
+   heap no shorter than at the activation's start, the arguments live and older than the activation
+   (`ArgsOld`), every owner's block the activation's own (`OwnersNew`), every slot reading its code's
+   count of ids (`EnvFits`, so a yield copies a dead cell's slot like any other). A step concludes
+   `StepTo`: the relation at the next environment, the locals below the next id (`Locals::Agree`),
+   every block older than the activation still live (`Stays`), and `HeapEvolves` (a block live after
+   was live before or is past the heap's end before; the injection kept on blocks live before and
+   after; every value read before and still live reads at the same code and lowers alike: stores keep
+   lengths and codes under `Strs::Laid`, `evolves_store`). A statement either steps or halts whatever
+   follows (`Halts`). A call's `AnswerRel` adds that every block it made and left live is writable
+   (`made`) and that it killed nothing live before it (`stays`), so a caller's invariant survives.
 2. **The stages**, one per form `place` emits: `stage_lit`, `stage_death` (`placement_stages`); the walk
    (`placement_walk`: a variable's slot against its cell, an atom's word its index, a place's code to
    the reference level 2 locates, a load reading the index); `stage_op`/`read`/`len`/`view`/`take`

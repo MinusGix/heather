@@ -510,6 +510,22 @@ theorem reads_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs),
     })(g)
 }
 
+// Storing over a block keeps the heap's length.
+theorem store_len(tys: Nat → Type, h: level2::Heap(tys), b: Nat, nw: Dyn(tys)): (run::Heap::store(tys, h, b, nw)).len() = h.len() {
+    h.len_update(b, λ (bl: Block(tys)) => match bl { Live(o2) => Live(Obj(nw, o2.holes)), Dead => Dead })
+}
+
+// A store over a live block keeps every block live.
+theorem stays_store(tys: Nat → Type, lo: Nat, h: level2::Heap(tys), b: Nat, o: Obj(tys), eo: level2::Heap::obj(tys, h, b) = Some(o), nw: Dyn(tys)):
+    Stays(tys, lo, h, run::Heap::store(tys, h, b, nw))
+{
+    λ k _ l => match Nat::dec(k, b) {
+        Inl(e) => j(sym(e), λ q _ => (level2::Heap::obj(tys, run::Heap::store(tys, h, b, nw), q)).is_some() = True,
+            cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), obj_stored(tys, h, b, o, eo, nw))),
+        Inr(ne) => trans(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), obj_store_other(tys, h, b, nw, k, ne)), l),
+    }
+}
+
 // A store at a non-empty selection list into a laid-out block of a heap
 // with no holes keeps every block live as it was, the injection, and every
 // value the heap reads: its code, and its lowering.
@@ -525,14 +541,17 @@ theorem evolves_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     let gd: Good(tys, strs, o.val.code) = good_of(tys, strs, o.val.code, j(sym(ov), λ y _ => (Shape::layout(tys, strs, y.code) = LNone) → False, lay));
     let h2 = run::Heap::store(tys, h, b, nw);
     let eb: (level2::Heap::obj(tys, h2, b) = Some(Obj(nw, o.holes))) = obj_stored(tys, h, b, o, eo, nw);
+    have same: ((c: Nat) → (level2::Heap::obj(tys, h2, c)).is_some() = (level2::Heap::obj(tys, h, c)).is_some()) = λ c => match Nat::dec(c, b) {
+        Inl(e) => j(sym(e), λ m _ => (level2::Heap::obj(tys, h2, m)).is_some() = (level2::Heap::obj(tys, h, m)).is_some(),
+            trans(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eb), sym(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eo)))),
+        Inr(n) => cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), obj_store_other(tys, h, b, nw, c, n)),
+    };
+    have same_len: (h2.len() = h.len()) = store_len(tys, h, b, nw);
     HeapEvolves(
-        live := λ c => match Nat::dec(c, b) {
-            Inl(e) => j(sym(e), λ m _ => (level2::Heap::obj(tys, h2, m)).is_some() = (level2::Heap::obj(tys, h, m)).is_some(),
-                trans(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eb), sym(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eo)))),
-            Inr(n) => cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), obj_store_other(tys, h, b, nw, c, n)),
-        },
-        kept := λ _ _ _ => refl,
-        reads := λ v d g => reads_store(tys, strs, sl, laid, inj, h, nh, b, o, eo, nw, gd, al, v, d, g),
+        live := λ c l2 => Inl(trans(sym(same(c)), l2)),
+        grows := omega(same_len),
+        kept := λ _ _ _ _ => refl,
+        reads := λ v d g _ => reads_store(tys, strs, sl, laid, inj, h, nh, b, o, eo, nw, gd, al, v, d, g),
     )
 }
 
@@ -546,16 +565,5 @@ theorem some_of_is_some<A>(ob: Option<A>, e: ob.is_some() = True): Exists<A>(λ 
 theorem evolves_trans(tys: Nat → Type, strs: Strs(tys), inj, inj2, inj3: Nat → Nat, h, h2, h3: level2::Heap(tys),
     e1: HeapEvolves(tys, strs, inj, h, inj2, h2), e2: HeapEvolves(tys, strs, inj2, h2, inj3, h3)): HeapEvolves(tys, strs, inj, h, inj3, h3)
 {
-    HeapEvolves(
-        live := λ c => trans(e2.live(c), e1.live(c)),
-        kept := λ c o eo => {
-            let s2 = some_of_is_some(level2::Heap::obj(tys, h2, c), trans(e1.live(c), cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eo)));
-            trans(e2.kept(c, s2.witness, s2.proof), e1.kept(c, o, eo))
-        },
-        reads := λ v d g => {
-            let ⟨d2, g2, c2, l2⟩ = e1.reads(v, d, g);
-            let ⟨d3, g3, c3, l3⟩ = e2.reads(v, d2, g2);
-            Exists(d3, ⟨g3, ⟨trans(c3, c2), trans(l3, l2)⟩⟩)
-        },
-    )
+    heap_evolves_trans(tys, strs, inj, h, inj2, h2, inj3, h3, e1, e2)
 }

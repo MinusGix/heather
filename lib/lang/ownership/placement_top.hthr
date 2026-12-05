@@ -355,7 +355,7 @@ fn PSDone(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Callees(t
     (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
     (a: level2::Answer(tys)) → Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io) = level2::Done(a) →
     Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
-        AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2))
+        AnswerRel(tys, strs, blocks, (funcs_at(fs)(g)).sig, inj, h, a, a2))
 }
 
 theorem or_false(a, b: Bool, e: (a || b) = False): (a = False) ∧ (b = False) {
@@ -435,7 +435,7 @@ theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Ca
             }) = level2::Done(a), cd.proof.right);
         have lt2: (k2 < n) = omega(le, ek);
         have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
-                AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
+                AnswerRel(tys, strs, blocks, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
             below(k2, lt2, blocks, g, glt, parts.left, hp(g, plain), vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, rof);
         have settled: (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io)).Below(bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io)) =
             run_settled(placed, blocks, k2 + 1, g, args, hb, io, n - (k2 + 1));
@@ -522,7 +522,7 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
             trans(cong_fn(λ (o: Option<Routine>) => match o as λ _ => x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
                     None => x86_64_call_contract::Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) }, rx.proof.left), call);
         Exists(rg.witness, ⟨j(pa.proof.right, λ q _ => bytes_level::run(q, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(rg.witness), brun),
-            j(sym(fg), λ ff _ => AnswerRel(tys, strs, ff.sig, inj, h, a, rg.witness), rg.proof.right)⟩)
+            j(sym(fg), λ ff _ => AnswerRel(tys, strs, blocks, ff.sig, inj, h, a, rg.witness), rg.proof.right)⟩)
     }
 }
 
@@ -551,7 +551,7 @@ theorem placement_sound(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys
                 ran_lowers(tys, strs, (funcs_at(fs)(g)).sig, inj, h, x, bytes_level::run(placed, blocks, n + 1, g, args, hb, io)) {
             Done(a) => {
                 have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
-                        AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
+                        AnswerRel(tys, strs, blocks, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
                     ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, bj, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, e);
                 let ar = pd.proof.right;
                 Exists(pd.witness, ⟨pd.proof.left, Exists(ar.inj2, ⟨ar.evolves.kept, ⟨ar.injects, ⟨ar.words, ar.io⟩⟩⟩)⟩)
