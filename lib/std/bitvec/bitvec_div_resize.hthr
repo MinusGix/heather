@@ -1,0 +1,127 @@
+// Unsigned division of narrow words held zero-extended in a wider one
+// (issues/owned-div-rem-and-stack-arrays.md): the quotient and remainder
+// of the widened words, read back at the narrow width, are the narrow
+// quotient and remainder, the zero divisor included (SMT-LIB's all ones and
+// the dividend, `BitVec::udiv_zero`, `BitVec::urem_zero`). A compiler that
+// keeps a `u8`, `u16` or `u32` zero-extended in a 64-bit register divides
+// it there with one 64-bit `DIV` (bitvec_resize.hthr's other operations).
+//
+// By a divisor that is not zero both pairs meet `DivMod::Spec` at the same
+// naturals (a widened word keeps its value, `BitVec::resize_toNat`), so
+// both are `Nat::div` and `Nat::mod` (`Nat::div_mod_unique`).
+import bitvec;
+import bitvec_nat;
+import bitvec_div;
+import bitvec_resize;
+import list;
+import logic;
+import nat;
+import omega;
+
+// The top bit of a repeated bit dropped is the repeated bit one narrower.
+theorem BitVec::init_repeat_bit(n: Nat, bit: Bool): BitVec::repeat_bit(bit, n := n + 1).init() = BitVec::repeat_bit(bit) {
+    match n {
+        Zero => refl,
+        Succ(k, ih) => BitVec::cons_bit_cong(k, refl, ih, a := bit, b := bit, xs := BitVec::repeat_bit(bit, n := k + 1).init(), ys := BitVec::repeat_bit(bit)),
+    }
+}
+
+theorem BitVec::low_bits_repeat_bit(n: Nat, bit: Bool, extra: Nat): BitVec::low_bits(n, extra, BitVec::repeat_bit(bit)) = BitVec::repeat_bit(bit) {
+    match extra {
+        Zero => refl,
+        Succ(k, ih) => trans(cong_fn(λ (y: BitVec(n + k)) => BitVec::low_bits(n, k, y), BitVec::init_repeat_bit(n + k, bit)), ih),
+    }
+}
+
+// All ones read at a narrower width are all ones there.
+theorem BitVec::resize_all_ones(n, m: Nat, fits: n <= m): BitVec::all_ones(n := m).resize(n) = BitVec::all_ones() {
+    let narrow: (BitVec::all_ones(n := n + (m - n)).resize(n) = BitVec::all_ones()) =
+        trans(BitVec::resize_low_bits(n, m - n, BitVec::all_ones()), BitVec::low_bits_repeat_bit(n, True, m - n));
+    j(n.le_add(m, fits), λ w _ => BitVec::all_ones(n := w).resize(n) = BitVec::all_ones(), narrow)
+}
+
+// A word whose value is zero is the zero word, at any width it is read.
+theorem BitVec::zero_of_toNat(n: Nat, y: BitVec(n), zero: y.toNat() = 0): y = BitVec::zero() {
+    BitVec::toNat_inj(n, trans(zero, sym(BitVec::zero_toNat(n))))
+}
+
+theorem BitVec::resize_zero_of_toNat(n, m: Nat, y: BitVec(n), zero: y.toNat() = 0): y.resize(m) = BitVec::zero() {
+    trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := m), zero), BitVec::ofNat_zero(m))
+}
+
+// By a divisor that is not zero: the widened pair's values are the narrow
+// pair's, both `Nat::div` and `Nat::mod` of the operands' values.
+record DivValues(n, m: Nat, x, y: BitVec(n)) {
+    quotient: x.resize(m).udiv(y.resize(m)).toNat() = x.udiv(y).toNat(),
+    remainder: x.resize(m).urem(y.resize(m)).toNat() = x.urem(y).toNat(),
+}
+
+theorem BitVec::div_values(n, m: Nat, fits: n <= m, x, y: BitVec(n), positive: 0 < y.toNat()): DivValues(n, m, x, y) {
+    let wx = x.resize(m);
+    let wy = y.resize(m);
+    let xt: (wx.toNat() = x.toNat()) = BitVec::resize_toNat(n, m, fits, x);
+    let yt: (wy.toNat() = y.toNat()) = BitVec::resize_toNat(n, m, fits, y);
+    let qm = wx.udiv(wy).toNat();
+    let rm = wx.urem(wy).toNat();
+    let qn = x.udiv(y).toNat();
+    let rn = x.urem(y).toNat();
+    let spm = BitVec::udivrem_spec(m, wx, wy);
+    let spn = BitVec::udivrem_spec(n, x, y);
+    let wpos: (0 < wy.toNat()) = j(sym(yt), λ v _ => 0 < v, positive);
+    let partsm: (qm * y.toNat() + rm = x.toNat()) =
+        trans(cong_fn(λ (v: Nat) => qm * v + rm, sym(yt)), trans(spm.left, xt));
+    let boundm: (rm < y.toNat()) = j(yt, λ v _ => rm < v, DivMod::rem_lt(wx.toNat(), wy.toNat(), qm, rm, spm, wpos));
+    let boundn: (rn < y.toNat()) = DivMod::rem_lt(x.toNat(), y.toNat(), qn, rn, spn, positive);
+    let um = Nat::div_mod_unique(x.toNat(), y.toNat(), qm, rm, partsm, boundm);
+    let un = Nat::div_mod_unique(x.toNat(), y.toNat(), qn, rn, spn.left, boundn);
+    DivValues(quotient := trans(sym(um.left), un.left), remainder := trans(sym(um.right), un.right))
+}
+
+// The quotient of the widened words read back is the narrow quotient.
+theorem BitVec::resize_udiv(n, m: Nat, fits: n <= m, x, y: BitVec(n)): (x.resize(m).udiv(y.resize(m))).resize(n) = x.udiv(y) {
+    match Nat::lt_or_ge(0, y.toNat()) {
+        Inl(positive) => trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).quotient),
+            BitVec::ofNat_toNat(n, x.udiv(y))),
+        Inr(le_zero) => {
+            let zero: (y.toNat() = 0) = { omega(le_zero) };
+            let wide: (x.resize(m).udiv(y.resize(m)) = BitVec::all_ones()) =
+                trans(cong_fn(λ (d: BitVec(m)) => x.resize(m).udiv(d), BitVec::resize_zero_of_toNat(n, m, y, zero)), BitVec::udiv_zero(m, x.resize(m)));
+            let narrow: (x.udiv(y) = BitVec::all_ones()) =
+                trans(cong_fn(λ (d: BitVec(n)) => x.udiv(d), BitVec::zero_of_toNat(n, y, zero)), BitVec::udiv_zero(n, x));
+            trans(cong_fn(λ (z: BitVec(m)) => z.resize(n), wide), trans(BitVec::resize_all_ones(n, m, fits), sym(narrow)))
+        },
+    }
+}
+
+// The remainder of the widened words read back is the narrow remainder.
+theorem BitVec::resize_urem(n, m: Nat, fits: n <= m, x, y: BitVec(n)): (x.resize(m).urem(y.resize(m))).resize(n) = x.urem(y) {
+    match Nat::lt_or_ge(0, y.toNat()) {
+        Inl(positive) => trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).remainder),
+            BitVec::ofNat_toNat(n, x.urem(y))),
+        Inr(le_zero) => {
+            let zero: (y.toNat() = 0) = { omega(le_zero) };
+            let wide: (x.resize(m).urem(y.resize(m)) = x.resize(m)) =
+                trans(cong_fn(λ (d: BitVec(m)) => x.resize(m).urem(d), BitVec::resize_zero_of_toNat(n, m, y, zero)), BitVec::urem_zero(m, x.resize(m)));
+            let narrow: (x.urem(y) = x) =
+                trans(cong_fn(λ (d: BitVec(n)) => x.urem(d), BitVec::zero_of_toNat(n, y, zero)), BitVec::urem_zero(n, x));
+            trans(cong_fn(λ (z: BitVec(m)) => z.resize(n), wide), trans(BitVec::resize_round_trip(n, m, fits, x), sym(narrow)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a divide guarded at a zero divisor meets
+
+theorem BitVec::bor_all_ones_r(n: Nat): (x: BitVec(n)) → x.bor(BitVec::all_ones()) = BitVec::all_ones() {
+    match n {
+        Zero => λ x => refl,
+        Succ(k, ih) => λ x => BitVec::cons_bit_cong(k, match x.head_bit() as λ h => (h || True) = True { False => refl, True => refl },
+            ih(x.tail_bits())),
+    }
+}
+
+// By a divisor whose value is one the remainder is zero.
+theorem BitVec::urem_of_toNat_one(n: Nat, a, d: BitVec(n), one: d.toNat() = 1): a.urem(d) = BitVec::zero() {
+    let below: (a.urem(d).toNat() < 1) = BitVec::toNat_urem_lt_value(n, a, d, 1, one, trivial);
+    BitVec::zero_of_toNat(n, a.urem(d), { omega(below) })
+}
