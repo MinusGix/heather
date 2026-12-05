@@ -1280,14 +1280,95 @@ pub(crate) fn conv_local_ctx_cached_with_metrics(
 // `conv_type_cached` above, and `Tc::view` runs the rewriter unless it is
 // looking at a selection or at an `@` annotation.
 
+/// Extract an arena-free [`ITy`] directly from a 0-binder [`TyClo`] when its
+/// closure environment carries no substitutions relative to the ambient scope
+/// (either locally closed with `gshift == 0`, or pure ambient `Env::identity`).
+/// Avoids building deep [`ITy::Sel`] towers over decoded inductive/record types
+/// while keeping the decoded spelling verbatim (`El ⌜T⌝`, not rewritten).
+fn ty_clo_to_ity(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
+    match c {
+        crate::value::TyClo::Syn { env, body, .. } => {
+            if env.gshift() == 0 && crate::bounds::skip_type(body, 0) {
+                Some(ITy::Syn(Rc::clone(body)))
+            } else if env.is_ambient_identity() {
+                let d = env.len();
+                if d == depth {
+                    Some(ITy::Syn(Rc::clone(body)))
+                } else if d < depth {
+                    Some(ITy::At { ty: Rc::clone(body), depth: d })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        crate::value::TyClo::Val(v) => match v {
+            VTy::Nat => Some(ITy::Owned(Type::Nat)),
+            VTy::Unit { level } => Some(ITy::Owned(Type::Unit { level: level.clone() })),
+            VTy::Empty { level } => Some(ITy::Owned(Type::Empty { level: level.clone() })),
+            VTy::SEmpty { level } => Some(ITy::Owned(Type::SEmpty { level: level.clone() })),
+            VTy::Ty(l) => Some(ITy::Owned(Type::Ty(l.clone()))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Extract a direct [`ITy`] for a 1-binder codomain (`Π`) scoped at `depth + 1`.
+fn ty_clo_to_ity_cod(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
+    match c {
+        crate::value::TyClo::Syn { env, body, .. } => {
+            if env.gshift() == 0 && crate::bounds::skip_type(body, 0) {
+                Some(ITy::Syn(Rc::clone(body)))
+            } else if env.is_ambient_identity() && env.len() == depth {
+                Some(ITy::Syn(Rc::clone(body)))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extract a locally-closed 1-binder `Σ` tail (`snd` does not mention the
+/// bound variable or any outer local variable, so instantiation is an O(1)
+/// no-op).
+fn ty_clo_to_closed_snd(c: &crate::value::TyClo<'_>) -> Option<Rc<Type>> {
+    match c {
+        crate::value::TyClo::Syn { env, body, .. }
+            if env.gshift() == 0 && crate::bounds::skip_type(body, 0) =>
+        {
+            Some(Rc::clone(body))
+        }
+        _ => None,
+    }
+}
+
 /// The head of a description's weak head normal form, **with the value
-/// discarded**: the levels are syntax in both domains, and the components a
-/// rule descends into become new selections rather than spellings. This is
-/// why nothing the checker keeps can outlive the arena.
+/// discarded**: the levels are syntax in both domains, and components whose
+/// closures are already ambient syntax escape directly as arena-free [`ITy`]s
+/// while bound-env components become new selections. Nothing the checker keeps
+/// can outlive the arena.
 pub(crate) enum ITyHead {
-    Pi(Level, Level),
-    Sigma(Level, Level),
-    Sum(Level, Level),
+    Pi {
+        dom_level: Level,
+        cod_level: Level,
+        dom: Option<ITy>,
+        cod: Option<ITy>,
+    },
+    Sigma {
+        fst_level: Level,
+        snd_level: Level,
+        fst: Option<ITy>,
+        snd_closed: Option<Rc<Type>>,
+    },
+    Sum {
+        lhs_level: Level,
+        rhs_level: Level,
+        lhs: Option<ITy>,
+        rhs: Option<ITy>,
+    },
     Other,
 }
 
@@ -1333,15 +1414,24 @@ pub(crate) fn head_ity_cached(
     let d = gamma.entries.len() as u32;
     let w = dom::values::eval_ity(&mut cv, &env, t, d, true)?;
     Ok(match &*w {
-        VTy::Pi { dom_level, cod_level, .. } => {
-            ITyHead::Pi(dom_level.clone(), cod_level.clone())
-        }
-        VTy::Sigma { fst_level, snd_level, .. } => {
-            ITyHead::Sigma(fst_level.clone(), snd_level.clone())
-        }
-        VTy::Sum { lhs_level, rhs_level, .. } => {
-            ITyHead::Sum(lhs_level.clone(), rhs_level.clone())
-        }
+        VTy::Pi { dom_level, cod_level, dom, cod } => ITyHead::Pi {
+            dom_level: dom_level.clone(),
+            cod_level: cod_level.clone(),
+            dom: ty_clo_to_ity(dom, d),
+            cod: ty_clo_to_ity_cod(cod, d),
+        },
+        VTy::Sigma { fst_level, snd_level, fst, snd } => ITyHead::Sigma {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst: ty_clo_to_ity(fst, d),
+            snd_closed: ty_clo_to_closed_snd(snd),
+        },
+        VTy::Sum { lhs_level, rhs_level, lhs, rhs } => ITyHead::Sum {
+            lhs_level: lhs_level.clone(),
+            rhs_level: rhs_level.clone(),
+            lhs: ty_clo_to_ity(lhs, d),
+            rhs: ty_clo_to_ity(rhs, d),
+        },
         _ => ITyHead::Other,
     })
 }
@@ -1349,7 +1439,8 @@ pub(crate) fn head_ity_cached(
 /// View every receiver in a projection spine in one short-lived arena. The
 /// type of the head has already been inferred; every selection is still
 /// checked against a Sigma; `None` reports a receiver with a different head.
-/// No value escapes this call.
+/// Also returns the final projected component as a direct arena-free [`ITy`]
+/// when its closure is already ambient syntax. No value escapes this call.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn projection_heads_cached(
     psi: &GlobalCtx,
@@ -1360,7 +1451,7 @@ pub(crate) fn projection_heads_cached(
     fuel: u64,
     #[cfg(feature = "value-metrics")] metrics: Option<&ValueMetrics>,
     cache: Rc<GlobalCache>,
-) -> R<Option<Vec<(Level, Level)>>> {
+) -> R<Option<(Vec<(Level, Level)>, Option<ITy>)>> {
     debug_assert!(layer.computes());
     #[cfg(feature = "value-metrics")]
     let arena = metrics.map_or_else(ValueArena::new, ValueArena::profiled);
@@ -1371,8 +1462,9 @@ pub(crate) fn projection_heads_cached(
     let depth = gamma.entries.len() as u32;
     let mut w = dom::values::eval_ity(&mut cv, &env, t, depth, true)?;
     let mut levels = Vec::with_capacity(selections.len());
+    let mut resolved = None;
     for (i, sel) in selections.iter().enumerate() {
-        let VTy::Sigma { fst_level, snd_level, .. } = &*w else {
+        let VTy::Sigma { fst_level, snd_level, fst, snd } = &*w else {
             return Ok(None);
         };
         levels.push((fst_level.clone(), snd_level.clone()));
@@ -1381,19 +1473,26 @@ pub(crate) fn projection_heads_cached(
             cv.fuel = fuel;
             crate::stats::sel_evals(1);
             w = dom::values::select_ity(&mut cv, &env, w, sel, depth, true)?;
+        } else {
+            resolved = match sel {
+                crate::typing::ity::Sel::Fst => ty_clo_to_ity(fst, depth),
+                crate::typing::ity::Sel::Snd(_) => {
+                    ty_clo_to_closed_snd(snd).map(ITy::Syn)
+                }
+                _ => None,
+            };
         }
     }
-    Ok(Some(levels))
+    Ok(Some((levels, resolved)))
 }
 
 /// View every layer of a contiguous chain of unannotated injections in one
 /// short-lived arena: `t` is the type the outermost is checked against, and
 /// `selections[i]` is [`Sel::Lhs`] or [`Sel::Rhs`], the summand layer `i`
 /// descends into. Each layer's type must expose a sum; `None` reports one
-/// that does not. The `+`'s two levels are returned per layer, and no value
-/// escapes this call — the twin of [`projection_heads_cached`] for the intro
-/// side, so a value `k` injections deep views `k` layers once each instead
-/// of replaying the selection prefix at every layer.
+/// that does not. The `+`'s two levels are returned per layer, together with
+/// the final selected summand as a direct [`ITy`] when its closure is already
+/// ambient syntax. No value escapes this call.
 ///
 /// [`Sel::Lhs`]: crate::typing::ity::Sel::Lhs
 /// [`Sel::Rhs`]: crate::typing::ity::Sel::Rhs
@@ -1407,7 +1506,7 @@ pub(crate) fn injection_heads_cached(
     fuel: u64,
     #[cfg(feature = "value-metrics")] metrics: Option<&ValueMetrics>,
     cache: Rc<GlobalCache>,
-) -> R<Option<Vec<(Level, Level)>>> {
+) -> R<Option<(Vec<(Level, Level)>, Option<ITy>)>> {
     debug_assert!(layer.computes());
     #[cfg(feature = "value-metrics")]
     let arena = metrics.map_or_else(ValueArena::new, ValueArena::profiled);
@@ -1418,8 +1517,9 @@ pub(crate) fn injection_heads_cached(
     let depth = gamma.entries.len() as u32;
     let mut w = dom::values::eval_ity(&mut cv, &env, t, depth, true)?;
     let mut levels = Vec::with_capacity(selections.len());
+    let mut resolved = None;
     for (i, sel) in selections.iter().enumerate() {
-        let VTy::Sum { lhs_level, rhs_level, .. } = &*w else {
+        let VTy::Sum { lhs_level, rhs_level, lhs, rhs } = &*w else {
             return Ok(None);
         };
         levels.push((lhs_level.clone(), rhs_level.clone()));
@@ -1428,9 +1528,76 @@ pub(crate) fn injection_heads_cached(
             cv.fuel = fuel;
             crate::stats::sel_evals(1);
             w = dom::values::select_ity(&mut cv, &env, w, sel, depth, true)?;
+        } else {
+            let target = match sel {
+                crate::typing::ity::Sel::Lhs => lhs,
+                crate::typing::ity::Sel::Rhs => rhs,
+                _ => unreachable!("injection_heads_cached takes Lhs/Rhs"),
+            };
+            resolved = ty_clo_to_ity(target, depth);
         }
     }
-    Ok(Some(levels))
+    Ok(Some((levels, resolved)))
+}
+
+/// Result of viewing a right-nested `pair@` chain in one arena: the prefix of
+/// layers that exposed a `Σ` (each with its levels and optional pre-resolved
+/// `fst` type), the final tail's optional pre-resolved type when all layers
+/// succeeded, and any evaluation error that stopped the walk early (deferred
+/// until earlier fields have been checked so error ordering stays exact).
+pub(crate) struct PairHeads {
+    pub(crate) layers: Vec<(Level, Level, Option<ITy>)>,
+    pub(crate) tail: Option<ITy>,
+    pub(crate) err: Option<ConvError>,
+}
+
+/// View every layer of a right-nested chain of unannotated `pair@` intros in
+/// one short-lived arena — the product twin of [`injection_heads_cached`].
+/// `fsts[i]` is the first component at layer `i` (used to advance `Σ`'s `snd`
+/// to layer `i + 1`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pair_heads_cached(
+    psi: &GlobalCtx,
+    gamma: &LocalCtx,
+    layer: Layer,
+    t: &ITy,
+    fsts: &[&Rc<Term>],
+    fuel: u64,
+    #[cfg(feature = "value-metrics")] metrics: Option<&ValueMetrics>,
+    cache: Rc<GlobalCache>,
+) -> PairHeads {
+    debug_assert!(layer.computes());
+    #[cfg(feature = "value-metrics")]
+    let arena = metrics.map_or_else(ValueArena::new, ValueArena::profiled);
+    #[cfg(not(feature = "value-metrics"))]
+    let arena = ValueArena::new();
+    let env = Env::new_with(&arena, psi, gamma, layer, cache);
+    let mut cv = Conv::<Values>::new(fuel, psi);
+    let depth = gamma.entries.len() as u32;
+    let mut w = match dom::values::eval_ity(&mut cv, &env, t, depth, true) {
+        Ok(w) => w,
+        Err(e) => return PairHeads { layers: Vec::new(), tail: None, err: Some(e) },
+    };
+    let mut layers = Vec::with_capacity(fsts.len());
+    let mut tail = None;
+    for (i, fst_tm) in fsts.iter().enumerate() {
+        let VTy::Sigma { fst_level, snd_level, fst, snd } = &*w else {
+            return PairHeads { layers, tail: None, err: None };
+        };
+        layers.push((fst_level.clone(), snd_level.clone(), ty_clo_to_ity(fst, depth)));
+        if i + 1 < fsts.len() {
+            cv.fuel = fuel;
+            crate::stats::sel_evals(1);
+            let sel = crate::typing::ity::Sel::Snd(Rc::clone(fst_tm));
+            match dom::values::select_ity(&mut cv, &env, w, &sel, depth, true) {
+                Ok(next) => w = next,
+                Err(e) => return PairHeads { layers, tail: None, err: Some(e) },
+            }
+        } else {
+            tail = ty_clo_to_closed_snd(snd).map(ITy::Syn);
+        }
+    }
+    PairHeads { layers, tail, err: None }
 }
 
 

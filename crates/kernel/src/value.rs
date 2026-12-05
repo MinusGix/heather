@@ -197,6 +197,13 @@ impl<'v> Env<'v> {
         self.len == 0
     }
 
+    /// True when this is `Env::identity(self.len)` with no extended frames and
+    /// no global shift or constant owner tag (pure ambient identity scope).
+    #[inline]
+    pub(crate) fn is_ambient_identity(&self) -> bool {
+        self.node.is_none() && self.scope == 0
+    }
+
     /// Object identity as a hashable key: the head node's address and the
     /// length, which is exactly what [`Env::ptr_eq`] compares. Two closures
     /// with the same body and the same key denote the same value, so a
@@ -1106,15 +1113,22 @@ impl<'v> ValueArena<'v> {
     #[inline]
     pub fn tm_syn(&'v self, scope_id: u64, env: Env<'v>, body: &Rc<Term>) -> &'v TmClo<'v> {
         if Rc::strong_count(body) > 1
-            && !matches!(&**body, Term::Var(_) | Term::Zero)
+            && !matches!(
+                &**body,
+                Term::Var(_)
+                    | Term::Zero
+                    | Term::NatLit(_)
+                    | Term::Triv { .. }
+                    | Term::TmNat
+                    | Term::TmTy(_)
+                    | Term::TmUnit { .. }
+                    | Term::TmEmpty { .. }
+                    | Term::TmSEmpty { .. }
+            )
         {
             let key = (scope_id, env.ident(), Rc::as_ptr(body) as usize);
-            if let Some(&c) = self.shared_syn.borrow().get(&key) {
-                return c;
-            }
-            let c = self.tm(TmClo::syn(env, Rc::clone(body)));
-            self.shared_syn.borrow_mut().insert(key, c);
-            return c;
+            let mut map = self.shared_syn.borrow_mut();
+            return *map.entry(key).or_insert_with(|| self.tm(TmClo::syn(env, Rc::clone(body))));
         }
         self.tm(TmClo::syn(env, Rc::clone(body)))
     }

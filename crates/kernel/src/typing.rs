@@ -179,7 +179,8 @@ pub(crate) mod ity;
 use ity::{ITy, ITyRef, Sel, SndOf, TyForm};
 
 use crate::conv::{
-    conv_ity_cached, head_ity_cached, injection_heads_cached, projection_heads_cached, ConvError, ITyHead,
+    conv_ity_cached, head_ity_cached, injection_heads_cached, pair_heads_cached,
+    projection_heads_cached, ConvError, ITyHead,
 };
 #[cfg(not(feature = "value-metrics"))]
 use crate::conv::{conv_local_ctx_cached, conv_type_cached};
@@ -1180,6 +1181,10 @@ struct Tc {
     /// (module docs, §The typing memo): the same pair met under another
     /// binder is the same judgment.
     closed_convs: RefCell<PtrMap<ClosedConvBucket, Vec<(Type, Type, Level)>>>,
+    /// Successful conversions where at least one side is a deferred [`ITy`]
+    /// (`Sel` or `At`), keyed by shallow fingerprints + `(Ψ, Γ, layer, univs)`.
+    ity_convs: RefCell<PtrMap<ITyConvBucket, Vec<ITyConvMemo>>>,
+    ity_conv_entries: Cell<usize>,
     /// The typing memo (module docs, §The typing memo): per node and scope,
     /// for this gate.
     judged: RefCell<PtrMap<Scope, Judged>>,
@@ -1341,6 +1346,176 @@ struct ConvMemo {
     expected: Type,
     inferred: Type,
     level: Level,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ITyConvBucket {
+    expected_fp: u64,
+    inferred_fp: u64,
+    psi: RcIdentity<()>,
+    gamma: CtxEntriesIdentity,
+    gamma_base: Option<u32>,
+    layer: Layer,
+    univs: u32,
+}
+
+struct ITyConvMemo {
+    expected: ITy,
+    inferred: ITy,
+    level: Level,
+}
+
+/// Fast shallow fingerprint of an [`ITy`] for [`Tc::ity_convs`] bucketing.
+/// Equal [`ITy`]s always produce the same fingerprint (collisions are resolved
+/// by exact `==` inside the bucket).
+fn ity_fingerprint(t: &ITy) -> u64 {
+    let mut h = 0x517c_c1b7_2722_0a95u64;
+    let mut mix = |w: u64| {
+        h = (h.rotate_left(5) ^ w).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    };
+    let mut cur = t;
+    let mut depth_cap = 0u32;
+    loop {
+        match cur {
+            ITy::Owned(ty) => {
+                mix(1);
+                mix(type_fp_shallow(ty));
+                break;
+            }
+            ITy::Syn(ty) => {
+                mix(1);
+                mix(type_fp_shallow(ty));
+                break;
+            }
+            ITy::At { ty, depth } => {
+                mix(2);
+                mix(*depth as u64);
+                mix(type_fp_shallow(ty));
+                break;
+            }
+            ITy::Sel { of, sel, at_depth } => {
+                mix(3);
+                mix(*at_depth as u64);
+                let tag: u64 = match sel {
+                    Sel::Fst => 1,
+                    Sel::Snd(a) => {
+                        mix(2);
+                        mix(term_fp_shallow(a, 4));
+                        0
+                    }
+                    Sel::Lhs => 3,
+                    Sel::Rhs => 4,
+                    Sel::Dom => 5,
+                    Sel::Cod => 6,
+                    Sel::App(a) => {
+                        mix(7);
+                        mix(term_fp_shallow(a, 4));
+                        0
+                    }
+                };
+                if tag != 0 {
+                    mix(tag);
+                }
+                depth_cap += 1;
+                if depth_cap >= 16 {
+                    break;
+                }
+                cur = of;
+            }
+        }
+    }
+    h
+}
+
+#[inline]
+fn fp_mix(a: u64, b: u64) -> u64 {
+    (a.rotate_left(5) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+fn term_fp_shallow(t: &Term, depth: u8) -> u64 {
+    if depth == 0 {
+        return 0xFF;
+    }
+    let d = depth - 1;
+    match t {
+        Term::Var(v) => fp_mix(1, v.0 as u64),
+        Term::GlobalTm { var, .. } => fp_mix(2, var.key() as u64),
+        Term::Zero => 3,
+        Term::NatLit(n) => fp_mix(4, n.as_u64().unwrap_or_else(|| n.limbs().first().copied().unwrap_or(0))),
+        Term::Succ(inner) => fp_mix(5, term_fp_shallow(inner, d)),
+        Term::FstAt { pair } | Term::Fst { pair, .. } => fp_mix(6, term_fp_shallow(pair, d)),
+        Term::SndAt { pair } | Term::Snd { pair, .. } => fp_mix(7, term_fp_shallow(pair, d)),
+        Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+            fp_mix(fp_mix(8, term_fp_shallow(fun, d)), term_fp_shallow(arg, d))
+        }
+        Term::Pair { fst, snd, .. } | Term::PairAt { fst, snd, .. } => {
+            fp_mix(fp_mix(9, term_fp_shallow(fst, d)), term_fp_shallow(snd, d))
+        }
+        Term::Inl { val, .. } | Term::InlAt { val, .. } => fp_mix(10, term_fp_shallow(val, d)),
+        Term::Inr { val, .. } | Term::InrAt { val, .. } => fp_mix(11, term_fp_shallow(val, d)),
+        Term::Supf { label, .. } | Term::Sup { label, .. } => fp_mix(12, term_fp_shallow(label, d)),
+        Term::Triv { .. } => 13,
+        Term::TmNat => 14,
+        Term::TmUnit { .. } => 15,
+        Term::TmEmpty { .. } => 16,
+        Term::TmSEmpty { .. } => 17,
+        Term::TmTy(_) => 18,
+        Term::Lam { body, .. } => fp_mix(19, term_fp_shallow(body, d)),
+        _ => 20,
+    }
+}
+
+#[inline]
+fn type_fp_shallow(ty: &Type) -> u64 {
+    match ty {
+        Type::Nat => 1,
+        Type::Ty(_) => 2,
+        Type::Unit { .. } => 3,
+        Type::Empty { .. } => 4,
+        Type::SEmpty { .. } => 5,
+        Type::Pi { dom, cod, .. } => fp_mix(fp_mix(6, type_fp_shallow_1(dom)), type_fp_shallow_1(cod)),
+        Type::Sigma { fst, snd, .. } => fp_mix(fp_mix(7, type_fp_shallow_1(fst)), type_fp_shallow_1(snd)),
+        Type::Sum { lhs, rhs, .. } => fp_mix(fp_mix(8, type_fp_shallow_1(lhs)), type_fp_shallow_1(rhs)),
+        Type::Id { ty, lhs, rhs, .. } => fp_mix(
+            fp_mix(fp_mix(9, type_fp_shallow_1(ty)), term_fp_shallow(lhs, 3)),
+            term_fp_shallow(rhs, 3),
+        ),
+        Type::SEq { ty, lhs, rhs, .. } => fp_mix(
+            fp_mix(fp_mix(10, type_fp_shallow_1(ty)), term_fp_shallow(lhs, 3)),
+            term_fp_shallow(rhs, 3),
+        ),
+        Type::Squash { ty, .. } => fp_mix(11, type_fp_shallow_1(ty)),
+        Type::W { .. } => 12,
+        Type::Wf { .. } => 13,
+        Type::IWf { .. } => 14,
+        Type::M { .. } => 15,
+        Type::Vec { elem, len, .. } => fp_mix(fp_mix(16, type_fp_shallow_1(elem)), term_fp_shallow(len, 2)),
+        Type::DVec { .. } => 17,
+        Type::Fin { len } => fp_mix(18, term_fp_shallow(len, 2)),
+        Type::UPi { .. } => 19,
+        Type::GlobalTy { var, .. } => fp_mix(0x1000, var.key() as u64),
+        Type::El { tm, .. } => fp_mix(0x2000, term_fp_shallow(tm, 4)),
+        _ => 0x5000,
+    }
+}
+
+#[inline]
+fn type_fp_shallow_1(ty: &Type) -> u64 {
+    match ty {
+        Type::Nat => 1,
+        Type::Ty(_) => 2,
+        Type::Unit { .. } => 3,
+        Type::Empty { .. } => 4,
+        Type::SEmpty { .. } => 5,
+        Type::Pi { .. } => 6,
+        Type::Sigma { .. } => 7,
+        Type::Sum { .. } => 8,
+        Type::Id { .. } => 9,
+        Type::SEq { .. } => 10,
+        Type::GlobalTy { var, .. } => fp_mix(0x1000, var.key() as u64),
+        Type::El { tm, .. } => fp_mix(0x2000, term_fp_shallow(tm, 2)),
+        _ => 0x5000,
+    }
 }
 
 /// One side of a conversion that reads nothing of Γ but its base: a locally
@@ -1690,6 +1865,8 @@ impl Tc {
             conv_memo: RefCell::new(PtrMap::default()),
             conv_memo_entries: Cell::new(0),
             closed_convs: RefCell::new(PtrMap::default()),
+            ity_convs: RefCell::new(PtrMap::default()),
+            ity_conv_entries: Cell::new(0),
             judged: RefCell::new(PtrMap::default()),
             check_depth: Cell::new(0),
             deferred: RefCell::new(PremiseQueue::new()),
@@ -2066,6 +2243,50 @@ impl Tc {
                 &own_i
             }
         };
+        let bucket_key = ITyConvBucket {
+            expected_fp: ity_fingerprint(expected),
+            inferred_fp: ity_fingerprint(inferred),
+            psi: RcIdentity::new(env.psi.bindings.identity()),
+            gamma: env.gamma.entries.identity(),
+            gamma_base: match env.gamma.base {
+                CtxBase::Nil => None,
+                CtxBase::Var(g) => Some(g.key()),
+            },
+            layer: env.layer,
+            univs: env.univs,
+        };
+        if self.ity_convs.borrow().get(&bucket_key).is_some_and(|bucket| {
+            bucket.iter().any(|entry| {
+                entry.level == *l
+                    && entry.expected == *expected
+                    && entry.inferred == *inferred
+            })
+        }) {
+            crate::stats::conv_memo_hits(1);
+            #[cfg(debug_assertions)]
+            if crate::checks::verify_this_skip() {
+                assert!(
+                    crate::checks::rederive(crate::checks::Claim::Kept, || {
+                        conv_ity_cached(
+                            &env.psi,
+                            &env.gamma,
+                            env.layer.type_layer(),
+                            expected,
+                            inferred,
+                            l,
+                            self.fuel,
+                            #[cfg(feature = "value-metrics")]
+                            env.value_metrics.as_ref(),
+                            Rc::clone(&env.cache),
+                        )
+                    })
+                    .is_ok(),
+                    "the ITy conversion memo kept a pair that converting again rejects \
+                     (term output suppressed: see CLAUDE.md)"
+                );
+            }
+            return Ok(());
+        }
         crate::stats::conv_misses(1);
         let at = env.layer.type_layer();
         let result = conv_ity_cached(
@@ -2082,6 +2303,18 @@ impl Tc {
         );
         note_conv_outcome(&result);
         result?;
+        if self.ity_conv_entries.get() < 4096 {
+            let mut memo = self.ity_convs.borrow_mut();
+            let bucket = memo.entry(bucket_key).or_default();
+            if bucket.len() < 4 {
+                bucket.push(ITyConvMemo {
+                    expected: expected.clone(),
+                    inferred: inferred.clone(),
+                    level: l.clone(),
+                });
+                self.ity_conv_entries.set(self.ity_conv_entries.get() + 1);
+            }
+        }
         Ok(())
     }
 
@@ -2223,6 +2456,41 @@ impl Tc {
         if !value_domain {
             return self.view_syn(env, t.as_ref());
         }
+        // Already a syntactic head former: read its components directly
+        // without allocating a per-query ValueArena or wrapping in `Sel`.
+        if let Some(syn) = t.as_syn() {
+            match syn {
+                Type::Pi { dom_level, cod_level, dom, cod } => {
+                    return Ok(TyForm::Pi {
+                        dom_level: dom_level.clone(),
+                        cod_level: cod_level.clone(),
+                        dom: ITy::Syn(Rc::clone(dom)),
+                        cod: ITy::Syn(Rc::clone(cod)),
+                    });
+                }
+                Type::Sum { lhs_level, rhs_level, lhs, rhs } => {
+                    return Ok(TyForm::Sum {
+                        lhs_level: lhs_level.clone(),
+                        rhs_level: rhs_level.clone(),
+                        lhs: ITy::Syn(Rc::clone(lhs)),
+                        rhs: ITy::Syn(Rc::clone(rhs)),
+                    });
+                }
+                Type::Sigma { fst_level, snd_level, fst, snd } => {
+                    return Ok(TyForm::Sigma {
+                        fst_level: fst_level.clone(),
+                        snd_level: snd_level.clone(),
+                        fst: ITy::Syn(Rc::clone(fst)),
+                        snd: if crate::bounds::skip_type(snd, 0) {
+                            SndOf::Syn(Rc::clone(snd))
+                        } else {
+                            SndOf::Sel(Rc::new(t.clone()), depth)
+                        },
+                    });
+                }
+                _ => {}
+            }
+        }
         let head = head_ity_cached(
             &env.psi,
             &env.gamma,
@@ -2234,25 +2502,28 @@ impl Tc {
             Rc::clone(&env.cache),
         )?;
         Ok(match head {
-            ITyHead::Pi(dom_level, cod_level) => TyForm::Pi {
+            ITyHead::Pi { dom_level, cod_level, dom, cod } => TyForm::Pi {
                 dom_level,
                 cod_level,
-                dom: ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Dom, at_depth: depth },
+                dom: dom.unwrap_or_else(|| ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Dom, at_depth: depth }),
                 // The codomain is the one component scoped one binder deeper
                 // than its `of`.
-                cod: ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Cod, at_depth: depth + 1 },
+                cod: cod.unwrap_or_else(|| ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Cod, at_depth: depth + 1 }),
             },
-            ITyHead::Sigma(fst_level, snd_level) => TyForm::Sigma {
+            ITyHead::Sigma { fst_level, snd_level, fst, snd_closed } => TyForm::Sigma {
                 fst_level,
                 snd_level,
-                fst: ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Fst, at_depth: depth },
-                snd: SndOf::Sel(Rc::new(t.clone()), depth),
+                fst: fst.unwrap_or_else(|| ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Fst, at_depth: depth }),
+                snd: match snd_closed {
+                    Some(rc) => SndOf::Syn(rc),
+                    None => SndOf::Sel(Rc::new(t.clone()), depth),
+                },
             },
-            ITyHead::Sum(lhs_level, rhs_level) => TyForm::Sum {
+            ITyHead::Sum { lhs_level, rhs_level, lhs, rhs } => TyForm::Sum {
                 lhs_level,
                 rhs_level,
-                lhs: ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Lhs, at_depth: depth },
-                rhs: ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Rhs, at_depth: depth },
+                lhs: lhs.unwrap_or_else(|| ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Lhs, at_depth: depth }),
+                rhs: rhs.unwrap_or_else(|| ITy::Sel { of: Rc::new(t.clone()), sel: Sel::Rhs, at_depth: depth }),
             },
             ITyHead::Other => TyForm::Other,
         })
@@ -3498,17 +3769,24 @@ impl Tc {
             }
             _ => self.tm_infer(env, head)?,
         };
-        let levels = projection_heads_cached(
+        let (levels, resolved) = projection_heads_cached(
             &env.psi, &env.gamma, env.layer.type_layer(), &ty, &selections, self.fuel,
             #[cfg(feature = "value-metrics")]
             env.value_metrics.as_ref(),
             Rc::clone(&env.cache),
-        )?;
-        let levels = levels.ok_or(TypeError::HeadMismatch)?;
+        )?
+        .ok_or(TypeError::HeadMismatch)?;
+        let n = selections.len();
+        crate::stats::intro_at_nodes(n as u64);
+        if let Some(resolved) = resolved {
+            let (last_sel, (fst_level, snd_level)) =
+                selections.last().zip(levels.last()).expect("non-empty projection spine");
+            level = match last_sel { Sel::Fst => fst_level.clone(), _ => snd_level.clone() };
+            return Ok((resolved, level));
+        }
         for (sel, (fst_level, snd_level)) in selections.into_iter().zip(levels) {
             level = match &sel { Sel::Fst => fst_level, _ => snd_level };
             ty = ITy::Sel { of: Rc::new(ty), sel, at_depth: depth };
-            crate::stats::intro_at_nodes(1);
         }
         Ok((ty, level))
     }
@@ -3635,6 +3913,14 @@ impl Tc {
     fn tm_check_at(&self, env: &Env, t: &Term, ty: ITyRef, l: &Level) -> R {
         self.checked_spelling_admitted(env)?;
         match t {
+            Term::PairAt { ty: None, snd, .. }
+                if !self.mode.eager()
+                    && self.mode.spellings().is_none()
+                    && Rc::strong_count(snd) == 1
+                    && matches!(&**snd, Term::PairAt { ty: None, .. }) =>
+            {
+                self.pair_at_spine(env, t, ty, l)
+            }
             Term::PairAt { ty: None, fst, snd } => {
                 let form = self.view_expected_v(env, ty)?;
                 self.record(env, t, &form);
@@ -3698,15 +3984,23 @@ impl Tc {
             Some(t) => t.clone(),
             None => ITy::Owned(ty.as_syn().expect("not a selection").clone()),
         };
-        let levels = injection_heads_cached(
+        let (levels, resolved) = injection_heads_cached(
             &env.psi, &env.gamma, env.layer.type_layer(), &expected, &selections, self.fuel,
             #[cfg(feature = "value-metrics")]
             env.value_metrics.as_ref(),
             Rc::clone(&env.cache),
-        )?;
-        let levels = levels.ok_or(TypeError::HeadMismatch)?;
+        )?
+        .ok_or(TypeError::HeadMismatch)?;
         let depth = env.gamma.entries.len() as u32;
         let mut level = l.clone();
+        if let Some(resolved) = resolved {
+            crate::stats::intro_at_nodes(selections.len() as u64);
+            for (sel, (lhs_level, rhs_level)) in selections.into_iter().zip(levels) {
+                self.lev_eq(&level, &Level::max(lhs_level.clone(), rhs_level.clone()))?;
+                level = match sel { Sel::Lhs => lhs_level, _ => rhs_level };
+            }
+            return self.tm_check(env, &val, resolved.as_ref(), &level);
+        }
         for (sel, (lhs_level, rhs_level)) in selections.into_iter().zip(levels) {
             self.lev_eq(&level, &Level::max(lhs_level.clone(), rhs_level.clone()))?;
             level = match sel { Sel::Lhs => lhs_level, _ => rhs_level };
@@ -3714,6 +4008,68 @@ impl Tc {
             crate::stats::intro_at_nodes(1);
         }
         self.tm_check(env, &val, expected.as_ref(), &level)
+    }
+
+    /// A right-nested chain of unannotated `pair@` intros checked against `ty`,
+    /// its `Σ` layers viewed in one arena ([`pair_heads_cached`]) — the product
+    /// twin of [`Tc::injection_at_spine`]. Avoids `Θ(m²)` re-evaluation of
+    /// `ITy::Sel` prefixes on multi-field records and constructor payloads.
+    fn pair_at_spine(&self, env: &Env, t: &Term, ty: ITyRef, l: &Level) -> R {
+        let (first_fst, mut tail_rc) = match t {
+            Term::PairAt { ty: None, fst, snd } => (fst, snd),
+            _ => unreachable!("pair_at_spine is reached only for PairAt"),
+        };
+        let mut fsts: Vec<&Rc<Term>> = vec![first_fst];
+        while Rc::strong_count(tail_rc) == 1
+            && let Term::PairAt { ty: None, fst, snd } = &**tail_rc
+        {
+            fsts.push(fst);
+            tail_rc = snd;
+        }
+        let mut expected = match ty.as_ity() {
+            Some(t) => t.clone(),
+            None => ITy::Owned(ty.as_syn().expect("not a selection").clone()),
+        };
+        let heads = pair_heads_cached(
+            &env.psi,
+            &env.gamma,
+            env.layer.type_layer(),
+            &expected,
+            &fsts,
+            self.fuel,
+            #[cfg(feature = "value-metrics")]
+            env.value_metrics.as_ref(),
+            Rc::clone(&env.cache),
+        );
+        let depth = env.gamma.entries.len() as u32;
+        let mut level = l.clone();
+        for (i, fst) in fsts.iter().enumerate() {
+            let Some((fst_level, snd_level, resolved_fst)) = heads.layers.get(i) else {
+                if let Some(e) = heads.err {
+                    return Err(e.into());
+                }
+                return Err(TypeError::HeadMismatch);
+            };
+            self.lev_eq(&level, &Level::max(fst_level.clone(), snd_level.clone()))?;
+            let fst_expected = match resolved_fst {
+                Some(ty) => ty.clone(),
+                None => ITy::Sel { of: Rc::new(expected.clone()), sel: Sel::Fst, at_depth: depth },
+            };
+            self.tm_check(env, fst, fst_expected.as_ref(), fst_level)?;
+            crate::stats::intro_at_nodes(1);
+            if i + 1 == fsts.len()
+                && let Some(tail_ty) = &heads.tail
+            {
+                return self.tm_check(env, tail_rc, tail_ty.as_ref(), snd_level);
+            }
+            expected = ITy::Sel {
+                of: Rc::new(expected),
+                sel: Sel::Snd(Rc::clone(fst)),
+                at_depth: depth,
+            };
+            level = snd_level.clone();
+        }
+        self.tm_check(env, tail_rc, expected.as_ref(), &level)
     }
 
     fn tm_infer_inner(&self, env: &Env, t: &Term) -> R<(Type, Level)> {

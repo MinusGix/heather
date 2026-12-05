@@ -600,15 +600,20 @@ fn app_at_spines_over_record_fields() {
     let pi2 = Term::TmPi {
         dom_level: z.clone(),
         cod_level: z.clone(),
-        dom: Rc::new(enc_nat()),
+        dom: Rc::new(Term::Var(heather_kernel::term::LocalVar(0))),
         cod: Rc::new(Term::TmPi {
             dom_level: z.clone(),
             cod_level: z.clone(),
-            dom: Rc::new(enc_nat()),
-            cod: Rc::new(enc_nat()),
+            dom: Rc::new(Term::Var(heather_kernel::term::LocalVar(1))),
+            cod: Rc::new(Term::Var(heather_kernel::term::LocalVar(2))),
         }),
     };
-    let rec_ty = el(enc_sigma(pi2, enc_nat()), z.clone());
+    let rec_ty = Type::Sigma {
+        fst_level: Level::constant(1),
+        snd_level: z.clone(),
+        fst: Rc::new(Type::Ty(z.clone())),
+        snd: Rc::new(el(pi2, z.clone())),
+    };
     let nat_ty = Rc::new(Type::Nat);
     let k = Term::Lam {
         dom_level: z.clone(),
@@ -621,11 +626,11 @@ fn app_at_spines_over_record_fields() {
             body: Rc::new(Term::Var(heather_kernel::term::LocalVar(1))),
         }),
     };
-    let head = Rc::new(Term::FstAt {
+    let head = Rc::new(Term::SndAt {
         pair: Rc::new(Term::PairAt {
             ty: Some(Rc::new(rec_ty)),
-            fst: Rc::new(k),
-            snd: Rc::new(Term::Zero),
+            fst: Rc::new(enc_nat()),
+            snd: Rc::new(k),
         }),
     });
     let one = Rc::new(Term::Succ(Rc::new(Term::Zero)));

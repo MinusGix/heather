@@ -151,6 +151,9 @@ impl PairMemo {
     /// Compare `a` and `b` with a fresh memo, reporting its work once on drop.
     #[inline]
     fn run<T: SharedEq + ?Sized>(a: &T, b: &T) -> bool {
+        if std::ptr::eq(a, b) {
+            return true;
+        }
         if a.fast_ne(b) {
             return false;
         }
@@ -263,6 +266,16 @@ impl SharedEq for Type {
     fn is_leaf_eq(&self, other: &Self) -> Option<bool> {
         match (self, other) {
             (Type::Nat, Type::Nat) => Some(true),
+            (Type::Ty(a), Type::Ty(b)) => Some(a == b),
+            (Type::Unit { level: a }, Type::Unit { level: b })
+            | (Type::Empty { level: a }, Type::Empty { level: b })
+            | (Type::SEmpty { level: a }, Type::SEmpty { level: b }) => Some(a == b),
+            (
+                Type::GlobalTy { var: v1, subst: s1 },
+                Type::GlobalTy { var: v2, subst: s2 },
+            ) if s1.terms.is_empty() && s2.terms.is_empty() => {
+                Some(v1 == v2 && s1.tail == s2.tail)
+            }
             _ => None,
         }
     }
@@ -993,6 +1006,19 @@ impl SharedEq for MSig {
 }
 
 impl SharedEq for LocalSubst {
+    #[inline(always)]
+    fn fast_ne(&self, other: &Self) -> bool {
+        self.tail != other.tail || self.terms.len() != other.terms.len()
+    }
+
+    #[inline(always)]
+    fn is_leaf_eq(&self, other: &Self) -> Option<bool> {
+        if self.terms.is_empty() && other.terms.is_empty() {
+            return Some(self.tail == other.tail);
+        }
+        None
+    }
+
     fn shared_eq(&self, other: &Self, m: &mut PairMemo) -> bool {
         let LocalSubst { tail, terms } = self;
         let LocalSubst { tail: o_tail, terms: o_terms } = other;
@@ -1001,6 +1027,19 @@ impl SharedEq for LocalSubst {
 }
 
 impl SharedEq for LocalCtx {
+    #[inline(always)]
+    fn fast_ne(&self, other: &Self) -> bool {
+        self.base != other.base || self.entries.len() != other.entries.len()
+    }
+
+    #[inline(always)]
+    fn is_leaf_eq(&self, other: &Self) -> Option<bool> {
+        if self.base == other.base && self.entries.identity_addr() == other.entries.identity_addr() {
+            return Some(true);
+        }
+        None
+    }
+
     fn shared_eq(&self, other: &Self, m: &mut PairMemo) -> bool {
         let LocalCtx { base, entries } = self;
         let LocalCtx { base: o_base, entries: o_entries } = other;

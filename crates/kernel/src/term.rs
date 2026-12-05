@@ -2446,7 +2446,21 @@ impl Default for GlobalBindings {
 
 impl PartialEq for GlobalBindings {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        if self.same_identity(other) {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        if self.sealed.len() == other.sealed.len() {
+            return self
+                .sealed
+                .iter()
+                .zip(other.sealed.iter())
+                .all(|(a, b)| Rc::ptr_eq(&a.bindings, &b.bindings) || a.bindings == b.bindings)
+                && self.tail == other.tail;
+        }
+        self.iter().eq(other.iter())
     }
 }
 
