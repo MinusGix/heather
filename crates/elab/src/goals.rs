@@ -10,7 +10,7 @@ use heather_kernel::rc::Rc;
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
-use heather_kernel::subst::{GlobalEntry, GlobalSubst, global_var_bound_tm};
+use heather_kernel::subst::{GlobalEntry, GlobalSubst, global_var_bound_tm, global_var_bound_ty};
 use heather_kernel::term::{
     CtxBase, GlobalBinding, GlobalCtx, GlobalRef, GlobalVar, LocalCtx, LocalSubst, Term, Type,
 };
@@ -915,10 +915,18 @@ impl GoalArena {
             let goal = &goals[k];
             slots.push(match goal.state.transparent() {
                 Some(named) => self.definition(k, &goal.level, named),
+                // Scoped in the prefix before it, as a binding of Ψ is (the
+                // kernel rescopes a global's signature by its index): the
+                // context and statement are written in the goal world, so a
+                // goal they mention (an earlier slot, `#proved` by `omega`
+                // in a binder's type: `k: (h: j < xs.len_u64()) → (xs[j] =
+                // c) → …`) sits `base - k` places further out than it
+                // reads from here (issues/owned-loop-proven-read-no-induct.md).
+                // Goals after `k` are never mentioned (creation order).
                 None => GlobalBinding::Tm {
-                    ctx: goal.cx.gamma.clone(),
+                    ctx: out_of_world(&goal.cx.gamma, self.base - k as u32),
                     layer: Layer::Code,
-                    ty: Rc::new(goal.ty.clone()),
+                    ty: Rc::new(out_of_world_ty(&goal.ty, self.base - k as u32)),
                     level: goal.level.clone(),
                     body: None,
                 },
@@ -1081,4 +1089,26 @@ mod tests {
         hole("again", 2);
         assert_eq!(arena.mark(), 2);
     }
+}
+
+/// `gamma`, written in the goal world, scoped `outer` goal slots further in:
+/// the innermost `outer` slots (goal `k` and the ones after it) dropped. A
+/// context that mentions no goal is returned as it is.
+fn out_of_world(gamma: &LocalCtx, outer: u32) -> LocalCtx {
+    if outer == 0 || gamma.entries.iter().all(|e| global_var_bound_ty(&e.ty) == 0) {
+        return gamma.clone();
+    }
+    gamma.apply_global(&dummy_slots(outer))
+}
+
+/// [`out_of_world`] for a goal's statement.
+fn out_of_world_ty(ty: &Type, outer: u32) -> Type {
+    if outer == 0 || global_var_bound_ty(&Rc::new(ty.clone())) == 0 {
+        return ty.clone();
+    }
+    ty.apply_global(&dummy_slots(outer))
+}
+
+fn dummy_slots(n: u32) -> GlobalSubst {
+    GlobalSubst { entries: (0..n).map(|_| GlobalEntry::Tm(Rc::new(Term::Zero))).collect() }
 }

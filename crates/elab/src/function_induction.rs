@@ -28,7 +28,7 @@
 //! The checker sees it as any declaration, so nothing here is trusted; a
 //! principle it refuses is skipped with the reason recorded.
 
-use heather_syntax::ast::{Arm, Block, Decl, DeclKind, Expr, ExprKind, MatchForm, Param, ParamOrigin, Pat, Stmt, Ty, TyKind};
+use heather_syntax::ast::{Arm, Block, Decl, DeclKind, Expr, ExprKind, LamBinder, MatchForm, Param, ParamOrigin, Pat, Stmt, Ty, TyKind};
 use heather_syntax::Span;
 
 use crate::branch_equations::{BranchEquation, PathTest, Recursion};
@@ -284,6 +284,10 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
     for (k, eq) in eqs.iter().enumerate() {
         // Each parameter a test matches is its constructor from that test on.
         let mut sigma: Vec<(String, Expr)> = Vec::new();
+        // `sigma` without its renamings of hypotheses: the proof (`values`)
+        // binds a hypothesis under the equations' name, which only the
+        // case's statement renames.
+        let mut sigma_ctor: Vec<(String, Expr)> = Vec::new();
         let mut binders: Vec<(String, Ty)> = Vec::new();
         let mut values: Vec<Expr> = Vec::new();
         for &i in &varying {
@@ -323,7 +327,8 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                     if binders.iter().any(|(_, t)| crate::inductive::ty_mentions(t, x)) {
                         return Err(format!("a test before the `match` on `{x}` reads `{x}`"));
                     }
-                    sigma.push((x.clone(), value));
+                    sigma.push((x.clone(), value.clone()));
+                    sigma_ctor.push((x.clone(), value));
                 }
                 PathTest::Bool { written, .. } | PathTest::Result { written, .. } => {
                     for (n, t) in &step.params {
@@ -348,7 +353,11 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                                     // no binder of the case.
                                     let kept = if matches!(st.test, PathTest::Ctor { .. }) { st.params.len() - 1 } else { st.params.len() };
                                     st.params[..kept].iter()
-                                }).any(|(pn, pt)| (pn == c && pn != n) || crate::inductive::ty_mentions(pt, c))
+                                // Read as the case states it: a later test
+                                // over an earlier hypothesis's equation name
+                                // (an `xs[i]`'s bound proof over the `&&`'s
+                                // conjunct) mentions it renamed.
+                                }).any(|(pn, pt)| (pn == c && pn != n) || crate::inductive::ty_mentions(&subst_ty_all(pt, &sigma), c))
                                 // Renaming into the equation could be
                                 // captured by a binder of the leaf (an
                                 // `if h:` arm's own `let h`), where the
@@ -407,6 +416,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
         let mut ih_count = 0;
         for (threaded, bound, c) in sites.iter().flat_map(|(t, b, cs)| cs.iter().map(move |(_, c)| (t, b, c))) {
             let mut args = Vec::new();
+            let mut proof_args = Vec::new();
             let mut ok = true;
             for &i in &varying {
                 let Some(a) = &c.args[i] else { ok = false; break };
@@ -415,7 +425,14 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                     break;
                 }
                 match crate::branch_equations::inline_expr(threaded, a) {
-                    Some(a) => args.push(subst_all(&a, &sigma)),
+                    Some(a) => {
+                        // An argument can read a hypothesis (a proven read's
+                        // bound, `xs.put(i, …, h := f#found_1(…, h2))`):
+                        // the case states it renamed, the proof as bound
+                        // (issues/owned-loop-proven-read-no-induct.md).
+                        args.push(subst_all(&a, &sigma));
+                        proof_args.push(subst_all(&a, &sigma_ctor));
+                    }
                     None => { ok = false; break; }
                 }
             }
@@ -430,8 +447,8 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
             ih_count += 1;
             let ih = if ih_count == 1 { "ih".to_string() } else { format!("ih{ih_count}") };
             let ih = fresh(&ih, &mut binders.iter().map(|(n, _)| n.clone()).chain(taken.iter().cloned()).collect());
-            binders.push((ih, motive_at(args.clone())));
-            values.push(recurse(args));
+            binders.push((ih, motive_at(args)));
+            values.push(recurse(proof_args));
         }
         let at: Vec<Expr> = varying.iter().map(|&i| subst_all(&var(&decl.params[i].name, span), &sigma)).collect();
         cases.push(Case { name: case_names[k].clone(), binders, values, at });
@@ -555,13 +572,25 @@ fn tree(eqs: &[BranchEquation], cases: &[Case], goal: &Expr, group: &[usize], de
                 // which this `let` is not part of.
                 let (h, h_ty) = step.params.first().ok_or("a test without its hypothesis")?;
                 let h_ty = prop.as_ref().map(|_| subst_ty_all(h_ty, sigma));
-                let mut stmts = vec![Stmt::Let { name: h.clone(), ty: h_ty.clone(), expr: evidence, span, opaque: false }];
+                // A proposition's evidence is bound by a typed `λ` applied to
+                // it, not a `let`: a `let` is an alias the elaborator may see
+                // through, so a proof found from it under this arm (the
+                // bound of a read `xs[i]` that a later test or case states,
+                // `xs.at(i, h)`) would be spelled over the evidence term
+                // here and over the binder in the case and in a lifted
+                // decrease obligation, which the kernel does not convert
+                // (issues/owned-loop-proven-read-no-induct.md). A binder is
+                // the same variable everywhere it is read.
+                let mut stmts = Vec::new();
+                if h_ty.is_none() {
+                    stmts.push(Stmt::Let { name: h.clone(), ty: None, expr: evidence.clone(), span, opaque: false });
+                }
                 // Also under the body's own name, which `f`'s `on ?decN`
                 // clauses (carried over to the principle) use.
                 if let PathTest::Bool { written: Some(w), .. } = &step.test {
-                    stmts.push(Stmt::Let { name: w.clone(), ty: h_ty, expr: var(h, span), span, opaque: false });
+                    stmts.push(Stmt::Let { name: w.clone(), ty: h_ty.clone(), expr: var(h, span), span, opaque: false });
                 }
-                let body = Expr {
+                let block = Expr {
                     kind: ExprKind::Block(Box::new(Block {
                         stmts,
                         result: Box::new(inner),
@@ -569,6 +598,14 @@ fn tree(eqs: &[BranchEquation], cases: &[Case], goal: &Expr, group: &[usize], de
                         span,
                     })),
                     span,
+                };
+                let body = match h_ty {
+                    Some(t) => {
+                        let binder = LamBinder { name: h.clone(), ty: Some(t), implicit: false, span };
+                        let lam = Expr { kind: ExprKind::Lam { binders: vec![binder], body: Box::new(block) }, span };
+                        app(lam, vec![evidence], span)
+                    }
+                    None => block,
                 };
                 arms.push(Arm { ctor: arm.into(), default: false, binders: Vec::new(), body, span });
             }

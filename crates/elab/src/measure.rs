@@ -509,10 +509,14 @@ pub(crate) fn lift_found(decl: &Decl, name: &str, measure: &Expr, tys: &dyn Bind
                     any = true;
                 }
             }
+            // An `if`'s test as `decide_bit`'s proposition: `a < b` is an
+            // `OfExpr`, `a == b` an `Eq` (issues/owned-loop-proven-read-no-induct.md).
             if let ExprKind::TyApp { args, .. } = &x.kind {
                 for t in args {
-                    if let TyKind::OfExpr(p) = &t.kind && searches(p, name, tys) {
-                        any = true;
+                    match &t.kind {
+                        TyKind::OfExpr(p) if searches(p, name, tys) => any = true,
+                        TyKind::Eq(a, b) if searches(a, name, tys) || searches(b, name, tys) => any = true,
+                        _ => {}
                     }
                 }
             }
@@ -3034,6 +3038,7 @@ impl<'a> Rewrite<'a> {
                     args.iter()
                         .map(|t| match &t.kind {
                             TyKind::OfExpr(x) => Ty { kind: TyKind::OfExpr(Box::new(self.expr(x))), span: t.span },
+                            TyKind::Eq(a, b) => Ty { kind: TyKind::Eq(Box::new(self.expr(a)), Box::new(self.expr(b))), span: t.span },
                             _ => t.clone(),
                         })
                         .collect()

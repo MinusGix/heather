@@ -199,7 +199,14 @@ impl NameLookup<'_> {
         // `key_of_declared` and not `key_of`, because the target's own name is
         // the one the surface refuses — that is what the alias is for.
         if let Some(target) = self.access_alias(name) {
-            return self.key_of_declared_kinds(target, kinds);
+            // A generated target under a type's member, declared by this
+            // module (`WordMap::shift_at#induct#found_1`, a found proof's
+            // alias), by its key where its qualifier does not reach it (a
+            // `decreases` query's scope).
+            return self.key_of_declared_kinds(target, kinds).or_else(|| {
+                let own = format!("{}::{target}", self.names.module());
+                (target.contains('#') && self.names.global(&own).is_some()).then_some(own)
+            });
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the
         // declared `f_unfold` (docs/language/recursion/decreases-unfolding-design.md §2), which

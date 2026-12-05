@@ -28,7 +28,7 @@ import owned_laws;
 owned fn memchr8(s: List<u8>, c: u8, n: u64) → u64 {
     let mut i: u64 = 0;
     while i < n && i < s.len_u64() decreases (n - i).toNat() {
-        if s.nth(i.toNat()).unwrap_or(0) == c { break; }
+        if s[i] == c { break; }
         i += 1;
     }
     i
@@ -86,6 +86,14 @@ theorem past_len(s: List<u8>, i: u64, fits: s.len() < U64_MOD, h: i < s.len_u64(
     bv_omega
 }
 
+// The proven read `s[i]` (`s.at(i.toNat())`) is the total read where its
+// bound holds. The loop's arms state the read with the proof the loop found,
+// which a proof does not spell: `grind_using` matches this law against the
+// arm's hypothesis, its `h` bound by the match.
+theorem at_is_nth(s: List<u8>, k: Nat, h: k < s.len()): s.at(k, h := h) = s.nth(k).unwrap_or(0) {
+    j(sym(s.at_nth(k, h)), λ o _ => s.at(k, h := h) = o.unwrap_or(0), refl)
+}
+
 // ---------------------------------------------------------------------------
 // The loop, by induction on its lifted `memchr8::run`: entered at `i`, with
 // no `c` before `i` and `i <= n`, it leaves at the first `c` where that is
@@ -96,7 +104,8 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
     induct memchr8::run(s, c, n, i) {
         True::True::True => {
             let lt = below_len(s, i, h2);
-            let le = first_index_least(s, c, i.toNat(), lt, h3);
+            let read: (s.nth(i.toNat()).unwrap_or(0) = c) = by grind_using(["at_is_nth"], []);
+            let le = first_index_least(s, c, i.toNat(), lt, read);
             let iln: i.toNat() < n.toNat() = bv_omega;
             ⟨λ _ => omega, λ k => false_elim(omega)⟩
         },
@@ -104,7 +113,8 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
             let lt = below_len(s, i, h2);
             let ne: (i.toNat() = first_index(s, c)) → False = λ e => {
                 let hit = first_index_hit(s, c, omega);
-                h3(j(sym(e), λ k _ => s.nth(k).unwrap_or(0) = c, hit))
+                let read: (s.nth(i.toNat()).unwrap_or(0) = c) = j(sym(e), λ k _ => (s.nth(k).unwrap_or(0) = c), hit);
+                by grind_using(["at_is_nth"], [])
             };
             let lt2: i.toNat() < first_index(s, c) = omega;
             ih(fits, bv_omega, bv_omega)
