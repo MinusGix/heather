@@ -796,6 +796,20 @@ fn run<'v, T>(
     out.map_err(|_| crate::conv::ConvError::OutOfFuel)
 }
 
+pub(crate) fn run_r<'v, T>(
+    cv: &mut Conv<'v, Values>,
+    env: &Env<'v>,
+    f: impl FnOnce(&mut Eval<'_, 'v>) -> R<T>,
+) -> R<T> {
+    let defs = cv.defs(env);
+    let mut ev = Eval::new(cv.fuel, defs, env.gamma.base, env.arena);
+    ev.set_scope(env.scope_id);
+    ev.reserve_depth(cv.depth);
+    let out = f(&mut ev);
+    cv.fuel = ev.fuel();
+    out
+}
+
 /// The definition at the head of a δ-stuck spine: at values it is one read,
 /// because a glued neutral *is* the answer the syntactic `delta_head` walks a
 /// spine to find (design §5).
@@ -2780,23 +2794,34 @@ pub(crate) fn eval_ity<'v>(
     depth: u32,
     delta_final: bool,
 ) -> R<&'v VTy<'v>> {
+    run_r(cv, env, |ev| eval_ity_in(ev, env, t, depth, delta_final))
+}
+
+/// [`eval_ity`] inside an existing [`Eval`] run so a deep [`ITy::Sel`] chain
+/// reuses one evaluator and its stacks instead of borrowing/returning stacks
+/// at every selection node.
+pub(crate) fn eval_ity_in<'v>(
+    ev: &mut Eval<'_, 'v>,
+    env: &Env<'v>,
+    t: &ITy,
+    depth: u32,
+    delta_final: bool,
+) -> R<&'v VTy<'v>> {
     match t {
-        ITy::Owned(s) => eval_ity_syn(cv, env, s, depth, delta_final),
-        ITy::Syn(s) => eval_ity_syn(cv, env, s, depth, delta_final),
-        ITy::At { ty, depth } => eval_ity_syn(cv, env, ty, *depth, delta_final),
+        ITy::Owned(s) => eval_ity_syn_in(ev, s, depth, delta_final),
+        ITy::Syn(s) => eval_ity_syn_in(ev, s, depth, delta_final),
+        ITy::At { ty, depth } => eval_ity_syn_in(ev, ty, *depth, delta_final),
         ITy::Sel { of, sel, at_depth } => {
             crate::stats::sel_evals(1);
-            let w = eval_ity(cv, env, of, sel.of_depth(*at_depth), true)?;
-            select_ity(cv, env, w, sel, *at_depth, delta_final)
+            let w = eval_ity_in(ev, env, of, sel.of_depth(*at_depth), true)?;
+            select_ity_in(ev, env, w, sel, *at_depth, delta_final)
         }
     }
 }
 
-
-/// One selection from an already viewed type. Projection spines retain this
-/// value within one arena rather than evaluating their prefixes again.
-pub(crate) fn select_ity<'v>(
-    cv: &mut Conv<'v, Values>,
+/// One selection from an already viewed type inside an existing [`Eval`] run.
+pub(crate) fn select_ity_in<'v>(
+    ev: &mut Eval<'_, 'v>,
     env: &Env<'v>,
     w: &'v VTy<'v>,
     sel: &Sel,
@@ -2824,27 +2849,29 @@ pub(crate) fn select_ity<'v>(
         Sel::Cod => Some(env.arena.var(LocalLevel(at_depth.saturating_sub(1)))),
         _ => None,
     };
-    run(cv, env, |ev| {
-        let v = match arg {
-            Some(a) => ev.apply_ty(c, &[a])?,
-            None => ev.force_ty(c)?,
-        };
-        if delta_final { ev.delta_whnf_ty(v) } else { Ok(v) }
-    })
+    let v = match arg {
+        Some(a) => ev.apply_ty(c, &[a]).map_err(|_| crate::conv::ConvError::OutOfFuel)?,
+        None => ev.force_ty(c).map_err(|_| crate::conv::ConvError::OutOfFuel)?,
+    };
+    if delta_final {
+        ev.delta_whnf_ty(v).map_err(|_| crate::conv::ConvError::OutOfFuel)
+    } else {
+        Ok(v)
+    }
 }
 
-/// [`eval_ity`] on the syntax case: evaluate in the identity environment of
-/// the Γ-length the description denotes at.
-fn eval_ity_syn<'v>(
-    cv: &mut Conv<'v, Values>,
-    env: &Env<'v>,
+/// [`eval_ity`] on the syntax case inside an existing [`Eval`] run.
+fn eval_ity_syn_in<'v>(
+    ev: &mut Eval<'_, 'v>,
     s: &Type,
     depth: u32,
     delta_final: bool,
 ) -> R<&'v VTy<'v>> {
     let rho = value::Env::identity(depth);
-    run(cv, env, |ev| {
-        let v = ev.eval_ty(s, &rho)?;
-        if delta_final { ev.delta_whnf_ty(v) } else { Ok(v) }
-    })
+    let v = ev.eval_ty(s, &rho).map_err(|_| crate::conv::ConvError::OutOfFuel)?;
+    if delta_final {
+        ev.delta_whnf_ty(v).map_err(|_| crate::conv::ConvError::OutOfFuel)
+    } else {
+        Ok(v)
+    }
 }
