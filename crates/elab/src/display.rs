@@ -1936,6 +1936,16 @@ impl Speller<'_> {
         for (i, a) in args.iter().enumerate() {
             match implicit.get(i) {
                 Some(Shown::Hidden) => {}
+                Some(Shown::Solver(name)) => {
+                    let (nodes, fallbacks) = (self.nodes.get(), self.fallbacks.get());
+                    let spelled = self.tm(a, d + 1);
+                    if self.fallbacks.get() == fallbacks {
+                        named.push(format!("{name} := {spelled}"));
+                    } else {
+                        self.nodes.set(nodes);
+                        self.fallbacks.set(fallbacks);
+                    }
+                }
                 Some(Shown::Type(_)) => {
                     if written_types {
                         types.push(self.tm(a, d + 1));
@@ -1993,7 +2003,7 @@ impl Speller<'_> {
                             first.get_or_insert(i);
                             operands.push(*a);
                         }
-                        Shown::Hidden | Shown::Type(false) => {}
+                        Shown::Hidden | Shown::Solver(_) | Shown::Type(false) => {}
                         Shown::Named(_) | Shown::Type(true) => return None,
                     }
                 }
@@ -2236,6 +2246,8 @@ impl Speller<'_> {
                     // determines it, so it is spelled by name in both modes
                     // (docs/language/named-arguments-design.md §9.6).
                     Shown::Named(p.name.clone())
+                } else if self.qualified && p.solver.is_some() && p.searches_context() && !p.name.starts_with('#') {
+                    Shown::Solver(p.name.clone())
                 } else if !self.qualified
                     || p.solver.is_some()
                     || determined.get(i).copied().unwrap_or(true)
@@ -2271,6 +2283,13 @@ pub(crate) enum Shown {
     Hidden,
     /// An implicit they do not, written as a named argument.
     Named(String),
+    /// A solver's proof (`h: i < xs.len() := infer`), spelled for
+    /// re-parsing as a named argument where it spells and left to the
+    /// search where it does not: the search run again need not find the same
+    /// proof, and proofs are not definitionally irrelevant, so an atom spelled
+    /// without it (`xs.at(i)`) reads back as another term than the one in a
+    /// hypothesis (issues/owned-loop-proven-read-no-induct.md).
+    Solver(String),
     /// A leading type parameter; `true` when the call does not determine it.
     Type(bool),
 }

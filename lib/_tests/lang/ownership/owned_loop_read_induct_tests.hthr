@@ -1,0 +1,78 @@
+// Functional induction on an `owned fn`'s lifted loop whose body reads its
+// buffer with the proven word-index read `s[i]` (`s.at(i.toNat())`, its
+// bound proof searched from the loop test; issues/owned-loop-proven-read-no-induct.md).
+// The read's proof is lifted into `f::run::found_N`, the test's evidence is
+// bound in the principle by a typed λ, and the principle's goals are scoped
+// out of the goal world, so `induct f::run(…)` and `induct_grind()` reach the
+// loop as they do a loop written with the total `s.nth(…).unwrap_or(0)`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_omega;
+import loop;
+import tactics;
+import owned;
+
+// ---------------------------------------------------------------------------
+// 1. A single test: the read's bound is the whole test.
+
+owned fn find1(s: List<u8>, c: u8) → u64 {
+    let mut i: u64 = 0;
+    while i < s.len_u64() decreases (s.len_u64() - i).toNat() {
+        if s[i] == c { break; }
+        i += 1;
+    }
+    i
+}
+
+theorem find1_src(): find1([4, 7, 9], 7) = 1 { refl }
+theorem find1_src_absent(): find1([4, 7, 9], 5) = 3 { refl }
+
+theorem find1_le(s: List<u8>, c: u8, i: u64, h: i <= s.len_u64()): find1::run(s, c, i) <= s.len_u64() {
+    induct find1::run(s, c, i); all_goals { bv_omega }
+}
+
+// ---------------------------------------------------------------------------
+// 2. A compound test: the read's bound is the `&&`'s second conjunct.
+
+owned fn scan_at(s: List<u8>, c: u8, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n && i < s.len_u64() decreases (n - i).toNat() {
+        if s[i] == c { break; }
+        i += 1;
+    }
+    i
+}
+
+theorem scan_at_src(): scan_at([4, 7, 9], 9, 2) = 2 { refl }
+theorem scan_at_src_found(): scan_at([4, 7, 9], 7, 3) = 1 { refl }
+
+theorem scan_at_le(s: List<u8>, c: u8, n, i: u64, h: i <= n): scan_at::run(s, c, n, i) <= n {
+    induct scan_at::run(s, c, n, i); all_goals { bv_omega }
+}
+
+// ---------------------------------------------------------------------------
+// 3. A read-modify-write of an `&mut` buffer: the recursive call's buffer
+//    is `buf.put(i, buf[i] + 1)`, whose read's proof names the arm's
+//    hypothesis; the induction hypothesis is stated at that buffer.
+
+owned fn bump(buf: &mut List<u8>, n: u64) {
+    let mut i: u64 = 0;
+    while i < n && i < buf.len_u64() decreases (n - i).toNat() {
+        buf[i] := buf[i] + 1;
+        i += 1;
+    }
+}
+
+theorem bump_src(): bump([1, 2, 3], 2).after = [2, 3, 3] { refl }
+theorem bump_src_short(): bump([1, 2], 5).after = [2, 3] { refl }
+
+theorem bump_len(b: List<u8>, n, i: u64): bump::run(n, b, i).buf.len() = b.len() {
+    induct bump::run(n, b, i); all_goals { by cs_grind() }
+}
+
+theorem bump_len_grind(b: List<u8>, n, i: u64): bump::run(n, b, i).buf.len() = b.len() { by induct_grind() }

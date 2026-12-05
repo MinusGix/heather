@@ -88,6 +88,19 @@ impl Elaborator {
         });
     }
 
+    /// `designed` as `minted`'s spelling for now, without refusing `minted`:
+    /// what a declaration under construction gives a generated name its own
+    /// later parts still write (a `decreases` body's found proofs,
+    /// `f#found_N`, which its obligations' `omega` spells back). Designated
+    /// for good with [`Self::designate_access`] once nothing writes it.
+    pub(crate) fn alias_access(&mut self, designed: &str, minted: &str) {
+        let access = self.representations.access_mut();
+        if access.alias.insert(designed.to_string(), minted.to_string()).is_none() {
+            access.display.push((minted.to_string(), designed.to_string()));
+            access.display.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        }
+    }
+
     /// Record a generated name with no designed spelling (design §3.3).
     pub(crate) fn internal_access(&mut self, minted: &str, of: &str) {
         self.representations
