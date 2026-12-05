@@ -14,7 +14,7 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 ## 1. Setup & CLI
 
 - **All tactics in one import:** `import tactics;` brings `omega`, `bv_omega`,
-  `bv_decide`, `ring`, `linarith`, `simp`, `grind`, `mono`, `norm_num`,
+  `bv_decide`, `bool_taut`, `ring`, `linarith`, `simp`, `grind`, `mono`, `norm_num`,
   `intervals`, `sets`, `wlog`, `derive`, `cast` into scope bare.
 - **Tactics without the closure:** `import grind for tactics;` makes grind's
   names visible inside `by …` only and keeps it out of the module's and its
@@ -224,6 +224,7 @@ Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
 | Domain | Tool | Heather-specific notes |
 |---|---|---|
 | Closed verdicts | `refl`, `trivial`, `decide` | Same kernel cost (`b = True` or `b.IsTrue()`) |
+| `Bool` identities over atoms | `by bool_taut()` | Reflected truth table (zero-axiom `BExpr::sound`) over `&&`/`||`/`!`/`xor`/`same`; any other `Bool` subterm is an atom; a non-identity fails with the falsifying valuation; ≤ 12 atoms |
 | Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
 | `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof`; goals and facts may be `∨`/`∧`/`¬`/`→`/`↔` of relations (`a2 < a ∨ (a2 <= a ∧ b2 < b)`, `x < y ∨ y <= x`) |
 | Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |

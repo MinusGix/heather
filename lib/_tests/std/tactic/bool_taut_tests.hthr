@@ -1,0 +1,47 @@
+// Probes of `by bool_taut()` (lib/std/tactic/bool_taut.hthr), the first
+// decision procedure on the reflection kit (reflect_kit.hthr).
+// Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import list;
+import tactic;
+import reflect_kit;
+import bool_taut;
+
+theorem absorb(a, b: Bool): a && (b || !a) = a && b { by bool_taut() }
+
+theorem de_morgan_and(a, b: Bool): !(a && b) = !a || !b { by bool_taut() }
+theorem de_morgan_or(a, b: Bool): !(a || b) = !a && !b { by bool_taut() }
+theorem xor_as_same(x, y: Bool): x.xor(y) = !x.same(y) { by bool_taut() }
+theorem distribute(a, b, c: Bool): a && (b || c) = (a && b) || (a && c) { by bool_taut() }
+theorem constants(a: Bool): (a || True) && !False = True { by bool_taut() }
+theorem excluded(a: Bool): a || !a = True { by bool_taut() }
+
+// Atoms are any `Bool` subterm the syntax does not read, numbered by the
+// kit: calls with implicit arguments, a test on `Nat`, a local function's
+// application. Equal subterms are one atom wherever they occur.
+theorem opaque_atoms(xs: List<Nat>, n, m: Nat, p: Nat → Bool):
+    (xs.non_empty() && n.same(m)) || !(p(n) || xs.non_empty())
+        = (xs.non_empty() || !p(n)) && (n.same(m) || !xs.non_empty()) && (n.same(m) || !p(n))
+{ by bool_taut() }
+
+// An atom under a binder the statement introduces: the goal's locals are
+// whatever the context holds.
+theorem under_binder(f: Nat → Bool): (n: Nat) → f(n) && f(n + 1) = f(n + 1) && f(n) { λ n => by bool_taut() }
+
+// Two calls that differ only in their implicit argument are two atoms, so
+// an equation between them is no tautology (it holds by computation, which
+// `refl` proves; `bool_taut` decides the propositional shape only).
+theorem implicit_by_refl(): ([]: List<Nat>).non_empty() = ([]: List<Bool>).non_empty() { refl }
+// expect-error: not a tautology
+theorem implicit_distinguished(): ([]: List<Nat>).non_empty() = ([]: List<Bool>).non_empty() { by bool_taut() }
+
+// Negative control: not a tautology (`a = True`, `b = False` falsifies it).
+// expect-error: not a tautology
+theorem not_tautology(a, b: Bool): a || b = a && b { by bool_taut() }
+
+// Negative control: an equation at `Nat`.
+// expect-error: not at `Bool`
+theorem not_bool(n: Nat): n + 0 = n { by bool_taut() }

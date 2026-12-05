@@ -1,0 +1,10 @@
+// `bool_taut` reached through `import tactics;`: its references resolve
+// from a client that never names `bool_taut` or the kit.
+// Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import tactics;
+
+theorem through_tactics(a, b, c: Bool): (a || b) && (a || c) = a || (b && c) { by bool_taut() }

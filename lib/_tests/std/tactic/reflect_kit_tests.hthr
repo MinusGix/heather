@@ -1,0 +1,82 @@
+// Probes of the `Snapshot` request (tactic.hthr) and the reflection kit
+// (lib/std/tactic/reflect_kit.hthr). Tests, not library: nothing imports
+// this module.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import tactic;
+import reflect_kit;
+import bool_taut;
+
+// A tactic that reads the goal from one snapshot and closes an equation
+// whose two sides are one node: hash-consing makes "the same term" a
+// comparison of numbers.
+fn same_sides() → Tac<Expr> {
+    goal_snapshot().or_fail("same_sides: ").bind(λ s => match s.head_of(s.target) {
+        SEq => match two_args(s.args_of(s.target)) {
+            Some(lr) => match lr.fst.same(lr.snd) {
+                True => reflexivity(),
+                False => fail("same_sides: the two sides are different nodes", []),
+            },
+            None => fail("same_sides: no sides", []),
+        },
+        _ => fail("same_sides: not an equation", []),
+    })
+}
+
+theorem shared_call(f: Nat → Nat, x: Nat): f(x + 1) = f(x + 1) { by same_sides() }
+theorem shared_implicit(xs: List<Nat>): xs.len() + xs.len() = xs.len() + xs.len() { by same_sides() }
+
+// Negative control: equal up to computation is not the same node.
+// expect-error: different nodes
+theorem computed_differs(x: Nat): x + 0 = x { by same_sides() }
+
+// The children of every node come before it, so a reader walking `nodes`
+// in order meets a node's children first. A tactic checks it on its own
+// goal (and the locals' types) and closes the goal with `trivial` when it
+// holds.
+fn children_first(ns: List<SNode>, i: Nat) → Bool {
+    match ns {
+        Nil => True,
+        Cons(n, rest) => (n.args ++ n.hidden).all_bit(λ k => k.leb(i) && !k.same(i)) && children_first(rest, i + 1),
+    }
+}
+
+fn ordered_snapshot() → Tac<Expr> {
+    goal_snapshot().or_fail("ordered_snapshot: ").bind(λ s => match children_first(s.nodes, 0) {
+        True => resolve("trivial").or_fail("ordered_snapshot: ").bind(λ t => pure(Hd(t))),
+        False => fail("ordered_snapshot: a child after its parent", []),
+    })
+}
+
+theorem ordered(f: Nat → Bool, xs: List<Nat>, h: xs.len() = 3 ∧ f(1) = True): True { by ordered_snapshot() }
+
+// A budget of one node reads only the goal's statement: its children are
+// cut, their handles still good for `View`.
+fn cut_children() → Tac<Expr> {
+    snapshot([], 0, 1).or_fail("cut_children: ").bind(λ s => match s.head_of(s.target) {
+        SEq => match s.args_of(s.target).all_bit(λ k => match s.head_of(k) { SCut => True, _ => False }) {
+            True => reflexivity(),
+            False => fail("cut_children: a child was read", []),
+        },
+        _ => fail("cut_children: not an equation", []),
+    })
+}
+
+theorem budget_cuts(x: Nat): x + 1 = x + 1 { by cut_children() }
+
+// The kit's `Decider` contract, closed by hand: the decision at an
+// arbitrary environment computes, because `check` fixes every atom it reads.
+theorem decider_closes(env: Nat → Bool):
+    BExpr::decider.denote(env, BEq(1, BAtom(0), BNot(BNot(BAtom(0)))))
+{
+    BExpr::decider.close(env, BEq(1, BAtom(0), BNot(BNot(BAtom(0)))), refl)
+}
+
+theorem env_reads(a, b: Bool): env_at([a, b], False, 1) = b { refl }
