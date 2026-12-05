@@ -368,19 +368,31 @@ and one GNU `as` function with all 94 forms the model has.
 `examples/owned-native/mode1.hthr` states `max_spec(a, b) = if b < a { a }
 else { b }`, an `owned fn max_u64` that meets it (`max_u64_meets_spec`,
 `refl`), and `max_spec_by_borrow`, the specification as a machine reads it
-(a select on `!CF` of `cmp b, a`). `native_lift_obj.rs`
+(a select on `!CF` of `cmp b, a`, `by bv_decide()`). `native_lift_obj.rs`
 (`lift_obj_mode1_meets_the_owned_fn`) compiles C's `a > b ? a : b` with
 `gcc -O2 -c`, lifts it, and appends the Mode 1 theorems: `c_max_meets_spec`
-(the object's RAX is `max_spec(rdi, rsi)`: its register effect by `refl`,
-then the borrow lemma), `c_max_is_owned` (one `trans` through the
+(the object's RAX is `max_spec(rdi, rsi)` for any register file, `by
+bv_decide()` on the register effect itself: the reader spells `read_gpr(Rax,
+…)` through the block's writes to the CMOV's select on `condition_holds(AE,
+sub_flags(…))` and reads CF as `<`), `c_max_is_owned` (one `trans` through the
 specification), and `c_max_refines`, the drop-in statement over any memory
 model and load address: entered with a return address, GCC's bytes return
 to it with RAX the `owned fn`'s answer on RDI and RSI, RBX, RBP and
 R12–R15 kept, and memory untouched. It checks with `--deny-axioms`. The
 negative control compiles `a < b ? a : b` instead (one byte differs:
-CMOVBE for CMOVAE): it lifts, its bytes check, and the kernel refuses
-`c_max_meets_spec`, while `c_max_refuted`, the statement that it does
-*not* meet the specification, is proved at the witness `a = 2, b = 1`.
+CMOVBE for CMOVAE): it lifts, its bytes check, and `bv_decide` refuses
+`c_max_meets_spec`. The witness is found, not written: the claim at
+arguments (`c_max_at(a, b) = max_spec(a, b)`) is refused too, `bv_decide`
+declining it (CMOVBE's ZF is `is_zero_bits` of the difference, read bit by
+bit, which blasts the subtractor once per bit, past its budget:
+issues/bv-decide-shared-subcircuits.md), and the refusal carries
+`counterexample.rs`'s counterexample, found by evaluating small values in
+the kernel's evaluator (`a = 1, b = 0`: the object answers 0, the
+specification 1). The test reads it off the refusal and builds
+`c_max_refuted`, the statement that the object does *not* meet the
+specification for every register file, at the register file holding it:
+each side computed by `refl`, the two numerals apart by `bv_decide`. It
+checks, and with the two answers swapped it is refused.
 
 The Heather side compiles and certifies: `heather compile-owned
 mode1.hthr max_u64 --asm max_u64.s` places one routine of 21 bytes and
@@ -391,12 +403,9 @@ What D3 does not give yet. The Heather side is the `owned fn`'s meaning,
 which `compile-owned` certifies its bytes against through `EndToEnd` at the
 specification world (D0's limitation above), so "the two objects agree" is
 the composition of `c_max_refines` with that certificate, written by a
-reader, not one theorem over two byte strings. The witness is written by
-the test, not found: `counterexample.rs` would find it from a decision
-procedure's failure, but `bv_decide` misreads a bare `borrow_sub_bit`
-(issues/bv-decide-borrow-bit-false-witness.md: it calls the true
-`max_spec_by_borrow` false at `b = 2^63`), so the proof is the two-arm
-case split by hand. The leaf is straight-line; a looping foreign function
+reader, not one theorem over two byte strings. The counterexample comes
+from bounded evaluation, not from `bv_decide`'s own model, until the
+blaster shares a word read bit by bit. The leaf is straight-line; a looping foreign function
 (`memchr`, `adler32`) needs its loop's invariant through `Wp`
 (`linux_x86_64_wp.hthr`, whose blocks run any modelled instruction, D2's
 included), which no generated contract states yet.

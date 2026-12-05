@@ -12,15 +12,18 @@
 // - The foreign side: GCC -O2's `max_u64` from C (`a > b ? a : b`), read by
 //   `heather lift-obj` and checked through the model's encoder; its
 //   `Site::Returns` contract reduces RAX to the C object's own register
-//   effect, which `max_spec_by_borrow` meets. `crates/cli/tests/native_lift_obj.rs`
-//   (`lift_obj_mode1_meets_the_owned_fn`) writes that module, states the
-//   equivalence and checks it with no axioms, and checks a mutated C object
-//   (the comparison the wrong way round) is refused with a concrete witness.
+//   effect, which `bv_decide` proves meets `max_spec`.
+//   `crates/cli/tests/native_lift_obj.rs` (`lift_obj_mode1_meets_the_owned_fn`)
+//   writes that module, states the equivalence and checks it with no
+//   axioms, and checks a mutated C object (the comparison the wrong way
+//   round) is refused with a counterexample found automatically, which a
+//   theorem then refutes the claim at.
 import logic;
 import bool;
 import nat;
 import bitvec;
 import owned;
+import bv_decide;
 
 // The specification: the larger of two unsigned words.
 fn max_spec(a, b: u64) → u64 { if b < a { a } else { b } }
@@ -38,13 +41,9 @@ theorem max_u64_meets_spec(a, b: u64): max_u64(a, b) = max_spec(a, b) { refl }
 
 // The specification as a machine reads it: `cmp b, a` sets CF to the
 // borrow of `b - a`, and a conditional move on `!CF` (`cmovae`) keeps `b`.
-// Stated as a `match` on the bit, so a lifted program's register effect,
-// which reduces to one by `refl`, meets it by `trans`.
+// `bv_decide` reads the bare borrow as `<` and decides it. A lifted
+// program's register effect meets `max_spec` the same way, by `bv_decide`
+// on the effect itself (`crates/cli/tests/native_lift_obj.rs`).
 fn select(condition: Bool, taken, kept: u64) → u64 { match condition { True => taken, False => kept } }
 
-theorem max_spec_by_borrow(a, b: u64): max_spec(a, b) = select(!b.borrow_sub_bit(a), b, a) {
-    match hb: b.borrow_sub_bit(a) {
-        True => max_spec_left(a, b, BitVec::borrow_sub_bit_true_iff(64, b, a).mp(hb)),
-        False => max_spec_right(a, b, λ p => absurd(trans(sym(hb), BitVec::borrow_sub_bit_true_iff(64, b, a).mpr(p)))),
-    }
-}
+theorem max_spec_by_borrow(a, b: u64): max_spec(a, b) = select(!b.borrow_sub_bit(a), b, a) { by bv_decide() }

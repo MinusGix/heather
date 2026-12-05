@@ -20,9 +20,11 @@
 //!   library's encoder on all of them.
 //! - Mode 1 (stage D3): GCC's `max_u64` and `examples/owned-native/mode1.hthr`'s
 //!   `owned fn max_u64` meet the same specification, so the C object returns
-//!   the `owned fn`'s answer (`c_max_refines`, no axioms); the C function
-//!   with its comparison the wrong way round is refused at the specification,
-//!   with a kernel-checked counterexample.
+//!   the `owned fn`'s answer (`c_max_refines`, no axioms), its register
+//!   effect meeting the specification by `bv_decide`; the C function with
+//!   its comparison the wrong way round is refused at the specification,
+//!   the refusal names a counterexample found by evaluation, and a theorem
+//!   built from that counterexample refutes the claim.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -230,8 +232,9 @@ const MAX_S: &str = "    .text\n    .globl max_u64\nmax_u64:\n    endbr64\n    c
 const BUGGY_C: &str = "#include <stdint.h>\nuint64_t max_u64(uint64_t a, uint64_t b) { return a < b ? a : b; }\n";
 const BUGGY_S: &str = "    .text\n    .globl max_u64\nmax_u64:\n    endbr64\n    cmp %rdi, %rsi\n    mov %rdi, %rax\n    cmovbe %rsi, %rax\n    ret\n    .size max_u64, .-max_u64\n";
 
-/// Mode 1, appended to the lifted module: the C object meets `max_spec`
-/// through its CMP's borrow, so by `trans` it returns the `owned fn`'s
+/// Mode 1, appended to the lifted module: the C object's register effect
+/// meets `max_spec` by `bv_decide` (which reads RAX through the CMOV's
+/// select on the CMP's flags), so by `trans` it returns the `owned fn`'s
 /// answer; and the drop-in statement, its `Site::Returns` contract restated
 /// at that answer with the callee-saved registers kept.
 const MODE1: &str = r#"
@@ -240,11 +243,7 @@ const MODE1: &str = r#"
 // object and examples/owned-native/mode1.hthr's `owned fn` meet the same
 // specification.
 
-theorem c_max_meets_spec(g: Gprs): read_gpr(Rax, c_max_popped(c_max_regs(g))) = max_spec(read_gpr(Rdi, g), read_gpr(Rsi, g)) {
-    let effect: (read_gpr(Rax, c_max_popped(c_max_regs(g))) =
-        select(!read_gpr(Rsi, g).borrow_sub_bit(read_gpr(Rdi, g)), read_gpr(Rsi, g), read_gpr(Rdi, g))) = refl;
-    trans(effect, sym(max_spec_by_borrow(read_gpr(Rdi, g), read_gpr(Rsi, g))))
-}
+theorem c_max_meets_spec(g: Gprs): read_gpr(Rax, c_max_popped(c_max_regs(g))) = max_spec(read_gpr(Rdi, g), read_gpr(Rsi, g)) { by bv_decide() }
 
 theorem c_max_is_owned(g: Gprs): read_gpr(Rax, c_max_popped(c_max_regs(g))) = max_u64(read_gpr(Rdi, g), read_gpr(Rsi, g)) {
     trans(c_max_meets_spec(g), sym(max_u64_meets_spec(read_gpr(Rdi, g), read_gpr(Rsi, g))))
@@ -273,22 +272,62 @@ theorem c_max_refines<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin:
 }
 "#;
 
-/// The negative control's witness: at `a = 2, b = 1` the object answers 1
-/// where the specification answers 2, checked by the kernel.
-const REFUTED: &str = r#"
-theorem c_max_refuted(): ¬((g: Gprs) → read_gpr(Rax, c_max_popped(c_max_regs(g))) = max_spec(read_gpr(Rdi, g), read_gpr(Rsi, g))) {
-    λ all => absurd(cong_fn<BitVec(64), Nat>(λ x => x.toNat(),
-        all(write_gpr(Rdi, BitVec::ofNat(2), write_gpr(Rsi, BitVec::ofNat(1), zero_gprs())))))
-}
-"#;
+/// The negative control's claim at its arguments: the object called with
+/// `a` in RDI and `b` in RSI meets `max_spec`. `bv_decide` declines it (the
+/// CMOVBE's ZF is read bit by bit, past its blasting budget), and the
+/// refusal names a counterexample `counterexample.rs` found by evaluating
+/// small values, confirmed in the kernel's evaluator.
+const AT_ARGS: &str = "
+fn c_max_at(a, b: u64) → u64 { read_gpr(Rax, c_max_popped(c_max_regs(write_gpr(Rdi, a, write_gpr(Rsi, b, zero_gprs()))))) }
+";
+const CLAIM_AT_ARGS: &str = "
+theorem c_max_meets_spec_at(a, b: u64): c_max_at(a, b) = max_spec(a, b) { by bv_decide() }
+";
 
-/// The lifted module of `object`'s `max_u64` as `c_max`, importing `mode1`,
+/// A counterexample as a refusal names it: `counterexample: a = …, b = …`,
+/// and the next line, `the goal is false there: LHS `…` = l, RHS `…` = r`,
+/// the object's answer and the specification's there.
+struct Witness { a: u64, b: u64, object: u64, spec: u64 }
+
+fn counterexample(said: &str) -> Option<Witness> {
+    let lines: Vec<&str> = said.lines().map(str::trim).collect();
+    lines.windows(2).find_map(|w| {
+        let named = w[0].strip_prefix("counterexample: ")?;
+        let value = |name: &str| named.split(", ").find_map(|kv| kv.strip_prefix(name)?.strip_prefix(" = ")?.parse().ok());
+        let sides = w[1].strip_prefix("the goal is false there: LHS ")?;
+        let (lhs, rhs) = sides.split_once(", RHS ")?;
+        let answer = |side: &str| side.rsplit_once(" = ")?.1.parse().ok();
+        Some(Witness { a: value("a")?, b: value("b")?, object: answer(lhs)?, spec: answer(rhs)? })
+    })
+}
+
+/// The refutation of the drop-in claim `c_max_meets_spec` states, at the
+/// register file holding a counterexample's `a` and `b`: the kernel computes
+/// the object's answer and the specification's there (`refl`), and
+/// `bv_decide` proves the two differ.
+fn refuted(w: &Witness) -> String {
+    let (a, b, object, spec) = (w.a, w.b, w.object, w.spec);
+    format!(r#"
+fn c_max_witness() → Gprs {{ write_gpr(Rdi, BitVec::ofNat({a}), write_gpr(Rsi, BitVec::ofNat({b}), zero_gprs())) }}
+theorem c_max_answers(): read_gpr(Rax, c_max_popped(c_max_regs(c_max_witness()))) = BitVec::ofNat({object}) {{ refl }}
+theorem c_max_spec_answers(): max_spec(read_gpr(Rdi, c_max_witness()), read_gpr(Rsi, c_max_witness())) = BitVec::ofNat({spec}) {{ refl }}
+theorem c_max_answers_differ(x, y: u64, hx: x = {object}, hy: y = {spec}): x ≠ y {{ by bv_decide() }}
+theorem c_max_refuted(): ¬((g: Gprs) → read_gpr(Rax, c_max_popped(c_max_regs(g))) = max_spec(read_gpr(Rdi, g), read_gpr(Rsi, g))) {{
+    λ all => c_max_answers_differ(read_gpr(Rax, c_max_popped(c_max_regs(c_max_witness()))),
+        max_spec(read_gpr(Rdi, c_max_witness()), read_gpr(Rsi, c_max_witness())),
+        c_max_answers(), c_max_spec_answers(), all(c_max_witness()))
+}}
+"#)
+}
+
+/// The lifted module of `object`'s `max_u64` as `c_max`, importing `mode1`
+/// and `bv_decide`,
 /// with `extra` appended.
 fn mode1_module(dir: &Path, object: &Path, out: &str, extra: &[&str]) -> PathBuf {
     let module = dir.join(out);
     let lifted = heather(&["lift-obj", object.to_str().unwrap(), "max_u64", "--name", "c_max", "-o", module.to_str().unwrap()]);
     assert!(lifted.status.success() && text(&lifted).contains("with its `Site::Returns` contract"), "{}", text(&lifted));
-    let mut body = std::fs::read_to_string(&module).unwrap().replacen("import x86_64_stack_runs;\n", "import x86_64_stack_runs;\nimport mode1;\n", 1);
+    let mut body = std::fs::read_to_string(&module).unwrap().replacen("import x86_64_stack_runs;\n", "import x86_64_stack_runs;\nimport mode1;\nimport bv_decide;\n", 1);
     for e in extra { body.push_str(e); }
     std::fs::write(&module, body).unwrap();
     module
@@ -306,13 +345,25 @@ fn lift_obj_mode1_meets_the_owned_fn() {
 
     // The negative control: `a < b ? a : b` lifts (a CMOVBE where GCC's
     // `max_u64` has CMOVAE) but does not meet the specification, so nothing
-    // after it is proved, and the witness that it differs is.
+    // after it is proved; the refusal at its arguments names a
+    // counterexample, found, not written here, and the theorem built from it
+    // that the claim is false checks.
     let buggy = compiled(&dir, "buggy", BUGGY_C, BUGGY_S);
-    let module = mode1_module(&dir, &buggy, "c_max_buggy.hthr", &[MODE1, REFUTED]);
+    let module = mode1_module(&dir, &buggy, "c_max_buggy.hthr", &[MODE1, AT_ARGS, CLAIM_AT_ARGS]);
     assert!(std::fs::read_to_string(&module).unwrap().contains("Cmov(BE, Rax, Rsi)"));
     let out = check_in(&MODE1_PATHS, &[&module]);
     let said = text(&out);
-    assert!(!out.status.success() && said.contains("the kernel rejected `c_max_meets_spec`"), "{said}");
-    assert!(!said.contains("rejected `c_max_refuted`") && !said.contains("c_max_refuted`:"), "{said}");
+    assert!(!out.status.success() && said.contains("`by bv_decide(…)`: the tactic failed"), "{said}");
+    assert!(!said.contains("the claim is false at") && !said.contains("cannot read"), "{said}");
+    let w = counterexample(&said).unwrap_or_else(|| panic!("no counterexample named: {said}"));
+    assert!(w.a != w.b && w.object != w.spec, "{said}");
+    let module = mode1_module(&dir, &buggy, "c_max_refuted.hthr", &[&refuted(&w)]);
+    let out = check_in(&MODE1_PATHS, &[&module]);
+    assert!(out.status.success(), "the counterexample a = {}, b = {} does not refute the claim: {}", w.a, w.b, text(&out));
+    // The answers are the kernel's, not the report's: swapped, they are refused.
+    let swapped = Witness { object: w.spec, spec: w.object, ..w };
+    let module = mode1_module(&dir, &buggy, "c_max_not_refuted.hthr", &[&refuted(&swapped)]);
+    let out = check_in(&MODE1_PATHS, &[&module]);
+    assert!(!out.status.success() && text(&out).contains("c_max_answers"), "{}", text(&out));
     std::fs::remove_dir_all(dir).unwrap();
 }
