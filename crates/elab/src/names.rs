@@ -24,6 +24,7 @@ use heather_syntax::Decl;
 
 use super::ParamMeta;
 use crate::layered::{Layer, Layered, NameMap, NameSet, index_hash};
+use crate::module_image::LazyDecl;
 
 thread_local! {
     /// While recording: the last `::` segment of every name and module this
@@ -200,7 +201,7 @@ struct NameLayer {
     globals: NameMap<String, GlobalInfo>,
     by_abs: NameMap<u32, String>,
     member_bases: NameSet<String>,
-    surface_decls: NameMap<String, Rc<Decl>>,
+    surface_decls: NameMap<String, Rc<LazyDecl>>,
 }
 
 /// [`NameLayer`]'s tables, as the layer index numbers them.
@@ -383,7 +384,7 @@ pub(crate) struct GlobalRegistration {
     pub(crate) key: String,
     pub(crate) params: Rc<Vec<ParamMeta>>,
     pub(crate) member_base: Option<String>,
-    pub(crate) surface: Rc<Decl>,
+    pub(crate) surface: Rc<LazyDecl>,
 }
 
 /// The result of resolving one written name against one scope.
@@ -786,6 +787,13 @@ impl Names {
         note(name);
         self.tables
             .find(SURFACE, name, |layer| layer.surface_decls.get(name))
+            .map(|d| d.get())
+    }
+
+    pub(crate) fn surface_lazy(&self, name: &str) -> Option<&LazyDecl> {
+        note(name);
+        self.tables
+            .find(SURFACE, name, |layer| layer.surface_decls.get(name))
             .map(Rc::as_ref)
     }
 
@@ -793,6 +801,12 @@ impl Names {
     /// layer that registered it (so a same-named declaration of another
     /// module is never consulted).
     pub(crate) fn surface_decl_in(&self, module: &str, name: &str) -> Option<&Decl> {
+        self.registering_layer(module, name)
+            .and_then(|layer| layer.surface_decls.get(name))
+            .map(|d| d.get())
+    }
+
+    pub(crate) fn surface_lazy_in(&self, module: &str, name: &str) -> Option<&LazyDecl> {
         self.registering_layer(module, name)
             .and_then(|layer| layer.surface_decls.get(name))
             .map(Rc::as_ref)
@@ -812,7 +826,7 @@ impl Names {
     pub(crate) fn is_value(&self, module: &str, name: &str) -> bool {
         self.registering_layer(module, name)
             .and_then(|layer| layer.surface_decls.get(name))
-            .is_some_and(|d| d.value && d.params.iter().all(|p| p.implicit))
+            .is_some_and(|d| d.is_value_def())
     }
 
     pub(crate) fn commit_global(&mut self, abs: u32, reg: GlobalRegistration) {

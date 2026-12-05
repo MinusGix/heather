@@ -2369,7 +2369,7 @@ impl DeclarationsMut<'_> {
                 key: qkey(self.names.module(), &decl.name),
                 params,
                 member_base: member.map(|(_, base)| base.to_string()),
-                surface: Rc::new(surface),
+                surface: Rc::new(crate::module_image::LazyDecl::from_decl(surface)),
             },
         })
     }

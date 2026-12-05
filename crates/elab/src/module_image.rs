@@ -8,6 +8,7 @@
 
 use std::fmt;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use heather_kernel::rc::Rc;
 
 use heather_kernel::layer::Layer;
@@ -417,6 +418,37 @@ impl<'a> Reader<'a> {
             limbs.push(self.u64()?);
         }
         Ok(Numeral::from_limbs(limbs))
+    }
+
+    fn skip_numeral(&mut self) -> Result<(), ModuleImageDecodeError> {
+        let len = self.len()?;
+        let bytes = len.checked_mul(8).ok_or(ModuleImageDecodeError::Truncated)?;
+        self.take(bytes)?;
+        Ok(())
+    }
+
+    fn skip_string(&mut self) -> Result<(), ModuleImageDecodeError> {
+        let len = self.usize()?;
+        if len > self.limits.max_string_bytes {
+            return Err(ModuleImageDecodeError::StringTooLong);
+        }
+        let bytes = self.take(len)?;
+        std::str::from_utf8(bytes).map_err(|_| ModuleImageDecodeError::InvalidUtf8)?;
+        Ok(())
+    }
+
+    fn skip_vec(
+        &mut self,
+        mut skip: impl FnMut(&mut Self) -> Result<(), ModuleImageDecodeError>,
+    ) -> Result<(), ModuleImageDecodeError> {
+        let len = self.len()?;
+        if len > self.bytes.len().saturating_sub(self.at) {
+            return Err(ModuleImageDecodeError::Truncated);
+        }
+        for _ in 0..len {
+            skip(self)?;
+        }
+        Ok(())
     }
 
     fn len(&mut self) -> Result<usize, ModuleImageDecodeError> {
@@ -1864,17 +1896,482 @@ fn get_param_meta(r: &mut Reader<'_>) -> Result<ParamMeta, ModuleImageDecodeErro
     })
 }
 
+/// A surface [`Decl`] loaded lazily from a module image, or already decoded
+/// for a freshly elaborated declaration.
+///
+/// Module images embed every declaration's surface AST for the rare callers
+/// (`simp_only`, `datarepr`, `reprgen`, `measure_context`, `host`) that read a
+/// specific declaration's source AST. Keeping image-loaded declarations as
+/// their validated raw bytes until [`Self::get`] is actually called avoids
+/// allocating and retaining tens of millions of unused `Expr`/`Stmt`/`Pat`/`Ty`
+/// nodes across the library closure, and lets both full and interface encoding
+/// stream directly from the encoded bytes without decoding.
+pub(crate) struct LazyDecl {
+    name: String,
+    is_value_def: bool,
+    is_theorem: bool,
+    decoded: OnceLock<Decl>,
+    encoded: Option<EncodedDecl>,
+}
+
+struct EncodedDecl {
+    bytes: Box<[u8]>,
+    nodes: u64,
+    limits: ModuleImageLimits,
+}
+
+impl LazyDecl {
+    pub(crate) fn from_decl(decl: Decl) -> Self {
+        let name = decl.name.clone();
+        let is_value_def = decl.value && decl.params.iter().all(|p| p.implicit);
+        let is_theorem = decl.kind == DeclKind::Theorem;
+        let decoded = OnceLock::new();
+        let _ = decoded.set(decl);
+        Self { name, is_value_def, is_theorem, decoded, encoded: None }
+    }
+
+    #[inline]
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[inline]
+    pub(crate) fn is_value_def(&self) -> bool {
+        self.is_value_def
+    }
+
+    #[inline]
+    pub(crate) fn is_theorem(&self) -> bool {
+        self.is_theorem
+    }
+
+    pub(crate) fn get(&self) -> &Decl {
+        self.decoded.get_or_init(|| {
+            let enc = self.encoded.as_ref().expect("LazyDecl has either decoded or encoded");
+            decode_decl_bytes(enc)
+        })
+    }
+}
+
+fn decode_decl_bytes(enc: &EncodedDecl) -> Decl {
+    let run = |bytes: &[u8], limits: ModuleImageLimits| -> Result<Decl, ModuleImageDecodeError> {
+        let mut r = Reader::new(bytes, limits)?;
+        let decl = get_decl(&mut r)?;
+        r.finish()?;
+        Ok(decl)
+    };
+    if enc.nodes > 512 {
+        decode_on_own_stack(&enc.limits, || run(&enc.bytes, enc.limits))
+            .expect("validated encoded Decl decodes")
+    } else {
+        run(&enc.bytes, enc.limits).expect("validated encoded Decl decodes")
+    }
+}
+
+/// Zero-allocation walker over an encoded [`Decl`].
+///
+/// With `out: None` it validates every tag, UTF-8 string, char scalar, sequence
+/// count, and node/depth budget identically to [`get_decl`] while extracting
+/// only `(name, is_value_def)`. With `out: Some(w)` it streams the interface
+/// projection directly into `w` (copying non-span bytes verbatim, zeroing every
+/// span, and replacing `Theorem`/`Axiom` blocks with `0xff`) without allocating
+/// any AST nodes.
+struct DeclWalker<'a, 'b> {
+    r: &'a mut Reader<'b>,
+    out: Option<&'a mut Writer>,
+    copied_to: usize,
+}
+
+impl<'a, 'b> DeclWalker<'a, 'b> {
+    fn flush(&mut self) {
+        if let Some(w) = self.out.as_deref_mut()
+            && self.copied_to < self.r.at
+        {
+            w.bytes.extend_from_slice(&self.r.bytes[self.copied_to..self.r.at]);
+            self.copied_to = self.r.at;
+        }
+    }
+
+    fn span(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.flush();
+        let _ = get_span(self.r)?;
+        if let Some(w) = self.out.as_deref_mut() {
+            w.usize(0);
+            w.usize(0);
+            self.copied_to = self.r.at;
+        }
+        Ok(())
+    }
+
+    fn opt(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<(), ModuleImageDecodeError>,
+    ) -> Result<(), ModuleImageDecodeError> {
+        if self.r.bool()? {
+            f(self)?;
+        }
+        Ok(())
+    }
+
+    fn vec(
+        &mut self,
+        mut f: impl FnMut(&mut Self) -> Result<(), ModuleImageDecodeError>,
+    ) -> Result<(), ModuleImageDecodeError> {
+        let len = self.r.len()?;
+        if len > self.r.bytes.len().saturating_sub(self.r.at) {
+            return Err(ModuleImageDecodeError::Truncated);
+        }
+        for _ in 0..len {
+            f(self)?;
+        }
+        Ok(())
+    }
+
+    fn node(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<(), ModuleImageDecodeError>,
+    ) -> Result<(), ModuleImageDecodeError> {
+        self.r.nodes_left = self
+            .r
+            .nodes_left
+            .checked_sub(1)
+            .ok_or(ModuleImageDecodeError::NodeBudget)?;
+        if self.r.depth >= self.r.limits.max_depth {
+            return Err(ModuleImageDecodeError::DepthBudget);
+        }
+        self.r.depth += 1;
+        let res = f(self);
+        self.r.depth -= 1;
+        res
+    }
+
+    fn return_view(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.opt(|w| match w.r.byte()? {
+            0 => Ok(()),
+            1 => w.vec(Self::expr),
+            2 => w.vec(|w| {
+                w.r.skip_string()?;
+                w.return_view()
+            }),
+            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "return view", tag }),
+        })
+    }
+
+    fn ty(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.node(|w| {
+            w.span()?;
+            match w.r.byte()? {
+                0 | 9 => Ok(()),
+                1 => { w.expr()?; w.expr() }
+                2 => { w.r.u64()?; Ok(()) }
+                3 | 6 | 13 => w.expr(),
+                4 => { w.r.skip_string()?; w.vec(Self::ty) }
+                5 => { w.ty()?; w.expr() }
+                7 => w.ty(),
+                8 => {
+                    w.opt(|w| w.r.skip_string())?;
+                    w.r.bool()?;
+                    w.ty()?;
+                    w.ty()
+                }
+                10 | 12 => w.r.skip_string(),
+                11 => { w.r.skip_string()?; w.ty() }
+                14 => {
+                    w.vec(|w| {
+                        w.opt(|w| w.r.skip_string())?;
+                        w.ty()?;
+                        w.return_view()?;
+                        w.span()
+                    })?;
+                    w.r.bool()?;
+                    Ok(())
+                }
+                tag => Err(ModuleImageDecodeError::InvalidTag { sort: "surface type", tag }),
+            }
+        })
+    }
+
+    fn pat(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.node(|w| match w.r.byte()? {
+            0 => { w.r.skip_string()?; w.span() }
+            1 => { w.r.skip_string()?; w.vec(Self::pat)?; w.span() }
+            2 => { w.r.skip_string()?; w.pat()?; w.span() }
+            3 => w.span(),
+            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "pattern", tag }),
+        })
+    }
+
+    fn arm(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.r.skip_string()?;
+        self.r.bool()?;
+        self.vec(Self::pat)?;
+        self.expr()?;
+        self.span()
+    }
+
+    fn named_arg(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.r.skip_string()?;
+        self.span()?;
+        self.expr()?;
+        self.span()
+    }
+
+    fn lam_binder(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.r.skip_string()?;
+        self.opt(Self::ty)?;
+        self.r.bool()?;
+        self.span()
+    }
+
+    fn expr(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.node(|w| {
+            w.span()?;
+            match w.r.byte()? {
+                0 | 24 => w.r.skip_string(),
+                1 => { w.r.skip_string()?; get_fixity(w.r)?; Ok(()) }
+                2 => { w.r.u64()?; Ok(()) }
+                3 => w.r.skip_numeral(),
+                4 => w.opt(|w| { w.r.u64()?; Ok(()) }),
+                5 => {
+                    w.expr()?;
+                    w.vec(Self::expr)?;
+                    w.vec(Self::named_arg)?;
+                    w.r.bool()?;
+                    w.r.bool()?;
+                    Ok(())
+                }
+                6 => { w.expr()?; w.vec(Self::ty) }
+                7 => { w.vec(Self::lam_binder)?; w.expr() }
+                8 => w.vec(Self::expr),
+                9 | 17 => { w.expr()?; w.expr() }
+                10 => w.ty(),
+                11 | 12 => Ok(()),
+                13 => w.opt(|w| w.r.skip_string()),
+                14 => {
+                    get_match_form(w.r)?;
+                    w.r.bool()?;
+                    w.expr()?;
+                    w.opt(|w| w.r.skip_string())?;
+                    w.opt(Self::expr)?;
+                    w.vec(Self::arm)?;
+                    w.opt(|w| w.r.skip_string())
+                }
+                15 => { w.expr()?; w.ty()?; w.vec(Self::arm) }
+                16 => {
+                    w.expr()?;
+                    w.r.skip_string()?;
+                    w.vec(Self::ty)?;
+                    w.opt(|w| w.vec(Self::expr))?;
+                    w.vec(Self::named_arg)
+                }
+                18 => {
+                    w.r.skip_string()?;
+                    w.vec(Self::ty)?;
+                    w.vec(|w| {
+                        w.r.skip_string()?;
+                        w.expr()?;
+                        w.span()
+                    })
+                }
+                19 => w.block(),
+                20 | 21 => w.expr(),
+                22 => { w.expr()?; w.expr()?; w.expr() }
+                23 => {
+                    u32::try_from(w.r.u64()?)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .ok_or(ModuleImageDecodeError::InvalidTag { sort: "character literal", tag: 23 })?;
+                    Ok(())
+                }
+                25 => {
+                    w.expr()?;
+                    w.vec(|w| {
+                        w.r.skip_string()?;
+                        w.expr()?;
+                        w.span()
+                    })
+                }
+                26 => { w.r.skip_numeral()?; w.r.u64()?; w.r.bool()?; Ok(()) }
+                27 => { w.r.skip_numeral()?; w.r.skip_string() }
+                28 => { w.expr()?; w.ty() }
+                29 => w.r.skip_vec(|r| { r.byte()?; Ok(()) }),
+                30 => { w.r.byte()?; Ok(()) }
+                31 => { w.expr()?; w.opt(Self::expr)?; w.opt(Self::expr) }
+                tag => Err(ModuleImageDecodeError::InvalidTag { sort: "expression", tag }),
+            }
+        })
+    }
+
+    fn stmt(&mut self) -> Result<(), ModuleImageDecodeError> {
+        match self.r.byte()? {
+            0 | 3 => {
+                self.r.skip_string()?;
+                self.opt(Self::ty)?;
+                self.expr()?;
+                self.span()
+            }
+            1 => {
+                self.vec(|w| {
+                    w.r.skip_string()?;
+                    w.pat()?;
+                    w.span()
+                })?;
+                self.expr()?;
+                self.span()
+            }
+            2 => {
+                self.r.skip_string()?;
+                self.expr()?;
+                self.span()
+            }
+            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "statement", tag }),
+        }
+    }
+
+    fn on(&mut self) -> Result<(), ModuleImageDecodeError> {
+        match self.r.byte()? {
+            0 => self.r.skip_string()?,
+            1 => self.ty()?,
+            2 => {
+                self.r.skip_string()?;
+                self.vec(Self::pat)?;
+                self.r.bool()?;
+            }
+            tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "on target", tag }),
+        }
+        self.expr()?;
+        self.span()
+    }
+
+    fn block(&mut self) -> Result<(), ModuleImageDecodeError> {
+        self.vec(Self::stmt)?;
+        self.expr()?;
+        self.vec(Self::on)?;
+        self.span()
+    }
+
+    fn param(&mut self) -> Result<bool, ModuleImageDecodeError> {
+        self.r.skip_string()?;
+        self.ty()?;
+        let implicit = self.r.bool()?;
+        self.r.bool()?;
+        self.opt(|w| match w.r.byte()? {
+            0 => Ok(()),
+            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "solver", tag }),
+        })?;
+        self.opt(Self::expr)?;
+        match self.r.byte()? {
+            0 | 1 | 2 => {}
+            tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "parameter origin", tag }),
+        }
+        self.opt(|w| w.r.skip_string())?;
+        get_mode(self.r)?;
+        self.span()?;
+        Ok(implicit)
+    }
+
+    fn decl(&mut self) -> Result<(String, bool, bool), ModuleImageDecodeError> {
+        let kind_tag = self.r.byte()?;
+        let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
+            0 => (false, false, false),
+            1 => (true, true, false),
+            2 => (true, false, false),
+            3 => (false, false, true),
+            tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "declaration kind", tag }),
+        };
+        self.r.bool()?;
+        self.r.bool()?;
+        self.r.bool()?;
+        self.opt(|w| {
+            w.r.skip_string()?;
+            w.r.skip_string()?;
+            w.span()
+        })?;
+        let name = if self.out.is_none() {
+            self.r.string()?
+        } else {
+            self.r.skip_string()?;
+            String::new()
+        };
+        self.vec(|w| {
+            w.r.skip_string()?;
+            w.r.u64()?;
+            w.span()
+        })?;
+        let mut all_implicit = true;
+        self.vec(|w| {
+            let imp = w.param()?;
+            all_implicit &= imp;
+            Ok(())
+        })?;
+        self.ty()?;
+        self.return_view()?;
+        self.opt(Self::expr)?;
+        self.opt(Self::expr)?;
+        self.r.skip_vec(Reader::skip_string)?;
+        if is_theorem_or_axiom && self.out.is_some() {
+            self.flush();
+            let mut skip = DeclWalker { r: self.r, out: None, copied_to: 0 };
+            skip.block()?;
+            if let Some(w) = self.out.as_deref_mut() {
+                w.byte(0xff);
+            }
+            self.copied_to = self.r.at;
+        } else {
+            self.block()?;
+        }
+        self.span()?;
+        self.flush();
+        Ok((name, value && all_implicit, is_theorem))
+    }
+}
+
+fn put_lazy_decl(w: &mut Writer, decl: &LazyDecl) {
+    if let Some(enc) = &decl.encoded {
+        if !w.interface {
+            w.bytes.extend_from_slice(&enc.bytes);
+            w.nodes += enc.nodes;
+            return;
+        }
+        let mut r = Reader::new(&enc.bytes, enc.limits).expect("validated encoded Decl");
+        let mut walker = DeclWalker { r: &mut r, out: Some(w), copied_to: 0 };
+        walker.decl().expect("validated encoded Decl streams interface");
+        return;
+    }
+    put_decl(w, decl.get());
+}
+
+fn get_lazy_decl(r: &mut Reader<'_>) -> Result<LazyDecl, ModuleImageDecodeError> {
+    if r.span_offset != 0 {
+        return Ok(LazyDecl::from_decl(get_decl(r)?));
+    }
+    let (start, budget) = (r.at, r.nodes_left);
+    let mut walker = DeclWalker { r, out: None, copied_to: 0 };
+    let (name, is_value_def, is_theorem) = walker.decl()?;
+    let end = walker.r.at;
+    let nodes = budget - walker.r.nodes_left;
+    let limits = walker.r.limits;
+    let bytes: Box<[u8]> = walker.r.bytes[start..end].into();
+    Ok(LazyDecl {
+        name,
+        is_value_def,
+        is_theorem,
+        decoded: OnceLock::new(),
+        encoded: Some(EncodedDecl { bytes, nodes, limits }),
+    })
+}
+
 fn put_registration(w: &mut Writer, registration: &GlobalRegistration) {
     w.string(&registration.name); w.string(&registration.key);
     w.vec(&registration.params, put_param_meta);
     w.option(registration.member_base.as_ref(), |w, name| w.string(name));
-    put_decl(w, &registration.surface);
+    put_lazy_decl(w, &registration.surface);
 }
 
 fn get_registration(r: &mut Reader<'_>) -> Result<GlobalRegistration, ModuleImageDecodeError> {
     Ok(GlobalRegistration {
         name: r.string()?, key: r.string()?, params: Rc::new(r.vec(get_param_meta)?),
-        member_base: r.option(Reader::string)?, surface: Rc::new(get_decl(r)?),
+        member_base: r.option(Reader::string)?, surface: Rc::new(get_lazy_decl(r)?),
     })
 }
 
@@ -2411,7 +2908,7 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
             }
             DeltaEvent::Global { abs, registration, .. } => {
                 if registration.key != format!("{}::{}", delta.module, registration.name)
-                    || registration.surface.name != registration.name
+                    || registration.surface.name() != registration.name
                 {
                     return Err(ModuleImageDecodeError::InvalidStructure("global registration names disagree"));
                 }
@@ -2536,10 +3033,13 @@ pub(crate) fn encode_interface_scope(scope: &Scope) -> Vec<u8> {
 /// A global's surface signature — its parameter metadata and declaration,
 /// spans zeroed — for a name observation
 /// (`NameWorld::observations`).
-pub(crate) fn encode_interface_signature(params: &[ParamMeta], surface: Option<&Decl>) -> Vec<u8> {
+pub(crate) fn encode_interface_signature(
+    params: &[ParamMeta],
+    surface: Option<&LazyDecl>,
+) -> Vec<u8> {
     let mut w = Writer { interface: true, ..Writer::default() };
     w.vec(params, put_param_meta);
-    w.option(surface, put_decl);
+    w.option(surface, put_lazy_decl);
     w.bytes
 }
 

@@ -652,7 +652,7 @@ impl NameWorld {
                     globals.push(info.abs as usize);
                     let signature = crate::module_image::encode_interface_signature(
                         &info.params,
-                        names.surface_decl(name),
+                        names.surface_lazy(name),
                     );
                     bytes.extend_from_slice(&(signature.len() as u64).to_le_bytes());
                     bytes.extend_from_slice(&signature);

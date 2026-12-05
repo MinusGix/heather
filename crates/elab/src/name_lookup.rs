@@ -115,8 +115,8 @@ impl NameLookup<'_> {
             // A member (`List::foldl#induct`) declares the qualified string.
             let base = if self.names.declares(m, name) { name } else { Self::base_name(name) };
             let info = self.names.global(&qkey(m, base))?;
-            let decl = self.names.surface_decl_in(m, base)?;
-            (decl.kind == heather_syntax::DeclKind::Theorem)
+            let decl = self.names.surface_lazy_in(m, base)?;
+            decl.is_theorem()
                 .then(|| crate::module_image::encode_interface_signature(&info.params, Some(decl)))
         };
         let first = interface(&modules[0])?;
