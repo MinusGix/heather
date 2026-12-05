@@ -205,7 +205,68 @@ for the stage-2 invariant before its proof.
     the lowering's block numbering is generalized.
   - *Done when:* `compile-owned` certifies a filter that allocates its own
     buffer (e.g. a line reader sized by its input).
-- Next: Stage 5.
+- **Stage 5, partly done** (zero axioms throughout):
+  - *Grown spans, by prophecy* (#925, #928). Rather than growing the
+    spans as the run goes, `Spans` carries `arena: Option<Arena>`
+    (`head` the bump word's address, `end`, `word` the blocks it may lay
+    out, `first` the first block it makes). The spans are chosen from the
+    heap the run ends in: block `n ≥ first` lies at `spans.at(n)`, the
+    next at `at(n) + size`, all below `end` (`bytes_level_arena`:
+    `Chain`, `Consistent`, `ArenaConsistent`). These are downward closed
+    along `Heap::Grows`, and every run only grows the heap
+    (`bytes_level_grows`). `Injected` gains the arena's clause
+    (`ArenaIn`: the bump word holds `at(count)`, the arena's unlaid bytes
+    are zero). `None` is every existing program, so the linked shims and
+    their SAFETY text are unchanged.
+  - *The bump's code and claim* (#928). `bytes_level_alloc`'s
+    `AllocCode` (load the bump, checked add, compare against `end`, JCC
+    to the stop, store, the old bump as the reference) is proved by
+    `Site::alloc_claims`: it either arrives with the registers
+    `alloc_left` names and the bump stored at `bump + length`, or reaches
+    the stop with memory untouched.
+  - *The facts threaded.* `Allocs` (an `Alloc`'s fact) carries
+    `ArenaRoom`: the arena's chain at the block it makes. It comes from
+    consistency at the run's final heap, which `Body::holds_of`,
+    `Routine::facts`, `RoutineAt`/`RoutineStopsAt`,
+    `program_returns`/`stops`/`tracks` and `peak_answers` carry under a
+    program flag `alloc` (a body that allocates only under
+    `alloc = True`). `rooms_settled` asks that no routine allocate, so
+    every lowered program reads `alloc = False` and no public statement
+    changed. The refusal (`Program::refusal`, `compile-owned`'s stage
+    report) now names the allocation.
+  - **Remaining** (each its own PR, in this order):
+    1. *The arena's escape.* The lowering's only stop today is the
+       guarded call's `OutOfRoom` (`StopLaid`, `spent`/`spent_stop` in
+       `Body::emit_emits`/`emit_stops`, `routine_body`,
+       `Site::Tracks`/`Tracked`, `EndClause`). An exhausted arena needs a
+       second escape, `OutOfArena` (or a generalized `Spent`). The x86
+       stop code (exit 139) can be shared; the contract's statement
+       cannot, since `OutOfRoom` names the room by depth. Thread it like
+       `spent`, keyed on `Body::allocates()` instead of `g.guards`.
+    2. *Emission.* Lower `Alloc(output, length, fill)` as its own region
+       (a singleton `Leaf([Alloc])`, as a call is), placing
+       `AllocCode{head, end}` with the arena's address an input of
+       `Program::lower` (like the stack budget). The fill must be the
+       known zero (`known_value(fill) = Some(0)`; a non-zero fill is
+       refused, naming it). The planner (`bytes_level_plan`'s
+       `instr_hard`) must give the code's three apart registers
+       (`AllocCode::fits`).
+    3. *The top-level statement with an arena.* A sibling of
+       `lower_program_tracks` for `alloc = True`. It takes
+       `ArenaConsistent` at the run's final heap where the run is done,
+       and for runs still going or exited it takes consistency at every
+       heap the run reaches (the prophecy's spans are chosen per run).
+       Then `rooms_settled` drops its `routines_allocate` conjunct, and
+       `EndToEnd`/`owned_end_to_end` gain the arena case.
+    4. *Start code and ELF.* The start code sets the bump word to the
+       arena's start. `write-elf` reserves the arena as `.bss` (zero
+       filled), with `--arena <bytes>` and a default size. `compile-owned
+       --elf` passes its address to the lowering.
+    5. *The customer.* `examples/owned-native/`: an `owned fn` filter
+       allocating with `List::replicate(4096, 0u8)`, compiled,
+       kernel-checked with `--deny-axioms` and executed. Add an exhaustion
+       control (an arena smaller than the request stops with 139). Then
+       move `owned_fresh_tests`' `fresh_len_not_lowered` to the positive.
 
 ## Related
 - [[owned-ergonomics-and-magick]]
