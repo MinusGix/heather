@@ -1,0 +1,1160 @@
+// A proved replayer of plans on the bytes level (docs/native/optimizer-design.md
+// header; issues/bytes-level-passes.md): a plan says, leaf by leaf and node
+// by node, what to do with each node, and the replayer checks each step as
+// it takes it, so whatever plan a search proposes, the program it answers
+// refines the old one (`replay_sound`), and a step it cannot check refuses
+// the plan, leaving the program as it was.
+//
+// - A plan for a routine is a set of views read (`Live`, bytes_level_agree)
+//   and, for each leaf in order, its edits. The replayer checks the views
+//   closed where every part of the routine reads them, and each leaf's
+//   edits keep the leaf's runs agreeing there (`LeafSim`); the rest is
+//   bytes_level_agree's `refines_of_sim`.
+// - Along a leaf the replayer knows facts of the old run where it stands
+//   (`Known`): word equations of nodes it ran (`NodeHolds`, FunctionIR's),
+//   while nothing since wrote what they mention; and the last eight-byte
+//   store of a word at 64, while nothing since wrote the word or memory.
+// - The edits: keep a node whose reads are read (`Keep`); drop a node that
+//   computes a view nothing reads (`Drop`); replace a node by the node a
+//   registered FunctionIR word rule concludes from the known facts
+//   (`Rule`, function_ir_replay's `Rule`, so every `rule theorem` lifts);
+//   and answer a load of the bytes just stored with the stored word
+//   (`Forward`).
+// - A rule is a theorem at one width, and a word has a view at every
+//   width: a rule's node replaces the old one where its output is read at
+//   the rule's width only (`Live::only_at`).
+import bytes_level::{run, loop_run};
+import bytes_level_agree;
+import bytes_memory;
+import bytes_level_renames;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_operation;
+import function_ir_replay;
+import function_ir_rule;
+import function_ir_rules;
+import function_ir_state;
+import linux_calls;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// Ids
+
+fn ids_avoid(ids: List<Nat>, id: Nat) → Bool { match ids { Nil => True, Cons(x, rest) => !x.same(id) && ids_avoid(rest, id) } }
+
+theorem ne_of_same_false(n, m: Nat, h: n.same(m) = False): n ≠ m {
+    λ e => absurd(trans(sym(h), j(e, λ x _ => n.same(x) = True, Nat::same_self(n))))
+}
+
+theorem ids_avoid_mem(ids: List<Nat>, id: Nat): ids_avoid(ids, id) = True → (x: Nat) → Mem(x, ids) → x ≠ id {
+    match ids {
+        Nil => λ _ x never => false_elim(never),
+        Cons(y, rest) => λ avoid x mem => {
+            let parts = Bool::and_true_parts(!y.same(id), ids_avoid(rest, id), avoid);
+            match mem {
+                Inl(here) => j(sym(here), λ z _ => z ≠ id, ne_of_same_false(y, id, Bool::not_true_split(parts.left))),
+                Inr(there) => ids_avoid_mem(rest, id, parts.right, x, there),
+            }
+        },
+    }
+}
+
+theorem map_some_parts<A, B>(o: Option<A>, f: A → B, b: B, h: o.map(f) = Some(b)): Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b)) {
+    (match o as λ v => v.map(f) = Some(b) → Exists<A>(λ a => (v = Some(a)) ∧ (f(a) = b)) {
+        None => λ no => absurd(no),
+        Some(a) => λ e => Exists(a, ⟨refl, Option::some_inj(f(a), b, e)⟩),
+    })(h)
+}
+
+// ---------------------------------------------------------------------------
+// A node's equation and its value
+
+// A node that holds has its value at its output's width.
+theorem Node::value_of_holds(self node: Node, values: Valuation(), pure: node.pure() = True, holds: NodeHolds(values, node)):
+    values(node_output(node).width, node_output(node).id) = node.value(values)(node_output(node).width) {
+    (match node as λ n => n.pure() = True → NodeHolds(values, n) → values(node_output(n).width, node_output(n).id) = n.value(values)(node_output(n).width) {
+        Const(_, _, _) => λ _ h => h,
+        Move(_, _, _) => λ _ h => h,
+        Add(_, _, _, _) => λ _ h => h,
+        Sub(_, _, _, _) => λ _ h => h,
+        BitAnd(_, _, _, _) => λ _ h => h,
+        BitOr(_, _, _, _) => λ _ h => h,
+        BitXor(_, _, _, _) => λ _ h => h,
+        ShiftLeft(_, _, _, _) => λ _ h => h,
+        LogicalShiftRight(_, _, _, _) => λ _ h => h,
+        ArithmeticShiftRight(_, _, _, _) => λ _ h => h,
+        UnsignedLessThan(width, _, left, right) => λ _ h => trans(h, sym(bit_value_bit(values(width, left).unsigned_lt_bit(values(width, right))))),
+        SignedLessThan(width, _, left, right) => λ _ h => trans(h, sym(bit_value_bit(values(width, left).signed_lt_bit(values(width, right))))),
+        Equal(width, _, left, right) => λ _ h => trans(h, sym(bit_value_bit(values(width, left).eq_bit(values(width, right))))),
+        BufferLoad(_, _, _) => λ never _ => absurd(never),
+        BufferStore(_, _, _, _) => λ never _ => absurd(never),
+        Resize(_, _, _, _) => λ _ h => h,
+        SignResize(_, _, _, _) => λ _ h => h,
+        TableRead(_, _, _, _, _) => λ _ h => h,
+        WideLoad(_, _, _, _) => λ never _ => absurd(never),
+        WideStore(_, _, _, _, _) => λ never _ => absurd(never),
+        ByteSwap(_, _, _) => λ _ h => h,
+        RotateRight(_, _, _, _) => λ _ h => h,
+        Apply(_, _, _, _, _) => λ _ h => h.equation,
+    })(pure, holds)
+}
+
+// A node's value reads only its operands.
+theorem Node::value_reads(self node: Node, a, b: Valuation(), w: Nat, pure: node.pure() = True,
+    agree: (u, id: Nat) → Mem(id, node.reads()) → b(u, id) = a(u, id)): node.value(b)(w) = node.value(a)(w) {
+    (match node as λ n => n.pure() = True → ((u, id: Nat) → Mem(id, n.reads()) → b(u, id) = a(u, id)) → n.value(b)(w) = n.value(a)(w) {
+        Const(_, _, _) => λ _ _ => refl,
+        Move(_, _, source) => λ _ g => g(w, source, Inl(refl)),
+        Add(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+        Sub(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+        BitAnd(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.band(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+        BitOr(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bor(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+        BitXor(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bxor(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+        ShiftLeft(_, _, value, amount) => λ _ g => cong_fn(λ (x: BitVec(w)) => x.shift_left(amount), g(w, value, Inl(refl))),
+        LogicalShiftRight(_, _, value, amount) => λ _ g => cong_fn(λ (x: BitVec(w)) => x.shift_right(amount), g(w, value, Inl(refl))),
+        ArithmeticShiftRight(_, _, value, amount) => λ _ g => cong_fn(λ (x: BitVec(w)) => x.arithmetic_shift_right(amount), g(w, value, Inl(refl))),
+        UnsignedLessThan(width, _, left, right) => λ _ g => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.unsigned_lt_bit(y), g(width, left, Inl(refl)), g(width, right, Inr(Inl(refl))))),
+        SignedLessThan(width, _, left, right) => λ _ g => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.signed_lt_bit(y), g(width, left, Inl(refl)), g(width, right, Inr(Inl(refl))))),
+        Equal(width, _, left, right) => λ _ g => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.eq_bit(y), g(width, left, Inl(refl)), g(width, right, Inr(Inl(refl))))),
+        BufferLoad(_, _, _) => λ never _ => absurd(never),
+        BufferStore(_, _, _, _) => λ never _ => absurd(never),
+        Resize(from, _, _, source) => λ _ g => cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := w), g(from, source, Inl(refl))),
+        SignResize(from, _, _, source) => λ _ g => cong_fn(λ (x: BitVec(from)) => x.sresize(w), g(from, source, Inl(refl))),
+        TableRead(_, _, bits, index, entries) => λ _ g =>
+            cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := w), g(bits, index, Inl(refl))),
+        WideLoad(_, _, _, _) => λ never _ => absurd(never),
+        WideStore(_, _, _, _, _) => λ never _ => absurd(never),
+        ByteSwap(_, _, source) => λ _ g => cong_fn(λ (x: BitVec(w)) => x.swap_bytes(), g(w, source, Inl(refl))),
+        RotateRight(_, _, value, amount) => λ _ g => cong_fn(λ (x: BitVec(w)) => x.rotr(amount), g(w, value, Inl(refl))),
+        Apply(op, _, _, left, right) => λ _ g =>
+            eq2(λ (x: BitVec(w)) (y: BitVec(w)) => Operation::run(op, x, y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
+    })(pure, agree)
+}
+
+// A node that requires nothing meets its requirement anywhere.
+theorem Node::total_defined_eq(self node: Node, values: Valuation(), total: node.total() = True): node.defined(values) = True {
+    (match node as λ n => n.total() = True → n.defined(values) = True {
+        Apply(op, _, _, _, _) => match op { Mul => λ _ => refl, ShlBy => λ _ => refl, ShrBy => λ _ => refl, UDiv => λ no => absurd(no), URem => λ no => absurd(no) },
+        _ => λ _ => refl,
+    })(total)
+}
+
+fn computed(node: Node, c: Config) → Config { Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io) }
+
+theorem compute_step(node: Node, blocks: Blocks, c: Config, pure: node.pure() = True, total: node.total() = True):
+    Instr::step(Compute(node), blocks, c) = Some(computed(node, c)) {
+    j(sym(Bool::and_cong(pure, node.total_defined_eq(c.locals.words, total))), λ v _ => (match v { False => None, True => Some(computed(node, c)) }) = Some(computed(node, c)),
+        refl)
+}
+
+// A word at every width, as a resize of it gives it.
+theorem word_value_nat(x: BitVec(64), w: Nat): word_value(x, w) = BitVec::ofNat(x.toNat()) {
+    let unfolded: ((match Nat::equation(64, w) { Inl(e) => j(e, λ v _ => BitVec(v), x), Inr(_) => BitVec::ofNat(x.toNat(), n := w) }) =
+            BitVec::ofNat(x.toNat(), n := w)) =
+        match Nat::equation(64, w) {
+            Inl(e) => j(e, λ v e2 => j(e2, λ u _ => BitVec(u), x) = BitVec::ofNat(x.toNat(), n := v), sym(BitVec::ofNat_toNat(64, x))),
+            Inr(_) => refl,
+        };
+    unfolded
+}
+
+// ---------------------------------------------------------------------------
+// What a replay knows of the old run where it stands
+
+record Stored { place: Nat, value: Nat }
+
+fn stored_at(r: Option<Loc>, m: Heap, x: BitVec(64)) → Type { match r { None => False, Some(loc) => m.load(loc, 8) = Some(x) } }
+
+// The eight bytes at the reference `place` load as the word `value`.
+fn Stored::Holds(self s: Stored, c: Config) → Type { stored_at(c.locals.refs(s.place), c.memory, c.locals.word(s.value)) }
+
+fn StoredHolds(stored: Option<Stored>, c: Config) → Type { match stored { None => True, Some(s) => s.Holds(c) } }
+
+record Known { facts: List<Node>, stored: Option<Stored> }
+
+fn Known::none() → Known { Known([], None) }
+
+fn Known::Holds(self k: Known, c: Config) → Type { NodesHold(c.locals.words, k.facts) ∧ StoredHolds(k.stored, c) }
+
+theorem Known::none_holds(c: Config): Known::none().Holds(c) { ⟨trivial, trivial⟩ }
+
+theorem Stored::holds_moved(self s: Stored, c, c2: Config, refs: c2.locals.refs(s.place) = c.locals.refs(s.place), memory: c2.memory = c.memory,
+    word: c2.locals.word(s.value) = c.locals.word(s.value), held: s.Holds(c)): s.Holds(c2) {
+    j(sym(refs), λ r _ => stored_at(r, c2.memory, c2.locals.word(s.value)),
+        j(sym(memory), λ m _ => stored_at(c.locals.refs(s.place), m, c2.locals.word(s.value)),
+            j(sym(word), λ x _ => stored_at(c.locals.refs(s.place), c.memory, x), held)))
+}
+
+// The facts that do not mention `id`.
+fn facts_without(facts: List<Node>, id: Nat) → List<Node> {
+    match facts {
+        Nil => Nil,
+        Cons(f, rest) => match ids_avoid(f.mentions(), id) { True => Cons(f, facts_without(rest, id)), False => facts_without(rest, id) },
+    }
+}
+
+theorem facts_without_hold(values: Valuation(), id: Nat, value: (w: Nat) → BitVec(w), facts: List<Node>):
+    NodesHold(values, facts) → NodesHold(Valuation::set(values, id, value), facts_without(facts, id)) {
+    match facts {
+        Nil => λ _ => trivial,
+        Cons(f, rest) => λ held => (match ids_avoid(f.mentions(), id) as λ v => ids_avoid(f.mentions(), id) = v →
+                NodesHold(Valuation::set(values, id, value), match v { True => Cons(f, facts_without(rest, id)), False => facts_without(rest, id) }) {
+            True => λ avoid => ⟨f.holds_agree(values, Valuation::set(values, id, value), Nil,
+                    λ x mem w => Valuation::set_other(values, id, value, w, x, ids_avoid_mem(f.mentions(), id, avoid, x, mem)), held.left),
+                facts_without_hold(values, id, value, rest, held.right)⟩,
+            False => λ _ => facts_without_hold(values, id, value, rest, held.right),
+        })(refl),
+    }
+}
+
+// A node just run holds, where it does not read what it writes.
+fn learn(facts: List<Node>, node: Node) → List<Node> {
+    match node.pure() && ids_avoid(node.reads(), node_output(node).id) { True => Cons(node, facts), False => facts }
+}
+
+theorem learn_hold(node: Node, values: Valuation(), facts: List<Node>, held: NodesHold(node.step(values), facts), defined: node.defined(values) = True):
+    NodesHold(node.step(values), learn(facts, node)) {
+    (match node.pure() && ids_avoid(node.reads(), node_output(node).id) as λ v => (node.pure() && ids_avoid(node.reads(), node_output(node).id)) = v →
+            NodesHold(node.step(values), match v { True => Cons(node, facts), False => facts }) {
+        True => λ both => {
+            let avoid = (Bool::and_true_parts(node.pure(), ids_avoid(node.reads(), node_output(node).id), both)).right;
+            ⟨node.holds_of(values, node.step(values), Nil, λ w => Valuation::set_here(values, node_output(node).id, node.value(values), w),
+                λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
+                    ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
+                Bool::is_true_of_eq(defined)), held⟩
+        },
+        False => λ _ => held,
+    })(refl)
+}
+
+// The store known while its word is not written.
+fn stored_past(stored: Option<Stored>, id: Nat) → Option<Stored> {
+    match stored { None => None, Some(s) => match s.value.same(id) { True => None, False => Some(s) } }
+}
+
+theorem stored_past_holds(stored: Option<Stored>, id: Nat, c, c2: Config, refs: (p: Nat) → c2.locals.refs(p) = c.locals.refs(p), memory: c2.memory = c.memory,
+    words: (x: Nat) → x ≠ id → c2.locals.word(x) = c.locals.word(x), held: StoredHolds(stored, c)): StoredHolds(stored_past(stored, id), c2) {
+    (match stored as λ o => StoredHolds(o, c) → StoredHolds(stored_past(o, id), c2) {
+        None => λ _ => trivial,
+        Some(s) => λ h => (match s.value.same(id) as λ v => s.value.same(id) = v → StoredHolds(match v { True => None, False => Some(s) }, c2) {
+            True => λ _ => trivial,
+            False => λ differs => s.holds_moved(c, c2, refs(s.place), memory, words(s.value, ne_of_same_false(s.value, id, differs)), h),
+        })(refl),
+    })(held)
+}
+
+// An eight-byte store of a word at 64 is known.
+fn stored_of_store(bytes, view, place, value: Nat) → Option<Stored> {
+    match bytes.same(8) && view.same(64) { True => Some(Stored(place, value)), False => None }
+}
+
+theorem store8_stored(written: Nat → Bool, place, value: Nat, l: Locals, m, m2: Heap, loc: Loc, refs: l.refs(place) = Some(loc),
+    put: m.put(written, loc, Piece::plain(low_bytes(8, l.view(64, value)))) = Some(m2)): stored_at(l.refs(place), m2, l.word(value)) {
+    let x = l.view(64, value);
+    let read: (m2.read_bytes(loc, low_bytes(8, x).len()) = Some(low_bytes(8, x))) = m.put_plain_read(written, loc, low_bytes(8, x), m2, put);
+    let eight: (low_bytes(8, x).len() = 8) = low_bytes_len(8, BitVec::zero(), x);
+    let read8: (m2.read_bytes(loc, 8) = Some(low_bytes(8, x))) = j(eight, λ n _ => m2.read_bytes(loc, n) = Some(low_bytes(8, x)), read);
+    let loaded: ((match m2.read_bytes(loc, 8) { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }) = Some(l.word(value))) =
+        rewrite(read8, cong_fn(λ (y: BitVec(64)) => Some(y), word_of_low8(x)));
+    j(sym(refs), λ r _ => stored_at(r, m2, l.word(value)), loaded)
+}
+
+theorem store_stored(written: Nat → Bool, bytes, view, place, value: Nat, l: Locals, m, m2: Heap, loc: Loc, refs: l.refs(place) = Some(loc),
+    put: m.put(written, loc, Piece::plain(low_bytes(bytes, l.view(view, value)))) = Some(m2), io: Io):
+    StoredHolds(stored_of_store(bytes, view, place, value), Config(l, m2, io)) {
+    (match bytes.same(8) && view.same(64) as λ v => (bytes.same(8) && view.same(64)) = v →
+            StoredHolds(match v { True => Some(Stored(place, value)), False => None }, Config(l, m2, io)) {
+        True => λ both => {
+            let parts = Bool::and_true_parts(bytes.same(8), view.same(64), both);
+            let e1 = bytes.same_sound(8, parts.left);
+            let e2 = view.same_sound(64, parts.right);
+            store8_stored(written, place, value, l, m, m2, loc, refs,
+                j(e2, λ v _ => m.put(written, loc, Piece::plain(low_bytes(8, l.view(v, value)))) = Some(m2),
+                    j(e1, λ n _ => m.put(written, loc, Piece::plain(low_bytes(n, l.view(view, value)))) = Some(m2), put)))
+        },
+        False => λ _ => trivial,
+    })(refl)
+}
+
+// What is known after a node of the old run.
+fn Known::after(self k: Known, instr: Instr) → Known {
+    match instr {
+        Compute(node) => Known(learn(facts_without(k.facts, node_output(node).id), node), stored_past(k.stored, node_output(node).id)),
+        Load(_, _, output, _) => Known(facts_without(k.facts, output), stored_past(k.stored, output)),
+        Store(bytes, view, place, value) => Known(k.facts, stored_of_store(bytes, view, place, value)),
+        _ => Known::none(),
+    }
+}
+
+theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: Config, held: k.Holds(a), step: instr.step(blocks, a) = Some(a2)):
+    k.after(instr).Holds(a2) {
+    (match instr as λ i => i.step(blocks, a) = Some(a2) → k.after(i).Holds(a2) {
+        Compute(node) => λ ran => (match node.pure() && node.defined(a.locals.words) as λ v => (node.pure() && node.defined(a.locals.words)) = v →
+                (match v { False => None, True => Some(computed(node, a)) }) = Some(a2) → k.after(Compute(node)).Holds(a2) {
+            False => λ _ none => absurd(none),
+            True => λ both some => {
+                let defined = (Bool::and_true_parts(node.pure(), node.defined(a.locals.words), both)).right;
+                let out = node_output(node).id;
+                let here: Known(learn(facts_without(k.facts, out), node), stored_past(k.stored, out)).Holds(computed(node, a)) =
+                    ⟨learn_hold(node, a.locals.words, facts_without(k.facts, out),
+                        facts_without_hold(a.locals.words, out, node.value(a.locals.words), k.facts, held.left), defined),
+                     stored_past_holds(k.stored, out, a, computed(node, a), λ p => refl, refl,
+                        λ x ne => Valuation::set_other(a.locals.words, out, node.value(a.locals.words), 64, x, ne), held.right)⟩;
+                j(Option::some_inj(computed(node, a), a2, some), λ c _ => k.after(Compute(node)).Holds(c), here)
+            },
+        })(refl, ran),
+        Load(bytes, view, output, place) => λ ran => {
+            let got = Option::and_then_some(a.locals.refs(place), λ (loc: Loc) =>
+                a.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) => Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io))), a2, ran);
+            let loaded = Option::and_then_some(a.memory.load(got.witness, bytes), λ (x: BitVec(64)) =>
+                Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io)), a2, got.proof.right);
+            let c = Config(a.locals.set_word(output, word_value(loaded.witness)), a.memory, a.io);
+            let here: k.after(Load(bytes, view, output, place)).Holds(c) =
+                ⟨facts_without_hold(a.locals.words, output, word_value(loaded.witness), k.facts, held.left),
+                 stored_past_holds(k.stored, output, a, c, λ p => refl, refl,
+                    λ x ne => Valuation::set_other(a.locals.words, output, word_value(loaded.witness), 64, x, ne), held.right)⟩;
+            j(Option::some_inj(c, a2, loaded.proof.right), λ d _ => k.after(Load(bytes, view, output, place)).Holds(d), here)
+        },
+        Store(bytes, view, place, value) => λ ran => {
+            let got = Option::and_then_some(a.locals.refs(place), λ (loc: Loc) =>
+                a.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))).and_then(λ (m: Heap) =>
+                    Some(Config(a.locals, m, a.io))), a2, ran);
+            let put = Option::and_then_some(a.memory.put(blocks.written, got.witness, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))),
+                λ (m: Heap) => Some(Config(a.locals, m, a.io)), a2, got.proof.right);
+            let c = Config(a.locals, put.witness, a.io);
+            let here: k.after(Store(bytes, view, place, value)).Holds(c) =
+                ⟨held.left, store_stored(blocks.written, bytes, view, place, value, a.locals, a.memory, put.witness, got.witness, got.proof.left,
+                    put.proof.left, a.io)⟩;
+            j(Option::some_inj(c, a2, put.proof.right), λ d _ => k.after(Store(bytes, view, place, value)).Holds(d), here)
+        },
+        LoadRef(_, _) => λ _ => Known::none_holds(a2),
+        StoreRef(_, _) => λ _ => Known::none_holds(a2),
+        Offset(_, _, _) => λ _ => Known::none_holds(a2),
+        Copy(_, _, _) => λ _ => Known::none_holds(a2),
+        Alloc(_, _, _) => λ _ => Known::none_holds(a2),
+    })(step)
+}
+
+// ---------------------------------------------------------------------------
+// Rules
+
+// Premises the replay knows: equations among its facts.
+fn premises_known(facts: List<Node>, premises: List<Fact>) → Bool {
+    match premises {
+        Nil => True,
+        Cons(fact, rest) => match fact { Is(node) => nodes_have(facts, node) && premises_known(facts, rest), _ => False },
+    }
+}
+
+theorem premises_known_hold(values: Valuation(), facts: List<Node>, held: NodesHold(values, facts), buffers: Buffers(), premises: List<Fact>):
+    premises_known(facts, premises) = True → FactsHold(values, buffers, premises) {
+    match premises {
+        Nil => λ _ => trivial,
+        Cons(fact, rest) => (match fact {
+            Is(node) => λ known => {
+                let parts = Bool::and_true_parts(nodes_have(facts, node), premises_known(facts, rest), known);
+                ⟨nodes_have_holds(values, node, facts, held, parts.left), premises_known_hold(values, facts, held, buffers, rest, parts.right)⟩
+            },
+            Within(_, _, _) => λ no => absurd(no),
+            AtMost(_, _, _, _) => λ no => absurd(no),
+            Low(_, _, _) => λ no => absurd(no),
+            Split(_, _, _, _, _) => λ no => absurd(no),
+            Loaded(_) => λ no => absurd(no),
+            Joined(_, _, _, _, _) => λ no => absurd(no),
+        }),
+    }
+}
+
+// The node a rule concludes from the facts: an equation.
+fn concluded(table: List<Rule>, facts: List<Node>, rule: Nat, args: List<Nat>) → Option<Node> {
+    table.nth(rule).and_then(λ (found: Rule) => found.make(args).and_then(λ (clause: Clause) =>
+        premises_known(facts, clause.premises).then(match clause.conclusion { Is(node) => Some(node), _ => None })))
+}
+
+theorem concluded_holds(table: List<Rule>, facts: List<Node>, rule: Nat, args: List<Nat>, node: Node, values: Valuation(), held: NodesHold(values, facts),
+    made: concluded(table, facts, rule, args) = Some(node)): NodeHolds(values, node) {
+    let a = Option::and_then_some(table.nth(rule), λ (found: Rule) => found.make(args).and_then(λ (clause: Clause) =>
+        premises_known(facts, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None })), node, made);
+    let found = a.witness;
+    let b = Option::and_then_some(found.make(args), λ (clause: Clause) =>
+        premises_known(facts, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None }), node, a.proof.right);
+    let clause = b.witness;
+    let c = Bool::then_some(premises_known(facts, clause.premises), match clause.conclusion { Is(n) => Some(n), _ => None }, node, b.proof.right);
+    let sound: clause.conclusion.Holds(values, Nil) =
+        found.sound(args, clause, b.proof.left)(values, Nil, premises_known_hold(values, facts, held, Nil, clause.premises, c.left));
+    (match clause.conclusion as λ f => f.Holds(values, Nil) → (match f { Is(n) => Some(n), _ => None }) = Some(node) → NodeHolds(values, node) {
+        Is(n) => λ h e => j(Option::some_inj(n, node, e), λ x _ => NodeHolds(values, x), h),
+        Within(_, _, _) => λ _ no => absurd(no),
+        AtMost(_, _, _, _) => λ _ no => absurd(no),
+        Low(_, _, _) => λ _ no => absurd(no),
+        Split(_, _, _, _, _) => λ _ no => absurd(no),
+        Loaded(_) => λ _ no => absurd(no),
+        Joined(_, _, _, _, _) => λ _ no => absurd(no),
+    })(sound, c.right)
+}
+
+// A node replaced by a rule's: where the output is read at the rule's width
+// only and the new node reads views that are read, the runs agree.
+theorem rule_agrees(live: Live, node, node2: Node, a, b: Valuation(), pure2: node2.pure() = True,
+    same_out: node_output(node2).id = node_output(node).id, avoid: ids_avoid(node2.reads(), node_output(node).id) = True,
+    only: live.only_at(node_output(node).id, node_output(node2).width) = True, covered: live.covers(node_demands(node2, node_output(node2).width)) = True,
+    agree: (u, id: Nat) → live.has(u, id) = True → b(u, id) = a(u, id), holds: NodeHolds(node.step(a), node2)):
+    (w, id: Nat) → live.has(w, id) = True → node2.step(b)(w, id) = node.step(a)(w, id) {
+    let out = node_output(node).id;
+    let out2 = node_output(node2).id;
+    let width = node_output(node2).width;
+    λ w id has => match id.eq_dec(out) as λ _ => node2.step(b)(w, id) = node.step(a)(w, id) {
+        Inl(here) => {
+            let at: (w = width) = live.only_at_has(out, width, w, only, j(here, λ x _ => live.has(w, x) = True, has));
+            let s1: (Valuation::set(b, out2, node2.value(b), width, out) = node2.value(b)(width)) =
+                j(same_out, λ x _ => Valuation::set(b, out2, node2.value(b), width, x) = node2.value(b)(width), Valuation::set_here(b, out2, node2.value(b), width));
+            let s2: (node2.value(b)(width) = node2.value(a)(width)) = node2.value_agrees(live, a, b, width, pure2, agree, covered);
+            let s3: (node2.value(node.step(a))(width) = node2.value(a)(width)) = node2.value_reads(a, node.step(a), width, pure2,
+                λ u x mem => Valuation::set_other(a, out, node.value(a), u, x, ids_avoid_mem(node2.reads(), out, avoid, x, mem)));
+            let s4: (node.step(a)(width, out) = node2.value(node.step(a))(width)) =
+                j(same_out, λ x _ => node.step(a)(width, x) = node2.value(node.step(a))(width), node2.value_of_holds(node.step(a), pure2, holds));
+            let whole: (node2.step(b)(width, out) = node.step(a)(width, out)) = trans(s1, trans(s2, trans(sym(s3), sym(s4))));
+            j(sym(here), λ x _ => node2.step(b)(w, x) = node.step(a)(w, x), j(sym(at), λ v _ => node2.step(b)(v, out) = node.step(a)(v, out), whole))
+        },
+        Inr(ne) => trans(Valuation::set_other(b, out2, node2.value(b), w, id, λ e => ne(trans(e, same_out))),
+            trans(agree(w, id, has), sym(Valuation::set_other(a, out, node.value(a), w, id, ne)))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Edits
+
+inductive Edit { Keep, Drop, Rule(rule: Nat, args: List<Nat>), Forward,
+    // A store dropped where a store of its width at its place follows with
+    // only word nodes between: those and the second store are kept, and
+    // the edits go on after it (`Overwritten`).
+    DropStore }
+
+// What a node becomes: nothing, or a node.
+fn run_made(blocks: Blocks, made: Option<Instr>, c: Config) → Option<Config> { match made { None => Some(c), Some(i) => i.step(blocks, c) } }
+
+fn emit(made: Option<Instr>, rest: List<Instr>) → List<Instr> { match made { None => rest, Some(i) => Cons(i, rest) } }
+
+theorem run_emit(blocks: Blocks, made: Option<Instr>, rest: List<Instr>, c: Config):
+    run_instrs(blocks, emit(made, rest), c) = run_made(blocks, made, c).and_then(λ (d: Config) => run_instrs(blocks, rest, d)) {
+    match made { None => refl, Some(_) => refl }
+}
+
+// The node the rule gives, checked: both nodes run anywhere, the new one
+// writes the old one's output from views that are read, and that output is
+// read at its width only.
+fn rule_fits(live: Live, node, node2: Node) → Bool {
+    (node.pure() && node.total()) && ((node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
+        (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
+            live.covers(node_demands(node2, node_output(node2).width))))))
+}
+
+fn forward_fits(live: Live, stored: Option<Stored>, bytes, place: Nat) → Option<Nat> {
+    match stored {
+        None => None,
+        Some(s) => (bytes.same(8) && (s.place.same(place) && live.has(64, s.value))).then(Some(s.value)),
+    }
+}
+
+fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit) → Option<Option<Instr>> {
+    match edit {
+        Keep => instr.closed(live).then(Some(Some(instr))),
+        Drop => match instr {
+            Compute(node) => ((node.pure() && node.total()) && live.dead(node_output(node).id)).then(Some(None)),
+            _ => None,
+        },
+        Rule(rule, args) => match instr {
+            Compute(node) => concluded(table, known.after(instr).facts, rule, args).and_then(λ (node2: Node) =>
+                rule_fits(live, node, node2).then(Some(Some(Compute(node2))))),
+            _ => None,
+        },
+        Forward => match instr {
+            Load(bytes, _, output, place) => forward_fits(live, known.stored, bytes, place).map(λ (value: Nat) => Some(Compute(Resize(64, 64, output, value)))),
+            _ => None,
+        },
+        DropStore => None,
+    }
+}
+
+fn EditSim(live: Live, known: Known, instr: Instr, made: Option<Instr>) → Type {
+    (blocks: Blocks) → (a, b: Config) → known.Holds(a) → ConfigAgree(live, a, b) →
+        Related<Config>(config_agree(live), instr.step(blocks, a), run_made(blocks, made, b))
+}
+
+theorem keep_sim(live: Live, known: Known, instr: Instr, closed: instr.closed(live) = True): EditSim(live, known, instr, Some(instr)) {
+    λ blocks a b _ agree => instr.step_agrees(live, blocks, a, b, agree, closed)
+}
+
+theorem drop_sim(live: Live, known: Known, node: Node, pure: node.pure() = True, total: node.total() = True, dead: live.dead(node_output(node).id) = True):
+    EditSim(live, known, Compute(node), None) {
+    λ blocks a b _ agree => {
+        let out = node_output(node).id;
+        let here: ConfigAgree(live, computed(node, a), b) = ConfigAgree(
+            locals := LocalsAgree(words := λ w id has => match id.eq_dec(out) {
+                    Inl(e) => absurd(trans(sym(live.dead_has(out, w, dead)), j(e, λ x _ => live.has(w, x) = True, has))),
+                    Inr(_) => agree.locals.words(w, id, has),
+                }, refs := agree.locals.refs),
+            memory := agree.memory, io := agree.io);
+        j(sym(compute_step(node, blocks, a, pure, total)), λ o _ => Related<Config>(config_agree(live), o, Some(b)), here)
+    }
+}
+
+theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, rule: Nat, args: List<Nat>,
+    made: concluded(table, known.after(Compute(node)).facts, rule, args) = Some(node2), fits: rule_fits(live, node, node2) = True):
+    EditSim(live, known, Compute(node), Some(Compute(node2))) {
+    let p1 = Bool::and_true_parts(node.pure() && node.total(), (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
+        (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
+            live.covers(node_demands(node2, node_output(node2).width))))), fits);
+    let old = Bool::and_true_parts(node.pure(), node.total(), p1.left);
+    let p2 = Bool::and_true_parts(node2.pure() && node2.total(), node_output(node2).id.same(node_output(node).id) &&
+        (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
+            live.covers(node_demands(node2, node_output(node2).width)))), p1.right);
+    let new = Bool::and_true_parts(node2.pure(), node2.total(), p2.left);
+    let p3 = Bool::and_true_parts(node_output(node2).id.same(node_output(node).id), ids_avoid(node2.reads(), node_output(node).id) &&
+        (live.only_at(node_output(node).id, node_output(node2).width) && live.covers(node_demands(node2, node_output(node2).width))), p2.right);
+    let p4 = Bool::and_true_parts(ids_avoid(node2.reads(), node_output(node).id),
+        live.only_at(node_output(node).id, node_output(node2).width) && live.covers(node_demands(node2, node_output(node2).width)), p3.right);
+    let p5 = Bool::and_true_parts(live.only_at(node_output(node).id, node_output(node2).width), live.covers(node_demands(node2, node_output(node2).width)), p4.right);
+    let same_out = node_output(node2).id.same_sound(node_output(node).id, p3.left);
+    λ blocks a b held agree => {
+        let after = known.after_holds(Compute(node), blocks, a, computed(node, a), held, compute_step(node, blocks, a, old.left, old.right));
+        let holds: NodeHolds(node.step(a.locals.words), node2) =
+            concluded_holds(table, known.after(Compute(node)).facts, rule, args, node2, node.step(a.locals.words), after.left, made);
+        let here: ConfigAgree(live, computed(node, a), computed(node2, b)) = ConfigAgree(
+            locals := LocalsAgree(words := rule_agrees(live, node, node2, a.locals.words, b.locals.words, new.left, same_out, p4.left, p5.left, p5.right,
+                    agree.locals.words, holds), refs := agree.locals.refs),
+            memory := agree.memory, io := agree.io);
+        j(sym(compute_step(node, blocks, a, old.left, old.right)), λ o _ => Related<Config>(config_agree(live), o, run_made(blocks, Some(Compute(node2)), b)),
+            j(sym(compute_step(node2, blocks, b, new.left, new.right)), λ o _ => Related<Config>(config_agree(live), Some(computed(node, a)), o), here))
+    }
+}
+
+theorem forward_sim(live: Live, known: Known, bytes, view, output, place, value: Nat, fits: forward_fits(live, known.stored, bytes, place) = Some(value)):
+    EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(64, 64, output, value)))) {
+    (match known.stored as λ o => forward_fits(live, o, bytes, place) = Some(value) → ((c: Config) → known.Holds(c) → StoredHolds(o, c)) →
+            EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(64, 64, output, value)))) {
+        None => λ no _ => absurd(no),
+        Some(s) => λ ok stored => {
+            let c = Bool::then_some(bytes.same(8) && (s.place.same(place) && live.has(64, s.value)), Some(s.value), value, ok);
+            let p1 = Bool::and_true_parts(bytes.same(8), s.place.same(place) && live.has(64, s.value), c.left);
+            let p2 = Bool::and_true_parts(s.place.same(place), live.has(64, s.value), p1.right);
+            let e_bytes = bytes.same_sound(8, p1.left);
+            let e_place = s.place.same_sound(place, p2.left);
+            let e_value = Option::some_inj(s.value, value, c.right);
+            let has64: (live.has(64, value) = True) = j(e_value, λ v _ => live.has(64, v) = True, p2.right);
+            λ blocks a b held agree => {
+                let at: stored_at(a.locals.refs(place), a.memory, a.locals.word(value)) =
+                    j(e_value, λ v _ => stored_at(a.locals.refs(place), a.memory, a.locals.word(v)),
+                        j(e_place, λ p _ => stored_at(a.locals.refs(p), a.memory, a.locals.word(s.value)), stored(a, held)));
+                let goal = λ (o: Option<Loc>) => Related<Config>(config_agree(live),
+                    o.and_then(λ (loc: Loc) => a.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
+                        Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io)))),
+                    Some(computed(Resize(64, 64, output, value), b)));
+                let unfolded: goal(a.locals.refs(place)) = (match a.locals.refs(place) as λ r => stored_at(r, a.memory, a.locals.word(value)) → goal(r) {
+                    None => λ never => false_elim(never),
+                    Some(loc) => λ loaded => {
+                        let loaded8: (a.memory.load(loc, bytes) = Some(a.locals.word(value))) =
+                            j(sym(e_bytes), λ n _ => a.memory.load(loc, n) = Some(a.locals.word(value)), loaded);
+                        let here: ConfigAgree(live, Config(a.locals.set_word(output, word_value(a.locals.word(value))), a.memory, a.io),
+                                computed(Resize(64, 64, output, value), b)) = ConfigAgree(
+                            locals := LocalsAgree(words := λ w id has => match id.eq_dec(output) {
+                                    Inl(_) => trans(cong_fn(λ (x: BitVec(64)) => BitVec::ofNat(x.toNat(), n := w), agree.locals.words(64, value, has64)),
+                                        sym(word_value_nat(a.locals.word(value), w))),
+                                    Inr(_) => agree.locals.words(w, id, has),
+                                }, refs := agree.locals.refs),
+                            memory := agree.memory, io := agree.io);
+                        j(sym(loaded8), λ o _ => Related<Config>(config_agree(live), o.and_then(λ (x: BitVec(64)) =>
+                                Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io))),
+                            Some(computed(Resize(64, 64, output, value), b))), here)
+                    },
+                })(at);
+                unfolded
+            }
+        },
+    })(fits, λ c h => h.right)
+}
+
+theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit, made: Option<Instr>,
+    h: instr.edited(table, live, known, edit) = Some(made)): EditSim(live, known, instr, made) {
+    (match edit as λ e => instr.edited(table, live, known, e) = Some(made) → EditSim(live, known, instr, made) {
+        Keep => λ h => {
+            let c = Bool::then_some(instr.closed(live), Some(Some(instr)), made, h);
+            j(Option::some_inj(Some(instr), made, c.right), λ m _ => EditSim(live, known, instr, m), keep_sim(live, known, instr, c.left))
+        },
+        Drop => (match instr {
+            Compute(node) => λ h => {
+                let c = Bool::then_some((node.pure() && node.total()) && live.dead(node_output(node).id), Some(None), made, h);
+                let p = Bool::and_true_parts(node.pure() && node.total(), live.dead(node_output(node).id), c.left);
+                let q = Bool::and_true_parts(node.pure(), node.total(), p.left);
+                j(Option::some_inj(None, made, c.right), λ m _ => EditSim(live, known, Compute(node), m), drop_sim(live, known, node, q.left, q.right, p.right))
+            },
+            Load(_, _, _, _) => λ no => absurd(no),
+            Store(_, _, _, _) => λ no => absurd(no),
+            LoadRef(_, _) => λ no => absurd(no),
+            StoreRef(_, _) => λ no => absurd(no),
+            Offset(_, _, _) => λ no => absurd(no),
+            Copy(_, _, _) => λ no => absurd(no),
+            Alloc(_, _, _) => λ no => absurd(no),
+        }),
+        Rule(rule, args) => (match instr {
+            Compute(node) => λ h => {
+                let a = Option::and_then_some(concluded(table, known.after(Compute(node)).facts, rule, args), λ (node2: Node) =>
+                    rule_fits(live, node, node2).then(Some(Some(Compute(node2)))), made, h);
+                let c = Bool::then_some(rule_fits(live, node, a.witness), Some(Some(Compute(a.witness))), made, a.proof.right);
+                j(Option::some_inj(Some(Compute(a.witness)), made, c.right), λ m _ => EditSim(live, known, Compute(node), m),
+                    rule_sim(table, live, known, node, a.witness, rule, args, a.proof.left, c.left))
+            },
+            Load(_, _, _, _) => λ no => absurd(no),
+            Store(_, _, _, _) => λ no => absurd(no),
+            LoadRef(_, _) => λ no => absurd(no),
+            StoreRef(_, _) => λ no => absurd(no),
+            Offset(_, _, _) => λ no => absurd(no),
+            Copy(_, _, _) => λ no => absurd(no),
+            Alloc(_, _, _) => λ no => absurd(no),
+        }),
+        Forward => (match instr {
+            Load(bytes, view, output, place) => λ h => {
+                let a = map_some_parts(forward_fits(live, known.stored, bytes, place), λ (value: Nat) => Some(Compute(Resize(64, 64, output, value))), made, h);
+                j(a.proof.right, λ m _ => EditSim(live, known, Load(bytes, view, output, place), m),
+                    forward_sim(live, known, bytes, view, output, place, a.witness, a.proof.left))
+            },
+            Compute(_) => λ no => absurd(no),
+            Store(_, _, _, _) => λ no => absurd(no),
+            LoadRef(_, _) => λ no => absurd(no),
+            StoreRef(_, _) => λ no => absurd(no),
+            Offset(_, _, _) => λ no => absurd(no),
+            Copy(_, _, _) => λ no => absurd(no),
+            Alloc(_, _, _) => λ no => absurd(no),
+        }),
+        DropStore => λ no => absurd(no),
+    })(h)
+}
+
+// Agreement kept from where the facts hold of the old run.
+fn LeafSimFrom(live: Live, known: Known, old, new: List<Instr>) → Type {
+    (blocks: Blocks) → (a, b: Config) → known.Holds(a) → ConfigAgree(live, a, b) →
+        Related<Config>(config_agree(live), run_instrs(blocks, old, a), run_instrs(blocks, new, b))
+}
+
+theorem related_then_at<A, T>(Ra: A → A → Type, R: T → T → Type, o, o2: Option<A>, rel: Related<A>(Ra, o, o2), k, k2: A → Option<T>,
+    each: (x, y: A) → o = Some(x) → Ra(x, y) → Related<T>(R, k(x), k2(y))): Related<T>(R, o.and_then(k), o2.and_then(k2)) {
+    (match o as λ v => o = v → Related<A>(Ra, v, o2) → Related<T>(R, v.and_then(k), o2.and_then(k2)) {
+        None => λ _ r => (match o2 as λ u => Related<A>(Ra, None, u) → Related<T>(R, None, u.and_then(k2)) {
+            None => λ _ => trivial,
+            Some(_) => λ no => false_elim(no),
+        })(r),
+        Some(x) => λ e r => (match o2 as λ u => Related<A>(Ra, Some(x), u) → Related<T>(R, k(x), u.and_then(k2)) {
+            None => λ no => false_elim(no),
+            Some(y) => λ r2 => each(x, y, e, r2),
+        })(r),
+    })(refl, rel)
+}
+
+// ---------------------------------------------------------------------------
+// A store overwritten
+
+fn computes(nodes: List<Node>) → List<Instr> { match nodes { Nil => Nil, Cons(node, rest) => Cons(Compute(node), computes(rest)) } }
+
+// A word node's step on the ids alone: it touches no memory.
+fn word_step(node: Node, l: Locals) → Option<Locals> {
+    match node.pure() && node.defined(l.words) { False => None, True => Some(Locals(node.step(l.words), l.refs)) }
+}
+
+fn run_words(nodes: List<Node>, l: Locals) → Option<Locals> {
+    match nodes { Nil => Some(l), Cons(node, rest) => word_step(node, l).and_then(λ (l2: Locals) => run_words(rest, l2)) }
+}
+
+theorem run_computes_then(blocks: Blocks, nodes: List<Node>, rest: List<Instr>, m: Heap, io: Io): (l: Locals) →
+    run_instrs(blocks, computes(nodes) ++ rest, Config(l, m, io)) = run_words(nodes, l).and_then(λ (l2: Locals) => run_instrs(blocks, rest, Config(l2, m, io))) {
+    match nodes {
+        Nil => λ l => refl,
+        Cons(node, more) => λ l => {
+            let unfolded: ((match node.pure() && node.defined(l.words) { False => None, True => Some(Config(Locals(node.step(l.words), l.refs), m, io)) })
+                    .and_then(λ (d: Config) => run_instrs(blocks, computes(more) ++ rest, d)) =
+                (match node.pure() && node.defined(l.words) { False => None, True => Some(Locals(node.step(l.words), l.refs)) })
+                    .and_then(λ (l2: Locals) => run_words(more, l2)).and_then(λ (l3: Locals) => run_instrs(blocks, rest, Config(l3, m, io)))) =
+                match node.pure() && node.defined(l.words) as λ v =>
+                    (match v { False => None, True => Some(Config(Locals(node.step(l.words), l.refs), m, io)) })
+                        .and_then(λ (d: Config) => run_instrs(blocks, computes(more) ++ rest, d)) =
+                    (match v { False => None, True => Some(Locals(node.step(l.words), l.refs)) })
+                        .and_then(λ (l2: Locals) => run_words(more, l2)).and_then(λ (l3: Locals) => run_instrs(blocks, rest, Config(l3, m, io))) {
+                    False => refl,
+                    True => run_computes_then(blocks, more, rest, m, io, Locals(node.step(l.words), l.refs)),
+                };
+            unfolded
+        },
+    }
+}
+
+theorem word_step_agrees(node: Node, live: Live, l1, l2: Locals, agree: LocalsAgree(live, l1, l2), closed: live.closed_node(node) = True):
+    Related<Locals>(locals_agree(live), word_step(node, l1), word_step(node, l2)) {
+    let result = λ (v: Bool) (ws: Valuation()) (refs: Nat → Option<Loc>) => match v { False => None, True => Some(Locals(node.step(ws), refs)) };
+    let same: (node.defined(l2.words) = node.defined(l1.words)) =
+        node.defined_agrees(live, l1.words, l2.words, agree.words, live.closed_node_always(node, closed));
+    let unfolded: Related<Locals>(locals_agree(live), result(node.pure() && node.defined(l1.words), l1.words, l1.refs),
+            result(node.pure() && node.defined(l2.words), l2.words, l2.refs)) =
+        rewrite(same, match hp: node.pure() && node.defined(l1.words) {
+            False => trivial,
+            True => LocalsAgree(words := node.step_agree(live, l1.words, l2.words, (Bool::and_true_parts(node.pure(), node.defined(l1.words), hp)).left, closed,
+                agree.words), refs := agree.refs),
+        });
+    unfolded
+}
+
+theorem run_words_agrees(live: Live, nodes: List<Node>): instrs_closed(computes(nodes), live) = True → (l1, l2: Locals) → LocalsAgree(live, l1, l2) →
+    Related<Locals>(locals_agree(live), run_words(nodes, l1), run_words(nodes, l2)) {
+    match nodes {
+        Nil => λ _ l1 l2 agree => agree,
+        Cons(node, rest) => λ closed l1 l2 agree => {
+            let parts = Bool::and_true_parts(live.closed_node(node), instrs_closed(computes(rest), live), closed);
+            related_then(locals_agree(live), locals_agree(live), word_step_agrees(node, live, l1, l2, agree, parts.left),
+                λ x y h => run_words_agrees(live, rest, parts.right, x, y, h))
+        },
+    }
+}
+
+theorem word_step_refs(node: Node, l, l2: Locals, h: word_step(node, l) = Some(l2)): l2.refs = l.refs {
+    (match node.pure() && node.defined(l.words) as λ v => (match v { False => None, True => Some(Locals(node.step(l.words), l.refs)) }) = Some(l2) →
+            l2.refs = l.refs {
+        False => λ no => absurd(no),
+        True => λ e => cong_fn(λ (x: Locals) => x.refs, sym(Option::some_inj(Locals(node.step(l.words), l.refs), l2, e))),
+    })(h)
+}
+
+theorem run_words_refs(nodes: List<Node>): (l, l2: Locals) → run_words(nodes, l) = Some(l2) → l2.refs = l.refs {
+    match nodes {
+        Nil => λ l l2 h => cong_fn(λ (x: Locals) => x.refs, sym(Option::some_inj(l, l2, h))),
+        Cons(node, rest) => λ l l2 h => {
+            let x = Option::and_then_some(word_step(node, l), λ (l3: Locals) => run_words(rest, l3), l2, h);
+            trans(run_words_refs(rest, x.witness, l2, x.proof.right), word_step_refs(node, l, x.witness, x.proof.left))
+        },
+    }
+}
+
+// The word nodes after a store up to a store of its width at its place.
+record Overwritten { nodes: List<Node>, view: Nat, value: Nat, tail: List<Instr> }
+
+fn overwritten(instrs: List<Instr>, bytes, place: Nat) → Option<Overwritten> {
+    match instrs {
+        Nil => None,
+        Cons(instr, rest) => match instr {
+            Compute(node) => overwritten(rest, bytes, place).map(λ (o: Overwritten) => Overwritten(Cons(node, o.nodes), o.view, o.value, o.tail)),
+            Store(bytes2, view, place2, value) => (bytes2.same(bytes) && place2.same(place)).then(Some(Overwritten(Nil, view, value, rest))),
+            _ => None,
+        },
+    }
+}
+
+fn Overwritten::instrs(self o: Overwritten, bytes, place: Nat, tail: List<Instr>) → List<Instr> { computes(o.nodes) ++ Cons(Store(bytes, o.view, place, o.value), tail) }
+
+theorem overwritten_parts(bytes, place: Nat, instrs: List<Instr>): (o: Overwritten) → overwritten(instrs, bytes, place) = Some(o) → instrs = o.instrs(bytes, place, o.tail) {
+    match instrs {
+        Nil => λ o no => absurd(no),
+        Cons(instr, rest) => (match instr as λ i => (o: Overwritten) → overwritten(Cons(i, rest), bytes, place) = Some(o) → Cons(i, rest) = o.instrs(bytes, place, o.tail) {
+            Compute(node) => λ o h => {
+                let x = map_some_parts(overwritten(rest, bytes, place), λ (p: Overwritten) => Overwritten(Cons(node, p.nodes), p.view, p.value, p.tail), o, h);
+                j(x.proof.right, λ q _ => Cons(Compute(node), rest) = q.instrs(bytes, place, q.tail),
+                    cong_fn(λ (xs: List<Instr>) => Cons(Compute(node), xs), overwritten_parts(bytes, place, rest, x.witness, x.proof.left)))
+            },
+            Store(bytes2, view, place2, value) => λ o h => {
+                let c = Bool::then_some(bytes2.same(bytes) && place2.same(place), Some(Overwritten(Nil, view, value, rest)), o, h);
+                let parts = Bool::and_true_parts(bytes2.same(bytes), place2.same(place), c.left);
+                let e1 = bytes2.same_sound(bytes, parts.left);
+                let e2 = place2.same_sound(place, parts.right);
+                j(Option::some_inj(Overwritten(Nil, view, value, rest), o, c.right), λ q _ => Cons(Store(bytes2, view, place2, value), rest) = q.instrs(bytes, place, q.tail),
+                    j(e1, λ n _ => Cons(Store(bytes2, view, place2, value), rest) = Cons(Store(n, view, place, value), rest),
+                        j(e2, λ p _ => Cons(Store(bytes2, view, place2, value), rest) = Cons(Store(bytes2, view, p, value), rest), refl)))
+            },
+            Load(_, _, _, _) => λ o no => absurd(no),
+            LoadRef(_, _) => λ o no => absurd(no),
+            StoreRef(_, _) => λ o no => absurd(no),
+            Offset(_, _, _) => λ o no => absurd(no),
+            Copy(_, _, _) => λ o no => absurd(no),
+            Alloc(_, _, _) => λ o no => absurd(no),
+        }),
+    }
+}
+
+theorem related_none<T>(R: T → T → Type, {o: Option<T>}, h: o = None): Related<T>(R, None, o) { j(sym(h), λ x _ => Related<T>(R, None, x), trivial) }
+
+theorem and_then_none<A, B>(o: Option<A>, f: A → Option<B>, each: (x: A) → o = Some(x) → f(x) = None): o.and_then(f) = None {
+    (match o as λ v => o = v → v.and_then(f) = None { None => λ _ => refl, Some(x) => λ e => each(x, e) })(refl)
+}
+
+theorem related_put_then(R: Config → Config → Type, x: Option<Heap>, fa, fb: Heap → Config, ka, kb: Config → Option<Config>,
+    each: (m: Heap) → Related<Config>(R, ka(fa(m)), kb(fb(m)))):
+    Related<Config>(R, x.and_then(λ (m: Heap) => Some(fa(m))).and_then(ka), x.and_then(λ (m: Heap) => Some(fb(m))).and_then(kb)) {
+    match x { None => trivial, Some(m) => each(m) }
+}
+
+// A store a second store of its width at its place overwrites, with only
+// word nodes between, may go: the memory after the second is the same.
+theorem drop_store_sim(live: Live, known: Known, bytes, view, place, value: Nat, o: Overwritten, tail2: List<Instr>,
+    closed: instrs_closed(computes(o.nodes), live) = True, has: live.has(o.view, o.value) = True, ih: LeafSimFrom(live, Known::none(), o.tail, tail2)):
+    LeafSimFrom(live, known, Cons(Store(bytes, view, place, value), o.instrs(bytes, place, o.tail)), o.instrs(bytes, place, tail2)) {
+    let second = λ (l: Locals) => Piece::plain(low_bytes(bytes, l.view(o.view, o.value)));
+    λ blocks a b held agree => ConfigAgree::at(λ c => Related<Config>(config_agree(live),
+            run_instrs(blocks, Cons(Store(bytes, view, place, value), o.instrs(bytes, place, o.tail)), a), run_instrs(blocks, o.instrs(bytes, place, tail2), c)), agree, {
+        let la = a.locals;
+        let lb = b.locals;
+        let ma = a.memory;
+        let io = a.io;
+        let first = Piece::plain(low_bytes(bytes, la.view(view, value)));
+        let len = λ (l: Locals) => low_bytes_len(bytes, la.view(view, value), l.view(o.view, o.value));
+        let rest_old = λ (d: Config) => run_instrs(blocks, o.instrs(bytes, place, o.tail), d);
+        let new_runs: (run_instrs(blocks, o.instrs(bytes, place, tail2), Config(lb, ma, io)) =
+                run_words(o.nodes, lb).and_then(λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io)))) =
+            run_computes_then(blocks, o.nodes, Cons(Store(bytes, o.view, place, o.value), tail2), ma, io, lb);
+        let refs_b = λ (l2: Locals) (ran: run_words(o.nodes, lb) = Some(l2)) =>
+            trans(cong_fn(λ (f: Nat → Option<Loc>) => f(place), run_words_refs(o.nodes, lb, l2, ran)), agree.locals.refs(place));
+        // The second store after the nodes, from the old run's references.
+        let goal = λ (r: Option<Loc>) => Related<Config>(config_agree(live),
+            r.and_then(λ (loc: Loc) => ma.put(blocks.written, loc, first).and_then(λ (m: Heap) => Some(Config(la, m, io)))).and_then(rest_old),
+            run_words(o.nodes, lb).and_then(λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io))));
+        let cases: goal(la.refs(place)) = (match la.refs(place) as λ r => la.refs(place) = r → goal(r) {
+            None => λ none => related_none(config_agree(live), and_then_none(run_words(o.nodes, lb), λ (l2: Locals) =>
+                    run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io)), λ l2 ran =>
+                j(sym(trans(refs_b(l2, ran), none)), λ r _ => r.and_then(λ (loc: Loc) => ma.put(blocks.written, loc, second(l2)).and_then(λ (m: Heap) =>
+                    Some(Config(l2, m, io)))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d)) = None, refl))),
+            Some(loc) => λ at => {
+                let goal2 = λ (q: Option<Heap>) => Related<Config>(config_agree(live), q.and_then(λ (m: Heap) => Some(Config(la, m, io))).and_then(rest_old),
+                    run_words(o.nodes, lb).and_then(λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io))));
+                let stores = λ (l2: Locals) (ran: run_words(o.nodes, lb) = Some(l2)) =>
+                    j(sym(trans(refs_b(l2, ran), at)), λ r _ => r.and_then(λ (loc2: Loc) => ma.put(blocks.written, loc2, second(l2)).and_then(λ (m: Heap) =>
+                        Some(Config(l2, m, io)))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d)) =
+                        ma.put(blocks.written, loc, second(l2)).and_then(λ (m: Heap) => Some(Config(l2, m, io))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d)),
+                        refl);
+                (match ma.put(blocks.written, loc, first) as λ q => ma.put(blocks.written, loc, first) = q → goal2(q) {
+                    None => λ refused => related_none(config_agree(live), and_then_none(run_words(o.nodes, lb), λ (l2: Locals) =>
+                            run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io)), λ l2 ran =>
+                        trans(stores(l2, ran),
+                            j(sym(ma.put_none_len(blocks.written, loc, first, second(l2), len(l2), refused)), λ q _ =>
+                                q.and_then(λ (m: Heap) => Some(Config(l2, m, io))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d)) = None, refl)))),
+                    Some(m1) => λ put1 => {
+                        let old_runs: (rest_old(Config(la, m1, io)) =
+                                run_words(o.nodes, la).and_then(λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), o.tail), Config(l2, m1, io)))) =
+                            run_computes_then(blocks, o.nodes, Cons(Store(bytes, o.view, place, o.value), o.tail), m1, io, la);
+                        j(sym(old_runs), λ x _ => Related<Config>(config_agree(live), x,
+                                run_words(o.nodes, lb).and_then(λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io)))),
+                            related_then_at(locals_agree(live), config_agree(live), run_words(o.nodes, la), run_words(o.nodes, lb),
+                                run_words_agrees(live, o.nodes, closed, la, lb, agree.locals),
+                                λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), o.tail), Config(l2, m1, io)),
+                                λ (l2: Locals) => run_instrs(blocks, Cons(Store(bytes, o.view, place, o.value), tail2), Config(l2, ma, io)),
+                                λ l2a l2b ran_a agree2 => {
+                                    let refs_a: (l2a.refs(place) = Some(loc)) =
+                                        trans(cong_fn(λ (f: Nat → Option<Loc>) => f(place), run_words_refs(o.nodes, la, l2a, ran_a)), at);
+                                    let refs_b2: (l2b.refs(place) = Some(loc)) = trans(agree2.refs(place), refs_a);
+                                    let same_bytes: (second(l2b) = second(l2a)) =
+                                        cong_fn(λ (x: BitVec(64)) => Piece::plain(low_bytes(bytes, x)), agree2.view(o.view, o.value, has));
+                                    let twice: (m1.put(blocks.written, loc, second(l2a)) = ma.put(blocks.written, loc, second(l2a))) =
+                                        ma.put_plain_twice(blocks.written, loc, low_bytes(bytes, la.view(view, value)), low_bytes(bytes, l2a.view(o.view, o.value)),
+                                            len(l2a), m1, put1);
+                                    let base: Related<Config>(config_agree(live),
+                                            ma.put(blocks.written, loc, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2a, m, io)))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, o.tail, d)),
+                                            ma.put(blocks.written, loc, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2b, m, io)))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, tail2, d))) =
+                                        related_put_then(config_agree(live), ma.put(blocks.written, loc, second(l2a)), λ (m: Heap) => Config(l2a, m, io),
+                                            λ (m: Heap) => Config(l2b, m, io), λ (d: Config) => run_instrs(blocks, o.tail, d), λ (d: Config) => run_instrs(blocks, tail2, d),
+                                            λ m => ih(blocks, Config(l2a, m, io), Config(l2b, m, io), Known::none_holds(Config(l2a, m, io)),
+                                                ConfigAgree(locals := agree2, memory := refl, io := refl)));
+                                    let base2 = j(sym(twice), λ q _ => Related<Config>(config_agree(live),
+                                            q.and_then(λ (m: Heap) => Some(Config(l2a, m, io))).and_then(λ (d: Config) => run_instrs(blocks, o.tail, d)),
+                                            ma.put(blocks.written, loc, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2b, m, io)))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, tail2, d))), base);
+                                    let base3 = j(sym(same_bytes), λ p _ => Related<Config>(config_agree(live),
+                                            m1.put(blocks.written, loc, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2a, m, io)))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, o.tail, d)),
+                                            ma.put(blocks.written, loc, p).and_then(λ (m: Heap) => Some(Config(l2b, m, io))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d))),
+                                        base2);
+                                    let base4 = j(sym(refs_a), λ r _ => Related<Config>(config_agree(live),
+                                            r.and_then(λ (loc2: Loc) => m1.put(blocks.written, loc2, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2a, m, io))))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, o.tail, d)),
+                                            ma.put(blocks.written, loc, second(l2b)).and_then(λ (m: Heap) => Some(Config(l2b, m, io))).and_then(λ (d: Config) => run_instrs(blocks, tail2, d))),
+                                        base3);
+                                    j(sym(refs_b2), λ r _ => Related<Config>(config_agree(live),
+                                            l2a.refs(place).and_then(λ (loc2: Loc) => m1.put(blocks.written, loc2, second(l2a)).and_then(λ (m: Heap) => Some(Config(l2a, m, io))))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, o.tail, d)),
+                                            r.and_then(λ (loc2: Loc) => ma.put(blocks.written, loc2, second(l2b)).and_then(λ (m: Heap) => Some(Config(l2b, m, io))))
+                                                .and_then(λ (d: Config) => run_instrs(blocks, tail2, d))),
+                                        base4)
+                                }))
+                    },
+                })(refl)
+            },
+        })(refl);
+        j(sym(new_runs), λ x _ => Related<Config>(config_agree(live),
+            run_instrs(blocks, Cons(Store(bytes, view, place, value), o.instrs(bytes, place, o.tail)), a), x), cases)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Leaves
+
+// A leaf replayed: each edit at its node, the replay knowing the old run's
+// facts; where the edits end, the rest is kept, its views closed.
+fn replay_instrs(table: List<Rule>, live: Live, known: Known, instrs: List<Instr>, edits: List<Edit>) → Option<List<Instr>> {
+    match edits {
+        Nil => instrs_closed(instrs, live).then(Some(instrs)),
+        Cons(edit, later) => match instrs {
+            Nil => None,
+            Cons(instr, rest) => match edit {
+                Keep => instr.edited(table, live, known, Keep).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Drop => instr.edited(table, live, known, Drop).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Rule(rule, args) => instr.edited(table, live, known, Rule(rule, args)).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Forward => instr.edited(table, live, known, Forward).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                DropStore => match instr {
+                    Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
+                        (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(
+                            replay_instrs(table, live, Known::none(), o.tail, later).map(λ (tail2: List<Instr>) => o.instrs(bytes, place, tail2)))),
+                    _ => None,
+                },
+            },
+        },
+    }
+}
+
+// One edit at a node, the rest by the replay of the later edits.
+theorem edit_sound(table: List<Rule>, live: Live, known: Known, instr: Instr, rest: List<Instr>, edit: Edit, later: List<Edit>,
+    ih: (k: Known) → (instrs, new: List<Instr>) → replay_instrs(table, live, k, instrs, later) = Some(new) → LeafSimFrom(live, k, instrs, new),
+    new: List<Instr>, h: instr.edited(table, live, known, edit).and_then(λ (made: Option<Instr>) =>
+        replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))) = Some(new)):
+    LeafSimFrom(live, known, Cons(instr, rest), new) {
+                let x = Option::and_then_some(instr.edited(table, live, known, edit), λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2)), new, h);
+                let made = x.witness;
+                let y = map_some_parts(replay_instrs(table, live, known.after(instr), rest, later), λ (rest2: List<Instr>) => emit(made, rest2), new, x.proof.right);
+                let ih = ih(known.after(instr), rest, y.witness, y.proof.left);
+                let sim = instr.edited_sim(table, live, known, edit, made, x.proof.left);
+                let here: LeafSimFrom(live, known, Cons(instr, rest), emit(made, y.witness)) = λ blocks a b held agree =>
+                    j(sym(run_emit(blocks, made, y.witness, b)), λ o _ => Related<Config>(config_agree(live),
+                            instr.step(blocks, a).and_then(λ (after: Config) => run_instrs(blocks, rest, after)), o),
+                        related_then_at(config_agree(live), config_agree(live), instr.step(blocks, a), run_made(blocks, made, b), sim(blocks, a, b, held, agree),
+                            λ (after: Config) => run_instrs(blocks, rest, after), λ (d: Config) => run_instrs(blocks, y.witness, d),
+                            λ x2 y2 ran agree2 => ih(blocks, x2, y2, known.after_holds(instr, blocks, a, x2, held, ran), agree2)));
+                j(y.proof.right, λ n _ => LeafSimFrom(live, known, Cons(instr, rest), n), here)
+}
+
+theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (known: Known) → (instrs, new: List<Instr>) →
+    replay_instrs(table, live, known, instrs, edits) = Some(new) → LeafSimFrom(live, known, instrs, new) {
+    match edits {
+        Nil => λ known instrs new h => {
+            let c = Bool::then_some(instrs_closed(instrs, live), Some(instrs), new, h);
+            j(Option::some_inj(instrs, new, c.right), λ n _ => LeafSimFrom(live, known, instrs, n),
+                λ blocks a b _ agree => run_instrs_agrees(live, blocks, instrs, c.left, a, b, agree))
+        },
+        Cons(edit, later) => λ known instrs => match instrs {
+            Nil => λ new no => absurd(no),
+            Cons(instr, rest) => (match edit as λ e => (new: List<Instr>) → replay_instrs(table, live, known, Cons(instr, rest), Cons(e, later)) = Some(new) →
+                    LeafSimFrom(live, known, Cons(instr, rest), new) {
+                Keep => λ new h => edit_sound(table, live, known, instr, rest, Keep, later, λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Drop => λ new h => edit_sound(table, live, known, instr, rest, Drop, later, λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Rule(rule, args) => λ new h => edit_sound(table, live, known, instr, rest, Rule(rule, args), later,
+                    λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Forward => λ new h => edit_sound(table, live, known, instr, rest, Forward, later,
+                    λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                DropStore => (match instr as λ i => (new: List<Instr>) → replay_instrs(table, live, known, Cons(i, rest), Cons(DropStore, later)) = Some(new) →
+                        LeafSimFrom(live, known, Cons(i, rest), new) {
+                    Store(bytes, view, place, value) => λ new h => {
+                        let x = Option::and_then_some(overwritten(rest, bytes, place), λ (o: Overwritten) =>
+                            (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(
+                                replay_instrs(table, live, Known::none(), o.tail, later).map(λ (tail2: List<Instr>) => o.instrs(bytes, place, tail2))), new, h);
+                        let o = x.witness;
+                        let c = Bool::then_some(instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value),
+                            replay_instrs(table, live, Known::none(), o.tail, later).map(λ (tail2: List<Instr>) => o.instrs(bytes, place, tail2)), new, x.proof.right);
+                        let parts = Bool::and_true_parts(instrs_closed(computes(o.nodes), live), live.has(o.view, o.value), c.left);
+                        let y = map_some_parts(replay_instrs(table, live, Known::none(), o.tail, later), λ (tail2: List<Instr>) => o.instrs(bytes, place, tail2), new, c.right);
+                        let ih = replay_instrs_sound(table, live, later, Known::none(), o.tail, y.witness, y.proof.left);
+                        j(sym(overwritten_parts(bytes, place, rest, o, x.proof.left)), λ r _ => LeafSimFrom(live, known, Cons(Store(bytes, view, place, value), r), new),
+                            j(y.proof.right, λ n _ => LeafSimFrom(live, known, Cons(Store(bytes, view, place, value), o.instrs(bytes, place, o.tail)), n),
+                                drop_store_sim(live, known, bytes, view, place, value, o, y.witness, parts.left, parts.right, ih)))
+                    },
+                    Compute(_) => λ new no => absurd(no),
+                    Load(_, _, _, _) => λ new no => absurd(no),
+                    LoadRef(_, _) => λ new no => absurd(no),
+                    StoreRef(_, _) => λ new no => absurd(no),
+                    Offset(_, _, _) => λ new no => absurd(no),
+                    Copy(_, _, _) => λ new no => absurd(no),
+                    Alloc(_, _, _) => λ new no => absurd(no),
+                }),
+            }),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Regions, routines, programs
+
+// A body replayed, and the edits of the leaves after it.
+record Shaped { body: Body, leaves: List<List<Edit>> }
+
+fn next_edits(leaves: List<List<Edit>>) → List<Edit> { match leaves { Nil => Nil, Cons(edits, _) => edits } }
+
+fn rest_edits(leaves: List<List<Edit>>) → List<List<Edit>> { match leaves { Nil => Nil, Cons(_, rest) => rest } }
+
+// Each leaf, in order, takes the next edits (none past the plan's end); every
+// other part is kept, checked to read views that are read.
+fn replay_body(table: List<Rule>, live: Live, body: Body, leaves: List<List<Edit>>) → Option<Shaped> {
+    match body {
+        Leaf(instrs) => replay_instrs(table, live, Known::none(), instrs, next_edits(leaves)).map(λ (new: List<Instr>) => Shaped(Leaf(new), rest_edits(leaves))),
+        Seq(first, rest) => replay_body(table, live, first, leaves).and_then(λ (s: Shaped) =>
+            replay_body(table, live, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves))),
+        Branch(condition, yes, no) => live.has(1, condition).then(replay_body(table, live, yes, leaves).and_then(λ (s: Shaped) =>
+            replay_body(table, live, no, s.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s.body, t.body), t.leaves)))),
+        Call(callee, arguments, results) => live.covers(word_views(arguments)).then(Some(Shaped(Call(callee, arguments, results), leaves))),
+        Loop(inputs, parameters, inner, exit, next, outputs) =>
+            (live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next)))).then(replay_body(table, live, inner, leaves).map(λ (s: Shaped) =>
+                Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves))),
+        Sys(call) => live.covers(call.demands()).then(Some(Shaped(Sys(call), leaves))),
+        Exit(status) => live.has(64, status).then(Some(Shaped(Exit(status), leaves))),
+    }
+}
+
+theorem shaped_body(x, s: Shaped, e: x = s): s.body = x.body { cong_fn(λ (y: Shaped) => y.body, sym(e)) }
+
+theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (leaves: List<List<Edit>>) → (s: Shaped) →
+    replay_body(table, live, body, leaves) = Some(s) → body.Sim(live, s.body) {
+    match body {
+        Leaf(instrs) => λ leaves s h => {
+            let x = map_some_parts(replay_instrs(table, live, Known::none(), instrs, next_edits(leaves)), λ (new: List<Instr>) => Shaped(Leaf(new), rest_edits(leaves)),
+                s, h);
+            let sim = replay_instrs_sound(table, live, next_edits(leaves), Known::none(), instrs, x.witness, x.proof.left);
+            Exists(x.witness, ⟨shaped_body(Shaped(Leaf(x.witness), rest_edits(leaves)), s, x.proof.right),
+                λ blocks a b agree => sim(blocks, a, b, Known::none_holds(a), agree)⟩)
+        },
+        Seq(first, rest) => λ leaves s h => {
+            let x = Option::and_then_some(replay_body(table, live, first, leaves), λ (s1: Shaped) =>
+                replay_body(table, live, rest, s1.leaves).map(λ (t: Shaped) => Shaped(Seq(s1.body, t.body), t.leaves)), s, h);
+            let y = map_some_parts(replay_body(table, live, rest, x.witness.leaves), λ (t: Shaped) => Shaped(Seq(x.witness.body, t.body), t.leaves), s, x.proof.right);
+            Exists(x.witness.body, Exists(y.witness.body, ⟨shaped_body(Shaped(Seq(x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right),
+                ⟨replay_body_sound(table, live, first, leaves, x.witness, x.proof.left),
+                 replay_body_sound(table, live, rest, x.witness.leaves, y.witness, y.proof.left)⟩⟩))
+        },
+        Branch(condition, yes, no) => λ leaves s h => {
+            let c = Bool::then_some(live.has(1, condition), replay_body(table, live, yes, leaves).and_then(λ (s1: Shaped) =>
+                replay_body(table, live, no, s1.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s1.body, t.body), t.leaves))), s, h);
+            let x = Option::and_then_some(replay_body(table, live, yes, leaves), λ (s1: Shaped) =>
+                replay_body(table, live, no, s1.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s1.body, t.body), t.leaves)), s, c.right);
+            let y = map_some_parts(replay_body(table, live, no, x.witness.leaves), λ (t: Shaped) => Shaped(Branch(condition, x.witness.body, t.body), t.leaves), s,
+                x.proof.right);
+            Exists(x.witness.body, Exists(y.witness.body, ⟨shaped_body(Shaped(Branch(condition, x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right),
+                ⟨c.left, ⟨replay_body_sound(table, live, yes, leaves, x.witness, x.proof.left),
+                    replay_body_sound(table, live, no, x.witness.leaves, y.witness, y.proof.left)⟩⟩⟩))
+        },
+        Call(callee, arguments, results) => λ leaves s h => {
+            let c = Bool::then_some(live.covers(word_views(arguments)), Some(Shaped(Call(callee, arguments, results), leaves)), s, h);
+            ⟨shaped_body(Shaped(Call(callee, arguments, results), leaves), s, Option::some_inj(Shaped(Call(callee, arguments, results), leaves), s, c.right)), c.left⟩
+        },
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ leaves s h => {
+            let c = Bool::then_some(live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next))),
+                replay_body(table, live, inner, leaves).map(λ (s1: Shaped) => Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves)), s, h);
+            let p1 = Bool::and_true_parts(live.covers(word_views(inputs)), live.has(1, exit) && live.covers(word_views(next)), c.left);
+            let p2 = Bool::and_true_parts(live.has(1, exit), live.covers(word_views(next)), p1.right);
+            let x = map_some_parts(replay_body(table, live, inner, leaves), λ (s1: Shaped) => Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves),
+                s, c.right);
+            Exists(x.witness.body, ⟨shaped_body(Shaped(Loop(inputs, parameters, x.witness.body, exit, next, outputs), x.witness.leaves), s, x.proof.right),
+                ⟨p1.left, ⟨p2.left, ⟨p2.right, replay_body_sound(table, live, inner, leaves, x.witness, x.proof.left)⟩⟩⟩⟩)
+        },
+        Sys(call) => λ leaves s h => {
+            let c = Bool::then_some(live.covers(call.demands()), Some(Shaped(Sys(call), leaves)), s, h);
+            ⟨shaped_body(Shaped(Sys(call), leaves), s, Option::some_inj(Shaped(Sys(call), leaves), s, c.right)), c.left⟩
+        },
+        Exit(status) => λ leaves s h => {
+            let c = Bool::then_some(live.has(64, status), Some(Shaped(Exit(status), leaves)), s, h);
+            ⟨shaped_body(Shaped(Exit(status), leaves), s, Option::some_inj(Shaped(Exit(status), leaves), s, c.right)), c.left⟩
+        },
+    }
+}
+
+// A routine's plan: the views read, and each leaf's edits.
+record RoutinePlan { live: Live, leaves: List<List<Edit>> }
+
+fn replay_routine(table: List<Rule>, r: Routine, plan: RoutinePlan) → Option<Routine> {
+    plan.live.covers(word_views(r.results)).then(replay_body(table, plan.live, r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)))
+}
+
+theorem replay_routine_sound(table: List<Rule>, r: Routine, plan: RoutinePlan, new: Routine, h: replay_routine(table, r, plan) = Some(new)): r.Sim(new) {
+    let c = Bool::then_some(plan.live.covers(word_views(r.results)),
+        replay_body(table, plan.live, r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)), new, h);
+    let x = map_some_parts(replay_body(table, plan.live, r.body, plan.leaves), λ (s: Shaped) => Routine(r.parameters, s.body, r.results), new, c.right);
+    Exists(plan.live, Exists(x.witness.body, ⟨sym(x.proof.right), ⟨c.left, replay_body_sound(table, plan.live, r.body, plan.leaves, x.witness, x.proof.left)⟩⟩))
+}
+
+// A plan per routine, in order.
+fn replay_routines(table: List<Rule>, routines: List<Routine>, plans: List<RoutinePlan>) → Option<List<Routine>> {
+    match routines {
+        Nil => match plans { Nil => Some(Nil), Cons(_, _) => None },
+        Cons(r, rest) => match plans {
+            Nil => None,
+            Cons(plan, more) => replay_routine(table, r, plan).and_then(λ (r2: Routine) =>
+                replay_routines(table, rest, more).map(λ (rest2: List<Routine>) => Cons(r2, rest2))),
+        },
+    }
+}
+
+theorem replay_routines_sound(table: List<Rule>, routines: List<Routine>): (plans: List<RoutinePlan>) → (news: List<Routine>) →
+    replay_routines(table, routines, plans) = Some(news) → RoutinesSim(routines, news) {
+    match routines {
+        Nil => λ plans => match plans {
+            Nil => λ news h => j(Option::some_inj(Nil, news, h), λ n _ => RoutinesSim(Nil, n), trivial),
+            Cons(_, _) => λ news no => absurd(no),
+        },
+        Cons(r, rest) => λ plans => match plans {
+            Nil => λ news no => absurd(no),
+            Cons(plan, more) => λ news h => {
+                let x = Option::and_then_some(replay_routine(table, r, plan), λ (r2: Routine) =>
+                    replay_routines(table, rest, more).map(λ (rest2: List<Routine>) => Cons(r2, rest2)), news, h);
+                let y = map_some_parts(replay_routines(table, rest, more), λ (rest2: List<Routine>) => Cons(x.witness, rest2), news, x.proof.right);
+                j(y.proof.right, λ n _ => RoutinesSim(Cons(r, rest), n),
+                    ⟨replay_routine_sound(table, r, plan, x.witness, x.proof.left), replay_routines_sound(table, rest, more, y.witness, y.proof.left)⟩)
+            },
+        },
+    }
+}
+
+fn replay(table: List<Rule>, p: Program, plans: List<RoutinePlan>) → Option<Program> {
+    replay_routines(table, p.routines, plans).map(λ (routines: List<Routine>) => Program(routines))
+}
+
+// The program a plan gives: the replay's, or the old one where a step is
+// refused.
+fn replayed(table: List<Rule>, p: Program, plans: List<RoutinePlan>) → Program {
+    match replay(table, p, plans) { None => p, Some(q) => q }
+}
+
+theorem replay_some_sound(table: List<Rule>, p, q: Program, plans: List<RoutinePlan>, h: replay(table, p, plans) = Some(q)): Refines(p, q) {
+    let x = map_some_parts(replay_routines(table, p.routines, plans), λ (routines: List<Routine>) => Program(routines), q, h);
+    j(x.proof.right, λ r _ => Refines(p, r), refines_of_sim(p, Program(x.witness), replay_routines_sound(table, p.routines, plans, x.witness, x.proof.left)))
+}
+
+// Whatever the plan, the program it gives refines the old one.
+theorem replay_sound(table: List<Rule>, p: Program, plans: List<RoutinePlan>): Refines(p, replayed(table, p, plans)) {
+    (match replay(table, p, plans) as λ o => replay(table, p, plans) = o → Refines(p, match o { None => p, Some(q) => q }) {
+        None => λ _ => refines_refl(p),
+        Some(q) => λ h => replay_some_sound(table, p, q, plans, h),
+    })(refl)
+}
+
+// The rules registered (`RuleEntry`, function_ir_rule): the library's and
+// every `rule theorem`'s, as FunctionIR's replay indexes them.
+fn replay_with(entries: List<RuleEntry>, p: Program, plans: List<RoutinePlan>) → Program { replayed(rules_with(entries), p, plans) }
+
+theorem replay_with_sound(entries: List<RuleEntry>, p: Program, plans: List<RoutinePlan>): Refines(p, replay_with(entries, p, plans)) {
+    replay_sound(rules_with(entries), p, plans)
+}

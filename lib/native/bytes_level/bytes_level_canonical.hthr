@@ -232,3 +232,596 @@ theorem run_canonical(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value
     ran: run(p, blocks, fuel, f, args, heap, io) = Done(a)): a.heap.Canonical() {
     j(ran, λ o _ => RanAll<Answer>(canonical_answer, o), program_canonical(p.routines, blocks, fuel, f, args, heap, io, canonical))
 }
+
+// ---------------------------------------------------------------------------
+// Apart shadows: no two pointers share a byte
+//
+// A store, a copy and a new block keep a heap's pointers pairwise apart
+// (`Heap::put_apart`, `Heap::alloc_apart`, `Instr::step_apart`): what a put
+// adds lies inside its window, apart from the pointers it keeps (each of
+// which it did not overlap), and a piece taken from an apart heap is apart.
+// So a heap's shadow holds no pointer twice and its pointers are a set of
+// disjoint eight-byte slots, which is all `Heap::Same` sees of it.
+
+fn Pointer::Apart(self e: Pointer, d: Pointer) → Type { (e.block ≠ d.block) ∨ ((e.at + 8 <= d.at) ∨ (d.at + 8 <= e.at)) }
+
+fn ShadowApart(shadow: List<Pointer>) → Type {
+    match shadow { Nil => True, Cons(e, rest) => Every(rest, λ (d: Pointer) => e.Apart(d)) ∧ ShadowApart(rest) }
+}
+
+fn Heap::Apart(self m: Heap) → Type { ShadowApart(m.shadow) }
+
+fn slots_apart(s, t: Slot) → Type { (s.at + 8 <= t.at) ∨ (t.at + 8 <= s.at) }
+
+fn SlotsApart(slots: List<Slot>) → Type {
+    match slots { Nil => True, Cons(s, rest) => EverySlot(rest, λ (t: Slot) => slots_apart(s, t)) ∧ SlotsApart(rest) }
+}
+
+// A piece's references are pairwise apart and lie inside its bytes.
+fn Piece::Apart(self piece: Piece) → Type { SlotsApart(piece.slots) ∧ EverySlot(piece.slots, λ (s: Slot) => s.at + 8 <= piece.bytes.len()) }
+
+theorem Piece::plain_apart(bytes: List<BitVec(8)>): Piece::plain(bytes).Apart() { ⟨trivial, trivial⟩ }
+
+theorem Piece::undefined_apart(n: Nat): Piece::undefined(n).Apart() { ⟨trivial, trivial⟩ }
+
+theorem Piece::reference_apart(target: Loc): Piece::reference(target).Apart() { ⟨⟨trivial, trivial⟩, ⟨omega(), trivial⟩⟩ }
+
+theorem every_of(P: Pointer → Type, shadow: List<Pointer>, each: (e: Pointer) → P(e)): Every(shadow, P) {
+    match shadow { Nil => trivial, Cons(e, rest) => ⟨each(e), every_of(P, rest, each)⟩ }
+}
+
+theorem every_append(P: Pointer → Type, xs, ys: List<Pointer>, left: Every(xs, P), right: Every(ys, P)): Every(xs ++ ys, P) {
+    (match xs as λ l => Every(l, P) → Every(l ++ ys, P) {
+        Nil => λ _ => right,
+        Cons(_, rest) => λ all => ⟨all.left, every_append(P, rest, ys, all.right, right)⟩,
+    })(left)
+}
+
+theorem every_filter(P: Pointer → Type, p: Pointer → Bool, shadow: List<Pointer>): Every(shadow, P) → Every(shadow.filter(p), P) {
+    match shadow {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ all => (match p(e) as λ v => Every(match v { True => Cons(e, rest.filter(p)), False => rest.filter(p) }, P) {
+            True => ⟨all.left, every_filter(P, p, rest, all.right)⟩,
+            False => every_filter(P, p, rest, all.right),
+        }),
+    }
+}
+
+theorem every_slot_map(P, Q: Slot → Type, f: (s: Slot) → P(s) → Q(s), slots: List<Slot>): EverySlot(slots, P) → EverySlot(slots, Q) {
+    match slots { Nil => λ _ => trivial, Cons(s, rest) => λ all => ⟨f(s, all.left), every_slot_map(P, Q, f, rest, all.right)⟩ }
+}
+
+theorem shadow_apart_append(xs, ys: List<Pointer>, cross: Every(xs, λ (e: Pointer) => Every(ys, λ (d: Pointer) => e.Apart(d))),
+    left: ShadowApart(xs), right: ShadowApart(ys)): ShadowApart(xs ++ ys) {
+    (match xs as λ l => Every(l, λ (e: Pointer) => Every(ys, λ (d: Pointer) => e.Apart(d))) → ShadowApart(l) → ShadowApart(l ++ ys) {
+        Nil => λ _ _ => right,
+        Cons(e, rest) => λ cr ap => ⟨every_append(λ (d: Pointer) => e.Apart(d), rest, ys, ap.left, cr.left), shadow_apart_append(rest, ys, cr.right, ap.right, right)⟩,
+    })(cross, left)
+}
+
+theorem shadow_apart_cleared(b, k, n: Nat, shadow: List<Pointer>): ShadowApart(shadow) → ShadowApart(cleared(shadow, b, k, n)) {
+    match shadow {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ apart => (match e.overlaps(b, k, n) as λ v =>
+                ShadowApart(match v { True => cleared(rest, b, k, n), False => Cons(e, cleared(rest, b, k, n)) }) {
+            True => shadow_apart_cleared(b, k, n, rest, apart.right),
+            False => ⟨every_cleared(λ (d: Pointer) => e.Apart(d), b, k, n, rest, apart.left), shadow_apart_cleared(b, k, n, rest, apart.right)⟩,
+        }),
+    }
+}
+
+theorem shadow_apart_filter(p: Pointer → Bool, shadow: List<Pointer>): ShadowApart(shadow) → ShadowApart(shadow.filter(p)) {
+    match shadow {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ apart => (match p(e) as λ v => ShadowApart(match v { True => Cons(e, rest.filter(p)), False => rest.filter(p) }) {
+            True => ⟨every_filter(λ (d: Pointer) => e.Apart(d), p, rest, apart.left), shadow_apart_filter(p, rest, apart.right)⟩,
+            False => shadow_apart_filter(p, rest, apart.right),
+        }),
+    }
+}
+
+theorem every_pointers_of(P: Pointer → Type, Q: Slot → Type, b, k: Nat, f: (s: Slot) → Q(s) → P(Pointer(b, k + s.at, s.target)), slots: List<Slot>):
+    EverySlot(slots, Q) → Every(pointers_of(slots, b, k), P) {
+    match slots { Nil => λ _ => trivial, Cons(s, rest) => λ all => ⟨f(s, all.left), every_pointers_of(P, Q, b, k, f, rest, all.right)⟩ }
+}
+
+theorem pointers_apart(b, k: Nat, slots: List<Slot>): SlotsApart(slots) → ShadowApart(pointers_of(slots, b, k)) {
+    match slots {
+        Nil => λ _ => trivial,
+        Cons(s, rest) => λ apart => ⟨every_pointers_of(λ (d: Pointer) => Pointer(b, k + s.at, s.target).Apart(d), λ (t: Slot) => slots_apart(s, t), b, k,
+                λ t h => match h { Inl(x) => Inr(Inl(omega(x))), Inr(x) => Inr(Inr(omega(x))) }, rest, apart.left),
+            pointers_apart(b, k, rest, apart.right)⟩,
+    }
+}
+
+// A pointer inside the window is apart from one the window does not overlap.
+theorem window_apart(b, k, n: Nat, s: Slot, inside: s.at + 8 <= n, d: Pointer, no: d.overlaps(b, k, n) = False): Pointer(b, k + s.at, s.target).Apart(d) {
+    match d.apart_of(b, k, n, no) {
+        Inl(differs) => Inl(differs),
+        Inr(Inl(below)) => Inr(Inr(omega(below))),
+        Inr(Inr(above)) => Inr(Inl(omega(above, inside))),
+    }
+}
+
+theorem Heap::placed_apart(self heap: Heap, loc: Loc, piece: Piece, apart: heap.Apart(), piece_apart: piece.Apart()): heap.placed(loc, piece).Apart() {
+    let b = loc.block;
+    let k = loc.offset;
+    let n = piece.bytes.len();
+    shadow_apart_append(pointers_of(piece.slots, b, k), cleared(heap.shadow, b, k, n),
+        every_pointers_of(λ (e: Pointer) => Every(cleared(heap.shadow, b, k, n), λ (d: Pointer) => e.Apart(d)), λ (s: Slot) => s.at + 8 <= n, b, k,
+            λ s inside => every_map(λ (d: Pointer) => d.overlaps(b, k, n) = False, λ (d: Pointer) => Pointer(b, k + s.at, s.target).Apart(d),
+                λ d no => window_apart(b, k, n, s, inside, d, no), cleared(heap.shadow, b, k, n), every_cleared_apart(b, k, n, heap.shadow)),
+            piece.slots, piece_apart.right),
+        pointers_apart(b, k, piece.slots, piece_apart.left), shadow_apart_cleared(b, k, n, heap.shadow, apart))
+}
+
+theorem Heap::put_apart(self heap: Heap, written: Nat → Bool, loc: Loc, piece: Piece, after: Heap, put: heap.put(written, loc, piece) = Some(after),
+    apart: heap.Apart(), piece_apart: piece.Apart()): after.Apart() {
+    j(heap.put_some(written, loc, piece, after, put).right.right, λ x _ => x.Apart(), heap.placed_apart(loc, piece, apart, piece_apart))
+}
+
+theorem within_parts(e: Pointer, b, k, n: Nat, w: e.within(b, k, n) = True): (e.block = b) ∧ ((k <= e.at) ∧ (e.at + 8 <= k + n)) {
+    let parts = Bool::and_true_parts(e.block.same(b), k.leb(e.at) && (e.at + 8).leb(k + n), w);
+    let range = Bool::and_true_parts(k.leb(e.at), (e.at + 8).leb(k + n), parts.right);
+    ⟨e.block.same_sound(b, parts.left), ⟨Nat::le_of_leb_eq(k, e.at, range.left), Nat::le_of_leb_eq(e.at + 8, k + n, range.right)⟩⟩
+}
+
+theorem every_slots_within(Q: Slot → Type, b, k, n: Nat, shadow: List<Pointer>):
+    Every(shadow, λ (d: Pointer) => d.within(b, k, n) = True → Q(Slot(d.at - k, d.target))) → EverySlot(slots_within(shadow, b, k, n), Q) {
+    match shadow {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ all => (match e.within(b, k, n) as λ v => (v = True → Q(Slot(e.at - k, e.target))) →
+                EverySlot(match v { True => Cons(Slot(e.at - k, e.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }, Q) {
+            True => λ q => ⟨q(refl), every_slots_within(Q, b, k, n, rest, all.right)⟩,
+            False => λ _ => every_slots_within(Q, b, k, n, rest, all.right),
+        })(all.left),
+    }
+}
+
+theorem slot_apart_of(e, d: Pointer, b, k, n: Nat, ew: e.within(b, k, n) = True, dw: d.within(b, k, n) = True, ap: e.Apart(d)):
+    slots_apart(Slot(e.at - k, e.target), Slot(d.at - k, d.target)) {
+    let pe = within_parts(e, b, k, n, ew);
+    let pd = within_parts(d, b, k, n, dw);
+    match ap {
+        Inl(differs) => false_elim(differs(trans(pe.left, sym(pd.left)))),
+        Inr(Inl(x)) => Inl(omega(x, pe.right.left, pd.right.left)),
+        Inr(Inr(x)) => Inr(omega(x, pe.right.left, pd.right.left)),
+    }
+}
+
+theorem slots_within_apart(b, k, n: Nat, shadow: List<Pointer>): ShadowApart(shadow) → SlotsApart(slots_within(shadow, b, k, n)) {
+    match shadow {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ apart => (match e.within(b, k, n) as λ v => e.within(b, k, n) = v →
+                SlotsApart(match v { True => Cons(Slot(e.at - k, e.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }) {
+            True => λ w => ⟨every_slots_within(λ (t: Slot) => slots_apart(Slot(e.at - k, e.target), t), b, k, n, rest,
+                    every_map(λ (d: Pointer) => e.Apart(d), λ (d: Pointer) => d.within(b, k, n) = True → slots_apart(Slot(e.at - k, e.target), Slot(d.at - k, d.target)),
+                        λ d ap dw => slot_apart_of(e, d, b, k, n, w, dw, ap), rest, apart.left)),
+                slots_within_apart(b, k, n, rest, apart.right)⟩,
+            False => λ _ => slots_within_apart(b, k, n, rest, apart.right),
+        })(refl),
+    }
+}
+
+theorem slots_within_inside(b, k, n: Nat, shadow: List<Pointer>): EverySlot(slots_within(shadow, b, k, n), λ (s: Slot) => s.at + 8 <= n) {
+    every_slots_within(λ (s: Slot) => s.at + 8 <= n, b, k, n, shadow,
+        every_of(λ (d: Pointer) => d.within(b, k, n) = True → Slot(d.at - k, d.target).at + 8 <= n, shadow, λ d w => {
+            let p = within_parts(d, b, k, n, w);
+            omega(p.right.left, p.right.right)
+        }))
+}
+
+// A piece taken from an apart heap is apart.
+theorem Heap::take_apart(self heap: Heap, loc: Loc, n: Nat, piece: Piece, taken: heap.take(loc, n) = Some(piece), apart: heap.Apart()): piece.Apart() {
+    let b = loc.block;
+    let k = loc.offset;
+    let facts = heap.take_some(loc, n, piece, taken);
+    let fits = heap.fits_parts(loc, n, facts.left).left;
+    let len: (heap.bytes(b).window(k, k + n).len() = k + n - k) = heap.bytes(b).len_window(k, k + n, omega(), fits);
+    j(facts.right, λ p _ => p.Apart(), ⟨slots_within_apart(b, k, n, heap.shadow, apart),
+        every_slot_map(λ (s: Slot) => s.at + 8 <= n, λ (s: Slot) => s.at + 8 <= heap.bytes(b).window(k, k + n).len(), λ s h => omega(h, len),
+            slots_within(heap.shadow, b, k, n), slots_within_inside(b, k, n, heap.shadow))⟩)
+}
+
+theorem Heap::copy_apart(self heap: Heap, written: Nat → Bool, target, source: Loc, n: Nat, after: Heap,
+    copied: heap.copy(written, target, source, n) = Some(after), apart: heap.Apart()): after.Apart() {
+    let facts = heap.copy_some(written, target, source, n, after, copied);
+    heap.put_apart(written, target, heap.piece(source, n), after, facts.right, apart, heap.take_apart(source, n, heap.piece(source, n), facts.left, apart))
+}
+
+theorem Heap::alloc_apart(self m: Heap, bytes: List<BitVec(8)>, apart: m.Apart()): (m.alloc(bytes)).Apart() {
+    shadow_apart_filter(λ (e: Pointer) => !e.block.same(m.blocks.len()), m.shadow, apart)
+}
+
+fn apart_config(c: Config) → Type { c.memory.Apart() }
+
+fn apart_heap(m: Heap) → Type { m.Apart() }
+
+theorem Instr::step_apart(self instr: Instr, blocks: Blocks, c: Config, apart: c.memory.Apart()):
+    EveryAnswer<Config>(apart_config, instr.step(blocks, c)) {
+    match instr {
+        Compute(node) => match node.pure() && node.defined(c.locals.words) { False => trivial, True => apart },
+        Load(_, _, _, _) => every_answer_any(apart_config, λ loc => every_answer_any(apart_config, λ x => apart)),
+        Store(bytes, view, _, value) => every_answer_any(apart_config, λ loc =>
+            every_answer_then(apart_heap, apart_config,
+                every_answer_of(apart_heap, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                    λ after stored => c.memory.put_apart(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))), after, stored,
+                        apart, Piece::plain_apart(low_bytes(bytes, c.locals.view(view, value))))),
+                λ m h => h)),
+        LoadRef(_, _) => every_answer_any(apart_config, λ loc => every_answer_any(apart_config, λ target => apart)),
+        StoreRef(_, _) => every_answer_any(apart_config, λ loc => every_answer_any(apart_config, λ target =>
+            every_answer_then(apart_heap, apart_config,
+                every_answer_of(apart_heap, c.memory.put(blocks.written, loc, Piece::reference(target)),
+                    λ after stored => c.memory.put_apart(blocks.written, loc, Piece::reference(target), after, stored, apart, Piece::reference_apart(target))),
+                λ m h => h))),
+        Offset(_, _, _) => every_answer_any(apart_config, λ loc => apart),
+        Copy(_, _, length) => every_answer_any(apart_config, λ to => every_answer_any(apart_config, λ from =>
+            every_answer_then(apart_heap, apart_config,
+                every_answer_of(apart_heap, c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()),
+                    λ after copied => c.memory.copy_apart(blocks.written, to, from, c.locals.word(length).toNat(), after, copied, apart)),
+                λ m h => h))),
+        Alloc(_, length, fill) => c.memory.alloc_apart(alloc_bytes(c.locals, length, fill), apart),
+    }
+}
+
+theorem run_instrs_apart(blocks: Blocks, instrs: List<Instr>): (c: Config) → c.memory.Apart() →
+    EveryAnswer<Config>(apart_config, run_instrs(blocks, instrs, c)) {
+    match instrs {
+        Nil => λ c apart => apart,
+        Cons(instr, rest) => λ c apart => every_answer_then(apart_config, apart_config, instr.step_apart(blocks, c, apart),
+            λ after h => run_instrs_apart(blocks, rest, after, h)),
+    }
+}
+
+theorem put_kept_apart(m: Heap, blocks: Blocks, loc: Loc, piece: Piece, io: Io, apart: m.Apart(), piece_apart: piece.Apart()):
+    RanAll<Heap>(apart_heap, Ran::of(m.put(blocks.written, loc, piece), io)) {
+    ran_all_of(apart_heap, io, every_answer_of(apart_heap, m.put(blocks.written, loc, piece),
+        λ after put => m.put_apart(blocks.written, loc, piece, after, put, apart, piece_apart)))
+}
+
+theorem SysCall::run_apart(self call: SysCall, blocks: Blocks, c: Config, apart: c.memory.Apart()): RanAll<Config>(apart_config, call.run(blocks, c)) {
+    match call {
+        Read(fd, _, len, result) => ran_all_of_any(apart_config, λ loc => {
+            let n = c.locals.word(len).toNat();
+            match c.memory.open(blocks, loc, n) {
+                False => trivial,
+                True => match c.io.world(c.io.past, ReadCmd(c.locals.word(fd), n)) as λ answer =>
+                        RanAll<Config>(apart_config, read_landed(blocks, c, c.locals.word(fd), loc, n, result, answer)) {
+                    ReadBytes(bytes) => ran_all_then(apart_heap, apart_config,
+                        put_kept_apart(c.memory, blocks, loc, Piece::plain(bytes.take(n)), c.io, apart, Piece::plain_apart(bytes.take(n))), λ m h => h),
+                    ReadFailed(_) => ran_all_then(apart_heap, apart_config,
+                        put_kept_apart(c.memory, blocks, loc, Piece::undefined(n), c.io, apart, Piece::undefined_apart(n)), λ m h => h),
+                },
+            }
+        }),
+        Write(fd, _, _, _) => ran_all_of_any(apart_config, λ loc => ran_all_of_any(apart_config, λ bytes =>
+            match c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)) {
+                Wrote(_) => apart,
+                WriteFailed(_) => apart,
+            })),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `Heap::Same` is a congruence for the operations
+//
+// Heaps alike read alike: a take of each answers pieces alike (the same
+// bytes and flags, the same references in whatever order), and a put of
+// pieces alike into each answers heaps alike. A heap is read only through
+// its blocks' bytes, its flags and which pointers its shadow holds, and the
+// operations ask of the shadow only membership (`cut`, `cleared`,
+// `slots_within`), so no apartness is needed here. (A new block is not one:
+// it is numbered by the heap's block count, which heaps alike need not
+// share.)
+
+// The same bytes and flags, and the same references.
+fn Piece::Same(self p: Piece, q: Piece) → Type {
+    (q.bytes = p.bytes) ∧ ((q.undefined = p.undefined) ∧ ((s: Slot) → (Mem(s, p.slots) → Mem(s, q.slots)) ∧ (Mem(s, q.slots) → Mem(s, p.slots))))
+}
+
+fn piece_same() → Piece → Piece → Type { λ (p: Piece) (q: Piece) => p.Same(q) }
+
+fn heap_same() → Heap → Heap → Type { λ (a: Heap) (b: Heap) => a.Same(b) }
+
+theorem Piece::same_refl(self p: Piece): p.Same(p) { ⟨refl, ⟨refl, λ s => ⟨λ m => m, λ m => m⟩⟩⟩ }
+
+theorem bool_eq_of_true(x, y: Bool, to: x = True → y = True, back: y = True → x = True): y = x {
+    (match x as λ v => (v = True → y = True) → (y = True → v = True) → y = v {
+        True => λ t _ => t(refl),
+        False => λ _ b => (match y as λ u => (u = True → False = True) → u = False { True => λ h => absurd(h(refl)), False => λ _ => refl })(b),
+    })(to, back)
+}
+
+theorem cut_of_mem(b, k, n: Nat, e: Pointer, shadow: List<Pointer>): Mem(e, shadow) → e.cuts(b, k, n) = True → cut(shadow, b, k, n) = True {
+    match shadow {
+        Nil => λ m _ => false_elim(m),
+        Cons(d, rest) => λ m h => Bool::or_true_iff(d.cuts(b, k, n), cut(rest, b, k, n)).mpr(match m {
+            Inl(here) => Inl(j(here, λ x _ => x.cuts(b, k, n) = True, h)),
+            Inr(there) => Inr(cut_of_mem(b, k, n, e, rest, there, h)),
+        }),
+    }
+}
+
+theorem mem_of_cut(b, k, n: Nat, shadow: List<Pointer>): cut(shadow, b, k, n) = True → Exists<Pointer>(λ e => Mem(e, shadow) ∧ (e.cuts(b, k, n) = True)) {
+    match shadow {
+        Nil => λ h => absurd(h),
+        Cons(d, rest) => λ h => match Bool::or_true_parts(d.cuts(b, k, n), cut(rest, b, k, n), h) {
+            Inl(here) => Exists(d, ⟨Inl(refl), here⟩),
+            Inr(there) => {
+                let got = mem_of_cut(b, k, n, rest, there);
+                Exists(got.witness, ⟨Inr(got.proof.left), got.proof.right⟩)
+            },
+        },
+    }
+}
+
+// Shadows holding the same pointers cut alike.
+theorem cut_same(b, k, n: Nat, s1, s2: List<Pointer>, to: (e: Pointer) → Mem(e, s1) → Mem(e, s2), back: (e: Pointer) → Mem(e, s2) → Mem(e, s1)):
+    cut(s2, b, k, n) = cut(s1, b, k, n) {
+    bool_eq_of_true(cut(s1, b, k, n), cut(s2, b, k, n),
+        λ h => {
+            let got = mem_of_cut(b, k, n, s1, h);
+            cut_of_mem(b, k, n, got.witness, s2, to(got.witness, got.proof.left), got.proof.right)
+        },
+        λ h => {
+            let got = mem_of_cut(b, k, n, s2, h);
+            cut_of_mem(b, k, n, got.witness, s1, back(got.witness, got.proof.left), got.proof.right)
+        })
+}
+
+theorem Heap::same_fits(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, n: Nat): b.fits(loc, n) = a.fits(loc, n) {
+    eq2(λ (x: List<BitVec(8)>) (y: Bool) => (loc.offset + n).leb(x.len()) && !y, same.left(loc.block),
+        cut_same(loc.block, loc.offset, n, a.shadow, b.shadow, λ e => (same.right.right(e)).left, λ e => (same.right.right(e)).right))
+}
+
+theorem Heap::same_flags_at(self a: Heap, b: Heap, same: a.Same(b), c, n: Nat): (k: Nat) → b.flags_at(c, k, n) = a.flags_at(c, k, n) {
+    match n {
+        Zero => λ k => refl,
+        Succ(m) => λ k => eq2(λ (x: Bool) (y: List<Bool>) => Cons(x, y), same.right.left(c, k), a.same_flags_at(b, same, c, m, k + 1)),
+    }
+}
+
+theorem mem_slots_within(b, k, n: Nat, s: Slot, shadow: List<Pointer>): Mem(s, slots_within(shadow, b, k, n)) →
+    Exists<Pointer>(λ e => Mem(e, shadow) ∧ ((e.within(b, k, n) = True) ∧ (s = Slot(e.at - k, e.target)))) {
+    match shadow {
+        Nil => λ m => false_elim(m),
+        Cons(e, rest) => (match e.within(b, k, n) as λ v => e.within(b, k, n) = v →
+                Mem(s, match v { True => Cons(Slot(e.at - k, e.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }) →
+                Exists<Pointer>(λ d => Mem(d, Cons(e, rest)) ∧ ((d.within(b, k, n) = True) ∧ (s = Slot(d.at - k, d.target)))) {
+            True => λ w m => match m {
+                Inl(here) => Exists(e, ⟨Inl(refl), ⟨w, here⟩⟩),
+                Inr(there) => {
+                    let got = mem_slots_within(b, k, n, s, rest, there);
+                    Exists(got.witness, ⟨Inr(got.proof.left), got.proof.right⟩)
+                },
+            },
+            False => λ _ m => {
+                let got = mem_slots_within(b, k, n, s, rest, m);
+                Exists(got.witness, ⟨Inr(got.proof.left), got.proof.right⟩)
+            },
+        })(refl),
+    }
+}
+
+theorem slots_within_mem(b, k, n: Nat, e: Pointer, shadow: List<Pointer>): Mem(e, shadow) → e.within(b, k, n) = True →
+    Mem(Slot(e.at - k, e.target), slots_within(shadow, b, k, n)) {
+    match shadow {
+        Nil => λ m _ => false_elim(m),
+        Cons(d, rest) => λ m w => match m {
+            Inl(here) => {
+                let dw: (d.within(b, k, n) = True) = j(here, λ x _ => x.within(b, k, n) = True, w);
+                j(sym(here), λ x _ => Mem(Slot(x.at - k, x.target), slots_within(Cons(d, rest), b, k, n)),
+                    (match d.within(b, k, n) as λ v => d.within(b, k, n) = v →
+                            Mem(Slot(d.at - k, d.target), match v { True => Cons(Slot(d.at - k, d.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }) {
+                        True => λ _ => Inl(refl),
+                        False => λ no => absurd(trans(sym(no), dw)),
+                    })(refl))
+            },
+            Inr(there) => (match d.within(b, k, n) as λ v =>
+                    Mem(Slot(e.at - k, e.target), match v { True => Cons(Slot(d.at - k, d.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }) {
+                True => Inr(slots_within_mem(b, k, n, e, rest, there, w)),
+                False => slots_within_mem(b, k, n, e, rest, there, w),
+            }),
+        },
+    }
+}
+
+theorem slots_within_same(b, k, n: Nat, s1, s2: List<Pointer>, to: (e: Pointer) → Mem(e, s1) → Mem(e, s2), s: Slot,
+    m: Mem(s, slots_within(s1, b, k, n))): Mem(s, slots_within(s2, b, k, n)) {
+    let got = mem_slots_within(b, k, n, s, s1, m);
+    j(sym(got.proof.right.right), λ x _ => Mem(x, slots_within(s2, b, k, n)),
+        slots_within_mem(b, k, n, got.witness, s2, to(got.witness, got.proof.left), got.proof.right.left))
+}
+
+theorem Heap::same_piece(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, n: Nat): a.piece(loc, n).Same(b.piece(loc, n)) {
+    let blk = loc.block;
+    let k = loc.offset;
+    ⟨cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ xs => xs.window(k, k + n), same.left(blk)), ⟨a.same_flags_at(b, same, blk, n, k),
+        λ s => ⟨slots_within_same(blk, k, n, a.shadow, b.shadow, λ e => (same.right.right(e)).left, s),
+            slots_within_same(blk, k, n, b.shadow, a.shadow, λ e => (same.right.right(e)).right, s)⟩⟩⟩
+}
+
+// Takes of heaps alike answer pieces alike.
+theorem Heap::take_same(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, n: Nat): Related<Piece>(piece_same(), a.take(loc, n), b.take(loc, n)) {
+    j(sym(a.same_fits(b, same, loc, n)), λ v _ => Related<Piece>(piece_same(), a.take(loc, n), match v { False => None, True => Some(b.piece(loc, n)) }),
+        match a.fits(loc, n) as λ v => Related<Piece>(piece_same(), match v { False => None, True => Some(a.piece(loc, n)) },
+                match v { False => None, True => Some(b.piece(loc, n)) }) {
+            False => trivial,
+            True => a.same_piece(b, same, loc, n),
+        })
+}
+
+theorem mem_pointers_of(b, k: Nat, e: Pointer, slots: List<Slot>): Mem(e, pointers_of(slots, b, k)) →
+    Exists<Slot>(λ s => Mem(s, slots) ∧ (e = Pointer(b, k + s.at, s.target))) {
+    match slots {
+        Nil => λ m => false_elim(m),
+        Cons(s, rest) => λ m => match m {
+            Inl(here) => Exists(s, ⟨Inl(refl), here⟩),
+            Inr(there) => {
+                let got = mem_pointers_of(b, k, e, rest, there);
+                Exists(got.witness, ⟨Inr(got.proof.left), got.proof.right⟩)
+            },
+        },
+    }
+}
+
+theorem pointers_of_mem(b, k: Nat, s: Slot, slots: List<Slot>): Mem(s, slots) → Mem(Pointer(b, k + s.at, s.target), pointers_of(slots, b, k)) {
+    match slots {
+        Nil => λ m => false_elim(m),
+        Cons(t, rest) => λ m => match m {
+            Inl(here) => Inl(cong_fn<Slot, Pointer>(λ x => Pointer(b, k + x.at, x.target), here)),
+            Inr(there) => Inr(pointers_of_mem(b, k, s, rest, there)),
+        },
+    }
+}
+
+theorem mem_cleared(b, k, n: Nat, e: Pointer, shadow: List<Pointer>): Mem(e, cleared(shadow, b, k, n)) → Mem(e, shadow) ∧ (e.overlaps(b, k, n) = False) {
+    match shadow {
+        Nil => λ m => false_elim(m),
+        Cons(d, rest) => (match d.overlaps(b, k, n) as λ v => d.overlaps(b, k, n) = v →
+                Mem(e, match v { True => cleared(rest, b, k, n), False => Cons(d, cleared(rest, b, k, n)) }) →
+                Mem(e, Cons(d, rest)) ∧ (e.overlaps(b, k, n) = False) {
+            True => λ _ m => {
+                let ih = mem_cleared(b, k, n, e, rest, m);
+                ⟨Inr(ih.left), ih.right⟩
+            },
+            False => λ no m => match m {
+                Inl(here) => ⟨Inl(here), j(sym(here), λ x _ => x.overlaps(b, k, n) = False, no)⟩,
+                Inr(there) => {
+                    let ih = mem_cleared(b, k, n, e, rest, there);
+                    ⟨Inr(ih.left), ih.right⟩
+                },
+            },
+        })(refl),
+    }
+}
+
+theorem cleared_mem(b, k, n: Nat, e: Pointer, shadow: List<Pointer>): Mem(e, shadow) → e.overlaps(b, k, n) = False → Mem(e, cleared(shadow, b, k, n)) {
+    match shadow {
+        Nil => λ m _ => false_elim(m),
+        Cons(d, rest) => λ m no => match m {
+            Inl(here) => {
+                let dno: (d.overlaps(b, k, n) = False) = j(here, λ x _ => x.overlaps(b, k, n) = False, no);
+                (match d.overlaps(b, k, n) as λ v => d.overlaps(b, k, n) = v →
+                        Mem(e, match v { True => cleared(rest, b, k, n), False => Cons(d, cleared(rest, b, k, n)) }) {
+                    True => λ yes => absurd(trans(sym(yes), dno)),
+                    False => λ _ => Inl(here),
+                })(refl)
+            },
+            Inr(there) => (match d.overlaps(b, k, n) as λ v => Mem(e, match v { True => cleared(rest, b, k, n), False => Cons(d, cleared(rest, b, k, n)) }) {
+                True => cleared_mem(b, k, n, e, rest, there, no),
+                False => Inr(cleared_mem(b, k, n, e, rest, there, no)),
+            }),
+        },
+    }
+}
+
+// What a put leaves in the shadow depends on which pointers and slots there
+// are, not their order.
+theorem placed_shadow_mem(b, k, n: Nat, slots1, slots2: List<Slot>, sh1, sh2: List<Pointer>, ss: (s: Slot) → Mem(s, slots1) → Mem(s, slots2),
+    es: (e: Pointer) → Mem(e, sh1) → Mem(e, sh2), e: Pointer, m: Mem(e, pointers_of(slots1, b, k) ++ cleared(sh1, b, k, n))):
+    Mem(e, pointers_of(slots2, b, k) ++ cleared(sh2, b, k, n)) {
+    match pointers_of(slots1, b, k).mem_append(cleared(sh1, b, k, n), e, m) {
+        Inl(inp) => {
+            let got = mem_pointers_of(b, k, e, slots1, inp);
+            pointers_of(slots2, b, k).mem_append_l(cleared(sh2, b, k, n), e,
+                j(sym(got.proof.right), λ x _ => Mem(x, pointers_of(slots2, b, k)), pointers_of_mem(b, k, got.witness, slots2, ss(got.witness, got.proof.left))))
+        },
+        Inr(inc) => {
+            let got = mem_cleared(b, k, n, e, sh1, inc);
+            pointers_of(slots2, b, k).mem_append_r(cleared(sh2, b, k, n), e, cleared_mem(b, k, n, e, sh2, es(e, got.left), got.right))
+        },
+    }
+}
+
+// Pieces alike placed alike into heaps alike, where they fit.
+theorem Heap::placed_same(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, p, q: Piece, alike: p.Same(q),
+    fits: loc.offset + p.bytes.len() <= a.bytes(loc.block).len()): a.placed(loc, p).Same(b.placed(loc, q)) {
+    let blk = loc.block;
+    let k = loc.offset;
+    let lens: (q.bytes.len() = p.bytes.len()) = cong_fn<List<BitVec(8)>, Nat>(λ xs => xs.len(), alike.left);
+    let blens: (b.bytes(blk).len() = a.bytes(blk).len()) = cong_fn<List<BitVec(8)>, Nat>(λ xs => xs.len(), same.left(blk));
+    let fits2: (loc.offset + q.bytes.len() <= b.bytes(loc.block).len()) = omega(fits, lens, blens);
+    let bytes = λ (c: Nat) => trans(b.placed_bytes(loc, q, fits2, c),
+        trans(match c.same(blk) as λ v => (match v { True => b.bytes(blk).put_window(k, q.bytes), False => b.bytes(c) }) =
+                (match v { True => a.bytes(blk).put_window(k, p.bytes), False => a.bytes(c) }) {
+                True => eq2(λ (x: List<BitVec(8)>) (y: List<BitVec(8)>) => x.put_window(k, y), same.left(blk), alike.left),
+                False => same.left(c),
+            },
+            sym(a.placed_bytes(loc, p, fits, c))));
+    let undefined = λ (c: Nat) (i: Nat) => trans(b.placed_undefined_at(loc, q, c, i),
+        trans(j(sym(lens), λ x _ => (match within(blk, k, x, c, i) as λ _ => Bool { True => undefined_at(q.undefined, i - k), False => b.undefined(c, i) }) =
+                (match within(blk, k, p.bytes.len(), c, i) as λ _ => Bool { True => undefined_at(p.undefined, i - k), False => a.undefined(c, i) }),
+                match within(blk, k, p.bytes.len(), c, i) as λ v => (match v as λ _ => Bool { True => undefined_at(q.undefined, i - k), False => b.undefined(c, i) }) =
+                        (match v as λ _ => Bool { True => undefined_at(p.undefined, i - k), False => a.undefined(c, i) }) {
+                    True => cong_fn<List<Bool>, Bool>(λ u => undefined_at(u, i - k), alike.right.left),
+                    False => same.right.left(c, i),
+                }),
+            sym(a.placed_undefined_at(loc, p, c, i))));
+    let shadow: ((e: Pointer) → (Mem(e, a.placed(loc, p).shadow) → Mem(e, b.placed(loc, q).shadow)) ∧
+            (Mem(e, b.placed(loc, q).shadow) → Mem(e, a.placed(loc, p).shadow))) = λ e => ⟨
+        λ (m: Mem(e, pointers_of(p.slots, blk, k) ++ cleared(a.shadow, blk, k, p.bytes.len()))) =>
+            j(sym(lens), λ x _ => Mem(e, pointers_of(q.slots, blk, k) ++ cleared(b.shadow, blk, k, x)),
+                placed_shadow_mem(blk, k, p.bytes.len(), p.slots, q.slots, a.shadow, b.shadow, λ s => (alike.right.right(s)).left,
+                    λ d => (same.right.right(d)).left, e, m)),
+        λ (m: Mem(e, pointers_of(q.slots, blk, k) ++ cleared(b.shadow, blk, k, q.bytes.len()))) =>
+            placed_shadow_mem(blk, k, p.bytes.len(), q.slots, p.slots, b.shadow, a.shadow, λ s => (alike.right.right(s)).right,
+                λ d => (same.right.right(d)).right, e, j(lens, λ x _ => Mem(e, pointers_of(q.slots, blk, k) ++ cleared(b.shadow, blk, k, x)), m))⟩;
+    ⟨bytes, ⟨undefined, shadow⟩⟩
+}
+
+// Puts of pieces alike into heaps alike answer heaps alike.
+theorem Heap::put_same(self a: Heap, b: Heap, same: a.Same(b), written: Nat → Bool, loc: Loc, p, q: Piece, alike: p.Same(q)):
+    Related<Heap>(heap_same(), a.put(written, loc, p), b.put(written, loc, q)) {
+    let lens: (q.bytes.len() = p.bytes.len()) = cong_fn<List<BitVec(8)>, Nat>(λ xs => xs.len(), alike.left);
+    let fits: (b.fits(loc, q.bytes.len()) = a.fits(loc, p.bytes.len())) =
+        trans(cong_fn<Nat, Bool>(λ x => b.fits(loc, x), lens), a.same_fits(b, same, loc, p.bytes.len()));
+    j(sym(cong_fn<Bool, Bool>(λ v => written(loc.block) && v, fits)), λ v _ =>
+            Related<Heap>(heap_same(), a.put(written, loc, p), match v { False => None, True => Some(b.placed(loc, q)) }),
+        (match written(loc.block) && a.fits(loc, p.bytes.len()) as λ v => (written(loc.block) && a.fits(loc, p.bytes.len())) = v →
+                Related<Heap>(heap_same(), match v { False => None, True => Some(a.placed(loc, p)) }, match v { False => None, True => Some(b.placed(loc, q)) }) {
+            False => λ _ => trivial,
+            True => λ both => a.placed_same(b, same, loc, p, q, alike,
+                a.fits_parts(loc, p.bytes.len(), Bool::and_true_parts(written(loc.block), a.fits(loc, p.bytes.len()), both).right).left),
+        })(refl))
+}
+
+// So a copy between heaps alike answers heaps alike.
+theorem Heap::copy_same(self a: Heap, b: Heap, same: a.Same(b), written: Nat → Bool, target, source: Loc, n: Nat):
+    Related<Heap>(heap_same(), a.copy(written, target, source, n), b.copy(written, target, source, n)) {
+    related_then(piece_same(), heap_same(), a.take_same(b, same, source, n), k := λ (p: Piece) => a.put(written, target, p),
+        k2 := λ (q: Piece) => b.put(written, target, q), each := λ p q alike => a.put_same(b, same, written, target, p, q, alike))
+}
+
+// Pieces alike are plain alike.
+theorem Piece::same_plain_bytes(self p: Piece, q: Piece, alike: p.Same(q)): q.plain_bytes() = p.plain_bytes() {
+    (match p.slots as λ ps => ((s: Slot) → (Mem(s, ps) → Mem(s, q.slots)) ∧ (Mem(s, q.slots) → Mem(s, ps))) →
+            q.plain_bytes() = (match ps { Nil => match none_set(p.undefined) { True => Some(p.bytes), False => None }, Cons(_, _) => None }) {
+        Nil => λ slots => (match q.slots as λ qs => ((s: Slot) → (Mem(s, Nil<Slot>) → Mem(s, qs)) ∧ (Mem(s, qs) → Mem(s, Nil<Slot>))) →
+                (match qs { Nil => match none_set(q.undefined) { True => Some(q.bytes), False => None }, Cons(_, _) => None }) =
+                    (match none_set(p.undefined) { True => Some(p.bytes), False => None }) {
+            Nil => λ _ => eq2(λ (u: List<Bool>) (bs: List<BitVec(8)>) => match none_set(u) { True => Some(bs), False => None }, alike.right.left, alike.left),
+            Cons(t, _) => λ iff => false_elim((iff(t)).right(Inl(refl))),
+        })(slots),
+        Cons(s, rest) => λ slots => (match q.slots as λ qs => ((t: Slot) → (Mem(t, Cons(s, rest)) → Mem(t, qs)) ∧ (Mem(t, qs) → Mem(t, Cons(s, rest)))) →
+                (match qs as λ _ => Option<List<BitVec(8)>> { Nil => match none_set(q.undefined) { True => Some(q.bytes), False => None }, Cons(_, _) => None }) = None {
+            Nil => λ iff => false_elim((iff(s)).left(Inl(refl))),
+            Cons(_, _) => λ _ => refl,
+        })(slots),
+    })(alike.right.right)
+}
+
+// So reads and loads of heaps alike answer alike.
+theorem Heap::read_bytes_same(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, n: Nat): b.read_bytes(loc, n) = a.read_bytes(loc, n) {
+    j(sym(a.same_fits(b, same, loc, n)), λ v _ =>
+            (match (match v as λ _ => Option<Piece> { False => None, True => Some(b.piece(loc, n)) }) as λ _ => Option<List<BitVec(8)>> { None => None, Some(piece) => piece.plain_bytes() }) = a.read_bytes(loc, n),
+        match a.fits(loc, n) as λ v => (match (match v as λ _ => Option<Piece> { False => None, True => Some(b.piece(loc, n)) }) as λ _ => Option<List<BitVec(8)>> { None => None, Some(piece) => piece.plain_bytes() }) =
+                (match (match v as λ _ => Option<Piece> { False => None, True => Some(a.piece(loc, n)) }) as λ _ => Option<List<BitVec(8)>> { None => None, Some(piece) => piece.plain_bytes() }) {
+            False => refl,
+            True => a.piece(loc, n).same_plain_bytes(b.piece(loc, n), a.same_piece(b, same, loc, n)),
+        })
+}
+
+theorem Heap::load_same(self a: Heap, b: Heap, same: a.Same(b), loc: Loc, n: Nat): b.load(loc, n) = a.load(loc, n) {
+    cong_fn<Option<List<BitVec(8)>>, Option<BitVec(64)>>(λ o => match o { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }, a.read_bytes_same(b, same, loc, n))
+}
