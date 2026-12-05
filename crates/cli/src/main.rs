@@ -1539,7 +1539,29 @@ fn build_worker(opts: &Opts) -> ExitCode {
     let mut given = std::collections::HashSet::new();
     let mut unchecked = std::collections::HashSet::new();
     let mut rejected = rejected.as_ref().and_then(|r| r.message());
+    let file_stamp = |p: &Path| {
+        std::fs::metadata(p).ok().map(|m| (m.modified().ok(), m.len()))
+    };
+    let entries_path = opts.cache_dir.join("entries-v1.tsv");
+    let journal_path = opts.cache_dir.join("entries-v1.d");
+    let mut entries_stamp = file_stamp(&entries_path);
+    let mut journal_stamp = file_stamp(&journal_path);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let cur_entries = file_stamp(&entries_path);
+        let cur_journal = file_stamp(&journal_path);
+        if cur_entries != entries_stamp {
+            if let Ok(loaded) = heather_cache::store::Store::load(
+                opts.cache_dir.clone(),
+                heather_cache::KERNEL_SEMANTICS,
+            ) {
+                cache.merge_store(loaded);
+            }
+            entries_stamp = cur_entries;
+            journal_stamp = cur_journal;
+        } else if cur_journal != journal_stamp {
+            cache.refresh_journal();
+            journal_stamp = cur_journal;
+        }
         let path = line.as_str();
         if let Some(message) = rejected.take() {
             eprintln!("{message}");
@@ -1582,6 +1604,9 @@ fn build_worker(opts: &Opts) -> ExitCode {
         }
         if let Err(e) = cache.save() {
             eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
+        } else {
+            entries_stamp = file_stamp(&entries_path);
+            journal_stamp = file_stamp(&journal_path);
         }
         let (cpu_ms, rss_kb) = process_use();
         let mut out = std::io::stdout().lock();

@@ -331,10 +331,11 @@ export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "") 
   return availableKib;
 }
 
-export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurrent = "") {
+export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurrent = "", extraReserveKib = 0) {
   const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
+  const reserveKib = RESERVE_KIB + extraReserveKib;
   const memoryJobs = availableKib !== null
-    ? Math.max(1, Math.floor((availableKib - RESERVE_KIB) / BUDGET_KIB))
+    ? Math.max(1, Math.floor((availableKib - reserveKib) / BUDGET_KIB))
     : 1;
   // libtest itself gets two threads, so don't create more runnable test
   // threads than the CPUs the process is actually allowed to use. One
@@ -357,7 +358,7 @@ export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurre
     requestedJobs,
     memoryJobs,
     cpuJobs,
-    reserveKib: RESERVE_KIB,
+    reserveKib,
     automatic: requested === "auto",
   };
 }
@@ -711,8 +712,15 @@ function merge(total, result) {
 // RAM without ever auto-spawning a daemon trapped inside a child's 6 GiB / 300 s
 // rlimits. The daemon itself still runs under an explicit address-space cap and
 // `core=0`, and is stopped cleanly when the runner exits.
-const DAEMON_MIN_AVAIL_KIB = 10 * 1024 * 1024;
-const DAEMON_MIN_LIMIT_KIB = 16 * 1024 * 1024;
+// Require generous free RAM before starting the suite daemon, account for
+// both the daemon's working set (DAEMON_BUDGET_KIB) and extra host headroom
+// (DAEMON_HOST_EXTRA_RESERVE_KIB) when sizing target jobs, and give the
+// daemon enough virtual address space (18–24 GiB) so mimalloc's per-thread
+// virtual reservations never falsely crash a healthy ~3–4 GiB RSS daemon.
+const DAEMON_MIN_AVAIL_KIB = 16 * 1024 * 1024;
+const DAEMON_BUDGET_KIB = 6 * 1024 * 1024;
+const DAEMON_HOST_EXTRA_RESERVE_KIB = 4 * 1024 * 1024;
+const DAEMON_MIN_LIMIT_KIB = 18 * 1024 * 1024;
 const DAEMON_MAX_LIMIT_KIB = 24 * 1024 * 1024;
 
 export function suiteDaemonConfig({
@@ -739,14 +747,20 @@ export function suiteDaemonConfig({
   const limitKib = availableKib === null
     ? DAEMON_MIN_LIMIT_KIB
     : Math.min(DAEMON_MAX_LIMIT_KIB, Math.max(DAEMON_MIN_LIMIT_KIB, availableKib - RESERVE_KIB));
-  const workers = Math.min(Math.max(2, jobs), 8);
-  return { limitKib, workers };
+  const extraReserveKib = DAEMON_BUDGET_KIB + DAEMON_HOST_EXTRA_RESERVE_KIB;
+  // Scale daemon workers with available RAM and target concurrency: 4 workers
+  // on moderately loaded hosts, growing up to 7 when >=24 GiB is available so
+  // concurrent native targets don't queue behind a narrow daemon pool.
+  const maxWorkers = availableKib !== null && availableKib < 24 * 1024 * 1024 ? 4 : 7;
+  const workers = Math.min(Math.max(2, jobs), maxWorkers);
+  return { limitKib, workers, extraReserveKib };
 }
 
 async function startSuiteDaemon(heather, config) {
   const socket = join(tmpdir(), `heather-suite-daemon-${process.pid}-${Date.now()}.sock`);
   rmSync(socket, { force: true });
   let exited = false;
+  let stopped = false;
   const child = spawn("bash", ["--noprofile", "--norc", "-c",
     `ulimit -c 0; ulimit -v ${config.limitKib}; exec "$@"`,
     "heather-suite-daemon", heather, "daemon", "--quiet", "--socket", socket, "--idle-secs", "1800"], {
@@ -754,13 +768,18 @@ async function startSuiteDaemon(heather, config) {
     env: { ...process.env, HEATHER_DAEMON_WORKERS: process.env.HEATHER_DAEMON_WORKERS || String(config.workers) },
     stdio: "ignore",
   });
-  child.on("exit", () => { exited = true; });
+  child.on("exit", (code, signal) => {
+    exited = true;
+    rmSync(socket, { force: true });
+    if (!stopped) {
+      console.error(`[suite daemon exited unexpectedly: code=${code ?? "none"}, signal=${signal ?? "none"}]`);
+    }
+  });
   const deadline = Date.now() + 5000;
   while (!exited && Date.now() < deadline) {
     if (existsSync(socket)) break;
     await new Promise((r) => setTimeout(r, 25));
   }
-  let stopped = false;
   const stop = () => {
     if (stopped) return;
     stopped = true;
@@ -801,20 +820,33 @@ async function main() {
   try { meminfo = readFileSync("/proc/meminfo", "utf8"); } catch {}
   const cgroupMax = readOwnCgroupValue("memory.max");
   const cgroupCurrent = readOwnCgroupValue("memory.current");
-  const bounds = jobBounds(jobsRequested, meminfo, availableParallelism(), cgroupMax, cgroupCurrent);
-  const jobs = bounds.jobs;
   const history = loadHistory(timingsPath);
-  const artifacts = parseArtifacts(readFileSync(manifest, "utf8"));
+  const manifestText = readFileSync(manifest, "utf8");
+  const artifacts = parseArtifacts(manifestText);
   const members = membersPath ? parseMembers(readFileSync(membersPath, "utf8")) : new Map();
   const targets = orderTargets(expandFamilies(artifacts, libtestArgs, members), history);
   // The pr lane's selection may leave a family no member its skips keep.
   if (!targets.length && !membersPath) throw new Error("Cargo manifest contained no test executables");
+  const heather = binaryOf(manifestText, "heather");
+  const probeDaemon = suiteDaemonConfig({ heather, targets, jobs: 4, meminfo, cgroupMax, cgroupCurrent });
+  const bounds = jobBounds(
+    jobsRequested,
+    meminfo,
+    availableParallelism(),
+    cgroupMax,
+    cgroupCurrent,
+    probeDaemon ? probeDaemon.extraReserveKib : 0,
+  );
+  const jobs = bounds.jobs;
+  const daemonConfig = probeDaemon
+    ? suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent })
+    : null;
   console.log(`\n== test targets: ${targets.length} (${artifacts.length} binaries), ${jobs}-way bound (${jobs * LIMIT_KIB / 1024 / 1024} GiB maximum child address space) ==`);
   const reserveGib = (bounds.reserveKib / 1024 / 1024).toFixed(1);
   if (bounds.automatic) {
-    console.log(`automatic bound: memory ${bounds.memoryJobs}, CPU ${bounds.cpuJobs}; reserving ${reserveGib} GiB for the host`);
+    console.log(`automatic bound: memory ${bounds.memoryJobs}, CPU ${bounds.cpuJobs}; reserving ${reserveGib} GiB for the host${daemonConfig ? " + suite daemon" : ""}`);
   } else if (jobs < bounds.requestedJobs) {
-    console.log(`requested ${bounds.requestedJobs} jobs, reduced to ${jobs} by memory/CPU bounds; reserving ${reserveGib} GiB for the host`);
+    console.log(`requested ${bounds.requestedJobs} jobs, reduced to ${jobs} by memory/CPU bounds; reserving ${reserveGib} GiB for the host${daemonConfig ? " + suite daemon" : ""}`);
   }
 
   const declsDir = SUITE_DECLS
@@ -825,8 +857,6 @@ async function main() {
     mkdirSync(declsDir, { recursive: true });
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
-  const heather = binaryOf(readFileSync(manifest, "utf8"), "heather");
-  const daemonConfig = suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent });
   const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig) : null;
   if (daemon) {
     console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap (${daemon.socket})`);
@@ -841,7 +871,7 @@ async function main() {
   }
   const extraEnv = {
     ...(declsDir ? { HEATHER_TIMINGS_DIR: resolve(declsDir) } : {}),
-    ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket } : {}),
+    ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
   };
   const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
   let runs;

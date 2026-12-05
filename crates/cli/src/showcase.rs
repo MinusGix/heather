@@ -141,3 +141,44 @@ pub fn manifest() -> Vec<Showcase> {
 pub fn at_tier(tier: Tier) -> Vec<Showcase> {
     manifest().into_iter().filter(|s| s.tier == tier).collect()
 }
+
+/// Process-local concurrency slot for spawning `heather` compilation children
+/// inside native integration tests.
+///
+/// Allows up to 4 concurrent calls per test binary when a live suite daemon
+/// socket (`HEATHER_DAEMON_SOCKET`) is present, and automatically throttles
+/// to 1 (serial) when no live daemon socket exists so a missing or crashed
+/// daemon can never trigger a multi-process fallback OOM avalanche.
+pub struct CompileSlot;
+
+fn compile_gate() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
+    static GATE: std::sync::OnceLock<(std::sync::Mutex<usize>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    GATE.get_or_init(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()))
+}
+
+fn compile_slot_limit() -> usize {
+    match std::env::var_os("HEATHER_DAEMON_SOCKET") {
+        Some(sock) if !sock.is_empty() && Path::new(&sock).exists() => 4,
+        _ => 1,
+    }
+}
+
+pub fn bounded_compile_slot() -> CompileSlot {
+    let (lock, cvar) = compile_gate();
+    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while *active >= compile_slot_limit() {
+        active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+    }
+    *active += 1;
+    CompileSlot
+}
+
+impl Drop for CompileSlot {
+    fn drop(&mut self) {
+        let (lock, cvar) = compile_gate();
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        cvar.notify_all();
+    }
+}

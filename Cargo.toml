@@ -70,3 +70,21 @@ opt-level = 3
 # compile and called millions of times by `crates/linked/tests/scanner.rs`.
 [profile.dev.package.heather-linked]
 opt-level = 3
+
+# Arbitrary-precision and radix numeral arithmetic called by the elaborator and
+# cache (`crates/numeral`, ~270 lines).
+[profile.dev.package.heather-numeral]
+opt-level = 3
+
+# Rust FFI and LRAT proof plumbing around CaDiCaL (`build.rs` already builds
+# the C++ solver at -O3; the Rust crate is ~210 lines).
+[profile.dev.package.heather-sat]
+opt-level = 3
+
+# The CLI binary runs semantic image decode/relocation (`semantic.rs`),
+# certificate generation (`native/verified.rs`, `owned/staged.rs`), ELF layout
+# (`native/elf.rs`), and the resident daemon (`daemon.rs`) across every CLI
+# integration test. `opt-level = 2` captures near-release runtime speed while
+# keeping incremental CLI builds short.
+[profile.dev.package.heather-cli]
+opt-level = 2

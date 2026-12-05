@@ -216,10 +216,13 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
             let dir = &dir;
             scope.spawn(move || {
                 let assembly = dir.join(format!("{file}.s"));
-                let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
-                    .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol, "-o"]).arg(&assembly)
-                    .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-                    .output().unwrap();
+                let result = {
+                    let _slot = heather_cli::showcase::bounded_compile_slot();
+                    Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
+                        .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol, "-o"]).arg(&assembly)
+                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                        .output().unwrap()
+                };
                 assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                 assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
                 let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();

@@ -4,7 +4,7 @@ status: open
 labels: [testing,performance,tooling,design]
 area: infrastructure
 created: 2026-10-23
-updated: 2026-10-29
+updated: 2026-12-04
 ---
 
 Minus (2026-10-23): the suite is slower than he would like, fresh box or
@@ -131,3 +131,5 @@ scratch (205 s). The detached build seems to have died with the hook.
   now ~45 % of the suite; what the PR lane should run is
   [[pr-lane-cost-2026-10-29]].
 - 2026-11-05: gardener: cites a file it shares with [[image-store-identity-overwrite]] (`crates/cache/src/module_image.rs`); [[perf-instrumentation-consolidation]] (`crates/cli/src/semantic.rs`); [[warm-replay-relocate-cost]] (`crates/cli/src/semantic.rs`).
+- 2026-12-04: Landed suite-scoped daemon, `compile-owned` daemon + answer caching, zero-alloc verdict-store parsing/in-place journal refresh, and native test parallelization (`aa168ef68`), cutting warm exact-policy `scripts/test` from ~750s to ~97s (86s tests). Filed the five follow-up items in priority order: [[dev-profile-opt-remaining-hot-crates]], [[daemon-share-hot-prefix-across-cache-scopes]], [[native-owned-and-linked-dedup-certificates]], [[cold-build-daemon-and-store-hygiene]], and [[native-tools-gnu-coreutils-9-11-oracle]].
+- 2026-12-04: Completed all five follow-up issues plus memory-budget hardening (reserving 12 GiB for host + daemon before sizing jobs, scaling daemon workers 4..7 by free RAM, per-binary bounded_compile_slot fallback guard). Full exact-policy scripts/test now exits 0: 4286 passed, 0 failed, 3 ignored in 81s tests (497.2s reported target sum; check.rs 11.5s, library.rs 5.6s).

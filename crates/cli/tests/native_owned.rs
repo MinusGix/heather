@@ -28,6 +28,7 @@ fn scratch(name: &str) -> PathBuf {
 fn compile_owned(function: &str, args: &[&str]) -> Output { compile_owned_in(KERNELS, function, args) }
 
 fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
+    let _slot = heather_cli::showcase::bounded_compile_slot();
     Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
         .args(["compile-owned", file, function]).args(args)
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])

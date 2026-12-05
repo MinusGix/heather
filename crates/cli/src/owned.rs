@@ -277,7 +277,7 @@ fn compile_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
-    let (mut elab, _session) = match load_prefix_and_modules(
+    let (mut elab, mut session) = match load_prefix_and_modules(
         daemon,
         o.cache.as_deref(),
         &cache_scope,
@@ -465,12 +465,23 @@ fn compile_in(
     if o.certify {
         let module = format!("{prefix}_certificate");
         let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
-        let accepted = elab.elab_module_source(&module, &certificate_text);
+        let cert_module = loader::Module {
+            name: module.clone(),
+            path: unchecked.clone(),
+            src: certificate_text.clone(),
+        };
+        let accepted = crate::native::check_file_to(
+            &mut elab,
+            &mut session,
+            &cert_module,
+            LintProfile::Default,
+            err,
+        );
         save(&verdicts, err);
         if let Err(e) = accepted {
             if let Some(path) = certificate_path.as_ref() { let _ = std::fs::write(path.with_extension("unchecked"), &certificate_text); }
-            return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{}",
-                unchecked.display(), e.render(&certificate_text)));
+            return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{e}",
+                unchecked.display()));
         }
         crate::native::refuse_assumptions(&elab, &module, &unchecked)?;
         let _ = answers.save();

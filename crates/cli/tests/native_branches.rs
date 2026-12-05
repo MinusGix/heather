@@ -15,6 +15,7 @@ fn source_nested_conditionals_execute() {
             scope.spawn(|| loop {
                 let Some(idx) = queue.lock().unwrap().pop_front() else { break };
                 let name = names[idx];
+                let _slot = heather_cli::showcase::bounded_compile_slot();
                 let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
                     .args(["compile-x86", "examples/x86-native/branches.hthr", name, "-o"])
                     .arg(dir.join(format!("{name}.s"))).args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])

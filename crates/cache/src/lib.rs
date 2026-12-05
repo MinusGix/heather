@@ -152,7 +152,7 @@ struct Shared {
 /// Each entry holds a `GlobalMark` (retaining its `GlobalBindings` chunks), so
 /// keeping this tightly bounded with LRU promotion avoids pinning obsolete
 /// multi-hundred-MiB library worlds in a long-lived resident daemon.
-const SHARED_WORLDS: usize = 16;
+const SHARED_WORLDS: usize = 12;
 
 #[derive(Default)]
 struct PrefixState {

@@ -380,7 +380,12 @@ test("suite daemon config activates only for CLI runs with sufficient memory and
   const thirtyFree = "MemTotal: 67108864 kB\nMemAvailable: 31457280 kB\n";
   const eightFree = "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n";
   const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 7 });
+  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 7, extraReserveKib: 10 * 1024 * 1024 });
+  assert.equal(jobBounds("auto", thirtyFree, 16, "", "", cfg.extraReserveKib).jobs, 6);
+  const twentyFree = "MemTotal: 67108864 kB\nMemAvailable: 20971520 kB\n";
+  assert.equal(jobBounds("auto", twentyFree, 16, "", "", cfg.extraReserveKib).jobs, 2);
+  const busyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 6, meminfo: twentyFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.equal(busyCfg.workers, 4);
   assert.equal(suiteDaemonConfig({ heather: null, targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: elabOnly, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: eightFree, env: {}, platform: "linux", suiteDecls: false }), null);

@@ -253,18 +253,15 @@ fn every_library_module_checks() {
             cmd.arg("--accept-stale-images");
         }
     };
-    // Build workers: four on a 4-CPU cloud box, scaling up to 8 on wider
-    // machines (half of cores, or HEATHER_LIBRARY_BUILD_JOBS). Each build
-    // worker is retired at a quarter of its address-space rail (`Retire` in
-    // crates/cli/src/main.rs).
+    // Build workers: keep at 4 by default so cold builds stay bounded in RAM
+    // alongside the suite daemon and sibling test targets (overridable via
+    // HEATHER_LIBRARY_BUILD_JOBS). Each build worker is retired at a quarter
+    // of its address-space rail (`Retire` in crates/cli/src/main.rs).
     let build_jobs: usize = std::env::var("HEATHER_LIBRARY_BUILD_JOBS")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&n| n > 0)
-        .unwrap_or_else(|| {
-            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-            (cores / 2).clamp(4, 8)
-        });
+        .unwrap_or(4);
     let mut build = Command::new(env!("CARGO_BIN_EXE_heather"));
     build.arg("check");
     images_flags(&mut build);
