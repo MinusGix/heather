@@ -164,7 +164,7 @@ fn fields_nth(fs: List<Shape>, i: Nat) → Option<Shape> { fs.nth(i) }
 // model the run reads it through (`Dyn::at`, `Dyn::over`, `Dyn::fits`,
 // `Dyn::len`). `StrsLaws` does not say the positional part: the library's
 // lawful `Seq::list` reads only at a number and does not meet it (§25.8,
-// F1), `Seq::words` and `Seq::vec` do.
+// F1), `Seq::words` does (`Seq::vec` but for a fresh one: `SeqNum`).
 
 fn el_sel(i: Ix) → Sel { OnSeq(SeqOne(i)) }
 
@@ -186,6 +186,11 @@ record SeqLaid(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat) {
     len_over: (v: El(tys, c)) → (s: Sel) → (g: Dyn(tys) → Dyn(tys)) → Dyn::len(tys, strs, Dyn::over(tys, strs, s, g, Dyn(c, v))) = Dyn::len(tys, strs, Dyn(c, v)),
     fits_len: (v, u: El(tys, c)) → (s: Sel) → Dyn::len(tys, strs, Dyn(c, v)) = Dyn::len(tys, strs, Dyn(c, u)) →
         Dyn::fits(tys, strs, s, Dyn(c, v)) = Dyn::fits(tys, strs, s, Dyn(c, u)),
+    // A fresh one (`Stmt::Fresh`): as long as its count, each element the
+    // value given.
+    made: (n: Dyn(tys)) → (x: El(tys, el)) → Exists<El(tys, c)>(λ v => (Dyn::fresh(tys, strs, c, n, Dyn(el, x)) = Dyn(c, v)) ∧
+        ((Dyn::len(tys, strs, Dyn(c, v)) = (Dyn::ix(tys, n)).toNat()) ∧
+            ((i: Ix) → i.toNat() < (Dyn::ix(tys, n)).toNat() → Dyn::at(tys, strs, el_sel(i), Dyn(c, v)) = Dyn(el, x)))),
 }
 
 // Its windows, of code `w`: a sequence of the same element, inside the
