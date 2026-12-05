@@ -69,6 +69,19 @@ hash-bucket histogram (`buckets`, `key % cap` for any `cap`) and `div32` on
 heather compile-owned examples/owned-native/arith.hthr gcd --run --arg 1071 --arg 462
 ```
 
+`dropin.hthr` holds `memchr8`, a byte scan proved against a recursive
+specification (`first_index`) with no axioms: the core of a drop-in
+`memchr` (docs/native/verified-drop-in-equivalence-design.md, stage D0).
+`crates/cli/tests/native_dropin.rs` compiles it with `--asm`, assembles the
+`.s` to an ordinary `.o`, and links it behind a C adapter with libc's
+signature:
+
+```sh
+heather compile-owned examples/owned-native/dropin.hthr memchr8 --asm memchr8.s
+as memchr8.s -o memchr8.o
+cc client.c memchr_abi.c memchr8.o      # memchr_abi.c: void *memchr(const void *, int, size_t) over memchr8
+```
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
