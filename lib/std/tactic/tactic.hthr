@@ -273,6 +273,58 @@ record RedexInfo { value: Handle, body: Handle }
 record Decl { form: DeclForm, name: String, params: List<Param>, result: Expr, body: Expr }
 
 // ---------------------------------------------------------------------------
+// Snapshots (docs/tactics/tactic-reflection-and-snapshot-design.md §2.1).
+//
+// `Snapshot` reads the goal, its locals' types and any further roots as a
+// hash-consed DAG in one request: each node is one `View` layer, and its
+// children are nodes again rather than handles a tactic must `View` one
+// round-trip at a time. Two nodes are the same node exactly when they stand
+// for the same term (or type) in the same scope, implicit arguments
+// included, so a reflector that numbers nodes numbers terms.
+//
+// A node's head is `View`'s, normalised: a field read is `SField` whether
+// the record's declaration registers a projection definition (`HGlobal` of
+// it) or not (`HField`), the record its first argument either way. `args`
+// are the children `View` lists (a call's written arguments; an equation's
+// two sides; a function type's or a λ's domain; a stuck `match`'s
+// scrutinee; a constructor's fields), and `hidden` a call's arguments that
+// `View` leaves out and `Spine` lists (implicit and type arguments,
+// dictionaries), in order. A child is a node's position in `nodes`, and
+// every child comes before its parent there, so a reader that walks `nodes`
+// in order meets a node's children first.
+//
+// Each node keeps its handle, which the host validates on re-entry like any
+// other: an `SCut` node is one past the read's depth or node budget, and a
+// tactic that needs it `View`s (or snapshots) its handle.
+inductive SHead {
+    SGlobal(g: GlobalRef, name: String),
+    SLocal(x: LocalRef),
+    // A field read, by the field's name; the record is `args`' first.
+    SField(name: String),
+    SCtor(ty: GlobalRef, ctor: Nat, name: String),
+    SLit(n: Nat),
+    SEq,
+    SPi,
+    SLam,
+    SMatch,
+    SHole,
+    // A form `View` does not present (`HOther`).
+    SOpaque,
+    // Not read: past the snapshot's depth or node budget.
+    SCut,
+}
+
+record SNode { handle: Handle, head: SHead, args: List<Nat>, hidden: List<Nat> }
+
+// A local of the goal, with the node of its type.
+record SnapLocal { local: LocalInfo, ty: Nat }
+
+// The answer to `Snapshot`: the goal's statement as a node, its locals as
+// `Goal` lists them (the most recent first) with their types' nodes, the
+// requested roots' nodes in order, and the nodes.
+record SnapInfo { target: Nat, locals: List<SnapLocal>, roots: List<Nat>, nodes: List<SNode> }
+
+// ---------------------------------------------------------------------------
 // The requests, and the request tree.
 
 inductive Req {
@@ -519,6 +571,12 @@ inductive Req {
     // premises proved by refutation or `omega`. Every step is an `Expr` the
     // host checks. Refused with the last route's reason.
     Congruence(goal: Handle, facts: List<Expr>),
+    // The goal, its locals' types and `roots` read as one hash-consed DAG
+    // (`SnapInfo`): every node at most `depth` layers below a root is read,
+    // at most `budget` of them, and the rest are `SCut`. One request for
+    // what a walk of `View`s asks one node at a time. Refused in a
+    // generator's run, which has no goal.
+    Snapshot(roots: List<Handle>, depth: Nat, budget: Nat),
 }
 
 // What the solver found (`Sat`).
@@ -581,6 +639,7 @@ fn Resp(r: Req) → Type {
         ReturnTuple(_) => Checked<List<TupleComponent>>,
         Redex(_) => Checked<RedexInfo>,
         Congruence(_, _) => Checked<Handle>,
+        Snapshot(_, _, _) => Checked<SnapInfo>,
     }
 }
 
@@ -621,6 +680,10 @@ fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingE
 // A proof of `goal` by the host's blackboard core (`Congruence`), with
 // `facts` (hypotheses and lemmas) beside the goal's locals.
 fn congruence_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Congruence(goal, facts)) }
+// The goal, its locals and `roots` as one DAG (`Snapshot`).
+fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapInfo>> { ask(Snapshot(roots, depth, budget)) }
+// The goal and its locals as one DAG, at a default budget.
+fn goal_snapshot() → Tac<Checked<SnapInfo>> { ask(Snapshot([], 64, 4096)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -747,6 +810,7 @@ inductive Answer {
     AParamNames(c: Checked<List<String>>),
     AReturnTuple(c: Checked<List<TupleComponent>>),
     ARedex(c: Checked<RedexInfo>),
+    ASnapshot(c: Checked<SnapInfo>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -801,6 +865,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         ReturnTuple(_) => match a { AReturnTuple(c) => Fits(c), _ => Mismatch },
         Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
         Congruence(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1189,7 +1254,7 @@ fn split_all(leaf: Tac<Expr>) → Tac<Expr> {
 // 32: `Spell`. 33: `Abstract`. 34: `Revert`. 35: `Simp`. 36: `SimpCheck`.
 // 37: `Numeral`. 38: `Sat`. 39: `Branches`. 40: `Closed`. 41: `Arith`.
 // 42: `Modes`. 43: `ReturnView`. 44: `RingEq`. 45: `ParamNames`.
-// 46: `ReturnTuple`. 47: `Redex`. 48: `Congruence`.
+// 46: `ReturnTuple`. 47: `Redex`. 48: `Congruence`. 49: `Snapshot`.
 fn host_tag(t: Tac<Expr>) → Nat {
     match t {
         Pure(_) => 0,
@@ -1242,6 +1307,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             ReturnTuple(_) => 46,
             Redex(_) => 47,
             Congruence(_, _) => 48,
+            Snapshot(_, _, _) => 49,
         },
     }
 }
@@ -1834,6 +1900,92 @@ fn host_no_rt(why: String) → Answer { AReturnTuple(Refused(why)) }
 fn host_redex(value: Nat, body: Nat) → Answer { ARedex(Accepted(RedexInfo(Handle(value), Handle(body)))) }
 
 fn host_no_redex(why: String) → Answer { ARedex(Refused(why)) }
+
+// `Snapshot`'s roots, read one at a time, and its depth and budget.
+fn host_snap_roots(t: Tac<Expr>) → List<Handle> {
+    match t { Pure(_) => [], Ask(r, _) => match r { Snapshot(roots, _, _) => roots, _ => [] } }
+}
+
+fn handles_len(hs: List<Handle>) → Nat { match hs { Nil => 0, Cons(_, rest) => handles_len(rest) + 1 } }
+
+fn handles_at(hs: List<Handle>, i: Nat) → Nat {
+    match hs { Nil => 0, Cons(h, rest) => match i { Zero => h.id, Succ(j) => handles_at(rest, j) } }
+}
+
+fn host_snap_root_count(t: Tac<Expr>) → Nat { handles_len(host_snap_roots(t)) }
+
+fn host_snap_root(t: Tac<Expr>, i: Nat) → Nat { handles_at(host_snap_roots(t), i) }
+
+fn host_snap_depth(t: Tac<Expr>) → Nat {
+    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, d, _) => d, _ => 0 } }
+}
+
+fn host_snap_budget(t: Tac<Expr>) → Nat {
+    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, _, b) => b, _ => 0 } }
+}
+
+// `Snapshot`'s answer is built back to front, so each step is a `Cons`:
+// the nodes from the last to the first, each followed by its arguments and
+// hidden arguments from the last to the first, then the roots and the
+// locals the same way.
+fn host_snap(target: Nat) → Answer { ASnapshot(Accepted(SnapInfo(target, [], [], []))) }
+
+// A node's head, built on its own and handed to `host_snap_node`.
+fn host_sh_global(g: Nat, name: String) → SHead { SGlobal(GlobalRef(g), name) }
+
+fn host_sh_local(x: Nat) → SHead { SLocal(LocalRef(x)) }
+
+fn host_sh_field(name: String) → SHead { SField(name) }
+
+fn host_sh_ctor(ty, ctor: Nat, name: String) → SHead { SCtor(GlobalRef(ty), ctor, name) }
+
+fn host_sh_lit(n: Nat) → SHead { SLit(n) }
+
+fn host_sh_eq() → SHead { SEq }
+
+fn host_sh_pi() → SHead { SPi }
+
+fn host_sh_lam() → SHead { SLam }
+
+fn host_sh_match() → SHead { SMatch }
+
+fn host_sh_hole() → SHead { SHole }
+
+fn host_sh_opaque() → SHead { SOpaque }
+
+fn host_sh_cut() → SHead { SCut }
+
+// `f` applied to a snapshot answer's contents.
+fn snap_map(a: Answer, f: SnapInfo → SnapInfo) → Answer {
+    match a { ASnapshot(c) => match c { Accepted(s) => ASnapshot(Accepted(f(s))), Refused(_) => a }, _ => a }
+}
+
+// `f` applied to the first node, the one being built.
+fn snap_first(s: SnapInfo, f: SNode → SNode) → SnapInfo {
+    match s.nodes { Nil => s, Cons(n, rest) => SnapInfo(s.target, s.locals, s.roots, Cons(f(n), rest)) }
+}
+
+fn host_snap_node(a: Answer, h: Nat, head: SHead) → Answer {
+    snap_map(a, λ s => SnapInfo(s.target, s.locals, s.roots, Cons(SNode(Handle(h), head, [], []), s.nodes)))
+}
+
+fn host_snap_arg(a: Answer, i: Nat) → Answer {
+    snap_map(a, λ s => snap_first(s, λ n => SNode(n.handle, n.head, Cons(i, n.args), n.hidden)))
+}
+
+fn host_snap_hidden(a: Answer, i: Nat) → Answer {
+    snap_map(a, λ s => snap_first(s, λ n => SNode(n.handle, n.head, n.args, Cons(i, n.hidden))))
+}
+
+fn host_snap_root_node(a: Answer, i: Nat) → Answer {
+    snap_map(a, λ s => SnapInfo(s.target, s.locals, Cons(i, s.roots), s.nodes))
+}
+
+fn host_snap_local(a: Answer, ref: Nat, name: String, ty, node: Nat) → Answer {
+    snap_map(a, λ s => SnapInfo(s.target, Cons(SnapLocal(LocalInfo(LocalRef(ref), name, Handle(ty)), node), s.locals), s.roots, s.nodes))
+}
+
+fn host_no_snap(why: String) → Answer { ASnapshot(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

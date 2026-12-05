@@ -61,6 +61,8 @@ mod counterexample;
 mod positivity_tactic;
 #[path = "../tactic_host.rs"]
 mod tactic_host;
+#[path = "../tactic_snapshot.rs"]
+mod tactic_snapshot;
 #[path = "../tactic_split_all.rs"]
 mod tactic_split_all;
 #[path = "../tactic_splits.rs"]

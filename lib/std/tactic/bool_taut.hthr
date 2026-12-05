@@ -1,0 +1,305 @@
+// `by bool_taut()`: equations between `Bool` expressions that hold for
+// every value of their atoms (`a && (b || !a) = a && b`, De Morgan,
+// `x.xor(y) = !x.same(y)`), decided by reflection: the first decision
+// procedure written on the reflection kit (reflect_kit.hthr,
+// docs/tactics/tactic-reflection-and-snapshot-design.md §2.3).
+//
+// The goal is read from one `Snapshot`. `&&`, `||`, `!`, `xor`, `same` and
+// the two constructors are syntax (`BExpr`); every other subterm of type
+// `Bool` is an atom, numbered by the kit, so `xs.member(x)`, `n.same(m)` or
+// a local all stand as variables and equal subterms are one variable. The
+// proof is one term, `BExpr::sound(atoms, n, l, r, rfl)`: the kernel runs
+// `BExpr::check`, which evaluates both sides at all `2ⁿ` valuations of the
+// `n` atoms, and the soundness of `check` is proved below once, with no
+// axiom. A goal over more than `bool_taut_atoms` atoms is refused rather
+// than handed to an exponential check.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import tactic;
+import reflect_kit;
+
+// Boolean syntax over numbered atoms.
+inductive BExpr {
+    BAtom(i: Nat),
+    BLit(b: Bool),
+    BNot(a: BExpr),
+    BAnd(a: BExpr, b: BExpr),
+    BOr(a: BExpr, b: BExpr),
+    BXor(a: BExpr, b: BExpr),
+    BSame(a: BExpr, b: BExpr),
+}
+
+fn BExpr::eval(self e: BExpr, env: Nat → Bool) → Bool {
+    match e {
+        BAtom(i) => env(i),
+        BLit(b) => b,
+        BNot(a) => !a.eval(env),
+        BAnd(a, b) => a.eval(env) && b.eval(env),
+        BOr(a, b) => a.eval(env) || b.eval(env),
+        BXor(a, b) => a.eval(env).xor(b.eval(env)),
+        BSame(a, b) => a.eval(env).same(b.eval(env)),
+    }
+}
+
+// The environment a list of atoms spells, `False` past its end.
+fn BExpr::env(xs: List<Bool>) → (Nat → Bool) { λ i => env_at(xs, False, i) }
+
+fn BExpr::denote(self e: BExpr, xs: List<Bool>) → Bool { e.eval(BExpr::env(xs)) }
+
+// `env` with atom `k` set to `b`.
+fn BExpr::set(env: Nat → Bool, k: Nat, b: Bool) → (Nat → Bool) {
+    λ i => match i.same(k) { True => b, False => env(i) }
+}
+
+// Whether `l` and `r` agree at every valuation of the atoms below `n`, the
+// rest read from `env`: `2ⁿ` evaluations, each of which reads only atoms
+// `set` fixed, so the check computes whatever `env` is.
+fn BExpr::check(n: Nat, env: Nat → Bool, l, r: BExpr) → Bool {
+    match n {
+        Zero => l.eval(env).same(r.eval(env)),
+        Succ(m) => BExpr::check(m, BExpr::set(env, m, True), l, r) && BExpr::check(m, BExpr::set(env, m, False), l, r),
+    }
+}
+
+// A valuation at which `l` and `r` differ, the atoms below `n` set and the
+// rest read from `env`, or `None` where `check` accepts: what the tactic
+// reports instead of writing a proof the kernel would refuse.
+fn BExpr::refute(n: Nat, env: Nat → Bool, l, r: BExpr) → Option<Nat → Bool> {
+    match n {
+        Zero => match l.eval(env).same(r.eval(env)) { True => None, False => Some(env) },
+        Succ(m) => match BExpr::refute(m, BExpr::set(env, m, True), l, r) {
+            Some(w) => Some(w),
+            None => BExpr::refute(m, BExpr::set(env, m, False), l, r),
+        },
+    }
+}
+
+// Evaluation reads the environment pointwise.
+theorem BExpr::eval_ext(e: BExpr, f, g: Nat → Bool, h: (i: Nat) → f(i) = g(i)): e.eval(f) = e.eval(g) {
+    match e {
+        BAtom(i) => h(i),
+        BLit(_) => refl,
+        BNot(a) => cong_fn(λ (x: Bool) => !x, BExpr::eval_ext(a, f, g, h)),
+        BAnd(a, b) => trans(cong_fn(λ (x: Bool) => x && b.eval(f), BExpr::eval_ext(a, f, g, h)),
+            cong_fn(λ (y: Bool) => a.eval(g) && y, BExpr::eval_ext(b, f, g, h))),
+        BOr(a, b) => trans(cong_fn(λ (x: Bool) => x || b.eval(f), BExpr::eval_ext(a, f, g, h)),
+            cong_fn(λ (y: Bool) => a.eval(g) || y, BExpr::eval_ext(b, f, g, h))),
+        BXor(a, b) => trans(cong_fn(λ (x: Bool) => x.xor(b.eval(f)), BExpr::eval_ext(a, f, g, h)),
+            cong_fn(λ (y: Bool) => a.eval(g).xor(y), BExpr::eval_ext(b, f, g, h))),
+        BSame(a, b) => trans(cong_fn(λ (x: Bool) => x.same(b.eval(f)), BExpr::eval_ext(a, f, g, h)),
+            cong_fn(λ (y: Bool) => a.eval(g).same(y), BExpr::eval_ext(b, f, g, h))),
+    }
+}
+
+// Setting atom `k` to the value it has changes nothing.
+theorem BExpr::set_agree(env: Nat → Bool, k: Nat, b: Bool, hb: env(k) = b, i: Nat): BExpr::set(env, k, b, i) = env(i) {
+    match h: i.same(k) {
+        True => rewrite(Nat::same_sound(i, k, h), sym(hb)),
+        False => refl,
+    }
+}
+
+// One branch of `check`: the one at the value atom `m` has.
+theorem BExpr::check_pick(m: Nat, env: Nat → Bool, b: Bool, hb: env(m) = b, l, r: BExpr,
+    ih: l.eval(BExpr::set(env, m, b)) = r.eval(BExpr::set(env, m, b))): l.eval(env) = r.eval(env)
+{
+    let agree = λ (i: Nat) => BExpr::set_agree(env, m, b, hb, i);
+    trans(sym(BExpr::eval_ext(l, BExpr::set(env, m, b), env, agree)), trans(ih, BExpr::eval_ext(r, BExpr::set(env, m, b), env, agree)))
+}
+
+theorem BExpr::check_sound(n: Nat): (env: Nat → Bool) → (l, r: BExpr) → BExpr::check(n, env, l, r) = True → l.eval(env) = r.eval(env) {
+    match n {
+        Zero => λ env l r h => Bool::same_sound(l.eval(env), r.eval(env), h),
+        Succ(m) => λ env l r h => {
+            let both = Bool::and_true_parts(BExpr::check(m, BExpr::set(env, m, True), l, r), BExpr::check(m, BExpr::set(env, m, False), l, r), h);
+            match hb: env(m) {
+                True => BExpr::check_pick(m, env, True, hb, l, r, BExpr::check_sound(m, BExpr::set(env, m, True), l, r, both.left)),
+                False => BExpr::check_pick(m, env, False, hb, l, r, BExpr::check_sound(m, BExpr::set(env, m, False), l, r, both.right)),
+            }
+        },
+    }
+}
+
+// The proof `bool_taut` writes: `check` at the atoms' list, by `rfl`.
+theorem BExpr::sound(xs: List<Bool>, n: Nat, l, r: BExpr, h: BExpr::check(n, BExpr::env(xs), l, r) = True): l.denote(xs) = r.denote(xs) {
+    BExpr::check_sound(n, BExpr::env(xs), l, r, h)
+}
+
+// The same contract as the kit's `Decider`: an equation `(n, l, r)`,
+// accepted at an environment when `check` is.
+record BEq { n: Nat, l: BExpr, r: BExpr }
+
+def BExpr::decider: Decider<BEq, Bool> = Decider(
+    denote := λ env q => q.l.eval(env) = q.r.eval(env),
+    decide := λ env q => BExpr::check(q.n, env, q.l, q.r),
+    sound := λ env q h => BExpr::check_sound(q.n, env, q.l, q.r, h),
+);
+
+// ---------------------------------------------------------------------------
+// The tactic.
+
+// How many atoms `bool_taut` evaluates `2ⁿ` valuations of.
+def bool_taut_atoms: Nat = 12;
+
+// The globals read as syntax, and the builders the proof is written with.
+record BoolRefs {
+    ty: Option<GlobalRef>,
+    and: Option<GlobalRef>,
+    or: Option<GlobalRef>,
+    not: Option<GlobalRef>,
+    xor: Option<GlobalRef>,
+    same: Option<GlobalRef>,
+    atom: Option<GlobalRef>,
+    lit: Option<GlobalRef>,
+    bnot: Option<GlobalRef>,
+    band: Option<GlobalRef>,
+    bor: Option<GlobalRef>,
+    bxor: Option<GlobalRef>,
+    bsame: Option<GlobalRef>,
+    sound: Option<GlobalRef>,
+}
+
+fn bool_refs() → Tac<BoolRefs> {
+    lookup_refs(["Bool", "Bool::and", "Bool::or", "Bool::not", "Bool::xor", "Bool::same",
+          "bool_taut::bx_atom", "bool_taut::bx_lit", "bool_taut::bx_not", "bool_taut::bx_and",
+          "bool_taut::bx_or", "bool_taut::bx_xor", "bool_taut::bx_same", "bool_taut::BExpr::sound"]).bind(λ rs =>
+        pure(BoolRefs(ref_at(rs, 0), ref_at(rs, 1), ref_at(rs, 2), ref_at(rs, 3), ref_at(rs, 4), ref_at(rs, 5), ref_at(rs, 6),
+            ref_at(rs, 7), ref_at(rs, 8), ref_at(rs, 9), ref_at(rs, 10), ref_at(rs, 11), ref_at(rs, 12), ref_at(rs, 13))))
+}
+
+// `BExpr`'s constructors as calls the proof names (a tactic holds no
+// constructor as a term). `bx_lit(0)` is `False`, any other numeral `True`.
+fn bx_atom(i: Nat) → BExpr { BAtom(i) }
+fn bx_lit(n: Nat) → BExpr { BLit(bool_of(n)) }
+fn bx_not(a: BExpr) → BExpr { BNot(a) }
+fn bx_and(a, b: BExpr) → BExpr { BAnd(a, b) }
+fn bx_or(a, b: BExpr) → BExpr { BOr(a, b) }
+fn bx_xor(a, b: BExpr) → BExpr { BXor(a, b) }
+fn bx_same(a, b: BExpr) → BExpr { BSame(a, b) }
+
+// A reified side: its syntax, and the `Expr` naming it, and the atoms so
+// far.
+record Reified { e: BExpr, x: Expr, t: AtomTable }
+
+fn ref_expr(g: Option<GlobalRef>) → Expr { match g { Some(r) => Global(r), None => NatLit(0) } }
+
+fn bool_atom(k: BoolRefs, s: SnapInfo, i: Nat, t: AtomTable) → Reified {
+    let a = t.intern(s, i);
+    Reified(BAtom(a.id), App(ref_expr(k.atom), NatLit(a.id)), a.table)
+}
+
+// A binary operator's two arguments read by `rec`, the second with the
+// atoms the first met.
+fn bool_binary(ab: Pair<Nat, Nat>, t: AtomTable, rec: Nat → AtomTable → Reified,
+    mk: BExpr → BExpr → BExpr, g: Option<GlobalRef>) → Reified
+{
+    let ra = rec(ab.fst, t);
+    let rb = rec(ab.snd, ra.t);
+    Reified(mk(ra.e, rb.e), App(App(ref_expr(g), ra.x), rb.x), rb.t)
+}
+
+// Node `i` as `Bool` syntax: an operator the kit's `lookup_refs` resolved, with
+// its two (or one) written arguments, read as syntax again; a constructor
+// of `Bool`; and anything else an atom.
+fn bool_reify(k: BoolRefs, s: SnapInfo, fuel: Nat, i: Nat, t: AtomTable) → Reified {
+    match fuel {
+        Zero => bool_atom(k, s, i, t),
+        Succ(f) => {
+            let h = s.head_of(i);
+            let args = s.args_of(i);
+            match h.is_ctor(k.ty, 0) {
+                True => Reified(BLit(False), App(ref_expr(k.lit), NatLit(0)), t),
+                False => match h.is_ctor(k.ty, 1) {
+                    True => Reified(BLit(True), App(ref_expr(k.lit), NatLit(1)), t),
+                    False => match h.is(k.not) {
+                        True => match one_arg(args) {
+                            Some(a) => {
+                                let ra = bool_reify(k, s, f, a, t);
+                                Reified(BNot(ra.e), App(ref_expr(k.bnot), ra.x), ra.t)
+                            },
+                            None => bool_atom(k, s, i, t),
+                        },
+                        False => match two_args(args) {
+                            None => bool_atom(k, s, i, t),
+                            Some(ab) => match h.is(k.and) {
+                                True => bool_binary(ab, t, λ j u => bool_reify(k, s, f, j, u), λ a b => BAnd(a, b), k.band),
+                                False => match h.is(k.or) {
+                                    True => bool_binary(ab, t, λ j u => bool_reify(k, s, f, j, u), λ a b => BOr(a, b), k.bor),
+                                    False => match h.is(k.xor) {
+                                        True => bool_binary(ab, t, λ j u => bool_reify(k, s, f, j, u), λ a b => BXor(a, b), k.bxor),
+                                        False => match h.is(k.same) {
+                                            True => bool_binary(ab, t, λ j u => bool_reify(k, s, f, j, u), λ a b => BSame(a, b), k.bsame),
+                                            False => bool_atom(k, s, i, t),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+// One note per atom, its value in the falsifying valuation `w`.
+fn bool_witness_notes(hs: List<Handle>, i: Nat, w: Nat → Bool) → List<Note> {
+    match hs {
+        Nil => [],
+        Cons(h, rest) => Cons(At(Hd(h), Tried("an atom", match w(i) { True => "as `True`", False => "as `False`" })), bool_witness_notes(rest, i + 1, w)),
+    }
+}
+
+// Whether the handle's type is `Bool`.
+fn is_bool(k: BoolRefs, h: Handle) → Tac<Bool> {
+    infer(Hd(h)).bind(λ c => match c {
+        Refused(_) => pure(False),
+        Accepted(ty) => view(ty).bind(λ v => match v {
+            HGlobal(g, _, _) => pure(match k.ty { Some(b) => g.id.same(b.id), None => False }),
+            _ => pure(False),
+        }),
+    })
+}
+
+// `by bool_taut()`: an equation at `Bool` that holds at every valuation of
+// its atoms. `True`-valued goals (`p && q = True`) are equations too.
+fn bool_taut() → Tac<Expr> {
+    goal_snapshot().or_fail("bool_taut: ").bind(λ s =>
+    kit_refs().bind(λ kit =>
+    bool_refs().bind(λ k =>
+    match s.head_of(s.target) {
+        SEq => match two_args(s.args_of(s.target)) {
+            None => fail("bool_taut: the goal is not an equation", []),
+            Some(lr) => is_bool(k, s.handle_of(lr.fst)).bind(λ ok => match ok {
+                False => fail("bool_taut: the equation is not at `Bool`", [At(Hd(s.handle_of(lr.fst)), Tried("the left side", "not a `Bool`"))]),
+                True => {
+                    let fuel = s.nodes.len();
+                    let rl = bool_reify(k, s, fuel, lr.fst, AtomTable::empty());
+                    let rr = bool_reify(k, s, fuel, lr.snd, rl.t);
+                    let n = rr.t.count;
+                    match n.leb(bool_taut_atoms) {
+                        False => fail("bool_taut: the goal has more atoms than the truth table's limit (`bool_taut_atoms`)", []),
+                        True => match BExpr::refute(n, λ _ => False, rl.e, rr.e) {
+                          Some(w) => fail("bool_taut: not a tautology: the two sides differ with the atoms", bool_witness_notes(rr.t.handles, 0, w)),
+                          None => match k.sound {
+                            None => fail("bool_taut: `BExpr::sound` is not in scope", []),
+                            Some(sound) => match k.ty {
+                                None => fail("bool_taut: `Bool` is not in scope", []),
+                                Some(b) => pure(reflect_close(kit, sound, [rr.t.env_expr(kit, Global(b)), NatLit(n), rl.x, rr.x])),
+                            },
+                          },
+                        },
+                    }
+                },
+            }),
+        },
+        _ => fail("bool_taut: the goal is not an equation", []),
+    })))
+}
