@@ -58,7 +58,7 @@ def decodeWire (input : String) : Except String (Array Decl) := do
       | some "n" =>
         let some tag := toks[1]? | throw s!"line {lineNo}: missing node tag"
         let (node, depth) ← match tag with
-          | "var" => pure (.var (← parseU32 toks 2 lineNo), 1)
+          | "var" => pure (.var (← parseU32 toks 2 lineNo).toNat, 1)
           | "const" => pure (.const (← parseU32 toks 2 lineNo), 1)
           | "sort" => pure (.sort (← parseU64 toks 2 lineNo), 1)
           | "pi" =>

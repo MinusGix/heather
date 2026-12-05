@@ -211,11 +211,25 @@ dependencies, compiles to native `k0_lean` via `lake build`):
 
 ### 4.5 Known issues and sharp edges (tracked)
 
-- **Unmetered DAG-to-tree expansion in `subst`/`lift`**: on unpruned
-  `std_creal.k0` (6,449 decls), a single `subst_at` on a highly shared proof
-  DAG can walk millions of nodes while spending only one unit of `Budget`.
-  Fix options: charge `Budget` per visited node in `lift`/`subst_at` (so CPU
-  is strictly bounded by fuel) and/or memoize per-call by `(Rc::as_ptr, depth)`.
+- **Resolved (2026-12-05) — Unmetered DAG-to-tree expansion in `subst`/`lift`**:
+  Previously, unpruned `std_creal.k0` (6,449 decls, 200k fuel) blew past 120s
+  in Rust `k0_check` due to unmetered `subst`/`lift` walks over shared proof
+  DAGs. Fixed by:
+  1. Carrying an O(1) `loose_bvars: u32` strict upper bound on `Expr` (proved
+     sound by `CoreKernel.Spec.lift_noop` / `substAt_noop` in Lean), skipping
+     closed and untouched sub-DAGs in O(1);
+  2. Adding a dedicated `Budget.subst_fuel = fuel * 64` open-node visit budget
+     in `lift_b`/`subst_at_b` (using 8-byte niche-optimized `Option<Expr>`
+     recursion so `subst` stays fast while keeping total CPU strictly
+     `O(fuel)` even on adversarial 40-deep diamond DAGs, covered by
+     `metered_subst_prevents_dag_blowup_and_wf_guards_u64_max`);
+  3. Adding O(1) `same_leaf` short-circuits in `conv.rs` matching `Check.lean`.
+  Result on release `k0_check`: unpruned `std_creal.k0` (200k fuel) drops from
+  >120s (killed) to **10.94s** (5,600 verified, 0 rejected — exact verified
+  count match with `k0_lean` at 7.1× its speed); unpruned `std_itree.k0` (500k
+  fuel) drops from 26.6s (3,352 verified) to **18.26s** (3,361 verified);
+  `std_list.k0` (0.25s, 870/870), `kernel_model.k0` (0.23s, 242/242),
+  `std_world.k0` (0.007s, 18/18), pruned `std_itree.k0` (2.78s, 15/15).
 - **`infer` inside `eq_neutral` for irrelevant eliminators**: `ElimSEmpty`,
   `ElimSquash`, and `UnsquashEmpty` call `infer` on their scrutinees during
   neutral congruence to recover their type/level. Sound, but could re-walk
@@ -224,41 +238,48 @@ dependencies, compiles to native `k0_lean` via `lake build`):
   arbitrary-precision arithmetic into the TCB. Any layer-free module using
   literals > `u64::MAX` is safely refused at the bridge.
 - **No pointer-equality shortcut in Lean 4 `K0` yet**: `CoreKernel/Check.lean`
-  uses `sameLeaf` (O(1) leaf equality) rather than `withPtrEq`; adding safe
-  pointer equality or keeping `sameLeaf` is a nice comparison point once `Spec`
-  soundness proofs start.
+  uses `sameLeaf` (O(1) leaf equality) rather than `withPtrEq`.
 
-### 4.6 Mechanized `Spec`, `NatLit` conservativity, and checker soundness (`CoreKernel/Spec/`)
+### 4.6 Mechanized `Spec`, `NatLit` conservativity, metatheory, and checker soundness (`CoreKernel/Spec/`)
 
-Added a 4,612-LOC mechanized specification and proof suite in
-`crates/core-kernel/lean/CoreKernel/Spec/` targeting the exact executable Lean 4
-`K0` twin — **zero `sorry`, zero warnings, zero extra axioms** (audited via
-`#print axioms`: every headline theorem depends only on Lean's standard
-`[propext, Classical.choice, Quot.sound]`):
+Added a 7,348-LOC mechanized specification, structural metatheory, and checker
+soundness suite in `crates/core-kernel/lean/CoreKernel/Spec/` targeting the
+exact executable Lean 4 `K0` twin — **zero `sorry`, zero warnings, zero extra
+axioms** (audited via `#print axioms`: every headline theorem depends only on
+Lean's standard `[propext, Classical.choice, Quot.sound]`):
 
 | Module | LOC | What it proves |
 |---|---:|---|
 | `CoreKernel/Spec/Reduction.lean` | 468 | Declarative `Step` / `Reduces`; unconditional `unfoldHeadOnce_sound` and `whnf_sound` (all 11 redex rules); derived `Vec`/`Fin` reduction laws (`mkVec_zero_reduces`, `mkFin_zero_reduces`, `mkFin_succ_reduces`). |
 | `CoreKernel/Spec/NatLitConservativity.lean` | 289 | Syntactic desugaring `desugar : Expr → Expr` (`natLit n ↦ succ^n zero`); proves `desugar_natLitFree`, commutation with `lift`/`subst`/`subst2`/`subst3`/`mkVec`/`mkFin`/`mkNth`, `desugar_step`, `desugar_reduces`, and `desugar_whnf_sound`. |
 | `CoreKernel/Spec/Declarative.lean` | 638 | Human-auditable mutual inductive `HasType` (all 38 AST forms) and `DefEq` (β/ι/δ, `natLit` equations, `Unit`/`Pi`/`Sigma` η, `SEq`/`SEmpty`/`Squash` irrelevance, full congruences); proves `reduces_to_defEq`, full typing & conversion conservativity `desugar_hasType` / `desugar_defEq`, and `natLit_empty_conservative` (`NatLit` adds zero logical strength). |
-| `CoreKernel/Spec/Soundness.lean` | 3,217 | **Part 1 (unconditional, zero hypotheses)**: `checkEnv_sizes`, `checkEnv_non_accepted_absent` (sound fuel-skipping: skipped/rejected decls never enter `env`), `checkEnv_no_axioms` (`allowAxioms = false` guarantees every slot has a body and status `.verified`), and `checkEnv_accepted_verified` (every admitted decl passed `checkDecl` in its verified prefix with all `declRefs` strictly `< i` and present). **Part 2 (relative to explicit `SoundnessMeta env`)**: unconditional syntax-directed `HasType` inversion (`hasType_inv`), `hasType_mkVec`, and strong-induction soundness of all 10 mutually recursive functions in `Check.lean` (`isDefEqTy_sound`, `isDefEq_sound`, `eqNeutral_sound`, `inferSort_sound`, `check_sound`, `infer_sound`, `checkDecl_sound`) plus the `NatLit`-free end-to-end corollaries `infer_desugar_sound` / `checkDecl_desugar_sound`. |
+| `CoreKernel/Spec/DeBruijn.lean` | 840 | `looseBvars : Expr → Nat` (mirror of Rust's `node_loose_bvars`) and `EnvClosed`; unconditional `lift_noop` / `substAt_noop` (formally proving Rust's O(1) `loose_bvars` short-circuit sound); full unconditional `lift`/`substAt` algebra (`lift_lift`, `lift_lift_comm`, `lift_substAt_le`/`ge`, `substAt_lift_same`/`ge`/`var`, `substAt_substAt`), discharging all 5 de Bruijn laws (`etaCancel`, `substLift3Var2`, `liftComposeW`, `liftComposeWf`, `substLift1`); derived-former (`mkVec`/`mkFin`/`mkNth`) and `Step`/`Reduces` equivariance under `EnvClosed`. |
+| `CoreKernel/Spec/Metatheory.lean` | 1,538 | Unconditional free-variable scoping (`hasType_looseBvars`); generalized weakening & lift-congruence (`weaken_hasType`, `weaken_defEq`, discharging `weaken`, `weakenUnder1`, `liftCong`, `liftUnder1Cong`); context conversion (`ctxConv_hasType`, `ctxConv_defEq`); generalized substitution typing & fixed-value body-congruence (`substAt_hasType`, `substAt_defEq`, discharging `substHasType`, `subst2HasType`, `subst_defEq`, `subst2_defEq`) under `EnvClosed`. |
+| `CoreKernel/Spec/Soundness.lean` | 3,575 | **Part 1 (unconditional, zero hypotheses)**: `checkEnv_sizes`, `checkEnv_non_accepted_absent` (sound fuel-skipping), `checkEnv_no_axioms`, and `checkEnv_accepted_verified`. **Part 2 (relative to minimal 14-field semantic `SoundnessMeta env`)**: unconditional syntax-directed `HasType` inversion (`hasType_inv`), mechanized typing of all three derived formers (`hasType_mkVec`, `hasType_mkFin`, `hasType_mkNth`), `subst2Cong` derived from single-argument `substValCong`, strong-induction soundness of all 10 mutually recursive functions in `Check.lean` (`isDefEqTy_sound`, `isDefEq_sound`, `eqNeutral_sound`, `inferSort_sound`, `check_sound`, `infer_sound`, `checkDecl_sound`), `checkDecl_closed` (closing the `EnvClosed` loop inductively), and the `NatLit`-free corollaries `infer_desugar_sound` / `checkDecl_desugar_sound`. |
 
-**Subtle edge case caught by the soundness proof:** proving `hasType_mkVec` for
-`Wf`/`Supf` caught that `Wf(u64::MAX, ...)` synthesized `mkVec(u64::MAX, ...)`
-whose `ElimNat` motive `Sort(u64::MAX)` has no successor sort under 64-bit
-levels (`Sort(u64::MAX)` would overflow). Added the `l == u64::MAX` /
-`LevelOverflow` guard in both `crates/core-kernel/src/check.rs` and
-`CoreKernel/Check.lean` (plus `HasType.wf`/`HasType.supf`), making
-`hasType_mkVec` a 100% theorem.
+**Two subtle edge cases caught by the proofs:**
+1. Proving `hasType_mkVec` caught that `Wf(u64::MAX, ...)` synthesized
+   `mkVec(u64::MAX, ...)` whose `ElimNat` motive `Sort(u64::MAX)` has no
+   successor sort under 64-bit levels. Added the `l == u64::MAX` /
+   `LevelOverflow` guard in both `crates/core-kernel/src/check.rs` and
+   `CoreKernel/Check.lean` (plus `HasType.wf`/`HasType.supf`).
+2. Discharging the de Bruijn and weakening laws surfaced that `UInt32`-wrapping
+   `lift`/`substAt` in `CoreKernel/Subst.lean` could wrap on terms with binder
+   nesting $\ge 2^{32}$, making unrestricted weakening mathematically false for
+   `UInt32` indices. Switched `CoreKernel.Expr.var`, `lift`, and `substAt` in
+   Lean to `Nat` (retaining `parseU32` validation in `Wire.lean` for identical
+   wire acceptance; Lean small `Nat`s remain unboxed immediates), eliminating
+   wraparound and making all de Bruijn algebra and structural metatheory
+   unconditional.
 
-**Clean separation of metatheory (`SoundnessMeta env`)**: `Soundness.lean`
-explicitly isolates the standard MLTT+`Wf` metatheoretic premises (subject
-reduction, validity, type uniqueness, context conversion, weakening,
-substitution, type-former injectivity, and non-overflowing `UInt32` de Bruijn
-identities for well-typed terms) inside `structure SoundnessMeta (env : Env)`.
-Proving those premises — or discharging the `UInt32` non-overflow laws directly
-from context-size bounds — can now proceed incrementally without touching the
-checker soundness proof.
+**Minimal semantic `SoundnessMeta env` (shrunk from 27 fields → 14 fields)**:
+All 15 structural/syntactic premises (5 de Bruijn laws, 4 weakening /
+lift-congruence rules, 2 context-conversion rules, 2 substitution-typing rules,
+and `substCong`/`subst2Cong` body-congruence) are now mechanized theorems.
+`SoundnessMeta env` isolates only the 14 genuine semantic metatheory premises:
+`envClosed` (justified inductively by `checkDecl_closed`), `subjectReduction`,
+`validity`, `typeUniqueness`, single-argument `substValCong`, and the 9
+type-former injectivities (`piInj`..`sEmptyInj`).
 
 ---
 
@@ -373,3 +394,15 @@ binary, `C0` trades all code quality for proof simplicity:
   and fixed a `u64::MAX` level-overflow edge case in `Wf`/`Supf` across both
   Rust `K0` and Lean `K0` (`scripts/test -p heather-core-kernel` 13/13 green;
   `k0_lean --strict` verified on all 4 certificates).
+- **2026-12-05**: Resolved the Rust `K0` shared-DAG perf cliff (`loose_bvars`
+  O(1) short-circuit, separate `Budget.subst_fuel = fuel * 64` with 8-byte
+  `Option<Expr>` recursion, `same_leaf` fast-paths in `conv.rs`): unpruned
+  `std_creal.k0` (200k fuel) dropped from >120s (killed) to **10.94s** (5,600
+  verified, matching `k0_lean` at 7.1× its speed) and 40-deep diamond DAG DoS
+  tests halt in <1ms (`scripts/test -p heather-core-kernel` 14/14 green). In
+  Lean 4, switched `Expr.var`/`lift`/`substAt` to `Nat` (eliminating `UInt32`
+  wraparound while preserving `Wire.lean`'s `parseU32` validation), added
+  `CoreKernel/Spec/{DeBruijn,Metatheory}.lean` (+2,378 LOC, total 7,348 LOC in
+  `Spec/`), proved `hasType_mkFin`/`hasType_mkNth` and `checkDecl_closed`, and
+  shrunk `SoundnessMeta` from **27 fields → 14 pure semantic fields** (44-job
+  `lake build` green, zero `sorry`/warnings, `#print axioms` clean).

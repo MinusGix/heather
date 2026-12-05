@@ -24,10 +24,9 @@ macro "bindF " pat:term ", " r:ident " ← " e:term "; " rest:term : term =>
 /-- Local typing context (innermost binder at the back of the array). -/
 abbrev Ctx := Array Expr
 
-def Ctx.lookup (ctx : Ctx) (i : UInt32) : Option Expr :=
-  let n := i.toNat
-  if h : n < ctx.size then
-    some (lift ctx[ctx.size - 1 - n] (i + 1) 0)
+def Ctx.lookup (ctx : Ctx) (i : Nat) : Option Expr :=
+  if h : i < ctx.size then
+    some (lift ctx[ctx.size - 1 - i] (i + 1) 0)
   else
     none
 

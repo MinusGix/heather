@@ -21,7 +21,7 @@ mutual
 
 /-- Declarative typing judgment `env; ctx ⊢ e : ty` for `K0`. -/
 inductive HasType (env : Env) : Ctx → Expr → Expr → Prop where
-  | var {ctx : Ctx} {i : UInt32} {ty : Expr} :
+  | var {ctx : Ctx} {i : Nat} {ty : Expr} :
       ctx.lookup i = some ty →
       HasType env ctx (.var i) ty
   | const {ctx : Ctx} {id : UInt32} {d : Decl} :
@@ -366,7 +366,7 @@ theorem desugarCtx_push (ctx : Ctx) (ty : Expr) :
     desugarCtx (ctx.push ty) = (desugarCtx ctx).push (desugar ty) := by
   simp [desugarCtx, Array.map_push]
 
-theorem desugarCtx_lookup (ctx : Ctx) (i : UInt32) (ty : Expr) :
+theorem desugarCtx_lookup (ctx : Ctx) (i : Nat) (ty : Expr) :
     ctx.lookup i = some ty → (desugarCtx ctx).lookup i = some (desugar ty) := by
   intro h
   simp only [Ctx.lookup, desugarCtx, Array.size_map] at h ⊢

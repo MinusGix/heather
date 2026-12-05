@@ -11,7 +11,7 @@ namespace CoreKernel
 abbrev Level := UInt64
 
 inductive Expr where
-  | var (i : UInt32)
+  | var (i : Nat)
   | const (id : UInt32)
   | sort (l : Level)
   -- Dependent functions (β, η)

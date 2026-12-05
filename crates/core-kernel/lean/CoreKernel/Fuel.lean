@@ -13,7 +13,7 @@ namespace CoreKernel
 
 inductive Error where
   | outOfFuel
-  | unboundVar (i : UInt32)
+  | unboundVar (i : Nat)
   | unknownConst (id : UInt32)
   | expectedSort
   | expectedFormer (expected : String)

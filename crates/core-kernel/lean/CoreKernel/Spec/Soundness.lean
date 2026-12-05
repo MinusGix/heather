@@ -6,6 +6,8 @@ import CoreKernel.Check
 import CoreKernel.Spec.Reduction
 import CoreKernel.Spec.NatLitConservativity
 import CoreKernel.Spec.Declarative
+import CoreKernel.Spec.DeBruijn
+import CoreKernel.Spec.Metatheory
 
 /-!
 Mechanized soundness proofs for the executable Lean 4 `K0` kernel (`CoreKernel.Check`):
@@ -578,26 +580,17 @@ private theorem hasType_inv {env : Env} {ctx : Ctx} {e T : Expr}
   | .nat | .zero | .natLit | .sRefl _ _ | .sEmpty | .mkSquash _ _ | .unsquashEmpty _ => trivial
 
 -- ============================================================================
--- Section 3: Explicit metatheory interface (`SoundnessMeta`)
+-- Section 3: Minimal semantic metatheory interface (`SoundnessMeta`)
 -- ============================================================================
 
-/-- Pointwise definitional equality of typing contexts. -/
-inductive CtxDefEq (env : Env) : Ctx → Ctx → Prop where
-  | refl (ctx : Ctx) : CtxDefEq env ctx ctx
-  | push {ctx1 ctx2 : Ctx} {a1 a2 : Expr} :
-      CtxDefEq env ctx1 ctx2 → DefEq env ctx1 a1 a2 →
-      CtxDefEq env (ctx1.push a1) (ctx2.push a2)
-
-/-- `ExtCtx ctx k ctx'` means `ctx'` extends `ctx` by `k` binders on top. -/
-inductive ExtCtx (ctx : Ctx) : Nat → Ctx → Prop where
-  | zero : ExtCtx ctx 0 ctx
-  | push {k : Nat} {ctx' : Ctx} (dom : Expr) :
-      ExtCtx ctx k ctx' → ExtCtx ctx (k + 1) (ctx'.push dom)
-
-/-- Standard MLTT + `Wf` metatheory assumptions for a verified environment `env`,
-    cleanly separating implementation soundness from confluence / subject reduction
-    and `UInt32` de Bruijn non-overflow laws. -/
+/-- Pure semantic MLTT + `Wf` metatheory assumptions for a verified environment `env`.
+    All structural/syntactic properties (de Bruijn algebra, generalized weakening,
+    lift-congruence, context conversion, substitution typing, and fixed-value
+    substitution congruence) are proved unconditionally in `DeBruijn.lean` and
+    `Metatheory.lean` and derived as methods below. -/
 structure SoundnessMeta (env : Env) : Prop where
+  -- Global declarations are closed (proved for every decl accepted by `checkDecl`)
+  envClosed : EnvClosed env
   -- Subject reduction, validity, uniqueness of types
   subjectReduction : ∀ {ctx e e' ty},
     HasType env ctx e ty → Reduces env e e' → HasType env ctx e' ty
@@ -605,40 +598,9 @@ structure SoundnessMeta (env : Env) : Prop where
     HasType env ctx e ty → IsType env ctx ty
   typeUniqueness : ∀ {ctx e t1 t2},
     HasType env ctx e t1 → HasType env ctx e t2 → DefEq env ctx t1 t2
-  -- Context conversion
-  ctxConvHasType : ∀ {ctx1 ctx2 e ty},
-    CtxDefEq env ctx1 ctx2 → HasType env ctx2 e ty → HasType env ctx1 e ty
-  ctxConvDefEq : ∀ {ctx1 ctx2 a b},
-    CtxDefEq env ctx1 ctx2 → DefEq env ctx2 a b → DefEq env ctx1 a b
-  -- Weakening (at cutoff 0 and under 1 binder)
-  weaken : ∀ {ctx ctx' k e ty},
-    ExtCtx ctx k ctx' → HasType env ctx e ty →
-    HasType env ctx' (lift e k.toUInt32 0) (lift ty k.toUInt32 0)
-  weakenUnder1 : ∀ {ctx ctx' k a e ty},
-    ExtCtx ctx k ctx' → HasType env (ctx.push a) e ty →
-    HasType env (ctx'.push (lift a k.toUInt32 0)) (lift e k.toUInt32 1) (lift ty k.toUInt32 1)
-  -- Substitution
-  substHasType : ∀ {ctx a e ty v},
-    HasType env (ctx.push a) e ty → HasType env ctx v a →
-    HasType env ctx (subst e v) (subst ty v)
-  subst2HasType : ∀ {ctx a b e ty u v},
-    HasType env ((ctx.push a).push b) e ty →
-    HasType env ctx u a → HasType env ctx v (subst b u) →
-    HasType env ctx (subst2 e u v) (subst2 ty u v)
-  -- Congruences for substitution and lifting
-  substCong : ∀ {ctx a e1 e2 v1 v2},
-    DefEq env (ctx.push a) e1 e2 → DefEq env ctx v1 v2 →
-    DefEq env ctx (subst e1 v1) (subst e2 v2)
-  subst2Cong : ∀ {ctx a b e1 e2 u1 u2 v1 v2},
-    DefEq env ((ctx.push a).push b) e1 e2 →
-    DefEq env ctx u1 u2 → DefEq env ctx v1 v2 →
-    DefEq env ctx (subst2 e1 u1 v1) (subst2 e2 u2 v2)
-  liftCong : ∀ {ctx ctx' k a b},
-    ExtCtx ctx k ctx' → DefEq env ctx a b →
-    DefEq env ctx' (lift a k.toUInt32 0) (lift b k.toUInt32 0)
-  liftUnder1Cong : ∀ {ctx ctx' k a e1 e2},
-    ExtCtx ctx k ctx' → DefEq env (ctx.push a) e1 e2 →
-    DefEq env (ctx'.push (lift a k.toUInt32 0)) (lift e1 k.toUInt32 1) (lift e2 k.toUInt32 1)
+  -- Value-varying substitution congruence
+  substValCong : ∀ {ctx e v1 v2},
+    DefEq env ctx v1 v2 → DefEq env ctx (subst e v1) (subst e v2)
   -- Type-former injectivity under `DefEq`
   piInj : ∀ {ctx d1 c1 d2 c2},
     DefEq env ctx (.pi d1 c1) (.pi d2 c2) →
@@ -664,19 +626,98 @@ structure SoundnessMeta (env : Env) : Prop where
     DefEq env ctx (.empty l1) (.empty l2) → l1 = l2
   sEmptyInj : ∀ {ctx l1 l2},
     DefEq env ctx (.sEmpty l1) (.sEmpty l2) → l1 = l2
-  -- Non-overflowing `UInt32` de Bruijn laws for well-typed terms
-  etaCancel : ∀ {ctx : Ctx} {dom e ty : Expr},
-    HasType env (ctx.push dom) e ty → subst (lift e 1 1) (.var 0) = e
-  substLift3Var2 : ∀ {ctx : Ctx} {a e ty : Expr},
-    HasType env (ctx.push a) e ty → subst (lift e 3 1) (.var 2) = lift e 2 0
-  liftComposeW : ∀ {ctx : Ctx} {e ty : Expr},
-    HasType env ctx e ty → lift (lift e 2 0) 2 1 = lift (lift e 3 0) 1 0
-  liftComposeWf : ∀ {ctx : Ctx} {e ty : Expr},
-    HasType env ctx e ty → lift (lift (lift e 1 0) 2 0) 2 2 = lift (lift e 3 0) 2 0
-  substLift1 : ∀ {ctx : Ctx} {e ty v : Expr},
-    HasType env ctx e ty → subst (lift e 1 0) v = e
 
 namespace SoundnessMeta
+
+-- ---- Proved structural metatheory (delegating to `DeBruijn.lean` & `Metatheory.lean`) ----
+
+theorem ctxConvHasType {env : Env} (M : SoundnessMeta env) {ctx1 ctx2 : Ctx} {e ty : Expr}
+    (hCtx : CtxDefEq env ctx1 ctx2) (h : HasType env ctx2 e ty) : HasType env ctx1 e ty :=
+  ctxConv_hasType M.envClosed hCtx h
+
+theorem ctxConvDefEq {env : Env} (M : SoundnessMeta env) {ctx1 ctx2 : Ctx} {a b : Expr}
+    (hCtx : CtxDefEq env ctx1 ctx2) (h : DefEq env ctx2 a b) : DefEq env ctx1 a b :=
+  ctxConv_defEq M.envClosed hCtx h
+
+theorem weaken {env : Env} (M : SoundnessMeta env) {ctx ctx' : Ctx} {k : Nat} {e ty : Expr}
+    (hExt : ExtCtx ctx k ctx') (h : HasType env ctx e ty) :
+    HasType env ctx' (lift e k 0) (lift ty k 0) :=
+  weaken_ext M.envClosed hExt h
+
+theorem weakenUnder1 {env : Env} (M : SoundnessMeta env) {ctx ctx' : Ctx} {k : Nat} {a e ty : Expr}
+    (hExt : ExtCtx ctx k ctx') (h : HasType env (ctx.push a) e ty) :
+    HasType env (ctx'.push (lift a k 0)) (lift e k 1) (lift ty k 1) :=
+  weaken_ext_under1 M.envClosed hExt h
+
+theorem substHasType {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a e ty v : Expr}
+    (he : HasType env (ctx.push a) e ty) (hv : HasType env ctx v a) :
+    HasType env ctx (subst e v) (subst ty v) :=
+  subst_hasType M.envClosed he hv
+
+theorem subst2HasType {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b e ty u v : Expr}
+    (he : HasType env ((ctx.push a).push b) e ty)
+    (hu : HasType env ctx u a) (hv : HasType env ctx v (subst b u)) :
+    HasType env ctx (subst2 e u v) (subst2 ty u v) :=
+  subst2_hasType M.envClosed he hu hv
+
+theorem liftCong {env : Env} (M : SoundnessMeta env) {ctx ctx' : Ctx} {k : Nat} {a b : Expr}
+    (hExt : ExtCtx ctx k ctx') (h : DefEq env ctx a b) :
+    DefEq env ctx' (lift a k 0) (lift b k 0) :=
+  liftCong_ext M.envClosed hExt h
+
+theorem liftUnder1Cong {env : Env} (M : SoundnessMeta env) {ctx ctx' : Ctx} {k : Nat} {a e1 e2 : Expr}
+    (hExt : ExtCtx ctx k ctx') (h : DefEq env (ctx.push a) e1 e2) :
+    DefEq env (ctx'.push (lift a k 0)) (lift e1 k 1) (lift e2 k 1) :=
+  liftCong_ext_under1 M.envClosed hExt h
+
+theorem substCong {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a e1 e2 v1 v2 : Expr}
+    (he : DefEq env (ctx.push a) e1 e2) (hv : DefEq env ctx v1 v2)
+    (hv1 : HasType env ctx v1 a) :
+    DefEq env ctx (subst e1 v1) (subst e2 v2) :=
+  .trans (subst_defEq M.envClosed he hv1) (M.substValCong hv)
+
+theorem subst2ValCong {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {e u1 u2 v1 v2 : Expr}
+    (hu : DefEq env ctx u1 u2) (hv : DefEq env ctx v1 v2) :
+    DefEq env ctx (subst2 e u1 v1) (subst2 e u2 v2) := by
+  have h2 : DefEq env ctx (subst2 e u1 v1) (subst2 e u1 v2) :=
+    M.substValCong hv
+  have hswap : ∀ u, subst2 e u v2 = subst (subst e (lift v2 1 0)) u := by
+    intro u
+    have h := substAt_substAt e (lift v2 1 0) u 0 0 (Nat.le_refl 0)
+    have h1 : substAt (lift v2 1 0) u 0 = v2 := substLift1_uncond v2 u
+    simpa [subst2, subst, h1] using h.symm
+  have h3 : DefEq env ctx (subst2 e u1 v2) (subst2 e u2 v2) := by
+    rw [hswap u1, hswap u2]
+    exact M.substValCong hu
+  exact .trans h2 h3
+
+theorem subst2Cong {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {a b e1 e2 u1 u2 v1 v2 : Expr}
+    (he : DefEq env ((ctx.push a).push b) e1 e2)
+    (hu : DefEq env ctx u1 u2) (hv : DefEq env ctx v1 v2)
+    (hu1 : HasType env ctx u1 a) (hv1 : HasType env ctx v1 (subst b u1)) :
+    DefEq env ctx (subst2 e1 u1 v1) (subst2 e2 u2 v2) :=
+  .trans (subst2_defEq M.envClosed he hu1 hv1) (M.subst2ValCong hu hv)
+
+theorem etaCancel {env : Env} (_M : SoundnessMeta env) {ctx : Ctx} {dom e ty : Expr}
+    (_h : HasType env (ctx.push dom) e ty) : subst (lift e 1 1) (.var 0) = e :=
+  etaCancel_uncond e
+
+theorem substLift3Var2 {env : Env} (_M : SoundnessMeta env) {ctx : Ctx} {a e ty : Expr}
+    (_h : HasType env (ctx.push a) e ty) : subst (lift e 3 1) (.var 2) = lift e 2 0 :=
+  substLift3Var2_uncond e
+
+theorem liftComposeW {env : Env} (_M : SoundnessMeta env) {ctx : Ctx} {e ty : Expr}
+    (_h : HasType env ctx e ty) : lift (lift e 2 0) 2 1 = lift (lift e 3 0) 1 0 :=
+  liftComposeW_uncond e
+
+theorem liftComposeWf {env : Env} (_M : SoundnessMeta env) {ctx : Ctx} {e ty : Expr}
+    (_h : HasType env ctx e ty) :
+    lift (lift (lift e 1 0) 2 0) 2 2 = lift (lift e 3 0) 2 0 :=
+  liftComposeWf_uncond e
+
+theorem substLift1 {env : Env} (_M : SoundnessMeta env) {ctx : Ctx} {e ty v : Expr}
+    (_h : HasType env ctx e ty) : subst (lift e 1 0) v = e :=
+  substLift1_uncond e v
 
 theorem ext1 {env : Env} (_M : SoundnessMeta env) (ctx : Ctx) (d1 : Expr) : ExtCtx ctx 1 (ctx.push d1) :=
   .push d1 .zero
@@ -714,7 +755,7 @@ theorem hasType_mkVec {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level
     simpa [lift] using M.weaken (M.ext2 ctx .nat (.sort l)) he
   have hvar1 : HasType env (((ctx.push .nat).push (.sort l)).push (lift elem 2 0)) (.var 1) (.sort l) := by
     apply HasType.var
-    simp only [Ctx.lookup, UInt32.toNat_one, Array.size_push]
+    simp only [Ctx.lookup, Array.size_push]
     have hlt : 1 < ctx.size + 1 + 1 + 1 := by omega
     simp only [hlt, ↓reduceDIte]
     have hidx : ctx.size + 1 + 1 + 1 - 1 - 1 = ctx.size + 1 := by omega
@@ -729,6 +770,255 @@ theorem hasType_mkVec {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level
     have hmax : max l l = l := by simp [max]
     simpa [subst, substAt, lift, hmax] using hsig
   simpa [mkVec, subst, substAt] using HasType.elimNat hm hb hst hn
+
+theorem hasType_mkFin {env : Env} {ctx : Ctx} {len : Expr}
+    (hn : HasType env ctx len .nat) :
+    HasType env ctx (mkFin len) (.sort 0) := by
+  have hm : HasType env (ctx.push .nat) (.sort 0) (.sort (0 + 1)) := .sort (by decide)
+  have hb : HasType env ctx (.empty 0) (subst (.sort 0) .zero) := .empty
+  have hv0 : HasType env ((ctx.push .nat).push (.sort 0)) (.var 0) (.sort 0) := by
+    apply HasType.var
+    rw [ctx_lookup_push_zero]; rfl
+  have hst : HasType env ((ctx.push .nat).push (.sort 0))
+      (.sum (.unit 0) (.var 0)) (subst (lift (.sort 0) 2 1) (.succ (.var 1))) := by
+    have hsum := HasType.sum (.unit (l := 0)) hv0
+    have hmax : max (0 : Level) 0 = 0 := rfl
+    simpa [subst, substAt, lift, hmax] using hsum
+  simpa [mkFin, subst, substAt] using HasType.elimNat hm hb hst hn
+
+theorem hasType_mkNth {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level}
+    {elem len cs idx : Expr}
+    (hl : l ≠ UInt64.size.toUInt64 - 1)
+    (he : HasType env ctx elem (.sort l))
+    (hn : HasType env ctx len .nat)
+    (hcs : HasType env ctx cs (mkVec l elem len))
+    (hidx : HasType env ctx idx (mkFin len)) :
+    HasType env ctx (mkNth l elem len cs idx) elem := by
+  let motive := Expr.pi (mkVec l (lift elem 1 0) (.var 0))
+    (.pi (mkFin (.var 1)) (lift elem 3 0))
+  have hm : HasType env (ctx.push .nat) motive (.sort l) := by
+    have hv0 : HasType env (ctx.push .nat) (.var 0) .nat := by
+      apply HasType.var; rw [ctx_lookup_push_zero]; rfl
+    have he1 : HasType env (ctx.push .nat) (lift elem 1 0) (.sort l) := by
+      simpa [lift] using M.weaken (M.ext1 ctx .nat) he
+    have hvec := M.hasType_mkVec hl he1 hv0
+    have hv1 : HasType env ((ctx.push .nat).push (mkVec l (lift elem 1 0) (.var 0))) (.var 1) .nat := by
+      apply HasType.var
+      rw [ctx_lookup_push_succ, ctx_lookup_push_zero]; rfl
+    have hfin := hasType_mkFin hv1
+    have he3 : HasType env (((ctx.push .nat).push (mkVec l (lift elem 1 0) (.var 0))).push (mkFin (.var 1)))
+        (lift elem 3 0) (.sort l) := by
+      simpa [lift] using M.weaken (M.ext3 ctx .nat _ _) he
+    have hpi := HasType.pi hvec (.pi hfin he3)
+    have hmax : max l (max 0 l) = l := by simp [max]
+    simpa [motive, hmax] using hpi
+  have hbase : HasType env ctx
+      (.lam (mkVec l elem .zero) (.lam (mkFin .zero) (.elimEmpty (lift elem 3 0) (.var 0))))
+      (subst motive .zero) := by
+    have hsubM : subst motive .zero =
+        .pi (mkVec l elem .zero) (.pi (mkFin .zero) (lift elem 2 0)) := by
+      simp only [motive, subst, substAt, substAt_mkVec, substAt_mkFin,
+        show substAt (lift elem 1 0) .zero 0 = elem from substLift1_uncond elem .zero,
+        show substAt (lift elem 3 0) .zero 2 = lift elem 2 0 from
+          substAt_lift_same elem .zero 3 2 0 (by omega) (by omega)]
+      rfl
+    rw [hsubM]
+    have hvec0 := M.hasType_mkVec hl he .zero
+    have hfin0 : HasType env (ctx.push (mkVec l elem .zero)) (mkFin .zero) (.sort 0) :=
+      hasType_mkFin .zero
+    have hv0 : HasType env ((ctx.push (mkVec l elem .zero)).push (mkFin .zero)) (.var 0) (.empty 0) := by
+      have hv : HasType env ((ctx.push (mkVec l elem .zero)).push (mkFin .zero)) (.var 0) (mkFin .zero) := by
+        apply HasType.var
+        rw [ctx_lookup_push_zero, lift_mkFin]; rfl
+      exact .conv hv (.step .iotaNatZero)
+    have he3 : HasType env (((ctx.push (mkVec l elem .zero)).push (mkFin .zero)).push (.empty 0))
+        (lift elem 3 0) (.sort l) := by
+      simpa [lift] using M.weaken (M.ext3 ctx _ _ _) he
+    have helim : HasType env ((ctx.push (mkVec l elem .zero)).push (mkFin .zero))
+        (.elimEmpty (lift elem 3 0) (.var 0)) (lift elem 2 0) := by
+      have h := HasType.elimEmpty hv0 he3
+      have hsub : subst (lift elem 3 0) (.var 0) = lift elem 2 0 :=
+        substAt_lift_same elem (.var 0) 3 0 0 (by omega) (by omega)
+      rwa [hsub] at h
+    exact .lam hvec0 (.lam hfin0 helim)
+  have hstep : HasType env ((ctx.push .nat).push motive)
+      (.lam (mkVec l (lift elem 2 0) (.succ (.var 1)))
+        (.lam (mkFin (.succ (.var 2)))
+          (.case (lift elem 5 0)
+            (.fst (.var 2))
+            (.app (.app (.var 3) (.snd (.var 2))) (.var 0))
+            (.var 0))))
+      (subst (lift motive 2 1) (.succ (.var 1))) := by
+    have hsubM : subst (lift motive 2 1) (.succ (.var 1)) =
+        .pi (mkVec l (lift elem 2 0) (.succ (.var 1)))
+          (.pi (mkFin (.succ (.var 2))) (lift elem 4 0)) := by
+      have h1 : lift (lift elem 1 0) 2 1 = lift elem 3 0 :=
+        lift_lift elem 1 2 0 1 (by omega) (by omega)
+      have h1s : substAt (lift elem 3 0) (.succ (.var 1)) 0 = lift elem 2 0 :=
+        substAt_lift_same elem _ 3 0 0 (by omega) (by omega)
+      have h3 : lift (lift elem 3 0) 2 3 = lift elem 5 0 :=
+        lift_lift elem 3 2 0 3 (by omega) (by omega)
+      have h3s : substAt (lift elem 5 0) (.succ (.var 1)) 2 = lift elem 4 0 :=
+        substAt_lift_same elem _ 5 2 0 (by omega) (by omega)
+      have h2ne : (2 == 0) = false := rfl
+      simp only [motive, lift, h2ne, Bool.false_eq_true, ↓reduceIte, lift_mkVec, lift_mkFin,
+        show (1 : Nat) + 1 + 1 = 3 by omega, h1, h3]
+      simp only [subst, substAt, substAt_mkVec, substAt_mkFin, h1s, h3s]
+      rfl
+    rw [hsubM]
+    let ctx2 := (ctx.push .nat).push motive
+    let vecS := mkVec l (lift elem 2 0) (.succ (.var 1))
+    let ctx3 := ctx2.push vecS
+    let finS := mkFin (.succ (.var 2))
+    let ctx4 := ctx3.push finS
+    have hv1_2 : HasType env ctx2 (.var 1) .nat := by
+      apply HasType.var
+      rw [show ctx2 = (ctx.push .nat).push motive from rfl,
+        ctx_lookup_push_succ, ctx_lookup_push_zero]; rfl
+    have he2 : HasType env ctx2 (lift elem 2 0) (.sort l) := by
+      simpa [lift] using M.weaken (M.ext2 ctx .nat motive) he
+    have hvecS : HasType env ctx2 vecS (.sort l) := M.hasType_mkVec hl he2 (.succ hv1_2)
+    have hv2_3 : HasType env ctx3 (.var 2) .nat := by
+      apply HasType.var
+      rw [show ctx3 = ((ctx.push .nat).push motive).push vecS from rfl,
+        ctx_lookup_push_succ, ctx_lookup_push_succ, ctx_lookup_push_zero]; rfl
+    have hfinS : HasType env ctx3 finS (.sort 0) := hasType_mkFin (.succ hv2_3)
+    have hv0_4 : HasType env ctx4 (.var 0) (.sum (.unit 0) (mkFin (.var 3))) := by
+      have hv : HasType env ctx4 (.var 0) (mkFin (.succ (.var 3))) := by
+        apply HasType.var
+        rw [show ctx4 = ctx3.push finS from rfl, ctx_lookup_push_zero]
+        simp only [finS, lift_mkFin, lift]; rfl
+      have hred : Step env (mkFin (.succ (.var 3))) (.sum (.unit 0) (mkFin (.var 3))) := by
+        have hstep1 := Step.iotaNatSucc (env := env) (m := .sort 0) (b := .empty 0)
+          (st := .sum (.unit 0) (.var 0)) (k := .var 3)
+        have hsub : subst2 (.sum (.unit 0) (.var 0)) (.var 3) (mkFin (.var 3)) =
+            .sum (.unit 0) (mkFin (.var 3)) := by
+          simp [subst2, subst, substAt, lift_zero]
+        rw [show mkFin (.succ (.var 3)) =
+              .elimNat (.sort 0) (.empty 0) (.sum (.unit 0) (.var 0)) (.succ (.var 3)) from rfl]
+        rwa [← hsub]
+      exact .conv hv (.step hred)
+    have hm5 : HasType env (ctx4.push (.sum (.unit 0) (mkFin (.var 3)))) (lift elem 5 0) (.sort l) := by
+      simpa [lift] using M.weaken (M.ext5 ctx .nat motive vecS finS _) he
+    have hvar2_pair : HasType env ctx4 (.var 1)
+        (.sigma (lift elem 4 0) (lift (mkVec l (lift elem 4 0) (.var 3)) 1 0)) := by
+      have hv : HasType env ctx4 (.var 1) (mkVec l (lift elem 4 0) (.succ (.var 3))) := by
+        apply HasType.var
+        rw [show ctx4 = (ctx2.push vecS).push finS from rfl,
+          ctx_lookup_push_succ, ctx_lookup_push_zero]
+        simp only [Option.map_some]
+        congr 1
+        rw [lift_lift _ 1 1 0 0 (by omega) (by omega)]
+        simp only [vecS, lift_mkVec, lift_lift elem 2 2 0 0 (by omega) (by omega), lift]
+        rfl
+      have hred : Step env (mkVec l (lift elem 4 0) (.succ (.var 3)))
+          (.sigma (lift elem 4 0) (lift (mkVec l (lift elem 4 0) (.var 3)) 1 0)) := by
+        have hstep1 := Step.iotaNatSucc (env := env) (m := .sort l) (b := .unit l)
+          (st := .sigma (lift (lift elem 4 0) 2 0) (.var 1)) (k := .var 3)
+        have hsub : subst2 (.sigma (lift (lift elem 4 0) 2 0) (.var 1)) (.var 3)
+            (mkVec l (lift elem 4 0) (.var 3)) =
+            .sigma (lift elem 4 0) (lift (mkVec l (lift elem 4 0) (.var 3)) 1 0) := by
+          have hs1 : substAt (lift (lift elem 4 0) 2 0) (.var 3) 1 = lift (lift elem 4 0) 1 0 :=
+            substAt_lift_same (lift elem 4 0) (.var 3) 2 1 0 (by omega) (by omega)
+          have hs2 : substAt (lift (lift elem 4 0) 1 0) (mkVec l (lift elem 4 0) (.var 3)) 0 =
+              lift elem 4 0 := substLift1_uncond (lift elem 4 0) _
+          simp only [subst2, subst, substAt, hs1, hs2]
+          rfl
+        rw [show mkVec l (lift elem 4 0) (.succ (.var 3)) =
+              .elimNat (.sort l) (.unit l) (.sigma (lift (lift elem 4 0) 2 0) (.var 1)) (.succ (.var 3)) from rfl]
+        rwa [← hsub]
+      exact .conv hv (.step hred)
+    have hcaseL : HasType env (ctx4.push (.unit 0)) (.fst (.var 2))
+        (subst (lift (lift elem 5 0) 1 1) (.inl (lift (.unit 0) 1 0) (lift (mkFin (.var 3)) 1 0) (.var 0))) := by
+      have hsub : subst (lift (lift elem 5 0) 1 1)
+          (.inl (lift (.unit 0) 1 0) (lift (mkFin (.var 3)) 1 0) (.var 0)) = lift elem 5 0 := by
+        rw [lift_lift elem 5 1 0 1 (by omega) (by omega)]
+        exact substAt_lift_same elem _ 6 0 0 (by omega) (by omega)
+      rw [hsub]
+      have hp := M.weaken (M.ext1 ctx4 (.unit 0)) hvar2_pair
+      have hty : lift (.sigma (lift elem 4 0) (lift (mkVec l (lift elem 4 0) (.var 3)) 1 0)) 1 0 =
+          .sigma (lift elem 5 0) (lift (mkVec l (lift elem 5 0) (.var 4)) 1 0) := by
+        have h1 := lift_lift elem 4 1 0 0 (by omega) (by omega)
+        have h2 := lift_lift_comm (mkVec l (lift elem 4 0) (.var 3)) 1 1 0 0 (by omega)
+        simp only [lift, h1] at h2 ⊢
+        rw [h2, lift_mkVec, h1]
+        rfl
+      rw [hty] at hp
+      exact .fst (by simpa [lift] using hp)
+    have hcaseR : HasType env (ctx4.push (mkFin (.var 3)))
+        (.app (.app (.var 3) (.snd (.var 2))) (.var 0))
+        (subst (lift (lift elem 5 0) 1 1) (.inr (lift (.unit 0) 1 0) (lift (mkFin (.var 3)) 1 0) (.var 0))) := by
+      have hsub : subst (lift (lift elem 5 0) 1 1)
+          (.inr (lift (.unit 0) 1 0) (lift (mkFin (.var 3)) 1 0) (.var 0)) = lift elem 5 0 := by
+        rw [lift_lift elem 5 1 0 1 (by omega) (by omega)]
+        exact substAt_lift_same elem _ 6 0 0 (by omega) (by omega)
+      rw [hsub]
+      have hp := M.weaken (M.ext1 ctx4 (mkFin (.var 3))) hvar2_pair
+      have hty : lift (.sigma (lift elem 4 0) (lift (mkVec l (lift elem 4 0) (.var 3)) 1 0)) 1 0 =
+          .sigma (lift elem 5 0) (lift (mkVec l (lift elem 5 0) (.var 4)) 1 0) := by
+        have h1 := lift_lift elem 4 1 0 0 (by omega) (by omega)
+        have h2 := lift_lift_comm (mkVec l (lift elem 4 0) (.var 3)) 1 1 0 0 (by omega)
+        simp only [lift, h1] at h2 ⊢
+        rw [h2, lift_mkVec, h1]
+        rfl
+      rw [hty] at hp
+      have hsnd : HasType env (ctx4.push (mkFin (.var 3))) (.snd (.var 2))
+          (mkVec l (lift elem 5 0) (.var 4)) := by
+        have h := HasType.snd (by simpa [lift] using hp)
+        rwa [substLift1_uncond] at h
+      have hih : HasType env (ctx4.push (mkFin (.var 3))) (.var 3)
+          (.pi (mkVec l (lift elem 5 0) (.var 4)) (.pi (mkFin (.var 5)) (lift elem 7 0))) := by
+        apply HasType.var
+        rw [show ctx4.push (mkFin (.var 3)) = ((((ctx.push .nat).push motive).push vecS).push finS).push (mkFin (.var 3)) from rfl,
+          ctx_lookup_push_succ, ctx_lookup_push_succ, ctx_lookup_push_succ, ctx_lookup_push_zero]
+        simp only [Option.map_some]
+        congr 1
+        rw [lift_lift motive 1 1 0 0 (by omega) (by omega),
+            lift_lift motive 2 1 0 0 (by omega) (by omega),
+            lift_lift motive 3 1 0 0 (by omega) (by omega)]
+        have h4 : (3 : Nat) + 1 = 4 := rfl
+        rw [h4]
+        simp only [motive, lift, lift_mkVec, lift_mkFin,
+          show (4 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
+          lift_lift elem 1 4 0 0 (by omega) (by omega),
+          lift_lift elem 3 4 0 2 (by omega) (by omega)]
+        rfl
+      have happ1 : HasType env (ctx4.push (mkFin (.var 3))) (.app (.var 3) (.snd (.var 2)))
+          (.pi (mkFin (.var 4)) (lift elem 6 0)) := by
+        have h := HasType.app hih hsnd
+        simp only [subst, substAt, substAt_mkFin,
+          substAt_lift_same elem (.snd (.var 2)) 7 1 0 (by omega) (by omega)] at h
+        exact h
+      have hv0 : HasType env (ctx4.push (mkFin (.var 3))) (.var 0) (mkFin (.var 4)) := by
+        apply HasType.var
+        rw [ctx_lookup_push_zero, lift_mkFin]; rfl
+      have happ2 := HasType.app happ1 hv0
+      have hsub6 : subst (lift elem 6 0) (.var 0) = lift elem 5 0 :=
+        substAt_lift_same elem (.var 0) 6 0 0 (by omega) (by omega)
+      rwa [hsub6] at happ2
+    have hcase := HasType.case hv0_4 hm5 hcaseL hcaseR
+    have hsub5 : subst (lift elem 5 0) (.var 0) = lift elem 4 0 :=
+      substAt_lift_same elem (.var 0) 5 0 0 (by omega) (by omega)
+    rw [hsub5] at hcase
+    exact .lam hvecS (.lam hfinS hcase)
+  have helim := HasType.elimNat hm hbase hstep hn
+  have hsubLen : subst motive len = .pi (mkVec l elem len) (.pi (mkFin (lift len 1 0)) (lift elem 2 0)) := by
+    simp only [motive, subst, substAt, substAt_mkVec, substAt_mkFin,
+      show substAt (lift elem 1 0) len 0 = elem from substLift1_uncond elem len,
+      show substAt (lift elem 3 0) len 2 = lift elem 2 0 from
+        substAt_lift_same elem len 3 2 0 (by omega) (by omega),
+      beq_self_eq_true, ↓reduceIte, lift_zero]
+  rw [hsubLen] at helim
+  have happ1 := HasType.app helim hcs
+  have hsub1 : subst (.pi (mkFin (lift len 1 0)) (lift elem 2 0)) cs =
+      .pi (mkFin len) (lift elem 1 0) := by
+    simp only [subst, substAt, substAt_mkFin,
+      show substAt (lift len 1 0) cs 0 = len from substLift1_uncond len cs,
+      show substAt (lift elem 2 0) cs 1 = lift elem 1 0 from
+        substAt_lift_same elem cs 2 1 0 (by omega) (by omega)]
+  rw [hsub1] at happ1
+  have happ2 := HasType.app happ1 hidx
+  rwa [substLift1_uncond] at happ2
 
 theorem defEq_mkVec {env : Env} (M : SoundnessMeta env) {ctx : Ctx} {l : Level} {e1 e2 n1 n2 : Expr}
     (he : DefEq env ctx e1 e2) (hn : DefEq env ctx n1 n2) :
@@ -800,7 +1090,7 @@ private theorem hasType_var0 {env : Env} (ctx : Ctx) (a : Expr) :
 private theorem hasType_var1 {env : Env} (ctx : Ctx) (a b : Expr) :
     HasType env ((ctx.push a).push b) (.var 1) (lift a 2 0) := by
   apply HasType.var
-  simp only [Ctx.lookup, UInt32.toNat_one, Array.size_push]
+  simp only [Ctx.lookup, Array.size_push]
   have hlt : 1 < ctx.size + 1 + 1 := by omega
   simp only [hlt, ↓reduceDIte]
   have hidx : ctx.size + 1 + 1 - 1 - 1 = ctx.size := by omega
@@ -812,8 +1102,6 @@ private theorem hasType_var2 {env : Env} (ctx : Ctx) (a b c : Expr) :
     HasType env (((ctx.push a).push b).push c) (.var 2) (lift a 3 0) := by
   apply HasType.var
   simp only [Ctx.lookup, Array.size_push]
-  have h2 : (2 : UInt32).toNat = 2 := rfl
-  simp only [h2]
   have hlt : 2 < ctx.size + 1 + 1 + 1 := by omega
   simp only [hlt, ↓reduceDIte]
   have hidx : ctx.size + 1 + 1 + 1 - 1 - 2 = ctx.size := by omega
@@ -825,7 +1113,7 @@ private theorem hasType_var2 {env : Env} (ctx : Ctx) (a b c : Expr) :
 private theorem hasType_var1_of3 {env : Env} (ctx : Ctx) (a b c : Expr) :
     HasType env (((ctx.push a).push b).push c) (.var 1) (lift b 2 0) := by
   apply HasType.var
-  simp only [Ctx.lookup, UInt32.toNat_one, Array.size_push]
+  simp only [Ctx.lookup, Array.size_push]
   have hlt : 1 < ctx.size + 1 + 1 + 1 := by omega
   simp only [hlt, ↓reduceDIte]
   have hidx : ctx.size + 1 + 1 + 1 - 1 - 1 = ctx.size + 1 := by omega
@@ -833,7 +1121,6 @@ private theorem hasType_var1_of3 {env : Env} (ctx : Ctx) (a b c : Expr) :
   rw [Array.getElem_push_lt (by simp)]
   have hsz : ctx.size + 1 = (ctx.push a).size := by simp
   simp only [hsz, Array.getElem_push_eq]
-  rfl
 
 /-- Combined soundness invariant for all 10 mutually recursive functions in `Check.lean`
     at fuel budget `fuel`. -/
@@ -1288,10 +1575,10 @@ private theorem step_isDefEq {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   (.conv ha1 eqS1) (.conv ha2 eqS2) hA
                 have hf1Ty : DefEq env ctx (.pi (subst p1 a1) (lift (.w s1 p1) 1 0))
                     (.pi (subst pos a1) (lift (.w shape pos) 1 0)) :=
-                  .congPi (M.substCong eqP1 (.refl a1)) (M.liftCong (M.ext1 ctx _) hda)
+                  .congPi (M.substCong eqP1 (.refl a1) ha1) (M.liftCong (M.ext1 ctx _) hda)
                 have hf2Ty : DefEq env ctx (.pi (subst p2 a2) (lift (.w s2 p2) 1 0))
                     (.pi (subst pos a1) (lift (.w shape pos) 1 0)) :=
-                  .congPi (M.substCong eqP2 (.symm eqA')) (M.liftCong (M.ext1 ctx _) hdb)
+                  .congPi (M.substCong eqP2 (.symm eqA') ha2) (M.liftCong (M.ext1 ctx _) hdb)
                 have eqF' := (ih r3 (by omega)).2.1 ctx f1 f2
                   (.pi (subst pos a1) (lift (.w shape pos) 1 0)) rem3
                   (.conv hf1 hf1Ty) (.conv hf2 hf2Ty) hp
@@ -1317,10 +1604,10 @@ private theorem step_isDefEq {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   (.conv ha1 eqS1) (.conv ha2 eqS2) hA
                 have hcs1Ty : DefEq env ctx (mkVec l (.wf l s1 n1) (subst n1 a1))
                     (mkVec l (.wf l shape arity) (subst arity a1)) :=
-                  M.defEq_mkVec hda (M.substCong eqN1 (.refl a1))
+                  M.defEq_mkVec hda (M.substCong eqN1 (.refl a1) ha1)
                 have hcs2Ty : DefEq env ctx (mkVec l (.wf l s2 n2) (subst n2 a2))
                     (mkVec l (.wf l shape arity) (subst arity a1)) :=
-                  M.defEq_mkVec hdb (M.substCong eqN2 (.symm eqA'))
+                  M.defEq_mkVec hdb (M.substCong eqN2 (.symm eqA') ha2)
                 have eqCs' := (ih r3 (by omega)).2.1 ctx cs1 cs2
                   (mkVec l (.wf l shape arity) (subst arity a1)) rem3
                   (.conv hcs1 hcs1Ty) (.conv hcs2 hcs2Ty) hp
@@ -1455,7 +1742,7 @@ private theorem step_isDefEq {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
             have hy1 : HasType env ctx y (subst sndTy (.fst (.pair aT bT x y))) :=
               M.subjectReduction (.snd hp) hred
             have hconv : DefEq env ctx (subst sndTy (.fst (.pair aT bT x y))) (subst sndTy x) :=
-              M.substCong (a := fstTy) (.refl sndTy) (reduces_to_defEq (.single .betaFst))
+              M.substValCong (reduces_to_defEq (.single .betaFst))
             exact ⟨.conv hy1 hconv, reduces_to_defEq hred⟩
           | var _ | const _ | sort _ | pi _ _ | lam _ _ | app _ _ | sigma _ _
           | fst _ | snd _ | unit _ | triv _ | empty _ | elimEmpty _ _ | sum _ _
@@ -1476,7 +1763,7 @@ private theorem step_isDefEq {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
           simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
           have eqF' := (ih r2 (by omega)).2.1 ctx _ _ fstTy ⟨r3, hr3⟩ hfaT hfbT hF
           have hsbT' : HasType env ctx _ (subst sndTy _) :=
-            .conv hsbT (M.substCong (a := fstTy) (.refl sndTy) (.symm eqF'))
+            .conv hsbT (M.substValCong (.symm eqF'))
           have eqS' := (ih r3 (by omega)).2.1 ctx _ _ _ rem3 hsaT hsbT' h
           have hFstEq : DefEq env ctx (.fst a0) (.fst b0) := .trans hfaEq (.trans eqF' (.symm hfbEq))
           have hSndEq : DefEq env ctx (.snd a0) (.snd b0) := .trans hsaEq (.trans eqS' (.symm hsbEq))
@@ -1788,7 +2075,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
             have eqA' := (ih r2 (by omega)).2.1 ctx a1 a2 dom ⟨r3, hr3⟩ (.conv ha1 eqD1) (.conv ha2 eqD2) hA
             have ht1 : HasType env ctx (.app f1 a1) (subst cod a1) := .app hf1P (.conv ha1 eqD1)
             have ht2 : HasType env ctx (.app f2 a2) (subst cod a1) :=
-              .conv (.app hf2P (.conv ha2 eqD2)) (M.substCong (a := dom) (.refl cod) (.symm eqA'))
+              .conv (.app hf2P (.conv ha2 eqD2)) (M.substValCong (.symm eqA'))
             exact ⟨.congApp eqF eqA', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -1836,7 +2123,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
           have hp1S : HasType env ctx p1 (.sigma fstTy sndTy) := .conv hp1T (reduces_to_defEq redP)
           have hp2S : HasType env ctx p2 (.sigma fstTy sndTy) := .conv hp2T (reduces_to_defEq redP)
           have ht2 : HasType env ctx (.snd p2) (subst sndTy (.fst p1)) :=
-            .conv (.snd hp2S) (M.substCong (a := fstTy) (.refl sndTy) (.symm (.congFst eqP)))
+            .conv (.snd hp2S) (M.substValCong (.symm (.congFst eqP)))
           exact ⟨.congSnd eqP, .snd hp1S, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -1869,7 +2156,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
             have hty := okFuel_ok h; cases hty
             have eqM' := (ih r2 (by omega)).1 (ctx.push (.empty l)) m1 m2 ⟨r3, hr3⟩ hm1.isType hm2.isType hM
             have ht2 : HasType env ctx (.elimEmpty m2 s2) (subst m1 s1) :=
-              .conv (.elimEmpty hs2E hm2) (M.substCong (.symm eqM') (.symm eqS))
+              .conv (.elimEmpty hs2E hm2) (M.substCong (.symm eqM') (.symm eqS) hs2E)
             exact ⟨.congElimEmpty eqS eqM', .elimEmpty hs1E hm1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -1908,7 +2195,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have eqM' := (ih r4 (by omega)).1 (ctx.push (.sEmpty l1)) m1 m2 ⟨r5, hr5⟩ hm1.isType hm2.isType hM
               have eqS : DefEq env ctx s1 s2 := .sEmptyIrr hs1T hs2T
               have ht2' : HasType env ctx (.elimSEmpty m2 s2) (subst m1 s1) :=
-                .conv (.elimSEmpty hs2T hm2) (M.substCong (.symm eqM') (.symm eqS))
+                .conv (.elimSEmpty hs2T hm2) (M.substCong (.symm eqM') (.symm eqS) hs2T)
               exact ⟨.congElimSEmpty hs1T hs2T eqM', .elimSEmpty hs1T hm1, ht2'⟩
           · have hne : (l1 != l2) = true := bne_iff_ne.mpr hl
             simp only [hne, ↓reduceIte] at h; cases okFuel_ok h
@@ -1962,7 +2249,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have ht1' : HasType env ctx (.elimSquash m1 c1 s1) (.squash (subst m1 s1)) :=
                 .elimSquash hs1 hm1 hc1
               have ht2' : HasType env ctx (.elimSquash m2 c2 s2) (.squash (subst m1 s1)) :=
-                .conv (.elimSquash hs2 hm2 hc2) (.congSquash (M.substCong (.symm eqM') (.symm eqS)))
+                .conv (.elimSquash hs2 hm2 hc2) (.congSquash (M.substCong (.symm eqM') (.symm eqS) hs2a1))
               exact ⟨.congElimSquash hs1T hs2T eqA' eqM', ht1', ht2'⟩
         | _ => cases okFuel_ok h
       | _ => cases okFuel_ok h
@@ -2059,7 +2346,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                 exact .inl (by simpa [lift] using M.weaken (M.ext1 ctx lTy) hlT)
                            (by simpa [lift] using M.weaken (M.ext1 ctx lTy) hrT)
                            (hasType_var0 ctx lTy)
-              exact .conv hc (M.substCong (a := lift (.sum lTy rTy) 1 0) (.refl _) (.congInl (.refl _) hty1 hty2))
+              exact .conv hc (M.substValCong (.congInl (.refl _) hty1 hty2))
             have hcl2' : HasType env (ctx.push lTy) cl2
                 (subst (lift m1 1 1) (.inl (lift lTy 1 0) (lift rTy 1 0) (.var 0))) := by
               have hc := M.ctxConvHasType (.push (.refl ctx) (.symm eqL2)) hcl2
@@ -2081,7 +2368,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                 exact .inl (by simpa [lift] using M.weaken (M.ext1 ctx lTy) hlT)
                            (by simpa [lift] using M.weaken (M.ext1 ctx lTy) hrT)
                            (hasType_var0 ctx lTy)
-              exact .conv hc (M.substCong (M.liftUnder1Cong (M.ext1 ctx lTy) (.symm eqM')) (.congInl (.refl _) hty1 hty2))
+              exact .conv hc (M.substCong (M.liftUnder1Cong (M.ext1 ctx lTy) (.symm eqM')) (.congInl (.refl _) hty1 hty2) hty1)
             unstepF eqL r4 hr4 rem4 hL h ← h
             cases eqL with
             | false => simp only [Bool.not_false, ↓reduceIte] at h; cases okFuel_ok h
@@ -2109,7 +2396,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   exact .inr (by simpa [lift] using M.weaken (M.ext1 ctx rTy) hlT)
                              (by simpa [lift] using M.weaken (M.ext1 ctx rTy) hrT)
                              (hasType_var0 ctx rTy)
-                exact .conv hc (M.substCong (a := lift (.sum lTy rTy) 1 0) (.refl _) (.congInr (.refl _) hty1 hty2))
+                exact .conv hc (M.substValCong (.congInr (.refl _) hty1 hty2))
               have hcr2' : HasType env (ctx.push rTy) cr2
                   (subst (lift m1 1 1) (.inr (lift lTy 1 0) (lift rTy 1 0) (.var 0))) := by
                 have hc := M.ctxConvHasType (.push (.refl ctx) (.symm eqR2)) hcr2
@@ -2131,7 +2418,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   exact .inr (by simpa [lift] using M.weaken (M.ext1 ctx rTy) hlT)
                              (by simpa [lift] using M.weaken (M.ext1 ctx rTy) hrT)
                              (hasType_var0 ctx rTy)
-                exact .conv hc (M.substCong (M.liftUnder1Cong (M.ext1 ctx rTy) (.symm eqM')) (.congInr (.refl _) hty1 hty2))
+                exact .conv hc (M.substCong (M.liftUnder1Cong (M.ext1 ctx rTy) (.symm eqM')) (.congInr (.refl _) hty1 hty2) hty1)
               unstepF eqR r5 hr5 rem5 hR h ← h
               cases eqR with
               | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases okFuel_ok h
@@ -2141,7 +2428,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                 have eqR' := (ih r4 (by omega)).2.1 (ctx.push rTy) cr1 cr2 _ ⟨r5, hr5⟩ hcr1' hcr2' hR
                 have ht1 : HasType env ctx (.case m1 cl1 cr1 s1) (subst m1 s1) := .case hs1 hm1 hcl1 hcr1
                 have ht2 : HasType env ctx (.case m2 cl2 cr2 s2) (subst m1 s1) :=
-                  .conv (.case hs2 hm2 hcl2 hcr2) (M.substCong (.symm eqM') (.symm eqS))
+                  .conv (.case hs2 hm2 hcl2 hcr2) (M.substCong (.symm eqM') (.symm eqS) hs2S)
                 exact ⟨.congCase eqS eqM' eqL' eqR', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -2168,7 +2455,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
             simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
             have eqM' := (ih r2 (by omega)).1 (ctx.push .nat) m1 m2 ⟨r3, hr3⟩ hm1.isType hm2.isType hM
             have hb2' : HasType env ctx b2 (subst m1 .zero) :=
-              .conv hb2 (M.substCong (.symm eqM') (.refl .zero))
+              .conv hb2 (M.substCong (.symm eqM') (.refl .zero) .zero)
             unstepF eqB r4 hr4 rem4 hB h ← h
             cases eqB with
             | false => simp only [Bool.not_false, ↓reduceIte] at h; cases okFuel_ok h
@@ -2178,7 +2465,8 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have hst2' : HasType env ((ctx.push .nat).push m1) st2
                   (subst (lift m1 2 1) (.succ (.var 1))) :=
                 .conv (M.ctxConvHasType (.push (.push (.refl ctx) (.refl .nat)) eqM') hst2)
-                  (M.substCong (M.liftUnder1Cong (M.ext2 ctx .nat m1) (.symm eqM')) (.refl _))
+                  (M.substCong (M.liftUnder1Cong (M.ext2 ctx .nat m1) (.symm eqM')) (.refl _)
+                    (.succ (by simpa [lift] using hasType_var1 (env := env) ctx .nat m1)))
               unstepF eqSt r5 hr5 rem5 hSt h ← h
               cases eqSt with
               | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases okFuel_ok h
@@ -2189,7 +2477,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                 have ht1 : HasType env ctx (.elimNat m1 b1 st1 s1) (subst m1 s1) :=
                   .elimNat hm1 hb1 hst1 hs1
                 have ht2 : HasType env ctx (.elimNat m2 b2 st2 s2) (subst m1 s1) :=
-                  .conv (.elimNat hm2 hb2 hst2 hs2) (M.substCong (.symm eqM') (.symm eqS))
+                  .conv (.elimNat hm2 hb2 hst2 hs2) (M.substCong (.symm eqM') (.symm eqS) hs2)
                 exact ⟨.congElimNat eqS eqM' eqB' eqSt', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -2246,12 +2534,32 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               obtain ⟨_, hid2⟩ := isType_of_ne_sort (M.validity heq2) (fun _ hc => by cases hc)
               obtain ⟨_, ha2T, hl2T, _, _⟩ := hasType_inv hid2
               exact .congRefl eqL2 (.conv (.refl ha2T hl2T) (.congId eqA2 eqL2 eqL2)) (.refl haT hlT)
+            have ⟨hl2Ty, hr2Ty, hrefl2Ty⟩ :
+                HasType env ctx l2 aTy ∧ HasType env ctx r2E aTy ∧
+                HasType env ctx (.refl a2 l2) (subst (.id (lift aTy 1 0) (lift lhs 1 0) (.var 0)) l2) := by
+              obtain ⟨_, hid2⟩ := isType_of_ne_sort (M.validity heq2) (fun _ hc => by cases hc)
+              obtain ⟨_, ha2T, hl2T, hr2T, _⟩ := hasType_inv hid2
+              have hsubId : subst (.id (lift aTy 1 0) (lift lhs 1 0) (.var 0)) l2 = .id aTy lhs l2 := by
+                simp only [subst, substAt,
+                  show substAt (lift aTy 1 0) l2 0 = aTy from substLift1_uncond aTy l2,
+                  show substAt (lift lhs 1 0) l2 0 = lhs from substLift1_uncond lhs l2,
+                  beq_self_eq_true, ↓reduceIte, lift_zero]
+              refine ⟨.conv hl2T eqA2, .conv hr2T eqA2, ?_⟩
+              rw [hsubId]
+              exact .conv (.refl ha2T hl2T) (.congId eqA2 eqL2 (.refl l2))
+            have heq2Ty : HasType env ctx eq2 (subst (.id (lift aTy 1 0) (lift lhs 1 0) (.var 0)) r2E) := by
+              have hsubId : subst (.id (lift aTy 1 0) (lift lhs 1 0) (.var 0)) r2E = .id aTy lhs r2E := by
+                simp only [subst, substAt,
+                  show substAt (lift aTy 1 0) r2E 0 = aTy from substLift1_uncond aTy r2E,
+                  show substAt (lift lhs 1 0) r2E 0 = lhs from substLift1_uncond lhs r2E,
+                  beq_self_eq_true, ↓reduceIte, lift_zero]
+              rw [hsubId]
+              exact .conv heq2 (.congId eqA2 eqL2 (.refl r2E))
             have hc1' : HasType env ctx c1 (subst2 m1 lhs (.refl aTy lhs)) :=
-              .conv hc1 (M.subst2Cong (a := aTy) (b := .id (lift aTy 1 0) (lift lhs 1 0) (.var 0))
-                (.refl m1) eqL1 hrefl1)
+              .conv hc1 (M.subst2ValCong eqL1 hrefl1)
             have hc2' : HasType env ctx c2 (subst2 m1 lhs (.refl aTy lhs)) :=
               .conv hc2 (M.subst2Cong (a := aTy) (b := .id (lift aTy 1 0) (lift lhs 1 0) (.var 0))
-                (.symm eqM') eqL2 hrefl2)
+                (.symm eqM') eqL2 hrefl2 hl2Ty hrefl2Ty)
             unstepF eqC r4 hr4 rem4 hC h ← h
             cases eqC with
             | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases okFuel_ok h
@@ -2260,13 +2568,11 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have hty := okFuel_ok h; cases hty
               have eqC' := (ih r3 (by omega)).2.1 ctx c1 c2 _ ⟨r4, hr4⟩ hc1' hc2' hC
               have ht1 : HasType env ctx (.j m1 c1 eq1) (subst2 m1 rhs eq1) :=
-                .conv (.j heq1 hm1 hc1)
-                  (M.subst2Cong (a := aTy) (b := .id (lift aTy 1 0) (lift lhs 1 0) (.var 0))
-                    (.refl m1) eqR1 (.refl eq1))
+                .conv (.j heq1 hm1 hc1) (M.subst2ValCong eqR1 (.refl eq1))
               have ht2 : HasType env ctx (.j m2 c2 eq2) (subst2 m1 rhs eq1) :=
                 .conv (.j heq2 hm2 hc2)
                   (M.subst2Cong (a := aTy) (b := .id (lift aTy 1 0) (lift lhs 1 0) (.var 0))
-                    (.symm eqM') eqR2 (.symm eqEq))
+                    (.symm eqM') eqR2 (.symm eqEq) hr2Ty heq2Ty)
               exact ⟨.congJ eqEq eqM' eqC', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -2323,12 +2629,32 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have hctx2 : CtxDefEq env ((ctx.push shape).push fTy)
                   ((ctx.push sh').push (.pi p' (lift (.w sh' p') 2 0))) :=
                 .push hctx1 (.congPi eqP'Rev (M.liftCong (M.ext2 ctx shape pos) (.symm hw')))
+              have happ10 : HasType env (((ctx.push shape).push fTy).push (lift pos 1 0))
+                  (.app (.var 1) (.var 0)) (lift (.w shape pos) 3 0) := by
+                have hv1 : HasType env (((ctx.push shape).push fTy).push (lift pos 1 0)) (.var 1)
+                    (.pi (lift pos 2 0) (lift (.w shape pos) 4 0)) := by
+                  have h := hasType_var1_of3 (env := env) ctx shape fTy (lift pos 1 0)
+                  have hlf : lift fTy 2 0 = .pi (lift pos 2 0) (lift (.w shape pos) 4 0) := by
+                    have hpi : lift (.pi pos (lift (.w shape pos) 2 0)) 2 0 =
+                        .pi (lift pos 2 0) (lift (lift (.w shape pos) 2 0) 2 1) := by
+                      rw [lift]; simp
+                    rw [show fTy = .pi pos (lift (.w shape pos) 2 0) from rfl, hpi,
+                      lift_lift (.w shape pos) 2 2 0 1 (by omega) (by omega)]
+                  rwa [hlf] at h
+                have hv0 : HasType env (((ctx.push shape).push fTy).push (lift pos 1 0)) (.var 0)
+                    (lift pos 2 0) := by
+                  have h := hasType_var0 (env := env) ((ctx.push shape).push fTy) (lift pos 1 0)
+                  rwa [lift_lift pos 1 1 0 0 (by omega) (by omega)] at h
+                have ha := HasType.app hv1 hv0
+                have hsub : subst (lift (.w shape pos) 4 0) (.var 0) = lift (.w shape pos) 3 0 :=
+                  substAt_lift_same (.w shape pos) (.var 0) 4 0 0 (by omega) (by omega)
+                rwa [hsub] at ha
               have hctx3 : CtxDefEq env ctx3
                   (((ctx.push sh').push (.pi p' (lift (.w sh' p') 2 0))).push
                     (.pi (lift p' 1 0) (subst (lift m' 3 1) (.app (.var 1) (.var 0))))) :=
                 .push hctx2
                   (.congPi (M.liftCong (M.ext1 (ctx.push shape) fTy) eqP'Rev)
-                    (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape fTy _) eqMm') (.refl _)))
+                    (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape fTy _) eqMm') (.refl _) happ10))
               have hst1 := M.ctxConvHasType hctx3 hst'
               -- Convert target type `sup sh' p' 2 1` to `sup shape pos 2 1`
               obtain ⟨_, hwt'⟩ : ∃ l, HasType env ctx (.w sh' p') (.sort l) := by
@@ -2396,7 +2722,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   (.sup (lift shape 3 0) (lift pos 3 1) (.var 2) (.var 1)) :=
                 .congSup (.refl _) (.refl _) (by simpa [lift] using hsup1) (by simpa [lift] using hsup2)
               exact .conv hst1
-                (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape fTy ihTy) (.symm eqMm')) heqSup)
+                (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape fTy ihTy) (.symm eqMm')) heqSup hsup1)
             have hst1' := hconvStep (Or.inl hs1) hw1 (.refl m1) hst1
             have hst2' := hconvStep (Or.inr hs2) hw2 eqM' hst2
             unstepF eqSt r4 hr4 rem4 hSt h ← h
@@ -2408,7 +2734,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have eqSt' := (ih r3 (by omega)).2.1 ctx3 st1 st2 _ ⟨r4, hr4⟩ hst1' hst2' hSt
               have ht1 : HasType env ctx (.elimW m1 st1 s1) (subst m1 s1) := .elimW hs1 hm1 hst1
               have ht2 : HasType env ctx (.elimW m2 st2 s2) (subst m1 s1) :=
-                .conv (.elimW hs2 hm2 hst2) (M.substCong (.symm eqM') (.symm eqS))
+                .conv (.elimW hs2 hm2 hst2) (M.substCong (.symm eqM') (.symm eqS) hs2W)
               exact ⟨.congElimW eqS eqM' eqSt', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -2469,6 +2795,37 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have hctx2 : CtxDefEq env ((ctx.push shape).push csTy)
                   ((ctx.push sh').push (mkVec l1 (lift (.wf l1 sh' ar') 1 0) ar')) :=
                 .push hctx1 (M.defEq_mkVec (M.liftCong (M.ext1 ctx shape) (.symm hw')) eqAr'Rev)
+              have hwt' : HasType env ctx (.wf l1 sh' ar') (.sort l1) := by
+                rcases hsw with h1 | h2
+                · obtain ⟨_, ht⟩ := isType_of_ne_sort (M.validity h1) (fun _ hc => by cases hc)
+                  obtain ⟨hl, ha, hb, _⟩ := hasType_inv ht; exact .wf hl ha hb
+                · obtain ⟨_, ht⟩ := isType_of_ne_sort (M.validity h2) (fun _ hc => by cases hc)
+                  obtain ⟨hl, ha, hb, _⟩ := hasType_inv ht; exact .wf hl ha hb
+              obtain ⟨hlne, hsh'T, har'T, _⟩ := hasType_inv hwt'
+              obtain ⟨_, hwt⟩ := isType_of_ne_sort (M.validity hs1W) (fun _ hc => by cases hc)
+              obtain ⟨_, hshT, harT, _⟩ := hasType_inv hwt
+              have hnthTy : HasType env (((ctx.push shape).push csTy).push (mkFin (lift arity 1 0)))
+                  (mkNth l1 (lift wfTy 3 0) (lift arity 2 0) (.var 1) (.var 0)) (lift wfTy 3 0) := by
+                have hwf3 : HasType env (((ctx.push shape).push csTy).push (mkFin (lift arity 1 0)))
+                    (lift wfTy 3 0) (.sort l1) := by
+                  simpa [wfTy, lift] using
+                    M.weaken (M.ext3 ctx shape csTy (mkFin (lift arity 1 0))) (.wf hlne hshT harT)
+                have har2 : HasType env (((ctx.push shape).push csTy).push (mkFin (lift arity 1 0)))
+                    (lift arity 2 0) .nat := by
+                  simpa [lift] using M.weaken (M.ext2 (ctx.push shape) csTy (mkFin (lift arity 1 0))) harT
+                have hcs1 : HasType env (((ctx.push shape).push csTy).push (mkFin (lift arity 1 0)))
+                    (.var 1) (mkVec l1 (lift wfTy 3 0) (lift arity 2 0)) := by
+                  have hv := hasType_var1_of3 (env := env) ctx shape csTy (mkFin (lift arity 1 0))
+                  have hlc : lift csTy 2 0 = mkVec l1 (lift wfTy 3 0) (lift arity 2 0) := by
+                    simp only [csTy, lift_mkVec, lift_lift wfTy 1 2 0 0 (by omega) (by omega)]
+                  rwa [hlc] at hv
+                have hidx0 : HasType env (((ctx.push shape).push csTy).push (mkFin (lift arity 1 0)))
+                    (.var 0) (mkFin (lift arity 2 0)) := by
+                  have hv := hasType_var0 (env := env) ((ctx.push shape).push csTy) (mkFin (lift arity 1 0))
+                  have hlf : lift (mkFin (lift arity 1 0)) 1 0 = mkFin (lift arity 2 0) := by
+                    rw [lift_mkFin, lift_lift arity 1 1 0 0 (by omega) (by omega)]
+                  rwa [hlf] at hv
+                exact M.hasType_mkNth hlne hwf3 har2 hcs1 hidx0
               have hctx3 : CtxDefEq env ctx3
                   (((ctx.push sh').push (mkVec l1 (lift (.wf l1 sh' ar') 1 0) ar')).push
                     (.pi (mkFin (lift ar' 1 0))
@@ -2480,17 +2837,9 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                       (M.defEq_mkNth
                         (M.liftCong (M.ext3 ctx shape csTy _) (.symm hw'))
                         (M.liftCong (M.ext2 (ctx.push shape) csTy _) eqAr'Rev)
-                        (.refl _) (.refl _))))
+                        (.refl _) (.refl _))
+                      hnthTy))
               have hst1 := M.ctxConvHasType hctx3 hst'
-              have hwt' : HasType env ctx (.wf l1 sh' ar') (.sort l1) := by
-                rcases hsw with h1 | h2
-                · obtain ⟨_, ht⟩ := isType_of_ne_sort (M.validity h1) (fun _ hc => by cases hc)
-                  obtain ⟨hl, ha, hb, _⟩ := hasType_inv ht; exact .wf hl ha hb
-                · obtain ⟨_, ht⟩ := isType_of_ne_sort (M.validity h2) (fun _ hc => by cases hc)
-                  obtain ⟨hl, ha, hb, _⟩ := hasType_inv ht; exact .wf hl ha hb
-              obtain ⟨hlne, hsh'T, har'T, _⟩ := hasType_inv hwt'
-              obtain ⟨_, hwt⟩ := isType_of_ne_sort (M.validity hs1W) (fun _ hc => by cases hc)
-              obtain ⟨_, hshT, harT, _⟩ := hasType_inv hwt
               have hliftMkVec : ∀ (e n : Expr),
                   lift (mkVec l1 (lift e 1 0) n) 2 0 =
                   .elimNat (.sort l1) (.unit l1) (.sigma (lift (lift (lift e 1 0) 2 0) 2 2) (.var 1)) (lift n 2 0) := by
@@ -2553,7 +2902,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
                   (.supf l1 (lift shape 3 0) (lift arity 3 1) (.var 2) (.var 1)) :=
                 .congSupf (.refl _) (.refl _) (by simpa [wfTy, lift] using hsup1) (by simpa [wfTy, lift] using hsup2)
               exact .conv hst1
-                (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape csTy ihTy) (.symm eqMm')) heqSup)
+                (M.substCong (M.liftUnder1Cong (M.ext3 ctx shape csTy ihTy) (.symm eqMm')) heqSup hsup1)
             have hst1' := hconvStep (Or.inl hs1) hw1 (.refl m1) hst1
             have hst2' := hconvStep (Or.inr hs2) hw2 eqM' hst2
             unstepF eqSt r4 hr4 rem4 hSt h ← h
@@ -2565,7 +2914,7 @@ private theorem step_eqNeutral {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
               have eqSt' := (ih r3 (by omega)).2.1 ctx3 st1 st2 _ ⟨r4, hr4⟩ hst1' hst2' hSt
               have ht1 : HasType env ctx (.elimWf m1 st1 s1) (subst m1 s1) := .elimWf hs1 hm1 hst1
               have ht2 : HasType env ctx (.elimWf m2 st2 s2) (subst m1 s1) :=
-                .conv (.elimWf hs2 hm2 hst2) (M.substCong (.symm eqM') (.symm eqS))
+                .conv (.elimWf hs2 hm2 hst2) (M.substCong (.symm eqM') (.symm eqS) hs2W)
               exact ⟨.congElimWf eqS eqM' eqSt', ht1, ht2⟩
         | _ => cases okFuel_ok h
     | _ => cases okFuel_ok h
@@ -3213,5 +3562,14 @@ theorem checkDecl_desugar_sound {env : Env} (M : SoundnessMeta env) {d : Decl} {
     simpa [desugarCtx, desugar] using this
   · have := desugar_hasType (hbody b hb)
     simpa [desugarCtx] using this
+
+/-- Corollary: every declaration accepted by `checkDecl` has closed type and closed body
+    (justifying `EnvClosed` inductively as declarations enter `env` in `checkEnv`). -/
+theorem checkDecl_closed {env : Env} (M : SoundnessMeta env) {d : Decl} {fuel : Nat}
+    (h : checkDecl env d fuel = .ok ()) :
+    looseBvars d.ty = 0 ∧ ∀ b, d.body = some b → looseBvars b = 0 := by
+  obtain ⟨⟨_, hty⟩, hbody⟩ := checkDecl_sound M h
+  refine ⟨Nat.eq_zero_of_le_zero (hasType_looseBvars hty), fun b hb => ?_⟩
+  exact Nat.eq_zero_of_le_zero (hasType_looseBvars (hbody b hb))
 
 end CoreKernel.Spec

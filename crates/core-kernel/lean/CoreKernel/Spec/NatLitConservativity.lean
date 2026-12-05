@@ -99,7 +99,7 @@ theorem desugar_natLitFree : ∀ e, NatLitFree (desugar e)
   | .pair a b c d | .case a b c d | .elimNat a b c d | .sup a b c d | .supf _ a b c d =>
       ⟨desugar_natLitFree a, desugar_natLitFree b, desugar_natLitFree c, desugar_natLitFree d⟩
 
-theorem lift_unaryNat (n : Nat) (by_ c : UInt32) : lift (unaryNat n) by_ c = unaryNat n := by
+theorem lift_unaryNat (n : Nat) (by_ c : Nat) : lift (unaryNat n) by_ c = unaryNat n := by
   induction n with
   | zero => unfold lift; split <;> rfl
   | succ k ih =>
@@ -108,14 +108,14 @@ theorem lift_unaryNat (n : Nat) (by_ c : UInt32) : lift (unaryNat n) by_ c = una
     · rfl
     · exact congrArg Expr.succ ih
 
-theorem substAt_unaryNat (n : Nat) (val : Expr) (d : UInt32) :
+theorem substAt_unaryNat (n : Nat) (val : Expr) (d : Nat) :
     substAt (unaryNat n) val d = unaryNat n := by
   induction n with
   | zero => rfl
   | succ k ih => exact congrArg Expr.succ ih
 
 /-- `desugar` commutes with de Bruijn lifting. -/
-theorem desugar_lift (e : Expr) (by_ c : UInt32) :
+theorem desugar_lift (e : Expr) (by_ c : Nat) :
     desugar (lift e by_ c) = lift (desugar e) by_ c := by
   by_cases hby : by_ = 0
   · subst hby; simp [lift_zero]
@@ -144,7 +144,7 @@ theorem desugar_lift (e : Expr) (by_ c : UInt32) :
       unfold lift desugar; simp [hbeq, ih1, ih2, ih3, ih4]
 
 /-- `desugar` commutes with de Bruijn substitution. -/
-theorem desugar_substAt (e val : Expr) (d : UInt32) :
+theorem desugar_substAt (e val : Expr) (d : Nat) :
     desugar (substAt e val d) = substAt (desugar e) (desugar val) d := by
   induction e generalizing d with
   | natLit n =>

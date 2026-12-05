@@ -8,7 +8,7 @@ De Bruijn lifting, substitution, and derived `Vec`/`Fin`/`nth` constructors
 namespace CoreKernel
 
 /-- Shift every free local variable `>= cutoff` up by `by_`. -/
-def lift (e : Expr) (by_ : UInt32) (cutoff : UInt32 := 0) : Expr :=
+def lift (e : Expr) (by_ : Nat) (cutoff : Nat := 0) : Expr :=
   if by_ == 0 then e else
   match e with
   | .var i => if i >= cutoff then .var (i + by_) else e
@@ -55,7 +55,7 @@ def lift (e : Expr) (by_ : UInt32) (cutoff : UInt32 := 0) : Expr :=
       .elimWf (lift m by_ (cutoff + 1)) (lift st by_ (cutoff + 3)) (lift s by_ cutoff)
 
 /-- Substitute `var depth` with `lift val depth 0` and decrement `var i` for `i > depth`. -/
-def substAt (e : Expr) (val : Expr) (depth : UInt32 := 0) : Expr :=
+def substAt (e : Expr) (val : Expr) (depth : Nat := 0) : Expr :=
   match e with
   | .var i =>
       if i == depth then lift val depth 0

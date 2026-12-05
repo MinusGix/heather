@@ -7,4 +7,6 @@ import CoreKernel.Wire
 import CoreKernel.Spec.Reduction
 import CoreKernel.Spec.NatLitConservativity
 import CoreKernel.Spec.Declarative
+import CoreKernel.Spec.DeBruijn
+import CoreKernel.Spec.Metatheory
 import CoreKernel.Spec.Soundness

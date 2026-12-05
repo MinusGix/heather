@@ -454,7 +454,7 @@ theorem mkFin_zero_reduces (env : Env) :
     Step env (mkFin .zero) (.empty 0) :=
   .iotaNatZero
 
-theorem lift_zero (e : Expr) (c : UInt32 := 0) : lift e 0 c = e := by
+theorem lift_zero (e : Expr) (c : Nat := 0) : lift e 0 c = e := by
   unfold lift; rfl
 
 /-- `Fin(S k) ⇝ Unit^0 + Fin(k)`. -/
