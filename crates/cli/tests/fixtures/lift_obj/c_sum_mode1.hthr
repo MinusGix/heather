@@ -1,0 +1,353 @@
+// Mode 1 for a loop (stage D3-loops of
+// docs/native/verified-drop-in-equivalence-design.md §6.1), over the module
+// `heather lift-obj <sum_bytes.o> sum_bytes --name c_sum` writes for GCC 13's
+// `-O2` code for
+//
+//     uint64_t sum_bytes(const uint8_t *p, size_t n) {
+//         uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s;
+//     }
+//
+// GCC's object and examples/owned-native/mode1_loop.hthr's `owned fn
+// sum_bytes` meet the same specification, `byte_sum`: entered with `xs`
+// readable at RDI and its length in RSI, the object returns `byte_sum(xs)`
+// in RAX, the callee-saved registers kept and memory untouched
+// (`c_sum_returns`), so it returns the `owned fn`'s answer
+// (`c_sum_refines`). The loop at 0x10 is an induction on the bytes after the
+// one RDI is at (`c_sum_loop`): its JNE goes back to the head, and each RET
+// closes the run (x86_64_loop_runs). Every step is the model's step for the
+// bytes `c_sum_lifted` pins; `crates/cli/tests/native_lift_obj.rs` checks
+// this module with no axioms, and checks it is refused over GCC's code for
+// the same loop reading `p[i + 1]`.
+import c_sum;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_memory_operand;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import x86_64_loop_runs;
+import mode1_loop;
+import bitvec;
+import bitvec_ring;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn c_sum_site<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64)) → Site<M> { Site<M>(fetch, data, c_sum_prog(), Nil, origin) }
+
+fn c_sum_kept(s, t: Gprs) → Type {
+    (read_gpr(Rbx, t) = read_gpr(Rbx, s)) ∧ ((read_gpr(Rbp, t) = read_gpr(Rbp, s)) ∧ ((read_gpr(R12, t) = read_gpr(R12, s)) ∧
+        ((read_gpr(R13, t) = read_gpr(R13, s)) ∧ ((read_gpr(R14, t) = read_gpr(R14, s)) ∧ (read_gpr(R15, t) = read_gpr(R15, s))))))
+}
+
+// What the C function is called with, and what it promises.
+fn c_sum_pre<M>(data: ByteReadAccess<M>, xs: List<BitVec(8)>, s: MachineState<M>) → Type {
+    Readable(data, s.memory, read_gpr(Rdi, s.gprs), xs) ∧ (read_gpr(Rsi, s.gprs) = BitVec::ofNat(xs.len()))
+}
+fn c_sum_post<M>(xs: List<BitVec(8)>, s, t: MachineState<M>) → Type {
+    (read_gpr(Rax, t.gprs) = byte_sum(xs)) ∧ (c_sum_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))
+}
+
+// While the body runs: memory as entered, the stack pointer at the return
+// address, the callee-saved registers kept.
+fn c_sum_frame<M>(s0: MachineState<M>, top: BitVec(64), g: Gprs, m: M) → Type {
+    (m = s0.memory) ∧ ((read_gpr(Rsp, g) = top) ∧ c_sum_kept(s0.gprs, g))
+}
+fn c_sum_goal<M>(site: Site<M>, top8, ret: BitVec(64), xs: List<BitVec(8)>, s0, t: MachineState<M>) → Type {
+    (t.rip = ret) ∧ (site.Resident(t.memory) ∧ ((read_gpr(Rsp, t.gprs) = top8) ∧ c_sum_post(xs, s0, t)))
+}
+// After TEST RSI, RSI.
+fn c_sum_entered<M>(s0: MachineState<M>, top: BitVec(64), g: Gprs, f: Flags, m: M) → Type {
+    c_sum_frame(s0, top, g, m) ∧ ((g = s0.gprs) ∧ ((condition_defined(E, f.defined) = True) ∧
+        (condition_holds(E, f) = is_zero_bits(64, read_gpr(Rsi, g).band(read_gpr(Rsi, g))))))
+}
+// The loop's head: RDI at the next byte, RSI at the end, RAX the sum so far.
+fn c_sum_head<M>(s0: MachineState<M>, top, q, end, acc: BitVec(64), s: MachineState<M>) → Type {
+    c_sum_frame(s0, top, s.gprs, s.memory) ∧ ((read_gpr(Rdi, s.gprs) = q) ∧ ((read_gpr(Rsi, s.gprs) = end) ∧ (read_gpr(Rax, s.gprs) = acc)))
+}
+fn c_sum_read<M>(s0: MachineState<M>, top, q, end, acc: BitVec(64), byte: BitVec(8), s: MachineState<M>) → Type {
+    c_sum_head(s0, top, q, end, acc, s) ∧ (read_gpr(Rdx, s.gprs) = byte.zero_extend(56))
+}
+// After CMP RDI, RSI.
+fn c_sum_tested<M>(s0: MachineState<M>, top, q, end, acc: BitVec(64), g: Gprs, f: Flags, m: M) → Type {
+    c_sum_frame(s0, top, g, m) ∧ ((read_gpr(Rdi, g) = q) ∧ ((read_gpr(Rsi, g) = end) ∧ ((read_gpr(Rax, g) = acc) ∧
+        ((condition_defined(NE, f.defined) = True) ∧ (condition_holds(NE, f) = is_zero_bits(64, read_gpr(Rdi, g).sub(read_gpr(Rsi, g))).not())))))
+}
+
+// XOR EAX, EAX clears RAX.
+theorem c_sum_zeroes(v: BitVec(64)): widen32(low32(v).bxor(low32(v))) = BitVec::ofNat(0) {
+    j(sym(BitVec::xor_self(32, low32(v))), λ y _ => widen32(y) = BitVec::ofNat(0), refl)
+}
+
+// A length below 2^64 and not zero tests nonzero.
+theorem c_sum_nonzero(n: Nat, pos: 0 < n, below: n < Nat::pow(2, 64)): is_zero_bits(64, BitVec::ofNat(n, n := 64).band(BitVec::ofNat(n))) = False {
+    let v: BitVec(64) = BitVec::ofNat(n);
+    let value: (v.toNat() = n) = BitVec::toNat_ofNat(64, n, below);
+    let same: (v.band(v) = v) = BitVec::band_self(64, v);
+    match zero: is_zero_bits(64, v.band(v)) {
+        False => refl,
+        True => {
+            let gone: (v = BitVec::zero()) = zero_of_zero_bits(64, v, j(same, λ y _ => is_zero_bits(64, y) = True, zero));
+            let nats: (v.toNat() = BitVec::zero(n := 64).toNat()) = cong_fn<BitVec(64), Nat>(λ y => y.toNat(), gone);
+            let at_zero: (BitVec::zero(n := 64).toNat() = 0) = refl;
+            false_elim(omega(nats, value, at_zero, pos))
+        },
+    }
+}
+
+// Either RET: RAX holds the sum.
+theorem c_sum_ret<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, i: Nat, room: i + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(i)) = Some(ret),
+    xs: List<BitVec(8)>, k, name: Nat, at: asm_back(c_sum_prog(), k) = At(asm_back(c_sum_prog(), k + 1), name, Ret)):
+    c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, prog_len(asm_back(c_sum_prog(), k + 1)),
+        λ (t: MachineState<M>) => c_sum_frame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = byte_sum(xs)),
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t)) {
+    c_sum_site<M>(fetch, data, origin).finishes_ret(stack, trivial, k, asm_back(c_sum_prog(), k + 1), name, at, i, room, ret,
+        λ (t: MachineState<M>) => c_sum_frame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = byte_sum(xs)),
+        λ (u: MachineState<M>) => c_sum_post(xs, s0, u),
+        λ t held => {
+            let frame = held.left;
+            ⟨frame.right.left, ⟨j(sym(frame.left), λ m _ => read_word(data, m, stack.at(i)) = Some(ret), saved),
+                ⟨held.right, ⟨frame.right.right, frame.left⟩⟩⟩⟩
+        })
+}
+
+// MOVZX EDX, [RDI], then ADD RDI, 1; ADD RAX, RDX; CMP RDI, RSI.
+theorem c_sum_step<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, i: Nat, ret: BitVec(64), xs: List<BitVec(8)>,
+    x: BitVec(8), rest: List<BitVec(8)>, acc, q: BitVec(64), reads: Readable(data, s0.memory, q, Cons(x, rest)),
+    next: c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, 29,
+        λ (s: MachineState<M>) => c_sum_tested(s0, stack.at(i), next_rip(q, 1), next_rip(q, rest.len() + 1), acc.add(x.zero_extend(56)),
+            s.gprs, s.flags, s.memory),
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t))):
+    c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, 16,
+        λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), q, next_rip(q, rest.len() + 1), acc, s),
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t)) {
+    let site = c_sum_site<M>(fetch, data, origin);
+    let end = next_rip(q, rest.len() + 1);
+    let first = readable_first(data, s0.memory, q, x, rest, reads);
+    let one: (q.add(BitVec::ofNat(1)) = next_rip(q, 1)) = sym(BitVec::iter_add_eq_add(64, q, BitVec::ofNat(1)));
+    site.finishes_after(stack.writes, 16, 19,
+        λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), q, end, acc, s),
+        λ (s: MachineState<M>) => c_sum_read(s0, stack.at(i), q, end, acc, x, s),
+        λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, xs, s0, t),
+        site.moves_memory(stack.writes, trivial, 5, asm_back(c_sum_prog(), 6), 1, ByteRead(False, Rdx, AtBase(PRdi)), refl,
+            λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), q, end, acc, s),
+            λ (s: MachineState<M>) => c_sum_read(s0, stack.at(i), q, end, acc, x, s),
+            λ s held => {
+                let rdi: (read_gpr(Rdi, s.gprs) = q) = held.right.left;
+                let mem: (s.memory = s0.memory) = held.left.left;
+                Exists(x, ⟨j(sym(rdi), λ a _ => a.toNat() + 1 <= Nat::pow(2, 47), first.left),
+                    ⟨j(sym(rdi), λ a _ => data.read(s.memory, a) = Some(x), j(sym(mem), λ m _ => data.read(m, q) = Some(x), first.right)),
+                     ⟨held, refl⟩⟩⟩)
+            }),
+        site.finishes_after(stack.writes, 19, 29,
+            λ (s: MachineState<M>) => c_sum_read(s0, stack.at(i), q, end, acc, x, s),
+            λ (s: MachineState<M>) => c_sum_tested(s0, stack.at(i), next_rip(q, 1), end, acc.add(x.zero_extend(56)), s.gprs, s.flags, s.memory),
+            λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, xs, s0, t),
+            site.moves_block_state(stack.writes, trivial, 4, asm_back(c_sum_prog(), 5), 0, c_sum_block2(), refl, refl,
+                λ (s: MachineState<M>) => c_sum_read(s0, stack.at(i), q, end, acc, x, s),
+                λ (s: MachineState<M>) => c_sum_tested(s0, stack.at(i), next_rip(q, 1), end, acc.add(x.zero_extend(56)), s.gprs, s.flags, s.memory),
+                λ s held => {
+                    let head = held.left;
+                    let rdi: (read_gpr(Rdi, s.gprs) = q) = head.right.left;
+                    let rax: (read_gpr(Rax, s.gprs) = acc) = head.right.right.right;
+                    let rdx: (read_gpr(Rdx, s.gprs) = x.zero_extend(56)) = held.right;
+                    let sum: (read_gpr(Rax, s.gprs).add(read_gpr(Rdx, s.gprs)) = acc.add(x.zero_extend(56))) =
+                        j(sym(rax), λ a _ => a.add(read_gpr(Rdx, s.gprs)) = acc.add(x.zero_extend(56)),
+                            cong_fn<BitVec(64), BitVec(64)>(λ d => acc.add(d), rdx));
+                    ⟨head.left, ⟨trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(BitVec::ofNat(1)), rdi), one),
+                        ⟨head.right.right.left, ⟨sum, ⟨refl, refl⟩⟩⟩⟩⟩
+                }),
+            next))
+}
+
+// The loop, by induction on the bytes after the one RDI is at.
+theorem c_sum_loop<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, i: Nat, room: i + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(i)) = Some(ret),
+    xs: List<BitVec(8)>, rest: List<BitVec(8)>): (x: BitVec(8)) → (acc, q: BitVec(64)) →
+    acc.add(byte_sum(Cons(x, rest))) = byte_sum(xs) → Readable(data, s0.memory, q, Cons(x, rest)) →
+    c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, 16,
+        λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), q, next_rip(q, rest.len() + 1), acc, s),
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t)) {
+    let site = c_sum_site<M>(fetch, data, origin);
+    let goal = λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, xs, s0, t);
+    match rest {
+        Nil => λ x acc q total reads => {
+            let acc2 = acc.add(x.zero_extend(56));
+            let tested = λ (g: Gprs) (f: Flags) (m: M) => c_sum_tested(s0, stack.at(i), next_rip(q, 1), next_rip(q, 1), acc2, g, f, m);
+            let last: (acc2 = byte_sum(xs)) = trans(trans(
+                cong_fn<BitVec(64), BitVec(64)>(λ y => acc.add(y), trans(sym(as_u64_is_movzx(x)), sym(BitVec::add_zero(64, x.as_u64())))),
+                sym(BitVec::add_assoc(64, acc, x.as_u64(), BitVec::ofNat(0)))), trans(BitVec::add_assoc(64, acc, x.as_u64(), BitVec::ofNat(0)), total));
+            c_sum_step(fetch, data, origin, stack, s0, i, ret, xs, x, Nil, acc, q, reads,
+                site.finishes_jcc_short(stack.writes, trivial, 3, asm_back(c_sum_prog(), 4), 0, NE, 1, refl, 16, Inr(refl), tested, goal,
+                    λ g f m held => held.right.right.right.right.left,
+                    // Taken: RDI is RSI, so ZF is set.
+                    λ s here resident held => {
+                        let t = held.left;
+                        let same: (is_zero_bits(64, read_gpr(Rdi, s.gprs).sub(read_gpr(Rsi, s.gprs))) = True) =
+                            j(sym(t.right.right.left), λ e _ => is_zero_bits(64, read_gpr(Rdi, s.gprs).sub(e)) = True,
+                                j(sym(t.right.left), λ d _ => is_zero_bits(64, d.sub(next_rip(q, 1))) = True, zero_bits_sub_self(64, next_rip(q, 1))));
+                        absurd(trans(sym(held.right), trans(t.right.right.right.right.right, cong_fn<Bool, Bool>(λ b => b.not(), same))))
+                    },
+                    site.finishes_weaken(stack.writes, 31,
+                        λ (t: MachineState<M>) => c_sum_frame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = byte_sum(xs)),
+                        λ (s: MachineState<M>) => tested(s.gprs, s.flags, s.memory) ∧ condition_holds(NE, s.flags) = False, goal,
+                        c_sum_ret(fetch, data, origin, stack, s0, i, room, ret, saved, xs, 2, 0, refl),
+                        λ s held => ⟨held.left.left, trans(held.left.right.right.right.left, last)⟩)))
+        },
+        Cons(y, more) => λ x acc q total reads => {
+            let acc2 = acc.add(x.zero_extend(56));
+            let q2 = next_rip(q, 1);
+            let end = next_rip(q, more.len() + 1 + 1);
+            let tested = λ (g: Gprs) (f: Flags) (m: M) => c_sum_tested(s0, stack.at(i), q2, end, acc2, g, f, m);
+            let fits = reads.left;
+            let differ: (q2.eq_bit(end) = False) = span_offsets_differ(q, 1, more.len() + 1 + 1, fits, omega());
+            let ends: (next_rip(q2, more.len() + 1) = end) = trans(rip_compose(q, 1, more.len() + 1), rip_count(q, omega()));
+            let total2: (acc2.add(byte_sum(Cons(y, more))) = byte_sum(xs)) = trans(
+                cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(byte_sum(Cons(y, more))),
+                    cong_fn<BitVec(64), BitVec(64)>(λ b => acc.add(b), sym(as_u64_is_movzx(x)))),
+                trans(BitVec::add_assoc(64, acc, x.as_u64(), byte_sum(Cons(y, more))), total));
+            let again = c_sum_loop(fetch, data, origin, stack, s0, i, room, ret, saved, xs, more, y, acc2, q2, total2,
+                readable_drop_one(data, s0.memory, q, x, Cons(y, more), reads));
+            c_sum_step(fetch, data, origin, stack, s0, i, ret, xs, x, Cons(y, more), acc, q, reads,
+                site.finishes_jcc_short(stack.writes, trivial, 3, asm_back(c_sum_prog(), 4), 0, NE, 1, refl, 16, Inr(refl), tested, goal,
+                    λ g f m held => held.right.right.right.right.left,
+                    // Taken: back to the head, the next byte.
+                    λ s here resident held => {
+                        let t = held.left;
+                        again(s, here, resident, ⟨t.left, ⟨t.right.left, ⟨trans(t.right.right.left, sym(ends)), t.right.right.right.left⟩⟩⟩)
+                    },
+                    // Not taken: RDI would be RSI, which it is not.
+                    λ s here resident held => {
+                        let t = held.left;
+                        let differ_now: (is_zero_bits(64, read_gpr(Rdi, s.gprs).sub(read_gpr(Rsi, s.gprs))) = False) =
+                            j(sym(t.right.right.left), λ e _ => is_zero_bits(64, read_gpr(Rdi, s.gprs).sub(e)) = False,
+                                j(sym(t.right.left), λ d _ => is_zero_bits(64, d.sub(end)) = False, trans(zero_bits_sub(64, q2, end), differ)));
+                        absurd(trans(sym(held.right), trans(t.right.right.right.right.right, cong_fn<Bool, Bool>(λ b => b.not(), differ_now))))
+                    }))
+        },
+    }
+}
+
+// From the entry: TEST RSI, RSI; JE to 0x20 where there are no bytes.
+theorem c_sum_empty<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, i: Nat, room: i + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(i)) = Some(ret),
+    xs: List<BitVec(8)>, pre: c_sum_pre(data, xs, s0)):
+    c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, 32,
+        λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = True,
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t)) {
+    let site = c_sum_site<M>(fetch, data, origin);
+    match xs {
+        Nil => site.finishes_after(stack.writes, 32, 34,
+            λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = True,
+            λ (t: MachineState<M>) => c_sum_frame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = byte_sum(Nil)),
+            λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, Nil, s0, t),
+            site.moves_block_state(stack.writes, trivial, 1, asm_back(c_sum_prog(), 2), 2, c_sum_block3(), refl, refl,
+                λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = True,
+                λ (t: MachineState<M>) => c_sum_frame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = byte_sum(Nil)),
+                λ s held => ⟨held.left.left, c_sum_zeroes(read_gpr(Rax, s.gprs))⟩),
+            c_sum_ret(fetch, data, origin, stack, s0, i, room, ret, saved, Nil, 0, 0, refl)),
+        // Some bytes: RSI is their count, not zero.
+        Cons(x, rest) => λ s here resident held => {
+            let entered = held.left;
+            let rsi: (read_gpr(Rsi, s.gprs) = BitVec::ofNat(rest.len() + 1)) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsi, g), entered.right.left), pre.right);
+            let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+            let len: (Cons(x, rest).len() = rest.len() + 1) = refl;
+            let nonzero: (is_zero_bits(64, read_gpr(Rsi, s.gprs).band(read_gpr(Rsi, s.gprs))) = False) =
+                j(sym(rsi), λ v _ => is_zero_bits(64, v.band(v)) = False, c_sum_nonzero(rest.len() + 1, omega(), omega(pre.left.left, len, wide)));
+            absurd(trans(sym(held.right), trans(entered.right.right.right, nonzero)))
+        },
+    }
+}
+
+// From the entry, falling through the JE where there are bytes: RSI to
+// their end, RAX cleared, into the loop.
+theorem c_sum_some<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, i: Nat, room: i + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(i)) = Some(ret),
+    xs: List<BitVec(8)>, pre: c_sum_pre(data, xs, s0)):
+    c_sum_site<M>(fetch, data, origin).Finishes(stack.writes, 9,
+        λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = False,
+        λ (t: MachineState<M>) => c_sum_goal(c_sum_site<M>(fetch, data, origin), stack.at(i + 8), ret, xs, s0, t)) {
+    let site = c_sum_site<M>(fetch, data, origin);
+    match xs {
+        // No bytes: RSI is zero, and ZF set.
+        Nil => λ s here resident held => {
+            let entered = held.left;
+            let zero: (is_zero_bits(64, read_gpr(Rsi, s.gprs).band(read_gpr(Rsi, s.gprs))) = True) =
+                j(sym(trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsi, g), entered.right.left), pre.right)),
+                    λ v _ => is_zero_bits(64, v.band(v)) = True, refl);
+            absurd(trans(sym(zero), trans(sym(entered.right.right.right), held.right)))
+        },
+        Cons(x, rest) => {
+            let p = read_gpr(Rdi, s0.gprs);
+            let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+            let len: (Cons(x, rest).len() = rest.len() + 1) = refl;
+            let count: (BitVec::ofNat(rest.len() + 1, n := 64).toNat() = rest.len() + 1) = BitVec::toNat_ofNat(64, rest.len() + 1, omega(pre.left.left, len, wide));
+            let end: (BitVec::ofNat(rest.len() + 1, n := 64).add(p) = next_rip(p, rest.len() + 1)) =
+                trans(BitVec::add_comm(64, BitVec::ofNat(rest.len() + 1), p), trans(sym(BitVec::iter_add_eq_add(64, p, BitVec::ofNat(rest.len() + 1))),
+                    rip_count(p, count)));
+            let total: (BitVec::ofNat(0, n := 64).add(byte_sum(Cons(x, rest))) = byte_sum(Cons(x, rest))) = BitVec::zero_add(64, byte_sum(Cons(x, rest)));
+            site.finishes_after(stack.writes, 9, 16,
+                λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = False,
+                λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), p, next_rip(p, rest.len() + 1), BitVec::ofNat(0), s),
+                λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, Cons(x, rest), s0, t),
+                site.moves_block_state(stack.writes, trivial, 6, asm_back(c_sum_prog(), 7), 0, c_sum_block1(), refl, refl,
+                    λ (s: MachineState<M>) => c_sum_entered(s0, stack.at(i), s.gprs, s.flags, s.memory) ∧ condition_holds(E, s.flags) = False,
+                    λ (s: MachineState<M>) => c_sum_head(s0, stack.at(i), p, next_rip(p, rest.len() + 1), BitVec::ofNat(0), s),
+                    λ s held => {
+                        let g = held.left.right.left;
+                        let at = λ (r: Gpr) => cong_fn<Gprs, BitVec(64)>(λ h => read_gpr(r, h), g);
+                        let rsi: (read_gpr(Rsi, s.gprs).add(read_gpr(Rdi, s.gprs)) = next_rip(p, rest.len() + 1)) =
+                            j(sym(trans(at(Rsi), pre.right)), λ v _ => v.add(read_gpr(Rdi, s.gprs)) = next_rip(p, rest.len() + 1),
+                                j(sym(at(Rdi)), λ d _ => BitVec::ofNat(rest.len() + 1, n := 64).add(d) = next_rip(p, rest.len() + 1), end));
+                        ⟨held.left.left, ⟨at(Rdi), ⟨rsi, c_sum_zeroes(read_gpr(Rax, s.gprs))⟩⟩⟩
+                    }),
+                c_sum_loop(fetch, data, origin, stack, s0, i, room, ret, saved, Cons(x, rest), rest, x, BitVec::ofNat(0), p, total, pre.left))
+        },
+    }
+}
+
+// The contract: entered with `xs` readable at RDI and its length in RSI,
+// the object returns their sum in RAX.
+theorem c_sum_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data), xs: List<BitVec(8)>):
+    c_sum_site<M>(fetch, data, origin).Returns(stack, 0, λ _ s => c_sum_pre(data, xs, s), λ _ s t => c_sum_post(xs, s, t)) {
+    let site = c_sum_site<M>(fetch, data, origin);
+    site.returns_by_finishing(stack, 0, λ _ s => c_sum_pre(data, xs, s), λ _ s t => c_sum_post(xs, s, t),
+        λ s0 i ret room s here resident held => {
+            let rsp0: (read_gpr(Rsp, s0.gprs) = stack.at(i)) = held.right.left;
+            let pre: c_sum_pre(data, xs, s0) = held.right.right.left;
+            let saved: (read_word(data, s0.memory, stack.at(i)) = Some(ret)) = held.right.right.right;
+            let goal = λ (t: MachineState<M>) => c_sum_goal(site, stack.at(i + 8), ret, xs, s0, t);
+            let entered = λ (g: Gprs) (f: Flags) (m: M) => c_sum_entered(s0, stack.at(i), g, f, m);
+            site.finishes_after(stack.writes, 0, 7, λ (s: MachineState<M>) => s = s0,
+                λ (s: MachineState<M>) => entered(s.gprs, s.flags, s.memory), goal,
+                site.moves_block_state(stack.writes, trivial, 8, asm_back(c_sum_prog(), 9), 0, c_sum_block0(), refl, refl,
+                    λ (s: MachineState<M>) => s = s0, λ (s: MachineState<M>) => entered(s.gprs, s.flags, s.memory),
+                    λ s same => j(sym(same), λ v _ => entered(execute_block_normal(c_sum_block0(), v).gprs, execute_block_normal(c_sum_block0(), v).flags,
+                            execute_block_normal(c_sum_block0(), v).memory),
+                        ⟨⟨refl, ⟨rsp0, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩⟩⟩⟩, ⟨refl, ⟨refl, refl⟩⟩⟩)),
+                site.finishes_jcc_short(stack.writes, trivial, 7, asm_back(c_sum_prog(), 8), 0, E, 2, refl, 32, Inl(refl), entered, goal,
+                    λ g f m held => held.right.right.left,
+                    c_sum_empty(fetch, data, origin, stack, s0, i, room, ret, saved, xs, pre),
+                    c_sum_some(fetch, data, origin, stack, s0, i, room, ret, saved, xs, pre)))(s, here, resident, held.left)
+        })
+}
+
+// Mode 1: the object returns the `owned fn`'s answer.
+theorem c_sum_refines<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data), xs: List<BitVec(8)>):
+    c_sum_site<M>(fetch, data, origin).Returns(stack, 0, λ _ s => c_sum_pre(data, xs, s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = sum_bytes(xs)) ∧ (c_sum_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))) {
+    c_sum_site<M>(fetch, data, origin).returns_implies(stack, 0, λ _ s => c_sum_pre(data, xs, s), λ _ s t => c_sum_post(xs, s, t),
+        λ _ s t => (read_gpr(Rax, t.gprs) = sum_bytes(xs)) ∧ (c_sum_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory)),
+        c_sum_returns(fetch, data, origin, stack, xs),
+        λ i s t room held => ⟨trans(held.left, sym(sum_bytes_meets_spec(xs))), held.right⟩)
+}
