@@ -15,18 +15,18 @@ on 2026-12-05: `compile-owned examples/owned-native/arith.hthr buckets
 origin/master's library (the same within noise on a branch adding
 `Stmt::Cast`), against about 1.5 GiB with the images warm.
 
-So a `scripts/test --pr` round that edits lib/lang/ownership/ can fail
-`owned_div_rem_compile_certify_and_run` (or another native child) with
-`memory allocation of N bytes failed` when the child gets to a changed
-module before the gate has written its image (the shared
-`cli_check_images` store). It passes on a rerun once the store is warm,
-which reads as flakiness rather than a defect.
+In a `scripts/test --pr` round that edited lib/lang/ownership/,
+`owned_div_rem_compile_certify_and_run` failed this way (`memory allocation
+of N bytes failed`, 397 s into the test). That happened even though
+native_owned waits for the library gate (`PREREQUISITES`,
+scripts/run-test-targets.mjs), which builds lib/lang/ownership into the
+shared store first. So some part of arith.hthr's closure was still cold for
+the child, or keyed differently from the gate's images. Which part is not
+yet known. A rerun with the store warm passed, so it reads as flakiness.
 
-Possible fixes:
-- order the native children after the gate's images are in place for
-  their closure;
-- give the children a wider address-space rail than the parent's;
-- or bring cold elaboration of the placement prefix under 6 GiB.
+To find out: run the child with `HEATHER_READ_TRACE` / `--timings` right
+after a gate run on an ownership edit and see which modules it elaborates.
+Then either have the gate build them or give the child a wider rail.
 
 ## Related
 - [[testing-architecture]]
