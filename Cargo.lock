@@ -110,6 +110,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-core-kernel"
+version = "0.0.1"
+dependencies = [
+ "heather-cache",
+ "heather-cli",
+ "heather-elab-lib",
+ "heather-kernel-lib",
+]
+
+[[package]]
 name = "heather-elab"
 version = "0.0.1"
 dependencies = [

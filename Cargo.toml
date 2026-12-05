@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/numeral", "crates/sat", "crates/kernel", "crates/kernel-lib", "crates/run", "crates/syntax", "crates/elab", "crates/elab-lib", "crates/elab-unit", "crates/cache", "crates/linked", "crates/cli", "crates/lsp", "crates/export"]
+members = ["crates/numeral", "crates/sat", "crates/kernel", "crates/kernel-lib", "crates/core-kernel", "crates/run", "crates/syntax", "crates/elab", "crates/elab-lib", "crates/elab-unit", "crates/cache", "crates/linked", "crates/cli", "crates/lsp", "crates/export"]
 
 [workspace.package]
 version = "0.0.1"
@@ -64,6 +64,9 @@ opt-level = 3
 # sweep (crates/export/tests/library_sweep.rs) spent nearly all of its time
 # here rather than elaborating, and was the full lane's longest test.
 [profile.dev.package.heather-export]
+opt-level = 3
+
+[profile.dev.package.heather-core-kernel]
 opt-level = 3
 
 # Thin FFI wrapper around the linked x86 scanner/crypto `.s` exports; small to
