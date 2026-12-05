@@ -11,6 +11,7 @@ pub const READ_LOOP: &[(&str, &str)] = &[
     ("x86_64_data_read", include_str!("../../../../lib/std/arch/x86_64/x86_64_data_read.hthr")),
     ("function_ir_loop", include_str!("../../../../lib/native/function_ir/function_ir_loop.hthr")),
     ("x86_64_fetch", include_str!("../../../../lib/std/arch/x86_64/x86_64_fetch.hthr")),
+    ("x86_64_memory_operand", include_str!("../../../../lib/std/arch/x86_64/x86_64_memory_operand.hthr")),
     ("transition", include_str!("../../../../lib/std/relation/transition.hthr")),
     ("x86_64_fetched_code", include_str!("../../../../lib/std/arch/x86_64/x86_64_fetched_code.hthr")),
     ("x86_64_layout", include_str!("../../../../lib/std/arch/x86_64/x86_64_layout.hthr")),
