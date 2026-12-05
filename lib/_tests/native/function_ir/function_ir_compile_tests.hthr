@@ -212,6 +212,8 @@ inductive Written {
     RegisterAndStatus,
     // RAX, RDX and the status flags: the unsigned multiply's two words.
     RaxRdxAndStatus,
+    // No register and no flag: a marker.
+    Nothing,
 }
 
 fn Instruction::written(self instruction: Instruction) → Written {
@@ -248,6 +250,25 @@ fn Instruction::written(self instruction: Instruction) → Written {
         DivR(_) => RaxRdxAndStatus,
         // A shift by CL writes the flags at a nonzero count.
         ShiftCl(_, _) => RegisterAndStatus,
+        // CET's branch-target marker: a no-op where indirect branch tracking is off.
+        Endbr64 => Nothing,
+        // An address computation, a conditional move, a constant and the
+        // extensions leave the flags.
+        Lea(_, _) => Register,
+        Cmov(_, _, _) => Register,
+        // A 32-bit move leaves the flags; the 32-bit ALU writes them, and
+        // `cmp`/`test` write only them.
+        Alu32Low(op, _, _) => match op {
+            Mov32 => Register, Add32 => RegisterAndStatus, Sub32 => RegisterAndStatus, And32 => RegisterAndStatus,
+            Or32 => RegisterAndStatus, Xor32 => RegisterAndStatus, Cmp32 => Status, Test32 => Status,
+        },
+        MovRI32Low(_, _) => Register,
+        TestRI32(_, _) => Status,
+        Test32RI(_, _) => Status,
+        TestRI8(_, _) => Status,
+        ExtendRex(_, _, _, _) => Register,
+        ExtendLow(_, _, _) => Register,
+        Movsxd(_, _) => Register,
     }
 }
 
@@ -259,6 +280,9 @@ fn every_instruction() → List<Instruction> {
         AddRI32(Rax, BitVec::ofNat(0)), ShiftOne(OpShl, Rax), ShiftImm(OpShl, Rax, BitVec::ofNat(0)), Bswap32(Rax),
         MovSelf32(Rax), RorRI32(Rax, BitVec::ofNat(0)),
         CmpRI8(Rax, BitVec::ofNat(0)), CmpRI32(Rax, BitVec::ofNat(0)), MovRI32(Rax, BitVec::ofNat(0)),
-        ImulRR(Rax, Rax), MulR(Rax), ShiftCl(OpShl, Rax), DivR(Rax)]
+        ImulRR(Rax, Rax), MulR(Rax), ShiftCl(OpShl, Rax), DivR(Rax),
+        Endbr64, Lea(Rax, BaseDisp8(MRax, BitVec::ofNat(0))), Cmov(E, Rax, Rax), Alu32Low(Xor32, Eax, Eax),
+        MovRI32Low(Eax, BitVec::ofNat(0)), TestRI32(Rax, BitVec::ofNat(0)), Test32RI(Rax, BitVec::ofNat(0)),
+        TestRI8(Al, BitVec::ofNat(0)), ExtendRex(ZeroByte, False, Rax, Rax), ExtendLow(ZeroByte, Eax, Eax), Movsxd(Rax, Rax)]
 }
-theorem inventory_size(): every_instruction().len() = 26 { refl }
+theorem inventory_size(): every_instruction().len() = 37 { refl }

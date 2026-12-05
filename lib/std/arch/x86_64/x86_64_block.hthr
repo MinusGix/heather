@@ -86,6 +86,15 @@ fn ExecuteBlock<M>(instructions: List<Instruction>) →
 // ---------------------------------------------------------------------------
 // Which flags a block reads (issues/x86-undefined-flags.md)
 
+// The flags a 32-bit operation leaves defined: a MOV keeps them, ADD, SUB
+// and CMP define all six, the logical ones all but AF.
+fn Op32::defines(self op: Op32, defined: DefinedFlags) → DefinedFlags {
+    match op {
+        Mov32 => defined, Add32 => DefinedFlags::all(), Sub32 => DefinedFlags::all(), Cmp32 => DefinedFlags::all(),
+        And32 => DefinedFlags::but_af(), Or32 => DefinedFlags::but_af(), Xor32 => DefinedFlags::but_af(), Test32 => DefinedFlags::but_af(),
+    }
+}
+
 // The flags defined after an instruction, from those defined before
 // (`execute_normal_defines` holds it to the semantics).
 fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) → DefinedFlags {
@@ -104,6 +113,10 @@ fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) �
         MovSelf32(_) => defined,
         RorRI32(_, immediate) => ror32_defines(ror32_count(immediate), defined),
         ImulRR(_, _) => DefinedFlags::none(), MulR(_) => DefinedFlags::none(), DivR(_) => DefinedFlags::none(), ShiftCl(_, _) => DefinedFlags::none(),
+        Endbr64 => defined, Lea(_, _) => defined, Cmov(_, _, _) => defined,
+        Alu32Low(op, _, _) => op.defines(defined), MovRI32Low(_, _) => defined,
+        TestRI32(_, _) => DefinedFlags::but_af(), Test32RI(_, _) => DefinedFlags::but_af(), TestRI8(_, _) => DefinedFlags::but_af(),
+        ExtendRex(_, _, _, _) => defined, ExtendLow(_, _, _) => defined, Movsxd(_, _) => defined,
     }
 }
 
@@ -121,6 +134,9 @@ theorem execute_normal_defines<M>(instruction: Instruction, s: MachineState<M>):
         RorRI32(d, immediate) => ror32_flags_defined(ror32_value(read_gpr(d, s.gprs), ror32_count(immediate)),
             ror32_count(immediate), s.flags),
         ImulRR(_, _) => refl, MulR(_) => refl, DivR(_) => refl, ShiftCl(_, _) => refl,
+        Endbr64 => refl, Lea(_, _) => refl, Cmov(_, _, _) => refl, Alu32Low(op, _, _) => match op { _ => refl },
+        MovRI32Low(_, _) => refl, TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl,
+        ExtendRex(_, _, _, _) => refl, ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl,
     }
 }
 
@@ -158,6 +174,7 @@ theorem implies_true({a, b: Bool}, holds: implies(a, b) = True, here: a = True):
 }
 
 theorem within_cf({a, b: DefinedFlags}, w: a.within(b) = True): implies(a.cf, b.cf) = True { and_true_left(w) }
+theorem within_pf({a, b: DefinedFlags}, w: a.within(b) = True): implies(a.pf, b.pf) = True { and_true_left(and_true_right(w)) }
 theorem within_zf({a, b: DefinedFlags}, w: a.within(b) = True): implies(a.zf, b.zf) = True {
     and_true_left(and_true_right(and_true_right(and_true_right(w))))
 }
@@ -166,6 +183,26 @@ theorem within_sf({a, b: DefinedFlags}, w: a.within(b) = True): implies(a.sf, b.
 }
 theorem within_of({a, b: DefinedFlags}, w: a.within(b) = True): implies(a.of, b.of) = True {
     and_true_right(and_true_right(and_true_right(and_true_right(and_true_right(w)))))
+}
+
+// A condition code reads, from more defined flags, what it read from fewer.
+theorem cc_reads_within(cc: ConditionCode, a, b: DefinedFlags, w: a.within(b) = True):
+    cc_reads(cc, a) = True → cc_reads(cc, b) = True {
+    match cc as λ c => cc_reads(c, a) = True → cc_reads(c, b) = True {
+        O => λ r => implies_true(within_of(w), r), NO => λ r => implies_true(within_of(w), r),
+        B => λ r => implies_true(within_cf(w), r), AE => λ r => implies_true(within_cf(w), r),
+        E => λ r => implies_true(within_zf(w), r), NE => λ r => implies_true(within_zf(w), r),
+        BE => λ r => and_true_intro(implies_true(within_cf(w), and_true_left(r)), implies_true(within_zf(w), and_true_right(r))),
+        A => λ r => and_true_intro(implies_true(within_cf(w), and_true_left(r)), implies_true(within_zf(w), and_true_right(r))),
+        S => λ r => implies_true(within_sf(w), r), NS => λ r => implies_true(within_sf(w), r),
+        P => λ r => implies_true(within_pf(w), r), NP => λ r => implies_true(within_pf(w), r),
+        L => λ r => and_true_intro(implies_true(within_sf(w), and_true_left(r)), implies_true(within_of(w), and_true_right(r))),
+        GE => λ r => and_true_intro(implies_true(within_sf(w), and_true_left(r)), implies_true(within_of(w), and_true_right(r))),
+        LE => λ r => and_true_intro(implies_true(within_zf(w), and_true_left(r)),
+            and_true_intro(implies_true(within_sf(w), and_true_left(and_true_right(r))), implies_true(within_of(w), and_true_right(and_true_right(r))))),
+        G => λ r => and_true_intro(implies_true(within_zf(w), and_true_left(r)),
+            and_true_intro(implies_true(within_sf(w), and_true_left(and_true_right(r))), implies_true(within_of(w), and_true_right(and_true_right(r))))),
+    }
 }
 
 theorem Instruction::reads_within(self instruction: Instruction, a, b: DefinedFlags, w: a.within(b) = True):
@@ -181,6 +218,10 @@ theorem Instruction::reads_within(self instruction: Instruction, a, b: DefinedFl
         ShiftImm(_, _, _) => λ r => r, Bswap32(_) => λ r => r, MovSelf32(_) => λ r => r, RorRI32(_, _) => λ r => r,
         CmpRI8(_, _) => λ r => r, CmpRI32(_, _) => λ r => r, MovRI32(_, _) => λ r => r,
         ImulRR(_, _) => λ r => r, MulR(_) => λ r => r, DivR(_) => λ r => r, ShiftCl(_, _) => λ r => r,
+        Cmov(cc, _, _) => λ r => cc_reads_within(cc, a, b, w, r),
+        Endbr64 => λ r => r, Lea(_, _) => λ r => r, Alu32Low(_, _, _) => λ r => r, MovRI32Low(_, _) => λ r => r,
+        TestRI32(_, _) => λ r => r, Test32RI(_, _) => λ r => r, TestRI8(_, _) => λ r => r,
+        ExtendRex(_, _, _, _) => λ r => r, ExtendLow(_, _, _) => λ r => r, Movsxd(_, _) => λ r => r,
     }
 }
 
@@ -212,6 +253,11 @@ theorem Instruction::defines_within(self instruction: Instruction, a, b: Defined
         MovSelf32(_) => w,
         RorRI32(_, immediate) => ror32_defines_within(ror32_count(immediate), a, b, w),
         ImulRR(_, _) => refl, MulR(_) => refl, DivR(_) => refl, ShiftCl(_, _) => refl,
+        Endbr64 => w, Lea(_, _) => w, Cmov(_, _, _) => w,
+        Alu32Low(op, _, _) => match op { Mov32 => w, Add32 => refl, Sub32 => refl, Cmp32 => refl, And32 => refl, Or32 => refl,
+            Xor32 => refl, Test32 => refl },
+        MovRI32Low(_, _) => w, TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl,
+        ExtendRex(_, _, _, _) => w, ExtendLow(_, _, _) => w, Movsxd(_, _) => w,
     }
 }
 
@@ -404,24 +450,6 @@ theorem block_flags_within(instructions: List<Instruction>): (a, b: DefinedFlags
 theorem block_flags_from_none(instructions: List<Instruction>, ok: block_flags(instructions, DefinedFlags::none()) = True,
     defined: DefinedFlags): block_flags(instructions, defined) = True {
     block_flags_within(instructions, DefinedFlags::none(), defined, refl, ok)
-}
-
-// The sixteen x86 condition codes (Jcc, SETcc), in the manual's encoding
-// order: each odd code is its even neighbour negated. `condition_holds` is the
-// manual's table over the flags; no code reads AF.
-inductive ConditionCode { O, NO, B, AE, E, NE, BE, A, S, NS, P, NP, L, GE, LE, G }
-
-fn condition_holds(cc: ConditionCode, f: Flags) → Bool {
-    match cc {
-        O => f.of, NO => !f.of,
-        B => f.cf, AE => !f.cf,
-        E => f.zf, NE => !f.zf,
-        BE => f.cf || f.zf, A => !(f.cf || f.zf),
-        S => f.sf, NS => !f.sf,
-        P => f.pf, NP => !f.pf,
-        L => f.sf.xor(f.of), GE => !f.sf.xor(f.of),
-        LE => f.zf || f.sf.xor(f.of), G => !(f.zf || f.sf.xor(f.of)),
-    }
 }
 
 fn negate_condition(cc: ConditionCode) → ConditionCode {
