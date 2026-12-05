@@ -774,6 +774,7 @@ fn Instr::past(self instr: Instr, t: Nat) → Nat {
         StoreRef(_, _) => t,
         Offset(output, _, _) => past_id(t, output),
         Copy(_, _, _) => t,
+        Alloc(output, _, _) => past_id(t, output),
     }
 }
 

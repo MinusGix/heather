@@ -129,6 +129,7 @@ fn instr(r: &mut Reader<'_>) -> Result<String, String> {
         4 => format!("bytes_level::StoreRef({})", fields(2)?),
         5 => format!("bytes_level::Offset({})", fields(3)?),
         6 => format!("bytes_level::Copy({})", fields(3)?),
+        7 => format!("bytes_level::Alloc({})", fields(3)?),
         _ => return Err(bad("routines")),
     })
 }
