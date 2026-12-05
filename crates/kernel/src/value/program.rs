@@ -172,7 +172,7 @@ impl<C: Clone + Eq> Bisimulation<C> {
 }
 
 /// `a + b` over counts.
-fn count_add(a: &Numeral, b: &Numeral) -> Numeral {
+pub(super) fn count_add(a: &Numeral, b: &Numeral) -> Numeral {
     if let (Some(a), Some(b)) = (a.as_u64(), b.as_u64()) {
         if let Some(sum) = a.checked_add(b) {
             return Numeral::from_u64(sum);
@@ -192,7 +192,7 @@ fn count_add(a: &Numeral, b: &Numeral) -> Numeral {
 }
 
 /// `a - b` over counts, for `b <= a`.
-fn count_sub(a: &Numeral, b: &Numeral) -> Numeral {
+pub(super) fn count_sub(a: &Numeral, b: &Numeral) -> Numeral {
     debug_assert!(b <= a);
     if let (Some(a), Some(b)) = (a.as_u64(), b.as_u64()) {
         return Numeral::from_u64(a - b);
@@ -208,6 +208,47 @@ fn count_sub(a: &Numeral, b: &Numeral) -> Numeral {
     }
     debug_assert!(!borrow);
     Numeral::from_limbs(out)
+}
+
+/// `a * b` over counts.
+pub(super) fn count_mul(a: &Numeral, b: &Numeral) -> Numeral {
+    if a.is_zero() || b.is_zero() {
+        return Numeral::ZERO;
+    }
+    if let (Some(x), Some(y)) = (a.as_u64(), b.as_u64()) {
+        return Numeral::from_u128(u128::from(x) * u128::from(y));
+    }
+    let (al, bl) = (a.limbs(), b.limbs());
+    let mut out = vec![0u64; al.len() + bl.len()];
+    for (i, &x) in al.iter().enumerate() {
+        let mut carry = 0u128;
+        let xu = u128::from(x);
+        for (j, &y) in bl.iter().enumerate() {
+            let acc = xu * u128::from(y) + u128::from(out[i + j]) + carry;
+            out[i + j] = acc as u64;
+            carry = acc >> 64;
+        }
+        out[i + bl.len()] = carry as u64;
+    }
+    Numeral::from_limbs(out)
+}
+
+/// `(a / d, a % d)` for nonzero `d`.
+pub(super) fn count_div_rem_u64(a: &Numeral, d: u64) -> (Numeral, u64) {
+    debug_assert!(d != 0);
+    if let Some(x) = a.as_u64() {
+        return (Numeral::from_u64(x / d), x % d);
+    }
+    let limbs = a.limbs();
+    let mut out = vec![0u64; limbs.len()];
+    let mut rem = 0u128;
+    let du = u128::from(d);
+    for (i, &limb) in limbs.iter().enumerate().rev() {
+        let wide = (rem << 64) | u128::from(limb);
+        out[i] = (wide / du) as u64;
+        rem = wide % du;
+    }
+    (Numeral::from_limbs(out), rem as u64)
 }
 
 /// A cursor's front once it is known to repeat one context: the program
@@ -430,18 +471,27 @@ impl<C: Clone + Eq> ContextProgram<C> {
         if let Some(count) = n.as_u64() {
             return Self::run(context, NonZeroU64::new(count).expect("a nonzero count"));
         }
-        let one = || Self::run(context.clone(), NonZeroU64::MIN);
-        let mut acc: Option<Rc<Self>> = None;
-        for i in (0..n.bits()).rev() {
-            acc = acc.map(|a| Self::append(Rc::clone(&a), a));
+        let bits = n.bits();
+        debug_assert!(bits > 64);
+        let shift = bits - 64;
+        let top_limb = (shift / 64) as usize;
+        let rem = (shift % 64) as u32;
+        let limbs = n.limbs();
+        let top = if rem == 0 {
+            limbs[top_limb]
+        } else {
+            (limbs[top_limb] >> rem) | (limbs[top_limb + 1] << (64 - rem))
+        };
+        let one = Self::run(context.clone(), NonZeroU64::MIN);
+        let mut acc = Self::run(context, NonZeroU64::new(top).expect("a nonzero count has a set bit"));
+        for i in (0..shift).rev() {
+            acc = Self::compose(Rc::clone(&acc), acc);
             if n.bit(i) {
-                acc = Some(match acc {
-                    None => one(),
-                    Some(a) => Self::append(one(), a),
-                });
+                acc = Self::compose(Rc::clone(&one), acc);
             }
         }
-        acc.expect("a nonzero count has a set bit")
+        debug_assert_eq!(acc.len(), *n);
+        acc
     }
 
     /// `program` without its outer `k` contexts, for `0 < k < len(program)`
@@ -637,7 +687,10 @@ impl ContextProgram<()> {
         let bound = (2 * len.bits() + 2) as usize;
         // The root retains the whole DAG while this runs, so no key is
         // freed and reused underneath the set.
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: std::collections::HashSet<
+            *const Self,
+            std::hash::BuildHasherDefault<super::PtrHasher>,
+        > = std::collections::HashSet::default();
         let mut work = vec![program];
         while let Some(node) = work.pop() {
             if !seen.insert(Rc::as_ptr(node)) {

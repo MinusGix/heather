@@ -19,10 +19,11 @@
 //! otherwise ([`ContextProgram::append`]), so no count overflows and no
 //! iteration has to be declined for size.
 
-use std::collections::HashMap;
+use heather_numeral::Numeral;
+
 use crate::rc::Rc;
 
-use super::program::ContextProgram;
+use super::program::{ContextProgram, count_add, count_div_rem_u64, count_mul, count_sub};
 
 /// A successor program: `Succ^{|p|}`. `None` is no successors.
 pub type Increment = Option<Rc<ContextProgram<()>>>;
@@ -160,81 +161,287 @@ impl AffineTree {
         })
     }
 
-    /// `self^count` by binary exponentiation: at most `2·log₂(count)`
-    /// compositions.
-    fn power(&self, mut count: u64) -> Option<AffineTree> {
-        let mut acc = AffineTree::identity();
-        let mut base = self.clone();
-        loop {
-            if count & 1 == 1 {
-                acc = Self::compose(&base, &acc)?;
-            }
-            count >>= 1;
-            if count == 0 {
-                return Some(acc);
-            }
-            base = Self::compose(&base, &base)?;
-        }
-    }
-
     /// `self^{|program|}`: the tree for as many steps as `program` has
-    /// successors. A composed program `outer(inner(-))` is the fold over
-    /// the inner successors first, so it is `self^outer ∘ self^inner`;
-    /// shared nodes are computed once, so a depth-`d` doubling DAG costs
-    /// `d` compositions.
+    /// successors. Because a `ContextProgram<()>` denotes only its length
+    /// `c = |program|`, iteration works directly over `Numeral` arithmetic —
+    /// `O(1)` multiplication for a scalar leaf, `O(leaves)` cycle-skipping on
+    /// the functional graph for self-shaped trees, and `O(bits)` `Numeral`
+    /// binary exponentiation otherwise — and converts the final leaf counts to
+    /// canonical `ContextProgram<()>` nodes once at the end.
     pub fn iterate(&self, program: &Rc<ContextProgram<()>>) -> Option<AffineTree> {
         // One successor per step (`add`) iterated over a program is that
         // program: hand back the same one, so a fold that only re-wraps a
         // run keeps its identity — the cheapest positive conversion case.
-        if let AffineTree::Leaf { inc: Some(inc), path } = self {
-            if path.is_empty()
-                && matches!(&**inc, ContextProgram::Run { count, .. } if count.get() == 1)
-            {
-                return Some(AffineTree::Leaf { inc: Some(Rc::clone(program)), path: Vec::new() });
+        if let AffineTree::Leaf { inc, path } = self {
+            if path.is_empty() {
+                let Some(inc) = inc else {
+                    return Some(AffineTree::identity());
+                };
+                if matches!(&**inc, ContextProgram::Run { count, .. } if count.get() == 1) {
+                    return Some(AffineTree::Leaf { inc: Some(Rc::clone(program)), path: Vec::new() });
+                }
+                let total = count_mul(&inc.len(), &program.len());
+                return Some(AffineTree::Leaf {
+                    inc: Some(ContextProgram::of_count((), &total)),
+                    path: Vec::new(),
+                });
             }
         }
-        let mut memo: HashMap<*const ContextProgram<()>, AffineTree> = HashMap::new();
-        let iterated = self.iterate_memo(program, &mut memo)?;
-        drop(memo);
-        Some(iterated.compacted())
+        if let AffineTree::Lit { .. } = self {
+            return Some(self.clone());
+        }
+        let c = program.len();
+        if c.as_u64() == Some(1) {
+            return Some(self.clone());
+        }
+        if let Some(done) = self.iterate_functional_graph(&c) {
+            return Some(done);
+        }
+        let num = NumTree::from_affine(self);
+        let powered = num.power(&c)?;
+        Some(powered.into_affine())
     }
 
-    /// Every increment in the canonical shape when its graph outgrew it
-    /// ([`ContextProgram::compact`]): an iterate's increments are built
-    /// from the input program's graph, and a chain of folds would
-    /// otherwise grow it with every link.
-    fn compacted(self) -> AffineTree {
-        let compact = |inc: Increment| inc.map(|p| ContextProgram::compact(&p));
-        match self {
-            AffineTree::Leaf { inc, path } => AffineTree::Leaf { inc: compact(inc), path },
-            AffineTree::Lit { inc } => AffineTree::Lit { inc: compact(inc) },
+    /// `O(leaves)` cycle-skipping over the functional graph of a self-shaped
+    /// `AffineTree`, for arbitrary-precision `c >= 1`. Returns `None` if any
+    /// leaf's path does not land on an exact leaf of `self` (e.g. copies a
+    /// whole pair or projects deeper), letting the general `NumTree::power`
+    /// route decide.
+    fn iterate_functional_graph(&self, c: &Numeral) -> Option<AffineTree> {
+        enum Src {
+            Lit(Numeral),
+            From(usize, Numeral),
+        }
+        fn collect<'a>(tree: &'a AffineTree, prefix: &mut Path, out: &mut Vec<(Path, &'a AffineTree)>) {
+            match tree {
+                AffineTree::Pair(fst, snd) => {
+                    prefix.push(Proj::Fst);
+                    collect(fst, prefix, out);
+                    prefix.pop();
+                    prefix.push(Proj::Snd);
+                    collect(snd, prefix, out);
+                    prefix.pop();
+                }
+                _ => out.push((prefix.clone(), tree)),
+            }
+        }
+        fn inc_num(inc: &Increment) -> Numeral {
+            inc.as_ref().map_or(Numeral::ZERO, |p| p.len())
+        }
+        fn num_inc(n: &Numeral) -> Increment {
+            if n.is_zero() {
+                None
+            } else {
+                Some(ContextProgram::of_count((), n))
+            }
+        }
+        let mut leaves = Vec::new();
+        collect(self, &mut Vec::new(), &mut leaves);
+        let mut srcs = Vec::with_capacity(leaves.len());
+        for (_, leaf) in &leaves {
+            srcs.push(match leaf {
+                AffineTree::Lit { inc } => Src::Lit(inc_num(inc)),
+                AffineTree::Leaf { inc, path: from } => {
+                    let j = leaves.iter().position(|(p, _)| p == from)?;
+                    Src::From(j, inc_num(inc))
+                }
+                AffineTree::Pair(..) => unreachable!(),
+            });
+        }
+        let mut results: Vec<AffineTree> = Vec::with_capacity(leaves.len());
+        let mut seen: Vec<Option<(usize, Numeral)>> = vec![None; leaves.len()];
+        let c_small = c.as_u64();
+        for i in 0..leaves.len() {
+            seen.fill(None);
+            let mut cur = i;
+            let mut steps = 0usize;
+            let mut acc = Numeral::ZERO;
+            let mut remaining_after_cycle: Option<u64> = None;
+            let leaf = loop {
+                if let Some(rem) = remaining_after_cycle {
+                    if rem == 0 {
+                        break AffineTree::Leaf {
+                            inc: num_inc(&acc),
+                            path: leaves[cur].0.clone(),
+                        };
+                    }
+                    remaining_after_cycle = Some(rem - 1);
+                } else if c_small == Some(steps as u64) {
+                    break AffineTree::Leaf {
+                        inc: num_inc(&acc),
+                        path: leaves[cur].0.clone(),
+                    };
+                }
+                match &srcs[cur] {
+                    Src::Lit(v) => {
+                        let total = count_add(&acc, v);
+                        break AffineTree::Lit { inc: num_inc(&total) };
+                    }
+                    Src::From(next, inc) => {
+                        if remaining_after_cycle.is_none() {
+                            if let Some((start_step, start_acc)) = &seen[cur] {
+                                let period = (steps - *start_step) as u64;
+                                let cycle_inc = count_sub(&acc, start_acc);
+                                let rem = count_sub(c, &Numeral::from_u64(steps as u64));
+                                let (turns, leftover) = count_div_rem_u64(&rem, period);
+                                if !cycle_inc.is_zero() && !turns.is_zero() {
+                                    acc = count_add(&acc, &count_mul(&cycle_inc, &turns));
+                                }
+                                remaining_after_cycle = Some(leftover);
+                                continue;
+                            }
+                            seen[cur] = Some((steps, acc.clone()));
+                        }
+                        if !inc.is_zero() {
+                            acc = count_add(&acc, inc);
+                        }
+                        cur = *next;
+                        steps += 1;
+                    }
+                }
+            };
+            results.push(leaf);
+        }
+        fn rebuild(shape: &AffineTree, iter: &mut std::vec::IntoIter<AffineTree>) -> AffineTree {
+            match shape {
+                AffineTree::Pair(fst, snd) => AffineTree::Pair(
+                    Box::new(rebuild(fst, iter)),
+                    Box::new(rebuild(snd, iter)),
+                ),
+                _ => iter.next().expect("leaf count matches"),
+            }
+        }
+        Some(rebuild(self, &mut results.into_iter()))
+    }
+}
+
+/// [`AffineTree`] carrying plain `Numeral` counts instead of `ContextProgram`
+/// DAGs, used as the fallback for non-self-shaped trees during [`AffineTree::iterate`].
+#[derive(Clone)]
+enum NumTree {
+    Leaf { inc: Numeral, path: Path },
+    Lit { inc: Numeral },
+    Pair(Box<NumTree>, Box<NumTree>),
+}
+
+impl NumTree {
+    fn from_affine(tree: &AffineTree) -> Self {
+        let inc_num = |inc: &Increment| inc.as_ref().map_or(Numeral::ZERO, |p| p.len());
+        match tree {
+            AffineTree::Leaf { inc, path } => NumTree::Leaf { inc: inc_num(inc), path: path.clone() },
+            AffineTree::Lit { inc } => NumTree::Lit { inc: inc_num(inc) },
             AffineTree::Pair(fst, snd) => {
-                AffineTree::Pair(Box::new(fst.compacted()), Box::new(snd.compacted()))
+                NumTree::Pair(Box::new(Self::from_affine(fst)), Box::new(Self::from_affine(snd)))
             }
         }
     }
 
-    fn iterate_memo(
-        &self,
-        program: &Rc<ContextProgram<()>>,
-        memo: &mut HashMap<*const ContextProgram<()>, AffineTree>,
-    ) -> Option<AffineTree> {
-        // The root retains the whole DAG while this runs, so a key is never
-        // freed and reused underneath the memo.
-        let key = Rc::as_ptr(program);
-        if let Some(done) = memo.get(&key) {
-            return Some(done.clone());
-        }
-        let out = match &**program {
-            ContextProgram::Run { count, .. } => self.power(count.get())?,
-            ContextProgram::Compose { outer, inner, .. } => {
-                let inner = self.iterate_memo(inner, memo)?;
-                let outer = self.iterate_memo(outer, memo)?;
-                Self::compose(&outer, &inner)?
+    fn into_affine(self) -> AffineTree {
+        let num_inc = |n: Numeral| {
+            if n.is_zero() {
+                None
+            } else {
+                Some(ContextProgram::of_count((), &n))
             }
         };
-        memo.insert(key, out.clone());
-        Some(out)
+        match self {
+            NumTree::Leaf { inc, path } => AffineTree::Leaf { inc: num_inc(inc), path },
+            NumTree::Lit { inc } => AffineTree::Lit { inc: num_inc(inc) },
+            NumTree::Pair(fst, snd) => {
+                AffineTree::Pair(Box::new(fst.into_affine()), Box::new(snd.into_affine()))
+            }
+        }
+    }
+
+    fn identity() -> Self {
+        NumTree::Leaf { inc: Numeral::ZERO, path: Vec::new() }
+    }
+
+    fn is_identity(&self) -> bool {
+        matches!(self, NumTree::Leaf { inc, path } if inc.is_zero() && path.is_empty())
+    }
+
+    fn at(&self, path: &[Proj]) -> Option<NumTree> {
+        let mut cur = self;
+        for (i, step) in path.iter().enumerate() {
+            match cur {
+                NumTree::Pair(fst, snd) => {
+                    cur = match step {
+                        Proj::Fst => fst,
+                        Proj::Snd => snd,
+                    };
+                }
+                NumTree::Leaf { inc, path: own } if inc.is_zero() => {
+                    let mut extended = own.clone();
+                    extended.extend_from_slice(&path[i..]);
+                    return Some(NumTree::Leaf { inc: Numeral::ZERO, path: extended });
+                }
+                NumTree::Leaf { .. } | NumTree::Lit { .. } => return None,
+            }
+        }
+        Some(cur.clone())
+    }
+
+    fn compose(outer: &NumTree, inner: &NumTree) -> Option<NumTree> {
+        if outer.is_identity() {
+            return Some(inner.clone());
+        }
+        if inner.is_identity() {
+            return Some(outer.clone());
+        }
+        Some(match outer {
+            NumTree::Lit { inc } => NumTree::Lit { inc: inc.clone() },
+            NumTree::Pair(fst, snd) => NumTree::Pair(
+                Box::new(Self::compose(fst, inner)?),
+                Box::new(Self::compose(snd, inner)?),
+            ),
+            NumTree::Leaf { inc, path } => match inner.at(path)? {
+                NumTree::Leaf { inc: inner_inc, path } => {
+                    let total = if inc.is_zero() {
+                        inner_inc
+                    } else if inner_inc.is_zero() {
+                        inc.clone()
+                    } else {
+                        count_add(inc, &inner_inc)
+                    };
+                    NumTree::Leaf { inc: total, path }
+                }
+                NumTree::Lit { inc: inner_inc } => {
+                    let total = if inc.is_zero() {
+                        inner_inc
+                    } else if inner_inc.is_zero() {
+                        inc.clone()
+                    } else {
+                        count_add(inc, &inner_inc)
+                    };
+                    NumTree::Lit { inc: total }
+                }
+                pair @ NumTree::Pair(..) => {
+                    if !inc.is_zero() {
+                        return None;
+                    }
+                    pair
+                }
+            },
+        })
+    }
+
+    fn power(&self, n: &Numeral) -> Option<NumTree> {
+        let bits = n.bits();
+        if bits == 0 {
+            return Some(NumTree::identity());
+        }
+        let mut acc = NumTree::identity();
+        let mut base = self.clone();
+        for i in 0..bits {
+            if n.bit(i) {
+                acc = Self::compose(&base, &acc)?;
+            }
+            if i + 1 < bits {
+                base = Self::compose(&base, &base)?;
+            }
+        }
+        Some(acc)
     }
 }
 
@@ -562,5 +769,48 @@ mod tests {
         assert_eq!(apply(&right, &initial), apply(&tree, &initial));
         let once = id.iterate(&ContextProgram::run((), n(1 << 40))).unwrap();
         assert_eq!(apply(&once, &initial), initial);
+    }
+
+    #[test]
+    fn wide_numeral_iteration_over_pairs_and_non_self_shaped_trees() {
+        // 200-bit count: 2^199 + 1 (odd).
+        let mut two199 = ContextProgram::run((), n(1));
+        for _ in 0..199 {
+            two199 = ContextProgram::compose(Rc::clone(&two199), two199);
+        }
+        let odd_wide = ContextProgram::prepend((), n(1), Rc::clone(&two199));
+
+        // `half`'s window `⟨su (π₁ ih), π₀ ih⟩` over 2^199 + 1 steps:
+        // fst = π₁ + 2^198 + 1, snd = π₀ + 2^198.
+        let half = AffineTree::Pair(
+            Box::new(AffineTree::Leaf { inc: succ(1), path: vec![Proj::Snd] }),
+            Box::new(AffineTree::Leaf { inc: None, path: vec![Proj::Fst] }),
+        );
+        let AffineTree::Pair(fst, snd) = half.iterate(&odd_wide).unwrap() else { panic!() };
+        let AffineTree::Leaf { inc: fi, path: fp } = &*fst else { panic!() };
+        let AffineTree::Leaf { inc: si, path: sp } = &*snd else { panic!() };
+        assert_eq!(fp, &vec![Proj::Snd]);
+        assert_eq!(sp, &vec![Proj::Fst]);
+        let two198 = {
+            let mut p = ContextProgram::run((), n(1));
+            for _ in 0..198 {
+                p = ContextProgram::compose(Rc::clone(&p), p);
+            }
+            p.len()
+        };
+        assert_eq!(fi.as_ref().unwrap().len(), two198.succ());
+        assert_eq!(si.as_ref().unwrap().len(), two198);
+
+        // Non-self-shaped tree (copies a deeper path) exercises `NumTree::power` fallback.
+        let deep = AffineTree::Leaf { inc: None, path: vec![Proj::Fst] };
+        let AffineTree::Leaf { inc, path } = deep.iterate(&ContextProgram::run((), n(5))).unwrap() else {
+            panic!()
+        };
+        assert!(inc.is_none());
+        assert_eq!(path, vec![Proj::Fst; 5]);
+
+        // Ill-typed non-self-shaped tree is still declined for count >= 2.
+        let bad = AffineTree::Leaf { inc: succ(1), path: vec![Proj::Fst] };
+        assert!(bad.iterate(&ContextProgram::run((), n(2))).is_none());
     }
 }
