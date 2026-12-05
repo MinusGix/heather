@@ -1,5 +1,11 @@
 # Dogfooding plan: what stands between Heather and porting itself
 
+> **Historical review (largely superseded by landed work):** Kept because
+> `function_ir_operation*.hthr` and `runtime_ports_tests.hthr` cite §5.1 /
+> §5.3a. For current native state and `bytes_level` consolidation, see
+> [`docs/native/architecture.md`](architecture.md) and
+> [`docs/research-tree-map.md`](../research-tree-map.md).
+
 Status: **a proposal, 2026-11-19**, written at Minus's request ("drastically
 make compilation + proofs effective so we can start actually porting notable
 parts of Heather and dogfooding the language"). It is a step-back review at

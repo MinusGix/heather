@@ -11,4 +11,5 @@ If you are writing Heather proofs or library code, start with
 For the living capability and research-tree map across Heather-in-Heather,
 Verified Linux / drop-in `.o` replacement, Tactics, and downstream horizons,
 see `docs/research-tree-map.md` — keep it updated and organized as waves and
-milestones land.
+milestones land. For the kernel's current type formers, subsumption map, and
+open type-theory rule issues, see `docs/kernel/type-theory-ledger.md`.

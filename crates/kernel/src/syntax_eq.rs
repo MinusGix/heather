@@ -91,9 +91,25 @@ impl Default for PairMemo {
     }
 }
 
+thread_local! {
+    static PAIR_MEMO_POOL: std::cell::RefCell<Vec<Box<PtrMap<(usize, usize), ()>>>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
 impl Drop for PairMemo {
     #[inline]
     fn drop(&mut self) {
+        if let Some(mut map) = self.many.take() {
+            if map.capacity() <= 8192 {
+                map.clear();
+                let _ = PAIR_MEMO_POOL.try_with(|pool| {
+                    let mut p = pool.borrow_mut();
+                    if p.len() < 4 {
+                        p.push(map);
+                    }
+                });
+            }
+        }
         if self.nodes > 0 {
             crate::stats::syntax_eq_nodes(self.nodes);
         }
@@ -134,7 +150,14 @@ impl PairMemo {
             self.few_len = (n + 1) as u8;
             return;
         }
-        self.many.get_or_insert_with(|| Box::new(PtrMap::default())).insert(key, ());
+        let map = self.many.get_or_insert_with(|| {
+            PAIR_MEMO_POOL
+                .try_with(|pool| pool.borrow_mut().pop())
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Box::new(PtrMap::default()))
+        });
+        map.insert(key, ());
     }
 
     /// Compare `a` and `b` using this memo, sharing previously proven equal

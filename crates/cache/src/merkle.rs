@@ -367,17 +367,54 @@ const FLUSH_AT: usize = 8192;
 const CONSTANT_REFERENCE: u8 = 0xC5;
 const VARIABLE_REFERENCE: u8 = 0xC6;
 
+struct WalkScratch {
+    buf: Vec<u8>,
+    terms: std::collections::HashMap<usize, Hash, BuildAddr>,
+    types: std::collections::HashMap<usize, Hash, BuildAddr>,
+}
+
+thread_local! {
+    static WALK_SCRATCH: std::cell::RefCell<Option<WalkScratch>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for Walk<'_> {
+    fn drop(&mut self) {
+        let mut buf = std::mem::take(&mut self.buf);
+        let mut terms = std::mem::take(&mut self.terms);
+        let mut types = std::mem::take(&mut self.types);
+        if buf.capacity() <= 65536 && terms.capacity() <= 8192 && types.capacity() <= 8192 {
+            buf.clear();
+            terms.clear();
+            types.clear();
+            let _ = WALK_SCRATCH.try_with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(WalkScratch { buf, terms, types });
+                }
+            });
+        }
+    }
+}
+
 impl<'a> Walk<'a> {
     fn new(domain: &[u8], prefix: &'a Prefix, len: u32) -> Walk<'a> {
+        let (buf, terms, types) = WALK_SCRATCH
+            .try_with(|cell| cell.borrow_mut().take())
+            .ok()
+            .flatten()
+            .map_or_else(
+                || (Vec::with_capacity(FLUSH_AT + 64), Default::default(), Default::default()),
+                |s| (s.buf, s.terms, s.types),
+            );
         let mut w = Walk {
             hasher: Sha256::new(),
-            buf: Vec::with_capacity(FLUSH_AT + 64),
+            buf,
             prefix,
             len,
             poisoned: false,
             open: 0,
-            terms: Default::default(),
-            types: Default::default(),
+            terms,
+            types,
         };
         w.buf.extend_from_slice(domain);
         w
@@ -420,7 +457,7 @@ impl<'a> Walk<'a> {
     fn digest(&mut self, h: &Hash) {
         self.buf.push(tag::DIGEST);
         self.buf.extend_from_slice(h);
-        if self.buf.len() >= FLUSH_AT {
+        if self.open == 0 && self.buf.len() >= FLUSH_AT {
             self.flush();
         }
     }
@@ -438,25 +475,26 @@ impl<'a> Walk<'a> {
         }
     }
 
+    #[inline(always)]
     fn tag(&mut self, t: u8) {
         self.buf.push(t);
-        if self.buf.len() >= FLUSH_AT {
+        if self.open == 0 && self.buf.len() >= FLUSH_AT {
             self.flush();
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn u32(&mut self, n: u32) {
         self.buf.extend_from_slice(&n.to_le_bytes());
-        if self.buf.len() >= FLUSH_AT {
+        if self.open == 0 && self.buf.len() >= FLUSH_AT {
             self.flush();
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn u64(&mut self, n: u64) {
         self.buf.extend_from_slice(&n.to_le_bytes());
-        if self.buf.len() >= FLUSH_AT {
+        if self.open == 0 && self.buf.len() >= FLUSH_AT {
             self.flush();
         }
     }
@@ -517,7 +555,7 @@ impl<'a> Walk<'a> {
             return None;
         }
         self.flush();
-        Some(self.hasher.finish())
+        Some(std::mem::replace(&mut self.hasher, Sha256::new()).finish())
     }
 
     // ---- the walk itself -------------------------------------------------
@@ -537,7 +575,24 @@ impl<'a> Walk<'a> {
     /// A level as its canonical parts (`Level` is canonical by
     /// construction, so equivalent levels hash alike): `ω`, or the optional
     /// constant and the `(ℓ, n)` terms in ascending order.
+    #[inline]
     fn level(&mut self, l: &Level) {
+        if let Some(k) = l.as_constant() {
+            if k == 0 {
+                const ZERO: [u8; 14] = [tag::L_NF, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                self.buf.extend_from_slice(&ZERO);
+            } else {
+                let kb = k.to_le_bytes();
+                let bytes = [
+                    tag::L_NF, 1, kb[0], kb[1], kb[2], kb[3], kb[4], kb[5], kb[6], kb[7], 0, 0, 0, 0,
+                ];
+                self.buf.extend_from_slice(&bytes);
+            }
+            if self.open == 0 && self.buf.len() >= FLUSH_AT {
+                self.flush();
+            }
+            return;
+        }
         let Some((konst, vars)) = l.parts() else { return self.tag(tag::L_OMEGA) };
         self.tag(tag::L_NF);
         match konst {
@@ -579,6 +634,14 @@ impl<'a> Walk<'a> {
 
     fn subst(&mut self, s: &LocalSubst) {
         let LocalSubst { tail, terms } = s;
+        if matches!(tail, SubstTail::Empty) && terms.is_empty() {
+            const EMPTY: [u8; 6] = [tag::LOCAL_SUBST, tag::TAIL_EMPTY, 0, 0, 0, 0];
+            self.buf.extend_from_slice(&EMPTY);
+            if self.open == 0 && self.buf.len() >= FLUSH_AT {
+                self.flush();
+            }
+            return;
+        }
         self.tag(tag::LOCAL_SUBST);
         match *tail {
             SubstTail::Empty => self.tag(tag::TAIL_EMPTY),
@@ -620,7 +683,22 @@ impl<'a> Walk<'a> {
         self.term(&sig.next);
     }
 
+    #[inline]
     fn ty(&mut self, t: &Type) {
+        // Leaves whose encoding is bounded well below `DIGEST_AT` (512 bytes)
+        // can never be hashed as a node digest or appear in `self.types`.
+        let small_leaf = match t {
+            Type::Nat => true,
+            Type::Ty(l)
+            | Type::Unit { level: l }
+            | Type::Empty { level: l }
+            | Type::SEmpty { level: l } => l.as_constant().is_some(),
+            _ => false,
+        };
+        if small_leaf {
+            self.ty_node(t);
+            return;
+        }
         self.node(t, true, Self::ty_node)
     }
 
@@ -766,7 +844,27 @@ impl<'a> Walk<'a> {
         }
     }
 
+    #[inline]
     fn term(&mut self, t: &Term) {
+        // Leaves whose encoding is bounded well below `DIGEST_AT` (512 bytes)
+        // can never be hashed as a node digest or appear in `self.terms`.
+        let small_leaf = match t {
+            Term::Var(_) | Term::Zero | Term::TmNat => true,
+            Term::NatLit(n) => n.as_u64().is_some(),
+            Term::Triv { level: l }
+            | Term::TmTy(l)
+            | Term::TmUnit { level: l }
+            | Term::TmEmpty { level: l }
+            | Term::TmSEmpty { level: l } => l.as_constant().is_some(),
+            Term::GlobalTm { subst, .. } => {
+                matches!(subst.tail, SubstTail::Empty) && subst.terms.is_empty()
+            }
+            _ => false,
+        };
+        if small_leaf {
+            self.term_node(t);
+            return;
+        }
         self.node(t, false, Self::term_node)
     }
 
@@ -1521,12 +1619,15 @@ pub fn assumption_interface_hash(prefix: &Prefix, b: &GlobalBinding) -> Option<H
 /// declaration is its own content exactly once.
 pub fn check_key(prefix: &Prefix, body: &Term, opaque: bool, iface: &Hash) -> Option<Hash> {
     let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    if !opaque {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_CHECK);
+        h.update(iface);
+        h.update(&[tag::KEY_DEF]);
+        return Some(h.finish());
+    }
     let mut w = Walk::new(DOMAIN_CHECK, prefix, prefix.len() as u32);
     w.buf.extend_from_slice(iface);
-    if !opaque {
-        w.tag(tag::KEY_DEF);
-        return w.finish();
-    }
     w.tag(tag::KEY_PROOF);
     w.term(body);
     w.finish()
@@ -1545,10 +1646,11 @@ pub fn check_key(prefix: &Prefix, body: &Term, opaque: bool, iface: &Hash) -> Op
 /// δ-visible bodies their interfaces carry. A different domain keeps it
 /// apart from a definition's check key, which is the same interface hash
 /// under `KEY_DEF`.
-pub fn statement_key(prefix: &Prefix, iface: &Hash) -> Option<Hash> {
-    let mut w = Walk::new(DOMAIN_STATEMENT, prefix, prefix.len() as u32);
-    w.buf.extend_from_slice(iface);
-    w.finish()
+pub fn statement_key(_prefix: &Prefix, iface: &Hash) -> Option<Hash> {
+    let mut h = Sha256::new();
+    h.update(DOMAIN_STATEMENT);
+    h.update(iface);
+    Some(h.finish())
 }
 
 /// The walker applied to a bare term, at an explicit Ψ length.
