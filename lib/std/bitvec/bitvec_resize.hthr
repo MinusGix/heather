@@ -521,3 +521,13 @@ theorem BitVec::resize_round_trip(n, m: Nat, fits: n <= m, a: BitVec(n)): a.resi
 theorem BitVec::resize_narrowed(n, m: Nat, fits: n <= m, {k: Nat}, x: BitVec(k)): x.resize(m).resize(n) = x.resize(n) {
     j(n.le_add(m, fits), λ w _ => x.resize(w).resize(n) = x.resize(n), BitVec::ofNat_narrowed(n, m - n, x.toNat()))
 }
+
+// ---------------------------------------------------------------------------
+// Conversions to the machine widths by name, as Rust's `x as u8`: the low
+// bits where the target is narrower, the word zero-extended where it is
+// wider. Each is `resize`, so every law above reads it, and an `owned fn`
+// reflects it as a width conversion (lib/lang/ownership/body.hthr's `Cast`).
+fn BitVec::as_u8({n: Nat}, self x: BitVec(n)) → u8 { x.resize(8) }
+fn BitVec::as_u16({n: Nat}, self x: BitVec(n)) → u16 { x.resize(16) }
+fn BitVec::as_u32({n: Nat}, self x: BitVec(n)) → u32 { x.resize(32) }
+fn BitVec::as_u64({n: Nat}, self x: BitVec(n)) → u64 { x.resize(64) }

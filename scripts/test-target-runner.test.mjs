@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -374,21 +374,44 @@ test("a target's spawned child is sampled as a process of its own", { skip: proc
   assert.ok(run.cpu >= child.cpu - 0.2, "the target's sum covers its child");
 });
 
-test("suite daemon config activates only for CLI runs with sufficient memory and no opt-out", () => {
+test("suite daemon config scales across small, medium, and large hosts and respects opt-outs", () => {
   const cliTargets = [{ label: "crates/cli/tests/native_owned.rs" }];
   const elabOnly = [{ label: "crates/elab/tests/surface.rs" }];
   const thirtyFree = "MemTotal: 67108864 kB\nMemAvailable: 31457280 kB\n";
-  const eightFree = "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n";
-  const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 8, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 6, extraReserveKib: 10 * 1024 * 1024 });
-  assert.equal(jobBounds("auto", thirtyFree, 16, "", "", cfg.extraReserveKib, 1024 * 1024).jobs, 8);
   const twentyFree = "MemTotal: 67108864 kB\nMemAvailable: 20971520 kB\n";
-  assert.equal(jobBounds("auto", twentyFree, 16, "", "", cfg.extraReserveKib, 1024 * 1024).jobs, 8);
-  const busyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 6, meminfo: twentyFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(busyCfg.workers, 4);
+  const tenFree = "MemTotal: 15728640 kB\nMemAvailable: 10485760 kB\n";
+  const sevenFree = "MemTotal: 12582912 kB\nMemAvailable: 7340032 kB\n";
+  const fourFree = "MemTotal: 8388608 kB\nMemAvailable: 4194304 kB\n";
+  // Large host (>=24 GiB free): 6 workers, 8 GiB reserve.
+  const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 8, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 6, maxWorlds: 4, softRssMb: 7680, extraReserveKib: 8 * 1024 * 1024 });
+  assert.equal(jobBounds("auto", thirtyFree, 16, "", "", cfg.extraReserveKib, 1024 * 1024).jobs, 8);
+  // Medium host (16–24 GiB free): 4 workers, 6 GiB reserve.
+  const medCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 6, meminfo: twentyFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.equal(medCfg.workers, 4);
+  assert.equal(medCfg.maxWorlds, 4);
+  assert.equal(jobBounds("auto", twentyFree, 16, "", "", medCfg.extraReserveKib, 1024 * 1024).jobs, 8);
+  // Small / cloud host (6–16 GiB free, e.g. 4 cores / 15 GiB box with 10 GiB free):
+  // compact 2–3 worker daemon with 3 jobs so native tests still run concurrently.
+  const smallCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: tenFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.equal(smallCfg.workers, 3);
+  assert.equal(smallCfg.maxWorlds, 3);
+  assert.ok(smallCfg.softRssMb >= 2560 && smallCfg.softRssMb <= 5120, String(smallCfg.softRssMb));
+  assert.equal(jobBounds("auto", tenFree, 4, "", "", smallCfg.extraReserveKib, 1024 * 1024).jobs, 3);
+  const tinyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: sevenFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.equal(tinyCfg.workers, 2);
+  assert.equal(tinyCfg.maxWorlds, 3);
+  // Simulation cap turns a 30 GiB host into a 10 GiB small host cleanly.
+  const sim = parseSimHost({ HEATHER_SIM_CPUS: "4", HEATHER_SIM_AVAIL_GIB: "10" });
+  assert.deepEqual(sim, { cpus: 4, availKib: 10 * 1024 * 1024, active: true });
+  assert.equal(availableMemoryKib(thirtyFree, "", "", sim.availKib), 10 * 1024 * 1024);
+  const simCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false, simAvailKib: sim.availKib });
+  assert.deepEqual(simCfg, smallCfg);
+  assert.equal(jobBounds("auto", thirtyFree, sim.cpus, "", "", simCfg.extraReserveKib, 1024 * 1024, sim.availKib).jobs, 3);
+  // Below 6 GiB free or opt-outs: daemon stays off.
   assert.equal(suiteDaemonConfig({ heather: null, targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: elabOnly, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
-  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: eightFree, env: {}, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: fourFree, env: {}, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_NO_DAEMON: "1" }, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON: "off" }, platform: "linux", suiteDecls: false }), null);
   assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON_SOCKET: "/tmp/custom.sock" }, platform: "linux", suiteDecls: false }), null);
@@ -487,7 +510,12 @@ test("RSS history weights heavy targets and runTargets respects slot budgets", a
     assert.equal(targetSlotWeight(rss.get("light.rs"), 12), 1);
     assert.equal(targetSlotWeight(rss.get("heavy.rs"), 12), 2);
     assert.equal(targetSlotWeight(1500, 12), 3);
-    assert.equal(targetSlotWeight(1500, 2), 2);
+    assert.equal(targetSlotWeight(1500, 12, true), 2);
+    assert.equal(targetSlotWeight(1000, 12, true), 1);
+    assert.equal(targetSlotWeight(1500, 3, true), 1);
+    // On a 3-job host, non-daemon heavy targets cap at jobs - 1 = 2 so a light target still runs beside them.
+    assert.equal(targetSlotWeight(1500, 3), 2);
+    assert.equal(targetSlotWeight(1500, 2), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

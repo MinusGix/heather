@@ -1,0 +1,46 @@
+// The word bounds by name (lib/std/bitvec/bitvec_bounds.hthr), through the
+// one `words` import a client writes, and in the forms a proof uses them.
+import words;
+import int;
+import omega;
+
+// A length that fits a `u64`, stated without the literal.
+theorem fits_of_lt(n: Nat, h: n <= U64_MAX): n < U64_MOD { omega(h) }
+
+// A `u64`'s value fits, and the bound reaches `omega` as a number.
+theorem u64_room(x: u64): x.toNat() + 1 <= U64_MOD { omega(BitVec::u64_toNat_lt(x)) }
+
+// A byte widened into a `u32` stays below the byte modulus.
+theorem byte_small(b: u8): b.toNat() < U32_MOD {
+    let lt = BitVec::u8_toNat_lt(b);
+    let nest: (U8_MOD <= U32_MOD) = omega;
+    omega(lt, nest)
+}
+
+// The words at their widths.
+theorem u8_max_is_255(): BitVec::max_value(n := 8).toNat() = 255 { refl }
+theorem u64_max_all_ones(): BitVec::max_value(n := 64) = BitVec::all_ones() { refl }
+theorem u32_le_max(x: u32): x <= BitVec::max_value(n := 32) { BitVec::le_max_value(32, x) }
+theorem u16_min_le(x: u16): BitVec::min_value(n := 16) <= x { BitVec::min_value_le(16, x) }
+theorem max_plus_one_wraps(): BitVec::max_value(n := 8) + 1 = BitVec::min_value() { refl }
+
+// Signed: the least and greatest `i8`, and every `i64` between theirs.
+theorem i8_min_bits(): SInt::min_value(n := 8).bits.toNat() = I8_HALF { refl }
+theorem i8_max_succ_wraps(): SInt::max_value(n := 8) + 1 = SInt::min_value() { refl }
+theorem i64_between(x: i64): SInt::min_value(n := 64).toInt() <= x.toInt() ∧ x.toInt() <= SInt::max_value(n := 64).toInt() {
+    let b = SInt::i64_toInt_bounds(x);
+    let lo = SInt::i64_min_value_toInt();
+    let hi = SInt::i64_max_value_toInt();
+    ⟨omega(b, lo), omega(b, hi)⟩
+}
+theorem i32_span(): I32_MAX - I32_MIN = OfNat(U32_MAX) { refl }
+
+// The generic modulus at a width the table does not name.
+theorem u12_lt(x: u12): x.toNat() < BitVec::modulus(12) { BitVec::toNat_lt_modulus(12, x) }
+theorem modulus_12(): BitVec::modulus(12) = 4096 { refl }
+
+// `max_value` is `modulus - 1` at every width, the zero width included.
+theorem max_value_0(): BitVec::max_value(n := 0).toNat() + 1 = BitVec::modulus(0) { BitVec::max_value_toNat(0) }
+
+// Not every natural fits: the modulus itself is past the greatest.
+theorem not_mod_le_max(): ¬(U64_MOD <= U64_MAX) { λ h => omega(h) }

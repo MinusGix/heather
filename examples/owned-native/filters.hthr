@@ -95,15 +95,11 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
 // then the digits, so it wants 21 bytes at least.
 //
 // Three loops in a row, none inside another (a loop in another's pass
-// keeps only the words it carries: issues/owned-nested-loop-pass-words.md),
-// and no division in the fragment: the digits are counted against the
-// powers of ten, then `rest` is counted down to zero with `d` the digit
-// it leaves and `q` the tens passed, which the next place counts down in
-// turn; every pass first stores `d` at `at` as the last one left them, so
-// a place's last store is its digit. The store is a guarded write (`at`
-// may be past `buf`), a join every word of the pass crosses, and the pass's
-// `if` assigns four locals: the joins the planner once lost words across
-// (issues/bytes-level-plan-nested-join-in-pass.md).
+// keeps only the words it carries: issues/owned-nested-loop-pass-words.md):
+// the reads, the digits counted against the powers of ten, and the digits
+// written from the last place back, each `rest % 10` as a byte
+// (`.as_u8()`, issues/owned-word-width-casts.md) with `rest / 10` left for
+// the next place.
 owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut total: u64 = 0;
     let mut status: u64 = 0;
@@ -131,41 +127,14 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
         }
         p *= 10;
     }
-    // Written from the last place back: `rest` counted down with `d`
-    // the digit it leaves and `q` the tens passed, until a place's tens are
-    // none. Each pass first stores the digit the last one left (a guarded
-    // write, so a join every word of the pass crosses), and one `if` moves
-    // to the next place or counts down (a join of four words).
+    // Written from the last place back, a digit a place.
     let mut rest: u64 = total;
-    let mut q: u64 = 0;
-    let mut d: u8 = b'0';
-    let mut at: u64 = len - 1;
-    let mut go: u64 = 18446744073709551615;
-    let mut done: u64 = 0;
-    while done < go decreases go.toNat() {
-        go -= 1;
+    let mut at: u64 = len;
+    for _j in 0..len {
+        at -= 1;
+        let d: u8 = (48 + rest % 10).as_u8();
         buf[at.toNat()] := d;
-        // A place ends where `rest` (as the pass found it) is zero; the
-        // last where its tens are none too.
-        let was: u64 = rest;
-        if was + q == 0 {
-            done := 18446744073709551615;
-        }
-        if was == 0 {
-            at -= 1;
-            rest := q;
-            q := 0;
-            d := b'0';
-        } else {
-            rest := was - 1;
-            d += 1;
-        }
-        // A carry: ten counted at this place, `d` one past `9` (never as a
-        // place ends, which leaves `d` at `0`).
-        if d == b':' {
-            d := b'0';
-            q += 1;
-        }
+        rest := rest / 10;
     }
     // The newline, and the digits out.
     buf[len.toNat()] := b'\n';

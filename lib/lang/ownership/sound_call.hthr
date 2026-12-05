@@ -3817,6 +3817,7 @@ theorem stmt_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
         Read(pl) => λ _ _ w v => read_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, inv, pending_false_of_wb(s.pending(), w), nx, v, hold),
         Write(pl, vl) => λ c _ w v => write_sound(tys, p, sl, h0, act, vs0, ds0, me, fuel, call, s, e, m, inv, pending_false_of_wb(s.pending(), w), pl, vl, nx, c, v, hold),
         Back(pl, vl) => λ _ _ _ v => back_sound(tys, p, sl, h0, act, vs0, ds0, me, fuel, call, s, e, m, inv, pl, vl, nx, v),
+        Cast(x, wd) => λ _ _ _ v => cast_sound(tys, p, h0, act, vs0, ds0, s, e, m, me, fuel, call, x, wd, inv, nx, v),
         Len(pl, wd) => λ _ _ w v => len_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, wd, inv, pending_false_of_wb(s.pending(), w), nx, v, hold),
         View(pl, md) => λ _ _ w v => view_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, md, inv, pending_false_of_wb(s.pending(), w), nx, v, hold),
         Take(pl) => λ _ _ w v => take_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, inv, pending_false_of_wb(s.pending(), w), nx, v, hold),

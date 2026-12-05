@@ -355,6 +355,7 @@ fn Stmt::run(self s: Stmt, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
         Lit(wd, n) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, n))))),
         Read(p) => match Mach::place(tys, strs, m, p) { Some(d) => k(Mach::push(tys, m, Cell::plain(tys, d))), None => Stuck },
         Len(p, wd) => match Mach::place(tys, strs, m, p) { Some(d) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, strs, d)))))), None => Stuck },
+        Cast(x, wd) => match Mach::val(tys, strs, m, x) { Some(d) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::cast(tys, wd, d)))), None => Stuck },
         Write(p, x) => Stmt::write_run(tys, strs, act, m, p, x, k),
         Back(p, x) => match (REnv::get(tys, m.env, x)).v { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) },
         View(p, _) => {

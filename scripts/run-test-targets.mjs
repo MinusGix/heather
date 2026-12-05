@@ -108,7 +108,7 @@ export const PREREQUISITES = new Map([["library", {
   // (native_owned) reads the same store and the ownership modules besides:
   // cold, its first child builds that closure itself, past the rail.
   readers: ["native_cat", "native_tools", "native_utf8", "heather", "native", "native_binary_search",
-    "native_branches", "native_linked", "native_own_rule", "native_owned", "native_program", "native_recursion", "native_sort"],
+    "native_branches", "native_dropin", "native_lift_obj", "native_linked", "native_own_rule", "native_owned", "native_program", "native_recursion", "native_sort"],
   built: ["lib/native", "lib/_tests/native", "lib/lang/lexer", "lib/lang/ownership"],
   store: "cli-check-images",
 }]]);
@@ -318,7 +318,25 @@ export function parseCpu(text) {
   return { cpu: Number(match[1]) + Number(match[2]), output: text.replace(re, "") };
 }
 
-export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "") {
+export function parseSimHost(env = process.env) {
+  const parsePos = (raw) => {
+    if (raw === undefined || raw === "") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const cpusRaw = parsePos(env.HEATHER_SIM_CPUS);
+  const cpus = cpusRaw !== null ? Math.max(1, Math.floor(cpusRaw)) : null;
+  const availMib = parsePos(env.HEATHER_SIM_AVAIL_MIB);
+  const availGib = parsePos(env.HEATHER_SIM_AVAIL_GIB);
+  const availKib = availMib !== null
+    ? Math.floor(availMib * 1024)
+    : availGib !== null
+      ? Math.floor(availGib * 1024 * 1024)
+      : null;
+  return { cpus, availKib, active: cpus !== null || availKib !== null };
+}
+
+export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "", simAvailKib = null) {
   const available = /MemAvailable:\s+(\d+)\s+kB/.exec(meminfo);
   let availableKib = available ? Number(available[1]) : null;
   const groupMaxBytes = /^\d+$/.test(cgroupMax.trim()) ? Number(cgroupMax.trim()) : null;
@@ -328,6 +346,9 @@ export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "") 
       const groupAvailableKib = Math.max(0, Math.floor((groupMaxBytes - groupCurrentBytes) / 1024));
       availableKib = availableKib === null ? groupAvailableKib : Math.min(availableKib, groupAvailableKib);
     }
+  }
+  if (simAvailKib !== null) {
+    availableKib = availableKib === null ? simAvailKib : Math.min(availableKib, simAvailKib);
   }
   return availableKib;
 }
@@ -340,8 +361,9 @@ export function jobBounds(
   cgroupCurrent = "",
   extraReserveKib = 0,
   budgetKib = BUDGET_KIB,
+  simAvailKib = null,
 ) {
-  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
+  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, simAvailKib);
   const reserveKib = RESERVE_KIB + extraReserveKib;
   const memoryJobs = availableKib !== null
     ? Math.max(1, Math.floor((availableKib - reserveKib) / budgetKib))
@@ -508,7 +530,7 @@ function clockTicks() {
 }
 
 export class ProcessSampler {
-  constructor({ proc = "/proc", intervalMs = PROCESS_SAMPLE_MS, cgroupMax = "", cgroupCurrentFn = null } = {}) {
+  constructor({ proc = "/proc", intervalMs = PROCESS_SAMPLE_MS, cgroupMax = "", cgroupCurrentFn = null, simAvailKib = null } = {}) {
     this.proc = proc;
     this.intervalMs = intervalMs;
     this.enabled = process.platform === "linux";
@@ -516,7 +538,9 @@ export class ProcessSampler {
     this.pageKib = this.enabled ? pageSizeKib() : 4;
     this.cgroupMax = cgroupMax;
     this.cgroupCurrentFn = cgroupCurrentFn;
+    this.simAvailKib = simAvailKib;
     this.roots = new Map(); // root pid -> { seen: Map(key -> { pid, command, cpu, peakRssKib, root }), peakRssKib }
+    this.lastTotalRssKib = 0;
     this.peakTotalRssKib = 0;
     this.minAvailKib = null;
     this.timer = null;
@@ -588,11 +612,16 @@ export class ProcessSampler {
       state.peakRssKib = Math.max(state.peakRssKib, rootRssKib);
       totalRssKib += rootRssKib;
     }
+    this.lastTotalRssKib = totalRssKib;
     this.peakTotalRssKib = Math.max(this.peakTotalRssKib, totalRssKib);
     try {
       const meminfo = readFileSync(`${this.proc}/meminfo`, "utf8");
       const cgCur = this.cgroupCurrentFn ? this.cgroupCurrentFn() : "";
-      const avail = availableMemoryKib(meminfo, this.cgroupMax, cgCur);
+      const realAvail = availableMemoryKib(meminfo, this.cgroupMax, cgCur);
+      const simAvail = this.simAvailKib !== null ? Math.max(0, this.simAvailKib - totalRssKib) : null;
+      const avail = realAvail !== null && simAvail !== null
+        ? Math.min(realAvail, simAvail)
+        : (simAvail ?? realAvail);
       if (avail !== null) {
         this.minAvailKib = this.minAvailKib === null ? avail : Math.min(this.minAvailKib, avail);
       }
@@ -660,11 +689,20 @@ export function loadTargetRssHistory(path) {
 }
 
 // Slot weight for RSS-calibrated scheduling: normal targets (<512 MiB) take
-// 1 slot; memory-heavier targets (e.g. native_tools.rs at ~970 MiB) reserve
-// 2..3 slots so concurrent spawns don't stack multiple heavy binaries at once.
-export function targetSlotWeight(peakRssMib, jobs) {
+// 1 slot; memory-heavier targets reserve 2..3 slots so concurrent spawns don't
+// stack multiple heavy binaries at once, while capping at `jobs - 1` (when
+// `jobs >= 2`) so a single heavy target never starves lightweight targets on
+// small hosts. Daemon-backed CLI targets are thin socket clients (the daemon's
+// working set is budgeted under its own reserve), so they stay weight 1 unless
+// a target runs a genuinely heavy local process (>=1200 MiB) on a >=4-job host.
+export function targetSlotWeight(peakRssMib, jobs, usesDaemon = false) {
   if (!Number.isFinite(peakRssMib) || peakRssMib < 512) return 1;
-  return Math.min(Math.max(1, jobs), Math.min(3, Math.max(2, Math.ceil(peakRssMib / 512))));
+  if (usesDaemon) {
+    return peakRssMib >= 1200 && jobs >= 4 ? 2 : 1;
+  }
+  const maxForHost = jobs >= 2 ? jobs - 1 : 1;
+  const raw = Math.min(3, Math.max(2, Math.ceil(peakRssMib / 512)));
+  return Math.min(maxForHost, raw);
 }
 
 // Cap the history so an append-only file cannot grow without bound; keeping
@@ -785,6 +823,7 @@ export async function runTargets(
   let active = 0;
   let activeSlots = 0;
   let activeDaemon = 0;
+  let activePrereqDaemon = 0;
   let failed = false;
   return new Promise((resolve) => {
     // Ask again in `probeSeconds` while `name` runs and a reader still waits.
@@ -837,18 +876,27 @@ export async function runTargets(
         // the daemon); when idle (`active === 0`), allow the first ready
         // target regardless of weight so nothing can starve.
         const freeSlots = jobs - activeSlots;
-        let index = pending.findIndex((t) =>
+        const canRun = (t) =>
           (t.after ?? []).every((name) => finished.has(name) || released.has(name))
-          && (active === 0 || ((t.weight ?? 1) <= freeSlots && (!t.usesDaemon || activeDaemon < maxDaemonTargets)))
-        );
+          && (active === 0 || ((t.weight ?? 1) <= freeSlots && (!t.usesDaemon || activeDaemon < maxDaemonTargets)));
+        // While a daemon-backed prerequisite (like `library.rs`) is warming
+        // HotCache and checking lib/, prefer non-daemon local-CPU targets in
+        // sibling slots so the prerequisite finishes in ~4s uncontested and
+        // releases all its native readers immediately.
+        let index = activePrereqDaemon > 0
+          ? pending.findIndex((t) => !t.usesDaemon && !t.exclusive && canRun(t))
+          : -1;
+        if (index < 0) index = pending.findIndex(canRun);
         if (index < 0 && active === 0) index = 0;
         if (index < 0) break;
         if (pending[index].exclusive && active > 0) break;
         const [target] = pending.splice(index, 1);
         const weight = target.weight ?? 1;
+        const isPrereqDaemon = Boolean(target.usesDaemon && PREREQUISITES.has(target.name));
         active++;
         activeSlots += weight;
         if (target.usesDaemon) activeDaemon++;
+        if (isPrereqDaemon) activePrereqDaemon++;
         if (PREREQUISITES.has(target.name)) watch(target.name);
         process.stdout.write(`[start ${completed.length + active}/${targets.length}] ${target.label}${target.exclusive ? " (exclusive)" : ""}\n`);
         const started = process.hrtime.bigint();
@@ -872,6 +920,7 @@ export async function runTargets(
           active--;
           activeSlots -= weight;
           if (target.usesDaemon) activeDaemon--;
+          if (isPrereqDaemon) activePrereqDaemon--;
           process.stdout.write(completionMessage(run, completed.length, targets.length));
           pump();
         });
@@ -892,14 +941,14 @@ function merge(total, result) {
 // RAM without ever auto-spawning a daemon trapped inside a child's 6 GiB / 300 s
 // rlimits. The daemon itself still runs under an explicit address-space cap and
 // `core=0`, and is stopped cleanly when the runner exits.
-// Require generous free RAM before starting the suite daemon, account for
-// both the daemon's working set (DAEMON_BUDGET_KIB) and extra host headroom
-// (DAEMON_HOST_EXTRA_RESERVE_KIB) when sizing target jobs, and give the
-// daemon enough virtual address space (18–24 GiB) so mimalloc's per-thread
-// virtual reservations never falsely crash a healthy ~3–4 GiB RSS daemon.
-const DAEMON_MIN_AVAIL_KIB = 16 * 1024 * 1024;
-const DAEMON_BUDGET_KIB = 6 * 1024 * 1024;
-const DAEMON_HOST_EXTRA_RESERVE_KIB = 4 * 1024 * 1024;
+// Start the suite daemon whenever at least 6 GiB is available, scaling its
+// worker count, resident world cap, soft RSS trim target, and job reserve to
+// fit 15–16 GiB cloud/consumer hosts as well as large desktops. The virtual
+// address-space cap (`ulimit -v`) stays generous (14–24 GiB) so mimalloc's
+// per-thread virtual segments never crash a healthy daemon whose physical RSS
+// is held tight by `HEATHER_DAEMON_SOFT_RSS_MB` and compact world snapshots.
+const DAEMON_MIN_AVAIL_KIB = 6 * 1024 * 1024;
+const DAEMON_SMALL_LIMIT_KIB = 18 * 1024 * 1024;
 const DAEMON_MIN_LIMIT_KIB = 18 * 1024 * 1024;
 const DAEMON_MAX_LIMIT_KIB = 24 * 1024 * 1024;
 
@@ -913,6 +962,7 @@ export function suiteDaemonConfig({
   env = process.env,
   platform = process.platform,
   suiteDecls = SUITE_DECLS,
+  simAvailKib = null,
 }) {
   if (!heather || platform === "win32" || suiteDecls) return null;
   const noDaemon = env.HEATHER_NO_DAEMON;
@@ -922,21 +972,54 @@ export function suiteDaemonConfig({
   if (env.HEATHER_DAEMON_SOCKET) return null;
   const hasCliTargets = targets.some((t) => t.label.startsWith("crates/cli/") || t.label.startsWith("heather-cli "));
   if (!hasCliTargets) return null;
-  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
+  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, simAvailKib);
   if (availableKib !== null && availableKib < DAEMON_MIN_AVAIL_KIB) return null;
+  // Compact profile (<16 GiB available, e.g. 15 GiB cloud box or 16 GiB laptop):
+  // 2–3 heavy workers + 2 fast-lane workers, 3 world slots (enough to hold
+  // SUPPORT, WRITE_ELF_IMPORTS, and OWNED_IMPORTS without thrashing), ~3–4.5 GiB soft RSS.
+  if (availableKib !== null && availableKib < 16 * 1024 * 1024) {
+    const availMib = availableKib / 1024;
+    const softRssMb = Math.max(2560, Math.min(5120, Math.floor(availMib * 0.45)));
+    const extraReserveKib = Math.min(4 * 1024 * 1024, Math.max(2 * 1024 * 1024, Math.floor(availableKib * 0.35)));
+    const workers = availableKib >= 9 * 1024 * 1024 && jobs >= 3 ? 3 : 2;
+    return {
+      limitKib: DAEMON_SMALL_LIMIT_KIB,
+      workers,
+      maxWorlds: 3,
+      softRssMb,
+      extraReserveKib,
+    };
+  }
+  // Medium profile (16–24 GiB available).
+  if (availableKib !== null && availableKib < 24 * 1024 * 1024) {
+    const availMib = availableKib / 1024;
+    const softRssMb = Math.max(4096, Math.min(6144, Math.floor(availMib * 0.30)));
+    return {
+      limitKib: DAEMON_MIN_LIMIT_KIB,
+      workers: Math.min(Math.max(2, jobs), 4),
+      maxWorlds: 4,
+      softRssMb,
+      extraReserveKib: 6 * 1024 * 1024,
+    };
+  }
+  // Large host (>=24 GiB available or unknown).
   const limitKib = availableKib === null
     ? DAEMON_MIN_LIMIT_KIB
     : Math.min(DAEMON_MAX_LIMIT_KIB, Math.max(DAEMON_MIN_LIMIT_KIB, availableKib - RESERVE_KIB));
-  const extraReserveKib = DAEMON_BUDGET_KIB + DAEMON_HOST_EXTRA_RESERVE_KIB;
-  // Scale daemon workers with available RAM and target concurrency: 4 workers
-  // on moderately loaded hosts, growing up to 6 when >=24 GiB is available so
-  // concurrent native targets stay fed while keeping peak daemon RSS tight.
-  const maxWorkers = availableKib !== null && availableKib < 24 * 1024 * 1024 ? 4 : 6;
-  const workers = Math.min(Math.max(2, jobs), maxWorkers);
-  return { limitKib, workers, extraReserveKib };
+  const softRssMb = availableKib === null
+    ? 6144
+    : Math.max(5120, Math.min(8192, Math.floor((availableKib / 1024) * 0.25)));
+  const workers = Math.min(Math.max(2, jobs), 6);
+  return {
+    limitKib,
+    workers,
+    maxWorlds: 4,
+    softRssMb,
+    extraReserveKib: 8 * 1024 * 1024,
+  };
 }
 
-async function startSuiteDaemon(heather, config) {
+async function startSuiteDaemon(heather, config, simCpus = null) {
   const socket = join(tmpdir(), `heather-suite-daemon-${process.pid}-${Date.now()}.sock`);
   rmSync(socket, { force: true });
   let exited = false;
@@ -948,8 +1031,11 @@ async function startSuiteDaemon(heather, config) {
     env: {
       ...process.env,
       HEATHER_DAEMON_WORKERS: process.env.HEATHER_DAEMON_WORKERS || String(config.workers),
-      HEATHER_DAEMON_SOFT_RSS_MB: process.env.HEATHER_DAEMON_SOFT_RSS_MB
-        || String(Math.max(6144, Math.min(10240, Math.floor((config.limitKib / 1024) * 0.4)))),
+      HEATHER_DAEMON_SOFT_RSS_MB: process.env.HEATHER_DAEMON_SOFT_RSS_MB || String(config.softRssMb),
+      HEATHER_DAEMON_MAX_WORLDS: process.env.HEATHER_DAEMON_MAX_WORLDS || String(config.maxWorlds),
+      ...(simCpus !== null && !process.env.HEATHER_MODULE_WORKERS
+        ? { HEATHER_MODULE_WORKERS: String(Math.min(simCpus, 8)) }
+        : {}),
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
     stdio: "ignore",
@@ -1014,26 +1100,43 @@ async function main() {
   const targets = orderTargets(expandFamilies(artifacts, libtestArgs, members), history);
   // The pr lane's selection may leave a family no member its skips keep.
   if (!targets.length && !membersPath) throw new Error("Cargo manifest contained no test executables");
+  const sim = parseSimHost(process.env);
+  const hostCores = sim.cpus !== null ? Math.min(availableParallelism(), sim.cpus) : availableParallelism();
   const heather = binaryOf(manifestText, "heather");
-  const probeDaemon = suiteDaemonConfig({ heather, targets, jobs: 4, meminfo, cgroupMax, cgroupCurrent });
+  const probeDaemon = suiteDaemonConfig({
+    heather, targets, jobs: 4, meminfo, cgroupMax, cgroupCurrent, simAvailKib: sim.availKib,
+  });
   const bounds = jobBounds(
     jobsRequested,
     meminfo,
-    availableParallelism(),
+    hostCores,
     cgroupMax,
     cgroupCurrent,
     probeDaemon ? probeDaemon.extraReserveKib : 0,
     probeDaemon ? DAEMON_CHILD_BUDGET_KIB : BUDGET_KIB,
+    sim.availKib,
   );
-  const jobs = bounds.jobs;
+  // On small boxes (<=6 CPUs) with the suite daemon running, thin CLI test
+  // children spend most of their wall time waiting on the daemon socket at
+  // ~50-70 MiB RSS, so allow up to `min(memoryJobs, hostCores)` runner slots
+  // when memory permits so fast-lane / local targets overlap with heavy jobs.
+  const jobs = probeDaemon && bounds.automatic && hostCores <= 6 && bounds.memoryJobs > bounds.jobs
+    ? Math.min(bounds.memoryJobs, hostCores)
+    : bounds.jobs;
   const daemonConfig = probeDaemon
-    ? suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent })
+    ? suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent, simAvailKib: sim.availKib })
     : null;
   for (const t of targets) {
-    t.weight = targetSlotWeight(rssHistory.get(t.label), jobs);
     t.usesDaemon = Boolean(daemonConfig && (t.label.startsWith("crates/cli/") || t.label.startsWith("heather-cli ")));
+    t.weight = targetSlotWeight(rssHistory.get(t.label), jobs, t.usesDaemon);
   }
   console.log(`\n== test targets: ${targets.length} (${artifacts.length} binaries), ${jobs}-way bound (${jobs * LIMIT_KIB / 1024 / 1024} GiB maximum child address space) ==`);
+  if (sim.active) {
+    const simParts = [];
+    if (sim.cpus !== null) simParts.push(`${hostCores} CPUs`);
+    if (sim.availKib !== null) simParts.push(`${(sim.availKib / 1024 / 1024).toFixed(1)} GiB available RAM`);
+    console.log(`simulated host: ${simParts.join(", ")}`);
+  }
   const reserveGib = (bounds.reserveKib / 1024 / 1024).toFixed(1);
   if (bounds.automatic) {
     console.log(`automatic bound: memory ${bounds.memoryJobs}, CPU ${bounds.cpuJobs}; reserving ${reserveGib} GiB for the host${daemonConfig ? " + suite daemon" : ""}`);
@@ -1049,9 +1152,9 @@ async function main() {
     mkdirSync(declsDir, { recursive: true });
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
-  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig) : null;
+  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus) : null;
   if (daemon) {
-    console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap (${daemon.socket})`);
+    console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
   }
   const onSignal = (sig) => {
     daemon?.stop();
@@ -1061,24 +1164,33 @@ async function main() {
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
   }
+  const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, sim.availKib);
+  const smallHost = hostCores <= 4 || (startAvailKib !== null && startAvailKib < 16 * 1024 * 1024);
   const extraEnv = {
     ...(declsDir ? { HEATHER_TIMINGS_DIR: resolve(declsDir) } : {}),
     ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
+    ...(!process.env.HEATHER_LIBRARY_BUILD_JOBS && smallHost ? { HEATHER_LIBRARY_BUILD_JOBS: "2" } : {}),
   };
   const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
   const sampler = new ProcessSampler({
     cgroupMax,
     cgroupCurrentFn: () => readOwnCgroupValue("memory.current"),
+    simAvailKib: sim.availKib,
   });
   if (daemon?.child?.pid) sampler.watch(daemon.child.pid);
-  const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
-  const memoryFloorKib = startAvailKib !== null && startAvailKib >= 8 * 1024 * 1024
+  const memoryFloorKib = startAvailKib !== null && startAvailKib >= 16 * 1024 * 1024
     ? 4 * 1024 * 1024
-    : RESERVE_KIB;
+    : startAvailKib !== null && startAvailKib >= 8 * 1024 * 1024
+      ? Math.round(startAvailKib * 0.25)
+      : 1536 * 1024;
   const canSpawnMore = () => {
     try {
       const liveMeminfo = readFileSync("/proc/meminfo", "utf8");
-      const liveAvail = availableMemoryKib(liveMeminfo, cgroupMax, readOwnCgroupValue("memory.current"));
+      const realAvail = availableMemoryKib(liveMeminfo, cgroupMax, readOwnCgroupValue("memory.current"));
+      const simAvail = sim.availKib !== null ? Math.max(0, sim.availKib - sampler.lastTotalRssKib) : null;
+      const liveAvail = realAvail !== null && simAvail !== null
+        ? Math.min(realAvail, simAvail)
+        : (simAvail ?? realAvail);
       if (liveAvail !== null && liveAvail < memoryFloorKib) {
         return {
           ok: false,
@@ -1103,7 +1215,7 @@ async function main() {
       PROBE_SECONDS,
       sampler,
       canSpawnMore,
-      daemon ? daemonConfig.workers : Infinity,
+      daemon ? Math.max(daemonConfig.workers, Math.min(jobs, daemonConfig.workers + 2)) : Infinity,
     );
   } finally {
     if (daemon) {
@@ -1227,7 +1339,8 @@ async function main() {
   try {
     const historyPath = join(dirname(timingsPath), "test-run-history.tsv");
     const laneMatch = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath);
-    const lane = laneMatch ? laneMatch[1] : "custom";
+    const baseLane = laneMatch ? laneMatch[1] : "custom";
+    const lane = sim.active ? `${baseLane}-sim` : baseLane;
     const previousRun = loadLastRunSummary(historyPath, lane);
     let gitSha = "";
     try {

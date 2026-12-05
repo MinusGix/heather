@@ -153,23 +153,41 @@ elif [[ "${1:-}" == --pr ]]; then
   # origin/master: a long-lived branch's own base, so a round on top of it
   # runs what that round can affect and not what the whole branch can.
   pr_ref=${HEATHER_PR_BASE:-origin/master}
+  SIM_PR_PATHS=${HEATHER_SIM_PR_PATHS:-}
   if (( $# == 0 )) && [[ "${HEATHER_PR_AFFECTED:-}" != all ]]; then
-    PR_BASE=$(git merge-base HEAD "$pr_ref" 2>/dev/null) ||
-      echo "pr lane: no merge base with $pr_ref; every test file runs"
-  fi
-  if (( $# == 0 )) && [[ "${HEATHER_PR_NATIVE:-}" != all ]] &&
-     base=$(git merge-base HEAD "$pr_ref" 2>/dev/null); then
-    touched=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } |
-               grep -E "$native_paths" | head -3 || true)
-    if [[ -z "$touched" ]]; then
-      while read -r name; do
-        [[ "$name" == "$native_smoke" ]] || SKIP+=(--skip "$name")
-      done < <(awk '/#\[test\]/ { t = 1; next }
-                    t && match($0, /fn [a-z_0-9]+/) { print substr($0, RSTART + 3, RLENGTH - 3); t = 0 }' \
-                 crates/cli/tests/native*.rs)
-      echo "pr lane: nothing the native certificate gates check changed since $(git rev-parse --short "$base"); running only $native_smoke of them (HEATHER_PR_NATIVE=all runs every one)"
+    if [[ -n "$SIM_PR_PATHS" ]]; then
+      PR_BASE=sim-paths
     else
-      echo "pr lane: native certificate gates run, since the round touches $(echo $touched | tr ' ' ',')"
+      PR_BASE=$(git merge-base HEAD "$pr_ref" 2>/dev/null) ||
+        echo "pr lane: no merge base with $pr_ref; every test file runs"
+    fi
+  fi
+  if (( $# == 0 )) && [[ "${HEATHER_PR_NATIVE:-}" != all ]]; then
+    if [[ -n "$SIM_PR_PATHS" ]]; then
+      touched=$(printf '%s\n' "${SIM_PR_PATHS//,/$'\n'}" | grep -E "$native_paths" | head -3 || true)
+      if [[ -z "$touched" ]]; then
+        while read -r name; do
+          [[ "$name" == "$native_smoke" ]] || SKIP+=(--skip "$name")
+        done < <(awk '/#\[test\]/ { t = 1; next }
+                      t && match($0, /fn [a-z_0-9]+/) { print substr($0, RSTART + 3, RLENGTH - 3); t = 0 }' \
+                   crates/cli/tests/native*.rs)
+        echo "pr lane: simulated paths touch nothing the native certificate gates check; running only $native_smoke of them"
+      else
+        echo "pr lane: native certificate gates run, since simulated paths touch $(echo $touched | tr ' ' ',')"
+      fi
+    elif base=$(git merge-base HEAD "$pr_ref" 2>/dev/null); then
+      touched=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } |
+                 grep -E "$native_paths" | head -3 || true)
+      if [[ -z "$touched" ]]; then
+        while read -r name; do
+          [[ "$name" == "$native_smoke" ]] || SKIP+=(--skip "$name")
+        done < <(awk '/#\[test\]/ { t = 1; next }
+                      t && match($0, /fn [a-z_0-9]+/) { print substr($0, RSTART + 3, RLENGTH - 3); t = 0 }' \
+                   crates/cli/tests/native*.rs)
+        echo "pr lane: nothing the native certificate gates check changed since $(git rev-parse --short "$base"); running only $native_smoke of them (HEATHER_PR_NATIVE=all runs every one)"
+      else
+        echo "pr lane: native certificate gates run, since the round touches $(echo $touched | tr ' ' ',')"
+      fi
     fi
   fi
 elif [[ "${1:-}" == --long ]]; then
@@ -269,7 +287,11 @@ compile_seconds=$((SECONDS - compile_started))
 # binary (for the warm-ups below), `.doc` the packages whose doc tests run.
 affected_names=
 if [[ -n "$PR_BASE" ]]; then
-  node scripts/affected-targets.mjs --manifest "$manifest" --base "$PR_BASE" --out "$manifest.affected"
+  if [[ "$PR_BASE" == sim-paths ]]; then
+    node scripts/affected-targets.mjs --manifest "$manifest" --paths "$SIM_PR_PATHS" --out "$manifest.affected"
+  else
+    node scripts/affected-targets.mjs --manifest "$manifest" --base "$PR_BASE" --out "$manifest.affected"
+  fi
   mv "$manifest.affected" "$manifest"
   affected_names=$(< "$manifest.affected.names")
   if [[ -z "$affected_names" ]]; then
@@ -300,6 +322,23 @@ selected() {
 semantic_warmup() {
   local target=$1
   shift
+  local bin=
+  if [[ -n "${manifest:-}" && -s "${manifest:-}" ]]; then
+    bin=$(node --input-type=module -e '
+      import { readFileSync } from "node:fs";
+      import { parseArtifacts } from "./scripts/run-test-targets.mjs";
+      const found = parseArtifacts(readFileSync(process.argv[1], "utf8")).find((a) => a.name === process.argv[2]);
+      console.log(found?.executable ?? "");' "$manifest" "$target")
+  fi
+  if [[ -n "$bin" && -x "$bin" ]]; then
+    (
+      ulimit -v 6291456
+      ulimit -t 300
+      RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1 \
+        "$bin" --format terse "$@"
+    )
+    return
+  fi
   cargo test "${CARGO_FLAGS[@]}" -p heather-elab --test "$target" --no-run --quiet
   (
     ulimit -v 6291456

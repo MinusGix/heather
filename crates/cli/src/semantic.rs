@@ -423,20 +423,22 @@ impl SharedDeltaCache {
         key: ModuleCacheKey,
         psi: &GlobalCtx,
         src_len: usize,
-    ) -> Option<(ModuleDelta, Vec<Warning>, Option<Vec<String>>)> {
+        freshness: ImageFreshness,
+    ) -> Option<(ModuleDelta, Vec<Warning>, Option<Vec<String>>, bool)> {
         let stores: Vec<ModuleImageCache> = {
             let st = self.state.lock().unwrap();
             st.fallback_stores.iter().map(|(_, c)| c.clone()).collect()
         };
         for store in stores {
-            if let Ok(Some(loaded)) = store.load(key, psi.clone(), src_len, ImageFreshness::Exact)
-                && loaded.stale.is_none()
+            if let Ok(Some(loaded)) = store.load(key, psi.clone(), src_len, freshness)
+                && (freshness == ImageFreshness::AcceptStale || loaded.stale.is_none())
                 && loaded.refusals == 0
             {
                 return Some((
                     loaded.delta,
                     loaded.warnings,
                     loaded.world.map(|w| w.lookups),
+                    loaded.stale.is_some(),
                 ));
             }
         }
@@ -592,7 +594,7 @@ impl HotCache {
     /// Drop heavy cumulative `SemanticImage` snapshots and disk-backed decoded
     /// `ModuleDelta`s under memory pressure while keeping lightweight
     /// per-module metadata resident for 100% in-RAM whole-module hits.
-    pub fn drop_states(&mut self) {
+    pub fn drop_states(&mut self, aggressive: bool) {
         for m in self.modules.values_mut() {
             m.state = None;
             if m.hmi_stamp.is_some() {
@@ -600,13 +602,18 @@ impl HotCache {
                 m.world_record = None;
             }
         }
-        if self.previous.len() > 8 {
-            let mut order: Vec<(u64, (String, Vec<[u8; 32]>))> =
-                self.previous.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
-            order.sort_unstable_by_key(|(t, _)| *t);
-            let drop_n = self.previous.len() - 8;
-            for (_, k) in order.into_iter().take(drop_n) {
-                self.previous.remove(&k);
+        let keep_prev = if aggressive { 0 } else { 4 };
+        if self.previous.len() > keep_prev {
+            if keep_prev == 0 {
+                self.previous.clear();
+            } else {
+                let mut order: Vec<(u64, (String, Vec<[u8; 32]>))> =
+                    self.previous.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
+                order.sort_unstable_by_key(|(t, _)| *t);
+                let drop_n = self.previous.len() - keep_prev;
+                for (_, k) in order.into_iter().take(drop_n) {
+                    self.previous.remove(&k);
+                }
             }
         }
     }
@@ -915,13 +922,99 @@ impl SemanticSession {
         self
     }
 
+    /// Drop cached cumulative [`SemanticImage`] worlds (`f.state`) from all
+    /// but the `keep_states` largest finished modules so long native closures
+    /// do not pin 100+ redundant worlds in RAM. When `drop_disk_deltas` is
+    /// true and a disk store is configured, also drop disk-backed deltas.
+    /// Any state or delta dropped here is rebuilt or decoded on demand if a
+    /// later module asks for it.
+    pub fn trim_states(&mut self, keep_states: usize, drop_disk_deltas: bool) {
+        let base_len = self.base.as_ref().map_or(0, |b| b.len);
+        let mut with_state: Vec<(String, usize)> = self
+            .done
+            .iter()
+            .filter(|(_, f)| f.state.is_some())
+            .map(|(name, f)| {
+                let sz = base_len
+                    + f.len
+                    + f.canon
+                        .order
+                        .iter()
+                        .map(|m| self.done.get(m).map_or(0, |d| d.len))
+                        .sum::<usize>();
+                (name.clone(), sz)
+            })
+            .collect();
+        if with_state.len() > keep_states {
+            with_state.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            for (name, _) in &with_state[keep_states..] {
+                if let Some(f) = self.done.get_mut(name) {
+                    f.state = None;
+                }
+            }
+        }
+        if drop_disk_deltas && self.images.is_some() {
+            for f in self.done.values_mut() {
+                f.delta = None;
+                f.world_record = None;
+                f.source = None;
+            }
+        }
+    }
+
     /// Capture an immutable, `Send + Sync` snapshot of the session's finished
     /// modules and process world so another request can resume from this point.
     pub fn snapshot(&self) -> SessionSnapshot {
+        self.snapshot_compact(usize::MAX, false)
+    }
+
+    /// Like [`Self::snapshot`], but keeps at most `keep_states` largest
+    /// cumulative [`SemanticImage`] worlds (and optionally omits disk-backed
+    /// deltas) to bound resident daemon RSS.
+    pub fn snapshot_compact(&self, keep_states: usize, drop_disk_deltas: bool) -> SessionSnapshot {
+        let base_len = self.base.as_ref().map_or(0, |b| b.len);
+        let keep_set: HashSet<&str> = if keep_states == usize::MAX {
+            self.done.iter().filter(|(_, f)| f.state.is_some()).map(|(k, _)| k.as_str()).collect()
+        } else {
+            let mut with_state: Vec<(&str, usize)> = self
+                .done
+                .iter()
+                .filter(|(_, f)| f.state.is_some())
+                .map(|(name, f)| {
+                    let sz = base_len
+                        + f.len
+                        + f.canon
+                            .order
+                            .iter()
+                            .map(|m| self.done.get(m).map_or(0, |d| d.len))
+                            .sum::<usize>();
+                    (name.as_str(), sz)
+                })
+                .collect();
+            with_state.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            with_state.into_iter().take(keep_states).map(|(k, _)| k).collect()
+        };
+        let drop_deltas = drop_disk_deltas && self.images.is_some();
+        let done = self
+            .done
+            .iter()
+            .map(|(k, v)| {
+                let mut f = v.clone_snapshot();
+                if !keep_set.contains(k.as_str()) {
+                    f.state = None;
+                }
+                if drop_deltas {
+                    f.delta = None;
+                    f.world_record = None;
+                    f.source = None;
+                }
+                (k.clone(), f)
+            })
+            .collect();
         SessionSnapshot {
             process: self.process.clone(),
             base: self.base.clone(),
-            done: self.done.iter().map(|(k, v)| (k.clone(), v.clone_snapshot())).collect(),
+            done,
         }
     }
 
@@ -2046,14 +2139,20 @@ impl SemanticSession {
                 Some((m.clone(), f.key, wlen, f.source_len))
             })
             .collect();
-        if to_decode.len() < 2 {
+        if to_decode.len() < 4 {
             return;
         }
         let freshness = self.freshness;
-        let workers = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(8)
-            .min(to_decode.len());
+        let max_workers = std::env::var("HEATHER_MODULE_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map_or(1, |n| n.get())
+            })
+            .min(4);
+        let workers = max_workers.min(to_decode.len());
         if workers < 2 {
             return;
         }
@@ -2698,8 +2797,8 @@ impl SemanticSession {
                     SharedDeltaSlot::Build(guard) => {
                         if !elab.review_lints()
                             && !elab.meaning_check()
-                            && let Some((delta, warnings, lookups)) =
-                                shared.try_load_fallback(key, elab.psi(), module.src.len())
+                            && let Some((delta, warnings, lookups, is_stale)) =
+                                shared.try_load_fallback(key, elab.psi(), module.src.len(), self.freshness)
                             && stats::timed(stats::Timer::ImageRecheck, || {
                                 elab.replay_module_delta(&delta, &dependencies)
                             })
@@ -2707,12 +2806,14 @@ impl SemanticSession {
                         {
                             elab.take_omega_reports();
                             elab.take_warnings();
-                            guard.finish(SharedDeltaEntry {
-                                canon_order: canon.order.to_vec(),
-                                delta: Arc::new(delta.clone()),
-                                warnings: warnings.clone(),
-                                lookups,
-                            });
+                            if !is_stale {
+                                guard.finish(SharedDeltaEntry {
+                                    canon_order: canon.order.to_vec(),
+                                    delta: Arc::new(delta.clone()),
+                                    warnings: warnings.clone(),
+                                    lookups,
+                                });
+                            }
                             return (
                                 ModuleOutcome {
                                     errors: Vec::new(),
@@ -3039,8 +3140,8 @@ impl SemanticSession {
                 SharedDeltaSlot::Build(guard) => {
                     if !elab.review_lints()
                         && !elab.meaning_check()
-                        && let Some((delta, warnings, lookups)) =
-                            shared.try_load_fallback(key, elab.psi(), module.src.len())
+                        && let Some((delta, warnings, lookups, _)) =
+                            shared.try_load_fallback(key, elab.psi(), module.src.len(), ImageFreshness::Exact)
                         && stats::timed(stats::Timer::ImageRecheck, || {
                             elab.replay_module_delta(&delta, &dependencies)
                         })
@@ -4025,8 +4126,8 @@ impl PreparedModule {
                             SharedDeltaSlot::Build(guard) => {
                                 if !self.review_lints
                                     && !self.meaning_check
-                                    && let Some((delta, warnings, lookups)) =
-                                        shared.try_load_fallback(self.key, elab.psi(), self.module.src.len())
+                                    && let Some((delta, warnings, lookups, _)) =
+                                        shared.try_load_fallback(self.key, elab.psi(), self.module.src.len(), ImageFreshness::Exact)
                                     && stats::timed(stats::Timer::ImageRecheck, || {
                                         elab.replay_module_delta(&delta, &self.dependencies)
                                     })
@@ -4297,8 +4398,8 @@ impl PreparedModule {
                         SharedDeltaSlot::Build(guard) => {
                             if !self.review_lints
                                 && !self.meaning_check
-                                && let Some((delta, warnings, lookups)) =
-                                    shared.try_load_fallback(self.key, elab.psi(), self.module.src.len())
+                                && let Some((delta, warnings, lookups, _)) =
+                                    shared.try_load_fallback(self.key, elab.psi(), self.module.src.len(), ImageFreshness::Exact)
                                 && stats::timed(stats::Timer::ImageRecheck, || {
                                     elab.replay_module_delta(&delta, &self.dependencies)
                                 })

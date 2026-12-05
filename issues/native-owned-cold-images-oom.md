@@ -1,0 +1,33 @@
+---
+title: native_owned children OOM when the ownership images are cold
+status: open
+labels: [testing,native,memory]
+area: infrastructure
+created: 2026-12-05
+updated: 2026-12-05
+---
+
+A `native_owned.rs` child (`heather compile-owned`, run under the suite's
+`ulimit -v 6291456`) whose semantic images are cold elaborates the whole
+ownership/placement prefix itself, and that peaks past the rail. Measured
+on 2026-12-05: `compile-owned examples/owned-native/arith.hthr buckets
+--run …` with an empty `--cache-dir` peaks at about 6.8 GiB RSS on
+origin/master's library (the same within noise on a branch adding
+`Stmt::Cast`), against about 1.5 GiB with the images warm.
+
+In a `scripts/test --pr` round that edited lib/lang/ownership/,
+`owned_div_rem_compile_certify_and_run` failed this way (`memory allocation
+of N bytes failed`, 397 s into the test). That happened even though
+native_owned waits for the library gate (`PREREQUISITES`,
+scripts/run-test-targets.mjs), which builds lib/lang/ownership into the
+shared store first. So some part of arith.hthr's closure was still cold for
+the child, or keyed differently from the gate's images. Which part is not
+yet known. A rerun with the store warm passed, so it reads as flakiness.
+
+To find out: run the child with `HEATHER_READ_TRACE` / `--timings` right
+after a gate run on an ownership edit and see which modules it elaborates.
+Then either have the gate build them or give the child a wider rail.
+
+## Related
+- [[testing-architecture]]
+- [[owned-div-rem-and-stack-arrays]]

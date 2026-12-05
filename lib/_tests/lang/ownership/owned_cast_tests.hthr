@@ -1,0 +1,89 @@
+// Word width conversions in `owned fn`s (issues/owned-word-width-casts.md):
+// `x.resize(m)` and `x.as_u8()` … `x.as_u64()` reflect to `Stmt::Cast`,
+// placement settles the source's 64-bit view to the target width
+// (`PEnv::cast`: nothing when widening, `Resize(64, w)` and back when
+// narrowing), and the bytes level's run answers `BitVec::resize`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_resize;
+import bitvec_div;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+// Narrowing: the low byte.
+owned fn low_byte(x: u64) → u8 { x.as_u8() }
+
+// Widening: free, the byte is held zero-extended.
+owned fn widen(b: u8) → u64 { b.as_u64() }
+
+// `resize` spelled out, between two narrow widths.
+owned fn half(x: u32) → u16 { x.resize(16) }
+
+// A decimal digit's character: `'0' + n % 10` at 64 bits, then a byte.
+owned fn digit_char(n: u64) → u8 { (48 + n % 10).as_u8() }
+
+// A conversion feeding arithmetic at the new width: the byte sum wraps.
+owned fn byte_sum(a, b: u64) → u8 { a.as_u8() + b.as_u8() }
+
+theorem low_byte_ir(): low_byte::ir.body = Do(Stmt::Cast(Arg(0), WBits(8)), Ret([Var::Loc(0)])) { refl }
+theorem widen_ir(): widen::ir.body = Do(Stmt::Cast(Arg(0), WBits(64)), Ret([Var::Loc(0)])) { refl }
+theorem half_ir(): half::ir.body = Do(Stmt::Cast(Arg(0), WBits(16)), Ret([Var::Loc(0)])) { refl }
+
+theorem low_byte_checked(): owned::check_ok(low_byte::schema, low_byte::ir) = True { low_byte::checked }
+theorem low_byte_placed(): owned::place_ok(low_byte::schema, low_byte::ir) = True { low_byte::placed }
+theorem widen_placed(): owned::place_ok(widen::schema, widen::ir) = True { widen::placed }
+theorem half_placed(): owned::place_ok(half::schema, half::ir) = True { half::placed }
+theorem digit_char_placed(): owned::place_ok(digit_char::schema, digit_char::ir) = True { digit_char::placed }
+theorem byte_sum_placed(): owned::place_ok(byte_sum::schema, byte_sum::ir) = True { byte_sum::placed }
+
+// The bytes level's run: the result word is the narrow value zero-extended.
+theorem low_byte_runs(): runs(low_byte::schema, [low_byte::ir], 8, [word(0x1234)]) = answers(0x34) { refl }
+theorem low_byte_top(): runs(low_byte::schema, [low_byte::ir], 8, [word(18446744073709551615)]) = answers(255) { refl }
+theorem widen_runs(): runs(widen::schema, [widen::ir], 8, [word(200)]) = answers(200) { refl }
+theorem half_runs(): runs(half::schema, [half::ir], 8, [word(0x89abcdef)]) = answers(0xcdef) { refl }
+theorem digit_char_runs(): runs(digit_char::schema, [digit_char::ir], 8, [word(1234567)]) = answers(55) { refl }
+theorem byte_sum_runs(): runs(byte_sum::schema, [byte_sum::ir], 8, [word(0x1ff), word(0x302)]) = answers(1) { refl }
+
+// The meaning is Heather's own `resize` (by evaluation of the source).
+theorem low_byte_meaning(): low_byte(0x1234) = BitVec::ofNat(0x34) { refl }
+theorem widen_meaning(): widen(255) = BitVec::ofNat(255) { refl }
+theorem digit_char_meaning(): digit_char(1234567) = BitVec::ofNat(55) { refl }
+
+// Negative control: narrowing is not the identity on the number.
+theorem low_byte_loses(): ¬(low_byte(256).toNat() = 256) { λ h => absurd(h) }
+
+theorem low_byte_lowers(): lowers(low_byte::schema, [low_byte::ir]) = True { refl }
+theorem widen_lowers(): lowers(widen::schema, [widen::ir]) = True { refl }
+theorem half_lowers(): lowers(half::schema, [half::ir]) = True { refl }
+theorem digit_char_lowers(): lowers(digit_char::schema, [digit_char::ir]) = True { refl }
+theorem byte_sum_lowers(): lowers(byte_sum::schema, [byte_sum::ir]) = True { refl }

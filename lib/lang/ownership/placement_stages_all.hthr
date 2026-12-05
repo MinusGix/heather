@@ -43,6 +43,7 @@ theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), l
         write := stage_write(tys, strs, sl, laid, fns, prim, how, call, blocks),
         back := stage_back(tys, strs, sl, laid, fns, prim, how, call, blocks),
         len := stage_len(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        cast := stage_cast(tys, strs, fns, prim, how, call, blocks),
         view := stage_view(tys, strs, sl, laid, fns, prim, how, call, blocks),
         take := stage_take(tys, strs, sl, laid, fns, prim, how, call, blocks),
         death := stage_death(tys, strs, fns, prim, how, call, blocks),

@@ -1010,6 +1010,52 @@ theorem settle_runs(blocks: Blocks, c: Config, b, src: Nat, r: BitVec(64), at: c
     }
 }
 
+// Settling an older word at `src` from fresh ids at `next` (`Stmt::Cast`):
+// at 64 bits the word itself, else the two `Resize`s at `next` and
+// `next + 1`, each above everything older.
+record CastRan(blocks: Blocks, c: Config, b, src, next: Nat, r: BitVec(64)) {
+    l2: Locals,
+    run: run_instrs(blocks, settle(b, src, next), c) = Some(Config(l2, c.memory, c.io)),
+    agree: Locals::Agree(c.locals, l2, next),
+    word: l2.word(settled(b, src, next)) = r.resize(b).resize(64),
+}
+
+theorem cast_settle_runs(blocks: Blocks, c: Config, b, src, next: Nat, lt: src < next, r: BitVec(64), at: c.locals.word(src) = r): CastRan(blocks, c, b, src, next, r) {
+    let ws = c.locals.words;
+    match h64: b.same(64) as λ q => CastRan(blocks, c, b, src, next, r) {
+        True => {
+            let b64: (b = 64) = b.same_sound(64, h64);
+            let back: (r = r.resize(b).resize(64)) = j(sym(b64), λ x _ => r = r.resize(x).resize(64),
+                sym(trans(BitVec::resize_self(64, r.resize(64)), BitVec::resize_self(64, r))));
+            let st: (settle(b, src, next) = Nil) = cong_fn(λ (q: Bool) => match q { True => Nil, False => [Compute(Resize(64, b, next, src)), Compute(Resize(b, 64, next + 1, next))] }, h64);
+            let sd: (settled(b, src, next) = src) = cong_fn(λ (q: Bool) => match q { True => src, False => next + 1 }, h64);
+            CastRan(l2 := c.locals,
+                run := j(sym(st), λ is _ => run_instrs(blocks, is, c) = Some(Config(c.locals, c.memory, c.io)), refl),
+                agree := Locals::agree_refl(c.locals, next),
+                word := j(sym(sd), λ x _ => c.locals.word(x) = r.resize(b).resize(64), trans(at, back)))
+        },
+        False => {
+            let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+            let w2 = Valuation::set(ws, next, v2);
+            let v3 = λ (w: Nat) => BitVec::ofNat(w2(b, next).toNat(), n := w);
+            let w3 = Valuation::set(w2, next + 1, v3);
+            let a2: Locals::Agree(c.locals, Locals(w2, c.locals.refs), next) = Locals::agree_set(c.locals, next, v2, next, Nat::le_refl(next));
+            let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next) =
+                Locals::agree_set(Locals(w2, c.locals.refs), next + 1, v3, next, Nat::le_succ_r(next, next, Nat::le_refl(next)));
+            let at3: (w3(64, next + 1) = BitVec::ofNat(w2(b, next).toNat(), n := 64)) = Valuation::set_here(w2, next + 1, v3, 64);
+            let at2: (w2(b, next) = BitVec::ofNat(ws(64, src).toNat(), n := b)) = Valuation::set_here(ws, next, v2, b);
+            let st: (settle(b, src, next) = [Compute(Resize(64, b, next, src)), Compute(Resize(b, 64, next + 1, next))]) =
+                cong_fn(λ (q: Bool) => match q { True => Nil, False => [Compute(Resize(64, b, next, src)), Compute(Resize(b, 64, next + 1, next))] }, h64);
+            let sd: (settled(b, src, next) = next + 1) = cong_fn(λ (q: Bool) => match q { True => src, False => next + 1 }, h64);
+            CastRan(l2 := Locals(w3, c.locals.refs),
+                run := j(sym(st), λ is _ => run_instrs(blocks, is, c) = Some(Config(Locals(w3, c.locals.refs), c.memory, c.io)), refl),
+                agree := Locals::agree_trans(c.locals, Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next, a2, a3),
+                word := j(sym(sd), λ x _ => (Locals(w3, c.locals.refs)).word(x) = r.resize(b).resize(64),
+                    trans(at3, cong_fn(λ (z: BitVec(b)) => z.resize(64), trans(at2, cong_fn(λ (z: BitVec(64)) => z.resize(b), at))))))
+        },
+    }
+}
+
 // An operation's code (`op_code`): its nodes, then their top settled.
 theorem op_runs(blocks: Blocks, c: Config, op: Prim, b, next, ta, tb: Nat, lt: ta < next, ltb: tb < next):
     OpRan(blocks, c, op_code(op, b, next, ta, tb), next, op_id(op, b, next), (op.wide(b, c.locals.word(ta), c.locals.word(tb))).resize(b).resize(64))
@@ -1142,6 +1188,105 @@ theorem stage_op(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), la
                                     True => λ oe => op_found(tys, strs, fns, call, blocks, op, a, b, e, next, o, sa, sb, ga, gb, w, ca, s, hz, ta, tb, wa, wb, hsame, oe),
                                 }),
                             }),
+                        }),
+                    }),
+                }),
+            }),
+        })(hp)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `Cast`: the source's word settled to the target width
+
+theorem cast_out_below(bits, src, next: Nat, lt: src < next): settled(bits, src, next) < settle_next(bits, next) {
+    match bits.same(64) as λ q => (match q { True => src, False => next + 1 }) < (match q { True => next, False => next + 2 }) {
+        True => lt,
+        False => Nat::le_refl(next + 2),
+    }
+}
+
+theorem cast_next_past(bits, next: Nat): next <= settle_next(bits, next) {
+    match bits.same(64) as λ q => next <= (match q { True => next, False => next + 2 }) {
+        True => Nat::le_refl(next),
+        False => Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
+    }
+}
+
+fn cast_out(e: PEnv, w: Width, src, next: Nat) → SOut {
+    SOut(leaf(settle(w.bits(), src, next)), e.push(PSlot(SWord(w), [word_id(settled(w.bits(), src, next))])), settle_next(w.bits(), next))
+}
+
+theorem cast_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, v: Var, e: PEnv, next: Nat,
+    sv: PSlot, gv: e.get(v) = Some(sv), t: Typed, wt: sv.word() = Some(t), ba: Nat, cv: sv.code = SWord(WBits(ba)),
+    bits, s: Nat, sz: (WBits(bits)).size() = Some(s), fits: bits <= 64):
+    LeafGoal(tys, strs, fns, call, blocks, Stmt::Cast(v, WBits(bits)), e, next, cast_out(e, WBits(bits), t.id, next))
+{
+    λ act inj m c rel => {
+        let isv = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, v, sv, gv, t, wt);
+        let wsv = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, v), c.locals, isv, t, wt);
+        let d = wsv.d;
+        let vv: (Mach::val(tys, strs, m, v) = Some(d)) = cong_fn(λ (q: level2::Value(tys)) => Value::get(tys, strs, m.heap, q, Nil), wsv.plain);
+        let dw = dyn_word_at(tys, ba, d.code, trans(wsv.code, cv), d.val);
+        let x = dw.witness;
+        let dx: (d = Dyn(SWord(WBits(ba)), x)) = dw.proof;
+        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word, cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx));
+        let lt: (t.id < next) = slot_below(e, next, rel.below, v, sv, gv, t, word_mem(sv, t, wt));
+        let cr = cast_settle_runs(blocks, c, bits, t.id, next, lt, x.resize(64), reg);
+        let out = settled(bits, t.id, next);
+        let cell = Cell::plain(tys, Dyn::cast(tys, WBits(bits), d));
+        let cd: (Dyn::cast(tys, WBits(bits), d) = Dyn(SWord(WBits(bits)), x.resize(bits))) =
+            cong_fn(λ (q: Dyn(tys)) => Dyn::cast(tys, WBits(bits), q), dx);
+        let low: (value_lower(tys, strs, inj, m.heap, Plain(Dyn::cast(tys, WBits(bits), d))) = Some([x86_64_call_contract::Word(x.resize(bits).resize(64))])) =
+            trans(cong_fn(λ (q: Dyn(tys)) => value_lower(tys, strs, inj, m.heap, Plain(q)), cd), word_lowers(tys, strs, inj, m.heap, bits, s, sz, x.resize(bits)));
+        let settles: (x.resize(64).resize(bits).resize(64) = x.resize(bits).resize(64)) =
+            cong_fn(λ (z: BitVec(bits)) => z.resize(64), BitVec::resize_narrowed(bits, 64, fits, x));
+        let rv: (read_values([word_id(out)], cr.l2) = Some([x86_64_call_contract::Word(x.resize(bits).resize(64))])) =
+            cong_fn(λ (y: BitVec(64)) => Some([x86_64_call_contract::Word(y)]), trans(cr.word, settles));
+        let slot = PSlot(SWord(WBits(bits)), [word_id(out)]);
+        let sh: SlotHolds(tys, strs, inj, m.heap, slot, cell, cr.l2) = λ _ =>
+            SlotIs(reads := trans(rv, sym(low)), lowers := j(sym(low), λ q _ => q.is_some() = True, refl),
+                coded := cong_fn(λ (q: Dyn(tys)) => Some(q.code), cd));
+        let below = cast_out_below(bits, t.id, next, lt);
+        let sb: ((t2: Typed) → Mem(t2, slot.ids) → t2.id < settle_next(bits, next)) = λ t2 mm => match mm {
+            Inl(eq) => j(sym(eq), λ y _ => y.id < settle_next(bits, next), below), Inr(f) => false_elim(f) };
+        let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, cr.l2, cr.agree, slot, cell, settle_next(bits, next), cast_next_past(bits, next), sb, sh, refl, λ _ => refl);
+        Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                Some(y) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::cast(tys, WBits(bits), y)))), None => level2::Stuck }, vv),
+            Exists(Config(cr.l2, c.memory, c.io), ⟨cr.run, st⟩)⟩))
+    }
+}
+
+fn cast_t3(e: PEnv, w: Width, sv: PSlot, next: Nat) → Option<SOut> { match sv.word() { None => None, Some(t) => Some(cast_out(e, w, t.id, next)) } }
+fn cast_t2(e: PEnv, w: Width, sv: PSlot, next: Nat) → Option<SOut> { match w.size() { None => None, Some(_) => cast_t3(e, w, sv, next) } }
+fn cast_t1(e: PEnv, w, wa: Width, sv: PSlot, next: Nat) → Option<SOut> { match wa.size() { None => None, Some(_) => cast_t2(e, w, sv, next) } }
+
+theorem stage_cast(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageCast(tys, strs, fns, prim, how, call, blocks)
+{
+    λ v w e next o hp => {
+        let G = LeafGoal(tys, strs, fns, call, blocks, Stmt::Cast(v, w), e, next, o);
+        (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sv) => e.cast(w, sv, next) }) = Some(o) → G {
+            None => λ never => absurd(never),
+            Some(sv) => (match cv: sv.code as λ q => (match q as λ _ => Option<SOut> { SNamed(_) => None, SWord(wa) => cast_t1(e, w, wa, sv, next) }) = Some(o) → G {
+                SNamed(_) => λ never => absurd(never),
+                SWord(wa) => (match hza: wa.size() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(_) => cast_t2(e, w, sv, next) }) = Some(o) → G {
+                    None => λ never => absurd(never),
+                    Some(sa) => (match hz: w.size() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(_) => cast_t3(e, w, sv, next) }) = Some(o) → G {
+                        None => λ never => absurd(never),
+                        Some(s) => (match wt: sv.word() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(t) => Some(cast_out(e, w, t.id, next)) }) = Some(o) → G {
+                            None => λ never => absurd(never),
+                            Some(t) => λ oe => {
+                                let sca = Width::size_cases(wa, sa, hza);
+                                let ca: (sv.code = SWord(WBits(sca.witness))) = trans(cv, cong_fn(λ (x: Width) => SWord(x), sca.proof.left));
+                                let sc = Width::size_cases(w, s, hz);
+                                let bits = sc.witness;
+                                let wb: (w = WBits(bits)) = sc.proof.left;
+                                let sz: ((WBits(bits)).size() = Some(s)) = j(wb, λ x _ => x.size() = Some(s), hz);
+                                let g = cast_goal(tys, strs, fns, call, blocks, v, e, next, sv, gv, t, wt, sca.witness, ca, bits, s, sz, size_le64(bits, s, sc.proof.right));
+                                let g2 = j(sym(wb), λ x _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::Cast(v, x), e, next, cast_out(e, x, t.id, next)), g);
+                                j(Option::some_inj(cast_out(e, w, t.id, next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::Cast(v, w), e, next, o2), g2)
+                            },
                         }),
                     }),
                 }),

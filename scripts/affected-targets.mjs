@@ -37,6 +37,16 @@ export const GLOBAL = /^(Cargo\.toml|Cargo\.lock|\.cargo\/|rust-toolchain|script
 export const NO_TEST = /^(docs\/(?!showcase\/)|issues\/|perf\/|book\/|book\.toml$|editors\/|scripts\/|\.claude\/|\.gitignore$)|\.md$/;
 // Read at run time by tests (lib/ also at compile time, through include_str!).
 export const RUNTIME_DATA = /^(lib\/|examples\/|docs\/showcase\/|tree-sitter-heather\/|crates\/linked\/generated\/)/;
+// Sub-trees of RUNTIME_DATA whose readers name them explicitly in their own
+// sources (unlike `lib/`, which `heather check` / `loader` / `world` read
+// implicitly). Scoping these stops an edit under `examples/` from dragging in
+// `lib/`-only readers such as `frontend_bench_smoke` or `library_sweep`.
+const RUNTIME_DATA_SCOPES = [
+  [/^examples\//, /\bexamples\b/],
+  [/^docs\/showcase\//, /\bshowcase\b/],
+  [/^tree-sitter-heather\//, /tree-sitter/],
+  [/^crates\/linked\/generated\//, /\b(generated|EXPORTS\.tsv|OWNED\.tsv|heather_linked)\b/],
+];
 // A binary whose own sources say this may read run-time data. File I/O and
 // process spawns, and the CLI library's entry points that read sources
 // (`loader::Module` is a value, not a read).
@@ -250,14 +260,27 @@ export function selectTargets({ changed, units, packages, readSource }) {
   const named = new Set(units.flatMap((u) => [...u.sources]));
   const inputs = new Map();
   const runtime = new Map();
+  const runtimeText = new Map();
   for (const t of candidates) {
     const reached = reach(t.pkg, packages);
     const set = new Set(t.sources);
     for (const p of reached) for (const f of libSources.get(p) ?? []) set.add(f);
     for (const f of binSources.get(t.pkg) ?? []) set.add(f);
     inputs.set(t.key, { set, reached });
-    runtime.set(t.key, [...t.sources].some((f) => f.endsWith(".rs") && RUNTIME_READ.test(readSource(f) ?? "")));
+    const text = [...t.sources].filter((f) => f.endsWith(".rs")).map((f) => readSource(f) ?? "").join("\n");
+    runtime.set(t.key, RUNTIME_READ.test(text));
+    runtimeText.set(t.key, text);
   }
+  const runtimeReadsData = (t, f, reached) => {
+    if (!runtime.get(t.key)) return false;
+    for (const [prefix, marker] of RUNTIME_DATA_SCOPES) {
+      if (prefix.test(f)) {
+        if (f.startsWith("crates/linked/generated/") && reached.has("heather-linked")) return true;
+        return marker.test(runtimeText.get(t.key) ?? "");
+      }
+    }
+    return true;
+  };
 
   const selected = new Map();
   const pick = (t, f) => { if (!selected.has(t.key)) selected.set(t.key, f); };
@@ -281,7 +304,7 @@ export function selectTargets({ changed, units, packages, readSource }) {
     for (const t of candidates) {
       const { set, reached } = inputs.get(t.key);
       if (set.has(f)) pick(t, f);
-      else if (RUNTIME_DATA.test(f) && runtime.get(t.key)) pick(t, f);
+      else if (RUNTIME_DATA.test(f) && runtimeReadsData(t, f, reached)) pick(t, f);
       else if (benchOnly) { if (runtime.get(t.key) && owners.includes(t.pkg)) pick(t, f); }
       else if (fixture) { if (runtime.get(t.key) || owners.includes(t.pkg)) pick(t, f); }
       else if (owners.length && (runtime.get(t.key) || owners.some((o) => reached.has(o)))) pick(t, f);
@@ -304,11 +327,12 @@ function main() {
     return args.splice(i, 2)[1];
   };
   const manifest = take("--manifest");
-  // `--paths a,b,…` in place of `--base`: what those files would select,
-  // printed and not written (checking the selection by hand).
+  // `--paths a,b,…` in place of `--base`: what those files would select
+  // (printed when `--out` is omitted, or written as a filtered manifest when
+  // `--out` is given, e.g. for simulated `--pr` runs via HEATHER_SIM_PR_PATHS).
   const paths = args.includes("--paths") ? take("--paths").split(",").filter(Boolean) : null;
   const base = paths ? null : take("--base");
-  const out = paths ? null : take("--out");
+  const out = args.includes("--out") ? take("--out") : (paths ? null : take("--out"));
   const root = process.cwd();
   const units = parseUnits(readFileSync(manifest, "utf8"), root);
   const packages = parsePackages(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--offline"],
@@ -326,7 +350,7 @@ function main() {
     for (const [f, n] of [...byFile].sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log(`  ${String(n).padStart(4)} selected by ${f}`);
   }
   const chosen = candidates.filter((c) => selected.has(c.key));
-  if (paths) {
+  if (!out) {
     for (const c of chosen) console.log(`  ${c.member ? `${c.name}::${c.member}` : c.name}\t${selected.get(c.key) ?? ""}`);
     return;
   }

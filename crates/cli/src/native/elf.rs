@@ -333,12 +333,7 @@ pub(super) fn write_in(
         .collect();
 
     let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
-    if vouched_only
-        && (timings.is_some()
-            || freshness != ImageFreshness::Exact
-            || cache.is_none()
-            || both_allocators)
-    {
+    if vouched_only && (timings.is_some() || cache.is_none() || both_allocators) {
         return Err(super::FAST_LANE_MISS.into());
     }
     let (eager_loaded, run_scope) = if let Some(path) = &timings {
@@ -945,10 +940,11 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
     file.extend_from_slice(&note);
 
     let cert_module = format!("{p}_certificate");
-    let voucher = (freshness == ImageFreshness::Exact && timings.is_none())
-        .then(|| super::cert_voucher_key(&keys, &cert_module, &text));
-    if let Some(voucher) = voucher
-        && gate.admits_replay(&voucher)
+    let vouchers = timings
+        .is_none()
+        .then(|| super::cert_voucher_keys(freshness, &keys, &cert_module, &text));
+    if let Some(vouchers) = vouchers
+        && super::admits_voucher(gate.as_ref(), vouchers)
     {
         drop(run_scope);
         let _ = writeln!(err, "certificate `{cert_module}` vouched from store");
@@ -977,7 +973,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(elab, &cert_module, &unchecked));
         if verified.is_ok()
-            && let Some(voucher) = voucher
+            && let Some((voucher, _)) = vouchers
         {
             gate.replay_accepted(&voucher);
         }
