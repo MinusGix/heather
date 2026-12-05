@@ -301,40 +301,20 @@ theorem dword_load_result<M>(load: DwordLoad, dword: BitVec(32), before: Machine
 // of 101 is a 32-bit absolute address rather than RBP or R13, and an index
 // of 100 without REX.X is no index rather than RSP, so neither is a
 // register of the form.
-inductive SibBase { BRax, BRcx, BRdx, BRbx, BRsp, BRsi, BRdi, BR8, BR9, BR10, BR11, BR12, BR14, BR15 }
 inductive SibIndex { XRax, XRcx, XRdx, XRbx, XRbp, XRsi, XRdi, XR8, XR9, XR10, XR11, XR12, XR13, XR14, XR15 }
 
-fn SibBase::gpr(self base: SibBase) → Gpr {
-    match base {
-        BRax => Rax, BRcx => Rcx, BRdx => Rdx, BRbx => Rbx, BRsp => Rsp, BRsi => Rsi, BRdi => Rdi,
-        BR8 => R8, BR9 => R9, BR10 => R10, BR11 => R11, BR12 => R12, BR14 => R14, BR15 => R15,
-    }
-}
 fn SibIndex::gpr(self index: SibIndex) → Gpr {
     match index {
         XRax => Rax, XRcx => Rcx, XRdx => Rdx, XRbx => Rbx, XRbp => Rbp, XRsi => Rsi, XRdi => Rdi,
         XR8 => R8, XR9 => R9, XR10 => R10, XR11 => R11, XR12 => R12, XR13 => R13, XR14 => R14, XR15 => R15,
     }
 }
-// A register as a SIB base or index, where the form can name it.
-fn Gpr::sib_base(self register: Gpr) → Option<SibBase> {
-    match register {
-        Rax => Some(BRax), Rcx => Some(BRcx), Rdx => Some(BRdx), Rbx => Some(BRbx), Rsp => Some(BRsp), Rbp => None,
-        Rsi => Some(BRsi), Rdi => Some(BRdi), R8 => Some(BR8), R9 => Some(BR9), R10 => Some(BR10), R11 => Some(BR11),
-        R12 => Some(BR12), R13 => None, R14 => Some(BR14), R15 => Some(BR15),
-    }
-}
+// A register as a SIB index, where the form can name it.
 fn Gpr::sib_index(self register: Gpr) → Option<SibIndex> {
     match register {
         Rax => Some(XRax), Rcx => Some(XRcx), Rdx => Some(XRdx), Rbx => Some(XRbx), Rsp => None, Rbp => Some(XRbp),
         Rsi => Some(XRsi), Rdi => Some(XRdi), R8 => Some(XR8), R9 => Some(XR9), R10 => Some(XR10), R11 => Some(XR11),
         R12 => Some(XR12), R13 => Some(XR13), R14 => Some(XR14), R15 => Some(XR15),
-    }
-}
-theorem SibBase::back(self base: SibBase): base.gpr().sib_base() = Some(base) {
-    match base {
-        BRax => refl, BRcx => refl, BRdx => refl, BRbx => refl, BRsp => refl, BRsi => refl, BRdi => refl,
-        BR8 => refl, BR9 => refl, BR10 => refl, BR11 => refl, BR12 => refl, BR14 => refl, BR15 => refl,
     }
 }
 theorem SibIndex::back(self index: SibIndex): index.gpr().sib_index() = Some(index) {
