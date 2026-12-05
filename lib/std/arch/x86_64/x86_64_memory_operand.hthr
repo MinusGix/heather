@@ -1,0 +1,587 @@
+// Byte memory operands of foreign code (stage D2b,
+// docs/native/verified-drop-in-equivalence-design.md §6.1): MOVZX and MOVSX
+// r32 from a byte in memory (0F B6 /r, 0F BE /r) and CMP of a byte in memory
+// with a byte register (38 /r) or an imm8 (80 /7 ib), each over the ModRM
+// addressing a compiler writes for a byte scan: [base], [base + disp8/32] and
+// [base + index*scale (+ disp8/32)]. A REX without W is written exactly when
+// a register needs one, as GCC and the GNU assembler write it, so each form
+// has one encoding. A step reads one byte, which must be present below the
+// canonical boundary (`MemoryStep`), and writes a register or the flags;
+// the decoder reads each form back from its bytes followed by anything
+// (`decode_memory_complete`), which is all the fetched-step decoder needs
+// (x86_64_step_forms).
+import x86_64;
+import x86_64_data_read;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import relation_props;
+
+// A ModRM r/m base under mod 00 with no SIB byte: every register but RSP and
+// R12, whose code 100 announces a SIB byte, and RBP and R13, whose code 101
+// is RIP-relative there.
+inductive PlainBase { PRax, PRcx, PRdx, PRbx, PRsi, PRdi, PR8, PR9, PR10, PR11, PR14, PR15 }
+
+fn PlainBase::gpr(self base: PlainBase) → Gpr {
+    match base {
+        PRax => Rax, PRcx => Rcx, PRdx => Rdx, PRbx => Rbx, PRsi => Rsi, PRdi => Rdi,
+        PR8 => R8, PR9 => R9, PR10 => R10, PR11 => R11, PR14 => R14, PR15 => R15,
+    }
+}
+fn Gpr::plain_base(self register: Gpr) → Option<PlainBase> {
+    match register {
+        Rax => Some(PRax), Rcx => Some(PRcx), Rdx => Some(PRdx), Rbx => Some(PRbx), Rsp => None, Rbp => None,
+        Rsi => Some(PRsi), Rdi => Some(PRdi), R8 => Some(PR8), R9 => Some(PR9), R10 => Some(PR10), R11 => Some(PR11),
+        R12 => None, R13 => None, R14 => Some(PR14), R15 => Some(PR15),
+    }
+}
+
+// [base], or an address LEA can form (`LeaAddress`, x86_64).
+inductive MemAddress {
+    AtBase(base: PlainBase),
+    AtLea(address: LeaAddress),
+}
+
+fn MemAddress::value(self address: MemAddress, gprs: Gprs) → BitVec(64) {
+    match address { AtBase(base) => read_gpr(base.gpr(), gprs), AtLea(lea) => lea_value(lea, gprs) }
+}
+
+// REX.B: the base register's high bit, in ModRM.r/m or the SIB base.
+fn MemAddress::base_ext(self address: MemAddress) → Bool {
+    match address {
+        AtBase(base) => gpr_extended(base.gpr()),
+        AtLea(lea) => match lea {
+            SibPlain(base, _, _) => gpr_extended(base.gpr()), SibDisp8(base, _, _, _) => gpr_extended(base),
+            SibDisp32(base, _, _, _) => gpr_extended(base), BaseDisp8(base, _) => gpr_extended(base.gpr()),
+            BaseDisp32(base, _) => gpr_extended(base.gpr()),
+        },
+    }
+}
+// REX.X: the SIB index's high bit.
+fn MemAddress::index_ext(self address: MemAddress) → Bool {
+    match address {
+        AtBase(_) => False,
+        AtLea(lea) => match lea {
+            SibPlain(_, index, _) => gpr_extended(index), SibDisp8(_, index, _, _) => gpr_extended(index),
+            SibDisp32(_, index, _, _) => gpr_extended(index), BaseDisp8(_, _) => False, BaseDisp32(_, _) => False,
+        },
+    }
+}
+fn MemAddress::needs_rex(self address: MemAddress) → Bool { address.base_ext() || address.index_ext() }
+
+// ModRM.r/m's three bits: 100 when a SIB byte follows.
+fn MemAddress::rm0(self address: MemAddress) → Bool {
+    match address {
+        AtBase(base) => gpr_bit0(base.gpr()),
+        AtLea(lea) => match lea { BaseDisp8(base, _) => gpr_bit0(base.gpr()), BaseDisp32(base, _) => gpr_bit0(base.gpr()), _ => False },
+    }
+}
+fn MemAddress::rm1(self address: MemAddress) → Bool {
+    match address {
+        AtBase(base) => gpr_bit1(base.gpr()),
+        AtLea(lea) => match lea { BaseDisp8(base, _) => gpr_bit1(base.gpr()), BaseDisp32(base, _) => gpr_bit1(base.gpr()), _ => False },
+    }
+}
+fn MemAddress::rm2(self address: MemAddress) → Bool {
+    match address {
+        AtBase(base) => gpr_bit2(base.gpr()),
+        AtLea(lea) => match lea { BaseDisp8(base, _) => gpr_bit2(base.gpr()), BaseDisp32(base, _) => gpr_bit2(base.gpr()), _ => True },
+    }
+}
+// ModRM.mod: 00, 01 (disp8) or 10 (disp32).
+fn MemAddress::mod6(self address: MemAddress) → Bool {
+    match address {
+        AtBase(_) => False,
+        AtLea(lea) => match lea { SibDisp8(_, _, _, _) => True, BaseDisp8(_, _) => True, _ => False },
+    }
+}
+fn MemAddress::mod7(self address: MemAddress) → Bool {
+    match address {
+        AtBase(_) => False,
+        AtLea(lea) => match lea { SibDisp32(_, _, _, _) => True, BaseDisp32(_, _) => True, _ => False },
+    }
+}
+
+// The ModRM, with `r0`–`r2` in ModRM.reg, then the SIB byte and the
+// displacement the address needs.
+fn mem_modrm(r0, r1, r2: Bool, address: MemAddress) → BitVec(8) {
+    byte_from_fields(address.rm0(), address.rm1(), address.rm2(), r0, r1, r2, address.mod6(), address.mod7())
+}
+fn mem_after_modrm(address: MemAddress) → List<BitVec(8)> {
+    match address {
+        AtBase(_) => Nil,
+        AtLea(lea) => match lea {
+            SibPlain(base, index, scale) => [sib_byte(base.gpr(), index, scale)],
+            SibDisp8(base, index, scale, displacement) => [sib_byte(base, index, scale), displacement],
+            SibDisp32(base, index, scale, displacement) => Cons(sib_byte(base, index, scale), imm32_list(displacement)),
+            BaseDisp8(_, displacement) => [displacement],
+            BaseDisp32(_, displacement) => imm32_list(displacement),
+        },
+    }
+}
+fn mem_operand(r0, r1, r2: Bool, address: MemAddress) → List<BitVec(8)> {
+    Cons(mem_modrm(r0, r1, r2, address), mem_after_modrm(address))
+}
+
+// 0100 0RXB.
+fn mem_rex(r: Bool, address: MemAddress) → BitVec(8) {
+    byte_from_fields(address.base_ext(), address.index_ext(), r, False, False, False, True, False)
+}
+fn rex_if(needs: Bool, rex: BitVec(8), body: List<BitVec(8)>) → List<BitVec(8)> {
+    match needs { True => Cons(rex, body), False => body }
+}
+
+// SPL, BPL, SIL and DIL and R8B–R15B are named only under a REX.
+fn low_byte_needs_rex(register: LowByteGpr) → Bool {
+    match register { Al => False, Cl => False, Dl => False, Bl => False, _ => True }
+}
+
+inductive MemoryForm {
+    // MOVZX (`sign` clear) or MOVSX r32, byte [address]: the byte extended
+    // to 32 bits, the destination's upper half cleared (Intel SDM Vol. 1,
+    // 3.4.1.1).
+    ByteRead(sign: Bool, destination: Gpr, address: MemAddress),
+    // CMP byte [address], r8 (38 /r): the flags of the byte less the register's.
+    CompareByteReg(address: MemAddress, right: LowByteGpr),
+    // CMP byte [address], imm8 (80 /7 ib).
+    CompareByteImm(address: MemAddress, immediate: BitVec(8)),
+}
+
+fn read_opcode(sign: Bool) → BitVec(8) { match sign { False => BitVec::ofNat(0xb6), True => BitVec::ofNat(0xbe) } }
+
+fn MemoryForm::address(self form: MemoryForm) → MemAddress {
+    match form { ByteRead(_, _, address) => address, CompareByteReg(address, _) => address, CompareByteImm(address, _) => address }
+}
+
+// Whether the form writes a REX, the REX, and the bytes after it.
+fn MemoryForm::needs(self form: MemoryForm) → Bool {
+    match form {
+        ByteRead(_, destination, address) => gpr_extended(destination) || address.needs_rex(),
+        CompareByteReg(address, right) => low_byte_needs_rex(right) || address.needs_rex(),
+        CompareByteImm(address, _) => address.needs_rex(),
+    }
+}
+fn MemoryForm::rex(self form: MemoryForm) → BitVec(8) {
+    match form {
+        ByteRead(_, destination, address) => mem_rex(gpr_extended(destination), address),
+        CompareByteReg(address, right) => mem_rex(gpr_extended(low_byte_gpr(right)), address),
+        CompareByteImm(address, _) => mem_rex(False, address),
+    }
+}
+fn MemoryForm::body(self form: MemoryForm) → List<BitVec(8)> {
+    match form {
+        ByteRead(sign, destination, address) =>
+            Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign),
+                mem_operand(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), address))),
+        CompareByteReg(address, right) =>
+            Cons(BitVec::ofNat(0x38), mem_operand(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+                gpr_bit2(low_byte_gpr(right)), address)),
+        CompareByteImm(address, immediate) => Cons(BitVec::ofNat(0x80), mem_operand(True, True, True, address) ++ [immediate]),
+    }
+}
+fn MemoryForm::bytes(self form: MemoryForm) → List<BitVec(8)> { rex_if(form.needs(), form.rex(), form.body()) }
+
+// CMP at eight bits: the flags of `left - right`, every one defined.
+fn sub_flags8(left, right: BitVec(8)) → Flags {
+    let result = left.sub(right);
+    Flags(
+        cf := left.borrow_sub_bit(right),
+        pf := xor_bits(8, result).not(),
+        af := left.take_low(4, 4).borrow_sub_bit(right.take_low(4, 4)),
+        zf := is_zero_bits(8, result),
+        sf := result.sign_bit(),
+        of := left.signed_overflow_sub(right),
+        defined := DefinedFlags::all(),
+    )
+}
+
+fn read_extend(sign: Bool, byte: BitVec(8)) → BitVec(64) {
+    match sign { False => byte.zero_extend(56), True => widen32(byte.sign_extend(24)) }
+}
+
+fn memory_effect(form: MemoryForm, byte: BitVec(8), gprs: Gprs, flags: Flags) → RegisterEffect {
+    match form {
+        ByteRead(sign, destination, _) => RegisterEffect(gprs := write_gpr(destination, read_extend(sign, byte), gprs), flags := flags),
+        CompareByteReg(_, right) => RegisterEffect(gprs := gprs, flags := sub_flags8(byte, low8(read_gpr(low_byte_gpr(right), gprs)))),
+        CompareByteImm(_, immediate) => RegisterEffect(gprs := gprs, flags := sub_flags8(byte, immediate)),
+    }
+}
+
+fn memory_after<M>(form: MemoryForm, byte: BitVec(8), before: MachineState<M>) → MachineState<M> {
+    let effect = memory_effect(form, byte, before.gprs, before.flags);
+    MachineState(gprs := effect.gprs, flags := effect.flags, rip := next_rip(before.rip, form.bytes().len()), memory := before.memory)
+}
+
+// The byte lies below the canonical boundary and is present.
+record MemoryStep<M>(access: ByteReadAccess<M>, form: MemoryForm, byte: BitVec(8), before, after: MachineState<M>) {
+    canonical: form.address().value(before.gprs).toNat() + 1 <= Nat::pow(2, 47),
+    present: access.read(before.memory, form.address().value(before.gprs)) = Some(byte),
+    execution: after = memory_after(form, byte, before),
+}
+
+theorem memory_same<M>(access: ByteReadAccess<M>, form: MemoryForm,
+    before, first, second: MachineState<M>, left, right: BitVec(8),
+    left_step: MemoryStep<M>(access, form, left, before, first),
+    right_step: MemoryStep<M>(access, form, right, before, second)):
+    first = second {
+    let byte = Option::some_inj(left, right, trans(sym(left_step.present), right_step.present));
+    trans(left_step.execution,
+        trans(cong_fn(λ value => memory_after(form, value, before), byte), sym(right_step.execution)))
+}
+
+evidence theorem memory_after_respects_defined<M>({form: MemoryForm}, {byte: BitVec(8)}):
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, memory_after<M>(form, byte)) {
+    same_defined_respects(memory_after<M>(form, byte), λ state => match form { _ => refl })
+}
+
+theorem memory_respects_defined<M>(access: ByteReadAccess<M>, form: MemoryForm,
+    before_left, before_right, after_left, after_right: MachineState<M>,
+    left_byte, right_byte: BitVec(8), before_same: SameDefinedState<M>(before_left, before_right),
+    left: MemoryStep<M>(access, form, left_byte, before_left, after_left),
+    right: MemoryStep<M>(access, form, right_byte, before_right, after_right)):
+    SameDefinedState<M>(after_left, after_right) {
+    let address = cong_fn(λ (gprs: Gprs) => form.address().value(gprs), SameDefinedState::gprs(before_same));
+    let read_same = trans(
+        cong_fn(λ (memory: M) => access.read(memory, form.address().value(before_left.gprs)), SameDefinedState::memory(before_same)),
+        cong_fn(λ (at: BitVec(64)) => access.read(before_right.memory, at), address));
+    let byte = Option::some_inj(left_byte, right_byte, trans(sym(left.present), trans(read_same, right.present)));
+    calc {
+        after_left ≈ memory_after(form, left_byte, before_left) := SameDefinedState::of_equal(left.execution),
+        ≈ memory_after(form, left_byte, before_right) := rel_cong(before_same),
+        ≈ memory_after(form, right_byte, before_right) :=
+            SameDefinedState::of_equal(cong_fn(λ value => memory_after(form, value, before_right), byte)),
+        ≈ after_right := SameDefinedState::of_equal(sym(right.execution)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The decoder.
+
+record MemFound { address: MemAddress, after: List<BitVec(8)> }
+
+// Four displacement bytes and what follows them.
+fn read_disp32(make: BitVec(32) → MemAddress, bytes: List<BitVec(8)>) → Option<MemFound> {
+    match bytes {
+        Nil => None,
+        Cons(b0, t1) => match t1 {
+            Nil => None,
+            Cons(b1, t2) => match t2 {
+                Nil => None,
+                Cons(b2, t3) => match t3 {
+                    Nil => None,
+                    Cons(b3, t4) => Some(MemFound(address := make(imm32_from_bytes(b0, b1, b2, b3)), after := t4)),
+                },
+            },
+        },
+    }
+}
+fn read_disp8(make: BitVec(8) → MemAddress, bytes: List<BitVec(8)>) → Option<MemFound> {
+    match bytes { Nil => None, Cons(d, t) => Some(MemFound(address := make(d), after := t)) }
+}
+
+// The address after a ModRM whose mod is not 11, REX.B and REX.X given.
+fn read_sib_address(b, x: Bool, modrm: BitVec(8), bytes: List<BitVec(8)>) → Option<MemFound> {
+    match bytes {
+        Nil => None,
+        Cons(sib, t) => {
+            let base = gpr_from_fields(byte_bit0(sib), byte_bit1(sib), byte_bit2(sib), b);
+            let index = gpr_from_fields(byte_bit3(sib), byte_bit4(sib), byte_bit5(sib), x);
+            let scale = scale_from_fields(byte_bit6(sib), byte_bit7(sib));
+            match byte_bit7(modrm) {
+                True => read_disp32(λ d => AtLea(SibDisp32(base, index, scale, d)), t),
+                False => match byte_bit6(modrm) {
+                    True => read_disp8(λ d => AtLea(SibDisp8(base, index, scale, d)), t),
+                    False => match base.sib_base() {
+                        None => None,
+                        Some(sb) => Some(MemFound(address := AtLea(SibPlain(sb, index, scale)), after := t)),
+                    },
+                },
+            }
+        },
+    }
+}
+fn read_base_address(b: Bool, modrm: BitVec(8), bytes: List<BitVec(8)>) → Option<MemFound> {
+    let base = gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), b);
+    match byte_bit7(modrm) {
+        True => match base.rm_base() { None => None, Some(rb) => read_disp32(λ d => AtLea(BaseDisp32(rb, d)), bytes) },
+        False => match byte_bit6(modrm) {
+            True => match base.rm_base() { None => None, Some(rb) => read_disp8(λ d => AtLea(BaseDisp8(rb, d)), bytes) },
+            False => match base.plain_base() { None => None, Some(pb) => Some(MemFound(address := AtBase(pb), after := bytes)) },
+        },
+    }
+}
+fn read_address(b, x: Bool, bytes: List<BitVec(8)>) → Option<MemFound> {
+    match bytes {
+        Nil => None,
+        Cons(modrm, t) => match byte_bit7(modrm) && byte_bit6(modrm) {
+            True => None,
+            False => match modrm_has_sib(modrm) {
+                True => read_sib_address(b, x, modrm, t),
+                False => read_base_address(b, modrm, t),
+            },
+        },
+    }
+}
+
+// A byte register in ModRM.reg: REX.R picks R8B–R15B; without it codes 0–3
+// are AL–BL, and 5–7 are BPL, SIL and DIL under a REX, AH–BH without one.
+fn low_byte_of(rex, r: Bool, modrm: BitVec(8)) → Option<LowByteGpr> {
+    let c0 = byte_bit3(modrm);
+    let c1 = byte_bit4(modrm);
+    match r {
+        True => match byte_bit5(modrm) {
+            False => match c1 { False => match c0 { False => Some(R8b), True => Some(R9b) }, True => match c0 { False => Some(R10b), True => Some(R11b) } },
+            True => match c1 { False => match c0 { False => Some(R12b), True => Some(R13b) }, True => match c0 { False => Some(R14b), True => Some(R15b) } },
+        },
+        False => match byte_bit5(modrm) {
+            False => match c1 { False => match c0 { False => Some(Al), True => Some(Cl) }, True => match c0 { False => Some(Dl), True => Some(Bl) } },
+            True => match rex {
+                False => None,
+                True => match c1 { False => match c0 { False => None, True => Some(Bpl) }, True => match c0 { False => Some(Sil), True => Some(Dil) } },
+            },
+        },
+    }
+}
+
+fn read_sign(opcode: BitVec(8)) → Option<Bool> {
+    match opcode.eq_dec(BitVec::ofNat(0xb6)) {
+        Inl(_) => Some(False),
+        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xbe)) { Inl(_) => Some(True), Inr(_) => None },
+    }
+}
+
+fn byte_read_of(sign: Bool, destination: Gpr, found: Option<MemFound>) → Option<MemoryForm> {
+    match found { None => None, Some(f) => Some(ByteRead(sign, destination, f.address)) }
+}
+fn compare_reg_of(right: Option<LowByteGpr>, found: Option<MemFound>) → Option<MemoryForm> {
+    match right { None => None, Some(r) => match found { None => None, Some(f) => Some(CompareByteReg(f.address, r)) } }
+}
+fn compare_imm_of(found: Option<MemFound>) → Option<MemoryForm> {
+    match found {
+        None => None,
+        Some(f) => match f.after { Nil => None, Cons(immediate, _) => Some(CompareByteImm(f.address, immediate)) },
+    }
+}
+
+// The opcode and what follows it, REX.B, REX.X and REX.R given, and
+// whether a REX was read.
+fn decode_memory_body(b, x, r, rex: Bool, bytes: List<BitVec(8)>) → Option<MemoryForm> {
+    match bytes {
+        Nil => None,
+        Cons(opcode, t) => match opcode.eq_dec(BitVec::ofNat(0x0f)) {
+            Inl(_) => match t {
+                Nil => None,
+                Cons(second, t2) => match read_sign(second) {
+                    None => None,
+                    Some(sign) => match t2 {
+                        Nil => None,
+                        Cons(modrm, _) => byte_read_of(sign,
+                            gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), r), read_address(b, x, t2)),
+                    },
+                },
+            },
+            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x38)) {
+                Inl(_) => match t { Nil => None, Cons(modrm, _) => compare_reg_of(low_byte_of(rex, r, modrm), read_address(b, x, t)) },
+                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x80)) {
+                    Inl(_) => match t {
+                        Nil => None,
+                        // /7: the digit is CMP's.
+                        Cons(modrm, _) => match byte_bit3(modrm) && byte_bit4(modrm) && byte_bit5(modrm) {
+                            True => compare_imm_of(read_address(b, x, t)),
+                            False => None,
+                        },
+                    },
+                    Inr(_) => None,
+                },
+            },
+        },
+    }
+}
+
+// 0100 0xxx: a REX without W.
+fn rex_plain_like(byte: BitVec(8)) → Bool {
+    !byte_bit7(byte) && byte_bit6(byte) && !byte_bit5(byte) && !byte_bit4(byte) && !byte_bit3(byte)
+}
+
+fn decode_memory(bytes: List<BitVec(8)>) → Option<MemoryForm> {
+    match bytes {
+        Nil => None,
+        Cons(first, rest) => match rex_plain_like(first) {
+            True => decode_memory_body(byte_bit0(first), byte_bit1(first), byte_bit2(first), True, rest),
+            False => decode_memory_body(False, False, False, False, bytes),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Completeness.
+
+theorem or_false_left(a, b: Bool, h: (a || b) = False): a = False {
+    (match a as λ x => (x || b) = False → x = False { True => λ no => absurd(no), False => λ _ => refl })(h)
+}
+theorem or_false_right(a, b: Bool, h: (a || b) = False): b = False {
+    (match a as λ x => (x || b) = False → b = False { True => λ no => absurd(no), False => λ e => e })(h)
+}
+
+theorem found_back(make: Gpr → Gpr → Scale → MemAddress, b, i: Gpr, scale: Scale, rest: List<BitVec(8)>):
+    Some(MemFound(address := make(gpr_from_fields(gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), gpr_extended(b)),
+        gpr_from_fields(gpr_bit0(i), gpr_bit1(i), gpr_bit2(i), gpr_extended(i)), scale_from_fields(scale.bit6(), scale.bit7())),
+        after := rest)) = Some(MemFound(address := make(b, i, scale), after := rest)) {
+    trans(cong_fn(λ (x: Gpr) => Some(MemFound(address := make(x, gpr_from_fields(gpr_bit0(i), gpr_bit1(i), gpr_bit2(i), gpr_extended(i)),
+                scale_from_fields(scale.bit6(), scale.bit7())), after := rest)), gpr_fields_roundtrip(b)),
+        trans(cong_fn(λ (y: Gpr) => Some(MemFound(address := make(b, y, scale_from_fields(scale.bit6(), scale.bit7())), after := rest)),
+                gpr_fields_roundtrip(i)),
+            cong_fn(λ (s: Scale) => Some(MemFound(address := make(b, i, s), after := rest)), scale_fields_roundtrip(scale))))
+}
+
+theorem disp32_back(make: BitVec(32) → MemAddress, displacement: BitVec(32), rest: List<BitVec(8)>):
+    read_disp32(make, imm32_list(displacement) ++ rest) = Some(MemFound(address := make(displacement), after := rest)) {
+    cong_fn(λ (v: BitVec(32)) => Some(MemFound(address := make(v), after := rest)), imm32_bytes_roundtrip(displacement))
+}
+
+// Every address reads back from its bytes, whatever ModRM.reg holds.
+theorem read_address_complete(r0, r1, r2: Bool, address: MemAddress, rest: List<BitVec(8)>):
+    read_address(address.base_ext(), address.index_ext(), mem_operand(r0, r1, r2, address) ++ rest) =
+        Some(MemFound(address := address, after := rest)) {
+    match address {
+        AtBase(base) => match base { _ => refl },
+        AtLea(lea) => match lea {
+            SibPlain(base, index, scale) => match base {
+                _ => found_back(λ b y s => AtLea(SibPlain(base, y, s)), base.gpr(), index, scale, rest),
+            },
+            SibDisp8(base, index, scale, displacement) =>
+                found_back(λ b y s => AtLea(SibDisp8(b, y, s, displacement)), base, index, scale, rest),
+            SibDisp32(base, index, scale, displacement) =>
+                trans(cong_fn(λ (found: Option<MemFound>) => found, disp32_back(λ d => AtLea(SibDisp32(
+                        gpr_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base), gpr_extended(base)),
+                        gpr_from_fields(gpr_bit0(index), gpr_bit1(index), gpr_bit2(index), gpr_extended(index)),
+                        scale_from_fields(scale.bit6(), scale.bit7()), d)), displacement, rest)),
+                    found_back(λ b y s => AtLea(SibDisp32(b, y, s, displacement)), base, index, scale, rest)),
+            BaseDisp8(base, _) => match base { _ => refl },
+            BaseDisp32(base, displacement) => match base {
+                _ => disp32_back(λ d => AtLea(BaseDisp32(base, d)), displacement, rest),
+            },
+        },
+    }
+}
+
+// The body reads a form back once REX.B, REX.X and REX.R are the form's.
+theorem byte_read_body(sign: Bool, destination: Gpr, address: MemAddress, rex: Bool, rest: List<BitVec(8)>):
+    decode_memory_body(address.base_ext(), address.index_ext(), gpr_extended(destination), rex,
+        Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign),
+            mem_operand(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), address) ++ rest))) =
+        Some(ByteRead(sign, destination, address)) {
+    let found = read_address_complete(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), address, rest);
+    let back: (byte_read_of(sign, gpr_from_fields(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination),
+            gpr_extended(destination)), Some(MemFound(address := address, after := rest))) = Some(ByteRead(sign, destination, address))) =
+        cong_fn(λ (d: Gpr) => Some(ByteRead(sign, d, address)), gpr_fields_roundtrip(destination));
+    match sign {
+        False => j(sym(found), λ o _ => byte_read_of(False, gpr_from_fields(gpr_bit0(destination), gpr_bit1(destination),
+            gpr_bit2(destination), gpr_extended(destination)), o) = Some(ByteRead(False, destination, address)), back),
+        True => j(sym(found), λ o _ => byte_read_of(True, gpr_from_fields(gpr_bit0(destination), gpr_bit1(destination),
+            gpr_bit2(destination), gpr_extended(destination)), o) = Some(ByteRead(True, destination, address)), back),
+    }
+}
+
+theorem compare_reg_body(address: MemAddress, right: LowByteGpr, rex: Bool, rest: List<BitVec(8)>,
+    low: low_byte_of(rex, gpr_extended(low_byte_gpr(right)), mem_modrm(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+        gpr_bit2(low_byte_gpr(right)), address)) = Some(right)):
+    decode_memory_body(address.base_ext(), address.index_ext(), gpr_extended(low_byte_gpr(right)), rex,
+        Cons(BitVec::ofNat(0x38), mem_operand(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+            gpr_bit2(low_byte_gpr(right)), address) ++ rest)) = Some(CompareByteReg(address, right)) {
+    let operand = mem_operand(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)), gpr_bit2(low_byte_gpr(right)), address);
+    let found = read_address_complete(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)), gpr_bit2(low_byte_gpr(right)),
+        address, rest);
+    j(sym(low), λ o _ => compare_reg_of(o, read_address(address.base_ext(), address.index_ext(), operand ++ rest)) =
+            Some(CompareByteReg(address, right)),
+        j(sym(found), λ o _ => compare_reg_of(Some(right), o) = Some(CompareByteReg(address, right)), refl))
+}
+
+theorem compare_imm_body(address: MemAddress, immediate: BitVec(8), rex: Bool, rest: List<BitVec(8)>):
+    decode_memory_body(address.base_ext(), address.index_ext(), False, rex,
+        Cons(BitVec::ofNat(0x80), mem_operand(True, True, True, address) ++ Cons(immediate, rest))) =
+        Some(CompareByteImm(address, immediate)) {
+    j(sym(read_address_complete(True, True, True, address, Cons(immediate, rest))),
+        λ o _ => compare_imm_of(o) = Some(CompareByteImm(address, immediate)), refl)
+}
+
+// Without a REX the extension bits read as clear, which they are.
+theorem without_rex(P: Bool → Bool → Bool → Type, address: MemAddress, r: Bool, none: (r || address.needs_rex()) = False,
+    body: P(address.base_ext(), address.index_ext(), r)): P(False, False, False) {
+    let rest = or_false_right(r, address.needs_rex(), none);
+    j(or_false_left(r, address.needs_rex(), none), λ v _ => P(False, False, v),
+        j(or_false_right(address.base_ext(), address.index_ext(), rest), λ v _ => P(False, v, r),
+            j(or_false_left(address.base_ext(), address.index_ext(), rest), λ v _ => P(v, address.index_ext(), r), body)))
+}
+
+theorem byte_read_complete(sign: Bool, destination: Gpr, address: MemAddress, rest: List<BitVec(8)>):
+    decode_memory(ByteRead(sign, destination, address).bytes() ++ rest) = Some(ByteRead(sign, destination, address)) {
+    let body: List<BitVec(8)> = Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign),
+        mem_operand(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), address)));
+    let rex = mem_rex(gpr_extended(destination), address);
+    (match gpr_extended(destination) || address.needs_rex() as λ v =>
+        (gpr_extended(destination) || address.needs_rex()) = v →
+            decode_memory(rex_if(v, rex, body) ++ rest) = Some(ByteRead(sign, destination, address)) {
+        True => λ _ => byte_read_body(sign, destination, address, True, rest),
+        False => λ none => without_rex(λ b x r => decode_memory_body(b, x, r, False, body ++ rest) = Some(ByteRead(sign, destination, address)),
+            address, gpr_extended(destination), none, byte_read_body(sign, destination, address, False, rest)),
+    })(refl)
+}
+
+// A byte register with a legacy code (AL–BL) reads alike with or without
+// a REX; the rest are written under one.
+theorem compare_reg_legacy(address: MemAddress, right: LowByteGpr, rest: List<BitVec(8)>, legacy: low_byte_needs_rex(right) = False,
+    low: (rex: Bool) → low_byte_of(rex, False, mem_modrm(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+        gpr_bit2(low_byte_gpr(right)), address)) = Some(right),
+    plain: gpr_extended(low_byte_gpr(right)) = False):
+    decode_memory(CompareByteReg(address, right).bytes() ++ rest) = Some(CompareByteReg(address, right)) {
+    let body: List<BitVec(8)> = Cons(BitVec::ofNat(0x38), mem_operand(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+        gpr_bit2(low_byte_gpr(right)), address));
+    let rex = mem_rex(gpr_extended(low_byte_gpr(right)), address);
+    let goal = Some(CompareByteReg(address, right));
+    let at = λ (rex: Bool) => compare_reg_body(address, right, rex, rest,
+        j(sym(plain), λ v _ => low_byte_of(rex, v, mem_modrm(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)),
+            gpr_bit2(low_byte_gpr(right)), address)) = Some(right), low(rex)));
+    (match low_byte_needs_rex(right) || address.needs_rex() as λ v =>
+        (low_byte_needs_rex(right) || address.needs_rex()) = v → decode_memory(rex_if(v, rex, body) ++ rest) = goal {
+        True => λ _ => at(True),
+        False => λ none => without_rex(λ b x r => decode_memory_body(b, x, r, False, body ++ rest) = goal,
+            address, gpr_extended(low_byte_gpr(right)),
+            trans(cong_fn(λ (v: Bool) => v || address.needs_rex(), plain),
+                trans(sym(cong_fn(λ (v: Bool) => v || address.needs_rex(), legacy)), none)),
+            at(False)),
+    })(refl)
+}
+
+theorem compare_imm_complete(address: MemAddress, immediate: BitVec(8), rest: List<BitVec(8)>):
+    decode_memory(CompareByteImm(address, immediate).bytes() ++ rest) = Some(CompareByteImm(address, immediate)) {
+    let operand = mem_operand(True, True, True, address);
+    let rex = mem_rex(False, address);
+    let goal = Some(CompareByteImm(address, immediate));
+    let assoc = sym(List::append_assoc(operand, [immediate], rest));
+    (match address.needs_rex() as λ v =>
+        address.needs_rex() = v → decode_memory(rex_if(v, rex, Cons(BitVec::ofNat(0x80), operand ++ [immediate])) ++ rest) = goal {
+        True => λ _ => j(assoc, λ l _ => decode_memory(Cons(rex, Cons(BitVec::ofNat(0x80), l))) = goal,
+            compare_imm_body(address, immediate, True, rest)),
+        False => λ none => j(assoc, λ l _ => decode_memory(Cons(BitVec::ofNat(0x80), l)) = goal,
+            without_rex(λ b x r => decode_memory_body(b, x, r, False, Cons(BitVec::ofNat(0x80), operand ++ Cons(immediate, rest))) = goal,
+                address, False, none, compare_imm_body(address, immediate, False, rest))),
+    })(refl)
+}
+
+theorem decode_memory_complete(form: MemoryForm, rest: List<BitVec(8)>): decode_memory(form.bytes() ++ rest) = Some(form) {
+    match form {
+        ByteRead(sign, destination, address) => byte_read_complete(sign, destination, address, rest),
+        CompareByteReg(address, right) => match right {
+            Al => compare_reg_legacy(address, Al, rest, refl, λ _ => refl, refl),
+            Cl => compare_reg_legacy(address, Cl, rest, refl, λ _ => refl, refl),
+            Dl => compare_reg_legacy(address, Dl, rest, refl, λ _ => refl, refl),
+            Bl => compare_reg_legacy(address, Bl, rest, refl, λ _ => refl, refl),
+            _ => compare_reg_body(address, right, True, rest, refl),
+        },
+        CompareByteImm(address, immediate) => compare_imm_complete(address, immediate, rest),
+    }
+}

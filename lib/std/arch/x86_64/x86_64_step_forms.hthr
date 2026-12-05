@@ -12,6 +12,7 @@ import x86_64;
 import x86_64_block;
 import x86_64_fetch;
 import x86_64_data_read;
+import x86_64_memory_operand;
 import x86_64_fetched_code;
 import x86_64_store;
 import x86_64_stack;
@@ -341,9 +342,13 @@ fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<S
                                 True => decode_word_load_form(rex, modrm, tail),
                                 False => decode_dword_load_form(rex, modrm, tail),
                             },
-                            Inr(_) => match byte_bit3(rex) {
-                                True => Some(FormStore(StoreWord(WordStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
-                                False => Some(FormStore(StoreDword(DwordStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
+                            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x89)) {
+                                Inl(_) => match byte_bit3(rex) {
+                                    True => Some(FormStore(StoreWord(WordStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
+                                    False => Some(FormStore(StoreDword(DwordStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
+                                },
+                                // CMP byte [m] (38, 80 /7) is a memory form (x86_64_memory_operand).
+                                Inr(_) => None,
                             },
                         },
                     },
@@ -571,8 +576,12 @@ fn decode_emitted_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     }
 }
 
-fn foreign_step_of(found: Option<Instruction>) → Option<StepForm> {
-    match found { None => None, Some(instruction) => emitted_form(instruction) }
+fn memory_step_of(found: Option<MemoryForm>) → Option<StepForm> {
+    match found { None => None, Some(form) => Some(FormEmitted(EmitMemory(form))) }
+}
+
+fn foreign_step_of(found: Option<Instruction>, bytes: List<BitVec(8)>) → Option<StepForm> {
+    match found { None => memory_step_of(decode_memory(bytes)), Some(instruction) => emitted_form(instruction) }
 }
 
 // The emitted forms, then the leaf-code forms a foreign object's bytes use
@@ -580,7 +589,7 @@ fn foreign_step_of(found: Option<Instruction>) → Option<StepForm> {
 fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     match decode_emitted_step_form(bytes) {
         Some(form) => Some(form),
-        None => foreign_step_of(foreign_form(bytes)),
+        None => foreign_step_of(foreign_form(bytes), bytes),
     }
 }
 
@@ -640,9 +649,10 @@ theorem near_form_back(make: BitVec(32) → NearControl, displacement: BitVec(32
 }
 
 theorem foreign_step_complete(instruction: Instruction, rest: List<BitVec(8)>, foreign: instruction.foreign() = True,
-    unfolds: decode_step_form(canonical_bytes(instruction) ++ rest) = foreign_step_of(foreign_form(canonical_bytes(instruction) ++ rest))):
+    unfolds: decode_step_form(canonical_bytes(instruction) ++ rest) =
+        foreign_step_of(foreign_form(canonical_bytes(instruction) ++ rest), canonical_bytes(instruction) ++ rest)):
     decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
-    trans(unfolds, cong_fn(λ (found: Option<Instruction>) => foreign_step_of(found),
+    trans(unfolds, cong_fn(λ (found: Option<Instruction>) => foreign_step_of(found, canonical_bytes(instruction) ++ rest),
         foreign_form_complete(instruction, rest, foreign_propose_complete(instruction, rest, foreign))))
 }
 
@@ -803,7 +813,7 @@ theorem lea_rip_form_complete(lea: LeaRip, rest: List<BitVec(8)>):
 // reading is only known up to an equation.
 theorem emitted_step_complete(bytes: List<BitVec(8)>, form: StepForm, found: decode_emitted_step_form(bytes) = Some(form)):
     decode_step_form(bytes) = Some(form) {
-    j(sym(found), λ o _ => (match o { Some(f) => Some(f), None => foreign_step_of(foreign_form(bytes)) }) = Some(form), refl)
+    j(sym(found), λ o _ => (match o { Some(f) => Some(f), None => foreign_step_of(foreign_form(bytes), bytes) }) = Some(form), refl)
 }
 
 theorem indexed_word_load_emitted(load: IndexedWordLoad, rest: List<BitVec(8)>):
@@ -971,6 +981,58 @@ theorem stack_form_complete(form: StackForm, rest: List<BitVec(8)>):
     }
 }
 
+// A memory form's bytes pass the emitted and leaf-code forms by, with or
+// without their REX, once the address's ModRM is known.
+theorem memory_passes(rex: BitVec(8), body, rest: List<BitVec(8)>, needs: Bool,
+    with_rex: decode_step_form(Cons(rex, body ++ rest)) = memory_step_of(decode_memory(Cons(rex, body ++ rest))),
+    without: decode_step_form(body ++ rest) = memory_step_of(decode_memory(body ++ rest))):
+    decode_step_form(rex_if(needs, rex, body) ++ rest) = memory_step_of(decode_memory(rex_if(needs, rex, body) ++ rest)) {
+    match needs { True => with_rex, False => without }
+}
+
+theorem memory_form_passes(form: MemoryForm, rest: List<BitVec(8)>,
+    with_rex: decode_step_form(Cons(form.rex(), form.body() ++ rest)) = memory_step_of(decode_memory(Cons(form.rex(), form.body() ++ rest))),
+    without: decode_step_form(form.body() ++ rest) = memory_step_of(decode_memory(form.body() ++ rest))):
+    decode_step_form(form.bytes() ++ rest) = memory_step_of(decode_memory(form.bytes() ++ rest)) {
+    memory_passes(form.rex(), form.body(), rest, form.needs(), with_rex, without)
+}
+
+theorem memory_unfolds(form: MemoryForm, rest: List<BitVec(8)>):
+    decode_step_form(form.bytes() ++ rest) = memory_step_of(decode_memory(form.bytes() ++ rest)) {
+    match form {
+        ByteRead(sign, d, address) => match sign { _ => match address {
+            AtBase(base) => memory_form_passes(ByteRead(sign, d, AtBase(base)), rest, refl, refl),
+            AtLea(lea) => match lea {
+                BaseDisp8(base, x) => match base { _ => memory_form_passes(ByteRead(sign, d, AtLea(BaseDisp8(base, x))), rest, refl, refl) },
+                BaseDisp32(base, x) => match base { _ => memory_form_passes(ByteRead(sign, d, AtLea(BaseDisp32(base, x))), rest, refl, refl) },
+                _ => memory_form_passes(ByteRead(sign, d, AtLea(lea)), rest, refl, refl),
+            },
+        } },
+        CompareByteReg(address, right) => match address {
+            AtBase(base) => memory_form_passes(CompareByteReg(AtBase(base), right), rest, refl, refl),
+            AtLea(lea) => match lea {
+                BaseDisp8(base, x) => match base { _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(base, x)), right), rest, refl, refl) },
+                BaseDisp32(base, x) => match base { _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(base, x)), right), rest, refl, refl) },
+                _ => memory_form_passes(CompareByteReg(AtLea(lea), right), rest, refl, refl),
+            },
+        },
+        CompareByteImm(address, immediate) => match address {
+            AtBase(base) => memory_form_passes(CompareByteImm(AtBase(base), immediate), rest, refl, refl),
+            AtLea(lea) => match lea {
+                BaseDisp8(base, x) => match base { _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate), rest, refl, refl) },
+                BaseDisp32(base, x) => match base { _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate), rest, refl, refl) },
+                _ => memory_form_passes(CompareByteImm(AtLea(lea), immediate), rest, refl, refl),
+            },
+        },
+    }
+}
+
+theorem memory_form_complete(form: MemoryForm, rest: List<BitVec(8)>):
+    decode_step_form(form.bytes() ++ rest) = Some(FormEmitted(EmitMemory(form))) {
+    trans(memory_unfolds(form, rest),
+        cong_fn(λ (found: Option<MemoryForm>) => memory_step_of(found), decode_memory_complete(form, rest)))
+}
+
 theorem step_form_complete(form: StepForm, rest: List<BitVec(8)>):
     decode_step_form(step_form_bytes(form) ++ rest) = Some(form) {
     match form {
@@ -983,6 +1045,7 @@ theorem step_form_complete(form: StepForm, rest: List<BitVec(8)>):
             EmitDwordLoad(load) => dword_load_form_complete(load, rest),
             EmitShort(control) => short_form_complete(control, rest),
             EmitNear(control) => near_form_complete(control, rest),
+            EmitMemory(memory) => memory_form_complete(memory, rest),
         },
         FormStore(store) => store_form_complete(store, rest),
         FormSyscall => refl,

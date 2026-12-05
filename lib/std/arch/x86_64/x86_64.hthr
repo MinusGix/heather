@@ -2885,7 +2885,7 @@ fn propose_rex(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruc
                         None => None,
                         Some(kind) => match modrm_direct(modrm) {
                             True => Some(ExtendRex(kind, byte_bit3(rex), modrm_reg(rex, modrm), modrm_rm(rex, modrm))),
-                            // A memory source is a step form of its own (`ByteRead`, x86_64_data_read).
+                            // A memory source is a step form of its own (`MemoryForm`, x86_64_memory_operand).
                             False => None,
                         },
                     },
