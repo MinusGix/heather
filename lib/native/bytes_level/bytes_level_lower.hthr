@@ -743,6 +743,14 @@ theorem store_ref_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
 
 // An offset's meaning at the valuation: `place` holds a reference's address,
 // and `output` the address `amount` bytes on in its block.
+// A new block: the reference at `output` is to the heap's next block, and
+// the heap after is the one before with that block made from the words'
+// values (`Heap::alloc`).
+fn Allocs(spans: Spans, values: Valuation(), before, after: Heap, output, length, fill: Nat) → Type {
+    (values(64, output) = Loc(before.blocks.len(), 0).address(spans)) ∧
+        (after = before.alloc(fill_block(low_bytes(1, values(64, fill)), values(64, length).toNat())))
+}
+
 fn Offsets(spans: Spans, values: Valuation(), output, place, amount: Nat) → Type {
     Exists<Loc>(λ loc => (values(64, place) = loc.address(spans)) ∧
         (values(64, output) = Loc(loc.block, loc.offset + values(64, amount).toNat()).address(spans)))
@@ -1127,6 +1135,7 @@ fn Instr::Holds(self instr: Instr, spans: Spans, blocks: Blocks, values: Valuati
         Offset(output, place, amount) => Offsets(spans, values, output, place, amount) ∧ (after = before),
         Copy(target, source, length) => Exists<Loc>(λ to => (values(64, target) = to.address(spans)) ∧ Exists<Loc>(λ from =>
             (values(64, source) = from.address(spans)) ∧ (before.copy(blocks.written, to, from, values(64, length).toNat()) = Some(after)))),
+        Alloc(output, length, fill) => Allocs(spans, values, before, after, output, length, fill),
     }
 }
 
@@ -1141,6 +1150,9 @@ fn Instr::emit(self instr: Instr, saves: Nat, prog: Prog, file: File, placement:
         StoreRef(place, value) => emit_store_ref_at(prog, file, place, value, placement, names),
         Offset(output, place, amount) => emit_word_nodes(saves, prog, file, [Add(64, output, place, amount)], placement, names),
         Copy(_, _, _) => None,
+        // A new block is not lowered yet: the lowering's spans are fixed at
+        // entry (issues/owned-io-fresh-buffers.md, Stage 5).
+        Alloc(_, _, _) => None,
     }
 }
 
@@ -1187,6 +1199,7 @@ theorem Instr::emit_emits<M>(self instr: Instr, saves: Nat, site: Site<M>, laid:
                 emit_word_nodes_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, [Add(64, output, place, amount)], placement, names,
                     before))),
         Copy(_, _, _) => trivial,
+        Alloc(_, _, _) => trivial,
     }
 }
 
@@ -1581,6 +1594,31 @@ theorem copy_holds(target, source, length: Nat, blocks: Blocks, spans: Spans, va
     }
 }
 
+theorem alloc_holds(output, length, fill: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
+    checked: Instr::Alloc(output, length, fill).check(kinds) = Some(bound),
+    stepped: Instr::Alloc(output, length, fill).step(blocks, c) = Some(after),
+    agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound)):
+    Allocs(spans, values, c.memory, after.memory, output, length, fill) {
+    let loc = Loc(c.memory.blocks.len(), 0);
+    let e: (Config(c.locals.set_ref(output, loc), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io) = after) =
+        Option::some_inj(Config(c.locals.set_ref(output, loc), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io), after, stepped);
+    match ok: has_kind(kinds, length, WordKind) && has_kind(kinds, fill, WordKind) {
+        False => absurd(j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, ref_id(output)) }) = Some(bound), checked)),
+        True => {
+            let bind: (bind_kind(kinds, ref_id(output)) = Some(bound)) =
+                j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, ref_id(output)) }) = Some(bound), checked);
+            let parts = Bool::and_true_parts(has_kind(kinds, length, WordKind), has_kind(kinds, fill, WordKind), ok);
+            let wl: (values(64, length) = c.locals.word(length)) = c.locals.agrees_word(spans, values, kinds, length, parts.left, agrees, 64);
+            let wf: (values(64, fill) = c.locals.word(fill)) = c.locals.agrees_word(spans, values, kinds, fill, parts.right, agrees, 64);
+            let at: (values(64, output) = loc.address(spans)) =
+                after.locals.ref_set(spans, values, bound, output, bind_kind_has(ref_id(output), kinds, bound, bind), later, c.locals, loc,
+                    cong_fn<Config, Locals>(λ y => y.locals, e));
+            ⟨at, trans(cong_fn<Config, Heap>(λ y => y.memory, sym(e)),
+                eq2(λ (a: BitVec(64)) (b: BitVec(64)) => c.memory.alloc(fill_block(low_bytes(1, a), b.toNat())), sym(wf), sym(wl)))⟩
+        },
+    }
+}
+
 // Every node: its step, where the valuation agrees before and after, is
 // its meaning.
 theorem Instr::holds_of(self instr: Instr, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
@@ -1595,6 +1633,7 @@ theorem Instr::holds_of(self instr: Instr, blocks: Blocks, spans: Spans, values:
         StoreRef(place, value) => store_ref_holds(place, value, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
         Offset(output, place, amount) => offset_holds(output, place, amount, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
         Copy(target, source, length) => copy_holds(target, source, length, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
+        Alloc(output, length, fill) => alloc_holds(output, length, fill, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
     }
 }
 

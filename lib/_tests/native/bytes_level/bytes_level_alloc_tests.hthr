@@ -1,0 +1,130 @@
+// Probes of the bytes level's new block (`Alloc`,
+// lib/native/bytes_level/bytes_level.hthr; issues/owned-io-fresh-buffers.md,
+// Stage 3), each beside its control: a block made at the heap's block count,
+// filled with a word's low byte and read back; a byte past it stuck; two in
+// a row at the next two numbers; a store into it where the run may write
+// it, stuck where it may not; validity's kinds; the renaming theorem's
+// premise (`Program::allocates`); a canonical heap kept; and the lowering
+// refusing the node (no compiled program changes until Stage 5).
+import bytes_level::{run};
+import bytes_memory;
+import bytes_level_canonical;
+import bytes_level_lower;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_lower;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// Two blocks of four zero bytes: the next block made is block 2.
+fn heap0() → Heap { Heap([List::replicate(BitVec::zero(), 4), List::replicate(BitVec::zero(), 4)], [], []) }
+
+fn everywhere() → Blocks { Blocks(λ (_: Nat) => True) }
+
+// Only block 0 may be written.
+fn only_first() → Blocks { Blocks(λ (b: Nat) => b.same(0)) }
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn go(p: Program, blocks: Blocks) → Ran<Answer> { run(p, blocks, 8, 0, [], heap0(), io0()) }
+
+fn answer_word(o: Ran<Answer>, i: Nat) → Option<Nat> {
+    match o { Done(a) => match a.words.nth(i) { None => None, Some(v) => match v { Word(w) => Some(w.toNat()), Ref(_) => None } }, Exited(_, _) => None,
+        Going(_) => None, Stuck(_) => None }
+}
+
+fn answer_loc(o: Ran<Answer>, i: Nat) → Option<Loc> {
+    match o { Done(a) => match a.words.nth(i) { None => None, Some(v) => match v { Word(_) => None, Ref(loc) => Some(loc) } }, Exited(_, _) => None,
+        Going(_) => None, Stuck(_) => None }
+}
+
+fn answer_block(o: Ran<Answer>, b: Nat) → Option<List<BitVec(8)>> {
+    match o { Done(a) => Some(a.heap.bytes(b)), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn stuck(o: Ran<Answer>) → Bool { match o { Done(_) => False, Exited(_, _) => False, Going(_) => False, Stuck(_) => True } }
+
+fn one(body: Body, results: List<Typed>) → Program { Program([Routine([], body, results)]) }
+
+// ---------------------------------------------------------------------------
+// A block made, filled, read
+
+// Five bytes, each the low byte of 0x1ff; byte `at` loaded.
+fn filled(at: Nat) → Program {
+    one(Leaf([Compute(Const(64, 0, 5)), Compute(Const(64, 1, 0x1ff)), Alloc(2, 0, 1), Compute(Const(64, 3, at)), Offset(4, 2, 3), Load(1, 64, 5, 4)]),
+        [word_id(5)])
+}
+
+theorem filled_reads(): answer_word(go(filled(3), everywhere()), 0) = Some(255) { refl }
+
+theorem filled_block(): answer_block(go(filled(0), everywhere()), 2) = Some(List::replicate(BitVec::ofNat(255), 5)) { refl }
+
+// Control: byte 5 is past the block's five.
+theorem filled_past_stuck(): stuck(go(filled(5), everywhere())) = True { refl }
+
+// The reference is to block 2, the heap's count, at offset zero; a second
+// block is block 3.
+fn made_two() → Program {
+    one(Leaf([Compute(Const(64, 0, 3)), Compute(Const(64, 1, 0)), Alloc(2, 0, 1), Alloc(3, 0, 1)]), [ref_id(2), ref_id(3)])
+}
+
+theorem made_at_count(): answer_loc(go(made_two(), everywhere()), 0) = Some(Loc(2, 0)) { refl }
+theorem made_next(): answer_loc(go(made_two(), everywhere()), 1) = Some(Loc(3, 0)) { refl }
+
+// An empty block is made too (a zero count).
+fn made_empty() → Program { one(Leaf([Compute(Const(64, 0, 0)), Alloc(1, 0, 0)]), [ref_id(1)]) }
+
+theorem made_empty_at_count(): answer_loc(go(made_empty(), everywhere()), 0) = Some(Loc(2, 0)) { refl }
+theorem made_empty_block(): answer_block(go(made_empty(), everywhere()), 2) = Some(Nil) { refl }
+
+// ---------------------------------------------------------------------------
+// Stores into it: as into any block, only where the run may write
+
+fn store_back() → Program {
+    one(Leaf([Compute(Const(64, 0, 4)), Compute(Const(64, 1, 0)), Alloc(2, 0, 1), Compute(Const(64, 3, 7)), Store(1, 64, 2, 3), Load(1, 64, 4, 2)]),
+        [word_id(4)])
+}
+
+theorem stored_back(): answer_word(go(store_back(), everywhere()), 0) = Some(7) { refl }
+
+// Control: the run may not write block 2.
+theorem store_unwritable_stuck(): stuck(go(store_back(), only_first())) = True { refl }
+
+// ---------------------------------------------------------------------------
+// Validity: the length and the fill are words; the output a reference
+
+theorem filled_valid(): (filled(3)).valid() = True { refl }
+
+// Control: a reference as the length.
+theorem ref_length_refused(): (Program([Routine([ref_id(0)], Leaf([Compute(Const(64, 1, 0)), Alloc(2, 0, 1)]), [])])).valid() = False { refl }
+
+// Control: the output read as a word.
+theorem output_as_word_refused(): (one(Leaf([Compute(Const(64, 0, 4)), Alloc(1, 0, 0), Compute(Move(64, 2, 1))]), [])).valid() = False { refl }
+
+// ---------------------------------------------------------------------------
+// The renaming theorem's premise, and a canonical heap kept
+
+theorem filled_allocates(): (filled(3)).allocates() = True { refl }
+
+theorem no_alloc_placeless(): (one(Leaf([Compute(Const(64, 0, 4))]), [word_id(0)])).allocates() = False { refl }
+
+theorem heap0_canonical(): heap0().Canonical() { ⟨trivial, λ c i never => absurd(never)⟩ }
+
+theorem filled_canonical(a: Answer, ran: go(filled(3), everywhere()) = Done(a)): a.heap.Canonical() {
+    run_canonical(filled(3), everywhere(), 8, 0, [], heap0(), io0(), heap0_canonical(), a, ran)
+}
+
+// ---------------------------------------------------------------------------
+// The lowering refuses the node: its spans are fixed at entry (Stage 5)
+
+theorem alloc_not_lowered(): (Instr::Alloc(2, 0, 1)).emit(0, Start, File::empty(), [], 0) = None { refl }
+
+// Control: an offset, its neighbour in the leaf, is lowered.
+theorem offset_lowered(): ((Instr::Offset(4, 2, 3)).emit(0, Start, File::empty().write(Rdi, Some(Held(2, Word))).write(Rsi, Some(Held(3, Word))),
+    [Into(Rax)], 0)).is_some() = True { refl }

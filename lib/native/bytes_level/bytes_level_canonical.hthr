@@ -2,7 +2,7 @@
 // (docs/language/ownership-design.md §17.6; issues/bytes-level-language.md):
 // from a heap in which every reference's eight bytes and every undefined
 // byte are zero, every heap a run answers is such a heap, at every fuel
-// (`run_canonical`). Each store, copy and system call keeps it
+// (`run_canonical`). Each store, copy, new block and system call keeps it
 // (bytes_memory's `Heap::put_canonical` and its corollaries), and a run is
 // those steps, its calls answered by callees that keep it too
 // (`KeepsCanonical`), fuel by fuel as `run_renames` is proved.
@@ -104,6 +104,7 @@ theorem Instr::step_canonical(self instr: Instr, blocks: Blocks, c: Config, cano
                 every_answer_of(canonical_heap, c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()),
                     λ after copied => c.memory.copy_canonical(blocks.written, to, from, c.locals.word(length).toNat(), after, copied, canonical)),
                 λ m h => h))),
+        Alloc(_, length, fill) => c.memory.alloc_canonical(alloc_bytes(c.locals, length, fill), canonical),
     }
 }
 

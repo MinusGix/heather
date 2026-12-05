@@ -87,6 +87,7 @@ fn Instr::binds(self instr: Instr) → Option<Typed> {
         StoreRef(_, _) => None,
         Offset(output, _, _) => Some(ref_id(output)),
         Copy(_, _, _) => None,
+        Alloc(output, _, _) => Some(ref_id(output)),
     }
 }
 
@@ -498,6 +499,8 @@ theorem Instr::step_shape(self instr: Instr, blocks: Blocks, c, after: Config, s
                 λ (m: Heap) => Some(Config(c.locals, m, c.io)), after, second.proof.right);
             sym(cong_fn<Config, Locals>(λ y => y.locals, Option::some_inj(Config(c.locals, third.witness, c.io), after, third.proof.right)))
         },
+        Alloc(output, length, fill) => Exists(Loc(c.memory.blocks.len(), 0), sym(cong_fn<Config, Locals>(λ y => y.locals,
+            Option::some_inj(Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io), after, stepped)))),
     }
 }
 
@@ -523,6 +526,7 @@ theorem Instr::check_shape(self instr: Instr, kinds, bound: List<Typed>, checked
             checked),
         Copy(target, source, length) =>
             when_ok_some(has_kind(kinds, target, RefKind) && (has_kind(kinds, source, RefKind) && has_kind(kinds, length, WordKind)), kinds, bound, checked),
+        Alloc(output, length, fill) => bind_when(has_kind(kinds, length, WordKind) && has_kind(kinds, fill, WordKind), kinds, bound, ref_id(output), checked),
     }
 }
 
@@ -1506,6 +1510,8 @@ theorem Instr::step_io(self instr: Instr, blocks: Blocks, c, after: Config, step
                 λ (m: Heap) => Some(Config(c.locals, m, c.io)), after, second.proof.right);
             sym(cong_fn<Config, Io>(λ y => y.io, Option::some_inj(Config(c.locals, third.witness, c.io), after, third.proof.right)))
         },
+        Alloc(output, length, fill) => sym(cong_fn<Config, Io>(λ y => y.io,
+            Option::some_inj(Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io), after, stepped))),
     }
 }
 

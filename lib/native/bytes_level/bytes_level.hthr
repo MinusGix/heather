@@ -16,13 +16,15 @@
 //   a run answers.
 // - Nodes (`Instr`): a FunctionIR node that touches no buffer (`Compute`),
 //   and through a reference a load and a store of 1, 2, 4 or 8 bytes, a
-//   load and a store of a reference, an offset, and a typed range copy. A
+//   load and a store of a reference, an offset, a typed range copy, and a
+//   new block (`Alloc`: at the heap's block count, filled with a byte). A
 //   word id has a view at every width (FunctionIR's valuation), and the
 //   views are independent in general, so a word's load and store each name
 //   the view they use (`view_word`, `view_ok`). No
 //   node names a buffer by number. Each memory node is one of
 //   bytes_memory's operations, so where it answers is that operation's
-//   site fact.
+//   site fact. `Alloc` never fails: level 2's `Fresh` does not, and only
+//   the machine runs out (issues/owned-io-fresh-buffers.md, design R).
 // - Regions (`Body`): a leaf of nodes, a sequence, a branch on a one-bit
 //   word, a call, a loop, a system call (`Sys`) and an exit. A loop is a
 //   plain loop: no bound; its first pass runs at the loop's fuel and each
@@ -169,7 +171,17 @@ inductive Instr {
     // The `length` bytes at `source`, references and undefined bytes and
     // all, written at `target`.
     Copy(target: Nat, source: Nat, length: Nat),
+    // A new block of `length` bytes, each the low byte of `fill` (as a
+    // one-byte store writes it), all defined and holding no reference, at
+    // the heap's block count; its reference, at offset zero, at `output`
+    // (issues/owned-io-fresh-buffers.md, Stage 3). The one node that picks
+    // a block: a run of a program with one is not placeless
+    // (`Program::allocates`, bytes_level_renames).
+    Alloc(output: Nat, length: Nat, fill: Nat),
 }
+
+// The block a node makes: `length` copies of the fill's low byte.
+fn alloc_bytes(l: Locals, length, fill: Nat) → List<BitVec(8)> { fill_block(low_bytes(1, l.word(fill)), l.word(length).toNat()) }
 
 // A node's effect: it changes the ids and memory, never the world, and
 // where it has no meaning there is none.
@@ -191,6 +203,8 @@ fn Instr::step(self instr: Instr, blocks: Blocks, c: Config) → Option<Config> 
             Some(Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io))),
         Copy(target, source, length) => c.locals.refs(target).and_then(λ (to: Loc) => c.locals.refs(source).and_then(λ (from: Loc) =>
             c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))))),
+        Alloc(output, length, fill) =>
+            Some(Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io)),
     }
 }
 
@@ -632,6 +646,10 @@ fn Instr::check(self instr: Instr, kinds: List<Typed>) → Option<List<Typed>> {
         },
         Copy(target, source, length) =>
             when_ok(has_kind(kinds, target, RefKind) && (has_kind(kinds, source, RefKind) && has_kind(kinds, length, WordKind)), kinds),
+        Alloc(output, length, fill) => match has_kind(kinds, length, WordKind) && has_kind(kinds, fill, WordKind) {
+            False => None,
+            True => bind_kind(kinds, ref_id(output)),
+        },
     }
 }
 
@@ -721,6 +739,34 @@ fn routines_valid(signatures: Nat → Option<Signature>, routines: List<Routine>
 
 // Each routine valid over every routine's signature.
 fn Program::valid(self p: Program) → Bool { routines_valid(program_signatures(p.routines), p.routines) }
+
+// ---------------------------------------------------------------------------
+// Whether a program makes a block
+
+// An `Alloc` names no block, but the block it makes is the heap's next by
+// number, so a run of a program with one reads the numbering: the
+// placeless theorem (bytes_level_renames) is for programs with none.
+fn Instr::allocates(self instr: Instr) → Bool { match instr { Alloc(_, _, _) => True, _ => False } }
+
+fn instrs_allocate(instrs: List<Instr>) → Bool { match instrs { Nil => False, Cons(instr, rest) => instr.allocates() || instrs_allocate(rest) } }
+
+fn Body::allocates(self body: Body) → Bool {
+    match body {
+        Leaf(instrs) => instrs_allocate(instrs),
+        Seq(first, rest) => first.allocates() || rest.allocates(),
+        Branch(_, yes, no) => yes.allocates() || no.allocates(),
+        Call(_, _, _) => False,
+        Loop(_, _, inner, _, _, _) => inner.allocates(),
+        Sys(_) => False,
+        Exit(_) => False,
+    }
+}
+
+fn routines_allocate(routines: List<Routine>) → Bool {
+    match routines { Nil => False, Cons(routine, rest) => routine.body.allocates() || routines_allocate(rest) }
+}
+
+fn Program::allocates(self p: Program) → Bool { routines_allocate(p.routines) }
 
 // ---------------------------------------------------------------------------
 // The deepest chain of calls a run enters (docs/language/ownership-design.md
