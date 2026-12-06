@@ -277,8 +277,20 @@ pub(crate) fn load_prefix_and_modules(
 
     let Some(d) = daemon else {
         let (mut elab, mut session) = make_fresh(None)?;
+        let mod_refs: Vec<&loader::Module> = modules.iter().map(|(m, _, _)| m).collect();
+        session.expect_modules(&mod_refs);
         let mut warnings = Vec::new();
-        check_range(&mut elab, &mut session, 0..modules.len(), &mut warnings, err)?;
+        for idx in 0..modules.len() {
+            let (module, profile, is_bundled) = &modules[idx];
+            let warns = if *is_bundled {
+                check_module_to_warnings(&mut elab, &mut session, module, *profile, err)?
+            } else {
+                check_file_to_warnings(&mut elab, &mut session, module, *profile, err)?
+            };
+            if !warns.is_empty() {
+                warnings.push((idx, warns));
+            }
+        }
         return Ok((elab, session));
     };
 
@@ -580,6 +592,12 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
     let store = Arc::new(store);
     elab.set_gate(Arc::clone(&store) as Arc<dyn heather_elab::gate::KernelGate>);
     let mut session = SemanticSession::new(Some(dir)).with_freshness(freshness);
+    let mut all_mods: Vec<&loader::Module> = support.modules.iter().collect();
+    for module in &closure {
+        all_mods.push(module);
+        if through.as_deref() == Some(module.name.as_str()) { break; }
+    }
+    session.expect_modules(&all_mods);
     for module in &support.modules {
         check_module(&mut elab, &mut session, module)?;
     }
@@ -1023,6 +1041,8 @@ fn compile_in(
         let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+        let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
+        session.expect_modules(&mod_refs);
         for (module, profile, is_bundled) in &to_load {
             if *is_bundled {
                 check_module_to(&mut elab, &mut session, module, *profile, err)?;
