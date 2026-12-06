@@ -344,6 +344,14 @@ be keyed by the first's.) The words read back from the stream are held once
 each (`bv_tails`, `bv_backs_from`): spelled out per bridge, they were cubic
 in the atoms, past the host's read budget at twenty atoms.
 
+Sharing brings the blast under budget, but it doesn't make the refutation
+cheap. `set_ctrl_byte(w, 2, b) = set_ctrl_byte_at(w, b, 2)` reads 13,632 bits
+plain. Shared, it is under budget with 18 definitions, but its LRAT pieces
+(about 17k clauses) need up to 1.4× the kernel's per-piece fuel, and it
+hadn't finished after more than 17 minutes. Bit count is not what limits a
+shared claim; checking the proof in the kernel is
+(`issues/bv-decide-literal-cost.md`).
+
 ## Open
 
 - A word chosen by an `if` inside a word operation is decided by the
