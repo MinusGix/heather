@@ -79,7 +79,8 @@ tracked in `issues/foreign-binary-contracts.md`.
          │                              x86-64 GCC ISA Pack:
          │                                ├── D2 straight-line leaves (✓ 17/18 Ubuntu GCC -O2 leaves)
          │                                ├── D2b byte scans (✓ memory MOVZX/MOVSX + CMP r8/imm8, R8D–R15D, NOPs)
-         │                                ├── Next: ADC/SBB, word/RIP-relative memory operands, 64-bit ALU on memory
+         │                                ├── D2c census pack (✓ 32-bit imm/shift/NOT/NEG, byte CMP/TEST, IMUL imm: 9 → 18 of 39 GCC 13 lib/-shaped leaves lift)
+         │                                ├── Next: memory ALU operands, ADC/SBB, the 66 prefix, word MOVZX, LEA32 (the census's remaining ranks)
          │                                └── Later: SSE/AVX, Linux-kernel ABI (-mno-red-zone)
          │                                      │
          └──────────────┬───────────────────────┘
@@ -87,7 +88,7 @@ tracked in `issues/foreign-binary-contracts.md`.
              [Equivalence & Bug-Finding]
                ├── Mode 1 (Spec-in-the-Middle):
                │     ├── Straight-line leaf (D3 ✓: max_u64 closed in 1 line by bv_decide + auto counterexample witness, PR #927)
-               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes, PR #929; GCC's rotated memchr-shaped first_index meets D0 memchr8 over the x86_64_loop_runs leaf layer; next adler32, invariant inference)
+               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes, PR #929; GCC's rotated memchr-shaped first_index meets D0 memchr8 over the x86_64_loop_runs leaf layer; GCC's strlen meets memchr8(xs, 0) by the x86_64_walk tactic, no offsets named; next adler32's proof, invariant inference)
                │     └── Automated counterexamples (✓ straight-line via bv_decide; next concrete-run loop witnesses)
                ├── Mode 2 (DDEC / Semantic Program Alignment, D4):
                │     └── Trace-guided cutpoint invariants + CEGAR for complex C functions without hand-written specs
@@ -96,9 +97,9 @@ tracked in `issues/foreign-binary-contracts.md`.
 ```
 
 ### Status Snapshot
-- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929; then GCC's rotated two-exit `first_index` meets D0's `owned fn memchr8` through `x86_64_loop_runs.hthr`'s reusable leaf layer, zero axioms, inverted-compare control refused), D5 explorer (`heather audit-obj <file.o | dir>`: proved only where a declared proof checks with `--deny-axioms` over the bytes, lifted reported as bytes only, a gray census of relocations / unmodelled opcodes / ABI features / external jumps, and a model & trust-boundary footer; table, `--json`, `--tsv`).
+- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929; then GCC's rotated two-exit `first_index` meets D0's `owned fn memchr8` through `x86_64_loop_runs.hthr`'s reusable leaf layer, zero axioms, inverted-compare control refused), D5 explorer (`heather audit-obj <file.o | dir>`: proved only where a declared proof checks with `--deny-axioms` over the bytes, lifted reported as bytes only, a gray census of relocations / unmodelled opcodes / ABI features / external jumps, and a model & trust-boundary footer; table, `--json`, `--tsv`), D2c (a 39-routine GCC 13 census drives 32-bit immediate/shift/unary, byte CMP/TEST and IMUL-imm forms: 18 lift, 21 stay gray by first refusal) and the `x86_64_walk` tactic (GCC's `strlen` proved drop-in against `memchr8` without naming an item's offset; newline variant refused).
 - **Next unlocks:**
-  - Invariant inference for the leaf layer (D4), so a new layout needs no hand-written loop proof; `adler32` (needs ADC-free GCC output or ADC/SBB) and 64-bit IMUL/memory ALU forms (`audit-obj`'s census ranks them).
+  - Invariant inference for the leaf layer (D4), so a new layout needs no hand-written loop proof (the walk tactic already removes offsets and items); the census's remaining gray ranks: memory ALU operands, ADC/SBB, the 66 prefix, word MOVZX, LEA32.
   - Concrete-run counterexamples for loops (the explorer's Bug-Refuted class: a buggy loop is refused structurally today, not with a witness).
   - Composing Anchor A's `EndToEnd` with Anchor B's `Site::Returns`/`Wp` into a single byte-to-byte theorem, and scaling to real Linux `lib/` & `crypto/` `.o`s.
 
@@ -156,6 +157,6 @@ Work advancing **multiple** trees simultaneously right now:
 
 1. **`Fresh` Stage 5 landed** (`issues/owned-io-fresh-buffers.md`: arena escape, `Alloc` emission, the arena's bytes-level and start statements, ELF arena `--arena`, certified self-allocating `echo_fresh`); and the arena's composed `EndToEndArena` (`issues/owned-fresh-arena-end-to-end.md`) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
 2. **Widen the `bytes_level` optimizer now wired into `compile-owned`** (`bytes_level_replay.hthr` / `bytes_level_search.hthr`: branch facts, pruning and CSE landed; next facts into loop bodies and LICM hoisting, CSE modulo constants, plus `FunctionIR` cutover prep) — makes `bytes_level` a real optimizing backend for every `owned fn`.
-3. ✓ **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — landed: `x86_64_loop_runs.hthr`'s leaf layer (frame, RETs, decided JCCs, item-then-rest steps) proves GCC's rotated `first_index` meets `memchr8`; `heather audit-obj` reports Proved / Lifted (bytes only) / Gray with a census and the model's trust boundary. Next here: D4 invariant inference and loop counterexamples.
+3. ✓ **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — landed: `x86_64_loop_runs.hthr`'s leaf layer (frame, RETs, decided JCCs, item-then-rest steps) proves GCC's rotated `first_index` meets `memchr8`; `heather audit-obj` reports Proved / Lifted (bytes only) / Gray with a census and the model's trust boundary. Then D2c (a GCC 13 census of 39 leaf routines; its top blockers modelled, 9 → 18 lifted) and the `x86_64_walk` tactic (GCC's `strlen` proved drop-in, shown so by `audit-obj --proofs`). Next here: D4 invariant inference, loop counterexamples, the census's memory-operand ranks.
 4. ✓ **Small fixed stack arrays + verified pure-`owned fn` checksum drop-in `.o`** (`issues/owned-div-rem-and-stack-arrays.md` Part 2): `List::on_stack(v, N)` heading an entry's body, carved by the `.s` shim; `crc32` (examples/owned-native/crc.hthr) proved against the bitwise CRC-32 with no axioms and linked behind zlib's signature. Next: arrays in callees and recursion, SHA-256's schedule on the stack.
 5. *(Queued right after #1 & #2)* **Move `blackboard`/`grind` onto `Snapshot` + reflected solver cores compiled via `crates/linked`**, alongside **intricate verified high-performance data structures & algorithms**.

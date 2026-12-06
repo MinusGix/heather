@@ -276,6 +276,17 @@ fn Instruction::written(self instruction: Instruction) → Written {
         },
         // Padding.
         Nop(_) => Nothing,
+        // Stage D2c's leaf-code forms: an immediate ALU writes its register
+        // and the flags (CMP only the flags); a shift or rotate, a NEG and
+        // an IMUL write the flags too (or leave them undefined), a NOT only
+        // its register; the byte compares and tests only the flags.
+        Alu32RI8(op, _, _) => match op { ImmCmp => Status, _ => RegisterAndStatus },
+        Alu32RI32(op, _, _) => match op { ImmCmp => Status, _ => RegisterAndStatus },
+        Shift32(_, _, _) => RegisterAndStatus,
+        Unary32(op, _) => match op { Not32 => Register, Neg32 => RegisterAndStatus },
+        Byte8RR(_, _) => Status,
+        CmpR8I(_, _) => Status,
+        Imul32RI(_, _) => RegisterAndStatus,
     }
 }
 
@@ -291,6 +302,10 @@ fn every_instruction() → List<Instruction> {
         Endbr64, Lea(Rax, BaseDisp8(MRax, BitVec::ofNat(0))), Cmov(E, Rax, Rax), Alu32Low(Xor32, Eax, Eax),
         MovRI32Low(Eax, BitVec::ofNat(0)), TestRI32(Rax, BitVec::ofNat(0)), Test32RI(Rax, BitVec::ofNat(0)),
         TestRI8(Al, BitVec::ofNat(0)), ExtendRex(ZeroByte, False, Rax, Rax), ExtendLow(ZeroByte, Eax, Eax), Movsxd(Rax, Rax),
-        Alu32Rex(Add32, R8, Rax), Nop(Nop1)]
+        Alu32Rex(Add32, R8, Rax), Nop(Nop1),
+        Alu32RI8(ImmAdd, R32Low(Eax), BitVec::ofNat(0)), Alu32RI32(ImmAnd, R32Low(Ecx), BitVec::ofNat(0)),
+        Shift32(Shr32, R32Low(Eax), ByImm(BitVec::ofNat(1))), Unary32(Neg32, R32Low(Eax)),
+        Byte8RR(Cmp8, R32LowPair(Eax, Ecx)), CmpR8I(R32Low(Eax), BitVec::ofNat(0)),
+        Imul32RI(R32LowPair(Eax, Eax), BitVec::ofNat(3))]
 }
-theorem inventory_size(): every_instruction().len() = 39 { refl }
+theorem inventory_size(): every_instruction().len() = 46 { refl }

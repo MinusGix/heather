@@ -382,6 +382,32 @@ inductive ExtendKind { ZeroByte, ZeroWord, SignByte, SignWord }
 // write them.
 inductive NopForm { Nop1, Nop2, Nop3, Nop4, Nop5, Nop6, Nop7, Nop8, Nop9, Nop10, Nop11 }
 
+// The register operands of the stage D2c forms (the census,
+// docs/native/verified-drop-in-equivalence-design.md §6.1), whose REX is
+// optional. `R32Low` is EAX–EDI with no REX: as a byte operand, codes 100
+// to 111 there are AH, CH, DH and BH, as `ExtendLow`'s. `R32Rex` is any
+// register under a REX without W (0100 0R0B), which is how R8D–R15D and
+// SPL–DIL, R8B–R15B are named. The REX is written whenever the operand is
+// `R32Rex`, so each constructor keeps one encoding; the GNU assembler's is
+// `R32Low` where no register needs a REX, and the lifter reads whichever
+// the bytes carry.
+inductive Reg32 { R32Low(register: Gpr32Low), R32Rex(register: Gpr) }
+// Two such registers, ModRM.r/m first, then ModRM.reg.
+inductive Regs32 { R32LowPair(rm: Gpr32Low, reg: Gpr32Low), R32RexPair(rm: Gpr, reg: Gpr) }
+
+// 83 /digit ib and 81 /digit id at 32 bits: ADD /0, OR /1, AND /4, SUB /5,
+// XOR /6 and CMP /7. ADC /2 and SBB /3, which read CF, are not modelled.
+inductive ImmOp { ImmAdd, ImmOr, ImmAnd, ImmSub, ImmXor, ImmCmp }
+// C1, D1 and D3 at 32 bits: ROL /0, SHL /4, SHR /5, SAR /7. ROR by an
+// immediate is `RorRI32`.
+inductive Rot32Op { Rol32, Shl32, Shr32, Sar32 }
+// A 32-bit shift's count: an imm8 (C1), one (D1) or CL (D3).
+inductive Count32 { ByImm(immediate: BitVec(8)), ByOne, ByCl }
+// F7 /2 and /3.
+inductive Unary32Op { Not32, Neg32 }
+// CMP r/m8, r8 (38 /r) and TEST r/m8, r8 (84 /r).
+inductive Byte8Op { Cmp8, Test8 }
+
 fn ExtendKind::opcode(self kind: ExtendKind) → BitVec(8) {
     match kind { ZeroByte => BitVec::ofNat(0xb6), ZeroWord => BitVec::ofNat(0xb7), SignByte => BitVec::ofNat(0xbe), SignWord => BitVec::ofNat(0xbf) }
 }
@@ -492,6 +518,32 @@ inductive Instruction {
     // 66 90, 0F 1F /0 with its memory operand never read): no effect on
     // the registers or flags. Compilers pad loop heads with them.
     Nop(form: NopForm),
+    // The GCC -O2 register forms of stage D2c, by the census's count
+    // (docs/native/verified-drop-in-equivalence-design.md §6.1).
+    // OP r/m32, imm8 (83 /digit ib): the imm8 sign-extended to 32 bits, the
+    // result zero-extended into the destination, or (CMP) the flags only.
+    Alu32RI8(op: ImmOp, destination: Reg32, immediate: BitVec(8)),
+    // OP r/m32, imm32 (81 /digit id; EAX in the accumulator form the GNU
+    // assembler writes, 05, 0D, 25, 2D, 35 or 3D id).
+    Alu32RI32(op: ImmOp, destination: Reg32, immediate: BitVec(32)),
+    // ROL, SHL, SHR or SAR r/m32 by an imm8 (C1), one (D1) or CL (D3): the
+    // low half shifted by the count masked to five bits, zero-extended
+    // (written at a masked count of zero too, as `RorRI32`'s). The model
+    // leaves all six flags undefined, as `ShiftCl`'s: the processor keeps
+    // them at a masked count of zero and otherwise defines some, so this
+    // admits every run it makes.
+    Shift32(op: Rot32Op, destination: Reg32, count: Count32),
+    // NOT r/m32 (F7 /2), the flags kept; NEG r/m32 (F7 /3), the flags of
+    // 0 - x (CF set exactly when x is not zero).
+    Unary32(op: Unary32Op, destination: Reg32),
+    // CMP r/m8, r8 (38 /r) and TEST r/m8, r8 (84 /r): the flags only.
+    Byte8RR(op: Byte8Op, operands: Regs32),
+    // CMP r/m8, imm8 (80 /7 ib; AL by 3C ib): the flags only.
+    CmpR8I(left: Reg32, immediate: BitVec(8)),
+    // IMUL r32, r/m32, imm32 (69 /r id): ModRM.reg the destination and r/m
+    // the source, the low 32 bits of the product zero-extended; the flags
+    // undefined, as `ImulRR`'s.
+    Imul32RI(operands: Regs32, immediate: BitVec(32)),
 }
 
 // X86 instructions occupy 1 through 15 bytes. Squashing makes the fact
@@ -1188,6 +1240,79 @@ fn nop_length(form: NopForm) → Nat {
     }
 }
 
+// The stage D2c forms' bytes. A digit in ModRM.reg is spelled as the
+// register of that code, as `ShiftOp::extension`'s.
+fn ImmOp::digit(self op: ImmOp) → Gpr {
+    match op { ImmAdd => Rax, ImmOr => Rcx, ImmAnd => Rsp, ImmSub => Rbp, ImmXor => Rsi, ImmCmp => Rdi }
+}
+// The accumulator form's opcode, `op /digit` with EAX implied.
+fn ImmOp::accumulator(self op: ImmOp) → BitVec(8) {
+    match op {
+        ImmAdd => BitVec::ofNat(0x05), ImmOr => BitVec::ofNat(0x0d), ImmAnd => BitVec::ofNat(0x25),
+        ImmSub => BitVec::ofNat(0x2d), ImmXor => BitVec::ofNat(0x35), ImmCmp => BitVec::ofNat(0x3d),
+    }
+}
+fn Rot32Op::digit(self op: Rot32Op) → Gpr { match op { Rol32 => Rax, Shl32 => Rsp, Shr32 => Rbp, Sar32 => Rdi } }
+fn Unary32Op::digit(self op: Unary32Op) → Gpr { match op { Not32 => Rdx, Neg32 => Rbx } }
+fn Byte8Op::opcode(self op: Byte8Op) → BitVec(8) { match op { Cmp8 => BitVec::ofNat(0x38), Test8 => BitVec::ofNat(0x84) } }
+fn Count32::opcode(self count: Count32) → BitVec(8) {
+    match count { ByImm(_) => BitVec::ofNat(0xc1), ByOne => BitVec::ofNat(0xd1), ByCl => BitVec::ofNat(0xd3) }
+}
+fn Count32::tail(self count: Count32) → List<BitVec(8)> { match count { ByImm(immediate) => [immediate], ByOne => Nil, ByCl => Nil } }
+
+fn Reg32::gpr(self register: Reg32) → Gpr { match register { R32Low(r) => r.gpr(), R32Rex(r) => r } }
+fn Regs32::rm(self operands: Regs32) → Reg32 { match operands { R32LowPair(rm, _) => R32Low(rm), R32RexPair(rm, _) => R32Rex(rm) } }
+fn Regs32::reg(self operands: Regs32) → Reg32 { match operands { R32LowPair(_, reg) => R32Low(reg), R32RexPair(_, reg) => R32Rex(reg) } }
+
+// `opcode`, the ModRM with the register in r/m and `digit` in reg, then
+// `tail`, after the REX the operand carries.
+fn reg32_bytes(register: Reg32, opcode: BitVec(8), digit: Gpr, tail: List<BitVec(8)>) → List<BitVec(8)> {
+    match register {
+        R32Low(r) => Cons(opcode, Cons(modrm_rr(r.gpr(), digit), tail)),
+        R32Rex(r) => Cons(rex_plain_rr(r, Rax), Cons(opcode, Cons(modrm_rr(r, digit), tail))),
+    }
+}
+fn regs32_bytes(operands: Regs32, opcode: BitVec(8), tail: List<BitVec(8)>) → List<BitVec(8)> {
+    match operands {
+        R32LowPair(rm, reg) => Cons(opcode, Cons(modrm_rr(rm.gpr(), reg.gpr()), tail)),
+        R32RexPair(rm, reg) => Cons(rex_plain_rr(rm, reg), Cons(opcode, Cons(modrm_rr(rm, reg), tail))),
+    }
+}
+fn rex_plus(register: Reg32, n: Nat) → Nat { match register { R32Low(_) => n, R32Rex(_) => n + 1 } }
+fn rexes_plus(operands: Regs32, n: Nat) → Nat { match operands { R32LowPair(_, _) => n, R32RexPair(_, _) => n + 1 } }
+
+fn alu32_ri8_bytes(op: ImmOp, destination: Reg32, immediate: BitVec(8)) → List<BitVec(8)> {
+    reg32_bytes(destination, BitVec::ofNat(0x83), op.digit(), [immediate])
+}
+fn alu32_ri32_bytes(op: ImmOp, destination: Reg32, immediate: BitVec(32)) → List<BitVec(8)> {
+    match destination {
+        R32Low(r) => match r {
+            Eax => Cons(op.accumulator(), imm32_list(immediate)),
+            _ => reg32_bytes(destination, BitVec::ofNat(0x81), op.digit(), imm32_list(immediate)),
+        },
+        R32Rex(_) => reg32_bytes(destination, BitVec::ofNat(0x81), op.digit(), imm32_list(immediate)),
+    }
+}
+fn alu32_ri32_length(destination: Reg32) → Nat {
+    match destination { R32Low(r) => match r { Eax => 5, _ => 6 }, R32Rex(_) => 7 }
+}
+fn shift32_bytes(op: Rot32Op, destination: Reg32, count: Count32) → List<BitVec(8)> {
+    reg32_bytes(destination, count.opcode(), op.digit(), count.tail())
+}
+fn shift32_length(destination: Reg32, count: Count32) → Nat {
+    rex_plus(destination, match count { ByImm(_) => 3, ByOne => 2, ByCl => 2 })
+}
+fn unary32_bytes(op: Unary32Op, destination: Reg32) → List<BitVec(8)> { reg32_bytes(destination, BitVec::ofNat(0xf7), op.digit(), Nil) }
+fn byte8_rr_bytes(op: Byte8Op, operands: Regs32) → List<BitVec(8)> { regs32_bytes(operands, op.opcode(), Nil) }
+fn cmp_r8i_bytes(left: Reg32, immediate: BitVec(8)) → List<BitVec(8)> {
+    match left {
+        R32Low(r) => match r { Eax => [BitVec::ofNat(0x3c), immediate], _ => reg32_bytes(left, BitVec::ofNat(0x80), Rdi, [immediate]) },
+        R32Rex(_) => reg32_bytes(left, BitVec::ofNat(0x80), Rdi, [immediate]),
+    }
+}
+fn cmp_r8i_length(left: Reg32) → Nat { match left { R32Low(r) => match r { Eax => 2, _ => 3 }, R32Rex(_) => 4 } }
+fn imul32_ri_bytes(operands: Regs32, immediate: BitVec(32)) → List<BitVec(8)> { regs32_bytes(operands, BitVec::ofNat(0x69), imm32_list(immediate)) }
+
 fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
     match instruction {
         // 89 /r: MOV r64 into r/m64.
@@ -1248,6 +1373,13 @@ fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
         Movsxd(destination, source) => movsxd_bytes(destination, source),
         Alu32Rex(op, destination, source) => alu32_rex_bytes(op, destination, source),
         Nop(form) => nop_bytes(form),
+        Alu32RI8(op, destination, immediate) => alu32_ri8_bytes(op, destination, immediate),
+        Alu32RI32(op, destination, immediate) => alu32_ri32_bytes(op, destination, immediate),
+        Shift32(op, destination, count) => shift32_bytes(op, destination, count),
+        Unary32(op, destination) => unary32_bytes(op, destination),
+        Byte8RR(op, operands) => byte8_rr_bytes(op, operands),
+        CmpR8I(left, immediate) => cmp_r8i_bytes(left, immediate),
+        Imul32RI(operands, immediate) => imul32_ri_bytes(operands, immediate),
     }
 }
 
@@ -1286,6 +1418,10 @@ fn canonical_length(instruction: Instruction) → Nat {
         MovRI32Low(_, _) => 5, TestRI32(left, _) => test_ri32_length(left), Test32RI(left, _) => test32_ri_length(left),
         TestRI8(left, _) => test_ri8_length(left), ExtendRex(_, _, _, _) => 4,
         Nop(form) => nop_length(form),
+        Alu32RI8(_, destination, _) => rex_plus(destination, 3), Alu32RI32(_, destination, _) => alu32_ri32_length(destination),
+        Shift32(_, destination, count) => shift32_length(destination, count), Unary32(_, destination) => rex_plus(destination, 2),
+        Byte8RR(_, operands) => rexes_plus(operands, 2), CmpR8I(left, _) => cmp_r8i_length(left),
+        Imul32RI(operands, _) => rexes_plus(operands, 6),
         _ => 3,
     }
 }
@@ -1346,6 +1482,22 @@ fn canonical_length_valid(instruction: Instruction) →
         Movsxd(_, _) => And(trivial, trivial),
         Alu32Rex(_, _, _) => And(trivial, trivial),
         Nop(form) => match form { _ => And(trivial, trivial) },
+        Alu32RI8(_, destination, _) => match destination { R32Low(_) => And(trivial, trivial), R32Rex(_) => And(trivial, trivial) },
+        Alu32RI32(_, destination, _) => match destination {
+            R32Low(r) => match r { Eax => And(trivial, trivial), _ => And(trivial, trivial) },
+            R32Rex(_) => And(trivial, trivial),
+        },
+        Shift32(_, destination, count) => match destination {
+            R32Low(_) => match count { ByImm(_) => And(trivial, trivial), ByOne => And(trivial, trivial), ByCl => And(trivial, trivial) },
+            R32Rex(_) => match count { ByImm(_) => And(trivial, trivial), ByOne => And(trivial, trivial), ByCl => And(trivial, trivial) },
+        },
+        Unary32(_, destination) => match destination { R32Low(_) => And(trivial, trivial), R32Rex(_) => And(trivial, trivial) },
+        Byte8RR(_, operands) => match operands { R32LowPair(_, _) => And(trivial, trivial), R32RexPair(_, _) => And(trivial, trivial) },
+        CmpR8I(left, _) => match left {
+            R32Low(r) => match r { Eax => And(trivial, trivial), _ => And(trivial, trivial) },
+            R32Rex(_) => And(trivial, trivial),
+        },
+        Imul32RI(operands, _) => match operands { R32LowPair(_, _) => And(trivial, trivial), R32RexPair(_, _) => And(trivial, trivial) },
     }
 }
 
@@ -1455,6 +1607,13 @@ fn DecodesInstruction(bytes: List<BitVec(8)>, instruction: Instruction) → Type
         Movsxd(destination, source) => bytes = movsxd_bytes(destination, source),
         Alu32Rex(op, destination, source) => bytes = alu32_rex_bytes(op, destination, source),
         Nop(form) => bytes = nop_bytes(form),
+        Alu32RI8(op, destination, immediate) => bytes = alu32_ri8_bytes(op, destination, immediate),
+        Alu32RI32(op, destination, immediate) => bytes = alu32_ri32_bytes(op, destination, immediate),
+        Shift32(op, destination, count) => bytes = shift32_bytes(op, destination, count),
+        Unary32(op, destination) => bytes = unary32_bytes(op, destination),
+        Byte8RR(op, operands) => bytes = byte8_rr_bytes(op, operands),
+        CmpR8I(left, immediate) => bytes = cmp_r8i_bytes(left, immediate),
+        Imul32RI(operands, immediate) => bytes = imul32_ri_bytes(operands, immediate),
     }
 }
 
@@ -2837,6 +2996,190 @@ fn propose_alu32_rex(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<I
     }
 }
 
+// The stage D2c forms: the ModRM's reg digit read back as an operation.
+fn imm_op_of(modrm: BitVec(8)) → Option<ImmOp> {
+    match byte_bit5(modrm) {
+        False => match byte_bit4(modrm) {
+            False => match byte_bit3(modrm) { False => Some(ImmAdd), True => Some(ImmOr) },
+            True => None,
+        },
+        True => match byte_bit4(modrm) {
+            False => match byte_bit3(modrm) { False => Some(ImmAnd), True => Some(ImmSub) },
+            True => match byte_bit3(modrm) { False => Some(ImmXor), True => Some(ImmCmp) },
+        },
+    }
+}
+fn rot32_of(modrm: BitVec(8)) → Option<Rot32Op> {
+    match byte_bit5(modrm) {
+        False => match byte_bit4(modrm) { False => match byte_bit3(modrm) { False => Some(Rol32), True => None }, True => None },
+        True => match byte_bit4(modrm) {
+            False => match byte_bit3(modrm) { False => Some(Shl32), True => Some(Shr32) },
+            True => match byte_bit3(modrm) { False => None, True => Some(Sar32) },
+        },
+    }
+}
+fn unary32_of(modrm: BitVec(8)) → Option<Unary32Op> {
+    match byte_bit5(modrm) {
+        True => None,
+        False => match byte_bit4(modrm) { False => None, True => match byte_bit3(modrm) { False => Some(Not32), True => Some(Neg32) } },
+    }
+}
+// ModRM.reg 111: CMP's digit.
+fn digit_cmp(modrm: BitVec(8)) → Bool { byte_bit5(modrm) && byte_bit4(modrm) && byte_bit3(modrm) }
+
+// The operands with no REX (`plain`), else under `rex`.
+fn reg32_of(plain: Bool, rex, modrm: BitVec(8)) → Reg32 {
+    match plain { True => R32Low(modrm_rm_low(modrm)), False => R32Rex(modrm_rm(rex, modrm)) }
+}
+fn regs32_of(plain: Bool, rex, modrm: BitVec(8)) → Regs32 {
+    match plain {
+        True => R32LowPair(modrm_rm_low(modrm), modrm_reg_low(modrm)),
+        False => R32RexPair(modrm_rm(rex, modrm), modrm_reg(rex, modrm)),
+    }
+}
+
+fn propose_d2c_shift(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(8)>) → Option<Instruction> {
+    match rot32_of(modrm) {
+        None => None,
+        Some(op) => match opcode.eq_dec(BitVec::ofNat(0xc1)) {
+            Inl(_) => match t { Nil => None, Cons(ib, _) => Some(Shift32(op, reg32_of(plain, rex, modrm), ByImm(ib))) },
+            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xd1)) {
+                Inl(_) => Some(Shift32(op, reg32_of(plain, rex, modrm), ByOne)),
+                Inr(_) => Some(Shift32(op, reg32_of(plain, rex, modrm), ByCl)),
+            },
+        },
+    }
+}
+
+fn propose_d2c_other(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(8)>) → Option<Instruction> {
+    match opcode.eq_dec(BitVec::ofNat(0xf7)) {
+        Inl(_) => match unary32_of(modrm) { None => None, Some(op) => Some(Unary32(op, reg32_of(plain, rex, modrm))) },
+        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x38)) {
+            Inl(_) => Some(Byte8RR(Cmp8, regs32_of(plain, rex, modrm))),
+            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x84)) {
+                Inl(_) => Some(Byte8RR(Test8, regs32_of(plain, rex, modrm))),
+                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x80)) {
+                    Inl(_) => match digit_cmp(modrm) {
+                        False => None,
+                        True => match t { Nil => None, Cons(ib, _) => Some(CmpR8I(reg32_of(plain, rex, modrm), ib)) },
+                    },
+                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x69)) {
+                        Inl(_) => match take_imm32(t) { None => None, Some(v) => Some(Imul32RI(regs32_of(plain, rex, modrm), v)) },
+                        Inr(_) => None,
+                    },
+                },
+            },
+        },
+    }
+}
+
+// A D2c form with a register operand after its opcode.
+fn propose_d2c_direct(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(8)>) → Option<Instruction> {
+    match opcode.eq_dec(BitVec::ofNat(0x83)) {
+        Inl(_) => match imm_op_of(modrm) {
+            None => None,
+            Some(op) => match t { Nil => None, Cons(ib, _) => Some(Alu32RI8(op, reg32_of(plain, rex, modrm), ib)) },
+        },
+        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x81)) {
+            Inl(_) => match imm_op_of(modrm) {
+                None => None,
+                Some(op) => match take_imm32(t) { None => None, Some(v) => Some(Alu32RI32(op, reg32_of(plain, rex, modrm), v)) },
+            },
+            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xc1)) {
+                Inl(_) => propose_d2c_shift(plain, rex, opcode, modrm, t),
+                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xd1)) {
+                    Inl(_) => propose_d2c_shift(plain, rex, opcode, modrm, t),
+                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xd3)) {
+                        Inl(_) => propose_d2c_shift(plain, rex, opcode, modrm, t),
+                        Inr(_) => propose_d2c_other(plain, rex, opcode, modrm, t),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// The opcodes of the D2c forms with a ModRM: 83, 81, C1, D1, D3, F7, 38,
+// 84, 80 and 69.
+fn d2c_opcode(opcode: BitVec(8)) → Bool {
+    match opcode.eq_dec(BitVec::ofNat(0x83)) {
+        Inl(_) => True,
+        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x81)) {
+            Inl(_) => True,
+            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xc1)) {
+                Inl(_) => True,
+                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xd1)) {
+                    Inl(_) => True,
+                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xd3)) {
+                        Inl(_) => True,
+                        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xf7)) {
+                            Inl(_) => True,
+                            Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x38)) {
+                                Inl(_) => True,
+                                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x84)) {
+                                    Inl(_) => True,
+                                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x80)) {
+                                        Inl(_) => True,
+                                        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x69)) { Inl(_) => True, Inr(_) => False },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Only a register operand (MOD 11): a memory one is a step form of its own
+// or not modelled.
+fn propose_d2c(plain: Bool, rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
+    match d2c_opcode(opcode) {
+        False => None,
+        True => match tail {
+            Nil => None,
+            Cons(modrm, t) => match modrm_direct(modrm) { False => None, True => propose_d2c_direct(plain, rex, opcode, modrm, t) },
+        },
+    }
+}
+
+// The accumulator forms' operation (05, 0D, 25, 2D, 35, 3D).
+fn accumulator_op(byte: BitVec(8)) → Option<ImmOp> {
+    match byte.eq_dec(BitVec::ofNat(0x05)) {
+        Inl(_) => Some(ImmAdd),
+        Inr(_) => match byte.eq_dec(BitVec::ofNat(0x0d)) {
+            Inl(_) => Some(ImmOr),
+            Inr(_) => match byte.eq_dec(BitVec::ofNat(0x25)) {
+                Inl(_) => Some(ImmAnd),
+                Inr(_) => match byte.eq_dec(BitVec::ofNat(0x2d)) {
+                    Inl(_) => Some(ImmSub),
+                    Inr(_) => match byte.eq_dec(BitVec::ofNat(0x35)) {
+                        Inl(_) => Some(ImmXor),
+                        Inr(_) => match byte.eq_dec(BitVec::ofNat(0x3d)) { Inl(_) => Some(ImmCmp), Inr(_) => None },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// No REX: the accumulator forms, CMP AL, imm8 (3C), and the rest on EAX–EDI.
+fn propose_d2c_plain(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instruction> {
+    match accumulator_op(first) {
+        Some(op) => match take_imm32(rest) { None => None, Some(v) => Some(Alu32RI32(op, R32Low(Eax), v)) },
+        None => match first.eq_dec(BitVec::ofNat(0x3c)) {
+            Inl(_) => match rest { Nil => None, Cons(ib, _) => Some(CmpR8I(R32Low(Eax), ib)) },
+            Inr(_) => propose_d2c(True, BitVec::ofNat(0x40), first, rest),
+        },
+    }
+}
+
+// Under a REX without W.
+fn propose_d2c_rex(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
+    match byte_bit3(rex) { True => None, False => propose_d2c(False, rex, opcode, tail) }
+}
+
 fn propose_rex_other(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
     match opcode.eq_dec(BitVec::ofNat(0x0f)) {
         Inl(_) => None,
@@ -2894,7 +3237,10 @@ fn propose_rex(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruc
         },
         Inr(_) => match propose_alu32_rex(rex, opcode, tail) {
             Some(found) => Some(found),
-            None => propose_rex_other(rex, opcode, tail),
+            None => match propose_d2c_rex(rex, opcode, tail) {
+                Some(found) => Some(found),
+                None => propose_rex_other(rex, opcode, tail),
+            },
         },
     }
 }
@@ -3006,7 +3352,10 @@ fn propose_plain(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instruction
             },
             Inr(_) => match propose_nop_plain(first, rest) {
                 Some(found) => Some(found),
-                None => propose_plain_other(first, rest),
+                None => match propose_d2c_plain(first, rest) {
+                    Some(found) => Some(found),
+                    None => propose_plain_other(first, rest),
+                },
             },
         },
     }
@@ -3156,6 +3505,8 @@ fn Instruction::foreign(self instruction: Instruction) → Bool {
         Endbr64 => True, Lea(_, _) => True, Cmov(_, _, _) => True, Alu32Low(_, _, _) => True, MovRI32Low(_, _) => True,
         TestRI32(_, _) => True, Test32RI(_, _) => True, TestRI8(_, _) => True, ExtendRex(_, _, _, _) => True,
         ExtendLow(_, _, _) => True, Movsxd(_, _) => True, Alu32Rex(_, _, _) => True, Nop(_) => True,
+        Alu32RI8(_, _, _) => True, Alu32RI32(_, _, _) => True, Shift32(_, _, _) => True, Unary32(_, _) => True,
+        Byte8RR(_, _) => True, CmpR8I(_, _) => True, Imul32RI(_, _) => True,
         _ => False,
     }
 }
@@ -3169,6 +3520,16 @@ theorem alu32_rex_mov_back(destination, source: Gpr, rest: List<BitVec(8)>, eigh
         True => fields_back2(λ x y => Alu32Rex(Mov32, x, y), destination, source),
         False => fields_back2(λ x y => Alu32Rex(Mov32, x, y), destination, source),
     }
+}
+
+// A D2c operand comes back from the ModRM (and REX) it was spread over.
+theorem reg32_low_back(make: Gpr32Low → Instruction, r: Gpr32Low):
+    Some(make(gpr32_low_from_fields(gpr_bit0(r.gpr()), gpr_bit1(r.gpr()), gpr_bit2(r.gpr())))) = Some(make(r)) {
+    cong_fn(λ (x: Gpr32Low) => Some(make(x)), gpr32_low_fields_roundtrip(r))
+}
+theorem reg32_rex_back(make: Gpr → Instruction, r: Gpr):
+    Some(make(gpr_from_fields(gpr_bit0(r), gpr_bit1(r), gpr_bit2(r), gpr_extended(r)))) = Some(make(r)) {
+    cong_fn(λ (x: Gpr) => Some(make(x)), gpr_fields_roundtrip(r))
 }
 
 // Every leaf-code form's proposal reads it back from its bytes followed by
@@ -3194,6 +3555,47 @@ theorem foreign_propose_complete(instruction: Instruction, rest: List<BitVec(8)>
             _ => fields_back2(λ x y => Alu32Rex(op, x, y), destination, source),
         },
         Nop(form) => λ _ => match form { _ => refl },
+        Alu32RI8(op, destination, immediate) => λ _ => match op { _ => match destination {
+            R32Low(r) => reg32_low_back(λ x => Alu32RI8(op, R32Low(x), immediate), r),
+            R32Rex(r) => reg32_rex_back(λ x => Alu32RI8(op, R32Rex(x), immediate), r),
+        } },
+        Alu32RI32(op, destination, immediate) => λ _ => match op { _ => match destination {
+            R32Low(r) => match r { _ => imm_back(λ v => Alu32RI32(op, R32Low(r), v), immediate) },
+            R32Rex(r) => trans(reg32_rex_back(λ x => Alu32RI32(op, R32Rex(x), imm32_read(immediate)), r),
+                imm_back(λ v => Alu32RI32(op, R32Rex(r), v), immediate)),
+        } },
+        Shift32(op, destination, count) => λ _ => match op { _ => match count {
+            ByImm(i) => match destination {
+                R32Low(r) => reg32_low_back(λ x => Shift32(op, R32Low(x), ByImm(i)), r),
+                R32Rex(r) => reg32_rex_back(λ x => Shift32(op, R32Rex(x), ByImm(i)), r),
+            },
+            ByOne => match destination {
+                R32Low(r) => reg32_low_back(λ x => Shift32(op, R32Low(x), ByOne), r),
+                R32Rex(r) => reg32_rex_back(λ x => Shift32(op, R32Rex(x), ByOne), r),
+            },
+            ByCl => match destination {
+                R32Low(r) => reg32_low_back(λ x => Shift32(op, R32Low(x), ByCl), r),
+                R32Rex(r) => reg32_rex_back(λ x => Shift32(op, R32Rex(x), ByCl), r),
+            },
+        } },
+        Unary32(op, destination) => λ _ => match op { _ => match destination {
+            R32Low(r) => reg32_low_back(λ x => Unary32(op, R32Low(x)), r),
+            R32Rex(r) => reg32_rex_back(λ x => Unary32(op, R32Rex(x)), r),
+        } },
+        Byte8RR(op, operands) => λ _ => match op { _ => match operands {
+            R32LowPair(a, b) => fields_back_low2(λ x y => Byte8RR(op, R32LowPair(x, y)), a, b),
+            R32RexPair(a, b) => fields_back2(λ x y => Byte8RR(op, R32RexPair(x, y)), a, b),
+        } },
+        CmpR8I(left, immediate) => λ _ => match left {
+            R32Low(r) => match r { _ => refl },
+            R32Rex(r) => reg32_rex_back(λ x => CmpR8I(R32Rex(x), immediate), r),
+        },
+        Imul32RI(operands, immediate) => λ _ => match operands {
+            R32LowPair(a, b) => trans(fields_back_low2(λ x y => Imul32RI(R32LowPair(x, y), imm32_read(immediate)), a, b),
+                imm_back(λ v => Imul32RI(R32LowPair(a, b), v), immediate)),
+            R32RexPair(a, b) => trans(fields_back2(λ x y => Imul32RI(R32RexPair(x, y), imm32_read(immediate)), a, b),
+                imm_back(λ v => Imul32RI(R32RexPair(a, b), v), immediate)),
+        },
         _ => λ no => absurd(no),
     }
 }
@@ -3217,7 +3619,24 @@ theorem or_shift_one_found(bytes: List<BitVec(8)>, result: Option<ByteDecode(byt
     })(erased)
 }
 
-fn decode_instruction(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
+// Whether bytes begin as a stage D2c form: its proposal, under a REX
+// without W or with none. None of the native decoders below accepts such
+// bytes (decode_instruction_complete checks each native form decodes as
+// itself), so the leaf-code decoding is taken at once; without this the
+// native decoders read such a form's ModRM or immediate as their own fields
+// and stall on its symbolic bits. A REX.W prefix is passed over at its W
+// bit, and any other first byte after the D2c opcode tests.
+fn d2c_proposal(bytes: List<BitVec(8)>) → Option<Instruction> {
+    match bytes {
+        Nil => None,
+        Cons(first, rest) => match is_rex(first) {
+            True => match rest { Nil => None, Cons(opcode, tail) => propose_d2c_rex(first, opcode, tail) },
+            False => propose_d2c_plain(first, rest),
+        },
+    }
+}
+
+fn decode_instruction_native(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     match decode_mov_ri(bytes) {
         Some(decoded) => Some(decoded),
         None => match decode_setcc(bytes) {
@@ -3227,6 +3646,13 @@ fn decode_instruction(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                 None => or_shift_one(bytes, decode_bytes(bytes)),
             },
         },
+    }
+}
+
+fn decode_instruction(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
+    match d2c_proposal(bytes) {
+        Some(_) => decode_foreign(bytes),
+        None => decode_instruction_native(bytes),
     }
 }
 
@@ -3704,6 +4130,67 @@ theorem decode_instruction_of_setcc_encoding(bytes: List<BitVec(8)>,
         Some(decoded_canonical(instruction)), generated)
 }
 
+// The stage D2c forms decode as themselves, each in a declaration of its own.
+theorem decode_alu32_ri8_complete(op: ImmOp, destination: Reg32, immediate: BitVec(8)):
+    decode_instruction(alu32_ri8_bytes(op, destination, immediate)) = Some(decoded_canonical(Alu32RI8(op, destination, immediate))) {
+    match op { _ => match destination {
+        R32Low(r) => decode_instruction_foreign(Alu32RI8(op, R32Low(r), immediate), refl, refl),
+        R32Rex(r) => decode_instruction_foreign(Alu32RI8(op, R32Rex(r), immediate), refl, refl),
+    } }
+}
+theorem decode_alu32_ri32_complete(op: ImmOp, destination: Reg32, immediate: BitVec(32)):
+    decode_instruction(alu32_ri32_bytes(op, destination, immediate)) = Some(decoded_canonical(Alu32RI32(op, destination, immediate))) {
+    match op { _ => match destination {
+        R32Low(r) => match r { _ => decode_instruction_foreign(Alu32RI32(op, R32Low(r), immediate), refl, refl) },
+        R32Rex(r) => decode_instruction_foreign(Alu32RI32(op, R32Rex(r), immediate), refl, refl),
+    } }
+}
+theorem decode_shift32_complete(op: Rot32Op, destination: Reg32, count: Count32):
+    decode_instruction(shift32_bytes(op, destination, count)) = Some(decoded_canonical(Shift32(op, destination, count))) {
+    match op { _ => match count {
+        ByImm(i) => match destination {
+            R32Low(r) => decode_instruction_foreign(Shift32(op, R32Low(r), ByImm(i)), refl, refl),
+            R32Rex(r) => decode_instruction_foreign(Shift32(op, R32Rex(r), ByImm(i)), refl, refl),
+        },
+        ByOne => match destination {
+            R32Low(r) => decode_instruction_foreign(Shift32(op, R32Low(r), ByOne), refl, refl),
+            R32Rex(r) => decode_instruction_foreign(Shift32(op, R32Rex(r), ByOne), refl, refl),
+        },
+        ByCl => match destination {
+            R32Low(r) => decode_instruction_foreign(Shift32(op, R32Low(r), ByCl), refl, refl),
+            R32Rex(r) => decode_instruction_foreign(Shift32(op, R32Rex(r), ByCl), refl, refl),
+        },
+    } }
+}
+theorem decode_unary32_complete(op: Unary32Op, destination: Reg32):
+    decode_instruction(unary32_bytes(op, destination)) = Some(decoded_canonical(Unary32(op, destination))) {
+    match op { _ => match destination {
+        R32Low(r) => decode_instruction_foreign(Unary32(op, R32Low(r)), refl, refl),
+        R32Rex(r) => decode_instruction_foreign(Unary32(op, R32Rex(r)), refl, refl),
+    } }
+}
+theorem decode_byte8_rr_complete(op: Byte8Op, operands: Regs32):
+    decode_instruction(byte8_rr_bytes(op, operands)) = Some(decoded_canonical(Byte8RR(op, operands))) {
+    match op { _ => match operands {
+        R32LowPair(a, b) => decode_instruction_foreign(Byte8RR(op, R32LowPair(a, b)), refl, refl),
+        R32RexPair(a, b) => decode_instruction_foreign(Byte8RR(op, R32RexPair(a, b)), refl, refl),
+    } }
+}
+theorem decode_cmp_r8i_complete(left: Reg32, immediate: BitVec(8)):
+    decode_instruction(cmp_r8i_bytes(left, immediate)) = Some(decoded_canonical(CmpR8I(left, immediate))) {
+    match left {
+        R32Low(r) => match r { _ => decode_instruction_foreign(CmpR8I(R32Low(r), immediate), refl, refl) },
+        R32Rex(r) => decode_instruction_foreign(CmpR8I(R32Rex(r), immediate), refl, refl),
+    }
+}
+theorem decode_imul32_ri_complete(operands: Regs32, immediate: BitVec(32)):
+    decode_instruction(imul32_ri_bytes(operands, immediate)) = Some(decoded_canonical(Imul32RI(operands, immediate))) {
+    match operands {
+        R32LowPair(a, b) => decode_instruction_foreign(Imul32RI(R32LowPair(a, b), immediate), refl, refl),
+        R32RexPair(a, b) => decode_instruction_foreign(Imul32RI(R32RexPair(a, b), immediate), refl, refl),
+    }
+}
+
 theorem decode_instruction_complete(bytes: List<BitVec(8)>,
     instruction: Instruction,
     decoding: DecodesInstruction(bytes, instruction)):
@@ -3849,7 +4336,7 @@ theorem decode_instruction_complete(bytes: List<BitVec(8)>,
                 match op { _ => decode_instruction_foreign(Alu32Low(op, destination, source), refl, refl) }),
         MovRI32Low(destination, immediate) => λ encoding =>
             j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(MovRI32Low(destination, immediate))),
-                decode_instruction_foreign(MovRI32Low(destination, immediate), refl, refl)),
+                match destination { _ => decode_instruction_foreign(MovRI32Low(destination, immediate), refl, refl) }),
         TestRI32(left, immediate) => λ encoding =>
             j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(TestRI32(left, immediate))),
                 match left { _ => decode_instruction_foreign(TestRI32(left, immediate), refl, refl) }),
@@ -3881,6 +4368,27 @@ theorem decode_instruction_complete(bytes: List<BitVec(8)>,
         Nop(form) => λ encoding =>
             j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Nop(form))),
                 match form { _ => decode_instruction_foreign(Nop(form), refl, refl) }),
+        Alu32RI8(op, destination, immediate) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Alu32RI8(op, destination, immediate))),
+                decode_alu32_ri8_complete(op, destination, immediate)),
+        Alu32RI32(op, destination, immediate) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Alu32RI32(op, destination, immediate))),
+                decode_alu32_ri32_complete(op, destination, immediate)),
+        Shift32(op, destination, count) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Shift32(op, destination, count))),
+                decode_shift32_complete(op, destination, count)),
+        Unary32(op, destination) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Unary32(op, destination))),
+                decode_unary32_complete(op, destination)),
+        Byte8RR(op, operands) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Byte8RR(op, operands))),
+                decode_byte8_rr_complete(op, operands)),
+        CmpR8I(left, immediate) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(CmpR8I(left, immediate))),
+                decode_cmp_r8i_complete(left, immediate)),
+        Imul32RI(operands, immediate) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) = Some(decoded_canonical(Imul32RI(operands, immediate))),
+                decode_imul32_ri_complete(operands, immediate)),
     }(decoding)
 }
 
@@ -3929,6 +4437,8 @@ theorem decoded_canonical_length(instruction: Instruction):
         Endbr64 => refl, Lea(_, _) => refl, Cmov(_, _, _) => refl, Alu32Low(_, _, _) => refl, MovRI32Low(_, _) => refl,
         TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl, ExtendRex(_, _, _, _) => refl,
         ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl, Alu32Rex(_, _, _) => refl, Nop(form) => match form { _ => refl },
+        Alu32RI8(_, _, _) => refl, Alu32RI32(_, _, _) => refl, Shift32(_, _, _) => refl, Unary32(_, _) => refl,
+        Byte8RR(_, _) => refl, CmpR8I(_, _) => refl, Imul32RI(_, _) => refl,
     }
 }
 
@@ -3975,6 +4485,9 @@ theorem canonical_encoding_decodes(start: BitVec(64), instruction: Instruction):
         Test32RI(_, _) => And(refl, refl), TestRI8(_, _) => And(refl, refl), ExtendRex(_, _, _, _) => And(refl, refl),
         ExtendLow(_, _, _) => And(refl, refl), Movsxd(_, _) => And(refl, refl),
         Alu32Rex(_, _, _) => And(refl, refl), Nop(form) => match form { _ => And(refl, refl) },
+        Alu32RI8(_, _, _) => And(refl, refl), Alu32RI32(_, _, _) => And(refl, refl), Shift32(_, _, _) => And(refl, refl),
+        Unary32(_, _) => And(refl, refl), Byte8RR(_, _) => And(refl, refl), CmpR8I(_, _) => And(refl, refl),
+        Imul32RI(_, _) => And(refl, refl),
     }
 }
 
@@ -4115,6 +4628,16 @@ theorem canonical_bytes_length(instruction: Instruction):
         TestRI8(left, _) => match left { _ => refl },
         ExtendRex(_, _, _, _) => refl, ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl,
         Alu32Rex(_, _, _) => refl, Nop(form) => match form { _ => refl },
+        Alu32RI8(_, destination, _) => match destination { R32Low(_) => refl, R32Rex(_) => refl },
+        Alu32RI32(_, destination, _) => match destination { R32Low(r) => match r { _ => refl }, R32Rex(_) => refl },
+        Shift32(_, destination, count) => match destination {
+            R32Low(_) => match count { ByImm(_) => refl, ByOne => refl, ByCl => refl },
+            R32Rex(_) => match count { ByImm(_) => refl, ByOne => refl, ByCl => refl },
+        },
+        Unary32(_, destination) => match destination { R32Low(_) => refl, R32Rex(_) => refl },
+        Byte8RR(_, operands) => match operands { R32LowPair(_, _) => refl, R32RexPair(_, _) => refl },
+        CmpR8I(left, _) => match left { R32Low(r) => match r { _ => refl }, R32Rex(_) => refl },
+        Imul32RI(operands, _) => match operands { R32LowPair(_, _) => refl, R32RexPair(_, _) => refl },
     }
 }
 
@@ -4634,6 +5157,65 @@ fn legacy_source(kind: ExtendKind, source: Gpr32Low, gprs: Gprs) → BitVec(64) 
     match kind { ZeroByte => high, SignByte => high, ZeroWord => read_gpr(source.gpr(), gprs), SignWord => read_gpr(source.gpr(), gprs) }
 }
 
+// CMP at eight bits: the flags of `left - right`, every one defined.
+fn sub_flags8(left, right: BitVec(8)) → Flags {
+    let result = left.sub(right);
+    Flags(
+        cf := left.borrow_sub_bit(right),
+        pf := xor_bits(8, result).not(),
+        af := left.take_low(4, 4).borrow_sub_bit(right.take_low(4, 4)),
+        zf := is_zero_bits(8, result),
+        sf := result.sign_bit(),
+        of := left.signed_overflow_sub(right),
+        defined := DefinedFlags::all(),
+    )
+}
+
+// A D2c byte operand: without REX, codes 100 to 111 are AH, CH, DH and BH.
+fn Reg32::byte(self register: Reg32, gprs: Gprs) → BitVec(8) {
+    match register {
+        R32Low(r) => match r {
+            Esp => high8(read_gpr(Rax, gprs)), Ebp => high8(read_gpr(Rcx, gprs)), Esi => high8(read_gpr(Rdx, gprs)),
+            Edi => high8(read_gpr(Rbx, gprs)), _ => low8(read_gpr(r.gpr(), gprs)),
+        },
+        R32Rex(r) => low8(read_gpr(r, gprs)),
+    }
+}
+
+// 83 and 81's operations at 32 bits (CMP's result is SUB's, not written).
+fn ImmOp::value(self op: ImmOp, left, right: BitVec(32)) → BitVec(32) {
+    match op {
+        ImmAdd => left.add(right), ImmOr => left.bor(right), ImmAnd => left.band(right),
+        ImmSub => left.sub(right), ImmXor => left.bxor(right), ImmCmp => left.sub(right),
+    }
+}
+fn ImmOp::flags(self op: ImmOp, left, right: BitVec(32)) → Flags {
+    match op {
+        ImmAdd => add_flags32(left, right), ImmOr => logic_flags32(left.bor(right)), ImmAnd => logic_flags32(left.band(right)),
+        ImmSub => sub_flags32(left, right), ImmXor => logic_flags32(left.bxor(right)), ImmCmp => sub_flags32(left, right),
+    }
+}
+fn execute_imm32(op: ImmOp, destination: Gpr, right: BitVec(32), before: Gprs) → RegisterEffect {
+    let left = low32(read_gpr(destination, before));
+    match op {
+        ImmCmp => RegisterEffect(gprs := before, flags := sub_flags32(left, right)),
+        _ => RegisterEffect(gprs := write_gpr(destination, widen32(op.value(left, right)), before), flags := op.flags(left, right)),
+    }
+}
+
+// The count a 32-bit shift or rotate takes: masked to five bits.
+fn Count32::of(self count: Count32, gprs: Gprs) → Nat {
+    match count { ByImm(immediate) => immediate.toNat().mod(32), ByOne => 1, ByCl => read_gpr(Rcx, gprs).toNat().mod(32) }
+}
+fn Rot32Op::by(self op: Rot32Op, x: BitVec(32), count: Nat) → BitVec(32) {
+    match op { Rol32 => x.rotl(count), Shl32 => x.shift_left(count), Shr32 => x.shift_right(count), Sar32 => x.arithmetic_shift_right(count) }
+}
+fn Unary32Op::value(self op: Unary32Op, x: BitVec(32)) → BitVec(32) { match op { Not32 => x.complement(), Neg32 => BitVec::zero().sub(x) } }
+fn Unary32Op::flags(self op: Unary32Op, x: BitVec(32), flags: Flags) → Flags { match op { Not32 => flags, Neg32 => sub_flags32(BitVec::zero(), x) } }
+fn Byte8Op::flags(self op: Byte8Op, left, right: BitVec(8)) → Flags {
+    match op { Cmp8 => sub_flags8(left, right), Test8 => logic_flags8(left.band(right)) }
+}
+
 fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
     RegisterEffect
 {
@@ -4724,6 +5306,19 @@ fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
             gprs := write_gpr(destination, low32(read_gpr(source, before)).sign_extend(32), before), flags := flags),
         Alu32Rex(op, destination, source) => execute_alu32(op, destination, source, before, flags),
         Nop(_) => RegisterEffect(gprs := before, flags := flags),
+        Alu32RI8(op, destination, immediate) => execute_imm32(op, destination.gpr(), immediate.sign_extend(24), before),
+        Alu32RI32(op, destination, immediate) => execute_imm32(op, destination.gpr(), immediate, before),
+        Shift32(op, destination, count) => RegisterEffect(
+            gprs := write_gpr(destination.gpr(), widen32(op.by(low32(read_gpr(destination.gpr(), before)), count.of(before))), before),
+            flags := undefined_flags()),
+        Unary32(op, destination) => RegisterEffect(
+            gprs := write_gpr(destination.gpr(), widen32(op.value(low32(read_gpr(destination.gpr(), before)))), before),
+            flags := op.flags(low32(read_gpr(destination.gpr(), before)), flags)),
+        Byte8RR(op, operands) => RegisterEffect(gprs := before, flags := op.flags(operands.rm().byte(before), operands.reg().byte(before))),
+        CmpR8I(left, immediate) => RegisterEffect(gprs := before, flags := sub_flags8(left.byte(before), immediate)),
+        Imul32RI(operands, immediate) => RegisterEffect(
+            gprs := write_gpr(operands.reg().gpr(), widen32(low32(read_gpr(operands.rm().gpr(), before)).mul(immediate)), before),
+            flags := undefined_flags()),
     }
 }
 
@@ -5049,6 +5644,9 @@ theorem erase_normal_commute<M>(instruction: Instruction, before: MachineState<M
         Movsxd(_, _) => λ _ => refl,
         Alu32Rex(op, _, _) => λ _ => match op { _ => refl },
         Nop(_) => λ _ => refl,
+        Alu32RI8(op, _, _) => λ _ => match op { _ => refl }, Alu32RI32(op, _, _) => λ _ => match op { _ => refl },
+        Shift32(_, _, _) => λ _ => refl, Unary32(op, _) => λ _ => match op { _ => refl },
+        Byte8RR(op, _) => λ _ => match op { _ => refl }, CmpR8I(_, _) => λ _ => refl, Imul32RI(_, _) => λ _ => refl,
     })(reads)
 }
 
@@ -5450,6 +6048,8 @@ theorem execute_normal_advances_rip<M>(decoded: DecodedInstruction,
         TestRI8(left, _) => match left { _ => refl },
         ExtendRex(_, _, _, _) => refl, ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl,
         Alu32Rex(_, _, _) => refl, Nop(form) => match form { _ => refl },
+        Alu32RI8(_, _, _) => refl, Alu32RI32(_, _, _) => refl, Shift32(_, _, _) => refl, Unary32(_, _) => refl,
+        Byte8RR(_, _) => refl, CmpR8I(_, _) => refl, Imul32RI(_, _) => refl,
     }
 }
 

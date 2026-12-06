@@ -435,7 +435,11 @@ fn unmodelled_form(b: &[u8]) -> (&'static str, String) {
     };
     let _ = prefix_len;
     let reg = second.map(|m| m >> 3 & 7);
-    let sse = matches!(op, 0x66 | 0xf2 | 0xf3) && matches!(second, Some(0x0f) | Some(0x40..=0x4f))
+    // F3 (REX) 0F B8 / BC / BD: POPCNT, TZCNT, LZCNT, integer forms
+    // behind the prefix SSE forms use.
+    let after_prefix = match second { Some(0x40..=0x4f) => rest.get(2..4), _ => rest.get(1..3) };
+    let bit_count = op == 0xf3 && matches!(after_prefix, Some([0x0f, 0xb8 | 0xbc | 0xbd]));
+    let sse = !bit_count && matches!(op, 0x66 | 0xf2 | 0xf3) && matches!(second, Some(0x0f) | Some(0x40..=0x4f))
         || op == 0x0f && matches!(second, Some(0x10..=0x17 | 0x28..=0x2f | 0x50..=0x7f | 0xc2..=0xc6 | 0xd0..=0xff));
     let rm = second.map(|m| (m >> 6, m & 7));
     let (category, hint) = match (op, reg) {
@@ -451,6 +455,7 @@ fn unmodelled_form(b: &[u8]) -> (&'static str, String) {
         (0xf7, Some(5)) => ("unmodelled-opcode", "IMUL r/m (one operand)"),
         (0xff, Some(2 | 3)) => ("indirect-jump", "an indirect CALL"),
         (0xff, Some(4 | 5)) => ("indirect-jump", "an indirect JMP"),
+        _ if bit_count => ("unmodelled-opcode", "POPCNT/TZCNT/LZCNT"),
         (0xa4..=0xaf, _) | (0xf3 | 0xf2, _) if !sse => ("abi-string-op", "a string operation or REP (reads DF)"),
         _ if sse => ("abi-sse", "an SSE/XMM form (caller-saved XMM state)"),
         _ => ("unmodelled-opcode", lift_obj::guess_mnemonic(b).unwrap_or("not recognised")),
@@ -635,6 +640,9 @@ mod tests {
         assert_eq!(unmodelled_form(&[0x66, 0x0f, 0xef, 0xc0]).0, "abi-sse");
         assert_eq!(unmodelled_form(&[0xf3, 0x0f, 0x10, 0x07]).0, "abi-sse");
         assert_eq!(unmodelled_form(&[0xf3, 0xa4]).0, "abi-string-op");
+        // GCC's __builtin_ctzl: TZCNT, an integer form behind F3 and REX.W.
+        assert_eq!(unmodelled_form(&[0xf3, 0x48, 0x0f, 0xbc, 0xc9]), ("unmodelled-opcode", "POPCNT/TZCNT/LZCNT [f3 48 0f]".into()));
+        assert_eq!(unmodelled_form(&[0xf3, 0x0f, 0xb8, 0xc1]).0, "unmodelled-opcode");
         assert_eq!(unmodelled_form(&[0x48, 0x11, 0xc0]).1, "ADC/SBB [11]");
         assert_eq!(unmodelled_form(&[0x48, 0x0f, 0xaf, 0x02]).1, "IMUL r, r/m [0f af]");
         assert_eq!(unmodelled_form(&[0x48, 0x83, 0xec, 0x08]).0, "abi-stack-frame");
