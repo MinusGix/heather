@@ -722,6 +722,7 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
             OpSar => cong_fn(λ (d: Gpr) => emitted_form(ShiftCl(OpSar, d)), rm_of_fields(destination, Rdi, True, True)),
         },
         Endbr64 => foreign_step_complete(Endbr64, rest, refl, refl),
+        BitCount(op, destination, source) => match op { _ => foreign_step_complete(BitCount(op, destination, source), rest, refl, refl) },
         Lea(destination, address) => match address {
             SibPlain(b, i, s) => foreign_step_complete(Lea(destination, SibPlain(b, i, s)), rest, refl, refl),
             SibDisp8(b, i, s, d) => foreign_step_complete(Lea(destination, SibDisp8(b, i, s, d)), rest, refl, refl),

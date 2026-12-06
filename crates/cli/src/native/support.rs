@@ -72,6 +72,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("function_ir_run", "lib/native/function_ir/function_ir_run.hthr"),
     ("location", "lib/std/machine/location.hthr"),
     ("certified_lookup", "lib/std/data/certified_lookup.hthr"),
+    ("bitvec_count", "lib/std/bitvec/bitvec_count.hthr"),
     ("x86_64", "lib/std/arch/x86_64/x86_64.hthr"),
     ("x86_64_block", "lib/std/arch/x86_64/x86_64_block.hthr"),
     ("x86_64_kept", "lib/std/arch/x86_64/x86_64_kept.hthr"),
