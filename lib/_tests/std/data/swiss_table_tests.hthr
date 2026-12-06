@@ -1,0 +1,205 @@
+// End-to-end tests for 64-bit SWAR `SwissTable` (`lib/std/data/swiss_table.hthr`):
+// - O(G) initialization (`with_log_groups`) & `clear`
+// - O(1) SWAR + TZCNT lookup (`has`, `at` / `When`, generic `lookup_or`)
+// - O(1) insert, update-in-place, multi-group triangular probing
+// - O(1) tombstone-avoiding delete (`0x80` when group has EMPTY, `0xFE` when full)
+// - Generic `collection_api` instances (`HasKey`, `Lookup`, `Len`, `Cap`, `Clear`, `MapRemove`)
+// - Registered `cs_grind` rules on `SwissTable`
+// - Ownership + memory-placement certificates for the `owned fn` kernels
+
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import bitvec;
+import bitvec_bounds;
+import when;
+import owned;
+import collection_api::{HasKey, Lookup, Len, Cap, Clear, MapRemove, lookup_or};
+import swiss_swar;
+import swiss_table;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete evaluation on a 2-group (16-slot, cap = 15) `SwissTable`
+
+fn empty_swiss() → SwissTable {
+    SwissTable::with_log_groups(1, fits := squash({ omega }))
+}
+
+theorem empty_len(): empty_swiss().len() = 0 { refl }
+theorem empty_cap(): empty_swiss().cap() = 15 { refl }
+theorem empty_empties(): empty_swiss().empties() = 16 { refl }
+theorem empty_not_has_42(): empty_swiss().has(42) = False { refl }
+theorem empty_lookup_or_42(): lookup_or<SwissTable, u64, u64>(empty_swiss(), 42, 777) = 777 { refl }
+
+fn sample_swiss() → SwissTable {
+    let t0 = empty_swiss();
+    let e0: (t0.empties() = 16) = empty_empties();
+    let r1: ∥t0.Has(42) ∨ 1 < t0.empties()∥ = squash(Inr({ omega }));
+    let t1 = t0.set(42, 999, room := r1);
+    let e1 = SwissTable::empties_set_ge(t0, 42, 999, r1);
+    let r2: ∥t1.Has(7) ∨ 1 < t1.empties()∥ = squash(Inr({ omega }));
+    let t2 = t1.set(7, 111, room := r2);
+    let e2 = SwissTable::empties_set_ge(t1, 7, 111, r2);
+    let r3: ∥t2.Has(100) ∨ 1 < t2.empties()∥ = squash(Inr({ omega }));
+    let t3 = t2.set(100, 222, room := r3);
+    let e3 = SwissTable::empties_set_ge(t2, 100, 222, r3);
+    let r4: ∥t3.Has(1000) ∨ 1 < t3.empties()∥ = squash(Inr({ omega }));
+    t3.set(1000, 333, room := r4)
+}
+
+theorem sample_len(): sample_swiss().len() = 4 { refl }
+theorem sample_empties(): sample_swiss().empties() = 12 { refl }
+theorem sample_has_42(): sample_swiss().has(42) = True { refl }
+theorem sample_has_7(): sample_swiss().has(7) = True { refl }
+theorem sample_has_100(): sample_swiss().has(100) = True { refl }
+theorem sample_has_1000(): sample_swiss().has(1000) = True { refl }
+theorem sample_not_has_99(): sample_swiss().has(99) = False { refl }
+
+theorem sample_at_42(): sample_swiss().at(42).val(holds := squash(refl)) = 999 { refl }
+theorem sample_at_7(): sample_swiss().at(7).val(holds := squash(refl)) = 111 { refl }
+theorem sample_at_100(): sample_swiss().at(100).val(holds := squash(refl)) = 222 { refl }
+theorem sample_at_1000(): sample_swiss().at(1000).val(holds := squash(refl)) = 333 { refl }
+theorem sample_lookup_or_42(): lookup_or<SwissTable, u64, u64>(sample_swiss(), 42, 0) = 999 { refl }
+theorem sample_lookup_or_miss(): lookup_or<SwissTable, u64, u64>(sample_swiss(), 99, 555) = 555 { refl }
+
+// Update existing key `42` in place: `len` and `empties` are both preserved!
+fn updated_swiss() → SwissTable {
+    sample_swiss().set(42, 888, room := squash(Inl(refl)))
+}
+
+theorem updated_len(): updated_swiss().len() = 4 { refl }
+theorem updated_empties(): updated_swiss().empties() = 12 { refl }
+theorem updated_at_42(): updated_swiss().at(42).val(holds := squash(refl)) = 888 { refl }
+theorem updated_keeps_100(): updated_swiss().at(100).val(holds := squash(refl)) = 222 { refl }
+
+// Tombstone-free remove: group has an EMPTY slot, so removing `7` writes `0x80`
+// and *increments* `empties` from 12 to 13!
+fn removed_swiss() → SwissTable {
+    updated_swiss().remove(7)
+}
+
+theorem removed_len(): removed_swiss().len() = 3 { refl }
+theorem removed_empties_reclaimed(): removed_swiss().empties() = 13 { refl }
+theorem removed_drops_7(): removed_swiss().has(7) = False { refl }
+theorem removed_keeps_42(): removed_swiss().at(42).val(holds := squash(refl)) = 888 { refl }
+theorem removed_keeps_100(): removed_swiss().at(100).val(holds := squash(refl)) = 222 { refl }
+theorem removed_keeps_1000(): removed_swiss().at(1000).val(holds := squash(refl)) = 333 { refl }
+
+// Removing an absent key is a no-op.
+theorem remove_absent_len(): removed_swiss().remove(7).len() = 3 { refl }
+theorem remove_absent_empties(): removed_swiss().remove(7).empties() = 13 { refl }
+
+// Clear resets `len` to 0, `empties` to 16, and drops all memberships.
+theorem clear_len(): sample_swiss().clear().len() = 0 { refl }
+theorem clear_empties(): sample_swiss().clear().empties() = 16 { refl }
+theorem clear_drops_42(): sample_swiss().clear().has(42) = False { refl }
+theorem clear_drops_1000(): sample_swiss().clear().has(1000) = False { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Filling a 1-group (8-slot, cap = 7) table right to full capacity (`empties = 1`)
+
+fn crowded_table() → SwissTable {
+    let t0 = SwissTable::with_log_groups(0, fits := squash({ omega }));
+    let e0: (t0.empties() = 8) = SwissTable::empties_with_log_groups(0, squash({ omega }));
+    let r1: ∥t0.Has(1) ∨ 1 < t0.empties()∥ = squash(Inr({ omega }));
+    let t1 = t0.set(1, 10, room := r1);
+    let e1 = SwissTable::empties_set_ge(t0, 1, 10, r1);
+    let r2: ∥t1.Has(2) ∨ 1 < t1.empties()∥ = squash(Inr({ omega }));
+    let t2 = t1.set(2, 20, room := r2);
+    let e2 = SwissTable::empties_set_ge(t1, 2, 20, r2);
+    let r3: ∥t2.Has(3) ∨ 1 < t2.empties()∥ = squash(Inr({ omega }));
+    let t3 = t2.set(3, 30, room := r3);
+    let e3 = SwissTable::empties_set_ge(t2, 3, 30, r3);
+    let r4: ∥t3.Has(4) ∨ 1 < t3.empties()∥ = squash(Inr({ omega }));
+    let t4 = t3.set(4, 40, room := r4);
+    let e4 = SwissTable::empties_set_ge(t3, 4, 40, r4);
+    let r5: ∥t4.Has(5) ∨ 1 < t4.empties()∥ = squash(Inr({ omega }));
+    let t5 = t4.set(5, 50, room := r5);
+    let e5 = SwissTable::empties_set_ge(t4, 5, 50, r5);
+    let r6: ∥t5.Has(6) ∨ 1 < t5.empties()∥ = squash(Inr({ omega }));
+    let t6 = t5.set(6, 60, room := r6);
+    let e6 = SwissTable::empties_set_ge(t5, 6, 60, r6);
+    let r7: ∥t6.Has(7) ∨ 1 < t6.empties()∥ = squash(Inr({ omega }));
+    t6.set(7, 70, room := r7)
+}
+
+theorem crowded_at_cap(): crowded_table().len() = crowded_table().cap() { refl }
+theorem crowded_empties_one(): crowded_table().empties() = 1 { refl }
+theorem crowded_at_7(): crowded_table().at(7).val(holds := squash(refl)) = 70 { refl }
+// Even when `empties = 1` (at full capacity), updating an existing key succeeds via `Inl`!
+theorem crowded_update_at_cap():
+    crowded_table().set(3, 333, room := squash(Inl(refl))).at(3).val(holds := squash(refl)) = 333 { refl }
+// Removing from a 1-group table (which always has >= 1 EMPTY) reclaims `0x80` immediately!
+theorem crowded_remove_reclaims(): crowded_table().remove(4).empties() = 2 { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Generic `collection_api` usage instantiated at `SwissTable`
+
+theorem generic_clear_absent<C, K>(c: C, k: K, Cl: Clear<C, K> := infer): ¬Cl.Has(Cl.clear(c), k) {
+    Cl.not_has_clear(c, k)
+}
+
+theorem swiss_generic_clear(t: SwissTable, k: u64): ¬t.clear().Has(k) {
+    generic_clear_absent(t, k)
+}
+
+theorem generic_remove_other<C, K, V>(c: C, k, k2: K, ne: k2 ≠ k, R: MapRemove<C, K, V> := infer):
+    R.Has(R.remove(c, k), k2) ↔ R.Has(c, k2) {
+    R.has_remove_other(c, k, k2, ne)
+}
+
+theorem swiss_generic_remove_other(t: SwissTable, k, k2: u64, ne: k2 ≠ k):
+    t.remove(k).Has(k2) ↔ t.Has(k2) {
+    generic_remove_other<SwissTable, u64, u64>(t, k, k2, ne)
+}
+
+// ---------------------------------------------------------------------------
+// 4. `cs_grind` automation with registered `SwissTable` rewrite rules
+
+theorem swiss_grind_cap_preserved(t: SwissTable, k, v, r: u64,
+    rm: ∥t.Has(k) ∨ 1 < t.empties()∥):
+    t.set(k, v, room := rm).remove(r).clear().cap() = t.cap() {
+    by cs_grind()
+}
+
+theorem swiss_grind_clear_len(t: SwissTable, k: u64):
+    t.remove(k).clear().len() = 0 {
+    by cs_grind()
+}
+
+theorem swiss_grind_get_set_same(t: SwissTable, k, v: u64,
+    rm: ∥t.Has(k) ∨ 1 < t.empties()∥,
+    h: ∥t.set(k, v, room := rm).Has(k)∥):
+    t.set(k, v, room := rm).at(k).val(holds := h) = v {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 5. Ownership + placement certificates for `owned fn` SwissTable kernels
+
+theorem swiss_scan_group_placed(): owned::place_prog_ok(swiss_scan_group::schema, swiss_scan_group::program) = True {
+    swiss_scan_group::placed
+}
+
+theorem swiss_find_slot_placed(): owned::place_prog_ok(swiss_find_slot::schema, swiss_find_slot::program) = True {
+    swiss_find_slot::placed
+}
+
+theorem swiss_probe_insert_placed(): owned::place_prog_ok(swiss_probe_insert::schema, swiss_probe_insert::program) = True {
+    swiss_probe_insert::placed
+}
+
+theorem swiss_commit_insert_placed(): owned::place_prog_ok(swiss_commit_insert::schema, swiss_commit_insert::program) = True {
+    swiss_commit_insert::placed
+}
+
+theorem swiss_remove_placed(): owned::place_prog_ok(swiss_remove::schema, swiss_remove::program) = True {
+    swiss_remove::placed
+}
+
+theorem swiss_clear_placed(): owned::place_prog_ok(swiss_clear::schema, swiss_clear::program) = True {
+    swiss_clear::placed
+}
