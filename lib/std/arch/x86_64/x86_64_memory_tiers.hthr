@@ -234,15 +234,15 @@ theorem Stack::wrote_in_deeper<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
 
 // The same spans with fewer to write: a `Sub` of them.
 fn Sub::fewer(at: Nat → BitVec(64), size: Nat → Nat, wide, narrow: Nat → Bool, fewer: (b: Nat) → narrow(b) = True → wide(b) = True) →
-    Sub(Spans(at, size, wide), Spans(at, size, narrow)) {
-    Sub::same(Spans(at, size, wide), Spans(at, size, narrow), λ b => Nat::le_refl(size(b)), fewer, λ b _ => refl)
+    Sub(Spans(at, size, wide, None), Spans(at, size, narrow, None)) {
+    Sub::same(Spans(at, size, wide, None), Spans(at, size, narrow, None), λ b => Nat::le_refl(size(b)), fewer, λ b _ => refl)
 }
 
 // What a call may store with fewer spans to write, one with more may.
 theorem Stack::wrote_in_wider<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), i: Nat,
     at: Nat → BitVec(64), size: Nat → Nat, narrow, wide: Nat → Bool, fewer: (b: Nat) → narrow(b) = True → wide(b) = True,
-    before, after: M, wrote: stack.WroteIn(i, Spans(at, size, narrow), before, after)): stack.WroteIn(i, Spans(at, size, wide), before, after) {
-    stack.wrote_in_up(i, Spans(at, size, wide), Spans(at, size, narrow), Sub::fewer(at, size, wide, narrow, fewer), before, after, wrote)
+    before, after: M, wrote: stack.WroteIn(i, Spans(at, size, narrow, None), before, after)): stack.WroteIn(i, Spans(at, size, wide, None), before, after) {
+    stack.wrote_in_up(i, Spans(at, size, wide, None), Spans(at, size, narrow, None), Sub::fewer(at, size, wide, narrow, fewer), before, after, wrote)
 }
 
 // With nothing to write, the stores are the call's own.
@@ -290,8 +290,8 @@ theorem Loan::put_keeps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {
 // of them is owed no more.
 theorem Loan::narrow<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat},
     at: Nat → BitVec(64), size: Nat → Nat, wide, narrow: Nat → Bool, fewer: (b: Nat) → narrow(b) = True → wide(b) = True,
-    loan: Loan<M>(fetch, data, stack, top, Spans(at, size, wide))): Loan<M>(fetch, data, stack, top, Spans(at, size, narrow)) {
-    loan.sub(Spans(at, size, narrow), Sub::fewer(at, size, wide, narrow, fewer), loan.canonical)
+    loan: Loan<M>(fetch, data, stack, top, Spans(at, size, wide, None))): Loan<M>(fetch, data, stack, top, Spans(at, size, narrow, None)) {
+    loan.sub(Spans(at, size, narrow, None), Sub::fewer(at, size, wide, narrow, fewer), loan.canonical)
 }
 
 // ---------------------------------------------------------------------------
@@ -304,7 +304,7 @@ record Views { of: Nat → Nat, start: Nat → Nat, size: Nat → Nat, written: 
 
 // The views as spans: where each lies.
 fn Views::spans(self views: Views, spans: Spans) → Spans {
-    Spans(at := λ v => spans.byte(views.of(v), views.start(v)), size := views.size, written := views.written)
+    Spans(at := λ v => spans.byte(views.of(v), views.start(v)), size := views.size, written := views.written, arena := None)
 }
 
 // Byte `k` of a view is byte `start + k` of its span.
@@ -377,7 +377,7 @@ theorem Loan::view_written_reads<M>({fetch: FetchAccess<M>}, {data: ByteReadAcce
 
 // A byte of span `c` after the stores (`SubCovers` at the views).
 fn ViewCovers(views: Views, c, t: Nat, ys: Nat → List<BitVec(8)>, xs, zs: List<BitVec(8)>) → Type {
-    SubCovers(Spans(λ (_: Nat) => BitVec::zero(), views.size, views.written), views.of, views.start, c, t, ys, xs, zs)
+    SubCovers(Spans(λ (_: Nat) => BitVec::zero(), views.size, views.written, None), views.of, views.start, c, t, ys, xs, zs)
 }
 
 theorem Loan::view_windows_reads<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat},

@@ -1,0 +1,43 @@
+// Probes of `bv_decide` on the bare borrow bit (issues/bv-decide-borrow-bit-false-witness.md):
+// `borrow_sub_bit` is `unsigned_lt_bit` by definition, and x86's CMP sets CF
+// to it (`sub_flags`), so a claim reading the bit bare is read as `<`, not
+// as the borrow's ripple, whichever spelling each side uses; and a CMOV's
+// select on the flag meets the comparison it implements.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bv_decide;
+import x86_64;
+
+fn sel(c: Bool, x, y: BitVec(64)) → BitVec(64) { match c { True => x, False => y } }
+
+// The issue's claims: once refused with the witness `b = 2^63, a = 0`.
+theorem s2(a, b: BitVec(64)): sel(!b.borrow_sub_bit(a), b, a) = sel(b.borrow_sub_bit(a), a, b) { by bv_decide() }
+theorem s1(a, b: BitVec(64)): sel(b.unsigned_lt_bit(a), a, b) = sel(b.borrow_sub_bit(a), a, b) { by bv_decide() }
+
+// The bit itself, against each spelling of the comparison.
+theorem borrow_is_lt_bit(a, b: u8): b.borrow_sub_bit(a) = b.unsigned_lt_bit(a) { by bv_decide() }
+theorem borrow_true(a, b: u8, h: b.borrow_sub_bit(a) = True): b < a { by bv_decide() }
+theorem borrow_of_lt(a, b: u8, h: b < a): b.borrow_sub_bit(a) = True { by bv_decide() }
+theorem not_borrow_le(a, b: u64, h: !b.borrow_sub_bit(a) = True): a <= b { by bv_decide() }
+
+// `cmp b, a; cmovae`: CF from `sub_flags`, the select on `!CF` keeping `b`
+// is the larger word, as `if` spells it and as the flag's `B`/`AE` codes do.
+fn max_if(a, b: u64) → u64 { if b < a { a } else { b } }
+theorem cmovae_max(a, b: u64): max_if(a, b) = sel(!b.borrow_sub_bit(a), b, a) { by bv_decide() }
+theorem cmovae_flags(a, b: u64): sel(condition_holds(AE, sub_flags(b, a)), b, a) = max_if(a, b) { by bv_decide() }
+theorem cmovb_flags(a, b: u64): sel(condition_holds(B, sub_flags(b, a)), a, b) = max_if(a, b) { by bv_decide() }
+theorem sub_flags_cf(a, b: u64): sub_flags(b, a).cf = b.unsigned_lt_bit(a) { by bv_decide() }
+
+// The select the wrong way round is refused with a counterexample that is
+// one: `a < b ? a : b` is not the larger word.
+// expect-error: bv_decide: the claim is false at
+theorem cmovae_min_false(a, b: u64): sel(!b.borrow_sub_bit(a), a, b) = max_if(a, b) { by bv_decide() }
+
+// A hypothesis the reader cannot read is set aside, and a model that
+// ignores it is not reported as a counterexample: here it is one, since
+// `list_bit(s) = True` says nothing about `a`, but the tactic cannot know.
+fn list_bit(s: List<Bool>) → Bool { match s { Nil => False, Cons(b, _) => b } }
+// expect-error: bv_decide: undecided: hypotheses it could not read are set aside
+theorem set_aside(a: u8, s: List<Bool>, h: list_bit(s) = True): a <= 3 { by bv_decide() }

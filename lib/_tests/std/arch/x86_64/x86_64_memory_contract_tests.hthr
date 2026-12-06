@@ -44,7 +44,7 @@ fn pair_at(r: DataRegion, top, b: Nat) → BitVec(64) {
 }
 fn pair_written(b: Nat) → Bool { match b { Zero => True, Succ(_) => False } }
 
-fn pair_spans(r: DataRegion, top: Nat) → Spans { Spans(λ b => pair_at(r, top, b), pair_size, pair_written) }
+fn pair_spans(r: DataRegion, top: Nat) → Spans { Spans(λ b => pair_at(r, top, b), pair_size, pair_written, None) }
 
 theorem pair_placed(r: DataRegion, top: Nat, fits: top + 32 <= r.size, b: Nat): 0 < pair_size(b) →
     (pair_at(r, top, b) = next_rip(r.low, pair_offset(top, b))) ∧ ((top <= pair_offset(top, b)) ∧ (pair_offset(top, b) + pair_size(b) <= r.size)) {
@@ -163,8 +163,8 @@ theorem put_refused(r: DataRegion, top: Nat, i: Nat, m: X86Memory(r.profile), k:
 
 // With nothing written, what a call may store is what it could before.
 theorem reads_only_wrote(r: DataRegion, top: Nat, i: Nat, before, after: X86Memory(r.profile),
-    wrote: r.stack().WroteIn(i, Spans(λ b => pair_at(r, top, b), pair_size, λ _ => False), before, after)): r.stack().Wrote(i, before, after) {
-    r.stack().wrote_in_none(i, Spans(λ b => pair_at(r, top, b), pair_size, λ _ => False), λ b => refl, before, after, wrote)
+    wrote: r.stack().WroteIn(i, Spans(λ b => pair_at(r, top, b), pair_size, λ _ => False, None), before, after)): r.stack().Wrote(i, before, after) {
+    r.stack().wrote_in_none(i, Spans(λ b => pair_at(r, top, b), pair_size, λ _ => False, None), λ b => refl, before, after, wrote)
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +253,7 @@ theorem overlap_not_injected<M>(data: ByteReadAccess<M>, spans: Spans, heap: Hea
 
 // Block 1 at byte 8 of block 0, zeros against ones.
 fn overlapping(base: BitVec(64)) → Spans {
-    Spans(λ (b: Nat) => match b { Zero => base, Succ(_) => next_rip(base, 8) }, λ (b: Nat) => 16, λ (b: Nat) => True)
+    Spans(λ (b: Nat) => match b { Zero => base, Succ(_) => next_rip(base, 8) }, λ (b: Nat) => 16, λ (b: Nat) => True, None)
 }
 
 fn zeros_ones() → Heap { Heap([List::replicate(BitVec::zero(), 16), List::replicate(BitVec::ofNat(1), 16)], [], []) }
