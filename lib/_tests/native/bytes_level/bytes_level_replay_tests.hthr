@@ -8,9 +8,12 @@
 // bytes are read between, the second is narrower or goes through another
 // reference; a store never dropped as a word node is; a rule refused where
 // its output is read at a second width; and a plan for one routine refused
-// for two.
+// for two. A node whose operands are known constants folds to its constant
+// (chains too, and across leaves once they are merged), refused where an
+// operand is not known; and the views a plan reads, indexed by id
+// (`Live::indexed`), answer as the list they are built from.
 import bytes_level::{run};
-import bytes_level_agree::{View};
+import bytes_level_agree::{View, view_table_of};
 import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_memory;
@@ -42,6 +45,12 @@ fn answer_word(o: Ran<Answer>, i: Nat) → Option<Nat> {
 
 fn one(instrs: List<Instr>, result: Nat) → Program { Program([Routine([], Leaf(instrs), [word_id(result)])]) }
 
+// One leaf reading the word `x` (id 0) the routine is called with: a value
+// no fact knows, so nothing folds it.
+fn one_x(instrs: List<Instr>, result: Nat) → Program { Program([Routine([word_id(0)], Leaf(instrs), [word_id(result)])]) }
+
+fn go_x(p: Program) → Ran<Answer> { run(p, everywhere(), 8, 0, [Word(BitVec::ofNat(7))], heap0(), io0()) }
+
 fn table() → List<Rule> { rules_with([]) }
 
 fn leaf_of(p: Program) → Option<List<Instr>> {
@@ -58,11 +67,12 @@ fn plan_of(p: Program) → List<RoutinePlan> { search([], p) }
 // ---------------------------------------------------------------------------
 // A registered rule: `x + 0` is `x` where the zero is known
 
-fn plus(zero: Nat) → Program { one([Compute(Const(64, 0, 7)), Compute(Const(64, 1, zero)), Compute(Add(64, 2, 0, 1))], 2) }
+fn plus(zero: Nat) → Program { one_x([Compute(Const(64, 1, zero)), Compute(Add(64, 2, 0, 1))], 2) }
 
-theorem plus_zero_moved(): leaf_of(optimized([], plus(0))) = Some([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 0)), Compute(Move(64, 2, 0))]) { refl }
+// The zero, read by the add alone, goes once the add is a move.
+theorem plus_zero_moved(): leaf_of(optimized([], plus(0))) = Some([Compute(Move(64, 2, 0))]) { refl }
 
-theorem plus_zero_runs(): answer_word(go(optimized([], plus(0))), 0) = Some(7) { refl }
+theorem plus_zero_runs(): answer_word(go_x(optimized([], plus(0))), 0) = Some(7) { refl }
 
 // Control: the plan found for `x + 0`, replayed where the added word is
 // one, is refused (its premise is not a known fact).
@@ -74,11 +84,11 @@ theorem plus_one_kept(): leaf_of(optimized([], plus(1))) = leaf_of(plus(1)) { re
 // ---------------------------------------------------------------------------
 // A dead node dropped
 
-fn spare() → Program { one([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 9)), Compute(Move(64, 2, 0))], 2) }
+fn spare() → Program { one_x([Compute(Move(64, 3, 0)), Compute(Const(64, 1, 9)), Compute(Move(64, 2, 3))], 2) }
 
-theorem spare_dropped(): leaf_of(optimized([], spare())) = Some([Compute(Const(64, 0, 7)), Compute(Move(64, 2, 0))]) { refl }
+theorem spare_dropped(): leaf_of(optimized([], spare())) = Some([Compute(Move(64, 3, 0)), Compute(Move(64, 2, 3))]) { refl }
 
-theorem spare_runs(): answer_word(go(optimized([], spare())), 0) = Some(7) { refl }
+theorem spare_runs(): answer_word(go_x(optimized([], spare())), 0) = Some(7) { refl }
 
 // Control: dropping the node the answer reads is refused.
 theorem read_drop_refused(): replay(table(), spare(), [RoutinePlan(plan_of(spare()).head_or(RoutinePlan(All, [])).live, [[Edit::Drop]])]) = None { refl }
@@ -134,9 +144,9 @@ fn twice(between: List<Instr>, second: Instr) → Program {
 
 fn over() → Instr { Store(8, 64, 0, 4) }
 
+// (The 42, stored nowhere now, goes too.)
 theorem twice_dropped(): leaf_of(optimized([], twice([], over()))) =
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Compute(Const(64, 4, 7)), Store(8, 64, 0, 4),
-        Load(8, 64, 3, 0)]) { refl }
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 4, 7)), Store(8, 64, 0, 4), Load(8, 64, 3, 0)]) { refl }
 
 theorem twice_runs_old(): answer_word(go(twice([], over())), 0) = Some(7) { refl }
 
@@ -174,3 +184,70 @@ theorem second_width_refused(): replay(table(), plus(0), [RoutinePlan(wide_live(
 
 // A plan for one routine does not fit two.
 theorem plans_counted(): replay(table(), Program([Routine([], Leaf([]), []), Routine([], Leaf([]), [])]), [RoutinePlan(All, [])]) = None { refl }
+
+// ---------------------------------------------------------------------------
+// Constants folded
+
+fn sum(a, b: Nat) → Program { one([Compute(Const(64, 0, a)), Compute(Const(64, 1, b)), Compute(Add(64, 2, 0, 1))], 2) }
+
+// The add answers 8; its operands, read by it alone, go.
+theorem sum_folded(): leaf_of(optimized([], sum(7, 1))) = Some([Compute(Const(64, 2, 8))]) { refl }
+
+theorem sum_runs(): answer_word(go(optimized([], sum(7, 1))), 0) = Some(8) { refl }
+
+// A folded node is a fact for the next: the chain is one constant.
+fn chain() → Program {
+    one([Compute(Const(64, 0, 3)), Compute(Const(64, 1, 4)), Compute(Add(64, 2, 0, 1)), Compute(Add(64, 3, 2, 2))], 3)
+}
+
+theorem chain_folded(): leaf_of(optimized([], chain())) = Some([Compute(Const(64, 3, 14))]) { refl }
+
+theorem chain_runs(): answer_word(go(optimized([], chain())), 0) = Some(14) { refl }
+
+// The edit itself, replayed where its operands are known, is accepted.
+fn sum_live() → Live { Live::indexed([View(64, 0), View(64, 1), View(64, 2)]) }
+
+theorem fold_accepted(): replay(table(), sum(7, 1), [RoutinePlan(sum_live(), [[Edit::Keep, Edit::Keep, Edit::Fold]])]).is_some() = True { refl }
+
+// Controls: the same edit where an operand is the parameter is refused, and
+// the search keeps that add.
+theorem fold_unknown_refused(): replay(table(), plus(1), [RoutinePlan(sum_live(), [[Edit::Keep, Edit::Fold]])]) = None { refl }
+
+// A fold where the output is read at a second width is refused, as a
+// rule's is.
+fn sum_wide_live() → Live { Live::indexed([View(64, 0), View(64, 1), View(64, 2), View(32, 2)]) }
+
+theorem fold_second_width_refused(): replay(table(), sum(7, 1), [RoutinePlan(sum_wide_live(), [[Edit::Keep, Edit::Keep, Edit::Fold]])]) = None { refl }
+
+// ---------------------------------------------------------------------------
+// Leaves merged
+
+// Placement writes a node a leaf; the replay's facts end with their leaf.
+fn split() → Program {
+    Program([Routine([], Seq(Leaf([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 1))]), Leaf([Compute(Add(64, 2, 0, 1))])), [word_id(2)])])
+}
+
+theorem split_kept(): optimized([], split()) = split() { refl }
+
+theorem split_merged(): leaf_of(split().merged()) = Some([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 1)), Compute(Add(64, 2, 0, 1))]) { refl }
+
+theorem split_merged_folded(): leaf_of(optimized([], split().merged())) = Some([Compute(Const(64, 2, 8))]) { refl }
+
+theorem split_merged_runs(): answer_word(go(optimized([], split().merged())), 0) = Some(8) { refl }
+
+// ---------------------------------------------------------------------------
+// Views indexed by id
+
+fn indexed() → Live { Live::indexed([View(64, 5), View(8, 5), View(1, 12), View(64, 0), View(64, 200)]) }
+
+theorem indexed_has(): (indexed().has(8, 5) && (indexed().has(64, 5) && (indexed().has(1, 12) && (indexed().has(64, 0) && indexed().has(64, 200))))) = True { refl }
+
+theorem indexed_lacks(): (indexed().has(32, 5) || (indexed().has(64, 12) || (indexed().has(64, 6) || indexed().has(64, 199)))) = False { refl }
+
+theorem indexed_dead(): (indexed().dead(6) && !indexed().dead(5)) = True { refl }
+
+theorem indexed_only_at(): (indexed().only_at(12, 1) && !indexed().only_at(5, 64)) = True { refl }
+
+// The table's views are the ones it was built from (as `compile-owned`
+// writes a plan out and reads it back).
+theorem indexed_views(): view_table_of([View(64, 5), View(8, 5), View(1, 12), View(64, 0), View(64, 200)]).views().len() = 5 { refl }

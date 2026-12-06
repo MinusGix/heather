@@ -24,7 +24,7 @@
 //   width: a rule's node replaces the old one where its output is read at
 //   the rule's width only (`Live::only_at`).
 import bytes_level::{run, loop_run};
-import bytes_level_agree;
+import bytes_level_agree::{View};
 import bytes_memory;
 import bytes_level_renames;
 import x86_64_memory_contract;
@@ -219,24 +219,210 @@ theorem facts_without_hold(values: Valuation(), id: Nat, value: (w: Nat) → Bit
     }
 }
 
-// A node just run holds, where it does not read what it writes.
-fn learn(facts: List<Node>, node: Node) → List<Node> {
-    match node.pure() && ids_avoid(node.reads(), node_output(node).id) { True => Cons(node, facts), False => facts }
+// ---------------------------------------------------------------------------
+// Constants the facts know
+
+// A word the facts know: its width and its number.
+record Constant { width: Nat, value: Nat }
+
+// The constant the facts give `id`: the first `Const` among them writing it.
+fn const_of(facts: List<Node>, id: Nat) → Option<Constant> {
+    match facts {
+        Nil => None,
+        Cons(f, rest) => match f {
+            Const(w, out, c) => match out.same(id) { True => Some(Constant(w, c)), False => const_of(rest, id) },
+            _ => const_of(rest, id),
+        },
+    }
+}
+
+theorem const_of_holds(values: Valuation(), id: Nat, facts: List<Node>): NodesHold(values, facts) → (c: Constant) → const_of(facts, id) = Some(c) →
+    values(c.width, id) = BitVec::ofNat(c.value) {
+    match facts {
+        Nil => λ _ c no => absurd(no),
+        Cons(f, rest) => λ held => (match f as λ g => NodeHolds(values, g) → (c: Constant) → (match g {
+                Const(w, out, v) => match out.same(id) { True => Some(Constant(w, v)), False => const_of(rest, id) },
+                _ => const_of(rest, id),
+            }) = Some(c) → values(c.width, id) = BitVec::ofNat(c.value) {
+            Const(w, out, v) => λ h c => (match out.same(id) as λ t => out.same(id) = t →
+                    (match t { True => Some(Constant(w, v)), False => const_of(rest, id) }) = Some(c) → values(c.width, id) = BitVec::ofNat(c.value) {
+                True => λ e found => j(Option::some_inj(Constant(w, v), c, found), λ k _ => values(k.width, id) = BitVec::ofNat(k.value),
+                    j(out.same_sound(id, e), λ x _ => values(w, x) = BitVec::ofNat(v), h)),
+                False => λ _ found => const_of_holds(values, id, rest, held.right, c, found),
+            })(refl),
+            _ => λ _ c found => const_of_holds(values, id, rest, held.right, c, found),
+        })(held.left),
+    }
+}
+
+// The facts' constants as a valuation (zero where they know none).
+fn const_values(facts: List<Node>) → Valuation() {
+    λ (u: Nat) (id: Nat) => match const_of(facts, id) { None => BitVec::ofNat(0, n := u), Some(c) => BitVec::ofNat(c.value, n := u) }
+}
+
+// Every view listed is a constant the facts know, at its width.
+fn demands_const(facts: List<Node>, ds: List<View>) → Bool {
+    match ds {
+        Nil => True,
+        Cons(v, rest) => match const_of(facts, v.id) { None => False, Some(c) => c.width.same(v.width) && demands_const(facts, rest) },
+    }
+}
+
+theorem demands_const_agree(values: Valuation(), facts: List<Node>, held: NodesHold(values, facts), ds: List<View>): demands_const(facts, ds) = True →
+    (u, id: Nat) → views_have(ds, u, id) = True → values(u, id) = const_values(facts, u, id) {
+    match ds {
+        Nil => λ _ u id no => absurd(no),
+        Cons(v, rest) => λ ok u id has => (match const_of(facts, v.id) as λ o => const_of(facts, v.id) = o →
+                (match o { None => False, Some(c) => c.width.same(v.width) && demands_const(facts, rest) }) = True → values(u, id) = const_values(facts, u, id) {
+            None => λ _ no => absurd(no),
+            Some(c) => λ found ok2 => {
+                let parts = Bool::and_true_parts(c.width.same(v.width), demands_const(facts, rest), ok2);
+                match views_have_parts(v, rest, u, id, has) {
+                    Inl(hp) => {
+                        let eu: (c.width = u) = trans(c.width.same_sound(v.width, parts.left), v.width.same_sound(u, hp.left));
+                        let ei: (v.id = id) = v.id.same_sound(id, hp.right);
+                        let at: (values(c.width, v.id) = BitVec::ofNat(c.value)) = const_of_holds(values, v.id, facts, held, c, found);
+                        let cv: (const_values(facts, c.width, v.id) = BitVec::ofNat(c.value, n := c.width)) =
+                            j(sym(found), λ o _ => (match o { None => BitVec::ofNat(0, n := c.width), Some(c2) => BitVec::ofNat(c2.value, n := c.width) }) =
+                                BitVec::ofNat(c.value, n := c.width), refl);
+                        j(ei, λ x _ => values(u, x) = const_values(facts, u, x),
+                            j(eu, λ w _ => values(w, v.id) = const_values(facts, w, v.id), trans(at, sym(cv))))
+                    },
+                    Inr(there) => demands_const_agree(values, facts, held, rest, parts.right, u, id, there),
+                }
+            },
+        })(refl, ok),
+    }
+}
+
+theorem views_have_cons(v: View, ds: List<View>, u, id: Nat, h: views_have(ds, u, id) = True): views_have(Cons(v, ds), u, id) = True {
+    views_have_later(v, ds, u, id, h)
+}
+
+theorem covers_widen(v: View, ds, vs: List<View>): Live::Only(ds).covers(vs) = True → Live::Only(Cons(v, ds)).covers(vs) = True {
+    match vs {
+        Nil => λ _ => refl,
+        Cons(x, rest) => λ c => Bool::and_true_of(views_have(Cons(v, ds), x.width, x.id), Live::Only(Cons(v, ds)).covers(rest),
+            views_have_cons(v, ds, x.width, x.id, Live::Only(ds).first(c)), covers_widen(v, ds, rest, Live::Only(ds).rest(c))),
+    }
+}
+
+theorem covers_self(ds: List<View>): Live::Only(ds).covers(ds) = True {
+    match ds {
+        Nil => refl,
+        Cons(v, rest) => Bool::and_true_of(views_have(Cons(v, rest), v.width, v.id), Live::Only(Cons(v, rest)).covers(rest),
+            views_have_here(v, rest, v.width, v.id, v.width.same_self(), v.id.same_self()),
+            covers_widen(v, rest, rest, covers_self(rest))),
+    }
+}
+
+// A node that is not already a constant and runs anywhere.
+fn Node::folds(self node: Node) → Bool { match node { Const(_, _, _) => False, _ => node.pure() && node.total() } }
+
+theorem Node::folds_pure(self node: Node, h: node.folds() = True): node.pure() = True {
+    (match node as λ n => n.folds() = True → n.pure() = True {
+        Const(_, _, _) => λ no => absurd(no),
+        _ => λ both => (Bool::and_true_parts(node.pure(), node.total(), both)).left,
+    })(h)
+}
+
+// A node every operand of which is a known constant, as the constant it
+// answers at its width.
+fn fold_node(facts: List<Node>, node: Node) → Option<Node> {
+    (node.folds() && demands_const(facts, node_demands(node, node_output(node).width))).then(
+        Some(Const(node_output(node).width, node_output(node).id, node.value(const_values(facts))(node_output(node).width).toNat())))
+}
+
+theorem fold_value(node: Node, facts: List<Node>, values: Valuation(), held: NodesHold(values, facts), pure: node.pure() = True,
+    ok: demands_const(facts, node_demands(node, node_output(node).width)) = True):
+    node.value(values)(node_output(node).width) = BitVec::ofNat(node.value(const_values(facts))(node_output(node).width).toNat()) {
+    let w = node_output(node).width;
+    let ds = node_demands(node, w);
+    let same: (node.value(values)(w) = node.value(const_values(facts))(w)) =
+        node.value_agrees(Live::Only(ds), const_values(facts), values, w, pure, λ u id has => demands_const_agree(values, facts, held, ds, ok, u, id, has),
+            covers_self(ds));
+    trans(same, sym(BitVec::ofNat_toNat(w, node.value(const_values(facts))(w))))
+}
+
+// The constant a folded node gives holds of the run that ran the node,
+// the facts of a run (`before`) its operands read alike in.
+theorem fold_node_holds_at(node, node2: Node, facts: List<Node>, values, before: Valuation(), held: NodesHold(before, facts),
+    alike: node.value(before)(node_output(node).width) = node.value(values)(node_output(node).width), made: fold_node(facts, node) = Some(node2)):
+    NodeHolds(node.step(values), node2) {
+    let w = node_output(node).width;
+    let out = node_output(node).id;
+    let c = Bool::then_some(node.folds() && demands_const(facts, node_demands(node, w)),
+        Some(Const(w, out, node.value(const_values(facts))(w).toNat())), node2, made);
+    let p = Bool::and_true_parts(node.folds(), demands_const(facts, node_demands(node, w)), c.left);
+    let pure = node.folds_pure(p.left);
+    let here: NodeHolds(node.step(values), Const(w, out, node.value(const_values(facts))(w).toNat())) =
+        trans(Valuation::set_here(values, out, node.value(values), w), trans(sym(alike), fold_value(node, facts, before, held, pure, p.right)));
+    j(Option::some_inj(Const(w, out, node.value(const_values(facts))(w).toNat()), node2, c.right), λ n _ => NodeHolds(node.step(values), n), here)
+}
+
+theorem fold_node_holds(node, node2: Node, facts: List<Node>, values: Valuation(), held: NodesHold(values, facts), made: fold_node(facts, node) = Some(node2)):
+    NodeHolds(node.step(values), node2) {
+    fold_node_holds_at(node, node2, facts, values, values, held, refl, made)
+}
+
+// Facts of a run hold however many are kept.
+theorem nodes_hold_take(values: Valuation(), facts: List<Node>): NodesHold(values, facts) → (n: Nat) → NodesHold(values, facts.take(n)) {
+    match facts {
+        Nil => λ _ n => trivial,
+        Cons(_, rest) => λ held n => match n {
+            Zero => trivial,
+            Succ(k) => ⟨held.left, nodes_hold_take(values, rest, held.right, k)⟩,
+        },
+    }
+}
+
+// How many facts a replay keeps, the latest first: a leaf of every node of
+// a routine's straight line would otherwise make each node's walk of them
+// as long as the leaf.
+fn facts_kept() → Nat { 16 }
+
+// A node just run holds, where it does not read what it writes: as the
+// constant it answers where its operands are known constants.
+fn learn_all(facts: List<Node>, node: Node) → List<Node> {
+    match node.pure() && ids_avoid(node.reads(), node_output(node).id) {
+        True => match fold_node(facts, node) { Some(c) => Cons(c, facts), None => Cons(node, facts) },
+        False => facts,
+    }
+}
+
+fn learn(facts: List<Node>, node: Node) → List<Node> { learn_all(facts, node).take(facts_kept()) }
+
+theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held: NodesHold(node.step(values), facts), defined: node.defined(values) = True):
+    NodesHold(node.step(values), learn_all(facts, node)) {
+    (match node.pure() && ids_avoid(node.reads(), node_output(node).id) as λ v => (node.pure() && ids_avoid(node.reads(), node_output(node).id)) = v →
+            NodesHold(node.step(values), match v { True => match fold_node(facts, node) { Some(c) => Cons(c, facts), None => Cons(node, facts) }, False => facts }) {
+        True => λ both => {
+            let parts = Bool::and_true_parts(node.pure(), ids_avoid(node.reads(), node_output(node).id), both);
+            let avoid = parts.right;
+            let unread: ((u, x: Nat) → Mem(x, node.reads()) → node.step(values)(u, x) = values(u, x)) = λ u x mem =>
+                Valuation::set_other(values, node_output(node).id, node.value(values), u, x, ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem));
+            (match fold_node(facts, node) as λ o => fold_node(facts, node) = o →
+                    NodesHold(node.step(values), match o { Some(c) => Cons(c, facts), None => Cons(node, facts) }) {
+                Some(c) => λ made => {
+                    // The node's value is the same from the run after it, which
+                    // the facts are of: it does not read what it writes.
+                    let w = node_output(node).width;
+                    let again: (node.value(node.step(values))(w) = node.value(values)(w)) = node.value_reads(values, node.step(values), w, parts.left, unread);
+                    ⟨fold_node_holds_at(node, c, facts, values, node.step(values), held, again, made), held⟩
+                },
+                None => λ _ => ⟨node.holds_of(values, node.step(values), Nil, λ w => Valuation::set_here(values, node_output(node).id, node.value(values), w),
+                    λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
+                        ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
+                    Bool::is_true_of_eq(defined)), held⟩,
+            })(refl)
+        },
+        False => λ _ => held,
+    })(refl)
 }
 
 theorem learn_hold(node: Node, values: Valuation(), facts: List<Node>, held: NodesHold(node.step(values), facts), defined: node.defined(values) = True):
     NodesHold(node.step(values), learn(facts, node)) {
-    (match node.pure() && ids_avoid(node.reads(), node_output(node).id) as λ v => (node.pure() && ids_avoid(node.reads(), node_output(node).id)) = v →
-            NodesHold(node.step(values), match v { True => Cons(node, facts), False => facts }) {
-        True => λ both => {
-            let avoid = (Bool::and_true_parts(node.pure(), ids_avoid(node.reads(), node_output(node).id), both)).right;
-            ⟨node.holds_of(values, node.step(values), Nil, λ w => Valuation::set_here(values, node_output(node).id, node.value(values), w),
-                λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
-                    ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
-                Bool::is_true_of_eq(defined)), held⟩
-        },
-        False => λ _ => held,
-    })(refl)
+    nodes_hold_take(node.step(values), learn_all(facts, node), learn_all_hold(node, values, facts, held, defined), facts_kept())
 }
 
 // The store known while its word is not written.
@@ -440,7 +626,10 @@ inductive Edit { Keep, Drop, Rule(rule: Nat, args: List<Nat>), Forward,
     // A store dropped where a store of its width at its place follows with
     // only word nodes between: those and the second store are kept, and
     // the edits go on after it (`Overwritten`).
-    DropStore }
+    DropStore,
+    // A word node whose operands are constants the facts know, as the
+    // constant it answers (`fold_node`).
+    Fold }
 
 // What a node becomes: nothing, or a node.
 fn run_made(blocks: Blocks, made: Option<Instr>, c: Config) → Option<Config> { match made { None => Some(c), Some(i) => i.step(blocks, c) } }
@@ -485,6 +674,10 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
             _ => None,
         },
         DropStore => None,
+        Fold => match instr {
+            Compute(node) => fold_node(known.facts, node).and_then(λ (node2: Node) => rule_fits(live, node, node2).then(Some(Some(Compute(node2))))),
+            _ => None,
+        },
     }
 }
 
@@ -511,8 +704,10 @@ theorem drop_sim(live: Live, known: Known, node: Node, pure: node.pure() = True,
     }
 }
 
-theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, rule: Nat, args: List<Nat>,
-    made: concluded(table, known.after(Compute(node)).facts, rule, args) = Some(node2), fits: rule_fits(live, node, node2) = True):
+// A word node replaced by one that holds of the old run after it, checked
+// by `rule_fits`: the one lemma the rule and the fold reduce to.
+theorem replace_sim(live: Live, known: Known, node, node2: Node,
+    holding: (blocks: Blocks) → (a: Config) → known.Holds(a) → NodeHolds(node.step(a.locals.words), node2), fits: rule_fits(live, node, node2) = True):
     EditSim(live, known, Compute(node), Some(Compute(node2))) {
     let p1 = Bool::and_true_parts(node.pure() && node.total(), (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
         (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
@@ -529,9 +724,7 @@ theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node,
     let p5 = Bool::and_true_parts(live.only_at(node_output(node).id, node_output(node2).width), live.covers(node_demands(node2, node_output(node2).width)), p4.right);
     let same_out = node_output(node2).id.same_sound(node_output(node).id, p3.left);
     λ blocks a b held agree => {
-        let after = known.after_holds(Compute(node), blocks, a, computed(node, a), held, compute_step(node, blocks, a, old.left, old.right));
-        let holds: NodeHolds(node.step(a.locals.words), node2) =
-            concluded_holds(table, known.after(Compute(node)).facts, rule, args, node2, node.step(a.locals.words), after.left, made);
+        let holds: NodeHolds(node.step(a.locals.words), node2) = holding(blocks, a, held);
         let here: ConfigAgree(live, computed(node, a), computed(node2, b)) = ConfigAgree(
             locals := LocalsAgree(words := rule_agrees(live, node, node2, a.locals.words, b.locals.words, new.left, same_out, p4.left, p5.left, p5.right,
                     agree.locals.words, holds), refs := agree.locals.refs),
@@ -539,6 +732,24 @@ theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node,
         j(sym(compute_step(node, blocks, a, old.left, old.right)), λ o _ => Related<Config>(config_agree(live), o, run_made(blocks, Some(Compute(node2)), b)),
             j(sym(compute_step(node2, blocks, b, new.left, new.right)), λ o _ => Related<Config>(config_agree(live), Some(computed(node, a)), o), here))
     }
+}
+
+theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, rule: Nat, args: List<Nat>,
+    made: concluded(table, known.after(Compute(node)).facts, rule, args) = Some(node2), fits: rule_fits(live, node, node2) = True):
+    EditSim(live, known, Compute(node), Some(Compute(node2))) {
+    let p1 = Bool::and_true_parts(node.pure() && node.total(), (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
+        (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
+            live.covers(node_demands(node2, node_output(node2).width))))), fits);
+    let old = Bool::and_true_parts(node.pure(), node.total(), p1.left);
+    replace_sim(live, known, node, node2, λ blocks a held => {
+        let after = known.after_holds(Compute(node), blocks, a, computed(node, a), held, compute_step(node, blocks, a, old.left, old.right));
+        concluded_holds(table, known.after(Compute(node)).facts, rule, args, node2, node.step(a.locals.words), after.left, made)
+    }, fits)
+}
+
+theorem fold_sim(live: Live, known: Known, node, node2: Node, made: fold_node(known.facts, node) = Some(node2), fits: rule_fits(live, node, node2) = True):
+    EditSim(live, known, Compute(node), Some(Compute(node2))) {
+    replace_sim(live, known, node, node2, λ blocks a held => fold_node_holds(node, node2, known.facts, a.locals.words, held.left, made), fits)
 }
 
 theorem forward_sim(live: Live, known: Known, bytes, view, output, place, value: Nat, fits: forward_fits(live, known.stored, bytes, place) = Some(value)):
@@ -639,6 +850,22 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
             Alloc(_, _, _) => λ no => absurd(no),
         }),
         DropStore => λ no => absurd(no),
+        Fold => (match instr {
+            Compute(node) => λ h => {
+                let a = Option::and_then_some(fold_node(known.facts, node), λ (node2: Node) =>
+                    rule_fits(live, node, node2).then(Some(Some(Compute(node2)))), made, h);
+                let c = Bool::then_some(rule_fits(live, node, a.witness), Some(Some(Compute(a.witness))), made, a.proof.right);
+                j(Option::some_inj(Some(Compute(a.witness)), made, c.right), λ m _ => EditSim(live, known, Compute(node), m),
+                    fold_sim(live, known, node, a.witness, a.proof.left, c.left))
+            },
+            Load(_, _, _, _) => λ no => absurd(no),
+            Store(_, _, _, _) => λ no => absurd(no),
+            LoadRef(_, _) => λ no => absurd(no),
+            StoreRef(_, _) => λ no => absurd(no),
+            Offset(_, _, _) => λ no => absurd(no),
+            Copy(_, _, _) => λ no => absurd(no),
+            Alloc(_, _, _) => λ no => absurd(no),
+        }),
     })(h)
 }
 
@@ -919,6 +1146,8 @@ fn replay_instrs(table: List<Rule>, live: Live, known: Known, instrs: List<Instr
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Forward => instr.edited(table, live, known, Forward).and_then(λ (made: Option<Instr>) =>
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Fold => instr.edited(table, live, known, Fold).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 DropStore => match instr {
                     Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
                         (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(
@@ -968,6 +1197,8 @@ theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (
                 Rule(rule, args) => λ new h => edit_sound(table, live, known, instr, rest, Rule(rule, args), later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Forward => λ new h => edit_sound(table, live, known, instr, rest, Forward, later,
+                    λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Fold => λ new h => edit_sound(table, live, known, instr, rest, Fold, later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 DropStore => (match instr as λ i => (new: List<Instr>) → replay_instrs(table, live, known, Cons(i, rest), Cons(DropStore, later)) = Some(new) →
                         LeafSimFrom(live, known, Cons(i, rest), new) {
@@ -1042,7 +1273,7 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (leaves: L
             let x = Option::and_then_some(replay_body(table, live, first, leaves), λ (s1: Shaped) =>
                 replay_body(table, live, rest, s1.leaves).map(λ (t: Shaped) => Shaped(Seq(s1.body, t.body), t.leaves)), s, h);
             let y = map_some_parts(replay_body(table, live, rest, x.witness.leaves), λ (t: Shaped) => Shaped(Seq(x.witness.body, t.body), t.leaves), s, x.proof.right);
-            Exists(x.witness.body, Exists(y.witness.body, ⟨shaped_body(Shaped(Seq(x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right),
+            Exists(x.witness.body, Exists(y.witness.body, ⟨Inl(shaped_body(Shaped(Seq(x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right)),
                 ⟨replay_body_sound(table, live, first, leaves, x.witness, x.proof.left),
                  replay_body_sound(table, live, rest, x.witness.leaves, y.witness, y.proof.left)⟩⟩))
         },

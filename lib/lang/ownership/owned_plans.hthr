@@ -1,0 +1,83 @@
+// The plan `heather compile-owned` replays the placed program at
+// (crates/cli/src/owned.rs; owned_optimized.hthr states the composed
+// theorem at it): the placed program with its runs of leaves merged
+// (`Program::merged`), and the bytes level's baseline search
+// (`bytes_level_search::search`) at the library's registered rules, or the
+// plan that keeps every node (`--no-optimize`), which replays to the placed
+// program itself (`bytes_level_search::replay_routines_kept`). The search
+// is trusted for nothing: the certificate checks that the placed program
+// replays at the plan written out.
+import bytes_level::{run};
+import bytes_level_agree::{View};
+import bytes_level_replay::{replay};
+import bytes_level_search;
+import function_ir_replay::{Rule};
+import function_ir_rules;
+import bool;
+import list;
+import nat;
+import option;
+
+// The rules the pipeline's plans name: the library's registered ones.
+fn owned_rules() → List<Rule> { rules_with([]) }
+
+// The program the plan is for: the placed one, its runs of leaves merged
+// where it is optimized (`Program::merged`).
+fn owned_base(q: Program, merge: Bool) → Program { match merge { True => q.merged(), False => q } }
+
+// The placed program (merged where `merge`) replayed at `plans`, where both
+// answer.
+fn placed_replayed(o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
+    o.and_then(λ (q: Program) => replay(owned_rules(), owned_base(q, merge), plans))
+}
+
+// Whether a routine's plan edits anything.
+fn edits_move(es: List<Edit>) → Bool { match es { Nil => False, Cons(e, rest) => match e { Keep => edits_move(rest), _ => True } } }
+
+fn leaves_move(leaves: List<List<Edit>>) → Bool { match leaves { Nil => False, Cons(es, rest) => edits_move(es) || leaves_move(rest) } }
+
+// Each routine the plan leaves as it is planned as kept (every view read,
+// no edit): the same program, and the certificate's replay of that routine
+// is a walk with nothing to check.
+fn plans_compact(plans: List<RoutinePlan>) → List<RoutinePlan> {
+    plans.map(λ (plan: RoutinePlan) => match leaves_move(plan.leaves) { True => plan, False => RoutinePlan(All, Nil) })
+}
+
+// The plan the pipeline replays: the search's, or the one that keeps every
+// node.
+fn owned_plans(o: Option<Program>, optimize: Bool) → List<RoutinePlan> {
+    match o {
+        None => Nil,
+        Some(q) => match optimize { True => plans_compact(search([], q.merged())), False => routines_kept(q.routines) },
+    }
+}
+
+// A plan as numbers, as `compile-owned` reads it back and writes it out:
+// per routine its views (0 every one; 1, their count, each width and id;
+// 2 the same, indexed by id: `Live::indexed`)
+// and its leaves (counted, each its edits counted: 0 keep, 1 drop, 2 a rule
+// with its index and its arguments counted, 3 forward, 4 a dropped store,
+// 5 a fold).
+fn edit_numbers(e: Edit) → List<Nat> {
+    match e { Keep => [0], Drop => [1], Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))), Forward => [3], DropStore => [4], Fold => [5] }
+}
+
+fn edits_numbers(es: List<Edit>) → List<Nat> { match es { Nil => Nil, Cons(e, rest) => edit_numbers(e) ++ edits_numbers(rest) } }
+
+fn leaves_numbers(leaves: List<List<Edit>>) → List<Nat> {
+    match leaves { Nil => Nil, Cons(es, rest) => Cons(es.len(), edits_numbers(es)) ++ leaves_numbers(rest) }
+}
+
+fn views_numbers(vs: List<View>) → List<Nat> { match vs { Nil => Nil, Cons(v, rest) => Cons(v.width, Cons(v.id, views_numbers(rest))) } }
+
+fn live_numbers(live: Live) → List<Nat> {
+    match live {
+        All => [0],
+        Only(vs) => Cons(1, Cons(vs.len(), views_numbers(vs))),
+        Table(t) => Cons(2, Cons(t.views().len(), views_numbers(t.views()))),
+    }
+}
+
+fn plans_numbers(plans: List<RoutinePlan>) → List<Nat> {
+    match plans { Nil => Nil, Cons(plan, rest) => live_numbers(plan.live) ++ (Cons(plan.leaves.len(), leaves_numbers(plan.leaves)) ++ plans_numbers(rest)) }
+}

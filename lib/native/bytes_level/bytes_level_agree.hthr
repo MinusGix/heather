@@ -56,33 +56,153 @@ import option;
 // The word `id` read at width `width`.
 record View { width: Nat, id: Nat }
 
-// The views a routine's run reads: every one, or those listed.
-inductive Live { All, Only(views: List<View>) }
+// The widths each id is read at, indexed by id: a Braun tree, id 0 at the
+// root and the children of the node at `i` at `2i + 1` and `2i + 2`. A
+// replay asks at every node it keeps where the node's operands and output
+// are read, and a lookup here halves the id a level at a time where a
+// list's walks every view of the routine.
+inductive ViewTable { Empty, Node(widths: List<Nat>, odd: ViewTable, even: ViewTable) }
 
-fn views_have(views: List<View>, w, id: Nat) → Bool {
-    match views { Nil => False, Cons(v, rest) => (v.width.same(w) && v.id.same(id)) || views_have(rest, w, id) }
+fn ViewTable::at(self t: ViewTable, id: Nat) → List<Nat> {
+    match t {
+        Empty => Nil,
+        Node(widths, odd, even) => match id {
+            Zero => widths,
+            Succ(k) => match k.low_bit() { Zero => odd.at(k.half()), Succ(_) => even.at(k.half()) },
+        },
+    }
 }
 
-fn Live::has(self live: Live, w, id: Nat) → Bool { match live { All => True, Only(views) => views_have(views, w, id) } }
+// The node `widths, odd, even` with `w` added at `id`, `depth` levels down
+// at most. What a table means is its lookups alone, so how it is built is
+// not proved.
+fn view_table_put(widths: List<Nat>, odd, even: ViewTable, id, w, depth: Nat) → ViewTable {
+    match depth {
+        Zero => ViewTable::Node(widths, odd, even),
+        Succ(more) => match id {
+            Zero => ViewTable::Node(Cons(w, widths), odd, even),
+            Succ(k) => match k.low_bit() {
+                Zero => ViewTable::Node(widths, match odd {
+                    Empty => view_table_put(Nil, Empty, Empty, k.half(), w, more),
+                    Node(a, b, c) => view_table_put(a, b, c, k.half(), w, more),
+                }, even),
+                Succ(_) => ViewTable::Node(widths, odd, match even {
+                    Empty => view_table_put(Nil, Empty, Empty, k.half(), w, more),
+                    Node(a, b, c) => view_table_put(a, b, c, k.half(), w, more),
+                }),
+            },
+        },
+    }
+}
+
+fn ViewTable::put(self t: ViewTable, id, w: Nat) → ViewTable {
+    match t { Empty => view_table_put(Nil, Empty, Empty, id, w, 64), Node(a, b, c) => view_table_put(a, b, c, id, w, 64) }
+}
+
+fn view_table_of(views: List<View>) → ViewTable {
+    match views { Nil => Empty, Cons(v, rest) => view_table_of(rest).put(v.id, v.width) }
+}
+
+// The views of a table whose node at `j` is the id `scale·j + base`.
+fn ViewTable::views_at(self t: ViewTable, scale, base: Nat) → List<View> {
+    match t {
+        Empty => Nil,
+        Node(widths, odd, even) => widths.map(λ (w: Nat) => View(w, base)) ++
+            (odd.views_at(scale + scale, scale + base) ++ even.views_at(scale + scale, scale + scale + base)),
+    }
+}
+
+fn ViewTable::views(self t: ViewTable) → List<View> { t.views_at(1, 0) }
+
+// The views a routine's run reads: every one, those listed, or those a
+// table holds.
+inductive Live { All, Only(views: List<View>), Table(table: ViewTable) }
+
+fn Live::indexed(views: List<View>) → Live { Table(view_table_of(views)) }
+
+fn widths_have(widths: List<Nat>, w: Nat) → Bool {
+    match widths { Nil => False, Cons(x, rest) => match x.same(w) { True => True, False => widths_have(rest, w) } }
+}
+
+fn widths_none(widths: List<Nat>) → Bool { match widths { Nil => True, Cons(_, _) => False } }
+
+fn widths_only(widths: List<Nat>, w: Nat) → Bool { match widths { Nil => True, Cons(x, rest) => x.same(w) && widths_only(rest, w) } }
+
+theorem widths_have_none(widths: List<Nat>, w: Nat, none: widths_none(widths) = True): widths_have(widths, w) = False {
+    match widths { Nil => refl, Cons(_, _) => absurd(none) }
+}
+
+theorem widths_only_has(widths: List<Nat>, w, u: Nat, only: widths_only(widths, w) = True, has: widths_have(widths, u) = True): u = w {
+    match widths {
+        Nil => absurd(has),
+        Cons(x, rest) => {
+            let parts = Bool::and_true_parts(x.same(w), widths_only(rest, w), only);
+            (match x.same(u) as λ b => (x.same(u) = b) → (match b { True => True, False => widths_have(rest, u) }) = True → u = w {
+                True => λ e _ => trans(sym(x.same_sound(u, e)), x.same_sound(w, parts.left)),
+                False => λ _ h => widths_only_has(rest, w, u, parts.right, h),
+            })(refl, has)
+        },
+    }
+}
+
+// Each scan below asks the id first: a replay looks views up at every node
+// it keeps, and most views it passes are of another id.
+fn views_have(views: List<View>, w, id: Nat) → Bool {
+    match views {
+        Nil => False,
+        Cons(v, rest) => match v.id.same(id) { True => v.width.same(w) || views_have(rest, w, id), False => views_have(rest, w, id) },
+    }
+}
+
+theorem views_have_parts(v: View, rest: List<View>, w, id: Nat, has: views_have(Cons(v, rest), w, id) = True):
+    ((v.width.same(w) = True) ∧ (v.id.same(id) = True)) ∨ (views_have(rest, w, id) = True) {
+    (match v.id.same(id) as λ x => (v.id.same(id) = x) →
+        (match x { True => v.width.same(w) || views_have(rest, w, id), False => views_have(rest, w, id) }) = True →
+        ((v.width.same(w) = True) ∧ (v.id.same(id) = True)) ∨ (views_have(rest, w, id) = True) {
+        True => λ e h => match Bool::or_true_parts(v.width.same(w), views_have(rest, w, id), h) { Inl(a) => Inl(⟨a, e⟩), Inr(b) => Inr(b) },
+        False => λ _ h => Inr(h),
+    })(refl, has)
+}
+
+theorem views_have_later(v: View, rest: List<View>, w, id: Nat, h: views_have(rest, w, id) = True): views_have(Cons(v, rest), w, id) = True {
+    match v.id.same(id) as λ x => (match x { True => v.width.same(w) || views_have(rest, w, id), False => views_have(rest, w, id) }) = True {
+        True => (Bool::or_true_iff(v.width.same(w), views_have(rest, w, id))).mpr(Inr(h)),
+        False => h,
+    }
+}
+
+theorem views_have_here(v: View, rest: List<View>, w, id: Nat, ws: v.width.same(w) = True, is: v.id.same(id) = True): views_have(Cons(v, rest), w, id) = True {
+    j(sym(is), λ x _ => (match x { True => v.width.same(w) || views_have(rest, w, id), False => views_have(rest, w, id) }) = True,
+        (Bool::or_true_iff(v.width.same(w), views_have(rest, w, id))).mpr(Inl(ws)))
+}
+
+fn Live::has(self live: Live, w, id: Nat) → Bool {
+    match live { All => True, Only(views) => views_have(views, w, id), Table(t) => widths_have(t.at(id), w) }
+}
 
 fn Live::covers(self live: Live, vs: List<View>) → Bool {
     match vs { Nil => True, Cons(v, rest) => live.has(v.width, v.id) && live.covers(rest) }
 }
 
-fn views_dead(views: List<View>, id: Nat) → Bool { match views { Nil => True, Cons(v, rest) => !v.id.same(id) && views_dead(rest, id) } }
+fn views_dead(views: List<View>, id: Nat) → Bool {
+    match views { Nil => True, Cons(v, rest) => match v.id.same(id) { True => False, False => views_dead(rest, id) } }
+}
 
 fn views_only_at(views: List<View>, id, w: Nat) → Bool {
-    match views { Nil => True, Cons(v, rest) => (!v.id.same(id) || v.width.same(w)) && views_only_at(rest, id, w) }
+    match views {
+        Nil => True,
+        Cons(v, rest) => match v.id.same(id) { True => v.width.same(w) && views_only_at(rest, id, w), False => views_only_at(rest, id, w) },
+    }
 }
 
 // No view of `id` is read.
 fn Live::dead(self live: Live, id: Nat) → Bool {
-    match live { All => False, Only(views) => views_dead(views, id) }
+    match live { All => False, Only(views) => views_dead(views, id), Table(t) => widths_none(t.at(id)) }
 }
 
 // `id` is read at width `w` and at no other.
 fn Live::only_at(self live: Live, id, w: Nat) → Bool {
-    match live { All => False, Only(views) => views_only_at(views, id, w) }
+    match live { All => False, Only(views) => views_only_at(views, id, w), Table(t) => widths_only(t.at(id), w) }
 }
 
 theorem Live::first(self live: Live, {v: View}, {rest: List<View>}, c: live.covers(Cons(v, rest)) = True): live.has(v.width, v.id) = True {
@@ -114,12 +234,11 @@ theorem covers_append(live: Live, xs, ys: List<View>, c: live.covers(xs ++ ys) =
 theorem views_have_dead(views: List<View>, w, id: Nat, dead: views_dead(views, id) = True): views_have(views, w, id) = False {
     match views {
         Nil => refl,
-        Cons(v, rest) => {
-            let parts = Bool::and_true_parts(!v.id.same(id), views_dead(rest, id), dead);
-            let other: (v.id.same(id) = False) = Bool::false_of_not_true(parts.left);
-            j(sym(views_have_dead(rest, w, id, parts.right)), λ x _ => ((v.width.same(w) && v.id.same(id)) || x) = False,
-                j(sym(other), λ y _ => ((v.width.same(w) && y) || False) = False, match v.width.same(w) { True => refl, False => refl }))
-        },
+        Cons(v, rest) => (match v.id.same(id) as λ x => (match x { True => False, False => views_dead(rest, id) }) = True →
+            (match x { True => v.width.same(w) || views_have(rest, w, id), False => views_have(rest, w, id) }) = False {
+            True => λ d => absurd(d),
+            False => λ d => views_have_dead(rest, w, id, d),
+        })(dead),
     }
 }
 
@@ -128,26 +247,27 @@ theorem Live::dead_has(self live: Live, id, w: Nat, dead: live.dead(id) = True):
     (match live as λ l => l.dead(id) = True → l.has(w, id) = False {
         All => λ never => absurd(never),
         Only(views) => λ d => views_have_dead(views, w, id, d),
+        Table(t) => λ d => widths_have_none(t.at(id), w, d),
     })(dead)
 }
 
 theorem views_only_at_has(views: List<View>, id, w, u: Nat, only: views_only_at(views, id, w) = True, has: views_have(views, u, id) = True): u = w {
     match views {
         Nil => absurd(has),
-        Cons(v, rest) => {
-            let parts = Bool::and_true_parts(!v.id.same(id) || v.width.same(w), views_only_at(rest, id, w), only);
-            match Bool::or_true_parts(v.width.same(u) && v.id.same(id), views_have(rest, u, id), has) {
-                Inl(here) => {
-                    let both = Bool::and_true_parts(v.width.same(u), v.id.same(id), here);
-                    let at_w: (v.width.same(w) = True) = match Bool::or_true_parts(!v.id.same(id), v.width.same(w), parts.left) {
-                        Inl(not) => absurd(trans(sym(both.right), Bool::false_of_not_true(not))),
-                        Inr(yes) => yes,
-                    };
-                    trans(sym(v.width.same_sound(u, both.left)), v.width.same_sound(w, at_w))
-                },
-                Inr(later) => views_only_at_has(rest, id, w, u, parts.right, later),
-            }
-        },
+        Cons(v, rest) => (match v.id.same(id) as λ x => (v.id.same(id) = x) →
+            (match x { True => v.width.same(w) && views_only_at(rest, id, w), False => views_only_at(rest, id, w) }) = True → u = w {
+            True => λ e o => {
+                let parts = Bool::and_true_parts(v.width.same(w), views_only_at(rest, id, w), o);
+                match views_have_parts(v, rest, u, id, has) {
+                    Inl(both) => trans(sym(v.width.same_sound(u, both.left)), v.width.same_sound(w, parts.left)),
+                    Inr(later) => views_only_at_has(rest, id, w, u, parts.right, later),
+                }
+            },
+            False => λ e o => match views_have_parts(v, rest, u, id, has) {
+                Inl(both) => absurd(trans(sym(both.right), e)),
+                Inr(later) => views_only_at_has(rest, id, w, u, o, later),
+            },
+        })(refl, only),
     }
 }
 
@@ -156,6 +276,7 @@ theorem Live::only_at_has(self live: Live, id, w, u: Nat, only: live.only_at(id,
     (match live as λ l => l.only_at(id, w) = True → l.has(u, id) = True → u = w {
         All => λ never _ => absurd(never),
         Only(views) => λ o h => views_only_at_has(views, id, w, u, o, h),
+        Table(t) => λ o h => widths_only_has(t.at(id), w, u, o, h),
     })(only, has)
 }
 
@@ -265,37 +386,64 @@ theorem Node::defined_agrees(self node: Node, live: Live, a, b: Valuation(),
 }
 
 // Closed for a node: what it always reads is read, and for each view of
-// its output that is read, what it reads to answer there.
-fn Live::closed_views(self live: Live, views: List<View>, node: Node) → Bool {
+// its output that is read, what it reads to answer there. (The output's id
+// is found once: a replay checks this at every kept node, against every
+// view read.)
+fn Live::closed_views(self live: Live, views: List<View>, out: Nat, node: Node) → Bool {
     match views {
         Nil => True,
-        Cons(v, rest) => (!v.id.same(node_output(node).id) || live.covers(node_demands(node, v.width))) && live.closed_views(rest, node),
+        Cons(v, rest) => match v.id.same(out) {
+            True => live.covers(node_demands(node, v.width)) && live.closed_views(rest, out, node),
+            False => live.closed_views(rest, out, node),
+        },
     }
 }
 
-fn Live::closed_node(self live: Live, node: Node) → Bool {
-    match live { All => True, Only(views) => live.covers(node_always(node)) && live.closed_views(views, node) }
+fn Live::closed_widths(self live: Live, widths: List<Nat>, node: Node) → Bool {
+    match widths { Nil => True, Cons(w, rest) => live.covers(node_demands(node, w)) && live.closed_widths(rest, node) }
 }
 
-theorem closed_views_at(live: Live, node: Node, w: Nat, views: List<View>, closed: live.closed_views(views, node) = True,
-    has: views_have(views, w, node_output(node).id) = True): live.covers(node_demands(node, w)) = True {
+fn Live::closed_node(self live: Live, node: Node) → Bool {
+    match live {
+        All => True,
+        Only(views) => live.covers(node_always(node)) && live.closed_views(views, node_output(node).id, node),
+        Table(t) => live.covers(node_always(node)) && live.closed_widths(t.at(node_output(node).id), node),
+    }
+}
+
+theorem closed_widths_at(live: Live, node: Node, w: Nat, widths: List<Nat>, closed: live.closed_widths(widths, node) = True,
+    has: widths_have(widths, w) = True): live.covers(node_demands(node, w)) = True {
+    match widths {
+        Nil => absurd(has),
+        Cons(x, rest) => {
+            let parts = Bool::and_true_parts(live.covers(node_demands(node, x)), live.closed_widths(rest, node), closed);
+            (match x.same(w) as λ b => (x.same(w) = b) → (match b { True => True, False => widths_have(rest, w) }) = True → live.covers(node_demands(node, w)) = True {
+                True => λ e _ => j(x.same_sound(w, e), λ y _ => live.covers(node_demands(node, y)) = True, parts.left),
+                False => λ _ h => closed_widths_at(live, node, w, rest, parts.right, h),
+            })(refl, has)
+        },
+    }
+}
+
+theorem closed_views_at(live: Live, node: Node, w, out: Nat, views: List<View>, closed: live.closed_views(views, out, node) = True,
+    has: views_have(views, w, out) = True): live.covers(node_demands(node, w)) = True {
     match views {
         Nil => absurd(has),
-        Cons(v, rest) => {
-            let parts = Bool::and_true_parts(!v.id.same(node_output(node).id) || live.covers(node_demands(node, v.width)), live.closed_views(rest, node), closed);
-            match Bool::or_true_parts(v.width.same(w) && v.id.same(node_output(node).id), views_have(rest, w, node_output(node).id), has) {
-                Inl(here) => {
-                    let both = Bool::and_true_parts(v.width.same(w), v.id.same(node_output(node).id), here);
-                    let at: (live.covers(node_demands(node, v.width)) = True) =
-                        match Bool::or_true_parts(!v.id.same(node_output(node).id), live.covers(node_demands(node, v.width)), parts.left) {
-                            Inl(not) => absurd(trans(sym(both.right), Bool::false_of_not_true(not))),
-                            Inr(yes) => yes,
-                        };
-                    j(v.width.same_sound(w, both.left), λ x _ => live.covers(node_demands(node, x)) = True, at)
-                },
-                Inr(later) => closed_views_at(live, node, w, rest, parts.right, later),
-            }
-        },
+        Cons(v, rest) => (match v.id.same(out) as λ x => (v.id.same(out) = x) → (match x { True => live.covers(node_demands(node, v.width)) && live.closed_views(rest, out, node),
+            False => live.closed_views(rest, out, node) }) = True → live.covers(node_demands(node, w)) = True {
+            True => λ e c => {
+                let parts = Bool::and_true_parts(live.covers(node_demands(node, v.width)), live.closed_views(rest, out, node), c);
+                match views_have_parts(v, rest, w, out, has) {
+                    Inl(here) => j(v.width.same_sound(w, here.left),
+                        λ x _ => live.covers(node_demands(node, x)) = True, parts.left),
+                    Inr(later) => closed_views_at(live, node, w, out, rest, parts.right, later),
+                }
+            },
+            False => λ e c => match views_have_parts(v, rest, w, out, has) {
+                Inl(here) => absurd(trans(sym(here.right), e)),
+                Inr(later) => closed_views_at(live, node, w, out, rest, c, later),
+            },
+        })(refl, closed),
     }
 }
 
@@ -303,15 +451,18 @@ theorem Live::closed_node_at(self live: Live, node: Node, closed: live.closed_no
     live.covers(node_demands(node, w)) = True {
     (match live as λ l => l.closed_node(node) = True → l.has(w, node_output(node).id) = True → l.covers(node_demands(node, w)) = True {
         All => λ _ _ => all_covers(node_demands(node, w)),
-        Only(views) => λ c h => closed_views_at(Live::Only(views), node, w, views,
-            (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node), c)).right, h),
+        Only(views) => λ c h => closed_views_at(Live::Only(views), node, w, node_output(node).id, views,
+            (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).right, h),
+        Table(t) => λ c h => closed_widths_at(Live::Table(t), node, w, t.at(node_output(node).id),
+            (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).right, h),
     })(closed, has)
 }
 
 theorem Live::closed_node_always(self live: Live, node: Node, closed: live.closed_node(node) = True): live.covers(node_always(node)) = True {
     (match live as λ l => l.closed_node(node) = True → l.covers(node_always(node)) = True {
         All => λ _ => all_covers(node_always(node)),
-        Only(views) => λ c => (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node), c)).left,
+        Only(views) => λ c => (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).left,
+        Table(t) => λ c => (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).left,
     })(closed)
 }
 
@@ -646,12 +797,165 @@ theorem leaf_sim_same(live: Live, instrs: List<Instr>, closed: instrs_closed(ins
     λ blocks a b agree => run_instrs_agrees(live, blocks, instrs, closed, a, b, agree)
 }
 
+// ---------------------------------------------------------------------------
+// Leaves run one after another as one
+
+// A leaf and the leaf after it as one leaf: where `first` is a leaf and
+// `rest` a leaf or a sequence that starts with one. Anything else is kept.
+fn seq_merge(first, rest: Body) → Body {
+    match first {
+        Leaf(a) => match rest {
+            Leaf(b) => Leaf(a ++ b),
+            Seq(second, tail) => match second { Leaf(b) => Seq(Leaf(a ++ b), tail), _ => Seq(first, rest) },
+            _ => Seq(first, rest),
+        },
+        _ => Seq(first, rest),
+    }
+}
+
+// A node leaves the world as it found it.
+theorem Instr::step_io(self instr: Instr, blocks: Blocks, c, c2: Config, h: instr.step(blocks, c) = Some(c2)): c2.io = c.io {
+    (match instr as λ i => i.step(blocks, c) = Some(c2) → c2.io = c.io {
+        Compute(node) => λ h => (match node.pure() && node.defined(c.locals.words) as λ v =>
+                (match v { False => None, True => Some(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io)) }) = Some(c2) → c2.io = c.io {
+            False => λ no => absurd(no),
+            True => λ e => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io), c2, e))),
+        })(h),
+        Load(bytes, _, output, place) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
+                c.memory.load(loc, bytes).and_then(λ (v: BitVec(64)) => Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io))), c2, h);
+            let y = Option::and_then_some(c.memory.load(x.witness, bytes), λ (v: BitVec(64)) =>
+                Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io)), c2, x.proof.right);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals.set_word(output, word_value(y.witness)), c.memory, c.io), c2, y.proof.right)))
+        },
+        Store(bytes, view, place, value) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
+                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))),
+                c2, h);
+            let y = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                λ (m: Heap) => Some(Config(c.locals, m, c.io)), c2, x.proof.right);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals, y.witness, c.io), c2, y.proof.right)))
+        },
+        LoadRef(output, place) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
+                c.memory.load_ref(loc).and_then(λ (target: Loc) => Some(Config(c.locals.set_ref(output, target), c.memory, c.io))), c2, h);
+            let y = Option::and_then_some(c.memory.load_ref(x.witness), λ (target: Loc) => Some(Config(c.locals.set_ref(output, target), c.memory, c.io)), c2,
+                x.proof.right);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals.set_ref(output, y.witness), c.memory, c.io), c2, y.proof.right)))
+        },
+        StoreRef(place, value) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) => c.locals.refs(value).and_then(λ (target: Loc) =>
+                c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io)))), c2, h);
+            let y = Option::and_then_some(c.locals.refs(value), λ (target: Loc) =>
+                c.memory.put(blocks.written, x.witness, Piece::reference(target)).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))), c2, x.proof.right);
+            let z = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::reference(y.witness)), λ (m: Heap) => Some(Config(c.locals, m, c.io)), c2,
+                y.proof.right);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals, z.witness, c.io), c2, z.proof.right)))
+        },
+        Offset(output, place, amount) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
+                Some(Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io)), c2, h);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals.set_ref(output, Loc(x.witness.block, x.witness.offset + c.locals.word(amount).toNat())),
+                c.memory, c.io), c2, x.proof.right)))
+        },
+        Copy(target, source, length) => λ h => {
+            let x = Option::and_then_some(c.locals.refs(target), λ (to: Loc) => c.locals.refs(source).and_then(λ (from: Loc) =>
+                c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io)))), c2, h);
+            let y = Option::and_then_some(c.locals.refs(source), λ (from: Loc) =>
+                c.memory.copy(blocks.written, x.witness, from, c.locals.word(length).toNat()).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))), c2, x.proof.right);
+            let z = Option::and_then_some(c.memory.copy(blocks.written, x.witness, y.witness, c.locals.word(length).toNat()), λ (m: Heap) => Some(Config(c.locals, m, c.io)),
+                c2, y.proof.right);
+            cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals, z.witness, c.io), c2, z.proof.right)))
+        },
+        Alloc(output, length, fill) => λ h => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(
+            Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io), c2, h))),
+    })(h)
+}
+
+theorem run_instrs_io(blocks: Blocks, instrs: List<Instr>): (c, c2: Config) → run_instrs(blocks, instrs, c) = Some(c2) → c2.io = c.io {
+    match instrs {
+        Nil => λ c c2 h => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(c, c2, h))),
+        Cons(instr, rest) => λ c c2 h => {
+            let x = Option::and_then_some(instr.step(blocks, c), λ (after: Config) => run_instrs(blocks, rest, after), c2, h);
+            trans(run_instrs_io(blocks, rest, x.witness, c2, x.proof.right), instr.step_io(blocks, c, x.witness, x.proof.left))
+        },
+    }
+}
+
+theorem run_instrs_append(blocks: Blocks, a, b: List<Instr>): (c: Config) →
+    run_instrs(blocks, a ++ b, c) = run_instrs(blocks, a, c).and_then(λ (mid: Config) => run_instrs(blocks, b, mid)) {
+    match a {
+        Nil => λ c => refl,
+        Cons(instr, rest) => λ c => (match instr.step(blocks, c) as λ o => o.and_then(λ (x: Config) => run_instrs(blocks, rest ++ b, x)) =
+                o.and_then(λ (x: Config) => run_instrs(blocks, rest, x)).and_then(λ (mid: Config) => run_instrs(blocks, b, mid)) {
+            None => refl,
+            Some(after) => run_instrs_append(blocks, rest, b, after),
+        }),
+    }
+}
+
+// Two leaves run as one, whatever runs after.
+theorem leaves_then(blocks: Blocks, a, b: List<Instr>, c: Config, k: Config → Ran<Config>):
+    Ran::of(run_instrs(blocks, a ++ b, c), c.io).then(k) =
+        Ran::of(run_instrs(blocks, a, c), c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io).then(k)) {
+    j(sym(run_instrs_append(blocks, a, b, c)), λ o _ => Ran::of(o, c.io).then(k) =
+            Ran::of(run_instrs(blocks, a, c), c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io).then(k)),
+        (match run_instrs(blocks, a, c) as λ o => run_instrs(blocks, a, c) = o → Ran::of(o.and_then(λ (mid: Config) => run_instrs(blocks, b, mid)), c.io).then(k) =
+                Ran::of(o, c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io).then(k)) {
+            None => λ _ => refl,
+            Some(mid) => λ e => j(run_instrs_io(blocks, a, c, mid, e), λ io _ => Ran::of(run_instrs(blocks, b, mid), io).then(k) =
+                Ran::of(run_instrs(blocks, b, mid), mid.io).then(k), refl),
+        })(refl))
+}
+
+theorem leaves_run(blocks: Blocks, a, b: List<Instr>, c: Config):
+    Ran::of(run_instrs(blocks, a ++ b, c), c.io) = Ran::of(run_instrs(blocks, a, c), c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io)) {
+    j(sym(run_instrs_append(blocks, a, b, c)), λ o _ => Ran::of(o, c.io) =
+            Ran::of(run_instrs(blocks, a, c), c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io)),
+        (match run_instrs(blocks, a, c) as λ o => run_instrs(blocks, a, c) = o → Ran::of(o.and_then(λ (mid: Config) => run_instrs(blocks, b, mid)), c.io) =
+                Ran::of(o, c.io).then(λ (mid: Config) => Ran::of(run_instrs(blocks, b, mid), mid.io)) {
+            None => λ _ => refl,
+            Some(mid) => λ e => j(run_instrs_io(blocks, a, c, mid, e), λ io _ => Ran::of(run_instrs(blocks, b, mid), io) = Ran::of(run_instrs(blocks, b, mid), mid.io), refl),
+        })(refl))
+}
+
+theorem seq_merge_run(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    seq_merge(first, rest).run(blocks, calls, fuel, c) = Body::run(Seq(first, rest), blocks, calls, fuel, c) {
+    match first {
+        Leaf(a) => match rest {
+            Leaf(b) => leaves_run(blocks, a, b, c),
+            Seq(second, tail) => match second {
+                Leaf(b) => leaves_then(blocks, a, b, c, λ (m: Config) => tail.run(blocks, calls, fuel, m)),
+                Seq(_, _) => refl,
+                Branch(_, _, _) => refl,
+                Call(_, _, _) => refl,
+                Loop(_, _, _, _, _, _) => refl,
+                Sys(_) => refl,
+                Exit(_) => refl,
+            },
+            Branch(_, _, _) => refl,
+            Call(_, _, _) => refl,
+            Loop(_, _, _, _, _, _) => refl,
+            Sys(_) => refl,
+            Exit(_) => refl,
+        },
+        Seq(_, _) => refl,
+        Branch(_, _, _) => refl,
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+    }
+}
+
 // `new` is `old` with its leaves replaced by leaves that keep agreement,
-// and every other part reads views that are read.
+// and every other part reads views that are read; a part in sequence may
+// have its leaf run as one with the leaf after it (`seq_merge`).
 fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
     match old {
         Leaf(instrs) => Exists<List<Instr>>(λ instrs2 => (new = Leaf(instrs2)) ∧ LeafSim(live, instrs, instrs2)),
-        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => (new = Seq(first2, rest2)) ∧ (first.Sim(live, first2) ∧ rest.Sim(live, rest2)))),
+        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => ((new = Seq(first2, rest2)) ∨ (new = seq_merge(first2, rest2))) ∧
+            (first.Sim(live, first2) ∧ rest.Sim(live, rest2)))),
         Branch(condition, yes, no) => Exists<Body>(λ yes2 => Exists<Body>(λ no2 =>
             (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.Sim(live, yes2) ∧ no.Sim(live, no2))))),
         Call(callee, arguments, results) => (new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True),
@@ -680,9 +984,16 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
         },
         Seq(first, rest) => λ new s fuel a b agree => {
             let ⟨first2, rest2, e, s1, s2⟩ = s;
-            j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+            let both: RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), Body::run(Seq(first2, rest2), blocks, calls2, fuel, b)) =
                 ran_then(config_agree(live), config_agree(live), first.run_sim(live, blocks, calls, calls2, called, first2, s1, fuel, a, b, agree),
-                    λ x y h => rest.run_sim(live, blocks, calls, calls2, called, rest2, s2, fuel, x, y, h)))
+                    λ x y h => rest.run_sim(live, blocks, calls, calls2, called, rest2, s2, fuel, x, y, h));
+            match e {
+                Inl(e1) => j(sym(e1), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                    both),
+                Inr(e2) => j(sym(e2), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                    j(sym(seq_merge_run(first2, rest2, blocks, calls2, fuel, b)), λ r _ => RanRelated<Config>(config_agree(live),
+                        Body::run(Seq(first, rest), blocks, calls, fuel, a), r), both)),
+            }
         },
         Branch(condition, yes, no) => λ new s fuel a b agree => {
             let ⟨yes2, no2, e, read, s1, s2⟩ = s;

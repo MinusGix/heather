@@ -1,0 +1,172 @@
+// The bytes level's proved optimizer in the `owned fn` pipeline
+// (issues/bytes-level-passes.md; docs/native/owned-native-cli.md): the
+// placed program replayed at a plan (`bytes_level_replay`), lowered, and
+// `EndToEnd` at the replayed program's code, with no hypothesis beyond the
+// ones `owned_end_to_end` has.
+//
+// - A replayed program runs as the placed one at every fuel
+//   (`replay_runs_same`, from `bytes_level_agree::program_runs_same`): its
+//   leaves were replaced by leaves that keep agreement at the views read,
+//   and the routines' answers are read at views that are. So the composed
+//   theorem's every use of the placed program's run is the replayed one's
+//   (`end_to_end_same_at`, `placement_seam::end_to_end_at` with the code
+//   lowered from the replayed program): its rooms, its guards and its
+//   peak are the replayed program's own, which its lowering checks.
+// - The plan is the search's (owned_plans.hthr), read on the untrusted
+//   evaluator and written out: the certificate checks by computation that
+//   the placed program replays at it (`placed_replayed`), as it checks the
+//   register plan place by place.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import owned;
+import placement;
+import placement_seam;
+import placement_top;
+import placement_sound;
+import sound;
+import spec_world;
+import owned_spec;
+import function_ir_lower::{Place};
+import function_ir_replay::{Rule};
+import function_ir_rules;
+import x86_64_asm::{Prog};
+import x86_64_asm_runs;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64;
+import bytes_level::{run};
+import bytes_level_agree;
+import bytes_level_replay::{replay};
+import bytes_level_search;
+import owned_plans;
+import bytes_level_routines;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// A replayed program runs as the old one
+
+theorem routines_sim_len(olds: List<Routine>): (news: List<Routine>) → RoutinesSim(olds, news) → news.len() = olds.len() {
+    match olds {
+        Nil => λ news => match news {
+            Nil => λ _ => refl,
+            Cons(_, _) => λ never => false_elim(never),
+        },
+        Cons(_, rest) => λ news => match news {
+            Nil => λ never => false_elim(never),
+            Cons(_, rest2) => λ sim => cong_fn(λ (k: Nat) => Succ(k), routines_sim_len(rest, rest2, sim.right)),
+        },
+    }
+}
+
+// What the composed theorem needs of a program in place of another: it runs
+// as the other at every fuel, and has as many routines.
+fn RunsSame(placed, opt: Program) → Type {
+    ((blocks: Blocks) → (n, f: Nat) → (args: List<x86_64_call_contract::Value>) → (heap: Heap) → (io: Io) →
+        run(opt, blocks, n, f, args, heap, io) = run(placed, blocks, n, f, args, heap, io)) ∧
+    (opt.routines.len() = placed.routines.len())
+}
+
+theorem runs_same_trans(p, q, r: Program, pq: RunsSame(p, q), qr: RunsSame(q, r)): RunsSame(p, r) {
+    ⟨λ blocks n f args heap io => trans(qr.left(blocks, n, f, args, heap, io), pq.left(blocks, n, f, args, heap, io)), trans(qr.right, pq.right)⟩
+}
+
+theorem sim_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines)): RunsSame(p, q) {
+    ⟨λ blocks n f args heap io => program_runs_same(p, q, sim, blocks, n, f, args, heap, io), routines_sim_len(p.routines, q.routines, sim)⟩
+}
+
+// The placed program, merged or not, runs as itself.
+theorem base_runs_same(q: Program, merge: Bool): RunsSame(q, owned_base(q, merge)) {
+    match merge {
+        True => sim_runs_same(q, q.merged(), routines_merged_sim(q.routines)),
+        False => ⟨λ blocks n f args heap io => refl, refl⟩,
+    }
+}
+
+theorem replay_runs_same(table: List<Rule>, p, q: Program, plans: List<RoutinePlan>, h: replay(table, p, plans) = Some(q)): RunsSame(p, q) {
+    let x = map_some_parts(replay_routines(table, p.routines, plans), λ (routines: List<Routine>) => Program(routines), q, h);
+    let sim = replay_routines_sound(table, p.routines, plans, x.witness, x.proof.left);
+    j(x.proof.right, λ r _ => RunsSame(p, r),
+        ⟨λ blocks n f args heap io => program_runs_same(p, Program(x.witness), sim, blocks, n, f, args, heap, io),
+         routines_sim_len(p.routines, x.witness, sim)⟩)
+}
+
+// ---------------------------------------------------------------------------
+// The composed theorem at a program that runs as the placed one
+
+// `placement_seam::end_to_end_at`, the code lowered from `opt`, a program
+// that runs as the placed one: placement's soundness is the placed run's,
+// and so `opt`'s; everything else is `opt`'s own.
+theorem end_to_end_same_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
+    psa: PlacementSoundAll(tys, strs, w, prim), cs: CheckSound(tys, check(tys)), pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed), opt: Program, same: RunsSame(placed, opt),
+    placement: List<Place>, program: Prog, lowered: opt.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), opt, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    let p = prog_of_list(tys, strs, fs, w, pres, need, prim, reaches);
+    let all: ((g: Nat) → Safety(tys, p, g)) = λ g => {
+        let c = pc.right.right(g);
+        cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
+    };
+    let tracks = lower_program_tracks<M>(opt, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
+    let site = Site<M>(fetch, data, program, last, origin);
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable bj n em vs h ds inj ra cod pre lend injh room low wr nd
+        hn le => {
+        let esc = site.OutOfRoom(stack, stop_rooms(opt.routines), placed_peak(opt, blocks), placed_meaning(opt, blocks), f, args, heap, io, i, m);
+        let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable);
+        let sa = safe_at(tys, p, all, n, f, vs, h, io, ds, ra, cod, pre, lend);
+        let needs = j(hn, λ o _ => match o as λ _ => Type {
+            Some(k) => k(f, ds) <= n → Exists<level2::Answer(tys)>(λ a => p.run(tys, n, f, vs, h, io) = level2::Done(a)),
+            None => True,
+        }, sa.right.left);
+        let ex = needs(le);
+        let a = ex.witness;
+        let done = sa.right.right.left(a, ex.proof);
+        let lens = place_len(tys, strs, prim, fs, placed, hplace);
+        let olen = same.right;
+        let glt: (f < fs.len()) = { omega };
+        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, bj, vs, h, io, inj, heap, args, blocks, injh, room, low, lend.live, wr, ds, ra, cod);
+        let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, funcs_at(fs, f).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
+        let a2 = ps2.witness;
+        let ran: (bytes_level::run(opt, blocks, n + 1, f, args, heap, io) = x86_64_call_contract::Done(a2)) =
+            trans(same.left(blocks, n + 1, f, args, heap, io), ps2.proof.left);
+        let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, m, bytes_level::run(opt, blocks, x, f, args, heap, io), esc), t);
+        let t2 = j(ran, λ r _ => site.Tracked(stack, spans, s, i, ret, io, m, r, esc), t1);
+        Exists(a, Exists(a2, ⟨done.left, ⟨ps2.proof.right, t2⟩⟩))
+    }
+}
+
+// `owned_spec::owned_end_to_end` at the placed program replayed at a plan:
+// from the program's checks, its placement replayed (both by `refl` at a
+// closed program) and the replayed program's lowering, the code meets
+// `EndToEnd` at the program `spec_prog` states.
+theorem owned_end_to_end_replayed<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
+    merge: Bool, plans: List<RoutinePlan>, opt: Program, hopt: placed_replayed(place(spec_tys(ds), spec_strs(ds), λ _ => False, fs), merge, plans) = Some(opt),
+    placement: List<Place>, program: Prog, lowered: opt.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), opt, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let s = owned_spec(ds, fs, hc);
+    let x = Option::and_then_some(place(tys, strs, λ _ => False, fs), λ (q: Program) => replay(owned_rules(), owned_base(q, merge), plans), opt, hopt);
+    end_to_end_same_at<M>(tys, strs, s.w, s.pres, s.need, λ _ => False, s.reaches, fs, s.laws, s.laid, placement_sound(tys, strs, s.w, λ _ => False), check_sound(tys),
+        s.checked, x.witness, x.proof.left, opt, runs_same_trans(x.witness, owned_base(x.witness, merge), opt, base_runs_same(x.witness, merge),
+            replay_runs_same(owned_rules(), owned_base(x.witness, merge), opt, plans, x.proof.right)), placement, program, lowered,
+        fetch, data, last, origin, stack, top, spans, blocks)
+}
