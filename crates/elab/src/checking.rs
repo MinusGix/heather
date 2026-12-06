@@ -2433,8 +2433,19 @@ impl Checking<'_> {
         // A certificate that spelled a generated binder (`#p1`, which a
         // nested pattern's written name aliases) does not parse: once more
         // with every generated binder named
-        // (issues/omega-unspellable-local-in-scope.md).
-        if matches!(&cert, Err(detail) if detail.contains("unexpected character '#'")) {
+        // (issues/omega-unspellable-local-in-scope.md). The atom list is
+        // generated text too, and it can be the only part that spells one:
+        // `let v <- e;` binds `#bindN` and aliases `v` to it, so an atom
+        // read through a `let` over `v` names `#bindN` while every row of
+        // the certificate cites the atoms by position.
+        let spells_hidden = |cert: &Result<omega_cert::Certificate, String>| match cert {
+            Err(detail) => detail.contains("unexpected character '#'"),
+            Ok(cert) => cert.atoms.as_deref().is_some_and(|atoms| {
+                atoms.contains('#')
+                    && omega_cert::parse_atom_list(atoms).is_err_and(|detail| detail.contains("unexpected character '#'"))
+            }),
+        };
+        if spells_hidden(&cert) {
             source_cx = omega_cert::source_context_naming(written_cx, true);
             cert = omega_cert::reconstruct(self, source_cx.as_ref(), expected, flags.0, flags.1, true);
         }

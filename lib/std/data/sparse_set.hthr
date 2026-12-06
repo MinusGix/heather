@@ -975,7 +975,7 @@ theorem SparseSet::not_has_remove_same(s: SparseSet, x: u64): ¬s.remove(x).Has(
                         let lx: (last = x) = Option::some_inj(last, x, trans(sym(put_same), d_put_j));
                         let d_last_x: (s.dense.nth((s.n - 1).toNat()) = Some(x)) =
                             trans(d_last, cong_fn(λ u => Some(u), lx));
-                        let nm1_lt_n: ((s.n - 1).toNat() < s.n.toNat()) = { bv_omega };
+                        let nm1_lt_n: ((s.n - 1).toNat() < s.n.toNat()) = { omega };
                         let idx_eq_last: (idx.toNat() = (s.n - 1).toNat()) =
                             sparse_valid_inj(s.dense, s.sparse, s.n, v, idx.toNat(), (s.n - 1).toNat(), x, idx_lt, nm1_lt_n, d_idx, d_last_x);
                         let j_lt_self: (idx.toNat() < idx.toNat()) =
@@ -987,9 +987,7 @@ theorem SparseSet::not_has_remove_same(s: SparseSet, x: u64): ¬s.remove(x).Has(
                     Inr(j_ne_idx) => {
                         let dj_x: (s.dense.nth(j_i) = Some(x)) =
                             trans(sym(s.dense.nth_put_other(idx.toNat(), last, j_i, j_ne_idx)), d_put_j);
-                        let j_lt_n: (j_i < s.n.toNat()) =
-                            Nat::lt_trans(j_i, (s.n - 1).toNat(), s.n.toNat(),
-                                j(sym(sub_toNat), λ t _ => j_i < t, j_lt_nm1), { bv_omega });
+                        let j_lt_n: (j_i < s.n.toNat()) = { omega };
                         let j_eq_idx: (j_i = idx.toNat()) =
                             sparse_valid_inj(s.dense, s.sparse, s.n, v, j_i, idx.toNat(), x, j_lt_n, idx_lt, dj_x, d_idx);
                         j_ne_idx(j_eq_idx)
@@ -999,8 +997,6 @@ theorem SparseSet::not_has_remove_same(s: SparseSet, x: u64): ¬s.remove(x).Has(
         }
     }
 }
-
-theorem nat_lt_sub_one(a, b: Nat, lt: a < b, ne: a ≠ b - 1): a < b - 1 { omega }
 
 theorem SparseSet::has_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
     s.remove(x).Has(k) ↔ s.Has(k) {
@@ -1039,15 +1035,13 @@ theorem SparseSet::has_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
                             j(sym(j_eq_idx), λ t _ => s.dense.put(idx.toNat(), last).nth(t) = Some(last),
                                 s.dense.nth_put_same(idx.toNat(), last, idx_lt_dn));
                         let lk: (last = k) = Option::some_inj(last, k, trans(sym(put_same), d_put_j));
-                        let nm1_lt_n: ((s.n - 1).toNat() < s.n.toNat()) = { bv_omega };
+                        let nm1_lt_n: ((s.n - 1).toNat() < s.n.toNat()) = { omega };
                         Exists((s.n - 1).toNat(), And(nm1_lt_n, trans(d_last, cong_fn(λ u => Some(u), lk))))
                     },
                     Inr(j_ne_idx) => {
                         let dj_k: (s.dense.nth(j_i) = Some(k)) =
                             trans(sym(s.dense.nth_put_other(idx.toNat(), last, j_i, j_ne_idx)), d_put_j);
-                        let j_lt_n: (j_i < s.n.toNat()) =
-                            Nat::lt_trans(j_i, (s.n - 1).toNat(), s.n.toNat(),
-                                j(sym(sub_toNat), λ t _ => j_i < t, j_lt_nm1), { bv_omega });
+                        let j_lt_n: (j_i < s.n.toNat()) = { omega };
                         Exists(j_i, And(j_lt_n, dj_k))
                     },
                 };
@@ -1096,9 +1090,7 @@ theorem SparseSet::has_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
                             trans(s.dense.nth_put_same(idx.toNat(), last, idx_lt_dn), cong_fn(λ u => Some(u), sym(kl)))))
                     },
                     Inr(ki_ne_last) => {
-                        let ki_lt_nm1: (ki < (s.n - 1).toNat()) =
-                            j(sym(sub_toNat), λ t _ => ki < t,
-                                nat_lt_sub_one(ki, s.n.toNat(), ki_lt, λ e => ki_ne_last(trans(e, sym(sub_toNat)))));
+                        let ki_lt_nm1: (ki < (s.n - 1).toNat()) = { omega(ki_ne_last) };
                         Exists(ki, And(ki_lt_nm1, trans(s.dense.nth_put_other(idx.toNat(), last, ki, ki_ne_idx), d_ki)))
                     },
                 };
