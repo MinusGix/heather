@@ -166,6 +166,20 @@ pub(super) struct DeclAttempt {
     /// elaborated without the equation.
     pub(super) match_eq_next: Cell<u32>,
     pub(super) match_eq_wanted: RefCell<Vec<u32>>,
+    /// Above zero while a match's arms are elaborated again the way they
+    /// were before deferral (`Inference::elab_match_pending`): every nested
+    /// match then retries with its own equation, deferring to none. A
+    /// scope, set and reset around one call, so no mark records it.
+    pub(super) match_eq_no_defer: Cell<u32>,
+    /// How many matches have deferred their retry to an enclosing one: a
+    /// match whose retry fails after one did falls back to the procedure
+    /// without deferral. Only ever counts up.
+    pub(super) match_eq_deferred: Cell<u32>,
+    /// How many levels of nested matches, from here down, elaborate with
+    /// their equation first: set by a match retrying after the matches
+    /// below it deferred to it, to their number. A scope, like
+    /// `match_eq_no_defer`.
+    pub(super) match_eq_eager: Cell<u32>,
     /// The identities whose equation would carry a term an arm produced at
     /// the other spelling of its type
     /// (docs/language/matching/arm-readings-design.md §5).
@@ -328,6 +342,9 @@ impl DeclAttempt {
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,
+            match_eq_no_defer: _,
+            match_eq_deferred: _,
+            match_eq_eager: _,
             match_eq_carried,
             telescope,
             recursion_decs,
@@ -409,6 +426,9 @@ impl DeclAttempt {
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,
+            match_eq_no_defer: _,
+            match_eq_deferred: _,
+            match_eq_eager: _,
             match_eq_carried,
             telescope,
             recursion_decs,

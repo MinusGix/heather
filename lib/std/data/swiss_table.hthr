@@ -1484,7 +1484,7 @@ theorem swiss_find_slot_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit = swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap);
-            let hit_lt: (hit < cap) = h3;
+            let hit_lt: (hit < cap) = h2;
             let ex = sg.left(hit_lt);
             let lane = ex.witness;
             let ll = ex.proof.left;
@@ -1503,12 +1503,12 @@ theorem swiss_find_slot_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit_cap: (swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap) = cap) =
-                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h4(lt)) };
+                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h2(lt)) };
             let here_g = no_key_in_group_of_scan_cap(m, ctrl, slots, len_u, empties_u, key, cap, g, v, g_lt_ctrl, { omega }, { omega }, hit_cap);
             let here_pg: ((l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, h1, step.toNat()), l, key)) =
                 j(h_g, λ x _ => (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, x, l, key), here_g);
             let emp_g: GroupHasEmpty(ctrl, g.toNat()) =
-                swar_match_empty_has_lane(ctrl_at(ctrl, g.toNat()), v.valid_ctrl(g.toNat(), g_lt_ctrl), h5);
+                swar_match_empty_has_lane(ctrl_at(ctrl, g.toNat()), v.valid_ctrl(g.toNat(), g_lt_ctrl), h3);
             let emp_pg: GroupHasEmpty(ctrl, probe_group(m, h1, step.toNat())) =
                 j(h_g, λ x _ => GroupHasEmpty(ctrl, x), emp_g);
             let nm = absent_of_empty_stop(m, ctrl, slots, len_u, empties_u, key, step.toNat(), v, step_lt, h_prev, here_pg, emp_pg);
@@ -1522,7 +1522,7 @@ theorem swiss_find_slot_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit_cap: (swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap) = cap) =
-                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h4(lt)) };
+                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h2(lt)) };
             let here_g = no_key_in_group_of_scan_cap(m, ctrl, slots, len_u, empties_u, key, cap, g, v, g_lt_ctrl, { omega }, { omega }, hit_cap);
             let here_pg: ((l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, h1, step.toNat()), l, key)) =
                 j(h_g, λ x _ => (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, x, l, key), here_g);
@@ -1881,7 +1881,7 @@ theorem swiss_probe_insert_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEn
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit = swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap);
-            let hit_lt: (hit < cap) = h3;
+            let hit_lt: (hit < cap) = h2;
             let ex = sg.left(hit_lt);
             let lane = ex.witness;
             let ll = ex.proof.left;
@@ -1901,12 +1901,12 @@ theorem swiss_probe_insert_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEn
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit_cap: (swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap) = cap) =
-                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h4(lt)) };
+                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h2(lt)) };
             let here_g = no_key_in_group_of_scan_cap(m, ctrl, slots, len_u, empties_u, key, cap, g, v, g_lt_ctrl, { omega }, { omega }, hit_cap);
             let here_pg: ((l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, h1, step.toNat()), l, key)) =
                 j(h_g, λ x _ => (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, x, l, key), here_g);
             let vw = v.valid_ctrl(g.toNat(), g_lt_ctrl);
-            let emp_g: GroupHasEmpty(ctrl, g.toNat()) = swar_match_empty_has_lane(ctrl_at(ctrl, g.toNat()), vw, h5);
+            let emp_g: GroupHasEmpty(ctrl, g.toNat()) = swar_match_empty_has_lane(ctrl_at(ctrl, g.toNat()), vw, h3);
             let emp_pg: GroupHasEmpty(ctrl, probe_group(m, h1, step.toNat())) = j(h_g, λ x _ => GroupHasEmpty(ctrl, x), emp_g);
             let nm = absent_of_empty_stop(m, ctrl, slots, len_u, empties_u, key, step.toNat(), v, step_lt, h_prev, here_pg, emp_pg);
             let av_nz: (swar_match_avail(ctrl_at(ctrl, g.toNat())) ≠ 0) =
@@ -1927,7 +1927,7 @@ theorem swiss_probe_insert_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEn
             let g_lt_ctrl: (g.toNat() < ctrl.len()) = j(sym(v.ctrl_len), λ n _ => g.toNat() < n, g_lt_ng);
             let sg = swiss_scan_group_spec(slots, g, ctrl_at(ctrl, g.toNat()), key, cap, { omega }, { omega });
             let hit_cap: (swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, cap) = cap) =
-                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h4(lt)) };
+                match sg.right.left { Inl(e) => e, Inr(lt) => false_elim(h2(lt)) };
             let here_g = no_key_in_group_of_scan_cap(m, ctrl, slots, len_u, empties_u, key, cap, g, v, g_lt_ctrl, { omega }, { omega }, hit_cap);
             let here_pg: ((l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, h1, step.toNat()), l, key)) =
                 j(h_g, λ x _ => (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, x, l, key), here_g);
@@ -1936,7 +1936,7 @@ theorem swiss_probe_insert_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEn
                 let nz_fn = swar_match_empty_nz_of_lane(ctrl_at(ctrl, g.toNat()), vw, emp.witness, emp.proof.left, emp.proof.right);
                 nz_fn(match BitVec::eq_dec(swar_match_empty(ctrl_at(ctrl, g.toNat())), 0) {
                     Inl(z) => z,
-                    Inr(nz) => false_elim(h6(nz)),
+                    Inr(nz) => false_elim(h3(nz)),
                 })
             };
             let no_emp_pg: (¬GroupHasEmpty(ctrl, probe_group(m, h1, step.toNat()))) =
