@@ -54,6 +54,7 @@ import function_ir_lower::{Known};
 import function_ir_lower_reads;
 import function_ir_lower_calls;
 import function_ir_run;
+import bytes_level_from_function_ir_shift;
 import linux_world;
 import list;
 import list_window;
@@ -1072,50 +1073,55 @@ theorem branch_agrees(blocks: Blocks, calls: Calls(), old: Writers(), fuel, boun
 }
 
 // ---------------------------------------------------------------------------
-// No offset
-
-theorem shift_node_zero(node: Node): shift_node(node, 0) = node {
-    match node {
-        Const(_, _, _) => refl, Move(_, _, _) => refl, Add(_, _, _, _) => refl, Sub(_, _, _, _) => refl, BitAnd(_, _, _, _) => refl,
-        BitOr(_, _, _, _) => refl, BitXor(_, _, _, _) => refl, ShiftLeft(_, _, _, _) => refl, LogicalShiftRight(_, _, _, _) => refl,
-        ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
-        BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
-        TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
-        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
-    }
-}
-
-theorem shift_nodes_zero(nodes: List<Node>): shift_nodes(nodes, 0) = nodes {
-    match nodes { Nil => refl, Cons(n, rest) => eq2(λ (x: Node) (xs: List<Node>) => Cons(x, xs), shift_node_zero(n), shift_nodes_zero(rest)) }
-}
-
-theorem shift_ids_zero(ids: List<Nat>): shift_ids(ids, 0) = ids {
-    match ids { Nil => refl, Cons(x, rest) => cong_fn<List<Nat>, List<Nat>>(λ xs => Cons(x, xs), shift_ids_zero(rest)) }
-}
-
-// ---------------------------------------------------------------------------
 // What a region asks, mirroring its translation
 
-fn LeafOk(bound: Nat, refs: List<Nat>, s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) → Type {
+fn LeafOk(bound: Nat, s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) → Type {
     ((made: Made) → translate_nodes(s, nodes, next, reads) = Some(made) → Exists<List<Instr>>(λ all => made.body = Leaf(all))) ∧
-        (NodesFit(bound, refs, [], nodes, next) ∧ (leaf_pending(nodes, []) = []))
+        (NodesFit(bound, s.refs, [], nodes, next) ∧ (leaf_pending(nodes, []) = []))
+}
+
+// The scope `m` keeps every home and reference of `s`: a loop adds its
+// outputs' homes and references.
+fn Grows(m, s: Scope) → Type {
+    ((h: Lent) → Mem(h, s.homes) → Mem(h, m.homes)) ∧ ((x: Nat) → mem_nat(x, s.refs) = True → mem_nat(x, m.refs) = True)
+}
+
+theorem grows_refl(s: Scope): Grows(s, s) { ⟨λ h m => m, λ x m => m⟩ }
+
+theorem grows_trans(a, b, c: Scope, ab: Grows(a, b), bc: Grows(b, c)): Grows(a, c) {
+    ⟨λ h m => ab.left(h, bc.left(h, m)), λ x m => ab.right(x, bc.right(x, m))⟩
+}
+
+// `m`'s references are among `s`'s: an arm's scope, which the scope after
+// the conditional forgets.
+fn RefsWithin(m, s: Scope) → Type { (x: Nat) → mem_nat(x, m.refs) = True → mem_nat(x, s.refs) = True }
+
+// Words agree off fewer references where they agree off more.
+theorem agree_within(bound: Nat, refs, more: List<Nat>, words, values: Valuation(), agree: Agree(bound, more, [], words, values),
+    within: (x: Nat) → mem_nat(x, more) = True → mem_nat(x, refs) = True): Agree(bound, refs, [], words, values) {
+    λ x below px pend w => agree(x, below, (match mem_nat(x, more) as λ b => mem_nat(x, more) = b → b = False {
+            True => λ e => absurd(trans(sym(px), within(x, e))),
+            False => λ _ => refl,
+        })(refl), pend, w)
 }
 
 // A region of leaves, sequences, conditionals and calls of one result (no
 // loop, no lend), each part's ids old words where it reads them.
-fn RegionFits(bound: Nat, refs: List<Nat>, s: Scope, region: StructuredRegion, next: Nat, reads: List<Nat>, at: Nat, lents: List<Nat>) → Type {
+fn RegionFits(bound: Nat, s: Scope, region: StructuredRegion, next: Nat, reads: List<Nat>, at: Nat, lents: List<Nat>) → Type {
     match region {
-        Dataflow(body) => LeafOk(bound, refs, s, body.nodes, next, reads),
-        Sequence(prefix, rest) => LeafOk(bound, refs, s, prefix.nodes, next, reads) ∧
-            ((first: Made) → translate_nodes(s, prefix.nodes, next, reads) = Some(first) → RegionFits(bound, refs, first.scope, rest, first.next, reads, at, lents)),
-        Compose(a, b) => RegionFits(bound, refs, s, a, next, reads, at, lents) ∧
-            ((first: Made) → translate_region(s, a, next, reads, at, lents, 0) = Some(first) → RegionFits(bound, refs, first.scope, b, first.next, reads, at, lents)),
-        Conditional(_, condition, _, _, yes, no) => ((condition < bound) ∧ (mem_nat(condition, refs) = False)) ∧
-            (RegionFits(bound, refs, s.know(Truth(condition)), yes, next, reads, at, lents) ∧
+        Dataflow(body) => LeafOk(bound, s, body.nodes, next, reads),
+        Sequence(prefix, rest) => LeafOk(bound, s, prefix.nodes, next, reads) ∧
+            ((first: Made) → translate_nodes(s, prefix.nodes, next, reads) = Some(first) → RegionFits(bound, first.scope, rest, first.next, reads, at, lents)),
+        Compose(a, b) => RegionFits(bound, s, a, next, reads, at, lents) ∧
+            ((first: Made) → translate_region(s, a, next, reads, at, lents, 0) = Some(first) → RegionFits(bound, first.scope, b, first.next, reads, at, lents)),
+        Conditional(_, condition, _, _, yes, no) => ((condition < bound) ∧ (mem_nat(condition, s.refs) = False)) ∧
+            ((RegionFits(bound, s.know(Truth(condition)), yes, next, reads, at, lents) ∧
+                    ((left: Made) → translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0) = Some(left) → RefsWithin(left.scope, s))) ∧
                 ((left: Made) → translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0) = Some(left) →
-                    RegionFits(bound, refs, s.know(Falsity(condition)), no, left.next, reads, at, lents))),
+                    RegionFits(bound, s.know(Falsity(condition)), no, left.next, reads, at, lents) ∧
+                        ((right: Made) → translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0) = Some(right) → RefsWithin(right.scope, s)))),
         Call(callee, arguments, result, also) => (also = []) ∧
-            (AllWords(bound, refs, arguments.drop(pairs(lent_count(lents, callee)))) ∧ ((result < bound) ∧ (mem_nat(result, refs) = False))),
+            (AllWords(bound, s.refs, arguments.drop(pairs(lent_count(lents, callee)))) ∧ ((result < bound) ∧ (mem_nat(result, s.refs) = False))),
         Loop(_, _, _, _, _, _, _, _, _) => False,
         Until(_, _, _, _, _, _) => False,
         Lend(_, _, _, _) => False,
@@ -1130,88 +1136,68 @@ fn ScopeOk(bound: Nat, homes: List<Lent>, refs: List<Nat>) → Type {
 // ---------------------------------------------------------------------------
 // The region theorem
 
-theorem leaf_owes(blocks: Blocks, calls: Calls(), fuel, bound: Nat, homes: List<Lent>, refs: List<Nat>, s: Scope, hs: s.homes = homes, rs: s.refs = refs,
-    nodes: List<Node>, next: Nat, reads: List<Nat>, made: Made, translated: translate_nodes(s, nodes, next, reads) = Some(made), ok: LeafOk(bound, refs, s, nodes, next, reads),
-    c, after: Config, ran: made.body.run(blocks, calls, fuel, c) = Done(after), values: Valuation(), buffers: Buffers(),
-    agree: Agree(bound, refs, [], c.locals.words, values), held: HomesHeld(homes, c, buffers), scope_ok: ScopeOk(bound, homes, refs)):
-    (Agree(bound, refs, [], after.locals.words, run_nodes(nodes, values, buffers).values) ∧ HomesHeld(homes, after, run_nodes(nodes, values, buffers).buffers)) ∧
-        ((made.scope.homes = homes) ∧ (made.scope.refs = refs)) {
+// What a region's translation owes the old run where its body is done:
+// the words and homes of the scope after it, that scope sound and grown
+// from the scope before.
+fn RegionDone(bound: Nat, s, m: Scope, after: Config, state: State) → Type {
+    (Agree(bound, m.refs, [], after.locals.words, state.values) ∧ HomesHeld(m.homes, after, state.buffers)) ∧
+        (ScopeOk(bound, m.homes, m.refs) ∧ Grows(m, s))
+}
+
+// An arm's debt as the conditional's, its references among the scope's.
+theorem owes_of(bound: Nat, s, m: Scope, after: Config, state: State, done: RegionDone(bound, s, m, after, state), within: RefsWithin(m, s)):
+    Owes(bound, s, after, state) {
+    ⟨agree_within(bound, s.refs, m.refs, after.locals.words, state.values, done.left.left, within),
+        ⟨λ h mem => done.left.right.left(h, done.right.right.left(h, mem)), done.left.right.right⟩⟩
+}
+
+theorem leaf_owes(blocks: Blocks, calls: Calls(), fuel, bound: Nat, s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>, made: Made,
+    translated: translate_nodes(s, nodes, next, reads) = Some(made), ok: LeafOk(bound, s, nodes, next, reads), c, after: Config,
+    ran: made.body.run(blocks, calls, fuel, c) = Done(after), values: Valuation(), buffers: Buffers(), agree: Agree(bound, s.refs, [], c.locals.words, values),
+    held: HomesHeld(s.homes, c, buffers), scope_ok: ScopeOk(bound, s.homes, s.refs)):
+    RegionDone(bound, s, made.scope, after, run_nodes(nodes, values, buffers)) {
     let leaf = ok.left(made, translated);
     let ran2: (Leaf(leaf.witness).run(blocks, calls, fuel, c) = Done(after)) = j(leaf.proof, λ b _ => b.run(blocks, calls, fuel, c) = Done(after), ran);
     let instrs: (run_instrs(blocks, leaf.witness, c) = Some(after)) = Ran::of_done<Config>(run_instrs(blocks, leaf.witness, c), c.io, after, ran2);
-    let got = leaf_runs_as_old(blocks, bound, nodes, s, next, reads, made, translated, leaf.witness, leaf.proof, c, after, instrs, [], values, buffers,
-        j(sym(rs), λ r _ => Agree(bound, r, [], c.locals.words, values), agree), j(sym(hs), λ h _ => HomesHeld(h, c, buffers), held),
-        j(sym(hs), λ h _ => (g: Lent) → Mem(g, h) → g.base < bound, scope_ok.left),
-        j(sym(rs), λ r _ => NodesFit(bound, r, [], nodes, next), ok.right.left));
-    let pending_none = ok.right.right;
-    ⟨⟨j(pending_none, λ p _ => Agree(bound, refs, p, after.locals.words, run_nodes(nodes, values, buffers).values),
-            j(rs, λ r _ => Agree(bound, r, leaf_pending(nodes, []), after.locals.words, run_nodes(nodes, values, buffers).values), got.left.left)),
-        j(hs, λ h _ => HomesHeld(h, after, run_nodes(nodes, values, buffers).buffers), got.left.right)⟩,
-        ⟨trans(got.right.left, hs), trans(got.right.right, rs)⟩⟩
+    let got = leaf_runs_as_old(blocks, bound, nodes, s, next, reads, made, translated, leaf.witness, leaf.proof, c, after, instrs, [], values, buffers, agree, held,
+        scope_ok.left, ok.right.left);
+    let state = run_nodes(nodes, values, buffers);
+    let agree1: Agree(bound, s.refs, [], after.locals.words, state.values) =
+        j(ok.right.right, λ p _ => Agree(bound, s.refs, p, after.locals.words, state.values), got.left.left);
+    let hs: (made.scope.homes = s.homes) = got.right.left;
+    let rs: (made.scope.refs = s.refs) = got.right.right;
+    ⟨⟨j(sym(rs), λ r _ => Agree(bound, r, [], after.locals.words, state.values), agree1), j(sym(hs), λ h _ => HomesHeld(h, after, state.buffers), got.left.right)⟩,
+        ⟨j(sym(hs), λ h _ => ScopeOk(bound, h, made.scope.refs), j(sym(rs), λ r _ => ScopeOk(bound, s.homes, r), scope_ok)),
+            ⟨λ h m => j(sym(hs), λ hh _ => Mem(h, hh), m), λ x m => j(sym(rs), λ r _ => mem_nat(x, r) = True, m)⟩⟩⟩
 }
 
-// What a region owes, at homes and references as given.
-fn RegionOwes(bound: Nat, homes: List<Lent>, refs: List<Nat>, after: Config, state: State) → Type {
-    Agree(bound, refs, [], after.locals.words, state.values) ∧ HomesHeld(homes, after, state.buffers)
-}
-
-theorem region_owes(blocks: Blocks, calls: Calls(), old: Writers(), fuel, bound: Nat, homes: List<Lent>, refs: List<Nat>, at: Nat, lents: List<Nat>,
-    answers: CallsAgree(calls, old, lents, at), scope_ok: ScopeOk(bound, homes, refs), region: StructuredRegion):
-    (s: Scope) → s.homes = homes → s.refs = refs → (next: Nat) → (reads: List<Nat>) → (made: Made) → translate_region(s, region, next, reads, at, lents, 0) = Some(made) →
-    RegionFits(bound, refs, s, region, next, reads, at, lents) → (c, after: Config) → made.body.run(blocks, calls, fuel, c) = Done(after) →
-    (values: Valuation()) → (buffers: Buffers()) → Agree(bound, refs, [], c.locals.words, values) → HomesHeld(homes, c, buffers) →
-    RegionOwes(bound, homes, refs, after, region.run(old, values, buffers)) ∧ ((made.scope.homes = homes) ∧ (made.scope.refs = refs)) {
+// The region theorem at the offset `d`: the translation of `region` at
+// `d` runs as the region moved by `d` (`shift_region`), the form a loop's
+// pass is translated in. A function's body is at 0.
+theorem region_owes(blocks: Blocks, calls: Calls(), old: Writers(), bound: Nat, at: Nat, lents: List<Nat>, answers: CallsAgree(calls, old, lents, at),
+    region: StructuredRegion):
+    (d: Nat) → (fuel: Nat) → (s: Scope) → ScopeOk(bound, s.homes, s.refs) → (next: Nat) → (reads: List<Nat>) → (made: Made) →
+    translate_region(s, region, next, reads, at, lents, d) = Some(made) → RegionFits(bound, s, shift_region(region, d), next, reads, at, lents) →
+    (c, after: Config) → made.body.run(blocks, calls, fuel, c) = Done(after) → (values: Valuation()) → (buffers: Buffers()) →
+    Agree(bound, s.refs, [], c.locals.words, values) → HomesHeld(s.homes, c, buffers) →
+    RegionDone(bound, s, made.scope, after, shift_region(region, d).run(old, values, buffers)) {
     match region {
-        Dataflow(body) => λ s hs rs next reads made translated fits c after ran values buffers agree held =>
-            leaf_owes(blocks, calls, fuel, bound, homes, refs, s, hs, rs, body.nodes, next, reads, made,
-                j(shift_nodes_zero(body.nodes), λ ns _ => translate_nodes(s, ns, next, reads) = Some(made), translated), fits, c, after, ran, values, buffers, agree, held,
-                scope_ok),
-        Sequence(prefix, rest) => λ s hs rs next reads made translated fits c after ran values buffers agree held => {
-            let goal = RegionOwes(bound, homes, refs, after, Sequence(prefix, rest).run(old, values, buffers)) ∧ ((made.scope.homes = homes) ∧ (made.scope.refs = refs));
-            let shaped = λ (o: Option<Made>) => match o as λ _ => Option<Made> {
-                None => None,
-                Some(first) => match translate_region(first.scope, rest, first.next, reads, at, lents, 0) {
-                    None => None,
-                    Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
-                },
-            };
-            let translated2: (shaped(translate_nodes(s, prefix.nodes, next, reads)) = Some(made)) =
-                j(shift_nodes_zero(prefix.nodes), λ ns _ => shaped(translate_nodes(s, ns, next, reads)) = Some(made), translated);
-            (match translate_nodes(s, prefix.nodes, next, reads) as λ o => translate_nodes(s, prefix.nodes, next, reads) = o → shaped(o) = Some(made) → goal {
-                None => λ _ never => absurd(never),
-                Some(first) => λ e1 inner => (match translate_region(first.scope, rest, first.next, reads, at, lents, 0) as λ o =>
-                        translate_region(first.scope, rest, first.next, reads, at, lents, 0) = o →
-                        (match o { None => None, Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)) }) = Some(made) → goal {
-                    None => λ _ never => absurd(never),
-                    Some(second) => λ e2 some => {
-                        let is = Option::some_inj(Made(seq_bodies(first.body, second.body), second.next, second.scope), made, some);
-                        let ran2: (seq_bodies(first.body, second.body).run(blocks, calls, fuel, c) = Done(after)) =
-                            j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
-                        let parts = seq_bodies_done(first.body, second.body, blocks, calls, fuel, c, after, ran2);
-                        let mid = parts.witness;
-                        let one = leaf_owes(blocks, calls, fuel, bound, homes, refs, s, hs, rs, prefix.nodes, next, reads, first, e1, fits.left, c, mid,
-                            parts.proof.left, values, buffers, agree, held, scope_ok);
-                        let state = run_nodes(prefix.nodes, values, buffers);
-                        let two = region_owes(blocks, calls, old, fuel, bound, homes, refs, at, lents, answers, scope_ok, rest, first.scope, one.right.left, one.right.right,
-                            first.next, reads, second, e2, fits.right(first, e1), mid, after, parts.proof.right, state.values, state.buffers, one.left.left, one.left.right);
-                        ⟨two.left, j(is, λ m _ => (m.scope.homes = homes) ∧ (m.scope.refs = refs), two.right)⟩
-                    },
-                })(refl, inner),
-            })(refl, translated2)
-        },
-        Compose(a, b) => λ s hs rs next reads made translated fits c after ran values buffers agree held => {
-            let goal = RegionOwes(bound, homes, refs, after, Compose(a, b).run(old, values, buffers)) ∧ ((made.scope.homes = homes) ∧ (made.scope.refs = refs));
-            (match translate_region(s, a, next, reads, at, lents, 0) as λ o => translate_region(s, a, next, reads, at, lents, 0) = o →
+        Dataflow(body) => λ d fuel s scope_ok next reads made translated fits c after ran values buffers agree held =>
+            leaf_owes(blocks, calls, fuel, bound, s, shift_nodes(body.nodes, d), next, reads, made, translated, fits, c, after, ran, values, buffers, agree, held, scope_ok),
+        Sequence(prefix, rest) => λ d fuel s scope_ok next reads made translated fits c after ran values buffers agree held => {
+            let nodes = shift_nodes(prefix.nodes, d);
+            let goal = RegionDone(bound, s, made.scope, after, shift_region(Sequence(prefix, rest), d).run(old, values, buffers));
+            (match translate_nodes(s, nodes, next, reads) as λ o => translate_nodes(s, nodes, next, reads) = o →
                     (match o {
                         None => None,
-                        Some(first) => match translate_region(first.scope, b, first.next, reads, at, lents, 0) {
+                        Some(first) => match translate_region(first.scope, rest, first.next, reads, at, lents, d) {
                             None => None,
                             Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
                         },
                     }) = Some(made) → goal {
                 None => λ _ never => absurd(never),
-                Some(first) => λ e1 inner => (match translate_region(first.scope, b, first.next, reads, at, lents, 0) as λ o =>
-                        translate_region(first.scope, b, first.next, reads, at, lents, 0) = o →
+                Some(first) => λ e1 inner => (match translate_region(first.scope, rest, first.next, reads, at, lents, d) as λ o =>
+                        translate_region(first.scope, rest, first.next, reads, at, lents, d) = o →
                         (match o { None => None, Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)) }) = Some(made) → goal {
                     None => λ _ never => absurd(never),
                     Some(second) => λ e2 some => {
@@ -1220,87 +1206,119 @@ theorem region_owes(blocks: Blocks, calls: Calls(), old: Writers(), fuel, bound:
                             j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
                         let parts = seq_bodies_done(first.body, second.body, blocks, calls, fuel, c, after, ran2);
                         let mid = parts.witness;
-                        let one = region_owes(blocks, calls, old, fuel, bound, homes, refs, at, lents, answers, scope_ok, a, s, hs, rs, next, reads, first, e1, fits.left,
-                            c, mid, parts.proof.left, values, buffers, agree, held);
-                        let state = a.run(old, values, buffers);
-                        let two = region_owes(blocks, calls, old, fuel, bound, homes, refs, at, lents, answers, scope_ok, b, first.scope, one.right.left, one.right.right,
-                            first.next, reads, second, e2, fits.right(first, e1), mid, after, parts.proof.right, state.values, state.buffers, one.left.left, one.left.right);
-                        ⟨two.left, j(is, λ m _ => (m.scope.homes = homes) ∧ (m.scope.refs = refs), two.right)⟩
+                        let one = leaf_owes(blocks, calls, fuel, bound, s, nodes, next, reads, first, e1, fits.left, c, mid, parts.proof.left, values, buffers,
+                            agree, held, scope_ok);
+                        let state = run_nodes(nodes, values, buffers);
+                        let two = region_owes(blocks, calls, old, bound, at, lents, answers, rest, d, fuel, first.scope, one.right.left, first.next, reads, second, e2,
+                            fits.right(first, e1), mid, after, parts.proof.right, state.values, state.buffers, one.left.left, one.left.right);
+                        j(is, λ m _ => RegionDone(bound, s, m.scope, after, shift_region(Sequence(prefix, rest), d).run(old, values, buffers)),
+                            ⟨two.left, ⟨two.right.left, grows_trans(second.scope, first.scope, s, two.right.right, one.right.right)⟩⟩)
                     },
                 })(refl, inner),
             })(refl, translated)
         },
-        Conditional(inputs, condition, arguments, outputs, yes, no) => λ s hs rs next reads made translated fits c after ran values buffers agree held => {
-            let goal = RegionOwes(bound, homes, refs, after, Conditional(inputs, condition, arguments, outputs, yes, no).run(old, values, buffers)) ∧
-                ((made.scope.homes = homes) ∧ (made.scope.refs = refs));
-            (match translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0) as λ o =>
-                    translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0) = o →
+        Compose(a, b) => λ d fuel s scope_ok next reads made translated fits c after ran values buffers agree held => {
+            let goal = RegionDone(bound, s, made.scope, after, shift_region(Compose(a, b), d).run(old, values, buffers));
+            (match translate_region(s, a, next, reads, at, lents, d) as λ o => translate_region(s, a, next, reads, at, lents, d) = o →
                     (match o {
                         None => None,
-                        Some(left) => match translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0) {
+                        Some(first) => match translate_region(first.scope, b, first.next, reads, at, lents, d) {
+                            None => None,
+                            Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                        },
+                    }) = Some(made) → goal {
+                None => λ _ never => absurd(never),
+                Some(first) => λ e1 inner => (match translate_region(first.scope, b, first.next, reads, at, lents, d) as λ o =>
+                        translate_region(first.scope, b, first.next, reads, at, lents, d) = o →
+                        (match o { None => None, Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)) }) = Some(made) → goal {
+                    None => λ _ never => absurd(never),
+                    Some(second) => λ e2 some => {
+                        let is = Option::some_inj(Made(seq_bodies(first.body, second.body), second.next, second.scope), made, some);
+                        let ran2: (seq_bodies(first.body, second.body).run(blocks, calls, fuel, c) = Done(after)) =
+                            j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
+                        let parts = seq_bodies_done(first.body, second.body, blocks, calls, fuel, c, after, ran2);
+                        let mid = parts.witness;
+                        let e1_0: (translate_region(s, shift_region(a, d), next, reads, at, lents, 0) = Some(first)) = trans(sym(translate_shift(reads, at, lents, d, a, s, next)), e1);
+                        let one = region_owes(blocks, calls, old, bound, at, lents, answers, a, d, fuel, s, scope_ok, next, reads, first, e1, fits.left, c, mid,
+                            parts.proof.left, values, buffers, agree, held);
+                        let state = shift_region(a, d).run(old, values, buffers);
+                        let two = region_owes(blocks, calls, old, bound, at, lents, answers, b, d, fuel, first.scope, one.right.left, first.next, reads, second, e2,
+                            fits.right(first, e1_0), mid, after, parts.proof.right, state.values, state.buffers, one.left.left, one.left.right);
+                        j(is, λ m _ => RegionDone(bound, s, m.scope, after, shift_region(Compose(a, b), d).run(old, values, buffers)),
+                            ⟨two.left, ⟨two.right.left, grows_trans(second.scope, first.scope, s, two.right.right, one.right.right)⟩⟩)
+                    },
+                })(refl, inner),
+            })(refl, translated)
+        },
+        Conditional(inputs, condition0, arguments, outputs, yes, no) => λ d fuel s scope_ok next reads made translated fits c after ran values buffers agree held => {
+            let condition = condition0 + d;
+            let goal = RegionDone(bound, s, made.scope, after, shift_region(Conditional(inputs, condition0, arguments, outputs, yes, no), d).run(old, values, buffers));
+            (match translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, d) as λ o =>
+                    translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, d) = o →
+                    (match o {
+                        None => None,
+                        Some(left) => match translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, d) {
                             None => None,
                             Some(right) => Some(Made(Branch(condition, left.body, right.body), right.next, s)),
                         },
                     }) = Some(made) → goal {
                 None => λ _ never => absurd(never),
-                Some(left) => λ e1 inner => (match translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0) as λ o =>
-                        translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0) = o →
+                Some(left) => λ e1 inner => (match translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, d) as λ o =>
+                        translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, d) = o →
                         (match o { None => None, Some(right) => Some(Made(Branch(condition, left.body, right.body), right.next, s)) }) = Some(made) → goal {
                     None => λ _ never => absurd(never),
                     Some(right) => λ e2 some => {
                         let is = Option::some_inj(Made(Branch(condition, left.body, right.body), right.next, s), made, some);
                         let ran2: (Branch(condition, left.body, right.body).run(blocks, calls, fuel, c) = Done(after)) =
                             j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
-                        let flat = Scope(homes, refs, []);
-                        let owed = branch_agrees(blocks, calls, old, fuel, bound, flat, condition, left.body, right.body, inputs, arguments, outputs, yes, no, c, after,
-                            values, buffers, agree, fits.left,
-                            λ h => region_owes(blocks, calls, old, fuel, bound, homes, refs, at, lents, answers, scope_ok, yes, s.know(Truth(condition)), hs, rs,
-                                next, reads, left, e1, fits.right.left, c, after, h, values, buffers, agree, held).left,
-                            λ h => region_owes(blocks, calls, old, fuel, bound, homes, refs, at, lents, answers, scope_ok, no, s.know(Falsity(condition)), hs, rs,
-                                left.next, reads, right, e2, fits.right.right(left, e1), c, after, h, values, buffers, agree, held).left,
+                        let e1_0: (translate_region(s.know(Truth(condition)), shift_region(yes, d), next, reads, at, lents, 0) = Some(left)) =
+                            trans(sym(translate_shift(reads, at, lents, d, yes, s.know(Truth(condition)), next)), e1);
+                        let e2_0: (translate_region(s.know(Falsity(condition)), shift_region(no, d), left.next, reads, at, lents, 0) = Some(right)) =
+                            trans(sym(translate_shift(reads, at, lents, d, no, s.know(Falsity(condition)), left.next)), e2);
+                        let no_fits = fits.right.right(left, e1_0);
+                        let owed = branch_agrees(blocks, calls, old, fuel, bound, s, condition, left.body, right.body, inputs, arguments, outputs, shift_region(yes, d),
+                            shift_region(no, d), c, after, values, buffers, agree, fits.left,
+                            λ h => owes_of(bound, s.know(Truth(condition)), left.scope, after, shift_region(yes, d).run(old, values, buffers),
+                                region_owes(blocks, calls, old, bound, at, lents, answers, yes, d, fuel, s.know(Truth(condition)), scope_ok, next, reads, left, e1,
+                                    fits.right.left.left, c, after, h, values, buffers, agree, held), fits.right.left.right(left, e1_0)),
+                            λ h => owes_of(bound, s.know(Falsity(condition)), right.scope, after, shift_region(no, d).run(old, values, buffers),
+                                region_owes(blocks, calls, old, bound, at, lents, answers, no, d, fuel, s.know(Falsity(condition)), scope_ok, left.next, reads, right, e2,
+                                    no_fits.left, c, after, h, values, buffers, agree, held), no_fits.right(right, e2_0)),
                             ran2);
-                        ⟨owed, j(is, λ m _ => (m.scope.homes = homes) ∧ (m.scope.refs = refs), ⟨hs, rs⟩)⟩
+                        j(is, λ m _ => RegionDone(bound, s, m.scope, after,
+                                shift_region(Conditional(inputs, condition0, arguments, outputs, yes, no), d).run(old, values, buffers)),
+                            ⟨owed, ⟨scope_ok, grows_refl(s)⟩⟩)
                     },
                 })(refl, inner),
             })(refl, translated)
         },
-        Call(callee, arguments, result, also) => λ s hs rs next reads made translated fits c after ran values buffers agree held => {
-            let goal = RegionOwes(bound, homes, refs, after, StructuredRegion::Call(callee, arguments, result, also).run(old, values, buffers)) ∧
-                ((made.scope.homes = homes) ∧ (made.scope.refs = refs));
-            let shaped = λ (ids: List<Nat>) => match calls_below(at, callee, lents, s, ids) as λ _ => Option<Made> {
-                False => None,
-                True => Some(Made(bytes_level::Call(callee, s.typed_all(ids), words_typed(shift_ids(Cons(result, also), 0))), next, s)),
-            };
-            let translated2: (shaped(arguments) = Some(made)) = j(shift_ids_zero(arguments), λ ids _ => shaped(ids) = Some(made), translated);
-            j(sym(fits.left), λ x _ => RegionOwes(bound, homes, refs, after, StructuredRegion::Call(callee, arguments, result, x).run(old, values, buffers)) ∧
-                    ((made.scope.homes = homes) ∧ (made.scope.refs = refs)),
+        Call(callee, arguments0, result0, also0) => λ d fuel s scope_ok next reads made translated fits c after ran values buffers agree held => {
+            let arguments = shift_ids(arguments0, d);
+            let result = result0 + d;
+            let also = shift_ids(also0, d);
+            j(sym(fits.left), λ x _ => RegionDone(bound, s, made.scope, after, StructuredRegion::Call(callee, arguments, result, x).run(old, values, buffers)),
                 (match calls_below(at, callee, lents, s, arguments) as λ b => calls_below(at, callee, lents, s, arguments) = b →
-                        (match b { False => None, True => Some(Made(bytes_level::Call(callee, s.typed_all(arguments), words_typed(shift_ids(Cons(result, also), 0))), next, s)) }) =
+                        (match b { False => None, True => Some(Made(bytes_level::Call(callee, s.typed_all(arguments), words_typed(Cons(result, also))), next, s)) }) =
                             Some(made) →
-                        RegionOwes(bound, homes, refs, after, StructuredRegion::Call(callee, arguments, result, []).run(old, values, buffers)) ∧
-                            ((made.scope.homes = homes) ∧ (made.scope.refs = refs)) {
+                        RegionDone(bound, s, made.scope, after, StructuredRegion::Call(callee, arguments, result, []).run(old, values, buffers)) {
                     False => λ _ never => absurd(never),
                     True => λ checked some => {
-                        let is = Option::some_inj(Made(bytes_level::Call(callee, s.typed_all(arguments), words_typed(shift_ids(Cons(result, also), 0))), next, s), made, some);
+                        let is = Option::some_inj(Made(bytes_level::Call(callee, s.typed_all(arguments), words_typed(Cons(result, also))), next, s), made, some);
                         let parts = Bool::and_true_parts((callee + 1).leb(at), args_lend(s.homes, lent_count(lents, callee), 0, arguments), checked);
                         let ran2: (bytes_level::Call(callee, s.typed_all(arguments), words_typed([result])).run(blocks, calls, fuel, c) = Done(after)) =
-                            j(fits.left, λ x _ => bytes_level::Call(callee, s.typed_all(arguments), words_typed(shift_ids(Cons(result, x), 0))).run(blocks, calls, fuel, c) =
-                                Done(after), j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran));
+                            j(fits.left, λ x _ => bytes_level::Call(callee, s.typed_all(arguments), words_typed(Cons(result, x))).run(blocks, calls, fuel, c) = Done(after),
+                                j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran));
                         let callee_below: (callee < at) = Nat::le_of_leb_eq(callee + 1, at, parts.left);
-                        let got = call_agrees(blocks, calls, old, lents, fuel, bound, s, callee, arguments, result, c, after, values, buffers,
-                            j(sym(rs), λ r _ => Agree(bound, r, [], c.locals.words, values), agree), j(sym(hs), λ h _ => HomesHeld(h, c, buffers), held),
-                            j(sym(rs), λ r _ => HomesTyped(bound, Scope(s.homes, r, s.known)), j(sym(hs), λ h _ => HomesTyped(bound, Scope(h, refs, s.known)), scope_ok.right)),
-                            parts.right, j(sym(rs), λ r _ => AllWords(bound, r, arguments.drop(pairs(lent_count(lents, callee)))), fits.right.left),
-                            j(sym(rs), λ r _ => (result < bound) ∧ (mem_nat(result, r) = False), fits.right.right), at, answers, callee_below, ran2);
-                        ⟨⟨j(rs, λ r _ => Agree(bound, r, [], after.locals.words, StructuredRegion::Call(callee, arguments, result, []).run(old, values, buffers).values), got.left),
-                                j(hs, λ h _ => HomesHeld(h, after, StructuredRegion::Call(callee, arguments, result, []).run(old, values, buffers).buffers), got.right)⟩,
-                            j(is, λ m _ => (m.scope.homes = homes) ∧ (m.scope.refs = refs), ⟨hs, rs⟩)⟩
+                        let got = call_agrees(blocks, calls, old, lents, fuel, bound, s, callee, arguments, result, c, after, values, buffers, agree, held, scope_ok.right,
+                            parts.right, fits.right.left, fits.right.right, at, answers, callee_below, ran2);
+                        j(is, λ m _ => RegionDone(bound, s, m.scope, after, StructuredRegion::Call(callee, arguments, result, []).run(old, values, buffers)),
+                            ⟨got, ⟨scope_ok, grows_refl(s)⟩⟩)
                     },
-                })(refl, translated2))
+                })(refl, translated))
         },
-        Loop(_, _, _, _, _, _, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
-        Until(_, _, _, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
-        Lend(_, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
+        Loop(_, _, _, _, _, _, _, _, _) => λ d fuel s scope_ok next reads made translated fits => false_elim(fits),
+        Until(_, _, _, _, _, _) => λ d fuel s scope_ok next reads made translated fits => false_elim(fits),
+        Lend(_, _, _, _) => λ d fuel s scope_ok next reads made translated fits => false_elim(fits),
     }
 }
 
@@ -1552,8 +1570,10 @@ fn FunctionFits(f: Function, k: Nat, lents: List<Nat>) → Type {
     let bound = f.fresh_from();
     ((f.levels = 0) ∧ ((f.fixed = None) ∧ ((f.also = []) ∧ (lent_count(lents, k) = f.lent)))) ∧
         ((Distinct(f.parameters) ∧ ParamKinds(refs, f.lent, f.parameters)) ∧
-            (ScopeOk(bound, homes, refs) ∧ (((f.result < bound) ∧ (mem_nat(f.result, refs) = False)) ∧
-                RegionFits(bound, refs, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents))))
+            (ScopeOk(bound, homes, refs) ∧ (((f.result < bound) ∧
+                ((made: Made) → translate_region(Scope(homes, refs, []), f.body, bound, f.reads(), k, lents, 0) = Some(made) →
+                    mem_nat(f.result, made.scope.refs) = False)) ∧
+                RegionFits(bound, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents))))
 }
 
 // The words an old function answers, as values.
@@ -1607,20 +1627,22 @@ theorem function_owes(blocks: Blocks, calls: Calls(), old: Writers(), lents: Lis
             let agree0: Agree(bound, refs, [], l.words, values0) = λ x below px pend w => entered.left(x, px, w);
             let held0: HomesHeld(homes, Config(l, heap, io), buffers) = ⟨j(homes_are, λ hs _ => (h: Lent) → Mem(h, hs) → l.refs(h.base) = Some(Loc(h.buffer, 0)), entered.right),
                 heap_is⟩;
-            let owed = region_owes(blocks, calls, old, fuel, bound, homes, refs, k, lents, answers, fits.right.right.left, f.body, s, refl, refl, bound, f.reads(), made, e_made,
-                fits.right.right.right.right, Config(l, heap, io), after, second.proof.left, values0, buffers, agree0, held0);
+            let owed0 = region_owes(blocks, calls, old, bound, k, lents, answers, f.body, 0, fuel, s, fits.right.right.left, bound, f.reads(), made, e_made,
+                j(sym(shift_region_zero(f.body)), λ r _ => RegionFits(bound, s, r, bound, f.reads(), k, lents), fits.right.right.right.right), Config(l, heap, io),
+                after, second.proof.left, values0, buffers, agree0, held0);
+            let owed = j(shift_region_zero(f.body), λ r _ => RegionDone(bound, s, made.scope, after, r.run(old, values0, buffers)), owed0);
             let state = f.body.run(old, values0, buffers);
             // The result read back.
             let result_word = fits.right.right.right.left;
             let kind: (made.scope.typed(f.result) = word_id(f.result)) =
-                j(sym(j(sym(owed.right.right), λ rs _ => mem_nat(f.result, rs) = False, result_word.right)),
+                j(sym(result_word.right(made, e_made)),
                     λ b _ => Typed(f.result, match b { True => RefKind, False => WordKind }) = word_id(f.result), refl);
             let read2: (read_values(Cons(word_id(f.result), made.scope.typed_all(f.also)), after.locals) = Some(ws)) =
                 j(kind, λ v _ => read_values(Cons(v, made.scope.typed_all(f.also)), after.locals) = Some(ws), read);
             let read3: (read_values([word_id(f.result)], after.locals) = Some(ws)) =
                 j(fits.left.right.right.left, λ a _ => read_values(Cons(word_id(f.result), made.scope.typed_all(a)), after.locals) = Some(ws), read2);
             let ws_is: (ws = [x86_64_call_contract::Word(after.locals.word(f.result))]) = sym(Option::some_inj([x86_64_call_contract::Word(after.locals.word(f.result))], ws, read3));
-            let result_same: (after.locals.word(f.result) = state.values(64, f.result)) = owed.left.left(f.result, result_word.left, result_word.right, refl, 64);
+            let result_same: (after.locals.word(f.result) = state.values(64, f.result)) = owed.left.left(f.result, result_word.left, result_word.right(made, e_made), refl, 64);
             let rest_none: (words_of(state.values, f.also).map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)) = []) =
                 j(sym(fits.left.right.right.left), λ a _ => words_of(state.values, a).map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)) = [], refl);
             ⟨trans(cong_fn<Answer, List<Value>>(λ a => a.words, sym(end)), trans(ws_is,

@@ -222,15 +222,48 @@ fn sum_wide_live() → Live { Live::indexed([View(64, 0), View(64, 1), View(64, 
 
 theorem fold_second_width_refused(): replay(table(), sum(7, 1), [RoutinePlan(sum_wide_live(), [[Edit::Keep, Edit::Keep, Edit::Fold]])]) = None { refl }
 
+// Every instruction of a body's leaves, in order.
+fn body_instrs(b: Body) → List<Instr> {
+    match b {
+        Leaf(instrs) => instrs,
+        Seq(first, rest) => body_instrs(first) ++ body_instrs(rest),
+        Branch(_, yes, no) => body_instrs(yes) ++ body_instrs(no),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _, _, _) => body_instrs(inner),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
+    }
+}
+
+fn branches(b: Body) → Nat {
+    match b {
+        Leaf(_) => 0,
+        Seq(first, rest) => branches(first) + branches(rest),
+        Branch(_, yes, no) => 1 + (branches(yes) + branches(no)),
+        Call(_, _, _) => 0,
+        Loop(_, _, inner, _, _, _) => branches(inner),
+        Sys(_) => 0,
+        Exit(_) => 0,
+    }
+}
+
+fn body_of(p: Program) → Body { match p.routines { Nil => Leaf([]), Cons(r, _) => r.body } }
+
 // ---------------------------------------------------------------------------
 // Leaves merged
 
-// Placement writes a node a leaf; the replay's facts end with their leaf.
+// Placement writes a node a leaf; the replay's facts reach the next leaf
+// of a sequence, so the sum folds across the two, merged or not.
 fn split() → Program {
     Program([Routine([], Seq(Leaf([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 1))]), Leaf([Compute(Add(64, 2, 0, 1))])), [word_id(2)])])
 }
 
-theorem split_kept(): optimized([], split()) = split() { refl }
+theorem split_folded(): body_instrs(body_of(optimized([], split()))) = [Compute(Const(64, 2, 8))] { refl }
+
+// A sequence nested on the left merges into one leaf too (`seq_join`).
+theorem nested_merged(): leaf_of(Program([Routine([], Seq(Seq(Leaf([Compute(Const(64, 0, 7))]), Leaf([Compute(Const(64, 1, 1))])),
+    Leaf([Compute(Add(64, 2, 0, 1))])), [word_id(2)])]).merged()) =
+    Some([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 1)), Compute(Add(64, 2, 0, 1))]) { refl }
 
 theorem split_merged(): leaf_of(split().merged()) = Some([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 1)), Compute(Add(64, 2, 0, 1))]) { refl }
 
@@ -320,3 +353,64 @@ theorem unknown_load_kept(): leaf_of(optimized([], reload([]))) = leaf_of(reload
 theorem unknown_load_refused(): replay(table(), reload([]), reload_drop_plan(3)) = None { refl }
 
 theorem other_bytes_refused(): replay(table(), reload([Store(4, 32, 0, 9)]), reload_drop_plan(4)) = None { refl }
+
+// ---------------------------------------------------------------------------
+// Facts across branch edges
+
+// `x < 5` tested, and in its true arm tested again: read from the same
+// word (`same` 2) the second test is the first's (`Reuse`), so its bit is
+// known there and the inner branch is replaced by its true arm (`Prune`).
+fn retest(same: Nat) → Program {
+    Program([Routine([word_id(0)],
+        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Const(64, 6, 5)), Compute(UnsignedLessThan(64, 3, 0, 2))]),
+            Branch(3,
+                Seq(Leaf([Compute(UnsignedLessThan(64, 5, 0, same))]), Branch(5, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 2))]))),
+                Leaf([Compute(Const(64, 4, 3))]))),
+        [word_id(4)])])
+}
+
+theorem retest_pruned(): branches(body_of(optimized([], retest(2)))) = 1 { refl }
+
+theorem retest_runs(): (answer_word(go_v(optimized([], retest(2)), 1), 0) = Some(1)) ∧ (answer_word(go_v(optimized([], retest(2)), 7), 0) = Some(3)) {
+    ⟨refl, refl⟩
+}
+
+// Controls: read from another word (`6`, also 5) the second test is not
+// matched (the facts compare ids, not values), and both branches stay; a
+// plan that prunes it anyway is refused.
+theorem retest_other_kept(): branches(body_of(optimized([], retest(6)))) = 2 { refl }
+
+fn prune_plan() → List<RoutinePlan> { [RoutinePlan(All, [[Edit::Keep, Edit::Keep, Edit::Keep], [Edit::Keep], [Edit::Prune]])] }
+
+theorem retest_prune_accepted(): replay(table(), retest(2), prune_plan()).is_some() = True { refl }
+
+theorem retest_prune_refused(): replay(table(), retest(6), prune_plan()) = None { refl }
+
+// A sum (also a result, so read) is known after a branch both arms of
+// which keep it: the same sum after the branch reads the first (`Reuse`).
+fn after_branch() → Program {
+    Program([Routine([word_id(0)],
+        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Add(64, 3, 0, 2)), Compute(UnsignedLessThan(64, 8, 0, 2))]),
+            Seq(Branch(8, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 2))])),
+                Leaf([Compute(Add(64, 5, 0, 2)), Compute(Add(64, 7, 4, 5))]))),
+        [word_id(7), word_id(3)])])
+}
+
+theorem after_branch_reused(): body_instrs(body_of(optimized([], after_branch()))) =
+    [Compute(Const(64, 2, 5)), Compute(Add(64, 3, 0, 2)), Compute(UnsignedLessThan(64, 8, 0, 2)), Compute(Const(64, 4, 1)), Compute(Const(64, 4, 2)),
+     Compute(Move(64, 5, 3)), Compute(Add(64, 7, 4, 5))] { refl }
+
+theorem after_branch_runs(): (answer_word(go_v(optimized([], after_branch()), 1), 0) = Some(7)) ∧ (answer_word(go_v(optimized([], after_branch()), 7), 0) = Some(14)) {
+    ⟨refl, refl⟩
+}
+
+// Facts survive an allocation and an offset, which write no word: the sum
+// after them folds.
+fn past_refs() → Program {
+    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Offset(2, 0, 1), Compute(Add(64, 3, 0, 1))], 3)
+}
+
+theorem past_refs_folded(): leaf_of(optimized([], past_refs())) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Offset(2, 0, 1), Compute(Const(64, 3, 8))]) { refl }
+
+theorem past_refs_runs(): answer_word(go(optimized([], past_refs())), 0) = Some(8) { refl }

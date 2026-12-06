@@ -1,0 +1,451 @@
+// A check that a FunctionIR program is one the translation theorem covers
+// (issues/bytes-level-translation.md, item 3's entry 7): `program_fits`, a
+// `Bool` that mirrors `ProgramFits` (bytes_level_from_function_ir_sound)
+// part by part, computing the translation's intermediate results where
+// `ProgramFits` quantifies over them, and `program_fits_sound`, that it
+// is `True` only where `ProgramFits` holds. So `translated_runs_as_old`
+// applies to a concrete program by `refl` (`translated_runs_as_checked`).
+import bytes_level;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_sound;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_run;
+import function_ir_lower::{Known};
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// Ids
+
+fn absent(id: Nat, ids: List<Nat>) → Bool { match mem_nat(id, ids) { True => False, False => True } }
+
+theorem absent_sound(id: Nat, ids: List<Nat>, h: absent(id, ids) = True): mem_nat(id, ids) = False {
+    (match mem_nat(id, ids) as λ b => (match b { True => False, False => True }) = True → b = False {
+        True => λ never => absurd(never),
+        False => λ _ => refl,
+    })(h)
+}
+
+fn below(id, bound: Nat) → Bool { (id + 1).leb(bound) }
+
+theorem below_sound(id, bound: Nat, h: below(id, bound) = True): id < bound { Nat::le_of_leb(id + 1, bound, h) }
+
+// Each id below the bound, no reference, not pending.
+fn reads_fit(bound: Nat, refs, pending, ids: List<Nat>) → Bool {
+    match ids { Nil => True, Cons(id, rest) => (below(id, bound) && (absent(id, refs) && absent(id, pending))) && reads_fit(bound, refs, pending, rest) }
+}
+
+theorem reads_fit_sound(bound: Nat, refs, pending: List<Nat>, ids: List<Nat>): reads_fit(bound, refs, pending, ids) = True → (id: Nat) → Mem(id, ids) →
+    (id < bound) ∧ ((mem_nat(id, refs) = False) ∧ (mem_nat(id, pending) = False)) {
+    match ids {
+        Nil => λ _ id never => false_elim(never),
+        Cons(x, rest) => λ h id m => {
+            let parts = Bool::and_true_parts(below(x, bound) && (absent(x, refs) && absent(x, pending)), reads_fit(bound, refs, pending, rest), h);
+            let first = Bool::and_true_parts(below(x, bound), absent(x, refs) && absent(x, pending), parts.left);
+            let second = Bool::and_true_parts(absent(x, refs), absent(x, pending), first.right);
+            match m {
+                Inl(is) => j(sym(is), λ y _ => (y < bound) ∧ ((mem_nat(y, refs) = False) ∧ (mem_nat(y, pending) = False)),
+                    ⟨below_sound(x, bound, first.left), ⟨absent_sound(x, refs, second.left), absent_sound(x, pending, second.right)⟩⟩),
+                Inr(later) => reads_fit_sound(bound, refs, pending, rest, parts.right, id, later),
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nodes and leaves
+
+fn node_fits(bound: Nat, refs, pending: List<Nat>, node: Node, t: Nat) → Bool {
+    reads_fit(bound, refs, pending, function_ir_eval::Node::reads(node)) && (below(node_output(node).id, bound) && bound.leb(t))
+}
+
+theorem node_fits_sound(bound: Nat, refs, pending: List<Nat>, node: Node, t: Nat, h: node_fits(bound, refs, pending, node, t) = True):
+    Fits(bound, refs, pending, node, t) {
+    let parts = Bool::and_true_parts(reads_fit(bound, refs, pending, function_ir_eval::Node::reads(node)), below(node_output(node).id, bound) && bound.leb(t), h);
+    let rest = Bool::and_true_parts(below(node_output(node).id, bound), bound.leb(t), parts.right);
+    ⟨reads_fit_sound(bound, refs, pending, function_ir_eval::Node::reads(node), parts.left),
+        ⟨below_sound(node_output(node).id, bound, rest.left), Nat::le_of_leb(bound, t, rest.right)⟩⟩
+}
+
+fn nodes_fit(bound: Nat, refs, pending: List<Nat>, nodes: List<Node>, t: Nat) → Bool {
+    match nodes {
+        Nil => True,
+        Cons(n, rest) => node_fits(bound, refs, pending, n, t) && match is_wide(n) {
+            True => False,
+            False => nodes_fit(bound, refs, pending_after(n, rest, pending), rest, t + 2),
+        },
+    }
+}
+
+theorem nodes_fit_sound(bound: Nat, refs: List<Nat>, nodes: List<Node>): (pending: List<Nat>) → (t: Nat) → nodes_fit(bound, refs, pending, nodes, t) = True →
+    NodesFit(bound, refs, pending, nodes, t) {
+    match nodes {
+        Nil => λ pending t _ => trivial,
+        Cons(n, rest) => λ pending t h => {
+            let parts = Bool::and_true_parts(node_fits(bound, refs, pending, n, t), match is_wide(n) {
+                True => False,
+                False => nodes_fit(bound, refs, pending_after(n, rest, pending), rest, t + 2),
+            }, h);
+            let more = (match is_wide(n) as λ b => (match b { True => False, False => nodes_fit(bound, refs, pending_after(n, rest, pending), rest, t + 2) }) = True →
+                    (b = False) ∧ NodesFit(bound, refs, pending_after(n, rest, pending), rest, t + 2) {
+                True => λ never => absurd(never),
+                False => λ e => ⟨refl, nodes_fit_sound(bound, refs, rest, pending_after(n, rest, pending), t + 2, e)⟩,
+            })(parts.right);
+            ⟨node_fits_sound(bound, refs, pending, n, t, parts.left), more⟩
+        },
+    }
+}
+
+fn is_nil(ids: List<Nat>) → Bool { match ids { Nil => True, Cons(_, _) => False } }
+
+theorem is_nil_sound(ids: List<Nat>, h: is_nil(ids) = True): ids = [] {
+    (match ids as λ xs => is_nil(xs) = True → xs = [] { Nil => λ _ => refl, Cons(_, _) => λ never => absurd(never) })(h)
+}
+
+fn is_leaf(body: Body) → Bool { match body { Leaf(_) => True, _ => False } }
+
+theorem is_leaf_sound(body: Body, h: is_leaf(body) = True): Exists<List<Instr>>(λ all => body = Leaf(all)) {
+    (match body as λ b => is_leaf(b) = True → Exists<List<Instr>>(λ all => b = Leaf(all)) {
+        Leaf(all) => λ _ => Exists(all, refl),
+        Seq(_, _) => λ never => absurd(never),
+        Branch(_, _, _) => λ never => absurd(never),
+        Call(_, _, _) => λ never => absurd(never),
+        Loop(_, _, _, _, _, _) => λ never => absurd(never),
+        Sys(_) => λ never => absurd(never),
+        Exit(_) => λ never => absurd(never),
+    })(h)
+}
+
+// The translation's leaf, if any, is one leaf.
+fn leaf_made(o: Option<Made>) → Bool { match o { None => True, Some(made) => is_leaf(made.body) } }
+
+theorem leaf_made_sound(o: Option<Made>, h: leaf_made(o) = True): (made: Made) → o = Some(made) → Exists<List<Instr>>(λ all => made.body = Leaf(all)) {
+    λ made e => is_leaf_sound(made.body, j(e, λ x _ => (match x { None => True, Some(m) => is_leaf(m.body) }) = True, h))
+}
+
+fn leaf_ok(bound: Nat, s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) → Bool {
+    leaf_made(translate_nodes(s, nodes, next, reads)) && (nodes_fit(bound, s.refs, [], nodes, next) && is_nil(leaf_pending(nodes, [])))
+}
+
+theorem leaf_ok_sound(bound: Nat, s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>, h: leaf_ok(bound, s, nodes, next, reads) = True):
+    LeafOk(bound, s, nodes, next, reads) {
+    let parts = Bool::and_true_parts(leaf_made(translate_nodes(s, nodes, next, reads)), nodes_fit(bound, s.refs, [], nodes, next) && is_nil(leaf_pending(nodes, [])), h);
+    let rest = Bool::and_true_parts(nodes_fit(bound, s.refs, [], nodes, next), is_nil(leaf_pending(nodes, [])), parts.right);
+    ⟨leaf_made_sound(translate_nodes(s, nodes, next, reads), parts.left),
+        ⟨nodes_fit_sound(bound, s.refs, nodes, [], next, rest.left), is_nil_sound(leaf_pending(nodes, []), rest.right)⟩⟩
+}
+
+// ---------------------------------------------------------------------------
+// Regions
+
+fn all_words(bound: Nat, refs: List<Nat>, ids: List<Nat>) → Bool {
+    match ids { Nil => True, Cons(id, rest) => (below(id, bound) && absent(id, refs)) && all_words(bound, refs, rest) }
+}
+
+theorem all_words_sound(bound: Nat, refs: List<Nat>, ids: List<Nat>): all_words(bound, refs, ids) = True → AllWords(bound, refs, ids) {
+    match ids {
+        Nil => λ _ => trivial,
+        Cons(id, rest) => λ h => {
+            let parts = Bool::and_true_parts(below(id, bound) && absent(id, refs), all_words(bound, refs, rest), h);
+            let first = Bool::and_true_parts(below(id, bound), absent(id, refs), parts.left);
+            ⟨⟨below_sound(id, bound, first.left), absent_sound(id, refs, first.right)⟩, all_words_sound(bound, refs, rest, parts.right)⟩
+        },
+    }
+}
+
+fn word_id_fits(id, bound: Nat, refs: List<Nat>) → Bool { below(id, bound) && absent(id, refs) }
+
+theorem word_id_fits_sound(id, bound: Nat, refs: List<Nat>, h: word_id_fits(id, bound, refs) = True): (id < bound) ∧ (mem_nat(id, refs) = False) {
+    let parts = Bool::and_true_parts(below(id, bound), absent(id, refs), h);
+    ⟨below_sound(id, bound, parts.left), absent_sound(id, refs, parts.right)⟩
+}
+
+// Every id of `xs` is one of `ys`.
+fn subset(xs, ys: List<Nat>) → Bool { match xs { Nil => True, Cons(x, rest) => mem_nat(x, ys) && subset(rest, ys) } }
+
+theorem subset_sound(ys: List<Nat>, xs: List<Nat>): subset(xs, ys) = True → (x: Nat) → mem_nat(x, xs) = True → mem_nat(x, ys) = True {
+    match xs {
+        Nil => λ _ x never => absurd(never),
+        Cons(y, rest) => λ h x m => {
+            let parts = Bool::and_true_parts(mem_nat(y, ys), subset(rest, ys), h);
+            match Bool::or_true_parts(y.same(x), mem_nat(x, rest), m) {
+                Inl(e) => j(y.same_sound(x, e), λ z _ => mem_nat(z, ys) = True, parts.left),
+                Inr(later) => subset_sound(ys, rest, parts.right, x, later),
+            }
+        },
+    }
+}
+
+// Where a computed part's check holds, the check holds of every
+// translation of the part.
+theorem then_fits<A>(o: Option<A>, check: A → Bool, Holds: A → Type, sound: (a: A) → check(a) = True → Holds(a),
+    h: (match o { None => True, Some(a) => check(a) }) = True): (a: A) → o = Some(a) → Holds(a) {
+    λ a e => sound(a, j(e, λ x _ => (match x { None => True, Some(y) => check(y) }) = True, h))
+}
+
+// An arm's references, where it translates, among the scope's.
+fn arm_within(o: Option<Made>, s: Scope) → Bool { match o { None => True, Some(m) => subset(m.scope.refs, s.refs) } }
+
+theorem arm_within_sound(o: Option<Made>, s: Scope, h: arm_within(o, s) = True): (m: Made) → o = Some(m) → RefsWithin(m.scope, s) {
+    then_fits<Made>(o, λ (m: Made) => subset(m.scope.refs, s.refs), λ (m: Made) => RefsWithin(m.scope, s), λ m e => subset_sound(s.refs, m.scope.refs, e), h)
+}
+
+// `RegionFits`, part by part: where it asks of every translation of a
+// part, the part's own translation (one at most) is computed.
+fn region_fits(bound: Nat, s: Scope, region: StructuredRegion, next: Nat, reads: List<Nat>, at: Nat, lents: List<Nat>) → Bool {
+    match region {
+        Dataflow(body) => leaf_ok(bound, s, body.nodes, next, reads),
+        Sequence(prefix, rest) => leaf_ok(bound, s, prefix.nodes, next, reads) && match translate_nodes(s, prefix.nodes, next, reads) {
+            None => True,
+            Some(first) => region_fits(bound, first.scope, rest, first.next, reads, at, lents),
+        },
+        Compose(a, b) => region_fits(bound, s, a, next, reads, at, lents) && match translate_region(s, a, next, reads, at, lents, 0) {
+            None => True,
+            Some(first) => region_fits(bound, first.scope, b, first.next, reads, at, lents),
+        },
+        Conditional(_, condition, _, _, yes, no) => word_id_fits(condition, bound, s.refs) &&
+            ((region_fits(bound, s.know(Truth(condition)), yes, next, reads, at, lents) &&
+                    arm_within(translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0), s)) &&
+                match translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0) {
+                    None => True,
+                    Some(left) => region_fits(bound, s.know(Falsity(condition)), no, left.next, reads, at, lents) &&
+                        arm_within(translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0), s),
+                }),
+        Call(callee, arguments, result, also) => is_nil(also) &&
+            (all_words(bound, s.refs, arguments.drop(pairs(lent_count(lents, callee)))) && word_id_fits(result, bound, s.refs)),
+        Loop(_, _, _, _, _, _, _, _, _) => False,
+        Until(_, _, _, _, _, _) => False,
+        Lend(_, _, _, _) => False,
+    }
+}
+
+theorem region_fits_sound(bound: Nat, at: Nat, lents: List<Nat>, region: StructuredRegion): (s: Scope) → (next: Nat) → (reads: List<Nat>) →
+    region_fits(bound, s, region, next, reads, at, lents) = True → RegionFits(bound, s, region, next, reads, at, lents) {
+    match region {
+        Dataflow(body) => λ s next reads h => leaf_ok_sound(bound, s, body.nodes, next, reads, h),
+        Sequence(prefix, rest) => λ s next reads h => {
+            let later = λ (first: Made) => region_fits(bound, first.scope, rest, first.next, reads, at, lents);
+            let parts = Bool::and_true_parts(leaf_ok(bound, s, prefix.nodes, next, reads),
+                match translate_nodes(s, prefix.nodes, next, reads) { None => True, Some(first) => later(first) }, h);
+            ⟨leaf_ok_sound(bound, s, prefix.nodes, next, reads, parts.left),
+                then_fits<Made>(translate_nodes(s, prefix.nodes, next, reads), later, λ (first: Made) => RegionFits(bound, first.scope, rest, first.next, reads, at, lents),
+                    λ first e => region_fits_sound(bound, at, lents, rest, first.scope, first.next, reads, e), parts.right)⟩
+        },
+        Compose(a, b) => λ s next reads h => {
+            let later = λ (first: Made) => region_fits(bound, first.scope, b, first.next, reads, at, lents);
+            let parts = Bool::and_true_parts(region_fits(bound, s, a, next, reads, at, lents),
+                match translate_region(s, a, next, reads, at, lents, 0) { None => True, Some(first) => later(first) }, h);
+            ⟨region_fits_sound(bound, at, lents, a, s, next, reads, parts.left),
+                then_fits<Made>(translate_region(s, a, next, reads, at, lents, 0), later, λ (first: Made) => RegionFits(bound, first.scope, b, first.next, reads, at, lents),
+                    λ first e => region_fits_sound(bound, at, lents, b, first.scope, first.next, reads, e), parts.right)⟩
+        },
+        Conditional(_, condition, _, _, yes, no) => λ s next reads h => {
+            let yes_t = translate_region(s.know(Truth(condition)), yes, next, reads, at, lents, 0);
+            let no_t = λ (left: Made) => translate_region(s.know(Falsity(condition)), no, left.next, reads, at, lents, 0);
+            let later = λ (left: Made) => region_fits(bound, s.know(Falsity(condition)), no, left.next, reads, at, lents) && arm_within(no_t(left), s);
+            let parts = Bool::and_true_parts(word_id_fits(condition, bound, s.refs),
+                (region_fits(bound, s.know(Truth(condition)), yes, next, reads, at, lents) && arm_within(yes_t, s)) &&
+                    match yes_t { None => True, Some(left) => later(left) }, h);
+            let arms = Bool::and_true_parts(region_fits(bound, s.know(Truth(condition)), yes, next, reads, at, lents) && arm_within(yes_t, s),
+                match yes_t { None => True, Some(left) => later(left) }, parts.right);
+            let first = Bool::and_true_parts(region_fits(bound, s.know(Truth(condition)), yes, next, reads, at, lents), arm_within(yes_t, s), arms.left);
+            ⟨word_id_fits_sound(condition, bound, s.refs, parts.left),
+                ⟨⟨region_fits_sound(bound, at, lents, yes, s.know(Truth(condition)), next, reads, first.left), arm_within_sound(yes_t, s, first.right)⟩,
+                    then_fits<Made>(yes_t, later,
+                        λ (left: Made) => RegionFits(bound, s.know(Falsity(condition)), no, left.next, reads, at, lents) ∧
+                            ((right: Made) → no_t(left) = Some(right) → RefsWithin(right.scope, s)),
+                        λ left e => {
+                            let both = Bool::and_true_parts(region_fits(bound, s.know(Falsity(condition)), no, left.next, reads, at, lents), arm_within(no_t(left), s), e);
+                            ⟨region_fits_sound(bound, at, lents, no, s.know(Falsity(condition)), left.next, reads, both.left), arm_within_sound(no_t(left), s, both.right)⟩
+                        }, arms.right)⟩⟩
+        },
+        Call(callee, arguments, result, also) => λ s next reads h => {
+            let parts = Bool::and_true_parts(is_nil(also), all_words(bound, s.refs, arguments.drop(pairs(lent_count(lents, callee)))) && word_id_fits(result, bound, s.refs), h);
+            let rest = Bool::and_true_parts(all_words(bound, s.refs, arguments.drop(pairs(lent_count(lents, callee)))), word_id_fits(result, bound, s.refs), parts.right);
+            ⟨is_nil_sound(also, parts.left), ⟨all_words_sound(bound, s.refs, arguments.drop(pairs(lent_count(lents, callee))), rest.left),
+                word_id_fits_sound(result, bound, s.refs, rest.right)⟩⟩
+        },
+        Loop(_, _, _, _, _, _, _, _, _) => λ s next reads never => absurd(never),
+        Until(_, _, _, _, _, _) => λ s next reads never => absurd(never),
+        Lend(_, _, _, _) => λ s next reads never => absurd(never),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Functions and programs
+
+fn homes_fit(bound: Nat, homes: List<Lent>, refs: List<Nat>) → Bool {
+    match homes {
+        Nil => True,
+        Cons(h, rest) => (below(h.base, bound) && (mem_nat(h.base, refs) && word_id_fits(h.length, bound, refs))) && homes_fit(bound, rest, refs),
+    }
+}
+
+theorem homes_fit_sound(bound: Nat, refs: List<Nat>, homes: List<Lent>): homes_fit(bound, homes, refs) = True → (h: Lent) → Mem(h, homes) →
+    (h.base < bound) ∧ ((mem_nat(h.base, refs) = True) ∧ ((h.length < bound) ∧ (mem_nat(h.length, refs) = False))) {
+    match homes {
+        Nil => λ _ h never => false_elim(never),
+        Cons(g, rest) => λ ok h m => {
+            let parts = Bool::and_true_parts(below(g.base, bound) && (mem_nat(g.base, refs) && word_id_fits(g.length, bound, refs)), homes_fit(bound, rest, refs), ok);
+            let first = Bool::and_true_parts(below(g.base, bound), mem_nat(g.base, refs) && word_id_fits(g.length, bound, refs), parts.left);
+            let second = Bool::and_true_parts(mem_nat(g.base, refs), word_id_fits(g.length, bound, refs), first.right);
+            match m {
+                Inl(is) => j(sym(is), λ x _ => (x.base < bound) ∧ ((mem_nat(x.base, refs) = True) ∧ ((x.length < bound) ∧ (mem_nat(x.length, refs) = False))),
+                    ⟨below_sound(g.base, bound, first.left), ⟨second.left, word_id_fits_sound(g.length, bound, refs, second.right)⟩⟩),
+                Inr(later) => homes_fit_sound(bound, refs, rest, parts.right, h, later),
+            }
+        },
+    }
+}
+
+theorem scope_ok_of(bound: Nat, homes: List<Lent>, refs: List<Nat>, h: homes_fit(bound, homes, refs) = True): ScopeOk(bound, homes, refs) {
+    ⟨λ g m => homes_fit_sound(bound, refs, homes, h, g, m).left, λ g m => homes_fit_sound(bound, refs, homes, h, g, m).right⟩
+}
+
+fn distinct(ids: List<Nat>) → Bool { match ids { Nil => True, Cons(x, rest) => absent(x, rest) && distinct(rest) } }
+
+theorem distinct_sound(ids: List<Nat>): distinct(ids) = True → Distinct(ids) {
+    match ids {
+        Nil => λ _ => trivial,
+        Cons(x, rest) => λ h => {
+            let parts = Bool::and_true_parts(absent(x, rest), distinct(rest), h);
+            ⟨absent_sound(x, rest, parts.left), distinct_sound(rest, parts.right)⟩
+        },
+    }
+}
+
+fn all_plain(refs: List<Nat>, ids: List<Nat>) → Bool { match ids { Nil => True, Cons(x, rest) => absent(x, refs) && all_plain(refs, rest) } }
+
+theorem all_plain_sound(refs: List<Nat>, ids: List<Nat>): all_plain(refs, ids) = True → AllPlain(refs, ids) {
+    match ids {
+        Nil => λ _ => trivial,
+        Cons(x, rest) => λ h => {
+            let parts = Bool::and_true_parts(absent(x, refs), all_plain(refs, rest), h);
+            ⟨absent_sound(x, refs, parts.left), all_plain_sound(refs, rest, parts.right)⟩
+        },
+    }
+}
+
+fn param_kinds(refs: List<Nat>, count: Nat, params: List<Nat>) → Bool {
+    match count {
+        Zero => all_plain(refs, params),
+        Succ(m) => match params {
+            Nil => False,
+            Cons(b, more) => match more { Nil => False, Cons(len, rest) => (mem_nat(b, refs) && absent(len, refs)) && param_kinds(refs, m, rest) },
+        },
+    }
+}
+
+theorem param_kinds_sound(refs: List<Nat>, count: Nat): (params: List<Nat>) → param_kinds(refs, count, params) = True → ParamKinds(refs, count, params) {
+    match count {
+        Zero => λ params h => all_plain_sound(refs, params, h),
+        Succ(m) => λ params => match params {
+            Nil => λ never => absurd(never),
+            Cons(b, more) => match more {
+                Nil => λ never => absurd(never),
+                Cons(len, rest) => λ h => {
+                    let parts = Bool::and_true_parts(mem_nat(b, refs) && absent(len, refs), param_kinds(refs, m, rest), h);
+                    let first = Bool::and_true_parts(mem_nat(b, refs), absent(len, refs), parts.left);
+                    ⟨⟨first.left, absent_sound(len, refs, first.right)⟩, param_kinds_sound(refs, m, rest, parts.right)⟩
+                },
+            },
+        },
+    }
+}
+
+fn no_levels(f: Function) → Bool { match f.levels { Zero => True, Succ(_) => False } }
+
+fn no_fixed(f: Function) → Bool { match f.fixed { None => True, Some(_) => False } }
+
+theorem no_levels_sound(f: Function, h: no_levels(f) = True): f.levels = 0 {
+    (match f.levels as λ n => (match n { Zero => True, Succ(_) => False }) = True → n = 0 { Zero => λ _ => refl, Succ(_) => λ never => absurd(never) })(h)
+}
+
+theorem no_fixed_sound(f: Function, h: no_fixed(f) = True): f.fixed = None {
+    (match f.fixed as λ x => (match x { None => True, Some(_) => False }) = True → x = None { None => λ _ => refl, Some(_) => λ never => absurd(never) })(h)
+}
+
+// The result a word of the scope after the body, where the body translates.
+fn result_free(f: Function, k: Nat, lents: List<Nat>) → Bool {
+    let homes = f.buffer_homes();
+    let refs = homes_bases(homes);
+    match translate_region(Scope(homes, refs, []), f.body, f.fresh_from(), f.reads(), k, lents, 0) { None => True, Some(made) => absent(f.result, made.scope.refs) }
+}
+
+// `FunctionFits`, part by part.
+fn function_fits(f: Function, k: Nat, lents: List<Nat>) → Bool {
+    let homes = f.buffer_homes();
+    let refs = homes_bases(homes);
+    let bound = f.fresh_from();
+    (no_levels(f) && (no_fixed(f) && (is_nil(f.also) && lent_count(lents, k).same(f.lent)))) &&
+        ((distinct(f.parameters) && param_kinds(refs, f.lent, f.parameters)) &&
+            (homes_fit(bound, homes, refs) && ((below(f.result, bound) && result_free(f, k, lents)) &&
+                region_fits(bound, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents))))
+}
+
+theorem function_fits_sound(f: Function, k: Nat, lents: List<Nat>, h: function_fits(f, k, lents) = True): FunctionFits(f, k, lents) {
+    let homes = f.buffer_homes();
+    let refs = homes_bases(homes);
+    let bound = f.fresh_from();
+    let shape = no_levels(f) && (no_fixed(f) && (is_nil(f.also) && lent_count(lents, k).same(f.lent)));
+    let params = distinct(f.parameters) && param_kinds(refs, f.lent, f.parameters);
+    let result_ok = below(f.result, bound) && result_free(f, k, lents);
+    let rest = homes_fit(bound, homes, refs) && (result_ok && region_fits(bound, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents));
+    let top = Bool::and_true_parts(shape, params && rest, h);
+    let s1 = Bool::and_true_parts(no_levels(f), no_fixed(f) && (is_nil(f.also) && lent_count(lents, k).same(f.lent)), top.left);
+    let s2 = Bool::and_true_parts(no_fixed(f), is_nil(f.also) && lent_count(lents, k).same(f.lent), s1.right);
+    let s3 = Bool::and_true_parts(is_nil(f.also), lent_count(lents, k).same(f.lent), s2.right);
+    let below_top = Bool::and_true_parts(params, rest, top.right);
+    let p = Bool::and_true_parts(distinct(f.parameters), param_kinds(refs, f.lent, f.parameters), below_top.left);
+    let r1 = Bool::and_true_parts(homes_fit(bound, homes, refs), result_ok && region_fits(bound, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents),
+        below_top.right);
+    let r2 = Bool::and_true_parts(result_ok, region_fits(bound, Scope(homes, refs, []), f.body, bound, f.reads(), k, lents), r1.right);
+    let r3 = Bool::and_true_parts(below(f.result, bound), result_free(f, k, lents), r2.left);
+    ⟨⟨no_levels_sound(f, s1.left), ⟨no_fixed_sound(f, s2.left), ⟨is_nil_sound(f.also, s3.left), lent_count(lents, k).same_sound(f.lent, s3.right)⟩⟩⟩,
+        ⟨⟨distinct_sound(f.parameters, p.left), param_kinds_sound(refs, f.lent, f.parameters, p.right)⟩,
+            ⟨scope_ok_of(bound, homes, refs, r1.left), ⟨⟨below_sound(f.result, bound, r3.left),
+                    then_fits<Made>(translate_region(Scope(homes, refs, []), f.body, bound, f.reads(), k, lents, 0), λ (made: Made) => absent(f.result, made.scope.refs),
+                        λ (made: Made) => mem_nat(f.result, made.scope.refs) = False, λ made e => absent_sound(f.result, made.scope.refs, e), r3.right)⟩,
+                region_fits_sound(bound, k, lents, f.body, Scope(homes, refs, []), bound, f.reads(), r2.right)⟩⟩⟩⟩
+}
+
+// `ProgramFits`, function by function.
+fn program_fits(functions: List<Function>, lents: List<Nat>) → Bool {
+    match functions { Nil => True, Cons(last, earlier) => function_fits(last, earlier.len(), lents) && program_fits(earlier, lents) }
+}
+
+theorem program_fits_sound(lents: List<Nat>, functions: List<Function>): program_fits(functions, lents) = True → ProgramFits(functions, lents) {
+    match functions {
+        Nil => λ _ => trivial,
+        Cons(last, earlier) => λ h => {
+            let parts = Bool::and_true_parts(function_fits(last, earlier.len(), lents), program_fits(earlier, lents), h);
+            ⟨function_fits_sound(last, earlier.len(), lents, parts.left), program_fits_sound(lents, earlier, parts.right)⟩
+        },
+    }
+}
+
+// The theorem over programs, for a program the check passes: what a
+// concrete program applies by `refl`.
+theorem translated_runs_as_checked(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+    checked: program_fits(functions, program_counts(functions)) = True, blocks: Blocks, fuel, f: Nat, below: f < functions.len(), args: List<Value>,
+    words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io, answer: Answer,
+    agree: ArgsAgree(lent_count(program_counts(functions), f), 0, args, words), heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b),
+    ran: run(p, blocks, fuel, f, args, heap, io) = Done(answer)):
+    (answer.words = Cons(x86_64_call_contract::Word(program_run(functions, buffers, f, words).word),
+        program_run(functions, buffers, f, words).rest.map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)))) ∧
+    ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) {
+    translated_runs_as_old(functions, p, translated, program_fits_sound(program_counts(functions), functions, checked), blocks, fuel, f, below, args, words, heap,
+        buffers, io, answer, agree, heap_is, ran)
+}
