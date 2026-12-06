@@ -185,3 +185,47 @@ fn table_at(s: List<u8>, i: Nat) → u64 {
     if b < 0x80 { 1 } else if b < 0xC2 { 0 } else if b < 0xE0 { if c1 & 0xC0 = 0x80 { 2 } else { 0 } } else { 0 }
 }
 theorem table_at_two(s: List<u8>, i: Nat, h: table_at(s, i) = 2): 0xC2 <= byte_of(s, i) ∧ byte_of(s, i + 1) & 0xC0 = 0x80 { by bv_decide() }
+
+// ---- Multiplication by a constant ----
+
+// A constant factor is the multiplier's side (`Circ::mul_words`), and a row
+// whose bit is clear is skipped (`Circ::mul_row`): `b * 0x0101010101010101`
+// is seven shifted additions, not a 64-by-64 array.
+fn bcast1(b: u64) → u64 { (b & 0xff) | ((b & 0xff) << 8) }
+fn bcast2(b: u64) → u64 { bcast1(b) | (bcast1(b) << 16) }
+fn bcast(b: u64) → u64 { bcast2(b) | (bcast2(b) << 32) }
+theorem swar_broadcast(b: u64): (b & 0xff) * 0x0101010101010101 = bcast(b) { by bv_decide() }
+theorem swar_broadcast_l(b: u64): 0x0101010101010101 * (b & 0x7f) = bcast(b & 0x7f) { by bv_decide() }
+theorem mul_const_low(x: u64): (x * 0x10) & 0xf = 0 { by bv_decide() }
+
+// ---- Calls read opaquely first ----
+
+// `(h & 0x7f) < 0x80` holds for every `h`: `swiss_hash(k)` is read as a
+// word of its own and its multiplier (by a dense 64-bit constant) is never
+// blasted (`bv_decide_tiers`).
+fn fib_hash(k: u64) → u64 {
+    let x = k * 0x9e3779b97f4a7c15;
+    x.bxor(x >> 32)
+}
+theorem fib_hash_low7(k: u64): (fib_hash(k) & 0x7f) < 0x80 { by bv_decide() }
+theorem fib_hash_mask(k: u64): ((fib_hash(k) & 0x7f) & 0xff) = (fib_hash(k) & 0x7f) { by bv_decide() }
+// A claim the opaque reading cannot decide is read again, unfolded.
+theorem bcast1_low(b: u64): bcast1(b) & 0xff = b & 0xff { by bv_decide() }
+// expect-error: bv_decide: the claim is false at b =
+theorem bcast1_low_false(b: u64): bcast1(b) & 0xff = b { by bv_decide() }
+
+// ---- Statements named by a definition ----
+
+fn IsHighMask(m: u64) → Type { (m & 0x8080808080808080) = m }
+fn LowOrMark(b: u64) → Type { (b < 0x80) ∨ (b = 0xfe) }
+theorem alias_goal(m: u64): IsHighMask(m & 0x8000) { by bv_decide() }
+theorem alias_hyp(m: u64, h: IsHighMask(m)): IsHighMask(m & (m - 1)) { by bv_decide() }
+theorem alias_or(b: u64, h: LowOrMark(b)): b ≠ 0x80 { by bv_decide() }
+
+// ---- Words chosen by an `if` ----
+
+fn pick_word(c: Bool, a, b: u64) → u64 { if c { a } else { b } }
+fn by_bit7(m, a, b: u64) → u64 { if m.bit_at(7) { a } else { b } }
+theorem mux_mask(c: Bool, a, b: u64): (pick_word(c, a, b) & 0xff) = pick_word(c, a & 0xff, b & 0xff) { by bv_decide() }
+theorem mux_halves(m, a, b: u64): (by_bit7(m, a, b) & 0xf0) | (by_bit7(m, a, b) & 0x0f) = by_bit7(m, a, b) & 0xff { by bv_decide() }
+theorem mux_inline(c: Bool, a: u64): (if c { a } else { a.complement() }).bxor(if c { 0 } else { 0 - 1 }) = a { by bv_decide() }
