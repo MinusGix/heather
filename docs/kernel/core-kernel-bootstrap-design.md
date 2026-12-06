@@ -180,7 +180,7 @@ budget (`CheckConfig { fuel_per_decl, allow_axioms }`, default
 
 Real Heather certificates round-tripped through `.k0` and verified with
 `allow_axioms = false` by **both** Rust `k0_check` and Lean 4 `k0_lean`
-(**100% identical `--print-verified` output across all 12 `--strict`
+(**100% identical `--print-verified` output across all 17 `--strict`
 certificates**, 5M fuel on stdlib / 20M fuel on `C0`/`K0.5` in Lean):
 
 | Certificate | Source / formers exercised | Decls | Wire | Rust `k0_check` | Lean 4 `k0_lean` |
@@ -197,6 +197,11 @@ certificates**, 5M fuel on stdlib / 20M fuel on `C0`/`K0.5` in Lean):
 | `c0_mem.k0` | `lib/c0/c0_mem.hthr` (`Load64`/`Store64`, `site_moves_c0_while_nz`, `sample_mem_inc_runs` 21 B, `sample_mem_sum_runs` 73 B) | 1,387 | 1.13 MB | **1,387/1,387** (0.92s) | **1,387/1,387** (3.63s) |
 | `c0_call.k0` | `lib/c0/c0_call.hthr` (`CallTo`/`Ret`, O(1) `near_forward_small`/`c0_pop_at`, `sample_call_prog_moves` 62 B) | 1,336 | 1.03 MB | **1,336/1,336** (0.79s) | **1,336/1,336** (2.05s) |
 | `k0_5_dag.k0` | `lib/c0/k0_5_dag.hthr` (K0.5 `.k0` DAG acyclicity validator: arithmetic + `Select` + `while` + loads + `CALL`/`RET`, 301 B) | 1,456 | 1.23 MB | **1,456/1,456** (1.34s) | **1,456/1,456** (4.87s) |
+| `c0_ir.k0` | `lib/c0/c0_ir.hthr` (structured 10-construct `Cmd` IR + `CIndexedLoad` + $2^{31}$ B near jumps + `compile_cmd_sound`, 155 B demo) | 1,497 | 1.37 MB | **1,497/1,497** | **1,497/1,497** (`diff=0`, 18.6s) |
+| `c0_func.k0` | `lib/c0/c0_func.hthr` (`FCmd` locals/calls + full SysV AMD64 ABI `compile_sysv_entry_returns` + compositional `prog_len`, 200 B demo) | 1,646 | 1.87 MB | **1,646/1,646** | **1,646/1,646** (`diff=0`, 16.8s) |
+| `k0_5_arena.k0` | `lib/c0/k0_5_arena.hthr` (64-byte `.k0` 40-tag arena validator + `MAX_WIRE_DEPTH` + exact `loose_bvars`, 2,846 B native SysV fn) | 1,654 | 1.90 MB | **1,654/1,654** | **1,654/1,654** (`diff=0`, 21.4s) |
+| `k0_5_whnf.k0` | `lib/c0/k0_5_whnf.hthr` (iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` over 64-byte arena, 23,730 B native SysV fn) | 1,721 | 2.00 MB | **1,721/1,721** | **1,721/1,721** (`diff=0`, 23.3s) |
+| `k0_5_elf.k0` | `lib/c0/k0_5_elf.hthr` (standalone static Linux x86-64 ELF64 `./k0_5`: 232 B 3-PHDR header + 689 B `_start` + `arena` + `whnf` = 27,497 B) | 869 | 570 KB | **869/869** | **869/869** (`diff=0`, 5.5s) |
 | `std_itree` (unpruned, 500k fuel) | Full `itree.hthr` closure | 3,415 | 3.0 MB | 3,361 ok, 0 rej (18.3s) | 3,356 ok, 0 rej (8.2s) |
 | `std_creal` (unpruned, 200k fuel) | Full `creal.hthr` real-number tower (`SEmpty`, `Squash`, `Rat`, `CReal`) | 6,449 | 5.9 MB | **5,600 ok**, 0 rej (10.9s) | **5,600 ok**, 0 rej (77.4s) |
 
@@ -288,18 +293,29 @@ dependencies, compiles to native `k0_lean` via `lake build`):
   `Declarative.lean` (1,074 LOC, human-audited), `Wire.lean` (225 LOC, `.k0`
   parser) + `Main.lean` (CLI), and for `C0`/`K0.5` the x86-64 ISA spec in
   `lib/std/arch/x86_64/`.
-- **Remaining `C0` scaling & ABI gaps before full `K0.5`** (structured `Cmd` IR
-  with shifts, loads/stores, nested `IfNz`/`WhileNz`, automatic labels, and
-  algebraic $2^{31}$-byte near jumps landed in `lib/c0/c0_ir.hthr`!):
-  1. Extend `Cmd` in `c0_ir.hthr` with `CIndexedLoad` (`[base + idx*8]`),
-     stack-frame locals (`CSpill`/`CReload`), structured `CCall`, and
-     SysV-ABI prologue/epilogue (`push/pop r12..r15`) for standalone C/Linux-
-     callable functions.
-  2. Real `K0.5` `.k0` nodes have up to 5 children (`ElimWf`/`Supf`/`ElimNat`/
-     `Case`/`J`), so `K0.5` will use a power-of-2 8-word (64-byte) node stride
-     (`[tag, aux, c0..c4, loose_bvars]`, `addr = base + (id << 6)`).
-  3. Verified static ELF64 wrapper (`sys_read`/`sys_write`/`sys_exit`) to run
-     `C0`/`K0.5` outputs as standalone Linux executables without a host shim.
+- **Resolved (2026-12-06) — Rung 2 `C0` ABI/locals/calls + `K0.5` arena validator, `whnf` engine, and standalone static Linux ELF64 `./k0_5`**:
+  1. Extended `lib/c0/c0_ir.hthr` with `CIndexedLoad` (`[base + idx*8]`) and built
+     `lib/c0/c0_func.hthr` (`FCmd` IR with compact 5-byte `FSpill`/`FReload`
+     locals, structured `FCall`, full System V AMD64 ABI `compile_sysv_fn` /
+     `compile_sysv_entry_returns`, and compositional O(N) `prog_len` theorems).
+  2. Built `lib/c0/k0_5_arena.hthr` (2,846 B native SysV function validating all
+     40 `K0` constructors in 64-byte nodes, `MAX_WIRE_DEPTH`, and exact
+     `loose_bvars` table) and `lib/c0/k0_5_whnf.hthr` (23,730 B unified SysV
+     function for iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` over a
+     bump-allocated 64-byte arena and double-ended work stack).
+  3. Packaged `_start` Linux `SYSCALL` driver + `k0_5_arena_validate` +
+     `k0_5_whnf` into a 27,497-byte standalone static Linux x86-64 ELF64 binary
+     `./k0_5` (`lib/c0/k0_5_elf.hthr`, 3 PHDRs, 16 MiB RW BSS, zero libc).
+     Strictly verified by BOTH Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`)
+     and executed directly on Linux (101,605-node self-validation in 34.0 ms,
+     negative exit codes `1`/`2`/`3`, live β-reduction and `ElimNat`+`subst2`,
+     and `OutOfFuel` exit `11`).
+- **Remaining `K0.5` work (Rung 2b)**:
+  1. Native `is_def_eq` (with δ-lazy same-head rendezvous + η) + `infer`/`check`
+     + `check_env` loop over the 64-byte arena, proved sound w.r.t. a layer-free
+     Heather transcription of `Declarative.lean`.
+  2. End-to-end `./k0_5` self-checking its own `.k0` proof certificate directly
+     from raw `.k0` wire text.
 
 ### 4.6 Mechanized `Spec`, Scott $D_\infty$ domain model, definitional inversion, **unconditional** checker soundness, and **logical consistency** (`CoreKernel/Spec/`)
 
@@ -343,11 +359,12 @@ only on Lean's standard `[propext, Classical.choice, Quot.sound]`):
 
 ---
 
-## 5. Rung 1 `C0` micro-compiler and first `K0.5` native component (`lib/c0/`)
+## 5. Rung 1–2 `C0` micro-compiler and native `K0.5` engine (`lib/c0/`)
 
 Status: **implemented, strictly verified by BOTH Rust `k0_check` and Lean 4
-`k0_lean` (zero axioms), and executed on real x86-64 hardware (2026-12-05)**
-(`lib/c0/`, **5,284 LOC** of 100% layer-free Heather across 6 modules):
+`k0_lean` (zero axioms, `diff = 0`), and executed natively on Linux x86-64
+hardware (2026-12-06)** (`lib/c0/`, **9,061 LOC** of 100% layer-free Heather
+across 10 modules):
 
 | Module | LOC | Role & verified x86-64 artifacts | Strict `K0` (Rust / Lean) |
 |---|---:|---|---|
@@ -356,7 +373,11 @@ Status: **implemented, strictly verified by BOTH Rust `k0_check` and Lean 4
 | `lib/c0/c0_mem.hthr` | 687 | Flat 64-bit word loads/stores (`MOV r64, [base]` / `MOV [base], r64`) + composable `Site::Moves` loop combinator (`site_moves_c0_while_nz`); closed `sample_mem_inc_prog` (**21 B**, `sample_mem_inc_bytes_eq`) & pointer-walking array-sum `sample_mem_sum_prog` (**73 B**, `sample_mem_sum_bytes_eq`). | **1,445/1,445** (diff=0) |
 | `lib/c0/c0_call.hthr` | 572 | Near `CALL rel32`/`RET` subroutines over `Stack<M>` (`Site::Returns`, `Site::moves_call`), O(1) algebraic `near_forward_small` & `c0_pop_at`; closed two-call multi-function `sample_call_prog` (**62 B**, `sample_call_bytes_eq`). | **1,393/1,393** (diff=0) |
 | `lib/c0/k0_5_dag.hthr` | 680 | **First verified `K0.5` x86-64 component**: `.k0` DAG acyclicity validator exercising all 4 `C0` layers together, emitting **301 B** (`k05_dag_acyclic_bytes_eq` strictly certified in `K0`!). Validated its own **65,578-node** `k0_5_dag.k0` certificate on bare-metal x86-64 (`1` valid, `0` on injected cycle). | **1,518/1,518** (diff=0) |
-| `lib/c0/c0_ir.hthr` | 1,586 | **Rung 2 structured `Cmd` compiler**: 9-construct recursive IR (`CNop`/`CStmt`/`CShiftImm`/`CShift`/`CLoad`/`CStore`/`CSeq`/`CIfNz`/`CWhileNz`), O(1) algebraic 32-bit near jumps up to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic label allocation (`compile_cmd`), interval-disjointness algebra (`Outside`/`Inside`), ONE unified recursive WP soundness theorem (`compile_cmd_sound`), and closed in-place conditional-shift loop demo (`sample_ir_prog_runs`, **155 B**, live x86-64 CPU verified). | **1,486/1,486** (diff=0) |
+| `lib/c0/c0_ir.hthr` | 1,666 | **Rung 2 structured `Cmd` compiler**: 10-construct recursive IR (`CNop`/`CStmt`/`CShiftImm`/`CShift`/`CLoad`/`CIndexedLoad`/`CStore`/`CSeq`/`CIfNz`/`CWhileNz`), O(1) algebraic 32-bit near jumps up to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic label allocation (`compile_cmd`), interval-disjointness algebra (`Outside`/`Inside`), ONE unified recursive WP soundness theorem (`compile_cmd_sound`), and closed in-place conditional-shift loop demo (`sample_ir_prog_runs`, **155 B**, live x86-64 CPU verified). | **1,497/1,497** (diff=0) |
+| `lib/c0/c0_func.hthr` | 2,106 | **Rung 2 `FCmd` + System V AMD64 ABI compiler**: compact 5-byte stack locals (`FSpill`/`FReload`, up to 12 locals + saved `R12..R15`), structured `FCall`, full SysV ABI wrapper (`compile_sysv_fn` / `compile_sysv_entry_returns`), compositional `prog_len_compile_sysv_fn_at_imm`, fast `c0_fast_nats_slice` byte extractor, and live `ctypes`-verified **200 B** `sample_sysv_prog`. | **1,646/1,646** (diff=0) |
+| `lib/c0/k0_5_arena.hthr` | 294 | **Rung 2 `K0.5` 64-byte `.k0` arena validator**: validates all 40 `K0` constructors (`[tag, aux, c0..c3, depth, loose_bvars]`), `MAX_WIRE_DEPTH`, and exact `loose_bvars` table; **2,846 B** SysV native function (`k0_5_arena_returns`). Self-validated its own 99,413-node `.k0` certificate in **2.62 ms** (~38M nodes/s) on live x86-64 hardware. | **1,654/1,654** (diff=0) |
+| `lib/c0/k0_5_whnf.hthr` | 1,022 | **Rung 2 `K0.5` iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` engine**: double-ended work stack, O(1) `loose_bvars` short-circuit, tail-replaced on-demand `lift`, structural sharing, compositional per-helper `fcmd_len` proofs; **23,730 B** SysV native function (`k0_5_whnf_returns`), live x86-64 tested across β/δ/Σ/Sum/Id/`ElimNat`+`subst2`/`OutOfFuel`. | **1,721/1,721** (diff=0) |
+| `lib/c0/k0_5_elf.hthr` | 275 | **Rung 2 standalone static Linux x86-64 ELF64 binary `./k0_5`**: 232 B 3-PHDR header (RX + RW stack + 16 MiB RW BSS) + 689 B `_start` `SYSCALL` driver + embedded `k0_5_arena_validate` + `k0_5_whnf` = **27,497 B** (`k0_5_elf_file_fits_64k`, `k0_5_elf_exit_contract`). Executed directly on Linux: 101,605-node self-validation in **34.0 ms**, live β & `ElimNat`+`subst2` over stdin/stdout. | **869/869** (diff=0) |
 
 **Key `K0` conversion improvement unlocked by `C0`:**
 Checking `MachineState<M>` proofs (1,100-field `Sigma` records) exposed that
@@ -407,28 +428,15 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
 
 ### Rung 1 → Rung 2 (`C0` upgrade & `K0.5` native binary)
 
-1. **Structured `C0` `Cmd` compiler (`lib/c0/c0_ir.hthr`) — core DONE (2026-12-06)**:
-   - Landed: 9-construct recursive `Cmd` IR (`CNop`, `CStmt`, `CShiftImm`,
-     `CShift`, `CLoad`, `CStore`, `CSeq`, `CIfNz`, `CWhileNz`), algebraic
-     $2^{31}$-byte forward/backward near jumps, monotonic automatic label
-     allocation, ONE unified recursive `compile_cmd_sound` theorem, and live-CPU
-     verified 155 B demo (`1,486/1,486` Rust↔Lean `diff = 0`).
-   - Next extensions on `c0_ir.hthr`: indexed 64-bit word loads (`[base + idx*8]`),
-     stack-frame locals (`CSpill`/`CReload`), structured `CCall`, and SysV-ABI
-     prologue/epilogue (`push/pop r12..r15`).
-2. **Incremental `K0.5` in `C0` IR (strictly `K0`-verified per component)**:
-   - Upgrade `k0_5_dag.hthr` to the full 8-word (64-byte) `.k0` node format +
-     `MAX_WIRE_DEPTH = 2048` + `loose_bvars` table builder.
-   - Iterative `subst`/`lift` + `whnf` engine over a flat bump-allocated node
-     arena + explicit worklist stack.
-   - `is_def_eq` + `infer`/`check` + `check_env` loop proved sound w.r.t. a
-     layer-free Heather transcription of `Declarative.lean`.
-3. **Verified static ELF64 wrapper** (`sys_read`/`sys_write`/`sys_exit`) for a
-   standalone `./k0_5` Linux executable checked by both Rust `K0` and Lean
-   `k0_lean`.
-4. **Rung 2–3**: Native `K0.5` checking `lib/native/` and `K_full`; promotion of
-   `crates/kernel`'s remaining accelerations (`BitRun`, transducers, δ-lazy)
-   from nightly differential checks to proven theorems.
+1. **DONE (2026-12-06) — Structured `C0` `Cmd` + `FCmd` SysV AMD64 ABI compiler (`lib/c0/c0_ir.hthr`, `lib/c0/c0_func.hthr`)**:
+   - `CIndexedLoad` (`[base + idx*8]`), compact 5-byte stack locals (`FSpill`/`FReload`), structured `FCall`, full System V AMD64 ABI wrapper (`compile_sysv_fn` / `compile_sysv_entry_returns`), and compositional O(N) `prog_len` theorems (`1,497/1,497` & `1,646/1,646` Rust↔Lean `diff = 0`).
+2. **DONE (2026-12-06) — `K0.5` 64-byte arena validator + iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` engine (`lib/c0/k0_5_arena.hthr`, `lib/c0/k0_5_whnf.hthr`)**:
+   - All 40 `K0` constructors, `MAX_WIRE_DEPTH`, exact `loose_bvars` table (`2,846 B`, `1,654/1,654` `diff = 0`), and iterative double-ended-stack `subst`/`lift`/`whnf` (`23,730 B`, `1,721/1,721` `diff = 0`).
+3. **DONE (2026-12-06) — Verified static Linux x86-64 ELF64 executable `./k0_5` (`lib/c0/k0_5_elf.hthr`)**:
+   - 27,497-byte standalone static ELF64 binary (`869/869` `diff = 0` in 5.5s), executed directly on Linux with zero libc/shim (101,605-node self-validation + live native `whnf` β and `ElimNat`+`subst2`).
+4. **Next (Rung 2b → Rung 3)**:
+   - Native `is_def_eq` + `infer`/`check` + `check_env` loop over the 64-byte arena, proved sound w.r.t. a layer-free Heather transcription of `Declarative.lean`.
+   - Native `K0.5` checking `lib/native/` and `K_full`; promotion of `crates/kernel`'s remaining accelerations (`BitRun`, transducers, δ-lazy) from nightly differential checks to proven theorems.
 
 ---
 
@@ -525,12 +533,35 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
     `sample_call_bytes_eq` (62 B), and `k05_dag_acyclic_bytes_eq` (301 B)
     strictly in both Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`).
   - **Automated parity CLI (`scripts/k0-crosscheck`)**.
-  - **Rung 2 structured `Cmd` compiler (`lib/c0/c0_ir.hthr`)**: 9-construct
+  - **Rung 2 structured `Cmd` compiler (`lib/c0/c0_ir.hthr`)**: 10-construct
     recursive `Cmd` IR (`CNop`, `CStmt`, `CShiftImm`, `CShift`, `CLoad`,
-    `CStore`, `CSeq`, `CIfNz`, `CWhileNz`), O(1) algebraic 32-bit near jumps up
-    to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic
-    label allocation (`compile_cmd`), interval-disjointness algebra
+    `CIndexedLoad`, `CStore`, `CSeq`, `CIfNz`, `CWhileNz`), O(1) algebraic 32-bit
+    near jumps up to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic
+    automatic label allocation (`compile_cmd`), interval-disjointness algebra
     (`Outside`/`Inside`), ONE unified recursive soundness theorem
     (`compile_cmd_sound`), and a closed 155 B in-place conditional-shift loop
     demo (`sample_ir_prog_runs`) verified strictly by Rust `k0_check` and Lean 4
-    `k0_lean` (1,486/1,486, `diff = 0`) and executed on live x86-64 hardware.
+    `k0_lean` (1,497/1,497, `diff = 0`) and executed on live x86-64 hardware.
+- **2026-12-06**: Completed Rung 2 `C0` SysV AMD64 ABI compiler + `K0.5` arena
+  validator + iterative `subst`/`lift`/`whnf` engine + standalone static Linux
+  ELF64 executable `./k0_5`:
+  - **`lib/c0/c0_func.hthr` (2,106 LOC)**: `FCmd` IR with compact 5-byte stack
+    locals (`FSpill`/`FReload`), structured `FCall`, full SysV AMD64 ABI wrapper
+    (`compile_sysv_fn` / `compile_sysv_entry_returns`), compositional O(N)
+    `prog_len` theorems, and fast `c0_fast_nats_slice` byte extractor
+    (**1,646/1,646** Rust↔Lean `diff = 0`, live `ctypes`-verified 200 B demo).
+  - **`lib/c0/k0_5_arena.hthr` (294 LOC)**: full 64-byte (`8 × u64`) `.k0` node
+    arena validator covering all 40 `K0` constructors, `MAX_WIRE_DEPTH`, and
+    exact `loose_bvars` table (**2,846 B**, **1,654/1,654** Rust↔Lean `diff = 0`;
+    self-validated its own 99,413-node `.k0` certificate in **2.62 ms**).
+  - **`lib/c0/k0_5_whnf.hthr` (1,022 LOC)**: unified iterative
+    `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` engine over the 64-byte arena and
+    double-ended work stack with compositional per-helper `fcmd_len` proofs
+    (**23,730 B**, **1,721/1,721** Rust↔Lean `diff = 0`; live x86-64 tested
+    across β/δ/Σ/Sum/Id/`ElimNat`+`subst2`/`OutOfFuel`).
+  - **`lib/c0/k0_5_elf.hthr` (275 LOC)**: standalone **27,497 B** static Linux
+    x86-64 ELF64 binary `./k0_5` (232 B 3-PHDR header + 689 B `_start` `SYSCALL`
+    driver + embedded `k0_5_arena_validate` + `k0_5_whnf`, **869/869**
+    Rust↔Lean `diff = 0` in 5.5s). Executed directly on Linux: 101,605-node
+    self-validation in 34.0 ms, negative exit codes `1`/`2`/`3`, live β and
+    `ElimNat`+`subst2` reduction over stdin/stdout, and `OutOfFuel` exit `11`.

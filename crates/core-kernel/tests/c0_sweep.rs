@@ -27,7 +27,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn check_c0_module(rel_path: &str, roots: &[&str]) {
+fn elab_c0_closure(rel_path: &str) -> Elaborator {
     let root = repo_root();
     let modules = loader::load(
         &root.join(rel_path),
@@ -45,8 +45,11 @@ fn check_c0_module(rel_path: &str, roots: &[&str]) {
             .unwrap_or_else(|err| panic!("{}: {err}", m.name));
     }
     e.set_gate(Arc::new(heather_elab::gate::NoGate));
+    e
+}
 
-    let bridged = translate_psi(&e);
+fn check_c0_roots(e: &Elaborator, label: &str, roots: &[&str]) {
+    let bridged = translate_psi(e);
     let root_strings: Vec<String> = roots.iter().map(|s| (*s).to_string()).collect();
     let pruned = select_decls(bridged, &root_strings, false).expect("select C0 roots");
     let wire_text = encode(&pruned);
@@ -61,7 +64,7 @@ fn check_c0_module(rel_path: &str, roots: &[&str]) {
         },
     );
     eprintln!(
-        "K0 C0 sweep ({rel_path}): {} decls, {} verified, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
+        "K0 C0 sweep ({label}): {} decls, {} verified, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
         decoded.len(),
         report.verified_count(),
         report.skipped_fuel_count(),
@@ -72,7 +75,7 @@ fn check_c0_module(rel_path: &str, roots: &[&str]) {
     assert_eq!(
         report.verified_count(),
         decoded.len(),
-        "{rel_path}: expected 100% strict K0 verification"
+        "{label}: expected 100% strict K0 verification"
     );
     for name in roots {
         let idx = decoded.iter().position(|d| d.name == *name).unwrap();
@@ -85,8 +88,10 @@ fn check_c0_module(rel_path: &str, roots: &[&str]) {
 }
 
 #[test]
-fn k0_verifies_c0_compiler_strictly() {
-    check_c0_module(
+fn k0_verifies_rung1_c0_and_k05_dag_strictly() {
+    let e = elab_c0_closure("lib/c0/k0_5_dag.hthr");
+    check_c0_roots(
+        &e,
         "lib/c0/c0.hthr",
         &[
             "c0::compile_prog_sound",
@@ -95,11 +100,8 @@ fn k0_verifies_c0_compiler_strictly() {
             "c0::sample_abs_diff_bytes_eq",
         ],
     );
-}
-
-#[test]
-fn k0_verifies_c0_asm_branching_and_loops_strictly() {
-    check_c0_module(
+    check_c0_roots(
+        &e,
         "lib/c0/c0_asm.hthr",
         &[
             "c0_asm::site_runs_c0_if_nz",
@@ -112,11 +114,8 @@ fn k0_verifies_c0_asm_branching_and_loops_strictly() {
             "c0_asm::sample_sum_bytes_eq",
         ],
     );
-}
-
-#[test]
-fn k0_verifies_c0_memory_load_store_strictly() {
-    check_c0_module(
+    check_c0_roots(
+        &e,
         "lib/c0/c0_mem.hthr",
         &[
             "c0_mem::site_moves_c0_load",
@@ -130,11 +129,8 @@ fn k0_verifies_c0_memory_load_store_strictly() {
             "c0_mem::sample_mem_sum_bytes_eq",
         ],
     );
-}
-
-#[test]
-fn k0_verifies_c0_call_ret_strictly() {
-    check_c0_module(
+    check_c0_roots(
+        &e,
         "lib/c0/c0_call.hthr",
         &[
             "c0_call::near_forward_small",
@@ -145,11 +141,8 @@ fn k0_verifies_c0_call_ret_strictly() {
             "c0_call::sample_call_bytes_eq",
         ],
     );
-}
-
-#[test]
-fn k0_verifies_k05_dag_acyclic_strictly() {
-    check_c0_module(
+    check_c0_roots(
+        &e,
         "lib/c0/k0_5_dag.hthr",
         &[
             "k0_5_dag::k05_dag_acyclic_runs",
@@ -161,7 +154,9 @@ fn k0_verifies_k05_dag_acyclic_strictly() {
 
 #[test]
 fn k0_verifies_c0_ir_structured_compiler_strictly() {
-    check_c0_module(
+    let e = elab_c0_closure("lib/c0/c0_ir.hthr");
+    check_c0_roots(
+        &e,
         "lib/c0/c0_ir.hthr",
         &[
             "c0_ir::near_forward_any",

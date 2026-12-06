@@ -1,0 +1,275 @@
+// K0.5 Rung 2: Standalone Static Linux x86-64 ELF64 Executable (`k0_5_elf`).
+//
+// Packages our strictly K0-verified `k0_5_arena_validate` (label 100) and
+// `k0_5_whnf` (label 101) SysV AMD64 native functions together with a minimal
+// Linux `SYSCALL` driver (`_start` at 0x4000e8) into a self-contained static
+// ELF64 binary (zero libc, zero dynamic linker, zero runtime dependencies):
+//
+//   Memory map (3 ELF64 Program Headers, 232-byte header):
+//     PHDR 1 (PT_LOAD, PF_R|PF_X): whole ELF file at 0x400000 (entry 0x4000e8)
+//     PHDR 2 (PT_GNU_STACK, PF_R|PF_W): non-executable Linux stack
+//     PHDR 3 (PT_LOAD, PF_R|PF_W): 16 MiB zero-filled BSS at 0x410000..0x1410000
+//
+//   BSS layout:
+//     0x410000 .. 0x410020 : 32-byte input header [n, max_depth, whnf_root, whnf_fuel]
+//     0x410020 .. 0x1045020: flat 64-byte `.k0` node arena (up to 200,000 nodes)
+//     0x1310000 .. 0x1310050: 10-word `ctx` struct for `k0_5_whnf`
+//     0x1320000 .. 0x13E3500: 100,000-qword `work` stack buffer for `k0_5_whnf`
+//
+//   stdin/stdout/exit protocol:
+//     1. Reads binary header + arena from fd 0 (`sys_read`) into 0x410000.
+//     2. Calls `k0_5_arena_validate(0x410020, n, max_depth)`; exits with rc (1/2/3) if != 0.
+//     3. If `whnf_root == ~0u64`: writes last node's 16-byte `(depth, loose_bvars)`
+//        to fd 1 (`sys_write`) (when `n > 0`) and exits 0.
+//     4. Else: initializes `ctx`, calls `k0_5_whnf(ctx, whnf_root, whnf_fuel)`,
+//        exits `10 + err` if `ctx[7] != 0`, else writes the 64-byte WHNF node
+//        `arena[res_id << 3]` to fd 1 (`sys_write`) and exits 0.
+//
+// 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
+// `k0_lean`, zero axioms).
+
+import c0;
+import c0_ir;
+import c0_func;
+import k0_5_arena;
+import k0_5_whnf;
+import elf64;
+import linux_x86_64_entry;
+import x86_64;
+import x86_64_block;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_asm;
+import bitvec;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 1. Verified 232-byte 3-PHDR Static ELF64 Header (RX code + RW stack + 16 MiB BSS)
+
+fn k0_5_bss_phdr() → List<BitVec(8)> {
+    [
+        // p_type = PT_LOAD (1); p_flags = PF_R | PF_W (6)
+        elf_byte(0x01), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x06), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_offset = 0
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_vaddr = 0x410000
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x41), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_paddr = 0x410000
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x41), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_filesz = 0 (zero-filled BSS)
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_memsz = 0x1000000 (16 MiB)
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x01),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_align = 0x1000 (4096)
+        elf_byte(0x00), elf_byte(0x10), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
+    ]
+}
+
+// 232-byte ELF64 header: entry at 0x4000e8 (offset 232), e_phnum = 3,
+// built directly on `elf64::static_elf64_header`.
+fn k0_5_elf_header(low, high: BitVec(8)) → List<BitVec(8)> {
+    let base = static_elf64_header(low, high);
+    let entry: List<BitVec(8)> = [
+        elf_byte(0xe8), elf_byte(0x00), elf_byte(0x40), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
+    ];
+    let phnum: List<BitVec(8)> = [elf_byte(0x03), elf_byte(0x00)];
+    base.take(24) ++ (entry ++ (base.drop(32).take(24) ++ (phnum ++ (base.drop(58) ++ k0_5_bss_phdr()))))
+}
+
+theorem k0_5_elf_header_len(low, high: BitVec(8)):
+    k0_5_elf_header(low, high).len() = 232 { refl }
+
+fn k0_5_elf_bytes(low, high: BitVec(8), code: List<BitVec(8)>) → List<BitVec(8)> {
+    k0_5_elf_header(low, high) ++ code
+}
+
+theorem k0_5_elf_entry_bytes(low, high: BitVec(8), code: List<BitVec(8)>):
+    k0_5_elf_bytes(low, high, code).drop(232) = code {
+    elf_drop_zero(code)
+}
+
+// Fast `List<Nat>` header serializer for `heather eval` given `code_len < 65303`.
+fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
+    let total = 232 + code_len;
+    c0_bv8_to_nats(k0_5_elf_header(BitVec::ofNat(total.mod(256)), BitVec::ofNat(total.shr(8).mod(256))), Nil)
+}
+
+// ---------------------------------------------------------------------------
+// 2. `_start` Linux SYSCALL Driver (labels 1..6) + Embedded `arena` (100) + `whnf` (101)
+
+fn store_imm64_at(p: Prog, addr, val: Nat) → Prog {
+    let p1 = then(p, Block([MovRI(R8, BitVec::ofNat(addr)), MovRI(R9, BitVec::ofNat(val))]));
+    then(p1, Store(WordStore(base := R8, source := R9)))
+}
+
+fn k0_5_start_prog() → Prog {
+    // 1. Read stdin into 0x410000 (up to 14 MiB = 0xE00000 bytes)
+    let p0 = then(Start, Block([
+        MovRI(R12, BitVec::ofNat(0x410000)),
+        MovRI(R13, BitVec::ofNat(0xE00000)),
+    ]));
+    // Label 1: read_loop
+    let p1 = At(p0, 1, Block([TestRR(R13, R13)]));
+    let p2 = then(p1, Jcc(E, 2));
+    let p3 = then(p2, Block([
+        MovRI(Rax, BitVec::ofNat(0)), // sys_read
+        MovRI(Rdi, BitVec::ofNat(0)), // fd = stdin
+        MovRR(Rsi, R12),
+        MovRR(Rdx, R13),
+    ]));
+    let p4 = then(p3, Syscall);
+    let p5 = then(p4, Block([TestRR(Rax, Rax)]));
+    let p6 = then(p5, Jcc(E, 2)); // EOF
+    // Check negative errno: bit 63 set (`(rax >> 63) != 0`)
+    let p7 = then(p6, Block([
+        MovRR(Rcx, Rax),
+        ShiftImm(OpShr, Rcx, BitVec::ofNat(63)),
+        TestRR(Rcx, Rcx),
+    ]));
+    let p8 = then(p7, Jcc(NE, 5)); // read error -> exit 10
+    let p9 = then(p8, Block([AddRR(R12, Rax), SubRR(R13, Rax)]));
+    let p10 = then(p9, Jmp(1));
+
+    // 2. Label 2 (read_done): call `k0_5_arena_validate(0x410020, hdr[0], hdr[1])`
+    let p11 = At(p10, 2, Block([MovRI(R14, BitVec::ofNat(0x410000))]));
+    let p12 = then(p11, Load(WordLoad(destination := Rsi, base := R14)));
+    let p13 = then(p12, Block([MovRI(R15, BitVec::ofNat(0x410008))]));
+    let p14 = then(p13, Load(WordLoad(destination := Rdx, base := R15)));
+    let p15 = then(p14, Block([MovRI(Rdi, BitVec::ofNat(0x410020))]));
+    let p16 = then(p15, CallTo(100)); // k0_5_arena_validate!
+    let p17 = then(p16, Block([TestRR(Rax, Rax)]));
+    let p18 = then(p17, Jcc(NE, 3)); // non-zero error -> exit(rax)
+
+    // 3. Check `hdr[2]` (`whnf_root`): if `whnf_root + 1 == 0` -> validate-only (label 4)
+    let p19 = then(p18, Block([MovRI(R15, BitVec::ofNat(0x410010))]));
+    let p20 = then(p19, Load(WordLoad(destination := Rsi, base := R15)));
+    let p21 = then(p20, Block([
+        MovRR(Rcx, Rsi),
+        MovRI(Rdx, BitVec::ofNat(1)),
+        AddRR(Rcx, Rdx),
+        TestRR(Rcx, Rcx),
+    ]));
+    let p22 = then(p21, Jcc(E, 4));
+
+    // 4. Initialize 10-word `ctx` at 0x1310000 and call `k0_5_whnf(ctx, root, fuel)`
+    let c0 = store_imm64_at(p22, 0x1310000, 0x410020); // ctx[0] = arena
+    let c1a = then(c0, Block([MovRI(R14, BitVec::ofNat(0x410000))]));
+    let c1b = then(c1a, Load(WordLoad(destination := R9, base := R14)));
+    let c1c = then(c1b, Block([MovRI(R8, BitVec::ofNat(0x1310008))]));
+    let c1 = then(c1c, Store(WordStore(base := R8, source := R9))); // ctx[1] = n
+    let c2 = store_imm64_at(c1, 0x1310010, 200000);    // ctx[2] = arena_cap
+    let c3 = store_imm64_at(c2, 0x1310018, 0x1310100); // ctx[3] = decl_bodies
+    let c4 = store_imm64_at(c3, 0x1310020, 0);         // ctx[4] = decl_count
+    let c5 = store_imm64_at(c4, 0x1310028, 0x1320000); // ctx[5] = work
+    let c6 = store_imm64_at(c5, 0x1310030, 100000);    // ctx[6] = work_cap
+    let c7 = store_imm64_at(c6, 0x1310038, 0);         // ctx[7] = err
+    let c8 = store_imm64_at(c7, 0x1310040, 0);         // ctx[8] = entry_mode = whnf
+    let c9 = store_imm64_at(c8, 0x1310048, 0);         // ctx[9] = init_depth
+
+    let w1 = then(c9, Block([MovRI(R15, BitVec::ofNat(0x410010))]));
+    let w2 = then(w1, Load(WordLoad(destination := Rsi, base := R15))); // root
+    let w3 = then(w2, Block([MovRI(R15, BitVec::ofNat(0x410018))]));
+    let w4 = then(w3, Load(WordLoad(destination := Rdx, base := R15))); // fuel
+    let w5 = then(w4, Block([MovRI(Rdi, BitVec::ofNat(0x1310000))]));   // ctx
+    let w6 = then(w5, CallTo(101)); // k0_5_whnf!
+    let w7 = then(w6, Block([MovRR(R12, Rax), MovRI(R15, BitVec::ofNat(0x1310038))]));
+    let w8 = then(w7, Load(WordLoad(destination := Rax, base := R15))); // ctx[7] = err
+    let w9 = then(w8, Block([TestRR(Rax, Rax)]));
+    let w10 = then(w9, Jcc(E, 6));
+    let w11 = then(w10, Block([MovRI(Rcx, BitVec::ofNat(10)), AddRR(Rax, Rcx)]));
+    let w12 = then(w11, Jmp(3)); // exit(10 + err)
+
+    // Label 6: write 64-byte WHNF node `arena[R12 << 3]` to stdout and exit 0
+    let w13 = At(w12, 6, Block([
+        MovRR(Rsi, R12),
+        ShiftImm(OpShl, Rsi, BitVec::ofNat(6)),
+        MovRI(Rcx, BitVec::ofNat(0x410020)),
+        AddRR(Rsi, Rcx),
+        MovRI(Rax, BitVec::ofNat(1)),  // sys_write
+        MovRI(Rdi, BitVec::ofNat(1)),  // fd = stdout
+        MovRI(Rdx, BitVec::ofNat(64)), // 8 qwords
+    ]));
+    let w14 = then(w13, Syscall);
+    let w15 = then(w14, Block([MovRI(Rax, BitVec::ofNat(0))]));
+    let w16 = then(w15, Jmp(3));
+
+    // 5. Label 4 (do_validate_only): if n > 0 write last node's (depth, loose) (16 B) & exit 0
+    let v1 = At(w16, 4, Block([MovRI(R14, BitVec::ofNat(0x410000))]));
+    let v2 = then(v1, Load(WordLoad(destination := Rsi, base := R14)));
+    let v3 = then(v2, Block([TestRR(Rsi, Rsi)]));
+    let v4 = then(v3, Jcc(E, 7));
+    let v5 = then(v4, Block([
+        MovRI(Rcx, BitVec::ofNat(1)),
+        SubRR(Rsi, Rcx),
+        ShiftImm(OpShl, Rsi, BitVec::ofNat(6)),
+        MovRI(Rcx, BitVec::ofNat(0x410050)), // 0x410020 + 48 (word 6 = depth)
+        AddRR(Rsi, Rcx),
+        MovRI(Rax, BitVec::ofNat(1)),  // sys_write
+        MovRI(Rdi, BitVec::ofNat(1)),  // fd = stdout
+        MovRI(Rdx, BitVec::ofNat(16)), // [depth, loose_bvars]
+    ]));
+    let v6 = then(v5, Syscall);
+    let v7 = At(v6, 7, Block([MovRI(Rax, BitVec::ofNat(0))]));
+    let v8 = then(v7, Jmp(3));
+
+    // 6. Label 5 (read_err): exit 10
+    let e1 = At(v8, 5, Block([MovRI(Rax, BitVec::ofNat(10))]));
+    // 7. Label 3 (exit_with_rax): canonical Linux `sys_exit(Rax)`
+    let e2 = At(e1, 3, Block(linux_exit_instructions()));
+    then(e2, Syscall)
+}
+
+// Complete unified K0.5 native program: `_start` ++ `k0_5_arena_validate` (100) ++ `k0_5_whnf` (101)
+fn k0_5_elf_prog() → Prog {
+    let p_start = k0_5_start_prog();
+    let p_arena = compile_sysv_fn(p_start, 100, 200, 9, k0_5_arena_body(), S0).prog;
+    compile_sysv_fn(p_arena, 101, 400, 12, k0_5_whnf_body(), S0).prog
+}
+
+// ---------------------------------------------------------------------------
+// 3. Strictly K0-Verified Structural, Length, Fit, and OS-Exit Soundness Proofs
+
+theorem k0_5_elf_fits(): FillsFit(k0_5_elf_prog(), no_fills()) {
+    let p_start = k0_5_start_prog();
+    let p_arena = compile_sysv_fn(p_start, 100, 200, 9, k0_5_arena_body(), S0).prog;
+    compile_sysv_fn_fits(p_arena, 101, 400, 12, k0_5_whnf_body(), S0,
+        compile_sysv_fn_fits(p_start, 100, 200, 9, k0_5_arena_body(), S0, trivial))
+}
+
+theorem k0_5_elf_prog_len_eq():
+    prog_len(k0_5_elf_prog()) =
+    (prog_len(k0_5_start_prog()) + (82 + fcmd_len(k0_5_arena_body()))) + (82 + fcmd_len(k0_5_whnf_body())) {
+    let p_start = k0_5_start_prog();
+    let p_arena = compile_sysv_fn(p_start, 100, 200, 9, k0_5_arena_body(), S0).prog;
+    have h_a = prog_len_compile_sysv_fn_at_imm(p_start, 100, 200, 9, BitVec::ofNat(8 * (9 + 4)), k0_5_arena_body(), S0);
+    have h_w = prog_len_compile_sysv_fn_at_imm(p_arena, 101, 400, 12, BitVec::ofNat(8 * (12 + 4)), k0_5_whnf_body(), S0);
+    trans(h_w, cong_fn<Nat, Nat>(λ n => n + (82 + fcmd_len(k0_5_whnf_body())), h_a))
+}
+
+// Total static ELF64 file size fits strictly inside the 64 KiB RX segment (< 0x10000 = 65536)!
+theorem k0_5_elf_file_fits_64k(): 232 + prog_len(k0_5_elf_prog()) < 65536 {
+    have h1: (232 + ((prog_len(k0_5_start_prog()) + (82 + 2764)) + (82 + 23648)) < 65536) = trivial;
+    have h2: (232 + ((prog_len(k0_5_start_prog()) + (82 + fcmd_len(k0_5_arena_body()))) + (82 + 23648)) < 65536) =
+        j(sym(len_k0_5_arena_body()), λ n _ => 232 + ((prog_len(k0_5_start_prog()) + (82 + n)) + (82 + 23648)) < 65536, h1);
+    have h3: (232 + ((prog_len(k0_5_start_prog()) + (82 + fcmd_len(k0_5_arena_body()))) + (82 + fcmd_len(k0_5_whnf_body()))) < 65536) =
+        j(sym(len_k0_5_whnf_body()), λ n _ => 232 + ((prog_len(k0_5_start_prog()) + (82 + fcmd_len(k0_5_arena_body()))) + (82 + n)) < 65536, h2);
+    j(sym(k0_5_elf_prog_len_eq()), λ n _ => 232 + n < 65536, h3)
+}
+
+// Terminal OS boundary contract: `linux_exit_instructions()` at Label 3 delivers
+// `Rax = 60` (`SYS_exit`) and `Rdi = exit_code` immediately before `SYSCALL`.
+theorem k0_5_elf_exit_contract<M>(before: MachineState<M>):
+    ExecuteBlock(linux_exit_instructions(), before, linux_exit_state(before)) ∧
+    LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs)) {
+    ⟨linux_exit_executes(before), linux_exit_request(before)⟩
+}

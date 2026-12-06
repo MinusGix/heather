@@ -430,12 +430,51 @@ theorem asm_labels_of_outside(full, before: Prog, k, lbl, lo, hi: Nat, item: Asm
 // ---------------------------------------------------------------------------
 // 3. Structured `Cmd` IR, weakest-precondition semantics, and automatic compiler
 
+fn slot_sib_base(s: Slot) → SibBase {
+    match s {
+        S0 => BR8, S1 => BR9, S2 => BR10, S3 => BR11,
+        S4 => BR12, S5 => BR8, S6 => BR14, S7 => BR15,
+    }
+}
+
+fn slot_sib_base_ok(s: Slot) → Bool {
+    match s { S5 => False, _ => True }
+}
+
+fn slot_sib_index(s: Slot) → SibIndex {
+    match s {
+        S0 => XR8, S1 => XR9, S2 => XR10, S3 => XR11,
+        S4 => XR12, S5 => XR13, S6 => XR14, S7 => XR15,
+    }
+}
+
+theorem slot_sib_base_gpr(s: Slot, ok: slot_sib_base_ok(s) = True):
+    slot_sib_base(s).gpr() = slot_gpr(s) {
+    match s {
+        S0 => refl, S1 => refl, S2 => refl, S3 => refl,
+        S4 => refl, S6 => refl, S7 => refl,
+        S5 => false_elim(j(sym(ok), λ b _ => match b as λ _ => Type { True => True, False => logic::False }, trivial)),
+    }
+}
+
+theorem slot_sib_index_gpr(s: Slot): slot_sib_index(s).gpr() = slot_gpr(s) {
+    match s {
+        S0 => refl, S1 => refl, S2 => refl, S3 => refl,
+        S4 => refl, S5 => refl, S6 => refl, S7 => refl,
+    }
+}
+
+fn c0_indexed_load(dst, base, idx: Slot) → IndexedWordLoad {
+    IndexedWordLoad(destination := slot_gpr(dst), base := slot_sib_base(base), index := slot_sib_index(idx))
+}
+
 inductive Cmd {
     CNop,
     CStmt(stmt: Stmt),
     CShiftImm(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)),
     CShift(dst: Slot, op: ShiftOp, lhs: Atom, rhs: Atom),
     CLoad(dst: Slot, base: Slot),
+    CIndexedLoad(dst: Slot, base: Slot, idx: Slot),
     CStore(base: Slot, src: Slot),
     CSeq(first: Cmd, second: Cmd),
     CIfNz(cond: Slot, then_cmd: Cmd, else_cmd: Cmd),
@@ -460,6 +499,12 @@ fn CmdStep<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Ty
                 Exists<BitVec(64)>(λ word =>
                     (read_word(data, m, env(base)) = Some(word)) ∧
                     post(env_set(env, dst, word), m)),
+            CIndexedLoad(dst, base, idx) =>
+                (slot_sib_base_ok(base) = True) ∧
+                ((env(base).add(env(idx).shift_left(3)).toNat() + 8 <= Nat::pow(2, 47)) ∧
+                 Exists<BitVec(64)>(λ word =>
+                    (read_word(data, m, env(base).add(env(idx).shift_left(3))) = Some(word)) ∧
+                    post(env_set(env, dst, word), m))),
             CStore(base, src) =>
                 (store_base_plain(slot_gpr(base)) = True) ∧
                 (writes.writable(m, env(base), 8) ∧
@@ -508,6 +553,8 @@ fn compile_cmd(start: Prog, next_lbl: Nat, cmd: Cmd) → Compiled {
             Compiled(prog := then(start, Block(compile_shift_cl(dst, op, lhs, rhs))), next_lbl := next_lbl),
         CLoad(dst, base) =>
             Compiled(prog := then(start, Load(c0_word_load(dst, base))), next_lbl := next_lbl),
+        CIndexedLoad(dst, base, idx) =>
+            Compiled(prog := then(start, asm_indexed_load(c0_indexed_load(dst, base, idx))), next_lbl := next_lbl),
         CStore(base, src) =>
             Compiled(prog := then(start, asm_word_store(c0_word_store(base, src))), next_lbl := next_lbl),
         CSeq(c1, c2) => {
@@ -640,6 +687,7 @@ theorem compile_cmd_extends(cmd: Cmd): (start: Prog) → (lo: Nat) →
         CShiftImm(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CShift(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CLoad(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CIndexedLoad(_, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CStore(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CSeq(c1, c2) => λ start lo => {
             let r1 = compile_cmd(start, lo, c1);
@@ -1385,6 +1433,38 @@ theorem compile_cmd_sound<M>(site: Site<M>, writes: ByteWrites<M>,
                     step,
                     λ _ h => h,
                     λ t h => Exists(env_set(env, dst, w), ⟨h.left, j(sym(h.right), λ mem _ => post(env_set(env, dst, w), mem), wp.right.proof.right)⟩))
+            },
+
+            CIndexedLoad(dst, base, idx) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let ld = c0_indexed_load(dst, base, idx);
+                let w = wp.right.right.witness;
+                let addr_e = env(base).add(env(idx).shift_left(3));
+                site.moves_indexed_load(writes, fits, tail_k, start, 0, ld, tail_at,
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    λ s holds => {
+                        have base_eq: (read_gpr(ld.base.gpr(), s.gprs) = env(base)) =
+                            trans(cong_fn<Gpr, BitVec(64)>(λ r => read_gpr(r, s.gprs), slot_sib_base_gpr(base, wp.left)),
+                                holds.left.left(base));
+                        have idx_eq: (read_gpr(ld.index.gpr(), s.gprs) = env(idx)) =
+                            trans(cong_fn<Gpr, BitVec(64)>(λ r => read_gpr(r, s.gprs), slot_sib_index_gpr(idx)),
+                                holds.left.left(idx));
+                        have addr_eq: (indexed_address(ld, s.gprs) = addr_e) =
+                            trans(cong_fn<BitVec(64), BitVec(64)>(λ b => b.add(read_gpr(ld.index.gpr(), s.gprs).shift_left(3)), base_eq),
+                                cong_fn<BitVec(64), BitVec(64)>(λ i => env(base).add(i.shift_left(3)), idx_eq));
+                        have canon_st: (indexed_address(ld, s.gprs).toNat() + 8 <= Nat::pow(2, 47)) =
+                            j(sym(addr_eq), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), wp.right.left);
+                        have read_st: (read_word(site.data, s.memory, indexed_address(ld, s.gprs)) = Some(w)) =
+                            trans(cong_fn<BitVec(64), Option<BitVec(64)>>(λ a => read_word(site.data, s.memory, a), addr_eq),
+                                j(sym(holds.right), λ mm _ => read_word(site.data, mm, addr_e) = Some(w), wp.right.right.proof.left));
+                        let rel_after = state_rel_write_slot(dst, w, env, s.gprs, holds.left.left);
+                        let pres_after = preserved_trans(g0, s.gprs, write_gpr(slot_gpr(dst), w, s.gprs),
+                            holds.left.right, preserved_write_slot(dst, w, s.gprs));
+                        Exists(w, ⟨canon_st, ⟨read_st,
+                            Exists(env_set(env, dst, w),
+                                ⟨⟨rel_after, pres_after⟩,
+                                 j(sym(holds.right), λ mm _ => post(env_set(env, dst, w), mm), wp.right.right.proof.right)⟩)⟩⟩)
+                    })
             },
 
             CStore(base, src) => λ start lo _ tail_k tail_at _ env m post wp => {
