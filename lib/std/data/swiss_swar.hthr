@@ -104,72 +104,12 @@ fn set_ctrl_byte_at(w, b: u64, lane: Nat) → u64 {
 
 theorem swar_match_zero_is_mask(x: u64): (swar_match_zero(x) & 0x8080808080808080) = swar_match_zero(x) { by bv_decide() }
 theorem swar_match_h2_is_mask(w, h2: u64): IsCtrlMask(swar_match_h2(w, h2)) { swar_match_zero_is_mask(w.bxor((h2 & 0x7f) * 0x0101010101010101)) }
-theorem swar_match_empty_is_mask(w: u64): IsCtrlMask(swar_match_empty(w)) {
-    let e: ((swar_match_empty(w) & 0x8080808080808080) = swar_match_empty(w)) = by bv_decide();
-    e
-}
-theorem swar_match_avail_is_mask(w: u64): IsCtrlMask(swar_match_avail(w)) {
-    let e: ((swar_match_avail(w) & 0x8080808080808080) = swar_match_avail(w)) = by bv_decide();
-    e
-}
+theorem swar_match_empty_is_mask(w: u64): IsCtrlMask(swar_match_empty(w)) { by bv_decide() }
+theorem swar_match_avail_is_mask(w: u64): IsCtrlMask(swar_match_avail(w)) { by bv_decide() }
 
-// Factor `0x0101010101010101 = (1 + 2^8) * (1 + 2^16) * (1 + 2^32)` in `Nat` (zero overflow mod 2^64).
-theorem swar_splat_step1(b: u64): swar_splat1(b) = (b & 0xff) + ((b & 0xff) << 8) { by bv_decide() }
-theorem swar_splat_step2(b: u64): swar_splat2(b) = swar_splat1(b) + (swar_splat1(b) << 16) { by bv_decide() }
-theorem swar_splat_step3(b: u64): swar_splat_or(b) = swar_splat2(b) + (swar_splat2(b) << 32) { by bv_decide() }
-
-theorem swar_byte_lt_256(b: u64): (b & 0xff).toNat() < 256 {
-    let lt: ((b & 0xff).unsigned_lt_bit(256) = True) = by bv_decide();
-    BitVec::lt_of_unsigned_lt_bit(b & 0xff, 256, lt)
-}
-
-theorem swar_splat_mul_eq_or(b: u64): (b & 0xff) * 0x0101010101010101 = swar_splat_or(b) {
-    let b0 = b & 0xff;
-    let b0_lt: (b0.toNat() < 256) = swar_byte_lt_256(b);
-    let b1 = swar_splat1(b);
-    let b2 = swar_splat2(b);
-    let b3 = swar_splat_or(b);
-    let f1_shl: (b0.toNat() * Nat::pow(2, 8) < Nat::pow(2, 64)) =
-        j(sym(U8_MOD_pow()), λ p _ => b0.toNat() * p < Nat::pow(2, 64),
-            j(sym(U64_MOD_pow()), λ m _ => b0.toNat() * U8_MOD < m, { omega }));
-    let s1_shl: ((b0 << 8).toNat() = b0.toNat() * 256) =
-        trans(BitVec::toNat_shift_left(64, b0, 8, f1_shl), cong_fn(λ (p: Nat) => b0.toNat() * p, sym(U8_MOD_pow())));
-    let f1_add: (b0.toNat() + (b0 << 8).toNat() < Nat::pow(2, 64)) =
-        j(sym(U64_MOD_pow()), λ m _ => b0.toNat() + (b0 << 8).toNat() < m, { omega });
-    let s1_add: ((b0 + (b0 << 8)).toNat() = b0.toNat() + (b0 << 8).toNat()) = BitVec::toNat_add_of_lt(64, b0, b0 << 8, f1_add);
-    let s1_eq: (b1.toNat() = (b0 + (b0 << 8)).toNat()) = cong_fn(λ (x: u64) => x.toNat(), swar_splat_step1(b));
-    let b1_nat: (b1.toNat() = b0.toNat() * 257) = omega;
-    let f2_shl: (b1.toNat() * Nat::pow(2, 16) < Nat::pow(2, 64)) =
-        j(sym(U16_MOD_pow()), λ p _ => b1.toNat() * p < Nat::pow(2, 64),
-            j(sym(U64_MOD_pow()), λ m _ => b1.toNat() * U16_MOD < m, { omega }));
-    let s2_shl: ((b1 << 16).toNat() = b1.toNat() * 65536) =
-        trans(BitVec::toNat_shift_left(64, b1, 16, f2_shl), cong_fn(λ (p: Nat) => b1.toNat() * p, sym(U16_MOD_pow())));
-    let f2_add: (b1.toNat() + (b1 << 16).toNat() < Nat::pow(2, 64)) =
-        j(sym(U64_MOD_pow()), λ m _ => b1.toNat() + (b1 << 16).toNat() < m, { omega });
-    let s2_add: ((b1 + (b1 << 16)).toNat() = b1.toNat() + (b1 << 16).toNat()) = BitVec::toNat_add_of_lt(64, b1, b1 << 16, f2_add);
-    let s2_eq: (b2.toNat() = (b1 + (b1 << 16)).toNat()) = cong_fn(λ (x: u64) => x.toNat(), swar_splat_step2(b));
-    let b2_nat: (b2.toNat() = b0.toNat() * 16843009) = omega;
-    let f3_shl: (b2.toNat() * Nat::pow(2, 32) < Nat::pow(2, 64)) =
-        j(sym(U32_MOD_pow()), λ p _ => b2.toNat() * p < Nat::pow(2, 64),
-            j(sym(U64_MOD_pow()), λ m _ => b2.toNat() * U32_MOD < m, { omega }));
-    let s3_shl: ((b2 << 32).toNat() = b2.toNat() * 4294967296) =
-        trans(BitVec::toNat_shift_left(64, b2, 32, f3_shl), cong_fn(λ (p: Nat) => b2.toNat() * p, sym(U32_MOD_pow())));
-    let f3_add: (b2.toNat() + (b2 << 32).toNat() < Nat::pow(2, 64)) =
-        j(sym(U64_MOD_pow()), λ m _ => b2.toNat() + (b2 << 32).toNat() < m, { omega });
-    let s3_add: ((b2 + (b2 << 32)).toNat() = b2.toNat() + (b2 << 32).toNat()) = BitVec::toNat_add_of_lt(64, b2, b2 << 32, f3_add);
-    let s3_eq: (b3.toNat() = (b2 + (b2 << 32)).toNat()) = cong_fn(λ (x: u64) => x.toNat(), swar_splat_step3(b));
-    let b3_nat: (b3.toNat() = b0.toNat() * 72340172838076673) = omega;
-    let ones_nat: ((0x0101010101010101: u64).toNat() = 72340172838076673) = refl;
-    let mul_mod: ((b0 * 0x0101010101010101).toNat() = (b0.toNat() * 72340172838076673).mod(U64_MOD)) =
-        trans(BitVec::toNat_mul_mod(64, b0, 0x0101010101010101),
-            trans(cong_fn(λ (k: Nat) => (b0.toNat() * k).mod(Nat::pow(2, 64)), ones_nat),
-                cong_fn(λ (m: Nat) => (b0.toNat() * 72340172838076673).mod(m), sym(U64_MOD_pow()))));
-    let f_mul: (b0.toNat() * 72340172838076673 < U64_MOD) = omega;
-    let mod_id = (b0.toNat() * 72340172838076673).mod_of_lt(U64_MOD, f_mul);
-    let mul_nat: ((b0 * 0x0101010101010101).toNat() = b0.toNat() * 72340172838076673) = trans(mul_mod, mod_id);
-    let same_nat: ((b0 * 0x0101010101010101).toNat() = b3.toNat()) = omega;
-    BitVec::toNat_inj(64, same_nat)
-}
+// The multiply-free broadcast: `bv_decide` blasts a constant multiplier as
+// an adder per set bit of the constant (seven here).
+theorem swar_splat_mul_eq_or(b: u64): (b & 0xff) * 0x0101010101010101 = swar_splat_or(b) { by bv_decide() }
 
 theorem swar_h2_mask_byte(h2: u64): ((h2 & 0x7f) & 0xff) = (h2 & 0x7f) { by bv_decide() }
 
@@ -336,11 +276,7 @@ theorem swar_match_avail_bit(w: u64, vw: ValidCtrlWord(w), lane: Nat, lt: lane <
 }
 
 // `mask & (mask - 1)` strictly decreases `mask` when `mask ≠ 0` and preserves `IsCtrlMask`.
-theorem ctrl_mask_clear_preserves(m: u64, h: IsCtrlMask(m)): IsCtrlMask(m & (m - 1)) {
-    let hm: ((m & 0x8080808080808080) = m) = h;
-    let res: (((m & (m - 1)) & 0x8080808080808080) = (m & (m - 1))) = by bv_decide();
-    res
-}
+theorem ctrl_mask_clear_preserves(m: u64, h: IsCtrlMask(m)): IsCtrlMask(m & (m - 1)) { by bv_decide() }
 
 theorem ctrl_mask_clear_lt(m: u64, nz: m ≠ 0): (m & (m - 1)) < m {
     let ne: (m.eq_bit(0) = False) = (match m.eq_bit(0) as λ b => m.eq_bit(0) = b → m.eq_bit(0) = False {
@@ -1015,15 +951,12 @@ theorem ctrl_mask_low_bit(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0):
             u64_bxor_cancel_l(m, lane_hi_bit((m.ctz() >> 3).toNat()))))
 }
 
-// `swiss_h2(k)` is always a valid FULL control byte (`< 0x80`) and fits in one byte.
-theorem low7_lt_80(h: u64): (h & 0x7f).unsigned_lt_bit(0x80) = True { by bv_decide() }
-theorem low7_mask_ff(h: u64): ((h & 0x7f) & 0xff) = (h & 0x7f) { by bv_decide() }
+// `swiss_h2(k)` is always a valid FULL control byte (`< 0x80`) and fits in
+// one byte, whatever the hash: `bv_decide` reads `swiss_hash(k)` as a word
+// of its own first, so its multiplier is never blasted.
+theorem swiss_h2_lt_80(k: u64): swiss_h2(k) < 0x80 { by bv_decide() }
 
-theorem swiss_h2_lt_80(k: u64): swiss_h2(k) < 0x80 {
-    BitVec::lt_of_unsigned_lt_bit(swiss_h2(k), 0x80, low7_lt_80(swiss_hash(k)))
-}
-
-theorem swiss_h2_mask_ff(k: u64): (swiss_h2(k) & 0xff) = swiss_h2(k) { low7_mask_ff(swiss_hash(k)) }
+theorem swiss_h2_mask_ff(k: u64): (swiss_h2(k) & 0xff) = swiss_h2(k) { by bv_decide() }
 
 theorem valid_ctrl_empty_word(): ValidCtrlWord(0x8080808080808080) {
     λ lane lt => {
