@@ -280,7 +280,8 @@ for the stage-2 invariant before its proof.
     (`native_owned.rs`). `owned_fresh_tests`' `fresh_len` and `fresh_buf`
     lower at an arena. Not done here: the `EndToEnd` arena case (the
     level-2 composition choosing the prophecy's spans from the level-2
-    run), in [[owned-fresh-arena-end-to-end]].
+    run), in [[owned-fresh-arena-end-to-end]] (since closed:
+    `EndToEndArena`, `owned_end_to_end_arena`).
   - **Was remaining** (done as above, but for `EndToEnd`):
     1. *The arena's escape.* (Done to the routine boundary, above.) The lowering's only stop today is the
        guarded call's `OutOfRoom` (`StopLaid`, `spent`/`spent_stop` in

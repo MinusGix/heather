@@ -646,7 +646,7 @@ fn compile_in(
             let _ = answers.save();
         }
         let claims = if defs.allocates {
-            "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone` and `LowerArenaTracks` at them"
+            "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone`, `LowerArenaTracks` and `EndToEndArena` at them"
         } else {
             "placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them"
         };
@@ -1237,6 +1237,15 @@ impl Defs<'_> {
 //   code's and the run is done at a heap the arena's prophecy holds of, exits with the\n\
 //   answer's word or stops spent (`lower_started_arena_runs`, `Site::StartRunsDone`).\n\
 // - `{p}_tracks`: every routine meets its meaning so at its label (`lower_arena_tracks`).\n\
+// - `{p}_end_to_end`: the composed statement with an arena (`EndToEndArena`,\n\
+//   placement_seam.hthr) at these bytes, with no hypothesis on the program: at the\n\
+//   level-2 specification `owned_spec` builds for it, where the spans' arena is the\n\
+//   code's, entered with its room at inputs meeting that precondition, the code's\n\
+//   answer lowers the source function's meaning and is the placed program's, and where\n\
+//   the spans' arena lays out that answer's heap (its prophecy, chosen from that heap:\n\
+//   `Spans::prophesy`) the code returns it, or stops spent. It rests on\n\
+//   `{p}_checks_spec` and `{p}_placed_spec` (the program places and replays to `{p}_q()`\n\
+//   at that schema too), both by computation (`owned_end_to_end_arena`).\n\
 //\n\
 // Outside the proof: the ELF's headers, its arena segment (the bump word holding the\n\
 // arena's start, the rest zero filled: `Injected`'s arena clause), and its argument prelude.\n\
@@ -1280,6 +1289,20 @@ theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List
     top: Nat, spans: Spans, blocks: Blocks): LowerArenaTracks<M>({p}_q(), {p}_started().program, fetch, data, last, origin, stack, top, spans, blocks,
         {p}_code()) {{
     lower_arena_tracks<M>({p}_q(), {p}_code(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
+}}
+
+fn {p}_pf() → List<body::Func> {{ owned::program_fns({p}_fs()) }}
+
+theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_quiet({p}_pf()), {p}_pf().len()) = True {{ refl }}
+
+theorem {p}_placed_spec(): owned_plans::placed_replayed(place(spec_tys({p}_ds()), spec_strs({p}_ds()), λ _ => False, {p}_pf()), {p}_merge(), {p}_plans()) = Some({p}_q()) {{ refl }}
+
+theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    EndToEndArena<M>(spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())), {p}_q(),
+        Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, {p}_code()) {{
+    owned_end_to_end_arena<M>({p}_ds(), {p}_pf(), {p}_checks_spec(), {p}_merge(), {p}_plans(), {p}_q(), {p}_placed_spec(), {p}_code(), {p}_ps(),
+        {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
         text
