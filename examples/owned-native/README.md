@@ -145,6 +145,19 @@ a list (`ones_total`) and a `u16`'s zeros counted in a 64-bit register
 heather compile-owned examples/owned-native/bitcount.hthr first_zero_byte --run --arg 0x6c6c65006f6c6c65
 ```
 
+`shifts.hthr` shifts by a variable amount: `x << k.toNat()` and
+`x >> k.toNat()`, `k` a word of `x`'s width, are Heather's `shift_left`
+and `shift_right` (zero from the width up), each one `SHL`/`SHR r, CL`
+and a fix-up for counts past 63: a SwissTable control byte write
+(`set_byte`, 100 bytes), the plain shifts at 64, 32 and 8 bits, and a bit
+field (`field`). `swar_table.hthr` is SwissTable's probe with its SWAR
+match scan a loop inside the probe loop (`find_key`), and an insert that
+lends two buffers `&mut` and calls two looping `owned fn`s (`insert_key`).
+
+```sh
+heather compile-owned examples/owned-native/shifts.hthr set_byte --run --arg 0x1122334455667788 --arg 3 --arg 0xab
+```
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
