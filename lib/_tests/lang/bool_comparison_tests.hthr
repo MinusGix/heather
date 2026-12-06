@@ -1,0 +1,35 @@
+// A comparison checked where a `Bool` is expected is its decision
+// (`decide_bit<a < b>()`, which at words is `a.unsigned_lt_bit(b)`), so no
+// separate Boolean `<` / `<=` symbol is needed: an annotated `let`, a `Bool`
+// function body, an argument, and an equation whose other side is a `Bool`
+// (`(a < b) = True`). Literal and neutral inputs, words and `Nat`, and the
+// negative controls (an equation of propositions keeps its reading).
+// Tests, not library: nothing outside lib/_tests imports this module.
+import logic; import bool; import nat; import bitvec;
+
+fn below(x, y: u64) → Bool { x < y }
+theorem below_lit(): below(3, 5) = True { refl }
+theorem below_is_bit(x, y: u64): below(x, y) = x.unsigned_lt_bit(y) { refl }
+
+fn flag_of(a, b: u64) → Bool {
+    let flag: Bool = a <= b;
+    flag
+}
+theorem flag_of_lit(): flag_of(7, 2) = False { refl }
+
+// The relation on the left of an equation with a `Bool`: its decision.
+theorem lt_eq_true(): ((3: u64) < 5) = True { refl }
+theorem le_eq_false(): ((9: u64) <= 5) = False { refl }
+theorem nat_lt_eq_true(): ((2: Nat) < 4) = True { refl }
+theorem lt_eq_bit(a, b: u64): (a < b) = a.unsigned_lt_bit(b) { refl }
+theorem le_eq_bit(a, b: u64): (a <= b) = a.unsigned_le_bit(b) { refl }
+// And on the right, which already read it so.
+theorem true_eq_lt(): True = ((3: u64) < 5) { refl }
+
+// A hypothesis spelled with the relation reads as the bit.
+theorem bit_of_relation(a, b: u64, h: (a < b) = True): a.unsigned_lt_bit(b) = True { h }
+
+// Negative control: an equation between two propositions is not decided.
+theorem props_stay_props(n: Nat): (n < n + 1) = (n < n + 1) { refl }
+// expect-error: `n < n` and `n <= n` are not
+theorem prop_is_not_bool(n: Nat): (n < n) = (n <= n) { refl }
