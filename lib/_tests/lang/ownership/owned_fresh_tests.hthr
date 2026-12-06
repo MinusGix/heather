@@ -5,8 +5,9 @@
 // (run.hthr: a new live block at the heap's end, the cell owning it), and
 // `place` places it as one `Alloc` (Stage 4; `placement_sound` covers it,
 // placement_fresh.hthr), inside the fragment `place_complete` covers. The
-// x86 lowering still refuses `Alloc` (Stage 5: grown spans, the arena), so
-// no compiled program changes.
+// x86 lowering places an `Alloc` at an arena (Stage 5:
+// `Program::lower_arena`, a bump checked against the arena's end), and
+// refuses it without one.
 // Tests, not library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
 import logic;
@@ -24,8 +25,11 @@ import run;
 import owned;
 import placement;
 import bytes_level;
+import bytes_level_lower;
 import bytes_level_plan;
 import bytes_level_routines;
+import bytes_level_start;
+import function_ir_lower;
 import place_why;
 import place_diag;
 import linux_world;
@@ -93,6 +97,20 @@ fn placed_body(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Option<bytes
     owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.routines.nth(0)).map(λ (r: bytes_level::Routine) => r.body)
 }
 
+// Placed and lowered at an arena (its bump word at 4096, its end 8192),
+// and with the start code at a stack budget.
+fn arena() → ArenaCode { ArenaCode(BitVec::ofNat(4096), BitVec::ofNat(8192)) }
+
+fn lowers_arena(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.plan().and_then(λ (ps: List<function_ir_lower::Place>) =>
+        q.lower_arena(arena(), ps)))).is_some()
+}
+
+fn starts_arena(ds: List<owned::TypeDesc>, fs: List<body::Func>, budget: Nat) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.plan().and_then(λ (ps: List<function_ir_lower::Place>) =>
+        q.lower_started_arena(arena(), ps, 0, budget)))).is_some()
+}
+
 fn body_allocs(b: bytes_level::Body) → Bool {
     match b {
         Leaf(is) => is.any_bit(λ (i: Instr) => match i { Alloc(_, _, _) => True, _ => False }),
@@ -124,17 +142,19 @@ theorem fresh_len_runs(): run2(fresh_len::ir, [5]) = Some(Out([Some(5)], [Some(z
 theorem fresh_len_runs_empty(): run2(fresh_len::ir, [0]) = Some(Out([Some(0)], [Some(Nil)])) { refl }
 
 // `place` places it (an `Alloc`), inside the fragment (no fault) and
-// with no fault of placement's own walk; the lowering refuses the
-// `Alloc` until Stage 5.
+// with no fault of placement's own walk; lowered at an arena
+// (`Program::lower_arena`, with its start: `lower_started_arena`), and
+// refused by the lowering without one (`lower_planned`).
 theorem fresh_len_placed(): owned::place_prog_ok(fresh_len::schema, [fresh_len::ir]) = True { refl }
 theorem fresh_len_allocates(): has_alloc(placed_body(fresh_len::schema, [fresh_len::ir])) = True { refl }
 theorem fresh_len_why(): why(fresh_len::schema, [fresh_len::ir]) = [] { refl }
 theorem fresh_len_diag(): diag(fresh_len::schema, [fresh_len::ir]) = [] { refl }
-theorem fresh_len_not_lowered(): lowers(fresh_len::schema, [fresh_len::ir]) = False { refl }
+theorem fresh_len_lowered(): lowers_arena(fresh_len::schema, [fresh_len::ir]) = True { refl }
+theorem fresh_len_started(): starts_arena(fresh_len::schema, [fresh_len::ir], 4096) = True { refl }
+theorem fresh_len_not_lowered_bare(): lowers(fresh_len::schema, [fresh_len::ir]) = False { refl }
 
-// The lowering's own check refuses it, for allocating: the arena's
-// prophecy is threaded through the facts, but no statement of the
-// lowering keeps one yet.
+// The plain lowering's own check refuses it, for allocating
+// (`rooms_settled`); the arena's lowering asks only that the rooms settle.
 fn settles(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Option<Bool> {
     owned::place_program(ds, fs).map(λ (q: bytes_level::Program) => rooms_settled(q.routines, program_guards(q.routines), routine_rooms(q.routines)))
 }
@@ -183,6 +203,7 @@ theorem fresh_buf_runs(): run2(fresh_buf::ir, []) = Some(Out([None], [Some(zeros
 theorem fresh_buf_placed(): owned::place_prog_ok(fresh_buf::schema, [fresh_buf::ir]) = True { refl }
 theorem fresh_buf_why(): why(fresh_buf::schema, [fresh_buf::ir]) = [0, 2, 0, 2, 0] { refl }
 theorem fresh_buf_not_lowered(): lowers(fresh_buf::schema, [fresh_buf::ir]) = False { refl }
+theorem fresh_buf_lowered(): lowers_arena(fresh_buf::schema, [fresh_buf::ir]) = True { refl }
 
 // ---------------------------------------------------------------------------
 // The probe for Stage 2's invariant (docs/language/ownership-design.md §4):

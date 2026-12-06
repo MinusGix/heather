@@ -535,6 +535,39 @@ fn ArenaEscape<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: 
 }
 
 // Any escape implied keeps it.
+// What the routines' proofs read of the arena: with one, the stop laid and
+// the spans' arena this code's.
+fn ArenaLaid<M>(site: Site<M>, spans: Spans, arena: Option<ArenaCode>, stop: Nat) → Type {
+    match arena { None => True, Some(code) => StopLaid<M>(site, stop) ∧ ArenaHas(spans, code) }
+}
+
+theorem arena_laid_quiet<M>(site: Site<M>, spans: Spans, g: CallGuards, quiet: g.arena = None): ArenaLaid<M>(site, spans, g.arena, g.stop) {
+    j(sym(quiet), λ o _ => ArenaLaid<M>(site, spans, o, g.stop), trivial)
+}
+
+// A routine's escape names why it is spent: with no arena, its room by
+// depth not there; with one, the arena's stop shares the exit, so nothing.
+fn Escaping(arena: Option<ArenaCode>, short: Type) → Type { match arena { None => short, Some(_) => True } }
+
+theorem escaping_of(arena: Option<ArenaCode>, P: Type, p: P): Escaping(arena, P) {
+    match arena as λ o => Escaping(o, P) { None => p, Some(_) => trivial }
+}
+
+theorem escaping_map(arena: Option<ArenaCode>, P, Q: Type, f: P → Q): Escaping(arena, P) → Escaping(arena, Q) {
+    match arena as λ o => Escaping(o, P) → Escaping(o, Q) { None => f, Some(_) => λ _ => trivial }
+}
+
+// The arena's escape at a routine's: a spent exit is one.
+theorem arena_escape_spends<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, arena: Option<ArenaCode>, stop: Nat,
+    laid: ArenaLaid<M>(site, spans, arena, stop), P: Type):
+    ArenaEscapeIn<M>(site, stack, spans, arena, stop, λ (t: Running<M, Io>) => site.SpentExit(stack)(t) ∧ Escaping(arena, P)) {
+    (match arena as λ o => ArenaLaid<M>(site, spans, o, stop) →
+        ArenaEscapeIn<M>(site, stack, spans, o, stop, λ (t: Running<M, Io>) => site.SpentExit(stack)(t) ∧ Escaping(o, P)) {
+        None => λ _ => trivial,
+        Some(_) => λ l => ⟨l, λ t exit => ⟨exit, trivial⟩⟩,
+    })(laid)
+}
+
 // Where the lowering has no arena, its escape asks nothing.
 theorem arena_escape_quiet<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, esc: Running<M, Io> → Type,
     quiet: g.arena = None): ArenaEscape<M>(site, stack, spans, g, esc) {
