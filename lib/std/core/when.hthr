@@ -12,14 +12,16 @@
 // then consumed by `match`, `val` or a chain); a specification belongs on the
 // proof-taking function a `When` is made from (docs/language/when-design.md §3, §7).
 
-import logic; import bool; import option;
+import logic; import bool; import option; import solver_laws;
 
 inductive When<T, P> { Present(value: T, holds: P), Absent(fails: ¬P) }
 
-// The value, given the condition. The `Absent` arm cannot be reached: its
-// refutation meets the proof.
-fn When::val<T, P>(self w: When<T, P>, holds: P := known) → T {
-    match w { Present(value, _) => value, Absent(fails) => false_elim(fails(holds)) }
+// The value, given a (squashed, proof-irrelevant) proof of the condition.
+// The `Absent` arm cannot be reached: its refutation meets the proof via
+// `unsquash_empty`, and because `holds` is `∥P∥`, any two proofs produce
+// definitionally equal `.val(...)` terms (`When::val_irrel` is `refl`).
+fn When::val<T, P>(self w: When<T, P>, holds: ∥P∥ := known) → T {
+    match w { Present(value, _) => value, Absent(fails) => false_elim(unsquash_empty(squash_map(holds, fails))) }
 }
 
 // The decision a `When` is.
@@ -105,19 +107,26 @@ theorem When::of_cases<P: Decide, T>(f: P → T, M: When<T, P> → Type,
 // ---------------------------------------------------------------------------
 // Laws a client cites.
 
-theorem When::val_present<T, P>(value: T, holds, h: P): Present<T, P>(value, holds).val(holds := h) = value { refl }
+theorem When::val_irrel<T, P>(w: When<T, P>, h1, h2: ∥P∥): w.val(holds := h1) = w.val(holds := h2) { refl }
 
-theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: P): w.map(f).val(holds := h) = f(w.val(holds := h)) {
+theorem When::val_congr<T, P>(w1, w2: When<T, P>, eq: w1 = w2, h1, h2: ∥P∥): w1.val(holds := h1) = w2.val(holds := h2) {
+    j(eq, λ y _ => w1.val(holds := h1) = y.val(holds := h1), refl)
+}
+
+theorem When::val_present<T, P>(value: T, holds: P, h: ∥P∥): Present<T, P>(value, holds).val(holds := h) = value { refl }
+
+theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: ∥P∥): w.map(f).val(holds := h) = f(w.val(holds := h)) {
     match w {
         Present(_, _) => refl,
-        Absent(fails) => false_elim(fails(h)),
+        Absent(fails) => false_elim(unsquash_empty(squash_map(h, fails))),
     }
 }
 
-theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q, h: Q): w.restate(to, from).val(holds := h) = w.val(holds := to(h)) {
+theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q, h: ∥Q∥):
+    w.restate(to, from).val(holds := h) = w.val(holds := squash_map(h, to)) {
     match w {
         Present(_, _) => refl,
-        Absent(fails) => false_elim(fails(to(h))),
+        Absent(fails) => false_elim(unsquash_empty(squash_map(squash_map(h, to), fails))),
     }
 }
 
@@ -186,6 +195,14 @@ theorem When::of_val<P: Decide, T>(f: P → T, same: (a, b: P) → f(a) = f(b), 
         λ fails => false_elim(fails(h)))
 }
 
+// When `f` takes its condition squashed (`Vec::at`, `SeqRead::at`), proof
+// irrelevance is definitional and `same` is not needed.
+theorem When::of_squashed_val<P: Decide, T>(f: ∥P∥ → T, h: ∥P∥): When::of<P, T>(λ p => f(p)).val(holds := h) = f(h) {
+    When::of_cases<P, T>(λ p => f(p), λ w => w.val(holds := h) = f(h),
+        λ _ => refl,
+        λ fails => false_elim(unsquash_empty(squash_map(h, fails))))
+}
+
 theorem When::of_option<P: Decide, T>(f: P → T, same: (a, b: P) → f(a) = f(b), h: P): When::of<P, T>(f).option() = Some(f(h)) {
     When::of_cases<P, T>(f, λ w => w.option() = Some(f(h)),
         λ holds => j(same(holds, h), λ y _ => Some(f(holds)) = Some(y), refl),
@@ -195,3 +212,31 @@ theorem When::of_option<P: Decide, T>(f: P → T, same: (a, b: P) → f(a) = f(b
 theorem When::of_option_none<P: Decide, T>(f: P → T, fails: ¬P): When::of<P, T>(f).option() = None {
     When::option_none(When::of<P, T>(f), fails)
 }
+
+// ---------------------------------------------------------------------------
+// Registered `cs_grind` rules (docs/language/when-design.md §12).
+
+register def when_val_rules: GrindRule = grind_rule(name_of(When::val), Rewrite, [
+    name_of(When::val_present),
+    name_of(When::map_val),
+    name_of(When::restate_val),
+    name_of(When::of_squashed_val),
+]);
+
+register def when_present_rules: GrindRule = grind_rule(name_of(When::is_present), Rewrite, [
+    name_of(When::present_of_holds),
+    name_of(When::and_then_absent),
+]);
+
+register def when_holds_rules: GrindRule = grind_rule(name_of(When::is_present), Forward, [
+    name_of(When::holds_of_present),
+]);
+
+register def when_option_rules: GrindRule = grind_rule(name_of(When::option), Rewrite, [
+    name_of(When::option_val),
+    name_of(When::option_none),
+]);
+
+register def when_and_then_rules: GrindRule = grind_rule(name_of(When::and_then), Rewrite, [
+    name_of(When::and_then_present),
+]);

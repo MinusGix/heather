@@ -1083,9 +1083,9 @@ fn reflexivity() → Tac<Expr> {
             HEq(l, r) => defeq(Hd(l), Hd(r)).bind(λ same => match same {
                 False => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
                     fail("reflexivity: the two sides differ", [At(Hd(wl), Tried("the left side", "against the right")), At(Hd(wr), Tried("the right side", "against the left"))]))),
-                True => lookup("tactic::rfl").bind(λ c2 => match c2 {
+                True => lookup("logic::eq_rfl").bind(λ c2 => match c2 {
                     Refused(why) => fail("reflexivity: " ++ why, []),
-                    Accepted(rf) => focus(GoalInfo(w, g.locals), apply(Global(rf), fail("reflexivity: `rfl` has no premise", []))),
+                    Accepted(rf) => focus(GoalInfo(w, g.locals), apply(Global(rf), fail("reflexivity: `eq_rfl` has no premise", []))),
                 }),
             }),
             _ => fail("reflexivity: the goal is not an equation", [At(Hd(w), Tried("the goal", "not an equation"))]),

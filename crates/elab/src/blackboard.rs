@@ -225,6 +225,17 @@ struct Graph {
     /// spelling of their class's calls ([`Engine::variants`]), or the
     /// variants would nest `G(F(G(F(…))))` without end.
     cancel_made: Vec<NodeId>,
+    /// Representative nodes of `∥P∥` (`Type::Squash`) types: any two terms
+    /// of convertible `∥P∥` types are definitionally equal (`Just::Defn`),
+    /// so congruence across squashed proof arguments (`When::val`, `Vec::at`,
+    /// bounded APIs) fires automatically.
+    squash_reps: Vec<NodeId>,
+    /// General negations `e : P → False` (`(P_handle, e)`) and non-negation
+    /// hypotheses `(ty_handle, e)` seen in scope: if `fails : ¬P` meets
+    /// `h : P`, immediately close the branch via `Clash::False(fails(h))`
+    /// (e.g. an unreachable `When::Absent(fails)` arm when `P` is in scope).
+    negs: Vec<(u64, RExpr)>,
+    hyps: Vec<(u64, RExpr)>,
 }
 
 /// A shallow structural hash of a term: its form, a variable's index, and
@@ -266,6 +277,9 @@ impl Graph {
             cancel_laws: Vec::new(),
             cancelled: Vec::new(),
             cancel_made: Vec::new(),
+            squash_reps: Vec::new(),
+            negs: Vec::new(),
+            hyps: Vec::new(),
         }
     }
 
@@ -1227,6 +1241,17 @@ impl Engine<'_, '_> {
             Ok(v) => v,
             Err(_) => return,
         };
+        // Check whether this hypothesis satisfies any negation `¬P` already
+        // in scope (`fails(e) : False`), before dispatching on its shape.
+        if g.clash.is_none() {
+            for (neg_dom, neg_e) in &g.negs {
+                if self.host.defeq(run, &RExpr::Hd(ty), &RExpr::Hd(*neg_dom)).unwrap_or(false) {
+                    g.clash = Some(Clash::False(RExpr::App(Box::new(neg_e.clone()), Box::new(e.clone()))));
+                    return;
+                }
+            }
+        }
+        g.hyps.push((ty, e.clone()));
         match view {
             HeadView::Eq(l, r) => {
                 if let (Some(a), Some(b)) = (self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH)) {
@@ -1261,6 +1286,15 @@ impl Engine<'_, '_> {
                 {
                     g.diseqs.push(Diseq { a, b, proof: e.clone() });
                 }
+                if g.clash.is_none() {
+                    for (hyp_ty, hyp_e) in &g.hyps {
+                        if self.host.defeq(run, &RExpr::Hd(*hyp_ty), &RExpr::Hd(dom)).unwrap_or(false) {
+                            g.clash = Some(Clash::False(RExpr::App(Box::new(e.clone()), Box::new(hyp_e.clone()))));
+                            return;
+                        }
+                    }
+                }
+                g.negs.push((dom, e.clone()));
             }
             HeadView::Global(..) if depth > 0 => {
                 let mark = run.trail.len();
@@ -1320,6 +1354,23 @@ impl Engine<'_, '_> {
                 g.size.push(1);
                 g.edge.push(None);
                 g.ctor_of.push(None);
+                // Any two terms of convertible `∥P∥` (`Type::Squash`) types are
+                // definitionally equal (`TyView::Squash => Ok(())`); unify them
+                // on interning via `Just::Defn` (`refl`) so congruence ignores
+                // squashed proof arguments (`When::val`, `Vec::at`, ...).
+                if matches!(run.held(h), Ok((_, Held::Term(_, Type::Squash { .. }, _)))) {
+                    let mut merged = false;
+                    for &prev_id in &g.squash_reps {
+                        if self.host.defeq(run, &RExpr::Hd(h), &RExpr::Hd(g.nodes[prev_id].h)).unwrap_or(false) {
+                            self.union(g, id, prev_id, Just::Defn);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if !merged {
+                        g.squash_reps.push(id);
+                    }
+                }
                 id
             }
         };
@@ -1860,6 +1911,9 @@ impl Engine<'_, '_> {
                     trace!("    premise unproved by assumption");
                     return None;
                 }
+                continue;
+            }
+            if self.assumption(run, g, hole, pty) {
                 continue;
             }
             let Some(proof) = self.premise(run, g, pty) else {

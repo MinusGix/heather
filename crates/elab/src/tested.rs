@@ -640,6 +640,15 @@ impl Tested<'_> {
 const COERCED: &str = "__when_coerced";
 
 impl Tested<'_> {
+    /// If `got` is `When<T, P>`, return its value type `T`. Structural read
+    /// first, with no name lookup.
+    pub(crate) fn value_type_of_when(&self, cx: &Cx, got: &Type, lvl: &Level) -> Option<Type> {
+        let ind = self.when_of(cx, got)?;
+        let args = crate::gendefs::GeneratedDefs(self).instance_args(cx, &ind, got)?;
+        let value = args.first()?;
+        Some(Type::El { level: lvl.clone(), tm: Rc::clone(value) })
+    }
+
     /// A `When<T, P>` where a `T` is wanted (docs/language/when-design.md §5, stage
     /// 5): the value, with `P` found by `known`. Reached only from the
     /// checking fallback after inference, and only when the inferred type is
@@ -648,13 +657,10 @@ impl Tested<'_> {
     pub(crate) fn coerce(&self, cx: &Cx, e: &Expr, term: &heather_kernel::term::Term, got: &Type, expected: &Type, lvl: &Level) -> R<Option<heather_kernel::term::Term>> {
         // On every checking path that infers: the structural read first, as
         // for the tested call, and no name lookup.
-        let Some(ind) = self.when_of(cx, got) else { return Ok(None) };
         if self.is_when(cx, expected) {
             return Ok(None);
         }
-        let Some(args) = crate::gendefs::GeneratedDefs(self).instance_args(cx, &ind, got) else { return Ok(None) };
-        let Some(value) = args.first() else { return Ok(None) };
-        let value_ty = Type::El { level: lvl.clone(), tm: Rc::clone(value) };
+        let Some(value_ty) = self.value_type_of_when(cx, got, lvl) else { return Ok(None) };
         if !self.conv_types(cx, &value_ty, expected, lvl) {
             return Ok(None);
         }

@@ -1,0 +1,99 @@
+// Probes of the 2026-12-06 `When` ergonomics & tactics round
+// (docs/language/when-design.md §12, docs/library/data-structures-api-design.md §3):
+//
+// - `When::val` takes `holds: ∥P∥ := known`, so `.val` is definitionally
+//   proof-irrelevant (`refl`) for arbitrary `w` and arbitrary `P`.
+// - `blackboard.rs` (`cs_grind`) merges nodes of convertible `∥P∥` types via
+//   `Just::Defn`, so congruence ignores squashed proof arguments across
+//   `When::val` and any other `∥P∥`-taking function.
+// - `when.hthr`'s registered `GrindRule`s (`val_present`, `map_val`,
+//   `restate_val`, `of_squashed_val`, `present_of_holds`, `holds_of_present`)
+//   fire automatically under `cs_grind()`.
+// - Operator carrier selection unwraps `When<T, P>` to `T` so `w + 1` and
+//   `1 + w` resolve `+` at `T` and coerce `w` via `known`.
+//
+// Tests, not library: nothing outside `lib/_tests` imports this module.
+import logic;
+import bool;
+import nat;
+import option;
+import when;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Definitional proof irrelevance on `When::val`
+
+theorem val_irrel_plain<A, P>(w: When<A, P>, h1, h2: P): w.val(holds := h1) = w.val(holds := h2) { refl }
+
+theorem val_irrel_squashed<A, P>(w: When<A, P>, q1, q2: ∥P∥): w.val(holds := q1) = w.val(holds := q2) { refl }
+
+theorem val_irrel_mixed<A, P>(w: When<A, P>, h: P, q: ∥P∥): w.val(holds := h) = w.val(holds := q) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. `cs_grind` congruence across squashed proof arguments
+
+theorem grind_val_congr<A, B, P>(w1, w2: When<A, P>, f: A → B, eq: w1 = w2, h1, h2: P):
+    f(w1.val(holds := h1)) = f(w2.val(holds := h2)) {
+    by cs_grind()
+}
+
+theorem grind_val_congr_squashed<A, B, P>(w1, w2: When<A, P>, f: A → B, eq: w1 = w2, q1, q2: ∥P∥):
+    f(w1.val(holds := q1)) = f(w2.val(holds := q2)) {
+    by cs_grind()
+}
+
+theorem grind_general_squash_congr<A, B, P>(g: A → ∥P∥ → B, x, y: A, eq: x = y, q1, q2: ∥P∥):
+    g(x, q1) = g(y, q2) {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Registered `When` `GrindRule`s under `cs_grind()`
+
+theorem grind_val_present_via_eq<A, P>(w: When<A, P>, v: A, h1, h2: P, eq: w = Present(v, h1)):
+    w.val(holds := h2) = v {
+    by cs_grind()
+}
+
+theorem grind_map_val<A, B, P>(w: When<A, P>, f: A → B, h1, h2: P):
+    w.map(f).val(holds := h1) = f(w.val(holds := h2)) {
+    by cs_grind()
+}
+
+theorem grind_restate_val<A, P, Q>(w: When<A, P>, to: Q → P, from: P → Q, h1, h2: Q):
+    w.restate(to, from).val(holds := h1) = w.val(holds := to(h2)) {
+    by cs_grind()
+}
+
+theorem grind_of_squashed_val<P: Decide, A>(f: ∥P∥ → A, h1, h2: P):
+    When::of<P, A>(λ p => f(p)).val(holds := h1) = f(h2) {
+    by cs_grind()
+}
+
+theorem grind_present_of_holds<A, P>(w: When<A, P>, h: P): w.is_present() = True {
+    by cs_grind()
+}
+
+theorem grind_option_val<A, P>(w: When<A, P>, h1, h2: P): w.option() = Some(w.val(holds := h2)) {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Operator carrier unwrapping (`When<T, P>` in `w + 1`, `1 + w`)
+
+fn when_add_right<P>(w: When<Nat, P>, h: P) → Nat { w + 1 }
+
+fn when_add_left<P>(w: When<Nat, P>, h: P) → Nat { 1 + w }
+
+fn when_add_both<P, Q>(a: When<Nat, P>, b: When<Nat, Q>, hp: P, hq: Q) → Nat { a + b }
+
+theorem when_add_right_present<P>(h: P): when_add_right(Present(3, h), h) = 4 { refl }
+
+theorem when_add_left_present<P>(h: P): when_add_left(Present(3, h), h) = 4 { refl }
+
+theorem when_add_both_present<P, Q>(hp: P, hq: Q): when_add_both(Present(2, hp), Present(5, hq), hp, hq) = 7 { refl }
+
+// Negative control: without `P` in scope, `+` still resolves at `Nat`, and
+// Stage 5 coercion refuses with the `When` condition diagnostic.
+// expect-error: its condition must be known here
+fn when_add_missing_proof<P>(w: When<Nat, P>) → Nat { w + 1 }
