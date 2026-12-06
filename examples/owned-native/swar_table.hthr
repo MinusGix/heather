@@ -1,0 +1,122 @@
+// SwissTable-shaped `owned fn`s (lib/std/data/swiss_table.hthr's kernels,
+// over a key array instead of entries), compiled by `heather compile-owned`
+// (crates/cli/tests/native_owned.rs):
+//
+// - `find_key`: the triangular group probe with the 8-lane SWAR match scan
+//   written as a `while` loop directly inside it, not outlined into a
+//   helper (issues/owned-nested-loop-and-callee-fuel.md);
+// - `insert_key`: one step that lends two buffers `&mut` and calls two
+//   looping `owned fn`s and a variable-shift byte write: its reflected
+//   program, the caller and both helpers with their loops, is published
+//   and placed (it was past the host's read budget, and the replay of the
+//   run on the kernel's evaluator then ran out of fuel).
+//
+//     heather compile-owned swar_table.hthr find_key --run --arg 0x8080808080800580 --arg 0,0,0,0,0,0,0,0 --arg 3
+//     heather compile-owned swar_table.hthr insert_key --no-optimize --report --run --arg 0x8080808080808080 --arg zeros:8 --arg 3
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_count;
+import loop;
+import owned;
+
+// The tag of a key: its hash's low seven bits (a control byte below 0x80
+// is a full slot holding a key of that tag).
+owned fn key_tag(key: u64) → u64 { (key * 0x9e3779b97f4a7c15) >> 57 }
+
+// Lane `lane` of a control word set to `tag` (`set_ctrl_byte`, by a
+// variable shift).
+owned fn set_lane(w, lane, tag: u64) → u64 {
+    let sh: u64 = (lane & 7) << 3;
+    (w & ((0xff: u64) << sh.toNat()).complement()) | ((tag & 0xff) << sh.toNat())
+}
+
+// The slot holding `key`, `8 * ctrl.len()` where none does: each probed
+// group's lanes whose tag matches are scanned in an inner loop, lowest
+// first, and a group with an empty lane ends the probe.
+owned fn find_key(ctrl: List<u64>, keys: List<u64>, key: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    let mut found: u64 = ng << 3;
+    if ng != 0 {
+        let splat: u64 = key_tag(key) * 0x0101010101010101;
+        let mut g: u64 = (key >> 7) & (ng - 1);
+        let mut step: u64 = 0;
+        while step < ng decreases (ng - step).toNat() {
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            let x: u64 = w.bxor(splat);
+            let mut m: u64 = (((x & 0x7f7f7f7f7f7f7f7f) + 0x7f7f7f7f7f7f7f7f) | x).complement() & 0x8080808080808080;
+            let mut tries: u64 = 8;
+            let mut hit: u64 = ng << 3;
+            while 0 < m && 0 < tries decreases tries.toNat() {
+                tries := tries - 1;
+                let slot: u64 = (g << 3) + (m.ctz() >> 3);
+                if keys.nth(slot.toNat()).unwrap_or(0) == key {
+                    hit := slot;
+                    break;
+                }
+                m := m & (m - 1);
+            }
+            if hit < (ng << 3) {
+                found := hit;
+                break;
+            }
+            if (w & (w << 1).complement() & 0x8080808080808080) != 0 {
+                break;
+            }
+            step := step + 1;
+            g := (g + step) & (ng - 1);
+        }
+    }
+    found
+}
+
+// The first slot along `key`'s probe whose control byte is empty or
+// deleted (top bit set), `8 * ctrl.len()` where none is.
+owned fn find_free(ctrl: List<u64>, key: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    let mut found: u64 = ng << 3;
+    if ng != 0 {
+        let mut g: u64 = (key >> 7) & (ng - 1);
+        let mut step: u64 = 0;
+        while step < ng decreases (ng - step).toNat() {
+            let avail: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080) & 0x8080808080808080;
+            if avail != 0 {
+                found := (g << 3) + (avail.ctz() >> 3);
+                break;
+            }
+            step := step + 1;
+            g := (g + step) & (ng - 1);
+        }
+    }
+    found
+}
+
+// Insert `key`: 0 where it was present, 1 where it was written into a
+// free slot, 2 where the table is full.
+owned fn insert_key(ctrl: &mut List<u64>, keys: &mut List<u64>, key: u64) → u64 {
+    let cap: u64 = ctrl.len_u64() << 3;
+    let slot: u64 = find_key(ctrl, keys, key);
+    if slot < cap {
+        0
+    } else {
+        let free: u64 = find_free(ctrl, key);
+        if free < cap {
+            let g: u64 = free >> 3;
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            ctrl[g.toNat()] := set_lane(w, free & 7, key_tag(key));
+            keys[free.toNat()] := key;
+            1
+        } else {
+            2
+        }
+    }
+}
+
+// The meaning, by evaluation: key 3 stored in lane 5 of a one-group table
+// is found there, and an absent key is not.
+theorem find_lane5(): find_key([set_lane(0x8080808080808080, 5, key_tag(3))], [0, 0, 0, 0, 0, 3, 0, 0], 3) = 5 { refl }
+theorem find_absent(): find_key([0x8080808080808080], [0, 0, 0, 0, 0, 0, 0, 0], 3) = 8 { refl }
+theorem set_lane_5(): set_lane(0x8080808080808080, 5, 0x12) = 0x8080128080808080 { refl }

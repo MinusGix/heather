@@ -123,7 +123,7 @@ fn CSt::place_str(self s: CSt, tys: Nat → Type, strs: Strs(tys), ns: Names, ls
     }
 }
 
-fn prim_str(op: Prim) → String { match op { PAdd => " + ", PSub => " - ", PMul => " * ", PAnd => " & ", POr => " | ", PXor => " ^ ", PShl(_) => " << ", PShr(_) => " >> ", PRotr(_) => ".rotr", PUDiv => " / ", PURem => " % ", PCtz => ".ctz()", PClz => ".clz()", PPopcount => ".popcount()" } }
+fn prim_str(op: Prim) → String { match op { PAdd => " + ", PSub => " - ", PMul => " * ", PAnd => " & ", POr => " | ", PXor => " ^ ", PShl(_) => " << ", PShr(_) => " >> ", PRotr(_) => ".rotr", PUDiv => " / ", PURem => " % ", PCtz => ".ctz()", PClz => ".clz()", PPopcount => ".popcount()", PShlBy => " << ", PShrBy => " >> " } }
 
 // An operation, spelled: a shift or a rotation reads its first operand
 // alone and carries its amount.
@@ -134,6 +134,7 @@ fn op_str(op: Prim, la, lb: String) → String {
         PAnd => la ++ prim_str(op) ++ lb, POr => la ++ prim_str(op) ++ lb, PXor => la ++ prim_str(op) ++ lb,
         PUDiv => la ++ prim_str(op) ++ lb, PURem => la ++ prim_str(op) ++ lb,
         PCtz => la ++ prim_str(op), PClz => la ++ prim_str(op), PPopcount => la ++ prim_str(op),
+        PShlBy => la ++ prim_str(op) ++ lb, PShrBy => la ++ prim_str(op) ++ lb,
     }
 }
 

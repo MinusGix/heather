@@ -1,0 +1,47 @@
+// Shifts by a variable amount in `owned fn`s: `x << k.toNat()` and
+// `x >> k.toNat()`, where `k` is a word of `x`'s width, are Heather's
+// `BitVec::shift_left` and `shift_right` by `k`'s value: zero from the
+// width up. Each compiles to one `SHL`/`SHR r, CL` and the fix-up that
+// zeroes the answer where the count reaches 64 (x86 masks the count to six
+// bits; `function_ir_operation_x86`'s `ShlBy`/`ShrBy` rows), and a narrow
+// word shifts in its zero-extended 64-bit register and is read back at its
+// width. Each is compiled and certified by `heather compile-owned` with no
+// axiom:
+//
+//     heather compile-owned shifts.hthr set_byte --run --arg 0x1122334455667788 --arg 3 --arg 0xab
+//     heather compile-owned shifts.hthr shr_by --run --arg 0x8000000000000000 --arg 63
+import bool;
+import nat;
+import bitvec;
+import owned;
+
+// Lane `lane` (0..7) of a 64-bit SWAR word set to `tag`'s low byte: a
+// SwissTable control byte update (lib/std/data/swiss_table.hthr's
+// `set_ctrl_byte`) as one mask and one value, each shifted by the lane's
+// bit offset.
+owned fn set_byte(w, lane, tag: u64) → u64 {
+    let sh: u64 = (lane & 7) << 3;
+    let m: u64 = (0xff: u64) << sh.toNat();
+    (w & m.complement()) | ((tag & 0xff) << sh.toNat())
+}
+
+owned fn shl_by(x, k: u64) → u64 { x << k.toNat() }
+
+owned fn shr_by(x, k: u64) → u64 { x >> k.toNat() }
+
+// A narrow shift: the count is a byte too, and a count of 8 or more leaves
+// zero, as at every width.
+owned fn shl_by8(x, k: u8) → u8 { x << k.toNat() }
+
+owned fn shr_by32(x, k: u32) → u32 { x >> k.toNat() }
+
+// Both shifts in one expression, the count computed.
+owned fn field(x, lo, len: u64) → u64 { (x >> lo.toNat()) & ((1 << len.toNat()) - 1) }
+
+// The meaning is the source's, closed: what `--run` prints.
+theorem set_byte_lane3(): set_byte(0x1122334455667788, 3, 0xab) = 0x11223344ab667788 { refl }
+theorem shl_by_64(): shl_by(1, 64) = 0 { refl }
+theorem shr_by_63(): shr_by(0x8000000000000000, 63) = 1 { refl }
+theorem shl_by8_past(): shl_by8(0xff, 8) = 0 { refl }
+theorem shr_by32_past(): shr_by32(0xffffffff, 200) = 0 { refl }
+theorem field_mid(): field(0xabcd, 4, 8) = 0xbc { refl }

@@ -903,6 +903,12 @@ fn shift_prim(sn: ShiftName, n, k: Nat) → Option<Prim> {
     }
 }
 
+// The `Prim` of a shift by a variable amount: only `<<` and `>>`; a rotation
+// by a variable amount is not a single node on any machine word.
+fn shift_by_prim(sn: ShiftName) → Option<Prim> {
+    match sn { NShl => Some(PShlBy), NShr => Some(PShrBy), NRotr => None, NRotl => None, NNot => None, NCount(_) => None }
+}
+
 // ---------------------------------------------------------------------------
 // Returned-view (`→ &{…} T`) conversion to `body::Origin`
 
@@ -2141,6 +2147,60 @@ fn reflect_cast(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, xh: Handle, 
     match rx.shape {
         SWord(_) => pure(rv_plain(rx.env.emit(Stmt::Cast(rx.var, w), SWord(w)), Loc(0), SWord(w))),
         SNamed(_) => fail("`owned`: a width conversion of a value that is not a word", []),
+    }
+}
+
+// The word `k` of a handle that is `k.toNat()`.
+fn word_of_to_nat(h: Handle) → Tac<Option<Handle>> {
+    let v <- view(h);
+    match v {
+        HGlobal(_, gn, args) => match str_same(base_name(gn), "toNat") {
+            True => match args { Cons(inner, Nil) => pure(Some(inner)), _ => pure(None) },
+            False => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// A shift by a variable amount, `x << k.toNat()` or `x >> k.toNat()`: the
+// count is a word `k` of `x`'s own width, and the shift reads it as its
+// second operand (`PShlBy`, `PShrBy`), meaning the shift by `k`'s value,
+// zero from the width up as `BitVec::shift_left` is. A count at another
+// width, or a natural that is not a word's `toNat`, is refused: the
+// reflected shift must be the source's term, and a cast would not be.
+fn reflect_shift_by(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, gn: String, sn: ShiftName, ah, kh: Handle) → Tac<ReflectedVal> {
+    let msg = "`owned`: the amount of `" ++ gn ++ "` must be a constant (`x >> 3`) or a word's `toNat` at the shifted word's width (`x >> k.toNat()`)";
+    match shift_by_prim(sn) {
+        None => fail("`owned`: the amount of `" ++ gn ++ "` must be a constant; only `<<` and `>>` shift by a variable amount", []),
+        Some(op) => {
+            let ok <- word_of_to_nat(kh);
+            match ok {
+                None => fail(msg, []),
+                Some(kw) => {
+                    let ra <- go(e, ah);
+                    let rk <- go(ra.env, kw);
+                    match ra.shape {
+                        SWord(wd) => match wd {
+                            WBits(n) => match rk.shape {
+                                SWord(wk) => match wk {
+                                    WBits(m) => match n.same(m) {
+                                        True => {
+                                            let pushed = rk.env.locs.len() - ra.env.locs.len();
+                                            pure(rv_plain(rk.env.emit(Stmt::Op(op, ra.var.shift(pushed), rk.var), ra.shape), Loc(0), ra.shape))
+                                        },
+                                        False => fail(msg, []),
+                                    },
+                                    WNat => fail(msg, []),
+                                },
+                                SNamed(_) => fail(msg, []),
+                            },
+                            WNat => fail("`owned`: `" ++ gn ++ "` on a natural; shifts and rotations are on fixed-width words", []),
+                        },
+                        SNamed(_) => fail("`owned`: `" ++ gn ++ "` on a value that is not a word", []),
+                    }
+                },
+            }
+        },
     }
 }
 
@@ -5309,7 +5369,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                     Cons(ah, Cons(kh, Nil)) => {
                                         let ok <- nat_of_handle(80, kh);
                                         match ok {
-                                            None => fail("`owned`: the amount of `" ++ gn ++ "` must be a constant (`x >> 3`); a variable amount is not supported", []),
+                                            None => reflect_shift_by(go, e, gn, sn, ah, kh),
                                             Some(k) => {
                                                 let ra <- reflect_expr(f, e, ah);
                                                 match ra.shape {
@@ -5587,7 +5647,8 @@ fn qk_prim(code, k: Nat) → Prim {
     match code { Zero => PAdd, Succ(c1) => match c1 { Zero => PSub, Succ(c2) => match c2 { Zero => PMul, Succ(c3) => match c3 { Zero => PAnd,
         Succ(c4) => match c4 { Zero => POr, Succ(c5) => match c5 { Zero => PXor, Succ(c6) => match c6 { Zero => PShl(k),
         Succ(c7) => match c7 { Zero => PShr(k), Succ(c8) => match c8 { Zero => PRotr(k), Succ(c9) => match c9 { Zero => PUDiv, Succ(c10) => match c10 { Zero => PURem,
-        Succ(c11) => match c11 { Zero => PCtz, Succ(c12) => match c12 { Zero => PClz, Succ(_) => PPopcount } } } } } } } } } } } } }
+        Succ(c11) => match c11 { Zero => PCtz, Succ(c12) => match c12 { Zero => PClz, Succ(c13) => match c13 { Zero => PPopcount,
+        Succ(c14) => match c14 { Zero => PShlBy, Succ(_) => PShrBy } } } } } } } } } } } } } } }
 }
 fn qk_op(op: Prim, a, b: Var) → Stmt { Stmt::Op(op, a, b) }
 fn qk_lit(w: Width, n: Nat) → Stmt { Stmt::Lit(w, n) }
@@ -5841,9 +5902,9 @@ fn q_place(q: QRefs, p: Place) → Expr {
 
 fn q_mode(q: QRefs, m: Mode) → Expr { match m { Reading => Global(q.mread), Writing => Global(q.mwrite) } }
 
-fn prim_code(p: Prim) → Nat { match p { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8, PUDiv => 9, PURem => 10, PCtz => 11, PClz => 12, PPopcount => 13 } }
+fn prim_code(p: Prim) → Nat { match p { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8, PUDiv => 9, PURem => 10, PCtz => 11, PClz => 12, PPopcount => 13, PShlBy => 14, PShrBy => 15 } }
 
-fn prim_amount(p: Prim) → Nat { match p { PShl(k) => k, PShr(k) => k, PRotr(k) => k, PAdd => 0, PSub => 0, PMul => 0, PAnd => 0, POr => 0, PXor => 0, PUDiv => 0, PURem => 0, PCtz => 0, PClz => 0, PPopcount => 0 } }
+fn prim_amount(p: Prim) → Nat { match p { PShl(k) => k, PShr(k) => k, PRotr(k) => k, PAdd => 0, PSub => 0, PMul => 0, PAnd => 0, POr => 0, PXor => 0, PUDiv => 0, PURem => 0, PCtz => 0, PClz => 0, PPopcount => 0, PShlBy => 0, PShrBy => 0 } }
 
 fn q_prim(q: QRefs, p: Prim) → Expr { ap2(Global(q.pprim), NatLit(prim_code(p)), NatLit(prim_amount(p))) }
 

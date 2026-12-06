@@ -379,6 +379,32 @@ theorem set_ctrl_byte_eq_at7(w, b: u64): set_ctrl_byte(w, 7, b) = set_ctrl_byte_
         cong_fn(λ (v: u64) => (w & ((0xff: u64) << 56).complement()) | v, ev))
 }
 
+// `set_ctrl_byte` reads only the lane's low three bits: it is
+// `set_ctrl_byte_bits` at them.
+fn set_ctrl_byte_bits(w, b0, b1, b2, b: u64) → u64 {
+    let c0 = 0 - b0;
+    let c1 = 0 - b1;
+    let c2 = 0 - b2;
+    let v = mux_shl32(mux_shl16(mux_shl8(b & 0xff, c0), c1), c2);
+    let m = mux_shl32(mux_shl16(mux_shl8(0xff, c0), c1), c2);
+    (w & m.complement()) | v
+}
+
+theorem low3_bit0(lane: u64): ((lane & 7) & 1) = (lane & 1) { by bv_decide() }
+theorem low3_bit1(lane: u64): (((lane & 7) >> 1) & 1) = ((lane >> 1) & 1) { by bv_decide() }
+theorem low3_bit2(lane: u64): (((lane & 7) >> 2) & 1) = ((lane >> 2) & 1) { by bv_decide() }
+
+theorem set_ctrl_byte_low3(w, lane, tag: u64): set_ctrl_byte(w, lane & 7, tag) = set_ctrl_byte(w, lane, tag) {
+    let e1: (set_ctrl_byte(w, lane & 7, tag) = set_ctrl_byte_bits(w, lane & 1, ((lane & 7) >> 1) & 1, ((lane & 7) >> 2) & 1, tag)) =
+        cong_fn(λ (x: u64) => set_ctrl_byte_bits(w, x, ((lane & 7) >> 1) & 1, ((lane & 7) >> 2) & 1, tag), low3_bit0(lane));
+    let e2: (set_ctrl_byte_bits(w, lane & 1, ((lane & 7) >> 1) & 1, ((lane & 7) >> 2) & 1, tag) =
+        set_ctrl_byte_bits(w, lane & 1, (lane >> 1) & 1, ((lane & 7) >> 2) & 1, tag)) =
+        cong_fn(λ (x: u64) => set_ctrl_byte_bits(w, lane & 1, x, ((lane & 7) >> 2) & 1, tag), low3_bit1(lane));
+    let e3: (set_ctrl_byte_bits(w, lane & 1, (lane >> 1) & 1, ((lane & 7) >> 2) & 1, tag) = set_ctrl_byte(w, lane, tag)) =
+        cong_fn(λ (x: u64) => set_ctrl_byte_bits(w, lane & 1, (lane >> 1) & 1, x, tag), low3_bit2(lane));
+    trans(e1, trans(e2, e3))
+}
+
 theorem set_ctrl_byte_eq_at(w, b: u64, lane: Nat, lt: lane < 8):
     set_ctrl_byte(w, BitVec::ofNat(lane), b) = set_ctrl_byte_at(w, b, lane)
 {
