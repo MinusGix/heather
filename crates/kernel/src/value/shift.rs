@@ -30,10 +30,11 @@ use crate::level::Level;
 use crate::term::{Branches, LocalCtx, Motives, Term, Type};
 
 use super::{
-    BitTy, CaseElim, Elim, ElimCodeTmElim, ElimCodeTyElim, ElimIWfElim, ElimNatElim,
-    ElimSquashElim, ElimWElim, ElimWfElim, Env, Head, JElim, LetBoxTmElim, LetBoxTyElim, PairAnn,
-    PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VCorec, VIWfSig, VMSig, VNeTy, VNeutral,
-    VSubst, VTmIWf, VTmM, VTy, Val, ValueArena,
+    BitFoldVal, BitRunVal, BitTy, CaseElim, CorecVal, Elim, ElimCodeTmElim, ElimCodeTyElim,
+    ElimIWfElim, ElimNatElim, ElimSquashElim, ElimWElim, ElimWfElim, Env, Head, JElim,
+    LetBoxTmElim, LetBoxTyElim, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, SupVal, SupfVal, TmClo,
+    TmCloView, TyClo, TyCloView, VCorec, VIWfSig, VMSig, VNeTy, VNeutral, VSubst, VTmIWf, VTmM,
+    VTy, Val, ValueArena,
 };
 
 /// How far to weaken: `univs` new universe variables, `globals` new global
@@ -112,13 +113,22 @@ fn shift_sum_ann<'v>(a: &'v SumAnn<'v>, o: Outer<'v>) -> &'v SumAnn<'v> {
     })
 }
 
-fn pair_ann<'v>(a: PairAnn<'v>, o: Outer<'v>) -> PairAnn<'v> {
-    match a {
-        PairAnn::None => PairAnn::None,
-        PairAnn::Components(s) => PairAnn::Components(shift_sig_ann(s, o)),
+fn pair_ann<'v>(a: Option<&'v PairAnn<'v>>, o: Outer<'v>) -> Option<&'v PairAnn<'v>> {
+    a.map(|a| o.arena.pair_ann(match a {
+        PairAnn::Components(s) => PairAnn::Components(SigAnn {
+            fst_level: level(&s.fst_level, o),
+            snd_level: level(&s.snd_level, o),
+            fst_ty: ty_clo(s.fst_ty, o),
+            snd_ty: ty_clo(s.snd_ty, o),
+        }),
         PairAnn::Checked(ty) => PairAnn::Checked(ty_clo(ty, o)),
-        PairAnn::Synthesized(s) => PairAnn::Synthesized(shift_sig_ann(s, o)),
-    }
+        PairAnn::Synthesized(s) => PairAnn::Synthesized(SigAnn {
+            fst_level: level(&s.fst_level, o),
+            snd_level: level(&s.snd_level, o),
+            fst_ty: ty_clo(s.fst_ty, o),
+            snd_ty: ty_clo(s.snd_ty, o),
+        }),
+    }))
 }
 
 fn sum_ann_ref<'v>(a: SumAnnRef<'v>, o: Outer<'v>) -> SumAnnRef<'v> {
@@ -189,10 +199,10 @@ pub fn tm_clo<'v>(c: &'v TmClo<'v>, o: Outer<'v>) -> &'v TmClo<'v> {
     if o.is_none() {
         return c;
     }
-    o.arena.tm(match c {
-        TmClo::Syn { env: e, body, .. } => TmClo::syn(env(e, o), tm_syn(body, o)),
-        TmClo::Val(v) => TmClo::val(val(v, o)),
-        TmClo::Elim { head, elim, .. } => {
+    o.arena.tm(match c.view() {
+        TmCloView::Syn { env: e, body } => TmClo::syn(env(e, o), tm_syn(body, o)),
+        TmCloView::Val(v) => TmClo::val(val(v, o)),
+        TmCloView::Elim { head, elim } => {
             TmClo::elim(tm_clo(head, o), o.arena.elim_cell(elimination(elim, o)))
         }
     })
@@ -202,13 +212,13 @@ pub fn ty_clo<'v>(c: &'v TyClo<'v>, o: Outer<'v>) -> &'v TyClo<'v> {
     if o.is_none() {
         return c;
     }
-    o.arena.ty(match c {
-        TyClo::Syn { env: e, body, .. } => TyClo::new(env(e, o), ty_syn(body, o)),
-        TyClo::Val(v) => TyClo::val(vty(v, o)),
-        TyClo::Vec { level: l, elem, len, .. } => {
+    o.arena.ty(match c.view() {
+        TyCloView::Syn { env: e, body } => TyClo::new(env(e, o), ty_syn(body, o)),
+        TyCloView::Val(v) => TyClo::val(vty(v, o)),
+        TyCloView::Vec { level: l, elem, len } => {
             return o.arena.ty_vec(level(l, o), ty_clo(elem, o), tm_clo(len, o));
         }
-        TyClo::El { level: l, tm, .. } => {
+        TyCloView::El { level: l, tm } => {
             return o.arena.ty_el(level(l, o), tm_clo(tm, o));
         }
     })
@@ -221,15 +231,15 @@ pub fn reenv_ty<'v>(c: &'v TyClo<'v>, o: Outer<'v>) -> &'v TyClo<'v> {
     if o.is_none() {
         return c;
     }
-    match c {
-        TyClo::Syn { env: e, body, .. } => {
+    match c.as_syn() {
+        Some((e, body)) => {
             debug_assert!(
                 o.globals == 0 || e.gshift() == 0,
                 "a body under a global binder is materialized (design §4)"
             );
             o.arena.ty(TyClo::new(env(e, o), Rc::clone(body)))
         }
-        _ => ty_clo(c, o),
+        None => ty_clo(c, o),
     }
 }
 
@@ -237,15 +247,15 @@ pub fn reenv_tm<'v>(c: &'v TmClo<'v>, o: Outer<'v>) -> &'v TmClo<'v> {
     if o.is_none() {
         return c;
     }
-    match c {
-        TmClo::Syn { env: e, body, .. } => {
+    match c.as_syn() {
+        Some((e, body)) => {
             debug_assert!(
                 o.globals == 0 || e.gshift() == 0,
                 "a body under a global binder is materialized (design §4)"
             );
             o.arena.tm(TmClo::syn(env(e, o), Rc::clone(body)))
         }
-        _ => tm_clo(c, o),
+        None => tm_clo(c, o),
     }
 }
 
@@ -508,16 +518,16 @@ pub fn vty<'v>(v: &'v VTy<'v>, o: Outer<'v>) -> &'v VTy<'v> {
             VTy::CtxPi { level: level(l, o), body: ty_clo(body, o) }
         }
         VTy::TyPi { ctx, arg_level, body_level, body } => VTy::TyPi {
-            ctx: ctx_syn(ctx, o),
+            ctx: Box::new(ctx_syn(ctx, o)),
             arg_level: level(arg_level, o),
             body_level: level(body_level, o),
             body: ty_clo(body, o),
         },
         VTy::CodeTy { ctx, level: l } => {
-            VTy::CodeTy { ctx: ctx_syn(ctx, o), level: level(l, o) }
+            VTy::CodeTy { ctx: Box::new(ctx_syn(ctx, o)), level: level(l, o) }
         }
         VTy::CodeTm { ctx, ty, level: l } => VTy::CodeTm {
-            ctx: ctx_syn(ctx, o),
+            ctx: Box::new(ctx_syn(ctx, o)),
             ty: ty_syn(ty, o),
             level: level(l, o),
         },
@@ -626,18 +636,18 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
         // The element type's injections are values in the same two outer
         // namespaces, so a shifted run gets a shifted [`BitTy`]; sharing the
         // memoized one would keep the unshifted injections.
-        Val::BitRun { level: l, ty, width, bits, tail_len, tail } => Val::BitRun {
-            level: level(l, o),
+        Val::BitRun(b) => o.arena.bit_run(BitRunVal {
+            level: level(&b.level, o),
             ty: o.arena.bit_ty(BitTy {
-                elem: ty_clo(ty.elem, o),
-                zero: tm_clo(ty.zero, o),
-                one: tm_clo(ty.one, o),
+                elem: ty_clo(b.ty.elem, o),
+                zero: tm_clo(b.ty.zero, o),
+                one: tm_clo(b.ty.one, o),
             }),
-            width: *width,
-            bits: *bits,
-            tail_len: tm_clo(tail_len, o),
-            tail: tm_clo(tail, o),
-        },
+            width: b.width,
+            bits: b.bits,
+            tail_len: tm_clo(b.tail_len, o),
+            tail: tm_clo(b.tail, o),
+        }),
         Val::NatSync { program, tail, elim } => Val::NatSync {
             program: Rc::clone(program),
             tail: tm_clo(tail, o),
@@ -645,13 +655,13 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
         },
         // The class is pure data — a table of bits and state indices — so it
         // is shared; everything scoped is shifted.
-        Val::BitFold { program, tail, elim, class, apps } => Val::BitFold {
-            program: Rc::clone(program),
-            tail: tm_clo(tail, o),
-            elim: o.arena.elim_cell(elimination(elim, o)),
-            class: Rc::clone(class),
-            apps: Rc::new(apps.iter().map(|e| o.arena.elim_cell(elimination(e, o))).collect()),
-        },
+        Val::BitFold(bf) => Val::BitFold(Box::new(BitFoldVal {
+            program: Rc::clone(&bf.program),
+            tail: tm_clo(bf.tail, o),
+            elim: o.arena.elim_cell(elimination(bf.elim, o)),
+            class: Rc::clone(&bf.class),
+            apps: Rc::new(bf.apps.iter().map(|e| o.arena.elim_cell(elimination(e, o))).collect()),
+        })),
         Val::Refl { level: l, ty, tm } => Val::Refl {
             level: level(l, o),
             ty: ty_clo(ty, o),
@@ -679,37 +689,37 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
         Val::Inr { ann, val: v } => {
             Val::Inr { ann: sum_ann_ref(*ann, o), val: tm_clo(v, o) }
         }
-        Val::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Val::Sup {
-            shape_level: level(shape_level, o),
-            pos_level: level(pos_level, o),
-            shape_ty: ty_clo(shape_ty, o),
-            pos_ty: ty_clo(pos_ty, o),
-            label: tm_clo(label, o),
-            children: tm_clo(children, o),
-        },
-        Val::Supf { level: l, shape, arity, label, children } => Val::Supf {
-            level: level(l, o),
-            shape: ty_clo(shape, o),
-            arity: tm_clo(arity, o),
-            label: tm_clo(label, o),
-            children: tm_clo(children, o),
-        },
+        Val::Sup(s) => o.arena.sup(SupVal {
+            shape_level: level(&s.shape_level, o),
+            pos_level: level(&s.pos_level, o),
+            shape_ty: ty_clo(s.shape_ty, o),
+            pos_ty: ty_clo(s.pos_ty, o),
+            label: tm_clo(s.label, o),
+            children: tm_clo(s.children, o),
+        }),
+        Val::Supf(s) => o.arena.supf(SupfVal {
+            level: level(&s.level, o),
+            shape: ty_clo(s.shape, o),
+            arity: tm_clo(s.arity, o),
+            label: tm_clo(s.label, o),
+            children: tm_clo(s.children, o),
+        }),
         Val::Supi { sig, label, children } => Val::Supi {
             sig: iwf_sig(sig, o),
             label: tm_clo(label, o),
             children: tm_clo(children, o),
         },
-        Val::Corec { sig, coalg, index, seed } => Val::Corec {
-            sig: m_sig(sig, o),
+        Val::Corec(c) => o.arena.corec(CorecVal {
+            sig: m_sig(&c.sig, o),
             coalg: Rc::new(VCorec {
-                carrier_level: level(&coalg.carrier_level, o),
-                carrier: ty_clo(coalg.carrier, o),
-                step: tm_clo(coalg.step, o),
-                env: env(&coalg.env, o),
+                carrier_level: level(&c.coalg.carrier_level, o),
+                carrier: ty_clo(c.coalg.carrier, o),
+                step: tm_clo(c.coalg.step, o),
+                env: env(&c.coalg.env, o),
             }),
-            index: tm_clo(index, o),
-            seed: tm_clo(seed, o),
-        },
+            index: tm_clo(c.index, o),
+            seed: tm_clo(c.seed, o),
+        }),
         Val::WfIh { elim, label, children } => Val::WfIh {
             elim: o.arena.elim_cell(elimination(elim, o)),
             label: tm_clo(label, o),
@@ -745,7 +755,7 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
             body: shift_under(body, o, 0, 1),
         },
         Val::TyLam { ctx, arg_level, body_level, body } => Val::TyLam {
-            ctx: ctx_syn(ctx, o),
+            ctx: Box::new(ctx_syn(ctx, o)),
             arg_level: level(arg_level, o),
             body_level: level(body_level, o),
             body: shift_under(body, o, 0, 1),
@@ -760,8 +770,8 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
 /// binders of its own while its **environment** does not: the body shifts
 /// above the cutoff, the environment shifts in full.
 fn shift_under<'v>(c: &'v TmClo<'v>, o: Outer<'v>, cu: u32, cg: u32) -> &'v TmClo<'v> {
-    match c {
-        TmClo::Syn { env: e, body, .. } => o.arena.tm(TmClo::syn(
+    match c.as_syn() {
+        Some((e, body)) => o.arena.tm(TmClo::syn(
             {
                 debug_assert!(
                     cg == 0 || o.globals == 0 || e.gshift() == 0,
@@ -776,6 +786,6 @@ fn shift_under<'v>(c: &'v TmClo<'v>, o: Outer<'v>, cu: u32, cg: u32) -> &'v TmCl
         )),
         // Not a syntactic closure: nothing is under the binder, so the
         // ordinary map applies.
-        _ => tm_clo(c, o),
+        None => tm_clo(c, o),
     }
 }

@@ -353,7 +353,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 VTy::TyPi { ctx: ca, arg_level: aa, body_level: ba, body },
                 Type::TyPi { ctx: cb, arg_level: ab, body_level: bb, body: b2 },
             ) => {
-                if ca != &**cb {
+                if &**ca != &**cb {
                     return bad("(U:Typ)⇒ index context");
                 }
                 self.lev(aa, ab, "(U:Typ)⇒ arg level")?;
@@ -365,7 +365,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 VTy::CodeTy { ctx: ca, level: la },
                 Type::CodeTy { ctx: cb, level: lb },
             ) => {
-                if ca != cb {
+                if &**ca != cb {
                     return bad("□(Δ ⊢ Ty l) context");
                 }
                 self.lev(la, lb, "□(Δ ⊢ Ty l) level")
@@ -374,7 +374,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 VTy::CodeTm { ctx: ca, ty: ta, level: la },
                 Type::CodeTm { ctx: cb, ty: tb, level: lb },
             ) => {
-                if ca != cb || ta != tb {
+                if &**ca != cb || ta != tb {
                     return bad("□(Δ ⊢ T @ l) context/type");
                 }
                 self.lev(la, lb, "□(Δ ⊢ T @ l) level")
@@ -540,9 +540,9 @@ impl<'a, 'v> Agree<'a, 'v> {
             // rule itself produces, so the pair arm below compares them
             // through `lazy_ty` rather than syntactically: this arm is where
             // "the rule's own annotations" (§3.3) is put to the test.
-            (Val::BitRun { level, ty, width, bits, tail_len, tail }, Term::Pair { .. }) => {
+            (Val::BitRun(br), Term::Pair { .. }) => {
                 let pair = self.arena.val(Val::bit_run_unpack(
-                    self.arena, level, ty, *width, *bits, tail_len, tail,
+                    self.arena, &br.level, br.ty, br.width, br.bits, br.tail_len, br.tail,
                 ));
                 self.tm(&pair, &w, gamma, depth)
             }
@@ -554,8 +554,10 @@ impl<'a, 'v> Agree<'a, 'v> {
             }
             (
                 Val::Pair {
-                    ann: PairAnn::Components(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty })
-                        | PairAnn::Synthesized(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }),
+                    ann: Some(
+                        PairAnn::Components(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty })
+                        | PairAnn::Synthesized(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty })
+                    ),
                     fst,
                     snd,
                 },
@@ -580,7 +582,7 @@ impl<'a, 'v> Agree<'a, 'v> {
             //
             // Checked introductions keep their annotation lazily as a `TyClo`
             // without unfolding it during evaluation, matching `reduce.rs`.
-            (Val::Pair { ann: PairAnn::None, fst, snd }, Term::PairAt { ty: None, fst: f2, snd: s2 }) => {
+            (Val::Pair { ann: None, fst, snd }, Term::PairAt { ty: None, fst: f2, snd: s2 }) => {
                 self.lazy_tm(fst, f2, gamma, d)?;
                 self.lazy_tm(snd, s2, gamma, d)
             }
@@ -589,7 +591,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(val, v2, gamma, d)
             }
             (
-                Val::Pair { ann: PairAnn::Checked(a_ty), fst, snd },
+                Val::Pair { ann: Some(PairAnn::Checked(a_ty)), fst, snd },
                 Term::PairAt { ty: Some(ty), fst: f2, snd: s2 },
             ) => {
                 self.lazy_ty(a_ty, ty, gamma, d)?;
@@ -632,7 +634,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(val, v2, gamma, d)
             }
             (
-                Val::Sup { shape_level: a1, pos_level: a2, shape_ty, pos_ty, label, children },
+                Val::Sup(s),
                 Term::Sup {
                     shape_level: b1,
                     pos_level: b2,
@@ -642,22 +644,22 @@ impl<'a, 'v> Agree<'a, 'v> {
                     children: c2,
                 },
             ) => {
-                self.lev(a1, b1, "sup shape level")?;
-                self.lev(a2, b2, "sup pos level")?;
-                self.lazy_ty(shape_ty, s2, gamma, d)?;
-                self.under_ty(pos_ty, p2, gamma, 1, d)?;
-                self.lazy_tm(label, l2, gamma, d)?;
-                self.lazy_tm(children, c2, gamma, d)
+                self.lev(&s.shape_level, b1, "sup shape level")?;
+                self.lev(&s.pos_level, b2, "sup pos level")?;
+                self.lazy_ty(s.shape_ty, s2, gamma, d)?;
+                self.under_ty(s.pos_ty, p2, gamma, 1, d)?;
+                self.lazy_tm(s.label, l2, gamma, d)?;
+                self.lazy_tm(s.children, c2, gamma, d)
             }
             (
-                Val::Supf { level: a, shape, arity, label, children },
+                Val::Supf(s),
                 Term::Supf { level: b, shape: s2, arity: n2, label: l2, children: c2 },
             ) => {
-                self.lev(a, b, "sup_f level")?;
-                self.lazy_ty(shape, s2, gamma, d)?;
-                self.under_tm(arity, n2, gamma, 1, d)?;
-                self.lazy_tm(label, l2, gamma, d)?;
-                self.lazy_tm(children, c2, gamma, d)
+                self.lev(&s.level, b, "sup_f level")?;
+                self.lazy_ty(s.shape, s2, gamma, d)?;
+                self.under_tm(s.arity, n2, gamma, 1, d)?;
+                self.lazy_tm(s.label, l2, gamma, d)?;
+                self.lazy_tm(s.children, c2, gamma, d)
             }
 
             (
@@ -669,15 +671,15 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(children, cs2, gamma, d)
             }
             (
-                Val::Corec { sig, coalg, index, seed },
+                Val::Corec(c),
                 Term::Corec { sig: sig2, carrier_level, carrier, step, index: i2, seed: x2 },
             ) => {
-                self.m_sig(sig, sig2, gamma, d)?;
-                self.lev(&coalg.carrier_level, carrier_level, "corec carrier level")?;
-                self.under_ty(coalg.carrier, carrier, gamma, 1, d)?;
-                self.under_tm(coalg.step, step, gamma, 2, d)?;
-                self.lazy_tm(index, i2, gamma, d)?;
-                self.lazy_tm(seed, x2, gamma, d)
+                self.m_sig(&c.sig, sig2, gamma, d)?;
+                self.lev(&c.coalg.carrier_level, carrier_level, "corec carrier level")?;
+                self.under_ty(c.coalg.carrier, carrier, gamma, 1, d)?;
+                self.under_tm(c.coalg.step, step, gamma, 2, d)?;
+                self.lazy_tm(c.index, i2, gamma, d)?;
+                self.lazy_tm(c.seed, x2, gamma, d)
             }
 
             // -- functions: the closure case of the adequacy relation --
@@ -731,7 +733,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 Val::TyLam { ctx: ca, arg_level: aa, body_level: ba, body },
                 Term::TyLam { ctx: cb, arg_level: ab, body_level: bb, body: b2 },
             ) => {
-                if ca != cb {
+                if &**ca != cb {
                     return bad("Λ(U) index context");
                 }
                 self.lev(aa, ab, "Λ(U) arg level")?;

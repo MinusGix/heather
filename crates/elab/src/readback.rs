@@ -275,8 +275,8 @@ impl<'v, 'g> Readback<'v, 'g> {
             Val::SRefl { level, ty, tm } => Term::SRefl { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Squash { level, ty, tm } => Term::Squash { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Pair { ann, fst, snd } => match ann {
-                PairAnn::None => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
-                PairAnn::Components(ann) => Term::Pair {
+                None => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
+                Some(PairAnn::Components(ann)) => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -284,12 +284,12 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Checked(ty) => Term::PairAt {
+                Some(PairAnn::Checked(ty)) => Term::PairAt {
                     ty: Some(self.ty(ty, 0)?),
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Synthesized(ann) if self.convertible => Term::Pair {
+                Some(PairAnn::Synthesized(ann)) if self.convertible => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -297,7 +297,7 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Synthesized(_) => return None,
+                Some(PairAnn::Synthesized(_)) => return None,
             },
             Val::Inl { ann, val } => match ann {
                 SumAnnRef::None => Term::InlAt { ty: None, val: self.tm(val, 0)? },
@@ -350,42 +350,42 @@ impl<'v, 'g> Readback<'v, 'g> {
                     _ => return None,
                 }
             }
-            Val::BitRun { level, ty, width, bits, tail_len, tail } if self.convertible => {
+            Val::BitRun(br) if self.convertible => {
                 // When the residual length is zero (`Vec(T, 0) ≡ Unit`), any
                 // tail — forced `Triv` or an unforced thunk of type `Unit` —
                 // converts to `Triv` by `Unit`-η, so the whole run is `VecLit`.
-                let empty_tail = match self.tm(tail_len, 0).as_deref() {
+                let empty_tail = match self.tm(br.tail_len, 0).as_deref() {
                     Some(Term::Zero) => true,
                     Some(Term::NatLit(n)) if n.is_zero() => true,
-                    _ => matches!(self.tm(tail, 0).as_deref(), Some(Term::Triv { .. })),
+                    _ => matches!(self.tm(br.tail, 0).as_deref(), Some(Term::Triv { .. })),
                 };
                 if empty_tail {
                     Term::VecLit {
-                        level: level.clone(),
-                        elem: self.ty(ty.elem, 0)?,
-                        zero: self.tm(ty.zero, 0)?,
-                        one: self.tm(ty.one, 0)?,
-                        width: *width,
-                        bits: *bits,
+                        level: br.level.clone(),
+                        elem: self.ty(br.ty.elem, 0)?,
+                        zero: self.tm(br.ty.zero, 0)?,
+                        one: self.tm(br.ty.one, 0)?,
+                        width: br.width,
+                        bits: br.bits,
                     }
                 } else {
                     return None;
                 }
             }
-            Val::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Term::Sup {
-                shape_level: shape_level.clone(),
-                pos_level: pos_level.clone(),
-                shape_ty: self.ty(shape_ty, 0)?,
-                pos_ty: self.ty(pos_ty, 1)?,
-                label: self.tm(label, 0)?,
-                children: self.tm(children, 0)?,
+            Val::Sup(s) => Term::Sup {
+                shape_level: s.shape_level.clone(),
+                pos_level: s.pos_level.clone(),
+                shape_ty: self.ty(s.shape_ty, 0)?,
+                pos_ty: self.ty(s.pos_ty, 1)?,
+                label: self.tm(s.label, 0)?,
+                children: self.tm(s.children, 0)?,
             },
-            Val::Supf { level, shape, arity, label, children } => Term::Supf {
-                level: level.clone(),
-                shape: self.ty(shape, 0)?,
-                arity: self.tm(arity, 1)?,
-                label: self.tm(label, 0)?,
-                children: self.tm(children, 0)?,
+            Val::Supf(s) => Term::Supf {
+                level: s.level.clone(),
+                shape: self.ty(s.shape, 0)?,
+                arity: self.tm(s.arity, 1)?,
+                label: self.tm(s.label, 0)?,
+                children: self.tm(s.children, 0)?,
             },
             Val::Supi { sig, label, children } => Term::Supi {
                 sig: Rc::new(IWfSig {
@@ -413,8 +413,8 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// A type closure under `k` pending local binders, as syntax over
     /// `Γ, k binders`.
     fn ty(&mut self, c: &'v TyClo<'v>, k: u32) -> Option<Rc<Type>> {
-        match c {
-            TyClo::Syn { env, body, .. } => {
+        match c.view() {
+            heather_kernel::value::TyCloView::Syn { env, body } => {
                 let used = local_bound_ty(body).saturating_sub(k);
                 let sigma = self.subst(env, used)?;
                 let body = shifted_ty(body, env);
@@ -423,14 +423,16 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(Rc::new(under_ty(&body, k, &sigma)))
             }
-            TyClo::El { level, tm, .. } => Some(Rc::new(Type::El { level: (*level).clone(), tm: self.tm(tm, k)? })),
-            TyClo::Val(v) => {
+            heather_kernel::value::TyCloView::El { level, tm } => {
+                Some(Rc::new(Type::El { level: level.clone(), tm: self.tm(tm, k)? }))
+            }
+            heather_kernel::value::TyCloView::Val(v) => {
                 let t = self.head(v)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
             }
-            TyClo::Vec { level, elem, len, .. } => {
+            heather_kernel::value::TyCloView::Vec { level, elem, len } => {
                 let t = Type::Vec {
-                    level: (*level).clone(),
+                    level: level.clone(),
                     elem: self.ty(elem, 0)?,
                     len: self.tm(len, 0)?,
                 };
@@ -441,8 +443,8 @@ impl<'v, 'g> Readback<'v, 'g> {
 
     /// A term closure under `k` pending local binders.
     fn tm(&mut self, c: &'v TmClo<'v>, k: u32) -> Option<Rc<Term>> {
-        match c {
-            TmClo::Syn { env, body, .. } => {
+        match c.view() {
+            heather_kernel::value::TmCloView::Syn { env, body } => {
                 let used = local_bound(body).saturating_sub(k);
                 let sigma = self.subst(env, used)?;
                 let body = shifted_tm(body, env);
@@ -451,11 +453,11 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(Rc::new(under_tm(&body, k, &sigma)))
             }
-            TmClo::Val(v) => {
+            heather_kernel::value::TmCloView::Val(v) => {
                 let t = self.val(v)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
             }
-            TmClo::Elim { head, elim, .. } => {
+            heather_kernel::value::TmCloView::Elim { head, elim } => {
                 let head = self.tm(head, 0)?;
                 let t = self.elim(head, elim)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
@@ -745,7 +747,7 @@ impl<'v, 'g> Readback<'v, 'g> {
             return None;
         };
         let (level, motive_level, step_clo) = (&ewf.level, &ewf.motive_level, ewf.step);
-        let TmClo::Syn { env, body: step, .. } = step_clo else {
+        let Some((env, step)) = step_clo.as_syn() else {
             return None;
         };
         let var = env.binding()?;
@@ -1201,12 +1203,12 @@ mod tests {
         let nat_clo = arena.ty(TyClo::new(Env::empty(), nat()));
         let zero_clo = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let synth = Val::Pair {
-            ann: PairAnn::Synthesized(arena.sig_ann(heather_kernel::value::SigAnn {
+            ann: Some(arena.pair_ann(PairAnn::Synthesized(heather_kernel::value::SigAnn {
                 fst_level: Level::Zero,
                 snd_level: Level::Zero,
                 fst_ty: nat_clo,
                 snd_ty: nat_clo,
-            })),
+            }))),
             fst: zero_clo,
             snd: zero_clo,
         };

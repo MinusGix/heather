@@ -132,7 +132,7 @@ impl<'a, 'v> Reader<'a, 'v> {
     pub(crate) fn ctor(&self, c: &'v TmClo<'v>) -> Result<(usize, Vec<&'v TmClo<'v>>, Vec<&'v TmClo<'v>>), String> {
         let w = self.force(c)?;
         let (label, children) = match &*w {
-            Val::Supf { label, children, .. } => (*label, self.spine(children)?),
+            Val::Supf(s) => (s.label, self.spine(s.children)?),
             _ => (self.arena.tm(TmClo::val(w)), vec![]),
         };
         let (index, payload) = match &*self.force(label)? {

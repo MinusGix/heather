@@ -196,12 +196,12 @@ impl<'a, 'v> Eval<'a, 'v> {
                     return Ok(None);
                 };
                 self.vclo(self.arena.val(Val::Pair {
-                    ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+                    ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty,
                         snd_ty,
-                    })),
+                    }))),
                     fst: fst_v,
                     snd: snd_v,
                 }))

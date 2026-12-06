@@ -496,6 +496,7 @@ pub struct ValueArena<'v> {
     terms: Region<TmClo<'v>>,
     types: Region<TyClo<'v>>,
     sig_anns: Region<SigAnn<'v>>,
+    pair_anns: Region<PairAnn<'v>>,
     sum_anns: Region<SumAnn<'v>>,
     pi_anns: Region<PiAnn<'v>>,
     elim_nats: Region<ElimNatElim<'v>>,
@@ -505,6 +506,11 @@ pub struct ValueArena<'v> {
     elim_wfs: Region<ElimWfElim<'v>>,
     elim_iwfs: Region<ElimIWfElim<'v>>,
     elim_js: Region<JElim<'v>>,
+    ty_vecs: Region<TyCloVec<'v>>,
+    bit_runs: Region<BitRunVal<'v>>,
+    sups: Region<SupVal<'v>>,
+    supfs: Region<SupfVal<'v>>,
+    corecs: Region<CorecVal<'v>>,
 }
 
 /// One of a [`ValueArena`]'s typed regions: a `typed_arena::Arena` made at
@@ -1019,6 +1025,7 @@ impl<'v> ValueArena<'v> {
             terms: Region::new(),
             types: Region::new(),
             sig_anns: Region::new(),
+            pair_anns: Region::new(),
             sum_anns: Region::new(),
             pi_anns: Region::new(),
             elim_nats: Region::new(),
@@ -1028,6 +1035,11 @@ impl<'v> ValueArena<'v> {
             elim_wfs: Region::new(),
             elim_iwfs: Region::new(),
             elim_js: Region::new(),
+            ty_vecs: Region::new(),
+            bit_runs: Region::new(),
+            sups: Region::new(),
+            supfs: Region::new(),
+            corecs: Region::new(),
         }
     }
 
@@ -1067,6 +1079,7 @@ impl<'v> ValueArena<'v> {
                 terms: Region::new(),
                 types: Region::new(),
                 sig_anns: Region::new(),
+                pair_anns: Region::new(),
                 sum_anns: Region::new(),
                 pi_anns: Region::new(),
                 elim_nats: Region::new(),
@@ -1076,6 +1089,11 @@ impl<'v> ValueArena<'v> {
                 elim_wfs: Region::new(),
                 elim_iwfs: Region::new(),
                 elim_js: Region::new(),
+                ty_vecs: Region::new(),
+                bit_runs: Region::new(),
+                sups: Region::new(),
+                supfs: Region::new(),
+                corecs: Region::new(),
             }
         }
         #[cfg(not(feature = "value-metrics"))]
@@ -1145,7 +1163,7 @@ impl<'v> ValueArena<'v> {
     pub fn tm_arg(&'v self, scope_id: u64, env: Env<'v>, body: &Rc<Term>) -> &'v TmClo<'v> {
         if let Term::Var(x) = &**body
             && let Lookup::Bound(c) = env.lookup(self, x.0)
-            && !matches!(c, TmClo::Val(_))
+            && !c.is_val()
         {
             return c;
         }
@@ -1281,10 +1299,16 @@ impl<'v> ValueArena<'v> {
         self.vtys.alloc(&self.tally, value)
     }
 
-    /// A Σ annotation for an annotated pair value, born in this region.
+    /// A Σ annotation for an annotated projection elimination, born in this region.
     #[inline]
     pub fn sig_ann(&'v self, ann: SigAnn<'v>) -> &'v SigAnn<'v> {
         self.sig_anns.alloc(&self.tally, ann)
+    }
+
+    /// A lazy annotation for an annotated pair value, born in this region.
+    #[inline]
+    pub fn pair_ann(&'v self, ann: PairAnn<'v>) -> &'v PairAnn<'v> {
+        self.pair_anns.alloc(&self.tally, ann)
     }
 
     /// A sum annotation for an annotated injection value, born in this region.
@@ -1335,6 +1359,26 @@ impl<'v> ValueArena<'v> {
     }
 
     #[inline]
+    pub fn bit_run(&'v self, v: BitRunVal<'v>) -> Val<'v> {
+        Val::BitRun(self.bit_runs.alloc(&self.tally, v))
+    }
+
+    #[inline]
+    pub fn sup(&'v self, v: SupVal<'v>) -> Val<'v> {
+        Val::Sup(self.sups.alloc(&self.tally, v))
+    }
+
+    #[inline]
+    pub fn supf(&'v self, v: SupfVal<'v>) -> Val<'v> {
+        Val::Supf(self.supfs.alloc(&self.tally, v))
+    }
+
+    #[inline]
+    pub fn corec(&'v self, v: CorecVal<'v>) -> Val<'v> {
+        Val::Corec(self.corecs.alloc(&self.tally, v))
+    }
+
+    #[inline]
     pub fn ty(&'v self, value: TyClo<'v>) -> &'v TyClo<'v> {
         #[cfg(feature = "value-metrics")]
         if let Some(m) = self.metrics {
@@ -1350,7 +1394,8 @@ impl<'v> ValueArena<'v> {
         elem: &'v TyClo<'v>,
         len: &'v TmClo<'v>,
     ) -> &'v TyClo<'v> {
-        self.ty(TyClo::vec(level, elem, len))
+        let data = self.ty_vecs.alloc(&self.tally, TyCloVec { level, elem, len });
+        self.ty(TyClo::vec(data))
     }
 
     /// The `El` counterpart of [`ValueArena::ty_vec`].
@@ -1438,21 +1483,19 @@ impl<'v> ValueArena<'v> {
         self.sealed_glues.borrow().iter().find(|(c, _)| *c == key).map(|(_, at)| *at)
     }
 
+    #[inline]
     pub fn memo_tm(&self, clo: &'v TmClo<'v>) -> Option<&'v Val<'v>> {
-        match clo {
-            TmClo::Val(value) => Some(*value),
-            TmClo::Syn { memo, .. } | TmClo::Elim { memo, .. } => {
-                let found = memo.get();
-                #[cfg(feature = "value-metrics")]
-                if let Some(m) = self.metrics {
-                    ValueMetrics::bump(&m.inner.term_cache_lookups);
-                    if found.is_some() {
-                        ValueMetrics::bump(&m.inner.term_cache_hits);
-                    }
+        let found = clo.memo.get();
+        #[cfg(feature = "value-metrics")]
+        if !clo.is_val() {
+            if let Some(m) = self.metrics {
+                ValueMetrics::bump(&m.inner.term_cache_lookups);
+                if found.is_some() {
+                    ValueMetrics::bump(&m.inner.term_cache_hits);
                 }
-                found
             }
         }
+        found
     }
 
     /// The value of a closure whose body reads nothing of its environment
@@ -1474,7 +1517,7 @@ impl<'v> ValueArena<'v> {
 
     #[inline]
     pub fn cache_closed(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
-        if !matches!(clo, TmClo::Syn { .. }) {
+        if clo.as_syn().is_none() {
             return;
         }
         if let Some(key) = Self::closed_key(clo) {
@@ -1493,44 +1536,40 @@ impl<'v> ValueArena<'v> {
     /// [`ValueArena::memo_closed`]: a closed type denotes one former
     /// wherever it is read.
     fn closed_key(clo: &TmClo<'v>) -> Option<CloId> {
-        match clo {
-            TmClo::Syn { body, .. }
-                if !matches!(
-                    &**body,
-                    Term::Var(_)
-                        | Term::Zero
-                        | Term::NatLit(_)
-                        | Term::Triv { .. }
-                        | Term::TmNat
-                        | Term::TmTy(_)
-                        | Term::TmUnit { .. }
-                        | Term::TmEmpty { .. }
-                        | Term::TmSEmpty { .. }
-                        | Term::BoxTy(_)
-                        | Term::BoxTm(_)
-                ) =>
-            {
-                clo.closed_ident(0)
-            }
-            _ => None,
+        let (_, body) = clo.as_syn()?;
+        if !matches!(
+            &**body,
+            Term::Var(_)
+                | Term::Zero
+                | Term::NatLit(_)
+                | Term::Triv { .. }
+                | Term::TmNat
+                | Term::TmTy(_)
+                | Term::TmUnit { .. }
+                | Term::TmEmpty { .. }
+                | Term::TmSEmpty { .. }
+                | Term::BoxTy(_)
+                | Term::BoxTm(_)
+        ) {
+            clo.closed_ident(0)
+        } else {
+            None
         }
     }
 
+    #[inline]
     pub(crate) fn memo_ty(&self, clo: &'v TyClo<'v>) -> Option<&'v VTy<'v>> {
-        match clo {
-            TyClo::Val(value) => Some(*value),
-            TyClo::Syn { memo, .. } | TyClo::Vec { memo, .. } | TyClo::El { memo, .. } => {
-                let found = memo.get();
-                #[cfg(feature = "value-metrics")]
-                if let Some(m) = self.metrics {
-                    ValueMetrics::bump(&m.inner.type_cache_lookups);
-                    if found.is_some() {
-                        ValueMetrics::bump(&m.inner.type_cache_hits);
-                    }
+        let found = clo.memo.get();
+        #[cfg(feature = "value-metrics")]
+        if !clo.is_val() {
+            if let Some(m) = self.metrics {
+                ValueMetrics::bump(&m.inner.type_cache_lookups);
+                if found.is_some() {
+                    ValueMetrics::bump(&m.inner.type_cache_hits);
                 }
-                found
             }
         }
+        found
     }
 
     /// Remember that `clo` forced to `value`, for the rest of the query.
@@ -1549,13 +1588,14 @@ impl<'v> ValueArena<'v> {
     ///
     /// Policy changes the fuel a query spends, never its value: the memo is
     /// a function of the closure alone, and only successes are remembered.
+    #[inline]
     pub(crate) fn cache_tm(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
-        if let TmClo::Syn { memo, .. } | TmClo::Elim { memo, .. } = clo {
+        if !clo.is_val() {
             // The first value stands: a closure forces to one value, and
             // whoever read the first holds its address. (`recache_tm` is
             // the one exception, and what it puts is the same value.)
-            if memo.get().is_none() {
-                memo.set(Some(value));
+            if clo.memo.get().is_none() {
+                clo.memo.set(Some(value));
                 #[cfg(feature = "value-metrics")]
                 if let Some(m) = self.metrics {
                     self.forced.0.set(self.forced.0.get() + 1);
@@ -1571,17 +1611,19 @@ impl<'v> ValueArena<'v> {
     /// (`Eval::forced_run`: a forced chain of successors as one run).
     /// The memo stays a function of the closure: only its representation of
     /// that value changes.
+    #[inline]
     pub(crate) fn recache_tm(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
-        if let TmClo::Syn { memo, .. } | TmClo::Elim { memo, .. } = clo {
-            memo.set(Some(value));
+        if !clo.is_val() {
+            clo.memo.set(Some(value));
         }
     }
 
     /// [`Self::cache_tm`] for types.
+    #[inline]
     pub(crate) fn cache_ty(&self, clo: &'v TyClo<'v>, value: &'v VTy<'v>) {
-        if let TyClo::Syn { memo, .. } | TyClo::Vec { memo, .. } | TyClo::El { memo, .. } = clo {
-            if memo.get().is_none() {
-                memo.set(Some(value));
+        if !clo.is_val() {
+            if clo.memo.get().is_none() {
+                clo.memo.set(Some(value));
                 #[cfg(feature = "value-metrics")]
                 if let Some(m) = self.metrics {
                     self.forced.1.set(self.forced.1.get() + 1);
@@ -1613,18 +1655,25 @@ impl<'v> ValueArena<'v> {
 /// larger one still succeeds (design §6). Successful results are born in the
 /// query arena and remembered in the closure's own word ([`Memo`]), so a
 /// forced graph is freed flat when the query ends, never by a recursive drop.
-pub enum TmClo<'v> {
-    Syn {
-        env: Env<'v>,
-        body: Rc<Term>,
-        memo: Memo<&'v Val<'v>>,
-    },
+/// Compact 32-byte term closure (`memo` outside the inner enum so `TmCloInner`
+/// exploits `Rc<Term>`'s NonNull niche, and `memo_tm` is a single branchless load).
+pub struct TmClo<'v> {
+    memo: Memo<&'v Val<'v>>,
+    inner: TmCloInner<'v>,
+}
+
+enum TmCloInner<'v> {
+    Syn { env: Env<'v>, body: Rc<Term> },
+    /// `None` = pre-forced `Val` (the value lives in `TmClo::memo`);
+    /// `Some((head, elim))` = pending elimination.
+    Other(Option<(&'v TmClo<'v>, &'v Elim<'v>)>),
+}
+
+/// Borrowed view of a [`TmClo`] for pattern matching.
+pub enum TmCloView<'a, 'v> {
+    Syn { env: &'a Env<'v>, body: &'a Rc<Term> },
     Val(&'v Val<'v>),
-    Elim {
-        head: &'v TmClo<'v>,
-        elim: &'v Elim<'v>,
-        memo: Memo<&'v Val<'v>>,
-    },
+    Elim { head: &'v TmClo<'v>, elim: &'v Elim<'v> },
 }
 
 /// What a closure forced to, once it has: the closure's own word, written
@@ -1637,16 +1686,38 @@ pub enum TmClo<'v> {
 pub type Memo<V> = Cell<Option<V>>;
 
 impl<'v> TmClo<'v> {
+    #[inline]
     pub fn syn(env: Env<'v>, body: Rc<Term>) -> TmClo<'v> {
-        TmClo::Syn { env, body, memo: Cell::new(None) }
+        TmClo { memo: Cell::new(None), inner: TmCloInner::Syn { env, body } }
     }
 
+    #[inline]
     pub fn val(v: &'v Val<'v>) -> TmClo<'v> {
-        TmClo::Val(v)
+        TmClo { memo: Cell::new(Some(v)), inner: TmCloInner::Other(None) }
     }
 
+    #[inline]
     pub fn elim(head: &'v TmClo<'v>, elim: &'v Elim<'v>) -> TmClo<'v> {
-        TmClo::Elim { head, elim, memo: Cell::new(None) }
+        TmClo { memo: Cell::new(None), inner: TmCloInner::Other(Some((head, elim))) }
+    }
+
+    #[inline]
+    pub fn is_val(&self) -> bool {
+        matches!(self.inner, TmCloInner::Other(None))
+    }
+
+    #[inline]
+    pub fn as_val(&self) -> Option<&'v Val<'v>> {
+        if self.is_val() { self.memo.get() } else { None }
+    }
+
+    #[inline]
+    pub fn view(&self) -> TmCloView<'_, 'v> {
+        match &self.inner {
+            TmCloInner::Syn { env, body } => TmCloView::Syn { env, body },
+            TmCloInner::Other(None) => TmCloView::Val(self.memo.get().expect("Val closure holds a value")),
+            TmCloInner::Other(Some((head, elim))) => TmCloView::Elim { head: *head, elim: *elim },
+        }
     }
 
     /// The environment and syntax, when this is a syntactic closure. Used
@@ -1654,9 +1725,10 @@ impl<'v> TmClo<'v> {
     /// — the `El` decodes (which wrap the encoding's children in `El`) and
     /// the universe/global instantiations. Everything the evaluator builds
     /// from syntax is `Syn`; the fallback is a stuck value, never a panic.
+    #[inline]
     pub fn as_syn(&self) -> Option<(&Env<'v>, &Rc<Term>)> {
-        match self {
-            TmClo::Syn { env, body, .. } => Some((env, body)),
+        match &self.inner {
+            TmCloInner::Syn { env, body } => Some((env, body)),
             _ => None,
         }
     }
@@ -1666,8 +1738,8 @@ impl<'v> TmClo<'v> {
     /// cell the evaluator allocates afresh at every `Term::ElimNat` it
     /// meets. Anything else is only itself.
     pub fn ident(&self) -> CloId {
-        match self {
-            TmClo::Syn { env, body, .. } => {
+        match &self.inner {
+            TmCloInner::Syn { env, body } => {
                 let (node, len, gshift) = env.ident();
                 (Rc::as_ptr(body) as usize, node, len, gshift)
             }
@@ -1692,7 +1764,7 @@ impl<'v> TmClo<'v> {
     /// way). `None` for a body that reads a capture, and for anything
     /// that is not syntax.
     pub fn closed_ident(&self, pending: u32) -> Option<CloId> {
-        let TmClo::Syn { env, body, .. } = self else { return None };
+        let TmCloInner::Syn { env, body } = &self.inner else { return None };
         let used = crate::bounds::term_local_use(body);
         (used.bound <= pending).then(|| {
             let len = if used.has_wk { env.len() } else { 0 };
@@ -1704,69 +1776,82 @@ impl<'v> TmClo<'v> {
 /// See [`TmClo::ident`].
 pub type CloId = (usize, usize, u32, u32);
 
-/// A type sub-structure of a value: the type mirror of [`TmClo`].
-///
-/// [`TyClo::Syn`] is the ordinary case — an environment plus unevaluated
-/// syntax. The other two exist because *conversion* builds
-/// types the evaluator never does (docs/kernel/nbe-conversion-design.md §13):
-/// the comparison rules synthesize `Π`, `Vec`, `El` … whose children are
-/// **domain objects** rather than syntax, and there is no environment in
-/// which a domain object could be written down.
-///
-/// - [`TyClo::Val`] is an already-computed type. As a *closure* it is
-///   constant: applying it to arguments ignores them, which is exactly what
-///   the rules that weaken a type into a binder position mean.
-/// - [`TyClo::Vec`] is `Vec^l(T; k)` held **unforced**, so that the Σ-tail of
-///   a vector at a canonical length stays lazy even when the element type is
-///   a value with no syntax. Forcing it is `Eval::vec_ty`.
-///
-/// A level is one word (`level.rs`), so the uncommon synthesized forms hold
-/// theirs inline and both closure enums stay at four words and a memo.
-pub enum TyClo<'v> {
-    Syn {
-        env: Env<'v>,
-        body: Rc<Type>,
-        memo: Memo<&'v VTy<'v>>,
-    },
+/// Arena-backed payload for a lazy [`TyClo`] `Vec` closure.
+pub struct TyCloVec<'v> {
+    pub level: Level,
+    pub elem: &'v TyClo<'v>,
+    pub len: &'v TmClo<'v>,
+}
+
+/// Compact 32-byte type closure (mirror of [`TmClo`]).
+pub struct TyClo<'v> {
+    memo: Memo<&'v VTy<'v>>,
+    inner: TyCloInner<'v>,
+}
+
+enum TyCloInner<'v> {
+    Syn { env: Env<'v>, body: Rc<Type> },
+    Other(TyCloOther<'v>),
+}
+
+enum TyCloOther<'v> {
+    Val,
+    Vec(&'v TyCloVec<'v>),
+    El { level: Level, tm: &'v TmClo<'v> },
+}
+
+/// Borrowed view of a [`TyClo`] for pattern matching.
+pub enum TyCloView<'a, 'v> {
+    Syn { env: &'a Env<'v>, body: &'a Rc<Type> },
     Val(&'v VTy<'v>),
-    Vec {
-        level: Level,
-        elem: &'v TyClo<'v>,
-        len: &'v TmClo<'v>,
-        memo: Memo<&'v VTy<'v>>,
-    },
-    /// `El^l t` held **unforced**. `El` has no canonical value — it decodes
-    /// or it is stuck — but it is still a perfectly good *sub-structure*, and
-    /// keeping it lazy is what makes the decode one step deep and lets
-    /// conversion synthesize `El`s over encodings that are values.
-    El {
-        level: Level,
-        tm: &'v TmClo<'v>,
-        memo: Memo<&'v VTy<'v>>,
-    },
+    Vec { level: &'a Level, elem: &'v TyClo<'v>, len: &'v TmClo<'v> },
+    El { level: &'a Level, tm: &'v TmClo<'v> },
 }
 
 impl<'v> TyClo<'v> {
+    #[inline]
     pub fn new(env: Env<'v>, body: Rc<Type>) -> TyClo<'v> {
-        TyClo::Syn { env, body, memo: Cell::new(None) }
+        TyClo { memo: Cell::new(None), inner: TyCloInner::Syn { env, body } }
     }
 
+    #[inline]
     pub fn val(v: &'v VTy<'v>) -> TyClo<'v> {
-        TyClo::Val(v)
+        TyClo { memo: Cell::new(Some(v)), inner: TyCloInner::Other(TyCloOther::Val) }
     }
 
-    fn vec(level: Level, elem: &'v TyClo<'v>, len: &'v TmClo<'v>) -> TyClo<'v> {
-        TyClo::Vec { level, elem, len, memo: Cell::new(None) }
+    #[inline]
+    fn vec(data: &'v TyCloVec<'v>) -> TyClo<'v> {
+        TyClo { memo: Cell::new(None), inner: TyCloInner::Other(TyCloOther::Vec(data)) }
     }
 
+    #[inline]
     fn el(level: Level, tm: &'v TmClo<'v>) -> TyClo<'v> {
-        TyClo::El { level, tm, memo: Cell::new(None) }
+        TyClo { memo: Cell::new(None), inner: TyCloInner::Other(TyCloOther::El { level, tm }) }
+    }
+
+    #[inline]
+    pub fn is_val(&self) -> bool {
+        matches!(self.inner, TyCloInner::Other(TyCloOther::Val))
+    }
+
+    #[inline]
+    pub fn view(&self) -> TyCloView<'_, 'v> {
+        match &self.inner {
+            TyCloInner::Syn { env, body } => TyCloView::Syn { env, body },
+            TyCloInner::Other(TyCloOther::Val) => {
+                TyCloView::Val(self.memo.get().expect("Val type closure holds a value"))
+            }
+            TyCloInner::Other(TyCloOther::Vec(v)) => {
+                TyCloView::Vec { level: &v.level, elem: v.elem, len: v.len }
+            }
+            TyCloInner::Other(TyCloOther::El { level, tm }) => TyCloView::El { level, tm: *tm },
+        }
     }
 
     /// See [`TmClo::ident`].
     pub fn ident(&self) -> CloId {
-        match self {
-            TyClo::Syn { env, body, .. } => {
+        match &self.inner {
+            TyCloInner::Syn { env, body } => {
                 let (node, len, gshift) = env.ident();
                 (Rc::as_ptr(body) as usize, node, len, gshift)
             }
@@ -1776,7 +1861,7 @@ impl<'v> TyClo<'v> {
 
     /// See [`TmClo::ident_under`].
     pub fn ident_under(&self, pending: u32) -> CloId {
-        if let TyClo::Syn { env, body, .. } = self {
+        if let TyCloInner::Syn { env, body } = &self.inner {
             let used = crate::bounds::type_local_use(body);
             if used.bound <= pending {
                 let len = if used.has_wk { env.len() } else { 0 };
@@ -1789,13 +1874,13 @@ impl<'v> TyClo<'v> {
     /// The environment and syntax, when this is a syntactic closure. See
     /// [`TmClo::as_syn`]: a rule that needs the sub-structure's *syntax*
     /// falls back to a stuck value rather than panicking.
+    #[inline]
     pub fn as_syn(&self) -> Option<(&Env<'v>, &Rc<Type>)> {
-        match self {
-            TyClo::Syn { env, body, .. } => Some((env, body)),
+        match &self.inner {
+            TyCloInner::Syn { env, body } => Some((env, body)),
             _ => None,
         }
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -2040,16 +2125,16 @@ pub enum VTy<'v> {
     /// Binds a *global* (type) variable; `ctx` is the argument's local
     /// context Δ and stays syntax (design §3.4).
     TyPi {
-        ctx: LocalCtx,
+        ctx: Box<LocalCtx>,
         arg_level: Level,
         body_level: Level,
         body: &'v TyClo<'v>,
     },
-    CodeTy { ctx: LocalCtx, level: Level },
+    CodeTy { ctx: Box<LocalCtx>, level: Level },
     /// `ty` is scoped in Δ — a *different* local scope — and therefore stays
     /// syntax.
     CodeTm {
-        ctx: LocalCtx,
+        ctx: Box<LocalCtx>,
         ty: Rc<Type>,
         level: Level,
     },
@@ -2190,23 +2275,7 @@ pub enum Val<'v> {
     /// evaluator representation and not a source constructor, and it names
     /// no library type — only the element type's own two injections, which
     /// [`BitTy`] holds.
-    BitRun {
-        /// The `Vec`'s level: the unpacked pair's `fst_level`/`snd_level`.
-        level: Level,
-        /// The element type and the two values a bit unpacks to.
-        ty: &'v BitTy<'v>,
-        /// How many bits are held: `1 ..= BIT_RUN_WIDTH_CAP`.
-        width: u32,
-        /// Bit `i` is element `i` — LSB first, index 0 is the `Vec`'s head.
-        /// A set bit is the element type's **second** injection; which
-        /// surface constructor that is, the kernel neither knows nor needs.
-        bits: u64,
-        /// The length of `tail`, so that the unpacked pair's `snd_ty` is the
-        /// `Vec` at the residual length without forcing anything.
-        tail_len: &'v TmClo<'v>,
-        /// The rest of the vector: `Triv`, a neutral, or another run.
-        tail: &'v TmClo<'v>,
-    },
+    BitRun(&'v BitRunVal<'v>),
     /// A Nat fold whose successor algebra is a function that synchronously
     /// eliminates a second Nat. The exact algebraic witness is checked before
     /// constructing this value; application can therefore cancel matching
@@ -2225,13 +2294,7 @@ pub enum Val<'v> {
     /// tail, the eliminator, and the applications collected so far. It is a
     /// function, so conversion compares it by η — which applies it, which is
     /// what makes it fire.
-    BitFold {
-        program: Rc<ContextProgram<()>>,
-        tail: &'v TmClo<'v>,
-        elim: &'v Elim<'v>,
-        class: Rc<Transducer>,
-        apps: Rc<Vec<&'v Elim<'v>>>,
-    },
+    BitFold(Box<BitFoldVal<'v>>),
     Refl {
         level: Level,
         ty: &'v TyClo<'v>,
@@ -2248,10 +2311,10 @@ pub enum Val<'v> {
         tm: &'v TmClo<'v>,
     },
     Pair {
-        /// Annotation on a pair value: unannotated (`pair@(a; b)`), lazy
-        /// checked type (`pair@(T; a; b)` — never unfolded during evaluation),
-        /// explicit component form (`pair(S; T; a; b)`), or machine-synthesized.
-        ann: PairAnn<'v>,
+        /// Annotation on a pair value: `None` (`pair@(a; b)`), lazy checked
+        /// type (`pair@(T; a; b)` — never unfolded during evaluation), explicit
+        /// component form (`pair(S; T; a; b)`), or machine-synthesized.
+        ann: Option<&'v PairAnn<'v>>,
         fst: &'v TmClo<'v>,
         snd: &'v TmClo<'v>,
     },
@@ -2266,21 +2329,8 @@ pub enum Val<'v> {
         ann: SumAnnRef<'v>,
         val: &'v TmClo<'v>,
     },
-    Sup {
-        shape_level: Level,
-        pos_level: Level,
-        shape_ty: &'v TyClo<'v>,
-        pos_ty: &'v TyClo<'v>,
-        label: &'v TmClo<'v>,
-        children: &'v TmClo<'v>,
-    },
-    Supf {
-        level: Level,
-        shape: &'v TyClo<'v>,
-        arity: &'v TmClo<'v>,
-        label: &'v TmClo<'v>,
-        children: &'v TmClo<'v>,
-    },
+    Sup(&'v SupVal<'v>),
+    Supf(&'v SupfVal<'v>),
     /// The signature behind one pointer, as [`Term::Supi`]'s: nothing on a
     /// hot path reads it — β and comparison read the label and the children.
     Supi {
@@ -2291,12 +2341,7 @@ pub enum Val<'v> {
     /// A `corec`: canonical, observed only by [`Elim::Out`], whose β rebuilds
     /// syntax (`term::m_out_corec`) in the environment the coalgebra carries
     /// ([`VCorec`]). The index and the seed have no pending binder.
-    Corec {
-        sig: Rc<VMSig<'v>>,
-        coalg: Rc<VCorec<'v>>,
-        index: &'v TmClo<'v>,
-        seed: &'v TmClo<'v>,
-    },
+    Corec(&'v CorecVal<'v>),
 
     // -- functions --
     /// The induction hypothesis an `elim_Wf` β hands its step,
@@ -2369,7 +2414,7 @@ pub enum Val<'v> {
     },
     CtxLam { level: Level, body: &'v TmClo<'v> },
     TyLam {
-        ctx: LocalCtx,
+        ctx: Box<LocalCtx>,
         arg_level: Level,
         body_level: Level,
         body: &'v TmClo<'v>,
@@ -2434,23 +2479,23 @@ impl<'v> Val<'v> {
                     program: ContextProgram::run((), count),
                     tail: tail_len,
                 }))),
-                arena.tm(TmClo::val(arena.val(Val::BitRun {
+                arena.tm(TmClo::val(arena.val(arena.bit_run(BitRunVal {
                     level: level.clone(),
                     ty,
                     width: width - 1,
                     bits: bits >> 1,
                     tail_len,
                     tail,
-                }))),
+                })))),
             ),
         };
         Val::Pair {
-            ann: PairAnn::Synthesized(arena.sig_ann(SigAnn {
+            ann: Some(arena.pair_ann(PairAnn::Synthesized(SigAnn {
                 fst_level: level.clone(),
                 snd_level: level.clone(),
                 fst_ty: ty.elem,
                 snd_ty: arena.ty_vec(level.clone(), ty.elem, rest_len),
-            })),
+            }))),
             fst: head,
             snd: rest,
         }
@@ -2463,6 +2508,7 @@ impl<'v> Val<'v> {
     /// The tests' builder, checked against [`Val::bit_run_unpack`].
     #[cfg(test)]
     pub(crate) fn bit_run_cons(
+        arena: &'v ValueArena<'v>,
         level: &Level,
         ty: &'v BitTy<'v>,
         bit: bool,
@@ -2474,14 +2520,14 @@ impl<'v> Val<'v> {
         if width >= BIT_RUN_WIDTH_CAP {
             return None;
         }
-        Some(Val::BitRun {
+        Some(arena.bit_run(BitRunVal {
             level: level.clone(),
             ty,
             width: width + 1,
             bits: (bits << 1) | u64::from(bit),
             tail_len,
             tail,
-        })
+        }))
     }
 
     /// The neutral variable at concrete level `lvl`.
@@ -2578,16 +2624,62 @@ impl<'v> Iterator for ElimSpineIter<'v> {
 /// (`pair@(T; a; b)`) store `T` unreduced as a [`TyClo`] rather than forcing
 /// `El`/`Vec`/`Sigma` decoding during term evaluation
 /// (`issues/kernel-word-op-interpretive-cost.md`).
-#[derive(Clone, Copy)]
+/// Arena-backed payload for [`Val::BitRun`].
+pub struct BitRunVal<'v> {
+    pub level: Level,
+    pub ty: &'v BitTy<'v>,
+    pub width: u32,
+    pub bits: u64,
+    pub tail_len: &'v TmClo<'v>,
+    pub tail: &'v TmClo<'v>,
+}
+
+/// Boxed payload for [`Val::BitFold`].
+pub struct BitFoldVal<'v> {
+    pub program: Rc<ContextProgram<()>>,
+    pub tail: &'v TmClo<'v>,
+    pub elim: &'v Elim<'v>,
+    pub class: Rc<Transducer>,
+    pub apps: Rc<Vec<&'v Elim<'v>>>,
+}
+
+/// Arena-backed payload for [`Val::Sup`].
+pub struct SupVal<'v> {
+    pub shape_level: Level,
+    pub pos_level: Level,
+    pub shape_ty: &'v TyClo<'v>,
+    pub pos_ty: &'v TyClo<'v>,
+    pub label: &'v TmClo<'v>,
+    pub children: &'v TmClo<'v>,
+}
+
+/// Arena-backed payload for [`Val::Supf`].
+pub struct SupfVal<'v> {
+    pub level: Level,
+    pub shape: &'v TyClo<'v>,
+    pub arity: &'v TmClo<'v>,
+    pub label: &'v TmClo<'v>,
+    pub children: &'v TmClo<'v>,
+}
+
+/// Arena-backed payload for [`Val::Corec`].
+pub struct CorecVal<'v> {
+    pub sig: Rc<VMSig<'v>>,
+    pub coalg: Rc<VCorec<'v>>,
+    pub index: &'v TmClo<'v>,
+    pub seed: &'v TmClo<'v>,
+}
+
+/// Lazy annotation carried on [`Val::Pair`]. Stored behind `Option<&'v PairAnn<'v>>`
+/// so unannotated pairs (`pair@(a; b)`) pay zero extra allocation and `Val` stays 32 B.
+#[derive(Clone)]
 pub enum PairAnn<'v> {
-    /// Unannotated `pair@(a; b)`.
-    None,
     /// Explicit component spelling `pair(x:S.T; a; b)`.
-    Components(&'v SigAnn<'v>),
+    Components(SigAnn<'v>),
     /// Checked spelling `pair@(T; a; b)`: unreduced type closure.
     Checked(&'v TyClo<'v>),
     /// Synthesized by the machine (e.g. `BitRun::unfold`, `Nat` runs).
-    Synthesized(&'v SigAnn<'v>),
+    Synthesized(SigAnn<'v>),
 }
 
 #[derive(Clone)]
@@ -2951,25 +3043,21 @@ impl fmt::Debug for Env<'_> {
 
 impl fmt::Debug for TmClo<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        node(f, |f| match self {
-            TmClo::Syn { env, body, .. } => write!(f, "⟨{env:?}⊢{body:?}⟩"),
-            TmClo::Val(v) => write!(
-                f,
-                "{:?}",
-                v,
-            ),
-            TmClo::Elim { elim, .. } => write!(f, "⟨·{}⟩", elim.tag()),
+        node(f, |f| match self.view() {
+            TmCloView::Syn { env, body } => write!(f, "⟨{env:?}⊢{body:?}⟩"),
+            TmCloView::Val(v) => write!(f, "{v:?}"),
+            TmCloView::Elim { elim, .. } => write!(f, "⟨·{}⟩", elim.tag()),
         })
     }
 }
 
 impl fmt::Debug for TyClo<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        node(f, |f| match self {
-            TyClo::Syn { env, body, .. } => write!(f, "⟨{env:?}⊢{body:?}⟩"),
-            TyClo::Val(v) => write!(f, "{v:?}"),
-            TyClo::Vec { elem, len, .. } => write!(f, "⟨Vec({elem:?}; {len:?})⟩"),
-            TyClo::El { level, tm, .. } => write!(f, "⟨El[{level:?}]({tm:?})⟩"),
+        node(f, |f| match self.view() {
+            TyCloView::Syn { env, body } => write!(f, "⟨{env:?}⊢{body:?}⟩"),
+            TyCloView::Val(v) => write!(f, "{v:?}"),
+            TyCloView::Vec { elem, len, .. } => write!(f, "⟨Vec({elem:?}; {len:?})⟩"),
+            TyCloView::El { level, tm } => write!(f, "⟨El[{level:?}]({tm:?})⟩"),
         })
     }
 }
@@ -3109,15 +3197,15 @@ impl fmt::Debug for Val<'_> {
                 ContextProgram::Run { count, .. } => write!(f, "su^{} {tail:?}", count),
                 ContextProgram::Compose { .. } => write!(f, "su^<shared> {tail:?}"),
             },
-            Val::BitRun { width, bits, tail, .. } => {
-                write!(f, "bits^{width}[{bits:#x}] {tail:?}")
+            Val::BitRun(b) => {
+                write!(f, "bits^{}[{:#x}] {:?}", b.width, b.bits, b.tail)
             }
             Val::NatSync { program, .. } => match &**program {
                 ContextProgram::Run { count, .. } => write!(f, "sync^{}", count),
                 ContextProgram::Compose { .. } => f.write_str("sync^<shared>"),
             },
-            Val::BitFold { apps, class, .. } => {
-                write!(f, "bitfold[{}/{}]", apps.len(), class.modes.len())
+            Val::BitFold(bf) => {
+                write!(f, "bitfold[{}/{}]", bf.apps.len(), bf.class.modes.len())
             }
             Val::Refl { tm, .. } => write!(f, "refl({tm:?})"),
             Val::SRefl { tm, .. } => write!(f, "srefl({tm:?})"),
@@ -3126,11 +3214,11 @@ impl fmt::Debug for Val<'_> {
             Val::Triv { .. } => f.write_str("⟨⟩"),
             Val::Inl { val, .. } => write!(f, "inl({val:?})"),
             Val::Inr { val, .. } => write!(f, "inr({val:?})"),
-            Val::Sup { label, children, .. } => write!(f, "sup({label:?}; {children:?})"),
-            Val::Supf { label, children, .. } => write!(f, "sup_f({label:?}; {children:?})"),
+            Val::Sup(s) => write!(f, "sup({:?}; {:?})", s.label, s.children),
+            Val::Supf(s) => write!(f, "sup_f({:?}; {:?})", s.label, s.children),
             Val::Supi { label, children, .. } => write!(f, "sup_i({label:?}; {children:?})"),
-            Val::Corec { coalg, index, seed, .. } => {
-                write!(f, "corec({:?}; {:?}; {index:?}; {seed:?})", coalg.carrier, coalg.step)
+            Val::Corec(c) => {
+                write!(f, "corec({:?}; {:?}; {:?}; {:?})", c.coalg.carrier, c.coalg.step, c.index, c.seed)
             }
             Val::Lam { dom, body, .. } => write!(f, "λ({dom:?}). {body:?}"),
             Val::WfIh { children, .. } => write!(f, "ih_Wf({children:?})"),
@@ -3163,18 +3251,10 @@ mod tests {
         assert_eq!(std::mem::size_of::<Head<'_>>(), 16);
         assert_eq!(std::mem::size_of::<VNeTy<'_>>(), 16);
         assert_eq!(std::mem::size_of::<VNeutral<'_>>(), 32);
-        assert_eq!(std::mem::size_of::<TmClo<'_>>(), 40);
-        assert_eq!(std::mem::size_of::<TyClo<'_>>(), 40);
-        // The bitvector run (`docs/kernel/native-bitvector-values-design.md` §11.1)
-        // must ride inside the enum `Val::Pair` already sizes: a `u128` would
-        // raise the alignment to 16 and round every value up, which is why
-        // §3.4's preferred `WIDTH_CAP` is not the one that shipped.
-        assert_eq!(std::mem::size_of::<Val<'_>>(), 48);
-        // Types and eliminations ride the evaluator's and conversion's
-        // recursion; a former with many components keeps them behind one
-        // pointer (`VIWfSig`) instead of growing every one. A `Level` is
-        // four bytes (`crates/kernel/src/level.rs`).
-        assert_eq!(std::mem::size_of::<VTy<'_>>(), 40);
+        assert_eq!(std::mem::size_of::<TmClo<'_>>(), 32);
+        assert_eq!(std::mem::size_of::<TyClo<'_>>(), 32);
+        assert_eq!(std::mem::size_of::<Val<'_>>(), 32);
+        assert_eq!(std::mem::size_of::<VTy<'_>>(), 32);
         assert_eq!(std::mem::size_of::<Elim<'_>>(), 24);
         assert_eq!(std::mem::size_of::<ElimNode<'_>>(), 32);
     }
@@ -3263,7 +3343,7 @@ mod tests {
         for i in 0..3u32 {
             let super::Lookup::Bound(c) = id.lookup(&arena, i) else { panic!("entry {i} is bound") };
             assert!(std::ptr::eq(c, arena.var(crate::term::LocalLevel(2 - i))));
-            let TmClo::Val(Val::Neutral(n)) = c else { panic!("a variable is a neutral value") };
+            let super::TmCloView::Val(Val::Neutral(n)) = c.view() else { panic!("a variable is a neutral value") };
             assert!(matches!(n.head, super::Head::Var(l) if l == crate::term::LocalLevel(2 - i)) && n.spine.is_empty());
         }
         // Past the end is the abstract prefix, as for any environment.
