@@ -2162,49 +2162,8 @@ fn File::plain_entry(self file: File, saves: Nat, inputs, parameters: List<Nat>,
     }
 }
 
-// The code after a pass: the next words moved into the state's registers,
-// the exit bit's test, a jump forward to J where it is set, and a jump back
-// to the head H; then J. A pass that goes on falls through the test and
-// takes the one jump back, the step the fuel pays for; one that exits takes
-// the test's jump, the outputs already in the state's registers. `test` is
-// the exit bit's (taken where it is clear) and the code tests its negation.
-// Labels: H is `names + 1`, J `names + 3`.
-fn plain_moved(pass: Prog, moves: List<Instruction>) → Prog { At(pass, 0, Block(moves)) }
-
-fn plain_tested(pass: Prog, test: Test, moves: List<Instruction>, names: Nat, short: List<Nat>) → Prog {
-    plain_moved(pass, moves).branched_by(test.negated(), names + 3, shorts(short, names + 3))
-}
-
-fn plain_again(pass: Prog, test: Test, moves: List<Instruction>, names: Nat, short: List<Nat>) → Prog {
-    At(plain_tested(pass, test, moves, names, short), 0, jmp_item(shorts(short, names + 1), names + 1))
-}
-
-fn plain_done(pass: Prog, test: Test, moves: List<Instruction>, names: Nat, short: List<Nat>) → Prog {
-    At(plain_again(pass, test, moves, names, short), names + 3, Block([]))
-}
-
+// The loop's head H (`names + 1`), after the entry's moves.
 fn plain_head(prog: Prog, code: List<Instruction>, names: Nat) → Prog { At(At(prog, 0, Block(code)), names + 1, Block([])) }
-
-// After the pass: refused where the next words do not all reach the state's
-// registers, the moves touch a register the body keeps, or the exit bit has
-// no test in the file after the moves. The file after the loop has its
-// outputs in those registers.
-fn Emitted::plain_close(self pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next, outputs: List<Nat>, names: Nat, short: List<Nat>) →
-    Option<Emitted> {
-    match pass.file.move_safe(word_ports(next), registers) {
-        None => None,
-        Some(moves) => match moves.file.outputs_check(word_ports(next), registers) && leaves_all(moves.code, body_kept(saves)) {
-            False => None,
-            True => match moves.file.branch_test(exit) {
-                None => None,
-                Some(tested) => match input_file(word_ports(outputs), registers) {
-                    None => None,
-                    Some(out) => Some(Emitted(plain_done(pass.prog, tested.test, moves.code, names, short), out, pass.placement, pass.names)),
-                },
-            },
-        },
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Sequences, branches and calls
@@ -4600,15 +4559,234 @@ theorem branch_stops_by<M, S>(x: Stop, esc: Running<M, Io> → Type, saves: Nat,
 }
 
 
+// The head's claim at a loop stopped, from the state `state` over
+// `now`: at least `least` machine steps.
+fn PlainStops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, w: Nat,
+    s0: MachineState<M>, registers: List<Gpr>, h_at, least: Nat, state: List<BitVec(64)>, now: Now) → Type {
+    site.Claims(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, h_at,
+        PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now), x.Reached(site, stack))
+}
+
+// One pass from the head, stopped: the pass itself, or a pass whose turn
+// goes on, its JMP back to H, and what follows from the head (`later`, at
+// least `least`).
+theorem loop_pass_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type, ends: Valuation() → Option<Turn>, w: Nat, s0: MachineState<M>,
+    prog: Prog, code: List<Instruction>, head: File, registers, outs: List<Gpr>, parameters: List<Typed>, names: Nat, pass: Emitted,
+    labels: LoopLabels<M>(site, prog, code, pass.prog, names),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → head.Represents(v, g),
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0, plain_head(prog, code, names),
+        head, Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    cap: Nat, pass_stops: (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
+        StopsHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(prog, code, names), head, PassStops(v, k, from), from, x.least(k), pass),
+    pass_in: pass.prog.Within(site.program), fuel: Nat, Later: List<BitVec(64)> → Now → Type, least: Nat,
+    later: (st: List<BitVec(64)>) → (at: Now) → Later(st, at) →
+        PlainStops<M>(x, esc, saves, site, stack, spans, w, s0, registers, prog_len(At(prog, 0, Block(code))), least, st, at),
+    enough: x.least(fuel) <= 1 + least, capped: fuel <= cap, state: List<BitVec(64)>, now: Now,
+    ran: PassStop(Pass, PassStops, parameters, ends, fuel, Later, state, now),
+    later_ext: (st: List<BitVec(64)>) → (at: Now) → Later(st, at) → Extends(x.world().past, at.io.past)):
+    PlainStops<M>(x, esc, saves, site, stack, spans, w, s0, registers, prog_len(At(prog, 0, Block(code))), x.least(fuel), state, now) {
+    let h_at = prog_len(At(prog, 0, Block(code)));
+    let c = x.ceiling(esc);
+    let linux = site.ceiling(stack, c);
+    let v = ran.witness;
+    let eq: (words_of(v, typed_ids(parameters)) = state) = ran.proof.left;
+    match ran.proof.right {
+        Inl(going) => λ r here resident held => pass_stops(v, fuel, capped, now).right(pass_in)(r, here, resident,
+            ⟨⟨⟨head_ok(v, r.state.gprs, j(sym(eq), λ ws _ => ArgsIn(ws, registers, r.state.gprs), held.left.left)), going⟩, held.left.right⟩, held.right⟩),
+        Inr(done) => {
+            let mid = done.witness;
+            let next = done.proof.right.witness;
+            let turned: (ends(v) = Some(Turn(True, next))) = done.proof.right.proof.left;
+            let lat = done.proof.right.proof.right;
+            let e = PassEnds(registers, outs, names + 1, names + 3, True);
+            let went = words_of(v, typed_ids(next));
+            let start = site.claims_weaken(stack.writes, linux, c.count(), turn_steps(ends(v)), h_at,
+                NowPre<M>(saves, site, stack, spans, v, w, s0, head, Pass(v, now, mid) ∧ c.Under(mid), now),
+                PassGoal<M>(saves, site, stack, spans, w, s0, e, v, ends(v), mid),
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                PassGoal<M>(saves, site, stack, spans, w, s0, e, v, ends(v), mid),
+                pass_emits(v, now, mid).right(pass_in, λ _ => labels.j_lands),
+                λ r held => ⟨⟨⟨head_ok(v, r.state.gprs, j(sym(eq), λ ws _ => ArgsIn(ws, registers, r.state.gprs), held.left.left)),
+                    ⟨done.proof.left, later_ext(went, mid, lat)⟩⟩, held.left.right⟩, held.right⟩,
+                λ y g => g);
+            let at_turn: site.Claims(stack.writes, linux, c.count(), 1, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(asm_target(site.program, names + 1), PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, went, mid))) =
+                j(turned, λ o _ => site.Claims(stack.writes, linux, c.count(), turn_steps(o), h_at,
+                    PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now), PassGoal<M>(saves, site, stack, spans, w, s0, e, v, o, mid)), start);
+            let back = j(labels.h_lands, λ to _ => site.Claims(stack.writes, linux, c.count(), 1, h_at,
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(to, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, went, mid))), at_turn);
+            let whole = site.claims_trans(stack.writes, linux, c.count(), 1, c.count(), least, h_at, h_at,
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, went, mid), x.Reached(site, stack), back, later(went, mid, lat));
+            site.claims_stop_exact(stack, x, esc, c.count() + c.count(), x.least(fuel), h_at,
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now), now, λ r held => held.right.left,
+                site.claims_loosen(stack.writes, linux, c.count() + c.count(), 1 + least, 0, x.least(fuel), h_at,
+                    PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now), x.Reached(site, stack), enough, whole))
+        },
+    }
+}
+
+// The passes from the head, stopped at `fuel`: at least `fuel` machine
+// steps (`x.least`), by induction on it.
+theorem loop_passes_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type, ends: Valuation() → Option<Turn>, w: Nat, s0: MachineState<M>,
+    prog: Prog, code: List<Instruction>, head: File, registers, outs: List<Gpr>, parameters: List<Typed>, names: Nat, pass: Emitted,
+    labels: LoopLabels<M>(site, prog, code, pass.prog, names),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → head.Represents(v, g),
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0, plain_head(prog, code, names),
+        head, Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    cap: Nat, pass_stops: (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
+        StopsHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(prog, code, names), head, PassStops(v, k, from), from, x.least(k), pass),
+    grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
+    stops_ext: (v: Valuation()) → (k: Nat) → (from: Now) → PassStops(v, k, from) → Extends(x.world().past, from.io.past),
+    pass_in: pass.prog.Within(site.program), fuel: Nat):
+    fuel <= cap → (state: List<BitVec(64)>) → (now: Now) → PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, state, now) →
+    PlainStops<M>(x, esc, saves, site, stack, spans, w, s0, registers, prog_len(At(prog, 0, Block(code))), x.least(fuel), state, now) {
+    match fuel {
+        Zero => λ capped state now ran => loop_pass_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, prog, code, head, registers,
+            outs, parameters, names, pass, labels, head_ok, pass_emits, cap, pass_stops, pass_in, 0,
+            LaterStop(Pass, PassStops, parameters, ends, x.ZeroAt(), 0), 0,
+            λ st at zero => site.claims_stop_exact(stack, x, esc, 0, 0, prog_len(At(prog, 0, Block(code))),
+                PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, st, at), at, λ r held => held.right.left,
+                λ r here resident held => Exists(r.state, Exists(0, ⟨refl, Inl(⟨trivial,
+                    x.reached_zero(site, stack, Running<M, Io>(r.state, r.io), j(sym(held.right.left), λ io _ => x.Zero(io), zero))⟩)⟩))),
+            { let low = x.least_le(0); omega }, capped, state, now, ran, λ st at z => x.zero_extends(at, z)),
+        Succ(rest) => λ capped state now ran => loop_pass_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, prog, code, head,
+            registers, outs, parameters, names, pass, labels, head_ok, pass_emits, cap, pass_stops, pass_in, Succ(rest),
+            LaterStop(Pass, PassStops, parameters, ends, x.ZeroAt(), Succ(rest)), x.least(rest),
+            loop_passes_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, prog, code, head, registers, outs, parameters, names,
+                pass, labels, head_ok, pass_emits, cap, pass_stops, grows, stops_ext, pass_in, rest, { omega }),
+            x.least_succ(rest), capped, state, now, ran,
+            λ st at h => pass_stop_extends(x, Pass, PassStops, grows, stops_ext, parameters, ends, x.ZeroAt(), λ now2 z => x.zero_extends(now2, z), rest,
+                st, at, h)),
+    }
+}
+
+// A loop stopped: the entry's moves, then the passes from the head, at
+// least the loop's fuel.
+theorem loop_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), spans: Spans, Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type,
+    ends: Valuation() → Option<Turn>, values: Valuation(), w: Nat, s0: MachineState<M>, prog: Prog, file: File, inputs, parameters: List<Typed>,
+    names: Nat, registers, outs: List<Gpr>, entry: PlainEntry, entered: MovesInto<M>(saves, values, file, typed_ids(inputs), registers, entry.code),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → entry.head.Represents(v, g),
+    pass: Emitted,
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0,
+        plain_head(prog, entry.code, names), entry.head, Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    cap: Nat, pass_stops: (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
+        StopsHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(prog, entry.code, names), entry.head, PassStops(v, k, from), from, x.least(k),
+            pass),
+    grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
+    stops_ext: (v: Valuation()) → (k: Nat) → (from: Now) → PassStops(v, k, from) → Extends(x.world().past, from.io.past),
+    out: File, before: Now, fuel: Nat, capped: fuel <= cap):
+    StopsHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
+        PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before), before, x.least(fuel),
+        Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)) {
+    let program = site.program;
+    let code = entry.code;
+    let head_pass: plain_head(prog, code, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
+    let facts: Type = PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before);
+    let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ facts) ∧
+        (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m));
+    let into_head: prog.Within(plain_head(prog, code, names)) = Exists(2, refl);
+    let to_done: pass.prog.Within(At(pass.prog, names + 3, Block([]))) = pass.prog.within_then(names + 3, Block([]));
+    ⟨Prog::within_trans(into_head, Prog::within_trans(head_pass, to_done)),
+     λ within r here resident held => {
+        let labels = loop_labels<M>(site, laid, prog, code, pass.prog, names, head_pass, within);
+        let pass_in: pass.prog.Within(program) = Prog::within_trans(to_done, within);
+        let entered_in: At(prog, 0, Block(code)).Within(program) = Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in));
+        let entry_run = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
+            program.block_reads_at(laid, entered_in.witness, prog, 0, code, entered_in.proof), pre,
+            λ (g: Gprs) (m: M) => stack.LoopAt(saves, λ (m2: M) => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m2), s0,
+                registers, words_of(values, typed_ids(inputs)))(g, m),
+            λ u memory held_x => {
+                let ran = entered(u, held_x.left.left);
+                ⟨ran.left, ⟨kept_trans(body_kept(saves), s0.gprs, u.gprs, execute_block_normal(code, u).gprs, held_x.right.left, ran.right),
+                    held_x.right.right⟩⟩
+            });
+        let passes = loop_passes_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, prog, code, entry.head, registers, outs,
+            parameters, names, pass, labels, head_ok, pass_emits, cap, pass_stops, grows, stops_ext, pass_in, fuel, capped,
+            words_of(values, typed_ids(inputs)), before, held.left.left.right);
+        site.claims_after_moves(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), x.least(fuel), prog_len(prog),
+            prog_len(At(prog, 0, Block(code))), λ (u: MachineState<M>) => pre(u.gprs, u.memory),
+            PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before), λ (io: Io) => NowWorld()(before, io),
+            x.Reached(site, stack), entry_run, passes)(r, here, resident, ⟨held.left, held.right⟩)
+     }⟩
+}
+
+// The loop's code stopped, as `emit_loop_by` checks it, from its pass's
+// emission and its pass's stops at every valuation and ends.
 theorem loop_by_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     spans: Spans, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes),
     values: Valuation(), spare, w: Nat, s0: MachineState<M>, short: List<Nat>, pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>,
     inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat,
-    before: Now, cap: Nat, fuel: Nat, capped: fuel <= cap):
+    before: Now, cap: Nat, fuel: Nat, capped: fuel <= cap,
+    inner_emits: (start: Prog) → (head: File) → (rest: List<Place>) → (e: PassEnds) → (v: Valuation()) → (from, to: Now) →
+        MayEmitPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0, start, head, inner.Holds(spans, blocks, v, answers, spare, from, to), from, e,
+            inner.turn(v), to, pass_of(start, head, rest, e)),
+    inner_goes: (start: Prog) → (head: File) → (rest: List<Place>) → (e: PassEnds) → (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
+        MayStopHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, start, head, inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from,
+            x.least(k), pass_of(start, head, rest, e))):
     MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
         Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
         emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short)) {
-    loop_exits_stub() // STUB(loop-exits)
+    let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to);
+    let PassStops = λ (v: Valuation()) (k: Nat) (from: Now) => inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from);
+    let ends = λ (v: Valuation()) => inner.turn(v);
+    let facts = Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
+    let close = λ (taken: LoopTaken) (outs: LoopTaken) (entry: PlainEntry) (o: Option<Emitted>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) as λ _ => Option<Emitted> {
+            None => None,
+            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+        },
+    };
+    let ends_of = λ (taken: LoopTaken) (outs: LoopTaken) => PassEnds(taken.registers, outs.registers, names + 1, names + 3, True);
+    let after_entry = λ (taken: LoopTaken) (outs: LoopTaken) (o: Option<PlainEntry>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(entry) => close(taken, outs, entry, pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs))),
+    };
+    let after_outs = λ (taken: LoopTaken) (o: Option<LoopTaken>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(outs) => after_entry(taken, outs, file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers)),
+    };
+    match state_registers(placement, typed_ids(parameters).len()) as λ o => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
+            facts, before, x.least(fuel), match o as λ _ => Option<Emitted> {
+                None => None,
+                Some(taken) => after_outs(taken, state_registers(taken.rest, typed_ids(outputs).len())),
+            }) {
+        None => trivial,
+        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) as λ o => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w,
+                s0, prog, file, facts, before, x.least(fuel), after_outs(taken, o)) {
+            None => trivial,
+            Some(outs) => (match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ e =>
+                MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers, e) →
+                MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, facts, before, x.least(fuel), after_entry(taken, outs, e)) {
+                None => λ _ => trivial,
+                Some(entry) => λ entry_ok => (match pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs)) as λ e =>
+                    ((v: Valuation()) → (from, to: Now) → MayEmitPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0,
+                        plain_head(prog, entry.code, names), entry.head, Pass(v, from, to), from, ends_of(taken, outs), ends(v), to, e)) →
+                    ((v: Valuation()) → (k: Nat) → k <= cap → (from: Now) → MayStopHeap<M>(x, esc, saves, site, stack, spans, v, w, s0,
+                        plain_head(prog, entry.code, names), entry.head, PassStops(v, k, from), from, x.least(k), e)) →
+                    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, facts, before, x.least(fuel), close(taken, outs, entry, e)) {
+                    None => λ _ _ => trivial,
+                    Some(pass) => λ pass_emits pass_stops => match input_file(word_ports(typed_ids(outputs)), outs.registers) as λ o =>
+                        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, facts, before, x.least(fuel), match o as λ _ => Option<Emitted> {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                        }) {
+                        None => trivial,
+                        Some(out) => loop_stops<M>(x, esc, saves, site, laid, stack, spans, Pass, PassStops, ends, values, w, s0, prog, file, inputs, parameters,
+                            names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right, pass, pass_emits, cap, pass_stops,
+                            λ v from to h => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, h),
+                            λ v k from h => inner.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, v, k, from, h), out, before, fuel, capped),
+                    },
+                })(λ v from to => inner_emits(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs), v, from, to),
+                    λ v k le from => inner_goes(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs), v, k, le, from)),
+            })(plain_entry_sound<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers)),
+        },
+    }
 }
 
 // Fewer steps claimed.
