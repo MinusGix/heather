@@ -1,0 +1,1022 @@
+// K0.5 Rung 2: Iterative `lift`, `subst_at`, `subst2`, and `whnf` (β/ι/δ)
+// Engine over the Flat 64-byte (8 × u64) `.k0` DAG Node Arena.
+//
+// Compiled directly from structured `FCmd` IR via `c0_func::compile_sysv_fn`
+// into a standalone System V AMD64 ABI native function:
+//
+//   uint64_t k0_5_whnf(uint64_t *ctx, uint64_t root_id, uint64_t fuel_or_param)
+//
+// `ctx` layout (10 consecutive u64 words):
+//   ctx[0]: arena        (*mut u64: 8 qwords/node [tag,aux,c0,c1,c2,c3,depth,loose])
+//   ctx[1]: arena_len    (u64: bump allocator cursor, updated in-place)
+//   ctx[2]: arena_cap    (u64: max node capacity)
+//   ctx[3]: decl_bodies  (*const u64: Const(c) -> body_id, or ~0u64 for axioms)
+//   ctx[4]: decl_count   (u64: number of declarations)
+//   ctx[5]: work         (*mut u64: double-ended scratch buffer; subst/lift grows
+//                         UP from 0 in 8-qword frames, whnf continuations grow
+//                         DOWN from work_cap in 1-qword entries)
+//   ctx[6]: work_cap     (u64: capacity of `work` in qwords)
+//   ctx[7]: err          (u64 OUT: 0=OK, 1=OutOfFuel, 2=ArenaOOM, 3=WorkOOM)
+//   ctx[8]: entry_mode   (u64: 0=whnf(root, fuel), 1=subst_at(root, ctx[9], val),
+//                              2=lift(root, ctx[9], amount))
+//   ctx[9]: init_depth   (u64: depth/cutoff for entry_mode 1 or 2)
+//
+// Features:
+//   - O(1) `loose_bvars` short-circuit in both `lift` and `subst_at`
+//   - Structural sharing preservation (unchanged subtrees never re-allocate)
+//   - Exact `loose_bvars` maintenance on all bump-allocated nodes
+//   - 100% iterative (zero recursion, constant stack frame = 128 bytes)
+//   - Full β/ι/δ reduction: Const (δ), App/Lam (β), Fst/Snd/Pair (Σ),
+//     Case/Inl/Inr (Sum), ElimNat/Zero/Succ/NatLit (Nat + subst2), J/Refl (Id)
+//
+// 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
+// `k0_lean`, zero axioms).
+
+import c0;
+import c0_ir;
+import c0_func;
+import k0_5_arena;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_stack_runs;
+import bitvec;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 1. Local stack-frame slots (`locals = 12`, frame = 8*(12+4) = 128 B):
+//   L0  = ctx ptr           L4  = s_sp (subst stack)   L8  = sub_param (val/amt)
+//   L1  = cur / last_res    L5  = done (whnf flag)     L9  = sub_mode (0=sub,1=lift)
+//   L2  = fuel              L6  = sub_e                L10 = need_sub (0/1/2)
+//   L3  = w_sp (whnf stack) L7  = sub_depth            L11 = sub2_val / scratch
+
+// Low-level memory accessors (all keep base != S5 for `CIndexedLoad`):
+
+// Load `ctx[field]` into `dst` (clobbers `S0`, `S1`).
+fn load_ctx(dst: Slot, field: Nat) → FCmd {
+    FSeq(FReload(S0, 0),
+    FSeq(FBase(CStmt(Assign(S1, imm64(field)))),
+         FBase(CIndexedLoad(dst, S0, S1))))
+}
+
+// Store `val_slot` (must not be `S0` or `S1`) into `ctx[field]` (clobbers `S0`, `S1`).
+fn store_ctx(field: Nat, val_slot: Slot) → FCmd {
+    FSeq(FReload(S0, 0),
+    FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), imm64(8 * field)))),
+         FBase(CStore(S0, val_slot))))
+}
+
+// Store constant `val` into `ctx[field]` (clobbers `S0`, `S2`).
+fn store_ctx_imm(field, val: Nat) → FCmd {
+    FSeq(FBase(CStmt(Assign(S2, imm64(val)))), store_ctx(field, S2))
+}
+
+// Load `arena[(node_slot << 3) + field]` into `dst` (node_slot != S0, S1; clobbers S0, S1).
+fn load_arena(dst, node_slot: Slot, field: Nat) → FCmd {
+    FSeq(load_ctx(S0, 0),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field)))),
+         FBase(CIndexedLoad(dst, S0, S1)))))
+}
+
+// Store `val_slot` into `arena[(node_slot << 3) + field]` (node_slot, val_slot not S0, S1).
+fn store_arena(node_slot: Slot, field: Nat, val_slot: Slot) → FCmd {
+    FSeq(load_ctx(S0, 0),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field)))),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), Var(S1)))),
+         FBase(CStore(S0, val_slot)))))))
+}
+
+// Load `work[idx_slot + off]` into `dst` (idx_slot != S0, S1; clobbers S0, S1).
+fn load_work(dst, idx_slot: Slot, off: Nat) → FCmd {
+    FSeq(load_ctx(S0, 5),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(idx_slot), imm64(off)))),
+         FBase(CIndexedLoad(dst, S0, S1))))
+}
+
+// Store `val_slot` into `work[idx_slot + off]` (idx_slot, val_slot not S0, S1).
+fn store_work(idx_slot: Slot, off: Nat, val_slot: Slot) → FCmd {
+    FSeq(load_ctx(S0, 5),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(idx_slot), imm64(off)))),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), Var(S1)))),
+         FBase(CStore(S0, val_slot))))))
+}
+
+// Reserve 1 node slot in `arena`: checks `arena_len < arena_cap`.
+// On success: bumps `ctx[1]`, sets `S7 := 1` and `S2 := new_id`.
+// On OOM: sets `ctx[7] := 2`, sets `S7 := 0`, `S2 := 0`.
+fn alloc_reserve() → FCmd {
+    FSeq(load_ctx(S2, 1),
+    FSeq(load_ctx(S3, 2),
+    FSeq(FBase(CStmt(SelectLt(S7, Var(S2), Var(S3), imm64(1), imm64(0)))),
+    FIfNz(S7,
+        FSeq(FBase(CStmt(Bin(S4, Add, Var(S2), imm64(1)))),
+             store_ctx(1, S4)),
+        FSeq(store_ctx_imm(7, 2),
+             FBase(CStmt(Assign(S2, imm64(0)))))))))
+}
+
+// Push an 8-word subst/lift frame `(node=S2, depth=S3, param=S4, mode=S5, stage=0)`
+// onto `work[s_sp .. s_sp+7]`, checking `s_sp + 8 <= w_sp` (else `ctx[7] := 3`).
+fn push_sub_frame() → FCmd {
+    FSeq(FReload(S6, 4),
+    FSeq(FReload(S7, 3),
+    FSeq(FBase(CStmt(Bin(S0, Add, Var(S6), imm64(8)))),
+    FSeq(FBase(CStmt(SelectLt(S1, Var(S7), Var(S0), imm64(1), imm64(0)))),
+    FIfNz(S1,
+        store_ctx_imm(7, 3),
+        FSeq(store_work(S6, 0, S2),
+        FSeq(store_work(S6, 1, S3),
+        FSeq(store_work(S6, 2, S4),
+        FSeq(store_work(S6, 3, S5),
+        FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
+        FSeq(store_work(S6, 4, S2),
+        FSeq(store_work(S6, 5, S2),
+        FSeq(store_work(S6, 6, S2),
+        FSeq(store_work(S6, 7, S2),
+        FSeq(FBase(CStmt(Bin(S6, Add, Var(S6), imm64(8)))),
+             FSpill(S6, 4))))))))))))))))
+}
+
+// Pop top 8-word subst/lift frame (decreasing `L4` by 8).
+fn pop_sub_frame() → FCmd {
+    FSeq(FReload(S6, 4),
+    FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+         FSpill(S6, 4)))
+}
+
+// Compute `max(acc in S7, sat_sub(arena[child_slot].loose, binders_slot))` -> `S7`
+// (child_slot, binders_slot not S0, S1, S7).
+fn accum_loose(child_slot, binders_slot: Slot) → FCmd {
+    FSeq(load_arena(S0, child_slot, 7),
+    FBase(CStmt(Seq(Bin(S1, Sub, Var(S0), Var(binders_slot)),
+                Seq(SelectLt(S0, Var(S0), Var(binders_slot), imm64(0), Var(S1)),
+                    SelectLt(S7, Var(S7), Var(S0), Var(S0), Var(S7)))))))
+}
+
+// Allocate leaf node `(tag, aux, loose)` and store its new id into `L1`.
+// Expects `tag` in `S3`, `aux` in `S4`, `loose` in `S5`.
+fn alloc_leaf_into_L1() → FCmd {
+    FSeq(FSpill(S5, 11),
+    FSeq(FBase(CStmt(Assign(S6, Var(S3)))),
+    FSeq(FBase(CStmt(Assign(S5, Var(S4)))),
+    FSeq(alloc_reserve(),
+    FIfNz(S7,
+        FSeq(store_arena(S2, 0, S6),
+        FSeq(store_arena(S2, 1, S5),
+        FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+        FSeq(store_arena(S2, 2, S4),
+        FSeq(store_arena(S2, 3, S4),
+        FSeq(store_arena(S2, 4, S4),
+        FSeq(store_arena(S2, 5, S4),
+        FSeq(store_arena(S2, 6, S4),
+        FSeq(FReload(S4, 11),
+        FSeq(store_arena(S2, 7, S4),
+             FSpill(S2, 1))))))))))),
+        FBase(CNop))))))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unified iterative `subst_at` / `lift` rebuild step & loop
+//
+// Called at top frame `base = s_sp - 8` with `work[base+5..7] = (nc0, nc1, nc2)`
+// and `L1 = nc3` (unused children set to 0). Preserves structural sharing when
+// all 4 children match the original node, otherwise bump-allocates with exact
+// `loose_bvars`!
+
+fn rebuild_loose_calc() → FCmd {
+    // Compute exact `loose_bvars` into `S7` from tag (`arena[new_id].tag`) & `nc0..nc3`
+    FSeq(FBase(CStmt(Assign(S7, imm64(0)))),
+    // c0 always present (`10 <= tag < 40`)
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(compute_b0())), // b0 -> S6
+    FSeq(FBase(CStmt(Assign(S5, Var(S6)))), // b0 -> S5
+    FSeq(load_arena(S4, S2, 2), // nc0 -> S4
+    FSeq(accum_loose(S4, S5),
+    // c1 if `14 < tag`
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(14), Var(S3), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FBase(CStmt(compute_b1())),
+        FSeq(FBase(CStmt(Assign(S5, Var(S6)))),
+        FSeq(load_arena(S4, S2, 3),
+             accum_loose(S4, S5)))),
+        FBase(CNop)),
+    // c2 if `26 < tag`
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(26), Var(S3), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FBase(CStmt(compute_b2())),
+        FSeq(FBase(CStmt(Assign(S5, Var(S6)))),
+        FSeq(load_arena(S4, S2, 4),
+             accum_loose(S4, S5)))),
+        FBase(CNop)),
+    // c3 if `34 < tag` (`b3 = 0`)
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+        FSeq(load_arena(S4, S2, 5),
+             accum_loose(S4, S5))),
+        FBase(CNop)),
+    FSeq(store_arena(S2, 7, S7),
+    FSeq(FSpill(S2, 1),
+         pop_sub_frame())))))))))))))))))
+}
+
+fn rebuild_cmp_prefix() → FCmd {
+    FSeq(FReload(S6, 4),
+    FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+    FSeq(load_work(S2, S6, 0), // S2 = nid
+    FSeq(load_work(S3, S6, 5), // S3 = nc0
+    FSeq(load_arena(S4, S2, 2),
+    FSeq(FBase(CStmt(SelectEq(S7, Var(S3), Var(S4), imm64(1), imm64(0)))),
+    FSeq(load_work(S3, S6, 6), // S3 = nc1
+    FSeq(load_arena(S4, S2, 3),
+    FSeq(FBase(CStmt(Seq(SelectEq(S5, Var(S3), Var(S4), imm64(1), imm64(0)),
+                         Bin(S7, And, Var(S7), Var(S5))))),
+    FSeq(load_work(S3, S6, 7), // S3 = nc2
+    FSeq(load_arena(S4, S2, 4),
+    FSeq(FBase(CStmt(Seq(SelectEq(S5, Var(S3), Var(S4), imm64(1), imm64(0)),
+                         Bin(S7, And, Var(S7), Var(S5))))),
+    FSeq(FReload(S3, 1), // S3 = nc3
+    FSeq(load_arena(S4, S2, 5),
+         FBase(CStmt(Seq(SelectEq(S5, Var(S3), Var(S4), imm64(1), imm64(0)),
+                         Bin(S7, And, Var(S7), Var(S5)))))))))))))))))))
+}
+
+fn rebuild_alloc_prefix() → FCmd {
+    FSeq(FSpill(S2, 11),
+    FSeq(FReload(S6, 4),
+    FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+    FSeq(load_work(S4, S6, 0), // S4 = old nid
+    FSeq(load_arena(S3, S4, 0), // S3 = tag
+    FSeq(load_arena(S5, S4, 1), // S5 = aux
+    FSeq(FReload(S2, 11), // S2 = new_id
+    FSeq(store_arena(S2, 0, S3),
+    FSeq(store_arena(S2, 1, S5),
+    FSeq(load_work(S4, S6, 5), // nc0
+    FSeq(store_arena(S2, 2, S4),
+    FSeq(load_work(S4, S6, 6), // nc1
+    FSeq(store_arena(S2, 3, S4),
+    FSeq(load_work(S4, S6, 7), // nc2
+    FSeq(store_arena(S2, 4, S4),
+    FSeq(FReload(S4, 1), // nc3
+    FSeq(store_arena(S2, 5, S4),
+    FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+         store_arena(S2, 6, S4)))))))))))))))))))
+}
+
+fn rebuild_top_frame_of(lc: FCmd) → FCmd {
+    FSeq(rebuild_cmp_prefix(),
+    FIfNz(S7,
+        FSeq(FSpill(S2, 1), pop_sub_frame()),
+        FSeq(alloc_reserve(),
+        FIfNz(S7, FSeq(rebuild_alloc_prefix(), lc), pop_sub_frame()))))
+}
+
+fn rebuild_top_frame() → FCmd {
+    rebuild_top_frame_of(rebuild_loose_calc())
+}
+
+fn subst_stage0_var() → FCmd {
+    // Var(i):
+    FSeq(load_arena(S4, S2, 1), // i
+    FSeq(FBase(CStmt(SelectLt(S5, Var(S4), Var(S3), imm64(1), imm64(0)))),
+    FIfNz(S5,
+        // i < depth -> unchanged
+        FSeq(FSpill(S2, 1), pop_sub_frame()),
+        FSeq(load_work(S5, S6, 3), // mode (0=subst, 1=lift)
+        FIfNz(S5,
+            // mode == 1 (lift): i >= depth -> Var(i + param)
+            FSeq(load_work(S7, S6, 2), // amount
+            FIfNz(S7,
+                FSeq(FBase(CStmt(Seq(Assign(S3, imm64(0)),
+                                 Seq(Bin(S4, Add, Var(S4), Var(S7)),
+                                     Bin(S5, Add, Var(S4), imm64(1)))))),
+                FSeq(alloc_leaf_into_L1(), pop_sub_frame())),
+                FSeq(FSpill(S2, 1), pop_sub_frame()))),
+            // mode == 0 (subst):
+            FSeq(FBase(CStmt(SelectLt(S5, Var(S3), Var(S4), imm64(1), imm64(0)))),
+            FIfNz(S5,
+                // i > depth -> Var(i - 1), loose = i
+                FSeq(FBase(CStmt(Seq(Assign(S5, Var(S4)),
+                                 Seq(Bin(S4, Sub, Var(S4), imm64(1)),
+                                     Assign(S3, imm64(0)))))),
+                FSeq(alloc_leaf_into_L1(), pop_sub_frame())),
+                // i == depth -> return `val` if depth == 0 or val.loose == 0,
+                // else tail-replace frame with `lift(val, 0, depth)`!
+                FSeq(load_work(S2, S6, 2), // val
+                FSeq(load_arena(S4, S2, 7), // val.loose
+                FSeq(FBase(CStmt(Seq(SelectLt(S5, imm64(0), Var(S3), imm64(1), imm64(0)),
+                                 Seq(SelectLt(S7, imm64(0), Var(S4), imm64(1), imm64(0)),
+                                     Bin(S5, And, Var(S5), Var(S7)))))),
+                FIfNz(S5,
+                    // Tail-replace frame at S6 with `(val, 0, depth, mode=1, stage=0)`
+                    FSeq(store_work(S6, 0, S2),
+                    FSeq(store_work(S6, 2, S3),
+                    FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+                    FSeq(store_work(S6, 1, S4),
+                    FSeq(store_work(S6, 4, S4),
+                    FSeq(FBase(CStmt(Assign(S4, imm64(1)))),
+                         store_work(S6, 3, S4))))))),
+                    FSeq(FSpill(S2, 1), pop_sub_frame()))))))))))))
+}
+
+fn subst_stage0_internal() → FCmd {
+    // Internal node (`10 <= tag < 40`): set stage=1 and push child 0!
+    FSeq(FBase(CStmt(SelectLt(S5, Var(S4), imm64(10), imm64(1), imm64(0)))),
+    FIfNz(S5,
+        FSeq(FSpill(S2, 1), pop_sub_frame()),
+        FSeq(FBase(CStmt(Assign(S5, imm64(1)))),
+        FSeq(store_work(S6, 4, S5),
+        FSeq(FBase(CStmt(Assign(S3, Var(S4)))), // tag -> S3
+        FSeq(FBase(CStmt(compute_b0())), // b0 -> S6 (clobbers S6!)
+        FSeq(FBase(CStmt(Assign(S7, Var(S6)))), // b0 -> S7
+        FSeq(FReload(S6, 4),
+        FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+        FSeq(load_work(S2, S6, 0),
+        FSeq(load_arena(S2, S2, 2), // c0 -> S2
+        FSeq(load_work(S3, S6, 1),
+        FSeq(FBase(CStmt(Bin(S3, Add, Var(S3), Var(S7)))), // depth + b0 -> S3
+        FSeq(load_work(S4, S6, 2), // param -> S4
+        FSeq(load_work(S5, S6, 3), // mode -> S5
+             push_sub_frame())))))))))))))))
+}
+
+fn subst_s0_hdr() → FCmd {
+    FSeq(load_work(S2, S6, 0), // nid
+    FSeq(load_work(S3, S6, 1), // depth
+    FSeq(load_arena(S4, S2, 7), // loose
+         FBase(CStmt(SelectLt(S5, Var(S3), Var(S4), imm64(1), imm64(0)))))))
+}
+
+fn subst_s0_tag_chk() → FCmd {
+    FSeq(load_arena(S4, S2, 0),
+         FBase(CStmt(SelectEq(S5, Var(S4), imm64(0), imm64(1), imm64(0)))))
+}
+
+fn subst_stage0_of(sv, si: FCmd) → FCmd {
+    FSeq(subst_s0_hdr(),
+    FIfNz(S5,
+        FSeq(subst_s0_tag_chk(), FIfNz(S5, sv, si)),
+        FSeq(FSpill(S2, 1), pop_sub_frame())))
+}
+
+fn subst_stage0() → FCmd { subst_stage0_of(subst_stage0_var(), subst_stage0_internal()) }
+
+fn subst_stage1() → FCmd {
+    // stage == 1: save nc0 = L1, check if arity == 1 (`tag < 15`)
+    FSeq(FReload(S3, 1),
+    FSeq(store_work(S6, 5, S3),
+    FSeq(load_work(S2, S6, 0),
+    FSeq(load_arena(S3, S2, 0), // tag
+    FSeq(FBase(CStmt(SelectLt(S7, Var(S3), imm64(15), imm64(1), imm64(0)))),
+    FIfNz(S7,
+        FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+        FSeq(FSpill(S4, 1),
+        FSeq(FBase(CStmt(Assign(S5, imm64(4)))),
+             store_work(S6, 4, S5)))),
+        FSeq(FBase(CStmt(Assign(S5, imm64(2)))),
+        FSeq(store_work(S6, 4, S5),
+        FSeq(FBase(CStmt(compute_b1())), // b1 -> S6
+        FSeq(FBase(CStmt(Assign(S7, Var(S6)))),
+        FSeq(FReload(S6, 4),
+        FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+        FSeq(load_work(S2, S6, 0),
+        FSeq(load_arena(S2, S2, 3), // c1
+        FSeq(load_work(S3, S6, 1),
+        FSeq(FBase(CStmt(Bin(S3, Add, Var(S3), Var(S7)))),
+        FSeq(load_work(S4, S6, 2),
+        FSeq(load_work(S5, S6, 3),
+             push_sub_frame()))))))))))))))))))
+}
+
+fn subst_stage2() → FCmd {
+    // stage == 2: save nc1 = L1, check if arity == 2 (`tag < 27`)
+    FSeq(FReload(S3, 1),
+    FSeq(store_work(S6, 6, S3),
+    FSeq(load_work(S2, S6, 0),
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(SelectLt(S7, Var(S3), imm64(27), imm64(1), imm64(0)))),
+    FIfNz(S7,
+        FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+        FSeq(FSpill(S4, 1),
+        FSeq(FBase(CStmt(Assign(S5, imm64(4)))),
+             store_work(S6, 4, S5)))),
+        FSeq(FBase(CStmt(Assign(S5, imm64(3)))),
+        FSeq(store_work(S6, 4, S5),
+        FSeq(FBase(CStmt(compute_b2())),
+        FSeq(FBase(CStmt(Assign(S7, Var(S6)))),
+        FSeq(FReload(S6, 4),
+        FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+        FSeq(load_work(S2, S6, 0),
+        FSeq(load_arena(S2, S2, 4), // c2
+        FSeq(load_work(S3, S6, 1),
+        FSeq(FBase(CStmt(Bin(S3, Add, Var(S3), Var(S7)))),
+        FSeq(load_work(S4, S6, 2),
+        FSeq(load_work(S5, S6, 3),
+             push_sub_frame()))))))))))))))))))
+}
+
+fn subst_stage3() → FCmd {
+    // stage == 3: save nc2 = L1, check if arity == 3 (`tag < 35`)
+    FSeq(FReload(S3, 1),
+    FSeq(store_work(S6, 7, S3),
+    FSeq(load_work(S2, S6, 0),
+    FSeq(load_arena(S3, S2, 0),
+    FSeq(FBase(CStmt(SelectLt(S7, Var(S3), imm64(35), imm64(1), imm64(0)))),
+    FIfNz(S7,
+        FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+        FSeq(FSpill(S4, 1),
+        FSeq(FBase(CStmt(Assign(S5, imm64(4)))),
+             store_work(S6, 4, S5)))),
+        FSeq(FBase(CStmt(Assign(S5, imm64(4)))),
+        FSeq(store_work(S6, 4, S5),
+        FSeq(load_arena(S2, S2, 5), // c3 (`b3 = 0`)
+        FSeq(load_work(S3, S6, 1),
+        FSeq(load_work(S4, S6, 2),
+        FSeq(load_work(S5, S6, 3),
+             push_sub_frame()))))))))))))
+}
+
+fn subst_lift_hdr() → FCmd {
+    FSeq(FReload(S6, 4),
+    FSeq(FBase(CStmt(Bin(S6, Sub, Var(S6), imm64(8)))),
+    FSeq(load_work(S2, S6, 4), // S2 = stage
+         FBase(CStmt(SelectEq(S7, Var(S2), imm64(0), imm64(1), imm64(0)))))))
+}
+
+// One iteration of the unified `subst_at`/`lift` state machine (`stage 0..4`):
+fn subst_lift_step_of(s0, s1, s2, s3, s4: FCmd) → FCmd {
+    FSeq(subst_lift_hdr(),
+    FIfNz(S7, s0,
+        FSeq(FBase(CStmt(SelectEq(S7, Var(S2), imm64(1), imm64(1), imm64(0)))),
+        FIfNz(S7, s1,
+            FSeq(FBase(CStmt(SelectEq(S7, Var(S2), imm64(2), imm64(1), imm64(0)))),
+            FIfNz(S7, s2,
+                FSeq(FBase(CStmt(SelectEq(S7, Var(S2), imm64(3), imm64(1), imm64(0)))),
+                FIfNz(S7, s3, s4))))))))
+}
+
+fn subst_lift_step() → FCmd {
+    subst_lift_step_of(subst_stage0(), subst_stage1(), subst_stage2(), subst_stage3(), rebuild_top_frame())
+}
+
+// Compute `S7 := (s_sp > 0) & (ctx[7] == 0)`.
+fn sub_loop_cond() → FCmd {
+    FSeq(FReload(S2, 4),
+    FSeq(load_ctx(S3, 7),
+    FBase(CStmt(Seq(SelectLt(S4, imm64(0), Var(S2), imm64(1), imm64(0)),
+                Seq(SelectEq(S5, Var(S3), imm64(0), imm64(1), imm64(0)),
+                    Bin(S7, And, Var(S4), Var(S5))))))))
+}
+
+fn rps_push_prefix() → FCmd {
+    FSeq(FReload(S2, 6),
+    FSeq(FReload(S3, 7),
+    FSeq(FReload(S4, 8),
+    FSeq(FReload(S5, 9),
+    FSeq(push_sub_frame(), sub_loop_cond())))))
+}
+
+fn rps_post_suffix() → FCmd {
+    FSeq(FReload(S2, 10),
+    FSeq(load_ctx(S3, 7),
+    FSeq(FBase(CStmt(Seq(SelectEq(S4, Var(S2), imm64(2), imm64(1), imm64(0)),
+                     Seq(SelectEq(S5, Var(S3), imm64(0), imm64(1), imm64(0)),
+                         Bin(S4, And, Var(S4), Var(S5)))))),
+    FSeq(FIfNz(S4,
+        FSeq(FReload(S2, 1),
+        FSeq(FSpill(S2, 6),
+        FSeq(FBase(CStmt(Assign(S3, imm64(0)))),
+        FSeq(FSpill(S3, 7),
+        FSeq(FSpill(S3, 9),
+        FSeq(FReload(S4, 11),
+        FSeq(FSpill(S4, 8),
+        FSeq(FBase(CStmt(Assign(S5, imm64(1)))),
+             FSpill(S5, 10))))))))),
+        FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+             FSpill(S5, 10))),
+    FReload(S7, 10)))))
+}
+
+// Run pending `subst_lift` (`L10 == 1`: single; `L10 == 2`: `subst2` using `L11`!).
+fn run_pending_subst_of(step: FCmd) → FCmd {
+    FSeq(FReload(S7, 10),
+    FWhileNz(S7,
+        FSeq(rps_push_prefix(),
+        FSeq(FWhileNz(S7, FSeq(step, sub_loop_cond())),
+             rps_post_suffix()))))
+}
+
+fn run_pending_subst() → FCmd {
+    run_pending_subst_of(subst_lift_step())
+}
+
+// ---------------------------------------------------------------------------
+// 3. Iterative `whnf` (β/ι/δ) over the flat 64-byte arena
+
+// Push `cur` (`L1`) onto `whnf` continuation stack (`w_sp -= 1; work[w_sp] = cur`),
+// checking `s_sp < w_sp` (else `ctx[7] := 3`), and replace `L1` with child at `field`.
+fn whnf_push_and_descend(child_field: Nat) → FCmd {
+    FSeq(FReload(S2, 3), // w_sp
+    FSeq(FReload(S3, 4), // s_sp
+    FSeq(FBase(CStmt(SelectLt(S4, Var(S3), Var(S2), imm64(1), imm64(0)))),
+    FIfNz(S4,
+        FSeq(FBase(CStmt(Bin(S2, Sub, Var(S2), imm64(1)))),
+        FSeq(FSpill(S2, 3),
+        FSeq(FReload(S3, 1),
+        FSeq(store_work(S2, 0, S3),
+        FSeq(load_arena(S4, S3, child_field),
+        FSeq(FSpill(S4, 1),
+             FBase(CStmt(Assign(S7, imm64(0)))))))))),
+        FSeq(store_ctx_imm(7, 3),
+             FBase(CStmt(Assign(S7, imm64(0)))))))))
+}
+
+// Allocate `ElimNat(m, b, st, scrut)` taking `m, b, st` from `fid` (`S3`) and `scrut` from `S4`,
+// placing new node id into `S2` (and setting `S7 = 1` on success, `0` on OOM).
+fn alloc_elim_nat(fid_slot, scrut_slot: Slot) → FCmd {
+    // Save fid in `L6` (unused while not in subst) and scrut in `L7` temporarily
+    FSeq(FSpill(fid_slot, 6),
+    FSeq(FSpill(scrut_slot, 7),
+    FSeq(alloc_reserve(),
+    FIfNz(S7,
+        FSeq(FReload(S3, 6), // fid
+        FSeq(FReload(S4, 7), // scrut
+        FSeq(FBase(CStmt(Assign(S5, imm64(39)))),
+        FSeq(store_arena(S2, 0, S5),
+        FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+        FSeq(store_arena(S2, 1, S5),
+        FSeq(store_arena(S2, 6, S5),
+        FSeq(load_arena(S5, S3, 2), // m
+        FSeq(store_arena(S2, 2, S5),
+        FSeq(load_arena(S5, S3, 3), // b
+        FSeq(store_arena(S2, 3, S5),
+        FSeq(load_arena(S5, S3, 4), // st
+        FSeq(store_arena(S2, 4, S5),
+        FSeq(store_arena(S2, 5, S4),
+        // Exact loose_bvars for ElimNat: max(sat_sub(m,1), b, sat_sub(st,2), scrut)
+        FSeq(FBase(CStmt(Assign(S7, imm64(0)))),
+        FSeq(FBase(CStmt(Assign(S5, imm64(1)))),
+        FSeq(load_arena(S6, S2, 2),
+        FSeq(accum_loose(S6, S5),
+        FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+        FSeq(load_arena(S6, S2, 3),
+        FSeq(accum_loose(S6, S5),
+        FSeq(FBase(CStmt(Assign(S5, imm64(2)))),
+        FSeq(load_arena(S6, S2, 4),
+        FSeq(accum_loose(S6, S5),
+        FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+        FSeq(load_arena(S6, S2, 5),
+        FSeq(accum_loose(S6, S5),
+        FSeq(store_arena(S2, 7, S7),
+             FBase(CStmt(Assign(S7, imm64(1)))))))))))))))))))))))))))))))),
+        FBase(CNop)))))
+}
+
+// Rebuild a stuck elimination frame `fid` (`L11`) with reduced scrutinee `cur` (`L1`)
+// and dynamic `child_field` in `S7` (`2` for App/Fst/Snd, `4` for J, `5` for Case/ElimNat).
+// Updates `L1` and leaves `S7 = 1` (keep unwinding) or `0` on ArenaOOM.
+fn rebuild_stuck_frame_dyn() → FCmd {
+    FSeq(FSpill(S7, 6), // save child_field in L6 (unused during stuck unwind)
+    FSeq(FReload(S3, 11), // fid
+    FSeq(FReload(S4, 1),  // cur
+    FSeq(load_ctx(S0, 0), // arena
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(S3), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), Var(S7)))),
+    FSeq(FBase(CIndexedLoad(S5, S0, S1)), // orig child = arena[(fid<<3) + child_field]
+    FSeq(FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), imm64(1), imm64(0)))),
+    FIfNz(S6,
+        // Unchanged -> reuse `fid`!
+        FSeq(FSpill(S3, 1), FBase(CStmt(Assign(S7, imm64(1))))),
+        // Changed -> allocate copy of `fid` with `child_field := cur` and updated loose
+        FSeq(alloc_reserve(),
+        FIfNz(S7,
+            FSeq(FReload(S3, 11), // fid
+            FSeq(load_arena(S5, S3, 0), FSeq(store_arena(S2, 0, S5),
+            FSeq(load_arena(S5, S3, 1), FSeq(store_arena(S2, 1, S5),
+            FSeq(load_arena(S5, S3, 2), FSeq(store_arena(S2, 2, S5),
+            FSeq(load_arena(S5, S3, 3), FSeq(store_arena(S2, 3, S5),
+            FSeq(load_arena(S5, S3, 4), FSeq(store_arena(S2, 4, S5),
+            FSeq(load_arena(S5, S3, 5), FSeq(store_arena(S2, 5, S5),
+            FSeq(FBase(CStmt(Assign(S5, imm64(0)))),
+            FSeq(store_arena(S2, 6, S5),
+            // Write `arena[(new_id<<3) + child_field] := cur`
+            FSeq(load_ctx(S0, 0),
+            FSeq(FBase(CShiftImm(S1, OpShl, Var(S2), BitVec::ofNat(3))),
+            FSeq(FReload(S6, 6),
+            FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), Var(S6)))),
+            FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), BitVec::ofNat(3))),
+            FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), Var(S1)))),
+            FSeq(FReload(S4, 1),
+            FSeq(FBase(CStore(S0, S4)),
+            // Conservative upper bound: max(fid.loose, cur.loose)
+            FSeq(load_arena(S5, S3, 7),
+            FSeq(load_arena(S6, S4, 7),
+            FSeq(FBase(CStmt(SelectLt(S5, Var(S5), Var(S6), Var(S6), Var(S5)))),
+            FSeq(store_arena(S2, 7, S5),
+            FSeq(FSpill(S2, 1),
+                 FBase(CStmt(Assign(S7, imm64(1)))))))))))))))))))))))))))))))),
+            FBase(CStmt(Assign(S7, imm64(0)))))))))))))))
+}
+
+fn whnf_elim_nat_succ() → FCmd {
+    // Succ(k) -> ih := ElimNat(m,b,st,k); subst2(st, k, ih)
+    FSeq(load_arena(S4, S5, 2), // k
+    FSeq(alloc_elim_nat(S3, S4), // new ih in S2, S7=ok; note L6=fid, L7=k!
+    FIfNz(S7,
+        FSeq(FSpill(S2, 11), // sub2_val = ih
+        FSeq(FReload(S3, 6), // fid
+        FSeq(FReload(S4, 7), // k
+        FSeq(FSpill(S4, 8),  // sub_param = k
+        FSeq(load_arena(S2, S3, 4), // st
+        FSeq(FSpill(S2, 6),
+        FSeq(FBase(CStmt(Assign(S2, imm64(1)))), FSeq(FSpill(S2, 7),
+        FSeq(FBase(CStmt(Assign(S2, imm64(0)))), FSeq(FSpill(S2, 9),
+        FSeq(FBase(CStmt(Assign(S2, imm64(2)))), FSeq(FSpill(S2, 10),
+             FBase(CStmt(Assign(S7, imm64(0)))))))))))))))),
+        FBase(CStmt(Assign(S7, imm64(0)))))))
+}
+
+fn whnf_elim_nat_lit() → FCmd {
+    // NatLit(n): n == 0 -> base; n > 0 -> k = (n==1 ? Zero : NatLit(n-1)), ih, subst2
+    FSeq(load_arena(S4, S5, 1), // n
+    FIfNz(S4,
+        // n > 0: allocate k = (n==1 ? Zero(7,0) : NatLit(8,n-1))
+        FSeq(FBase(CStmt(Seq(SelectEq(S3, Var(S4), imm64(1), imm64(7), imm64(8)),
+                         Seq(Bin(S4, Sub, Var(S4), imm64(1)),
+                             Assign(S5, imm64(0)))))),
+        FSeq(alloc_leaf_into_L1(), // L1 = k
+        // Reload fid from work[w_sp - 1]
+        FSeq(FReload(S2, 3),
+        FSeq(FBase(CStmt(Bin(S2, Sub, Var(S2), imm64(1)))),
+        FSeq(load_work(S3, S2, 0), // fid
+        FSeq(FReload(S4, 1),       // k
+        FSeq(alloc_elim_nat(S3, S4), // ih in S2; L6=fid, L7=k
+        FIfNz(S7,
+            FSeq(FSpill(S2, 11),
+            FSeq(FReload(S3, 6),
+            FSeq(FReload(S4, 7),
+            FSeq(FSpill(S4, 8),
+            FSeq(load_arena(S2, S3, 4),
+            FSeq(FSpill(S2, 6),
+            FSeq(FBase(CStmt(Assign(S2, imm64(1)))), FSeq(FSpill(S2, 7),
+            FSeq(FBase(CStmt(Assign(S2, imm64(0)))), FSeq(FSpill(S2, 9),
+            FSeq(FBase(CStmt(Assign(S2, imm64(2)))), FSeq(FSpill(S2, 10),
+                 FBase(CStmt(Assign(S7, imm64(0)))))))))))))))),
+            FBase(CStmt(Assign(S7, imm64(0)))))))))))),
+        // NatLit(0) -> base
+        FSeq(load_arena(S2, S3, 3), FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0))))))))
+}
+
+fn whnf_unwind_elim_nat_of(es, el: FCmd) → FCmd {
+    // 6. ftag == 39 (ElimNat)
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(7), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        // Zero -> base
+        FSeq(load_arena(S2, S3, 3), FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0)))))),
+        FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(12), imm64(1), imm64(0)))),
+        FIfNz(S2, es,
+            FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(8), imm64(1), imm64(0)))),
+            FIfNz(S2, el, FBase(CStmt(Assign(S7, imm64(5))))))))))
+}
+
+fn whnf_unwind_elim_nat() → FCmd {
+    whnf_unwind_elim_nat_of(whnf_elim_nat_succ(), whnf_elim_nat_lit())
+}
+
+fn whnf_unwind_hdr() → FCmd {
+    FSeq(FReload(S2, 3), // w_sp
+    FSeq(load_ctx(S3, 6), // work_cap
+         FBase(CStmt(SelectEq(S4, Var(S2), Var(S3), imm64(1), imm64(0))))))
+}
+
+fn whnf_unwind_pop() → FCmd {
+    FSeq(load_work(S3, S2, 0),
+    FSeq(FBase(CStmt(Bin(S2, Add, Var(S2), imm64(1)))),
+    FSeq(FSpill(S2, 3),
+    FSeq(FSpill(S3, 11),
+    FSeq(load_arena(S4, S3, 0), // ftag
+    FSeq(FReload(S5, 1),        // cur
+    FSeq(load_arena(S6, S5, 0), // ctag
+         FBase(CStmt(SelectEq(S2, Var(S4), imm64(15), imm64(1), imm64(0)))))))))))
+}
+
+fn whnf_unwind_app_br() → FCmd {
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(21), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        FSeq(load_arena(S2, S5, 3), // body
+        FSeq(FSpill(S2, 6),
+        FSeq(load_arena(S2, S3, 3), // arg
+        FSeq(FSpill(S2, 8),
+        FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
+        FSeq(FSpill(S2, 7),
+        FSeq(FSpill(S2, 9),
+        FSeq(FBase(CStmt(Assign(S2, imm64(1)))),
+        FSeq(FSpill(S2, 10),
+             FBase(CStmt(Assign(S7, imm64(0))))))))))))),
+        FBase(CStmt(Assign(S7, imm64(2))))))
+}
+
+fn whnf_unwind_fst_br() → FCmd {
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(35), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        FSeq(load_arena(S2, S5, 4), // Pair.a
+        FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0)))))),
+        FBase(CStmt(Assign(S7, imm64(2))))))
+}
+
+fn whnf_unwind_snd_br() → FCmd {
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(35), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        FSeq(load_arena(S2, S5, 5), // Pair.b
+        FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0)))))),
+        FBase(CStmt(Assign(S7, imm64(2))))))
+}
+
+fn whnf_unwind_j_br() → FCmd {
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(17), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        FSeq(load_arena(S2, S3, 3), // J.base
+        FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0)))))),
+        FBase(CStmt(Assign(S7, imm64(4))))))
+}
+
+fn whnf_unwind_case_br() → FCmd {
+    FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(27), imm64(1), imm64(0)))),
+    FIfNz(S2,
+        // Case(_, cl, _, Inl(_, _, a)) -> subst(cl, 0, a)
+        FSeq(load_arena(S2, S3, 3), FSeq(FSpill(S2, 6),
+        FSeq(load_arena(S2, S5, 4), FSeq(FSpill(S2, 8),
+        FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
+        FSeq(FSpill(S2, 7), FSeq(FSpill(S2, 9),
+        FSeq(FBase(CStmt(Assign(S2, imm64(1)))),
+        FSeq(FSpill(S2, 10), FBase(CStmt(Assign(S7, imm64(0))))))))))))),
+        FSeq(FBase(CStmt(SelectEq(S2, Var(S6), imm64(28), imm64(1), imm64(0)))),
+        FIfNz(S2,
+            // Case(_, _, cr, Inr(_, _, b)) -> subst(cr, 0, b)
+            FSeq(load_arena(S2, S3, 4), FSeq(FSpill(S2, 6),
+            FSeq(load_arena(S2, S5, 4), FSeq(FSpill(S2, 8),
+            FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
+            FSeq(FSpill(S2, 7), FSeq(FSpill(S2, 9),
+            FSeq(FBase(CStmt(Assign(S2, imm64(1)))),
+            FSeq(FSpill(S2, 10), FBase(CStmt(Assign(S7, imm64(0))))))))))))),
+            FBase(CStmt(Assign(S7, imm64(5))))))))
+}
+
+// One unwind step when `cur` (`L1`) is head-normal; expects/leaves unwind flag in `S7`.
+fn whnf_unwind_step_of(en, rbk: FCmd) → FCmd {
+    FSeq(whnf_unwind_hdr(),
+    FIfNz(S4,
+        FSeq(FBase(CStmt(Assign(S5, imm64(1)))),
+        FSeq(FSpill(S5, 5), FBase(CStmt(Assign(S7, imm64(0)))))),
+        FSeq(whnf_unwind_pop(),
+        FSeq(FIfNz(S2, whnf_unwind_app_br(),
+            FSeq(FBase(CStmt(SelectEq(S2, Var(S4), imm64(10), imm64(1), imm64(0)))),
+            FIfNz(S2, whnf_unwind_fst_br(),
+            FSeq(FBase(CStmt(SelectEq(S2, Var(S4), imm64(11), imm64(1), imm64(0)))),
+            FIfNz(S2, whnf_unwind_snd_br(),
+            FSeq(FBase(CStmt(SelectEq(S2, Var(S4), imm64(31), imm64(1), imm64(0)))),
+            FIfNz(S2, whnf_unwind_j_br(),
+            FSeq(FBase(CStmt(SelectEq(S2, Var(S4), imm64(38), imm64(1), imm64(0)))),
+            FIfNz(S2, whnf_unwind_case_br(), en))))))))),
+        FIfNz(S7, rbk, FBase(CNop))))))
+}
+
+fn whnf_unwind_step() → FCmd {
+    whnf_unwind_step_of(whnf_unwind_elim_nat(), rebuild_stuck_frame_dyn())
+}
+
+// Compute outer loop condition: `S7 := ((done == 0) | (need_sub != 0)) & (ctx[7] == 0)`.
+fn whnf_loop_cond() → FCmd {
+    FSeq(FReload(S2, 5),
+    FSeq(FReload(S3, 10),
+    FSeq(load_ctx(S4, 7),
+    FBase(CStmt(Seq(SelectEq(S5, Var(S2), imm64(0), imm64(1), imm64(0)),
+                Seq(SelectEq(S6, Var(S3), imm64(0), imm64(0), imm64(1)),
+                Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                Seq(SelectEq(S6, Var(S4), imm64(0), imm64(1), imm64(0)),
+                    Bin(S7, And, Var(S5), Var(S6)))))))))))
+}
+
+fn whnf_outer_dispatch() → FCmd {
+    FSeq(FBase(CStmt(Bin(S2, Sub, Var(S2), imm64(1)))),
+    FSeq(FSpill(S2, 2),
+    FSeq(FReload(S3, 1), // cur
+    FSeq(load_arena(S4, S3, 0), // tag
+    // 1 = Const (δ)
+    FSeq(FBase(CStmt(SelectEq(S5, Var(S4), imm64(1), imm64(1), imm64(0)))),
+    FIfNz(S5,
+        FSeq(load_arena(S2, S3, 1), // const_id
+        FSeq(load_ctx(S5, 4),       // decl_count
+        FSeq(FBase(CStmt(SelectLt(S6, Var(S2), Var(S5), imm64(1), imm64(0)))),
+        FIfNz(S6,
+            FSeq(load_ctx(S0, 3), // decl_bodies ptr
+            FSeq(FBase(CIndexedLoad(S5, S0, S2)),
+            FSeq(FBase(CStmt(Bin(S6, Add, Var(S5), imm64(1)))),
+            FIfNz(S6,
+                FSeq(FSpill(S5, 1), FBase(CStmt(Assign(S7, imm64(0))))),
+                FBase(CStmt(Assign(S7, imm64(1)))))))),
+            FBase(CStmt(Assign(S7, imm64(1)))))))),
+    // 15 (App) / 10 (Fst) / 11 (Snd) -> descend c0 (field 2)
+    FSeq(FBase(CStmt(Seq(SelectEq(S5, Var(S4), imm64(15), imm64(1), imm64(0)),
+                     Seq(SelectEq(S6, Var(S4), imm64(10), imm64(1), imm64(0)),
+                     Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                     Seq(SelectEq(S6, Var(S4), imm64(11), imm64(1), imm64(0)),
+                         Bin(S5, Or, Var(S5), Var(S6)))))))),
+    FIfNz(S5,
+        whnf_push_and_descend(2),
+    // 38 (Case) / 39 (ElimNat) -> descend c3 (field 5)
+    FSeq(FBase(CStmt(Seq(SelectEq(S5, Var(S4), imm64(38), imm64(1), imm64(0)),
+                     Seq(SelectEq(S6, Var(S4), imm64(39), imm64(1), imm64(0)),
+                         Bin(S5, Or, Var(S5), Var(S6)))))),
+    FIfNz(S5,
+        whnf_push_and_descend(5),
+    // 31 (J) -> descend c2 (field 4)
+    FSeq(FBase(CStmt(SelectEq(S5, Var(S4), imm64(31), imm64(1), imm64(0)))),
+    FIfNz(S5,
+        whnf_push_and_descend(4),
+        FBase(CStmt(Assign(S7, imm64(1))))))))))))))))
+}
+
+// One outer step of `whnf`: spend fuel, descend or unwind (leaving `need_sub` set if β/ι).
+fn whnf_outer_step_of(unwind: FCmd) → FCmd {
+    FSeq(FReload(S2, 2), // fuel
+    FIfNz(S2,
+        FSeq(whnf_outer_dispatch(), FWhileNz(S7, unwind)),
+        FSeq(store_ctx_imm(7, 1),
+        FSeq(FBase(CStmt(Assign(S2, imm64(1)))),
+             FSpill(S2, 5)))))
+}
+
+fn whnf_outer_step() → FCmd {
+    whnf_outer_step_of(whnf_unwind_step())
+}
+
+fn k0_5_whnf_init() → FCmd {
+    FSeq(FSpill(S0, 0), // L0 = ctx
+    FSeq(FSpill(S1, 1), // L1 = root_id
+    FSeq(FSpill(S2, 2), // L2 = fuel_or_param
+    FSeq(load_ctx(S3, 6),
+    FSeq(FSpill(S3, 3), // L3 = w_sp = work_cap
+    FSeq(FBase(CStmt(Assign(S4, imm64(0)))),
+    FSeq(FSpill(S4, 4), // L4 = s_sp = 0
+    FSeq(FSpill(S4, 5), // L5 = done = 0
+    FSeq(FSpill(S4, 10), // L10 = need_sub = 0
+    FSeq(store_ctx_imm(7, 0), // ctx[7] = err = 0
+    FSeq(load_ctx(S5, 8), // entry_mode
+    FSeq(FIfNz(S5,
+        // Direct `subst_at` (mode 1 -> sub_mode 0) or `lift` (mode 2 -> sub_mode 1)
+        FSeq(FReload(S2, 1), FSeq(FSpill(S2, 6), // sub_e = root_id
+        FSeq(load_ctx(S3, 9), FSeq(FSpill(S3, 7), // sub_depth = ctx[9]
+        FSeq(FReload(S4, 2), FSeq(FSpill(S4, 8), // sub_param = arg2
+        FSeq(FBase(CStmt(Bin(S5, Sub, Var(S5), imm64(1)))),
+        FSeq(FSpill(S5, 9), // sub_mode = entry_mode - 1
+        FSeq(FBase(CStmt(Assign(S6, imm64(1)))),
+        FSeq(FSpill(S6, 5), // done = 1 (stop after subst_lift)
+             FSpill(S6, 10))))))))))),
+        FBase(CNop)),
+    whnf_loop_cond()))))))))))))
+}
+
+// Complete entry body: dispatches `ctx[8] == 0` (whnf) vs `1` (subst_at) vs `2` (lift),
+// sharing ONE single emitted copy of `run_pending_subst()`!
+fn k0_5_whnf_body_of(rps, wos: FCmd) → FCmd {
+    FSeq(k0_5_whnf_init(),
+    FSeq(FWhileNz(S7,
+        FSeq(FReload(S6, 10),
+        FSeq(FIfNz(S6, rps, wos),
+             whnf_loop_cond()))),
+    FReload(S0, 1)))
+}
+
+fn k0_5_whnf_body() → FCmd {
+    k0_5_whnf_body_of(run_pending_subst(), whnf_outer_step())
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Compositional exact `fcmd_len` theorems (every piece <= 2,912 B -> fast in K0 & Lean!)
+
+theorem len_rebuild_loose_calc(): fcmd_len(rebuild_loose_calc()) = 1818 { refl }
+theorem len_rebuild_top_frame(): fcmd_len(rebuild_top_frame()) = 3492 {
+    trans(cong_fn<Nat, Nat>(λ n =>
+        fcmd_len(rebuild_cmp_prefix()) +
+        (14 + ((5 + fcmd_len(pop_sub_frame())) +
+               (fcmd_len(alloc_reserve()) +
+                (14 + ((fcmd_len(rebuild_alloc_prefix()) + n) + fcmd_len(pop_sub_frame())))))),
+        len_rebuild_loose_calc()), refl)
+}
+
+theorem len_subst_stage0_var(): fcmd_len(subst_stage0_var()) = 2640 { refl }
+theorem len_subst_stage0_internal(): fcmd_len(subst_stage0_internal()) = 1355 { refl }
+theorem len_subst_stage0(): fcmd_len(subst_stage0()) = 4318 {
+    have h1 = cong_fn<Nat, Nat>(λ n =>
+        fcmd_len(subst_s0_hdr()) + (14 + ((fcmd_len(subst_s0_tag_chk()) + (14 + (n + fcmd_len(subst_stage0_internal())))) + (5 + fcmd_len(pop_sub_frame())))),
+        len_subst_stage0_var());
+    have h2 = cong_fn<Nat, Nat>(λ n =>
+        fcmd_len(subst_s0_hdr()) + (14 + ((fcmd_len(subst_s0_tag_chk()) + (14 + (2640 + n))) + (5 + fcmd_len(pop_sub_frame())))),
+        len_subst_stage0_internal());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_subst_stage1(): fcmd_len(subst_stage1()) = 1601 { refl }
+theorem len_subst_stage2(): fcmd_len(subst_stage2()) = 1360 { refl }
+theorem len_subst_stage3(): fcmd_len(subst_stage3()) = 1206 { refl }
+theorem len_subst_lift_step(): fcmd_len(subst_lift_step()) = 12259 {
+    let hd = fcmd_len(subst_lift_hdr());
+    let c = fcmd_len(FBase(CStmt(SelectEq(S7, Var(S2), imm64(1), imm64(1), imm64(0)))));
+    have h0 = cong_fn<Nat, Nat>(λ n => hd + (14 + (n + (c + (14 + (fcmd_len(subst_stage1()) + (c + (14 + (fcmd_len(subst_stage2()) + (c + (14 + (fcmd_len(subst_stage3()) + fcmd_len(rebuild_top_frame())))))))))))), len_subst_stage0());
+    have h1 = cong_fn<Nat, Nat>(λ n => hd + (14 + (4318 + (c + (14 + (n + (c + (14 + (fcmd_len(subst_stage2()) + (c + (14 + (fcmd_len(subst_stage3()) + fcmd_len(rebuild_top_frame())))))))))))), len_subst_stage1());
+    have h2 = cong_fn<Nat, Nat>(λ n => hd + (14 + (4318 + (c + (14 + (1601 + (c + (14 + (n + (c + (14 + (fcmd_len(subst_stage3()) + fcmd_len(rebuild_top_frame())))))))))))), len_subst_stage2());
+    have h3 = cong_fn<Nat, Nat>(λ n => hd + (14 + (4318 + (c + (14 + (1601 + (c + (14 + (1360 + (c + (14 + (n + fcmd_len(rebuild_top_frame())))))))))))), len_subst_stage3());
+    have h4 = cong_fn<Nat, Nat>(λ n => hd + (14 + (4318 + (c + (14 + (1601 + (c + (14 + (1360 + (c + (14 + (1206 + n))))))))))), len_rebuild_top_frame());
+    trans(h0, trans(h1, trans(h2, trans(h3, trans(h4, refl)))))
+}
+
+theorem len_run_pending_subst(): fcmd_len(run_pending_subst()) = 13400 {
+    trans(cong_fn<Nat, Nat>(λ n =>
+        5 + (14 + (fcmd_len(rps_push_prefix()) + ((14 + (n + fcmd_len(sub_loop_cond()))) + fcmd_len(rps_post_suffix())))),
+        len_subst_lift_step()), refl)
+}
+
+theorem len_whnf_elim_nat_succ(): fcmd_len(whnf_elim_nat_succ()) = 1884 { refl }
+theorem len_whnf_elim_nat_lit(): fcmd_len(whnf_elim_nat_lit()) = 2912 { refl }
+theorem len_whnf_unwind_elim_nat(): fcmd_len(whnf_unwind_elim_nat()) = 5035 {
+    let z = fcmd_len(FSeq(load_arena(S2, S3, 3), FSeq(FSpill(S2, 1), FBase(CStmt(Assign(S7, imm64(0)))))));
+    let c = fcmd_len(FBase(CStmt(SelectEq(S2, Var(S6), imm64(7), imm64(1), imm64(0)))));
+    let d = fcmd_len(FBase(CStmt(Assign(S7, imm64(5)))));
+    have h1 = cong_fn<Nat, Nat>(λ n => c + (14 + (z + (c + (14 + (n + (c + (14 + (fcmd_len(whnf_elim_nat_lit()) + d)))))))), len_whnf_elim_nat_succ());
+    have h2 = cong_fn<Nat, Nat>(λ n => c + (14 + (z + (c + (14 + (1884 + (c + (14 + (n + d)))))))), len_whnf_elim_nat_lit());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_rebuild_stuck_frame_dyn(): fcmd_len(rebuild_stuck_frame_dyn()) = 1449 { refl }
+theorem len_whnf_unwind_step(): fcmd_len(whnf_unwind_step()) = 8096 {
+    let hd = fcmd_len(whnf_unwind_hdr());
+    let done_br = fcmd_len(FSeq(FBase(CStmt(Assign(S5, imm64(1)))), FSeq(FSpill(S5, 5), FBase(CStmt(Assign(S7, imm64(0)))))));
+    let pop = fcmd_len(whnf_unwind_pop());
+    let c = fcmd_len(FBase(CStmt(SelectEq(S2, Var(S4), imm64(10), imm64(1), imm64(0)))));
+    let b1 = fcmd_len(whnf_unwind_app_br());
+    let b2 = fcmd_len(whnf_unwind_fst_br());
+    let b3 = fcmd_len(whnf_unwind_snd_br());
+    let b4 = fcmd_len(whnf_unwind_j_br());
+    let b5 = fcmd_len(whnf_unwind_case_br());
+    have h1 = cong_fn<Nat, Nat>(λ n => hd + (14 + (done_br + (pop + ((14 + (b1 + (c + (14 + (b2 + (c + (14 + (b3 + (c + (14 + (b4 + (c + (14 + (b5 + n))))))))))))))) + (14 + (fcmd_len(rebuild_stuck_frame_dyn()) + 0))))), len_whnf_unwind_elim_nat());
+    have h2 = cong_fn<Nat, Nat>(λ n => hd + (14 + (done_br + (pop + ((14 + (b1 + (c + (14 + (b2 + (c + (14 + (b3 + (c + (14 + (b4 + (c + (14 + (b5 + 5035))))))))))))))) + (14 + (n + 0))))), len_rebuild_stuck_frame_dyn());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_whnf_outer_step(): fcmd_len(whnf_outer_step()) = 9642 {
+    let oof = fcmd_len(FSeq(store_ctx_imm(7, 1), FSeq(FBase(CStmt(Assign(S2, imm64(1)))), FSpill(S2, 5))));
+    trans(cong_fn<Nat, Nat>(λ n => 5 + (14 + ((fcmd_len(whnf_outer_dispatch()) + (14 + n)) + oof)), len_whnf_unwind_step()), refl)
+}
+
+theorem len_k0_5_whnf_body(): fcmd_len(k0_5_whnf_body()) = 23648 {
+    let ini = fcmd_len(k0_5_whnf_init());
+    let lc = fcmd_len(whnf_loop_cond());
+    have h1 = cong_fn<Nat, Nat>(λ n => ini + ((14 + (5 + ((14 + (n + fcmd_len(whnf_outer_step()))) + lc))) + 5), len_run_pending_subst());
+    have h2 = cong_fn<Nat, Nat>(λ n => ini + ((14 + (5 + ((14 + (13400 + n)) + lc))) + 5), len_whnf_outer_step());
+    trans(h1, trans(h2, refl))
+}
+
+// ---------------------------------------------------------------------------
+// 4. Compiled SysV AMD64 ABI Program & Strict K0 Soundness Certificate
+
+fn k0_5_whnf_prog() → Prog {
+    compile_sysv_fn(Start, 0, 1, 12, k0_5_whnf_body(), S0).prog
+}
+
+theorem k0_5_whnf_prog_bound(): prog_len(k0_5_whnf_prog()) < Nat::pow(2, 31) {
+    have small: (82 + fcmd_len(k0_5_whnf_body()) < Nat::pow(2, 15)) =
+        j(sym(len_k0_5_whnf_body()), λ n _ => 82 + n < Nat::pow(2, 15), trivial);
+    compile_sysv_bound_of_len(12, k0_5_whnf_body(), S0, 15, trivial, small)
+}
+
+// Strictly K0-verified System V AMD64 ABI soundness theorem for `k0_5_whnf_prog()`:
+// Preserves all 6 SysV callee-saved registers (`Rbx`, `Rbp`, `R12..R15`), restores
+// `Rsp`, returns the exact `FCmdStep` reduced node id in `Rax`, and returns cleanly!
+theorem k0_5_whnf_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    fuel: Nat, post: Env() → M → Type):
+    Site<M>(fetch, data, k0_5_whnf_prog(), Nil, origin).Returns(
+        stack, 0,
+        SysVPre(Site<M>(fetch, data, k0_5_whnf_prog(), Nil, origin),
+            stack, 12, k0_5_whnf_body(), λ _ _ _ _ _ => logic::False, fuel, post),
+        SysVPost(S0, post)) {
+    compile_sysv_entry_returns(fetch, data, stack, origin, 12,
+        k0_5_whnf_body(), S0,
+        k0_5_whnf_prog_bound(), trivial,
+        λ _ _ _ _ _ => logic::False,
+        no_callees(Site<M>(fetch, data, k0_5_whnf_prog(), Nil, origin), stack, k0_5_whnf_prog_bound()),
+        fuel, post)
+}

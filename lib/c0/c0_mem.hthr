@@ -1,0 +1,687 @@
+// C0 flat 64-bit word memory operations (`Load64` / `Store64`) over
+// Heather's authoritative fetched-code + writable-memory machine semantics
+// (`x86_64_stack_runs::Site::Moves`, `WordLoad`, `WordStore`).
+//
+// Everything is 100% layer-free and verifies strictly under `K0` (zero axioms).
+
+import c0;
+import c0_asm;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. Lifting pure C0 statements and returns into `Site::Moves`
+
+theorem site_moves_c0_stmt<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, s: Stmt,
+    at: asm_back(site.program, k) = At(before, name, Block(compile_stmt(s))),
+    env: Env(), g0: Gprs, frame: M → Type):
+    site.Moves(writes, prog_len(before), prog_len(before) + block_length(compile_stmt(s)),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory),
+        λ (st: MachineState<M>) => (StateRel(eval_stmt(s, env), st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory)) {
+    site.moves_of_runs(writes, prog_len(before), prog_len(before) + block_length(compile_stmt(s)),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_stmt(s, env), g) ∧ Preserved(g0, g),
+        frame,
+        site_runs_c0_stmt(site, fits, k, before, name, s, at, env, g0))
+}
+
+theorem site_moves_c0_ret<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, ret: Atom,
+    at: asm_back(site.program, k) = At(before, name, Block([compile_load(Rax, ret)])),
+    env: Env(), g0: Gprs, frame: M → Type):
+    site.Moves(writes, prog_len(before), prog_len(before) + block_length([compile_load(Rax, ret)]),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory),
+        λ (st: MachineState<M>) => ((read_gpr(Rax, st.gprs) = eval_atom(ret, env)) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory)) {
+    site.moves_of_runs(writes, prog_len(before), prog_len(before) + block_length([compile_load(Rax, ret)]),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(ret, env)) ∧ Preserved(g0, g),
+        frame,
+        site_runs_c0_ret(site, fits, k, before, name, ret, at, env, g0))
+}
+
+// ---------------------------------------------------------------------------
+// 2. 64-bit word load (`MOV slot_gpr(dst), [slot_gpr(base)]`) and
+//    64-bit word store (`MOV [slot_gpr(base)], slot_gpr(src)`)
+
+fn c0_word_load(dst, base: Slot) → WordLoad {
+    WordLoad(destination := slot_gpr(dst), base := slot_gpr(base))
+}
+
+fn c0_word_store(base, src: Slot) → WordStore {
+    WordStore(base := slot_gpr(base), source := slot_gpr(src))
+}
+
+theorem site_moves_c0_load<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, dst, base: Slot,
+    at: asm_back(site.program, k) = At(before, name, Load(c0_word_load(dst, base))),
+    env: Env(), g0: Gprs, frame: M → Type, val: BitVec(64),
+    canonical: env(base).toNat() + 8 <= Nat::pow(2, 47),
+    present: (m: M) → frame(m) → read_word(site.data, m, env(base)) = Some(val)):
+    site.Moves(writes, prog_len(before), prog_len(before) + word_load_bytes(c0_word_load(dst, base)).len(),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory),
+        λ (st: MachineState<M>) => (StateRel(env_set(env, dst, val), st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory)) {
+    let ld = c0_word_load(dst, base);
+    site.moves_word_load(writes, fits, k, before, name, ld, at,
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory),
+        λ (st: MachineState<M>) => (StateRel(env_set(env, dst, val), st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame(st.memory),
+        λ st holds => {
+            have base_eq: (read_gpr(slot_gpr(base), st.gprs) = env(base)) = holds.left.left(base);
+            have canon_st: (read_gpr(slot_gpr(base), st.gprs).toNat() + 8 <= Nat::pow(2, 47)) =
+                j(sym(base_eq), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), canonical);
+            have read_st: (read_word(site.data, st.memory, read_gpr(slot_gpr(base), st.gprs)) = Some(val)) =
+                trans(cong_fn<BitVec(64), Option<BitVec(64)>>(λ a => read_word(site.data, st.memory, a), base_eq),
+                    present(st.memory, holds.right));
+            let rel_after = state_rel_write_slot(dst, val, env, st.gprs, holds.left.left);
+            let pres_after = preserved_trans(g0, st.gprs, write_gpr(slot_gpr(dst), val, st.gprs),
+                holds.left.right, preserved_write_slot(dst, val, st.gprs));
+            Exists(val, ⟨canon_st, ⟨read_st, ⟨⟨rel_after, pres_after⟩, holds.right⟩⟩⟩)
+        })
+}
+
+theorem site_moves_c0_store<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, base, src: Slot,
+    at: asm_back(site.program, k) = At(before, name, asm_word_store(c0_word_store(base, src))),
+    plain: store_base_plain(slot_gpr(base)) = True,
+    env: Env(), g0: Gprs, frame_pre, frame_post: M → Type,
+    mem_step: (m: M) → frame_pre(m) → site.Resident(m) →
+        writes.writable(m, env(base), 8) ∧
+        (site.Resident(writes.store(m, env(base), word_bytes(env(src)))) ∧
+         frame_post(writes.store(m, env(base), word_bytes(env(src)))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 3,
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame_pre(st.memory),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame_post(st.memory)) {
+    let sw = c0_word_store(base, src);
+    site.moves_word_store(writes, fits, k, before, name, sw, at,
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame_pre(st.memory),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ frame_post(st.memory),
+        λ st holds res => {
+            have base_eq: (read_gpr(slot_gpr(base), st.gprs) = env(base)) = holds.left.left(base);
+            have src_eq: (read_gpr(slot_gpr(src), st.gprs) = env(src)) = holds.left.left(src);
+            let mstep = mem_step(st.memory, holds.right, res);
+            have writ_st: writes.writable(st.memory, read_gpr(slot_gpr(base), st.gprs), 8) =
+                j(sym(base_eq), λ a _ => writes.writable(st.memory, a, 8), mstep.left);
+            have mem_eq: (writes.store(st.memory, read_gpr(slot_gpr(base), st.gprs), word_bytes(read_gpr(slot_gpr(src), st.gprs))) =
+                          writes.store(st.memory, env(base), word_bytes(env(src)))) =
+                trans(
+                    cong_fn<BitVec(64), M>(λ a => writes.store(st.memory, a, word_bytes(read_gpr(slot_gpr(src), st.gprs))), base_eq),
+                    cong_fn<BitVec(64), M>(λ v => writes.store(st.memory, env(base), word_bytes(v)), src_eq));
+            have res_after: site.Resident(word_store_after(writes, sw, st).memory) =
+                j(sym(mem_eq), λ m _ => site.Resident(m), mstep.right.left);
+            have frame_after: frame_post(word_store_after(writes, sw, st).memory) =
+                j(sym(mem_eq), λ m _ => frame_post(m), mstep.right.right);
+            ⟨plain, ⟨writ_st, ⟨res_after, ⟨holds.left, frame_after⟩⟩⟩⟩
+        })
+}
+
+// ---------------------------------------------------------------------------
+// 3. Concrete closed load-modify-store x86-64 program verified end-to-end:
+//    `S1 := *[S0]; S1 := S1 + S2; *[S0] := S1; return S1`
+
+fn sample_mem_add_stmt() → Stmt { Bin(S1, Add, Var(S1), Var(S2)) }
+
+fn sample_mem_inc_prog() → Prog {
+    let p1 = then(Start, Load(c0_word_load(S1, S0)));
+    let p2 = then(p1, Block(compile_stmt(sample_mem_add_stmt())));
+    let p3 = then(p2, asm_word_store(c0_word_store(S0, S1)));
+    then(p3, Block([compile_load(Rax, Var(S1))]))
+}
+
+// Concrete assembled 18-byte load-modify-store x86-64 machine code.
+fn sample_mem_inc_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_mem_inc_prog(), Nil)
+}
+
+// Complete closed fetched-code + writable-memory soundness proof:
+// loads 64-bit word `orig` from `[S0]`, adds `env(S2)`, stores `orig + env(S2)`
+// back to `[S0]`, returns `orig + env(S2)` in `RAX`, preserves ABI registers!
+theorem sample_mem_inc_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    writes: ByteWrites<M>, origin: BitVec(64),
+    env: Env(), g0: Gprs, m0: M, orig: BitVec(64),
+    canonical: env(S0).toNat() + 8 <= Nat::pow(2, 47),
+    present: read_word(data, m0, env(S0)) = Some(orig),
+    writable: writes.writable(m0, env(S0), 8),
+    keeps_code: Site<M>(fetch, data, sample_mem_inc_prog(), Nil, origin).Resident(m0) →
+        Site<M>(fetch, data, sample_mem_inc_prog(), Nil, origin).Resident(writes.store(m0, env(S0), word_bytes(orig.add(env(S2)))))):
+    Site<M>(fetch, data, sample_mem_inc_prog(), Nil, origin).Moves(writes, 0, prog_len(sample_mem_inc_prog()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) =>
+            ((read_gpr(Rax, st.gprs) = orig.add(env(S2))) ∧ Preserved(g0, st.gprs)) ∧
+            (st.memory = writes.store(m0, env(S0), word_bytes(orig.add(env(S2)))))) {
+    let p = sample_mem_inc_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let p1 = then(Start, Load(c0_word_load(S1, S0)));
+    let p2 = then(p1, Block(compile_stmt(sample_mem_add_stmt())));
+    let p3 = then(p2, asm_word_store(c0_word_store(S0, S1)));
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let env1 = env_set(env, S1, orig);
+    let env2 = eval_stmt(sample_mem_add_stmt(), env1);
+    let m1 = writes.store(m0, env(S0), word_bytes(orig.add(env(S2))));
+    let step1 = site_moves_c0_load(site, writes, fits, 3, Start, 0, S1, S0, refl,
+        env, g0, λ (m: M) => m = m0, orig, canonical,
+        λ m eq => j(sym(eq), λ mem _ => read_word(data, mem, env(S0)) = Some(orig), present));
+    let step2 = site_moves_c0_stmt(site, writes, fits, 2, p1, 0, sample_mem_add_stmt(), refl,
+        env1, g0, λ (m: M) => m = m0);
+    let step3 = site_moves_c0_store(site, writes, fits, 1, p2, 0, S0, S1, refl, refl,
+        env2, g0, λ (m: M) => m = m0, λ (m: M) => m = m1,
+        λ m eq res => {
+            have res0: site.Resident(m0) = j(eq, λ mem _ => site.Resident(mem), res);
+            have w_m: writes.writable(m, env(S0), 8) =
+                j(sym(eq), λ mem _ => writes.writable(mem, env(S0), 8), writable);
+            have res1: site.Resident(writes.store(m, env(S0), word_bytes(orig.add(env(S2))))) =
+                j(sym(eq), λ mem _ => site.Resident(writes.store(mem, env(S0), word_bytes(orig.add(env(S2))))),
+                    keeps_code(res0));
+            have eq1: (writes.store(m, env(S0), word_bytes(orig.add(env(S2)))) = m1) =
+                cong_fn<M, M>(λ mem => writes.store(mem, env(S0), word_bytes(orig.add(env(S2)))), eq);
+            ⟨w_m, ⟨res1, eq1⟩⟩
+        });
+    let step4 = site_moves_c0_ret(site, writes, fits, 0, p3, 0, Var(S1), refl,
+        env2, g0, λ (m: M) => m = m1);
+    let s12 = site.moves_trans(writes, 0, prog_len(p1), prog_len(p2),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        step1, step2);
+    let s123 = site.moves_trans(writes, 0, prog_len(p2), prog_len(p3),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m1),
+        s12, step3);
+    site.moves_trans(writes, 0, prog_len(p3), prog_len(p),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m1),
+        λ (st: MachineState<M>) => ((read_gpr(Rax, st.gprs) = orig.add(env(S2))) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m1),
+        s123, step4)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Composable `Site::Moves` loop combinators (`TEST + JE` + arbitrary body `Prog`)
+
+theorem site_moves_test_exit<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, exit_off: Nat,
+    test_k, branch_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        exit_off),
+    pre: Gprs → M → Type,
+    is_zero: (g: Gprs) → (m: M) → pre(g, m) → is_zero_bits(64, read_gpr(slot_gpr(cond), g)) = True):
+    site.Moves(writes, prog_len(start), exit_off,
+        λ (st: MachineState<M>) => pre(st.gprs, st.memory),
+        λ (st: MachineState<M>) => pre(st.gprs, st.memory)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    site.moves_of_pure(writes, prog_len(start), exit_off, pre, pre,
+        λ memory s here resident holds => {
+            let test = Nonzero(reg);
+            let instr = TestRR(reg, reg);
+            let item = site.item_resident(fits, s.memory, resident, test_k, start, head_name, Block([instr]), test_at);
+            let ran = block_steps(site.fetch, site.data, [instr], s,
+                j(sym(here), λ addr _ => CodeResident(site.fetch, s.memory, canonical_block_bytes([instr]), addr), item),
+                test.reads(s));
+            let u = execute_block_normal([instr], s);
+            let u_rip: (u.rip = next_rip(site.origin, prog_len(tested))) = trans(ran.right.left, trans(
+                cong_fn<BitVec(64), BitVec(64)>(λ addr => next_rip(addr, block_length([instr])), here),
+                rip_compose(site.origin, prog_len(start), block_length([instr]))));
+            let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
+            let stepped = test.steps<M>(s);
+            let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
+                exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+            let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
+            let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
+                fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
+            let v_holds: pre(v.gprs, memory) =
+                j(sym(stepped.left), λ g _ => pre(g, memory), holds);
+            have cond_same: (condition_holds(E, u.flags) = is_zero_bits(64, read_gpr(reg, s.gprs))) =
+                trans(stepped.right, zero_bits_band_self(64, read_gpr(reg, s.gprs)));
+            let v_rip = jstep.right.right(trans(cond_same, is_zero(s.gprs, memory, holds)));
+            Exists(v, ⟨entry, ⟨v_rip, ⟨refl, v_holds⟩⟩⟩)
+        })
+}
+
+theorem site_moves_test_enter<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, exit_off: Nat,
+    test_k, branch_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        exit_off),
+    pre: Gprs → M → Type,
+    not_zero: (g: Gprs) → (m: M) → pre(g, m) → is_zero_bits(64, read_gpr(slot_gpr(cond), g)) = False):
+    site.Moves(writes, prog_len(start),
+        prog_len(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name))),
+        λ (st: MachineState<M>) => pre(st.gprs, st.memory),
+        λ (st: MachineState<M>) => pre(st.gprs, st.memory)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    site.moves_of_pure(writes, prog_len(start), prog_len(then(tested, JccShort(E, exit_name))), pre, pre,
+        λ memory s here resident holds => {
+            let test = Nonzero(reg);
+            let instr = TestRR(reg, reg);
+            let item = site.item_resident(fits, s.memory, resident, test_k, start, head_name, Block([instr]), test_at);
+            let ran = block_steps(site.fetch, site.data, [instr], s,
+                j(sym(here), λ addr _ => CodeResident(site.fetch, s.memory, canonical_block_bytes([instr]), addr), item),
+                test.reads(s));
+            let u = execute_block_normal([instr], s);
+            let u_rip: (u.rip = next_rip(site.origin, prog_len(tested))) = trans(ran.right.left, trans(
+                cong_fn<BitVec(64), BitVec(64)>(λ addr => next_rip(addr, block_length([instr])), here),
+                rip_compose(site.origin, prog_len(start), block_length([instr]))));
+            let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
+            let stepped = test.steps<M>(s);
+            let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
+                exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+            let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
+            let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
+                fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
+            let v_holds: pre(v.gprs, memory) =
+                j(sym(stepped.left), λ g _ => pre(g, memory), holds);
+            have cond_same: (condition_holds(E, u.flags) = is_zero_bits(64, read_gpr(reg, s.gprs))) =
+                trans(stepped.right, zero_bits_band_self(64, read_gpr(reg, s.gprs)));
+            let v_rip = jstep.right.left(trans(cond_same, not_zero(s.gprs, memory, holds)));
+            Exists(v, ⟨entry, ⟨v_rip, ⟨refl, v_holds⟩⟩⟩)
+        })
+}
+
+// General composable memory-loop combinator: works over ANY `Prog` body
+// (containing arbitrary `Load`, `Store`, `Block`, nested branches/loops).
+theorem site_moves_c0_while_nz<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    start, bodied: Prog, cond: Slot, head_name, exit_name: Nat,
+    test_k, branch_k, back_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    back_at: asm_back(site.program, back_k) = then(bodied, JmpShort(head_name)),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        prog_len(then(bodied, JmpShort(head_name)))),
+    back_lands: ShortBack(
+        prog_len(bodied),
+        asm_short_of(asm_labels(site.program), prog_len(bodied), JmpShort(head_name)),
+        prog_len(start)),
+    inv: Nat → Gprs → M → Type,
+    zero_exit: (g: Gprs) → (m: M) → inv(0, g, m) → is_zero_bits(64, read_gpr(slot_gpr(cond), g)) = True,
+    succ_enter: (k: Nat) → (g: Gprs) → (m: M) → inv(Succ(k), g, m) → is_zero_bits(64, read_gpr(slot_gpr(cond), g)) = False,
+    body_step: (k: Nat) → site.Moves(writes,
+        prog_len(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name))),
+        prog_len(bodied),
+        λ (st: MachineState<M>) => inv(Succ(k), st.gprs, st.memory),
+        λ (st: MachineState<M>) => inv(k, st.gprs, st.memory)),
+    steps: Nat):
+    site.Moves(writes, prog_len(start), prog_len(then(bodied, JmpShort(head_name))),
+        λ (st: MachineState<M>) => inv(steps, st.gprs, st.memory),
+        λ (st: MachineState<M>) => inv(0, st.gprs, st.memory)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    let branched = then(tested, JccShort(E, exit_name));
+    let loop_end = then(bodied, JmpShort(head_name));
+    match steps {
+        Zero => site_moves_test_exit(site, writes, fits, start, cond, head_name, exit_name, prog_len(loop_end),
+            test_k, branch_k, test_at, branch_at, exit_lands, inv(0), zero_exit),
+        Succ(k, ih) => {
+            let entered = site_moves_test_enter(site, writes, fits, start, cond, head_name, exit_name, prog_len(loop_end),
+                test_k, branch_k, test_at, branch_at, exit_lands, inv(Succ(k)), succ_enter(k));
+            let jumped = site.moves_jump_item(writes, fits, back_k, bodied, 0, True, head_name, back_at,
+                prog_len(start), Inr(back_lands), inv(k));
+            let s1 = site.moves_trans(writes, prog_len(start), prog_len(branched), prog_len(bodied),
+                λ (st: MachineState<M>) => inv(Succ(k), st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(Succ(k), st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(k, st.gprs, st.memory),
+                entered, body_step(k));
+            let s2 = site.moves_trans(writes, prog_len(start), prog_len(bodied), prog_len(start),
+                λ (st: MachineState<M>) => inv(Succ(k), st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(k, st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(k, st.gprs, st.memory),
+                s1, jumped);
+            site.moves_trans(writes, prog_len(start), prog_len(start), prog_len(loop_end),
+                λ (st: MachineState<M>) => inv(Succ(k), st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(k, st.gprs, st.memory),
+                λ (st: MachineState<M>) => inv(0, st.gprs, st.memory),
+                s2, ih)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Concrete verified pointer-walking memory-array sum loop:
+//    `S2 := 0; while S1 != 0 { S3 := *[S0]; S2 := S2 + S3; S0 := S0 + 8; S1 := S1 - 1 }; return S2`
+
+fn words_at<M>(data: ByteReadAccess<M>, m: M, addr: BitVec(64), xs: List<BitVec(64)>) → Type {
+    match xs {
+        Nil => True,
+        Cons(w, rest) =>
+            (addr.toNat() + 8 <= Nat::pow(2, 47)) ∧
+            ((read_word(data, m, addr) = Some(w)) ∧
+             words_at(data, m, addr.add(BitVec::ofNat(8)), rest)),
+    }
+}
+
+fn sum_words(acc: BitVec(64), xs: List<BitVec(64)>) → BitVec(64) {
+    match xs {
+        Nil => acc,
+        Cons(w, rest) => sum_words(acc.add(w), rest),
+    }
+}
+
+theorem is_zero_bits_ofNat_succ(k: Nat, small: k + 1 < Nat::pow(2, 64)):
+    is_zero_bits(64, BitVec::ofNat(k + 1)) = False {
+    match hz: is_zero_bits(64, BitVec::ofNat(k + 1)) {
+        False => refl,
+        True => {
+            let eq0 = zero_of_zero_bits(64, BitVec::ofNat(k + 1), hz);
+            have eq_nat: (k + 1 = 0) =
+                trans(
+                    sym(trans(BitVec::toNat_ofNat_mod(64, k + 1),
+                        Nat::mod_of_lt(k + 1, Nat::pow(2, 64), small))),
+                    trans(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), eq0), BitVec::zero_toNat(64)));
+            false_elim(k.succ_ne_zero()(eq_nat))
+        },
+    }
+}
+
+fn mem_sum_init() → Stmt { Assign(S2, Imm(BitVec::ofNat(0))) }
+
+fn mem_sum_step_stmt() → Stmt {
+    Seq(Bin(S2, Add, Var(S2), Var(S3)),
+        Seq(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8))),
+            Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1)))))
+}
+
+fn sample_mem_sum_prog() → Prog {
+    let init = then(Start, Block(compile_stmt(mem_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]));
+    let branched = then(tested, JccShort(E, 2));
+    let loaded = then(branched, Load(c0_word_load(S3, S0)));
+    let bodied = then(loaded, Block(compile_stmt(mem_sum_step_stmt())));
+    let looped = then(bodied, JmpShort(1));
+    At(looped, 2, Block([compile_load(Rax, Var(S2))]))
+}
+
+// Concrete assembled 73-byte pointer-walking memory-array sum machine code.
+fn sample_mem_sum_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_mem_sum_prog(), Nil)
+}
+
+theorem sample_mem_sum_exit_lands():
+    ShortForward(
+        prog_len(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]))),
+        asm_short_of(asm_labels(sample_mem_sum_prog()),
+            prog_len(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]))),
+            JccShort(E, 2)),
+        prog_len(then(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt()))), JmpShort(1)))) {
+    short_forward_nonneg(
+        prog_len(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]))),
+        asm_short_of(asm_labels(sample_mem_sum_prog()),
+            prog_len(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]))),
+            JccShort(E, 2)),
+        prog_len(then(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt()))), JmpShort(1))),
+        refl, refl)
+}
+
+theorem sample_mem_sum_back_lands():
+    ShortBack(
+        prog_len(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt())))),
+        asm_short_of(asm_labels(sample_mem_sum_prog()),
+            prog_len(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt())))),
+            JmpShort(1)),
+        prog_len(then(Start, Block(compile_stmt(mem_sum_init()))))) {
+    short_back_neg(
+        prog_len(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt())))),
+        asm_short_of(asm_labels(sample_mem_sum_prog()),
+            prog_len(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt())))),
+            JmpShort(1)),
+        prog_len(then(Start, Block(compile_stmt(mem_sum_init())))),
+        refl, refl)
+}
+
+// Loop helper over `xs: List<BitVec(64)>` starting at `[env(S0)]` with count `env(S1) = ofNat(xs.len())`.
+theorem sample_mem_sum_loop<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    writes: ByteWrites<M>, origin: BitVec(64), g0: Gprs, m0: M,
+    xs: List<BitVec(64)>):
+    (env: Env()) →
+    (env(S1) = BitVec::ofNat(xs.len())) →
+    (xs.len() < Nat::pow(2, 64)) →
+    words_at(data, m0, env(S0), xs) →
+    Site<M>(fetch, data, sample_mem_sum_prog(), Nil, origin).Moves(writes,
+        prog_len(then(Start, Block(compile_stmt(mem_sum_init())))),
+        prog_len(then(then(then(then(At(then(Start, Block(compile_stmt(mem_sum_init()))), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])), JccShort(E, 2)), Load(c0_word_load(S3, S0))), Block(compile_stmt(mem_sum_step_stmt()))), JmpShort(1))),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => ((read_gpr(slot_gpr(S2), st.gprs) = sum_words(env(S2), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0)) {
+    let p = sample_mem_sum_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let init = then(Start, Block(compile_stmt(mem_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]));
+    let branched = then(tested, JccShort(E, 2));
+    let loaded = then(branched, Load(c0_word_load(S3, S0)));
+    let bodied = then(loaded, Block(compile_stmt(mem_sum_step_stmt())));
+    let looped = then(bodied, JmpShort(1));
+    let fits: FillsFit(p, no_fills()) = trivial;
+    match xs {
+        Nil => λ env eq_len small wat => {
+            let exited = site_moves_test_exit(site, writes, fits, init, S1, 1, 2, prog_len(looped),
+                5, 4, refl, refl, sample_mem_sum_exit_lands(),
+                λ (g: Gprs) (m: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (m = m0),
+                λ g m h => trans(cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), trans(h.left.left(S1), eq_len)), refl));
+            site.moves_weaken(writes, prog_len(init), prog_len(looped),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => ((read_gpr(slot_gpr(S2), st.gprs) = env(S2)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                exited,
+                λ st h => h,
+                λ st h => ⟨⟨h.left.left(S2), h.left.right⟩, h.right⟩)
+        },
+        Cons(w, rest) => λ env eq_len small wat => {
+            let env1 = env_set(env, S3, w);
+            let env2 = eval_stmt(mem_sum_step_stmt(), env1);
+            let entered = site_moves_test_enter(site, writes, fits, init, S1, 1, 2, prog_len(looped),
+                5, 4, refl, refl, sample_mem_sum_exit_lands(),
+                λ (g: Gprs) (m: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (m = m0),
+                λ g m h => trans(cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), trans(h.left.left(S1), eq_len)),
+                    is_zero_bits_ofNat_succ(rest.len(), small)));
+            let step_load = site_moves_c0_load(site, writes, fits, 3, branched, 0, S3, S0, refl,
+                env, g0, λ (m: M) => m = m0, w, wat.left,
+                λ m eq => j(sym(eq), λ mem _ => read_word(data, mem, env(S0)) = Some(w), wat.right.left));
+            let step_upd = site_moves_c0_stmt(site, writes, fits, 2, loaded, 0, mem_sum_step_stmt(), refl,
+                env1, g0, λ (m: M) => m = m0);
+            let step_back = site.moves_jump_item(writes, fits, 1, bodied, 0, True, 1, refl,
+                prog_len(init), Inr(sample_mem_sum_back_lands()),
+                λ (g: Gprs) (m: M) => (StateRel(env2, g) ∧ Preserved(g0, g)) ∧ (m = m0));
+            have eq_len2: (env2(S1) = BitVec::ofNat(rest.len())) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ v => v.sub(BitVec::ofNat(1)), eq_len),
+                    trans(BitVec::ofNat_sub(64, rest.len() + 1, 1, Nat::le_succ_succ(0, rest.len(), trivial)),
+                        cong_fn<Nat, BitVec(64)>(λ k => BitVec::ofNat(k, n := 64), rest.len().add_sub_cancel(1))));
+            have small2: (rest.len() < Nat::pow(2, 64)) =
+                Nat::le_trans(rest.len() + 1, (rest.len() + 1) + 1, Nat::pow(2, 64),
+                    Nat::le_succ_r(rest.len() + 1, rest.len() + 1, Nat::le_refl(rest.len() + 1)), small);
+            let step_rest = sample_mem_sum_loop(fetch, data, writes, origin, g0, m0, rest, env2, eq_len2, small2, wat.right.right);
+            let s1 = site.moves_trans(writes, prog_len(init), prog_len(branched), prog_len(loaded),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                entered, step_load);
+            let s2 = site.moves_trans(writes, prog_len(init), prog_len(loaded), prog_len(bodied),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                s1, step_upd);
+            let s3 = site.moves_trans(writes, prog_len(init), prog_len(bodied), prog_len(init),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                s2, step_back);
+            site.moves_trans(writes, prog_len(init), prog_len(init), prog_len(looped),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                λ (st: MachineState<M>) => ((read_gpr(slot_gpr(S2), st.gprs) = sum_words(env(S2).add(w), rest)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+                s3, step_rest)
+        },
+    }
+}
+
+// Complete closed fetched-code + memory-array sum soundness theorem:
+// for EVERY list `xs` of 64-bit words stored consecutively at `[S0]` with count `S1 = xs.len()`,
+// `sample_mem_sum_prog` halts with `RAX = sum_words(0, xs)`, memory unchanged, ABI registers preserved!
+theorem sample_mem_sum_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    writes: ByteWrites<M>, origin: BitVec(64),
+    env: Env(), g0: Gprs, m0: M, xs: List<BitVec(64)>,
+    eq_len: env(S1) = BitVec::ofNat(xs.len()),
+    small: xs.len() < Nat::pow(2, 64),
+    wat: words_at(data, m0, env(S0), xs)):
+    Site<M>(fetch, data, sample_mem_sum_prog(), Nil, origin).Moves(writes, 0, prog_len(sample_mem_sum_prog()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => ((read_gpr(Rax, st.gprs) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0)) {
+    let p = sample_mem_sum_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let init = then(Start, Block(compile_stmt(mem_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]));
+    let branched = then(tested, JccShort(E, 2));
+    let loaded = then(branched, Load(c0_word_load(S3, S0)));
+    let bodied = then(loaded, Block(compile_stmt(mem_sum_step_stmt())));
+    let looped = then(bodied, JmpShort(1));
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let env1 = eval_stmt(mem_sum_init(), env);
+    let step_init = site_moves_c0_stmt(site, writes, fits, 6, Start, 0, mem_sum_init(), refl,
+        env, g0, λ (m: M) => m = m0);
+    let step_loop = sample_mem_sum_loop(fetch, data, writes, origin, g0, m0, xs, env1, eq_len, small, wat);
+    let step_ret = site.moves_block(writes, fits, 0, looped, 2, [compile_load(Rax, Var(S2))], refl,
+        compile_load_block_cons(Rax, Var(S2), Nil, DefinedFlags::none(), refl),
+        λ (g: Gprs) (m: M) => ((read_gpr(slot_gpr(S2), g) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, g)) ∧ (m = m0),
+        λ (g: Gprs) (m: M) => ((read_gpr(Rax, g) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, g)) ∧ (m = m0),
+        λ st memory holds => {
+            let after = execute_normal(decoded_canonical(compile_load(Rax, Var(S2))), st);
+            have eq_g: (after.gprs = write_gpr(Rax, read_gpr(slot_gpr(S2), st.gprs), st.gprs)) = refl;
+            have rax_eq: (read_gpr(Rax, after.gprs) = sum_words(BitVec::ofNat(0), xs)) =
+                trans(read_gpr_self(Rax, read_gpr(slot_gpr(S2), st.gprs), st.gprs), holds.left.left);
+            have pres_step: Preserved(st.gprs, after.gprs) =
+                preserved_write(Rax, read_gpr(slot_gpr(S2), st.gprs), st.gprs, refl, refl, refl, refl, refl);
+            ⟨⟨rax_eq, preserved_trans(g0, st.gprs, after.gprs, holds.left.right, pres_step)⟩, holds.right⟩
+        });
+    let s12 = site.moves_trans(writes, 0, prog_len(init), prog_len(looped),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => ((read_gpr(slot_gpr(S2), st.gprs) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        step_init, step_loop);
+    site.moves_trans(writes, 0, prog_len(looped), prog_len(p),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => ((read_gpr(slot_gpr(S2), st.gprs) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        λ (st: MachineState<M>) => ((read_gpr(Rax, st.gprs) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
+        s12, step_ret)
+}
+
+// Certified concrete 21-byte load-modify-store and 73-byte array-sum machine code.
+theorem sample_mem_inc_bytes_eq():
+    sample_mem_inc_bytes() = c0_bytes_of_nats([
+        77, 139, 8, 76, 137, 200, 76, 137, 209, 72, 1, 200,
+        73, 137, 193, 77, 137, 8, 76, 137, 200]) {
+    refl
+}
+
+theorem sample_mem_sum_bytes_eq():
+    sample_mem_sum_bytes() = c0_bytes([
+        bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H9),
+        bx(H7, H4), bx(H3, H7),
+        bx(H4, Hd), bx(H8, Hb), bx(H1, H8),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1),
+        bx(He, Hb), bx(Hc, H4),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_mem_sum_prog());
+    let init = then(Start, Block(compile_stmt(mem_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]));
+    let branched = then(tested, JccShort(E, 2));
+    let loaded = then(branched, Load(c0_word_load(S3, S0)));
+    let bodied = then(loaded, Block(compile_stmt(mem_sum_step_stmt())));
+    let looped = then(bodied, JmpShort(1));
+    let s1: List<HexByte> = [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s2: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H9)];
+    let s3: List<HexByte> = [bx(H7, H4), bx(H3, H7)];
+    let s4: List<HexByte> = [bx(H4, Hd), bx(H8, Hb), bx(H1, H8)];
+    let sb1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let sb2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let sb3: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1)];
+    let s6: List<HexByte> = [bx(He, Hb), bx(Hc, H4)];
+    let s7: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block(compile_stmt(mem_sum_init())), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]), s1, s2, c1, refl);
+    let c3 = asm_code_step_hex(no_fills(), labels, tested, 0, JccShort(E, 2), s1 ++ s2, s3,
+        c2, trans(jcc_short_bytes_eval(labels, prog_len(tested), E, 2, 311, refl), refl));
+    let c4 = asm_code_step_hex(no_fills(), labels, branched, 0, Load(c0_word_load(S3, S0)),
+        (s1 ++ s2) ++ s3, s4, c3, refl);
+    let hb_tail = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8)))),
+        compile_stmt(Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1)))),
+        sb2, sb3, refl, refl);
+    let hb_body = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S2, Add, Var(S2), Var(S3))),
+        compile_stmt(Seq(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8))),
+                         Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))),
+        sb1, sb2 ++ sb3, refl, hb_tail);
+    let c5 = asm_code_step_hex(no_fills(), labels, loaded, 0, Block(compile_stmt(mem_sum_step_stmt())),
+        ((s1 ++ s2) ++ s3) ++ s4, sb1 ++ (sb2 ++ sb3), c4, hb_body);
+    let c6 = asm_code_step_hex(no_fills(), labels, bodied, 0, JmpShort(1),
+        (((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3)), s6,
+        c5, trans(jmp_short_bytes_eval(labels, prog_len(bodied), 1, 196, refl), refl));
+    let c7 = asm_code_step_hex(no_fills(), labels, looped, 2, Block([compile_load(Rax, Var(S2))]),
+        ((((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3))) ++ s6, s7, c6, refl);
+    assemble_of_code_hex(sample_mem_sum_prog(),
+        (((((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3))) ++ s6) ++ s7,
+        [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hd), bx(H8, H5), bx(Hc, H9),
+         bx(H7, H4), bx(H3, H7),
+         bx(H4, Hd), bx(H8, Hb), bx(H1, H8),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1),
+         bx(He, Hb), bx(Hc, H4),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c7, refl)
+}

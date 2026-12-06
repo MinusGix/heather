@@ -1,0 +1,294 @@
+// K0.5 Rung 2: Flat 64-byte (8 × u64) `.k0` DAG Node Arena Validator,
+// Depth Limiter (`MAX_WIRE_DEPTH`), and O(1) `loose_bvars` Table Computer.
+//
+// Compiled directly from structured `FCmd` IR via `c0_func::compile_sysv_fn`
+// into a standalone System V AMD64 ABI native function:
+//
+//   uint64_t k0_5_arena_validate(uint64_t *arena, uint64_t n, uint64_t max_depth)
+//
+// Node `i` occupies 8 consecutive u64 words (`64 bytes`, 1 cache line) at
+// qword index `(i << 3)`:
+//   word 0: tag         (0..39, covering all 40 `K0` `Node` constructors)
+//   word 1: aux         (Var index / Const id / Sort level / NatLit / Wf arity)
+//   word 2: c0          (child 0 node id)
+//   word 3: c1          (child 1 node id)
+//   word 4: c2          (child 2 node id)
+//   word 5: c3          (child 3 node id)
+//   word 6: depth       (OUT: exact DAG depth, validated `<= max_depth`)
+//   word 7: loose_bvars (OUT: exact `node_loose_bvars` upper bound)
+//
+// Canonical tag grouping (exact 1-to-1 match with `crates/core-kernel/src/subst.rs`):
+//   0      : Var                      (0 children; loose = aux + 1)
+//   1..9   : Const, Sort, Unit, Triv, Empty, Nat, Zero, NatLit, SEmpty (0 ch)
+//   10..14 : Fst, Snd, Succ, Squash, UnsquashEmpty   (1 ch: b0=0)
+//   15..19 : App, Sum, Refl, SRefl, MkSquash         (2 ch: 0, 0)
+//   20..24 : Pi, Lam, Sigma, W, Wf                   (2 ch: 0, 1)
+//   25..26 : ElimEmpty, ElimSEmpty                   (2 ch: 1, 0)
+//   27..30 : Inl, Inr, Id, SEq                       (3 ch: 0, 0, 0)
+//   31     : J                                       (3 ch: 2, 0, 0)
+//   32     : ElimSquash                              (3 ch: 1, 1, 0)
+//   33..34 : ElimW, ElimWf                           (3 ch: 1, 3, 0)
+//   35..37 : Pair, Sup, Supf                         (4 ch: 0, 1, 0, 0)
+//   38     : Case                                    (4 ch: 1, 1, 1, 0)
+//   39     : ElimNat                                 (4 ch: 1, 0, 2, 0)
+//
+// Return codes (in `Rax`):
+//   0 : valid acyclic `.k0` DAG (`depth` and `loose_bvars` populated for all `n` nodes)
+//   1 : invalid node tag (`tag >= 40`)
+//   2 : cycle or out-of-range child (`c_j >= i`)
+//   3 : DAG depth exceeds `max_depth`
+//
+// 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
+// `k0_lean`, zero axioms).
+
+import c0;
+import c0_ir;
+import c0_func;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_stack_runs;
+import bitvec;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 1. Local stack-frame slot constants (`locals = 9`, frame = 8*(9+4) = 104 B)
+//   L0 = arena ptr      L3 = i (node idx)     L6 = acc_depth
+//   L1 = n (node count) L4 = err (0/1/2/3)    L7 = acc_loose
+//   L2 = max_depth      L5 = cur_base (i<<3)  L8 = tag
+
+fn imm64(v: Nat) → Atom { Imm(BitVec::ofNat(v)) }
+
+// Check child at word offset `field_off` (`2..5`), with binder count already in `S6`.
+// Verifies `child_id < i` (setting `L4 := 2` on failure) and updates `L6` (`acc_depth`)
+// and `L7` (`acc_loose`) from `arena[(child_id << 3) + 6..7]`.
+fn check_child_dyn(field_off: Nat) → FCmd {
+    FSeq(FReload(S0, 0),
+    FSeq(FReload(S1, 5),
+    FSeq(FReload(S2, 3),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field_off)))),
+    FSeq(FBase(CIndexedLoad(S3, S0, S1)),
+    FSeq(FBase(CStmt(SelectLt(S4, Var(S3), Var(S2), imm64(1), imm64(0)))),
+    FIfNz(S4,
+        // Strictly acyclic (`child_id < i`): load `child.depth` and `child.loose_bvars`
+        FSeq(FBase(CShiftImm(S4, OpShl, Var(S3), BitVec::ofNat(3))),
+        FSeq(FBase(CStmt(Bin(S5, Add, Var(S4), imm64(6)))),
+        FSeq(FBase(CIndexedLoad(S1, S0, S5)),
+        FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(1)))),
+        FSeq(FReload(S2, 6),
+        FSeq(FBase(CStmt(SelectLt(S2, Var(S2), Var(S1), Var(S1), Var(S2)))),
+        FSeq(FSpill(S2, 6),
+        FSeq(FBase(CStmt(Bin(S5, Add, Var(S4), imm64(7)))),
+        FSeq(FBase(CIndexedLoad(S1, S0, S5)),
+        FSeq(FBase(CStmt(Seq(Bin(S5, Sub, Var(S1), Var(S6)),
+                             SelectLt(S1, Var(S1), Var(S6), imm64(0), Var(S5))))),
+        FSeq(FReload(S2, 7),
+        FSeq(FBase(CStmt(SelectLt(S2, Var(S2), Var(S1), Var(S1), Var(S2)))),
+             FSpill(S2, 7))))))))))))),
+        // Cycle or out-of-range child (`child_id >= i`)
+        FSeq(FBase(CStmt(Assign(S1, imm64(2)))),
+             FSpill(S1, 4)))))))))
+}
+
+// Compute `b0` (binders under child 0) from `tag` in `S3`, placing result in `S6`:
+//   b0 = 2 for tag == 31 (J)
+//   b0 = 1 for tag ∈ {25, 26, 32, 33, 34, 38, 39}
+//   b0 = 0 otherwise
+fn compute_b0() → Stmt {
+    Seq(SelectEq(S6, Var(S3), imm64(25), imm64(1), imm64(0)),
+    Seq(SelectEq(S4, Var(S3), imm64(26), imm64(1), imm64(0)),
+    Seq(Bin(S6, Or, Var(S6), Var(S4)),
+    Seq(SelectLt(S4, imm64(31), Var(S3), imm64(1), imm64(0)),
+    Seq(SelectLt(S5, Var(S3), imm64(35), imm64(1), imm64(0)),
+    Seq(Bin(S4, And, Var(S4), Var(S5)),
+    Seq(Bin(S6, Or, Var(S6), Var(S4)),
+    Seq(SelectLt(S4, imm64(37), Var(S3), imm64(1), imm64(0)),
+    Seq(Bin(S6, Or, Var(S6), Var(S4)),
+        SelectEq(S6, Var(S3), imm64(31), imm64(2), Var(S6)))))))))))
+}
+
+// Compute `b1` (binders under child 1) from `tag` in `S3`, placing result in `S6`:
+//   b1 = 3 for tag ∈ {33, 34} (ElimW, ElimWf)
+//   b1 = 1 for tag ∈ {20..24, 32, 35..38}
+//   b1 = 0 otherwise
+fn compute_b1() → Stmt {
+    Seq(SelectLt(S4, imm64(19), Var(S3), imm64(1), imm64(0)),
+    Seq(SelectLt(S5, Var(S3), imm64(25), imm64(1), imm64(0)),
+    Seq(Bin(S6, And, Var(S4), Var(S5)),
+    Seq(SelectEq(S4, Var(S3), imm64(32), imm64(1), imm64(0)),
+    Seq(Bin(S6, Or, Var(S6), Var(S4)),
+    Seq(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)),
+    Seq(SelectLt(S5, Var(S3), imm64(39), imm64(1), imm64(0)),
+    Seq(Bin(S4, And, Var(S4), Var(S5)),
+    Seq(Bin(S6, Or, Var(S6), Var(S4)),
+    Seq(SelectEq(S6, Var(S3), imm64(33), imm64(3), Var(S6)),
+        SelectEq(S6, Var(S3), imm64(34), imm64(3), Var(S6))))))))))))
+}
+
+// Compute `b2` (binders under child 2) from `tag` in `S3`, placing result in `S6`:
+//   b2 = 1 for tag == 38 (Case)
+//   b2 = 2 for tag == 39 (ElimNat)
+//   b2 = 0 otherwise
+fn compute_b2() → Stmt {
+    Seq(SelectEq(S6, Var(S3), imm64(38), imm64(1), imm64(0)),
+        SelectEq(S6, Var(S3), imm64(39), imm64(2), Var(S6)))
+}
+
+// Store `val_local` (`L6` or `L7`) into `arena[(cur_base + field_off) << 3]`.
+fn store_node_field(field_off, val_local: Nat) → FCmd {
+    FSeq(FReload(S0, 0),
+    FSeq(FReload(S1, 5),
+    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field_off)))),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), BitVec::ofNat(3))),
+    FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), Var(S1)))),
+    FSeq(FReload(S2, val_local),
+         FBase(CStore(S0, S2))))))))
+}
+
+// Process children of a non-leaf node (`10 <= tag < 40`):
+fn process_internal_node() → FCmd {
+    // Child 0 (present for all `10 <= tag < 40`)
+    FSeq(FReload(S3, 8),
+    FSeq(FBase(CStmt(compute_b0())),
+    FSeq(check_child_dyn(2),
+    // Child 1 (present if `15 <= tag`, i.e., `14 < tag`)
+    FSeq(FReload(S3, 8),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(14), Var(S3), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FBase(CStmt(compute_b1())), check_child_dyn(3)),
+        FBase(CNop)),
+    // Child 2 (present if `27 <= tag`, i.e., `26 < tag`)
+    FSeq(FReload(S3, 8),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(26), Var(S3), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FBase(CStmt(compute_b2())), check_child_dyn(4)),
+        FBase(CNop)),
+    // Child 3 (present if `35 <= tag`, i.e., `34 < tag`; always `b3 = 0`)
+    FSeq(FReload(S3, 8),
+    FSeq(FBase(CStmt(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)))),
+         FIfNz(S4,
+             FSeq(FBase(CStmt(Assign(S6, imm64(0)))), check_child_dyn(5)),
+             FBase(CNop)))))))))))))
+}
+
+// Recompute loop condition `S7 := (i < n) & (err == 0)`.
+fn recompute_loop_cond() → FCmd {
+    FSeq(FReload(S1, 1),
+    FSeq(FReload(S3, 3),
+    FSeq(FReload(S4, 4),
+    FBase(CStmt(Seq(SelectLt(S5, Var(S3), Var(S1), imm64(1), imm64(0)),
+                Seq(SelectEq(S6, Var(S4), imm64(0), imm64(1), imm64(0)),
+                    Bin(S7, And, Var(S5), Var(S6)))))))))
+}
+
+// Body of one iteration (validates node `i` and writes `depth` & `loose_bvars`):
+fn validate_one_node() → FCmd {
+    // cur_base := i << 3; acc_depth := 0; acc_loose := 0; tag := arena[cur_base]
+    FSeq(FReload(S3, 3),
+    FSeq(FBase(CShiftImm(S1, OpShl, Var(S3), BitVec::ofNat(3))),
+    FSeq(FSpill(S1, 5),
+    FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
+    FSeq(FSpill(S2, 6),
+    FSeq(FSpill(S2, 7),
+    FSeq(FReload(S0, 0),
+    FSeq(FBase(CIndexedLoad(S3, S0, S1)),
+    FSeq(FSpill(S3, 8),
+    // Validate `tag < 40`
+    FSeq(FBase(CStmt(SelectLt(S4, Var(S3), imm64(40), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        // Valid tag `< 40`: distinguish leaf (`tag < 10`) vs internal (`10 <= tag < 40`)
+        FSeq(FBase(CStmt(SelectLt(S4, Var(S3), imm64(10), imm64(1), imm64(0)))),
+        FIfNz(S4,
+            // Leaf node (`tag < 10`): if `tag == 0` (`Var`), `acc_loose := aux + 1`
+            FSeq(FBase(CStmt(SelectEq(S4, Var(S3), imm64(0), imm64(1), imm64(0)))),
+            FIfNz(S4,
+                FSeq(FReload(S0, 0),
+                FSeq(FReload(S1, 5),
+                FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(1)))),
+                FSeq(FBase(CIndexedLoad(S2, S0, S1)),
+                FSeq(FBase(CStmt(Bin(S2, Add, Var(S2), imm64(1)))),
+                     FSpill(S2, 7)))))),
+                FBase(CNop))),
+            // Internal node (`10 <= tag < 40`)
+            process_internal_node())),
+        // Invalid tag (`tag >= 40`)
+        FSeq(FBase(CStmt(Assign(S1, imm64(1)))),
+             FSpill(S1, 4))),
+    // If `err == 0`, enforce `acc_depth <= max_depth` (setting `err := 3` if exceeded)
+    // and write `depth` (`word 6`) and `loose_bvars` (`word 7`) into node `i`!
+    FSeq(FReload(S4, 4),
+    FSeq(FBase(CStmt(SelectEq(S4, Var(S4), imm64(0), imm64(1), imm64(0)))),
+    FSeq(FIfNz(S4,
+        FSeq(FReload(S2, 2),
+        FSeq(FReload(S6, 6),
+        FSeq(FBase(CStmt(SelectLt(S4, Var(S2), Var(S6), imm64(1), imm64(0)))),
+        FIfNz(S4,
+            FSeq(FBase(CStmt(Assign(S1, imm64(3)))), FSpill(S1, 4)),
+            FSeq(store_node_field(6, 6), store_node_field(7, 7)))))),
+        FBase(CNop)),
+    // Advance `i := i + 1` and recompute loop condition `S7`
+    FSeq(FReload(S3, 3),
+    FSeq(FBase(CStmt(Bin(S3, Add, Var(S3), imm64(1)))),
+    FSeq(FSpill(S3, 3),
+         recompute_loop_cond())))))))))))))))))
+}
+
+// Complete `FCmd` body for `k0_5_arena_validate(arena, n, max_depth)`:
+fn k0_5_arena_body() → FCmd {
+    FSeq(FSpill(S0, 0),
+    FSeq(FSpill(S1, 1),
+    FSeq(FSpill(S2, 2),
+    FSeq(FBase(CStmt(Assign(S3, imm64(0)))),
+    FSeq(FSpill(S3, 3),
+    FSeq(FSpill(S3, 4),
+    FSeq(recompute_loop_cond(),
+    FSeq(FWhileNz(S7, validate_one_node()),
+         FReload(S0, 4)))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Compiled SysV AMD64 ABI Program & Strict K0 Soundness Certificate
+
+fn k0_5_arena_prog() → Prog {
+    compile_sysv_fn(Start, 0, 1, 9, k0_5_arena_body(), S0).prog
+}
+
+fn k0_5_arena_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), k0_5_arena_prog(), Nil)
+}
+
+fn k0_5_arena_fast_bytes() → List<BitVec(8)> {
+    c0_fast_bytes(k0_5_arena_prog())
+}
+
+theorem len_k0_5_arena_body(): fcmd_len(k0_5_arena_body()) = 2764 { refl }
+
+theorem k0_5_arena_prog_bound(): prog_len(k0_5_arena_prog()) < Nat::pow(2, 31) {
+    have small: (82 + fcmd_len(k0_5_arena_body()) < Nat::pow(2, 13)) =
+        j(sym(len_k0_5_arena_body()), λ n _ => 82 + n < Nat::pow(2, 13), trivial);
+    compile_sysv_bound_of_len(9, k0_5_arena_body(), S0, 13, trivial, small)
+}
+
+// Strictly K0-verified System V AMD64 ABI soundness theorem for `k0_5_arena_prog()`:
+// Preserves all 6 SysV callee-saved registers (`Rbx`, `Rbp`, `R12..R15`), restores
+// `Rsp`, returns the exact `FCmdStep` error code in `Rax`, and returns cleanly to caller!
+theorem k0_5_arena_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    fuel: Nat, post: Env() → M → Type):
+    Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin).Returns(
+        stack, 0,
+        SysVPre(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin),
+            stack, 9, k0_5_arena_body(), λ _ _ _ _ _ => logic::False, fuel, post),
+        SysVPost(S0, post)) {
+    compile_sysv_entry_returns(fetch, data, stack, origin, 9,
+        k0_5_arena_body(), S0,
+        k0_5_arena_prog_bound(), trivial,
+        λ _ _ _ _ _ => logic::False,
+        no_callees(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin), stack, k0_5_arena_prog_bound()),
+        fuel, post)
+}

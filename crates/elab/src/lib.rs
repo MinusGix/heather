@@ -641,8 +641,9 @@ struct OperatorFallbackUse {
 /// registries; it performs no elaboration and cannot fail.
 struct PendingDecl {
     /// Lifted tactic proofs the binding refers to, pushed just before it
-    /// (`docs/tactics/bv-omega-design.md` §7).
-    aux: Vec<GlobalBinding>,
+    /// (`docs/tactics/bv-omega-design.md` §7), paired with their opaque proof
+    /// body when [`Elaborator::keep_proofs_for_export`] is active.
+    aux: Vec<(GlobalBinding, Option<Rc<Term>>)>,
     binding: GlobalBinding,
     /// A theorem's proof, kept sealed beside its opaque binding when its
     /// statement carries data (`sealing.rs`).

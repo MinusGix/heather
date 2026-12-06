@@ -1,0 +1,22 @@
+[package]
+name = "heather-core-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "heather_core_kernel"
+
+# Zero runtime dependencies: K0 is pure Rust `std` so the entire trusted base
+# can be read in one sitting.
+[dependencies]
+
+# Integration tests bridge elaborated Heather modules into K0's wire format.
+[dev-dependencies]
+heather-cache = { path = "../cache" }
+heather-cli = { path = "../cli" }
+heather-elab-lib = { path = "../elab-lib" }
+heather-kernel-lib = { path = "../kernel-lib" }
+
+[lints]
+workspace = true

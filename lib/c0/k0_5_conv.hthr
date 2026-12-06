@@ -1,0 +1,1624 @@
+// K0.5 Rung 2b: Type-Directed Definitional Equality Engine (`k0_5_conv`).
+//
+// Implements the complete `K0` conversion checker (`crates/core-kernel/src/conv.rs`)
+// over the 64-byte `.k0` node arena using `k0_5_core`'s `FCall` primitives:
+//   Label 21: `k0_5_same_leaf_fn`       (ctx, a, b) -> 0/1
+//   Label 22: `k0_5_delta_head_fn`      (ctx, e) -> const_id_or_all_ones
+//   Label 23: `k0_5_unfold_once_fn`     (ctx, e) -> new_id
+//   Label 24: `k0_5_reduce_eq_fn`       (ctx, a, b, eta_mode) -> (S0=0:met/1:pair/2:err, S1=ra, S2=rb)
+//   Label 26: `k0_5_is_def_eq_ty_fn`    (ctx, a, b) -> 0/1
+//   Label 27: `k0_5_is_def_eq_fn`       (ctx, a, b, ty) -> 0/1
+//   Label 28: `k0_5_eq_neutral_fn`      (ctx, a, b) -> ty_id_or_all_ones (tags 0,1,10,11,14,15,25,26,32)
+//   Label 29: `k0_5_eq_neutral_hi_fn`   (ctx, a, b, tag) -> ty_id_or_all_ones (tags 31,33,34,38,39)
+//
+// 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
+// `k0_lean`, zero axioms).
+
+import c0;
+import c0_ir;
+import c0_func;
+import k0_5_core;
+import x86_64;
+import x86_64_asm;
+import bitvec;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 1. Convenience `FCall` & guard helpers for conversion
+
+fn k_all_ones(dst: Slot) → FCmd {
+    FBase(CStmt(Bin(dst, Sub, k_imm(0), k_imm(1))))
+}
+
+fn k_set_imm(dst: Slot, n: Nat) → FCmd {
+    FBase(CStmt(Assign(dst, k_imm(n))))
+}
+
+fn k_set_L_imm(lslot, n: Nat) → FCmd {
+    fseq([k_set_imm(S2, n), FSpill(S2, lslot)])
+}
+
+// `S7 := 1` iff `val_slot != ~0u64` AND `ctx[7] == 0` (clobbers `S0, S1, S6, S7`).
+fn k_is_some_ok(val_slot: Slot) → FCmd {
+    fseq([
+        FBase(CStmt(Seq(Bin(S7, Add, Var(val_slot), k_imm(1)),
+                        SelectEq(S7, Var(S7), k_imm(0), k_imm(0), k_imm(1))))),
+        k_load_ctx(S6, 7),
+        FBase(CStmt(Seq(SelectEq(S6, Var(S6), k_imm(0), k_imm(1), k_imm(0)),
+                        Bin(S7, And, Var(S7), Var(S6))))),
+    ])
+}
+
+// `S7 := 1` iff `bool_slot != 0` AND `ctx[7] == 0` (clobbers `S0, S1, S6, S7`).
+fn k_is_true_ok(bool_slot: Slot) → FCmd {
+    fseq([
+        FBase(CStmt(SelectEq(S7, Var(bool_slot), k_imm(0), k_imm(0), k_imm(1)))),
+        k_load_ctx(S6, 7),
+        FBase(CStmt(Seq(SelectEq(S6, Var(S6), k_imm(0), k_imm(1), k_imm(0)),
+                        Bin(S7, And, Var(S7), Var(S6))))),
+    ])
+}
+
+fn k_whnf_L(lslot, unfold_delta: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, lslot), k_set_imm(S2, unfold_delta), FCall(LBL_WHNF())])
+}
+
+fn k_eq_ty_L(la, lb: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FCall(LBL_IS_DEF_EQ_TY())])
+}
+
+fn k_eq_tm_L(la, lb, lty: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FReload(S3, lty), FCall(LBL_IS_DEF_EQ())])
+}
+
+fn k_eq_neut_L(la, lb: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FCall(LBL_EQ_NEUTRAL())])
+}
+
+fn k_same_leaf_L(la, lb: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FCall(LBL_SAME_LEAF())])
+}
+
+fn k_infer_L(lslot: Nat) → FCmd {
+    fseq([FReload(S0, 0), FReload(S1, lslot), FCall(LBL_INFER())])
+}
+
+fn k_if_err_skip(body: FCmd) → FCmd {
+    fseq([k_load_ctx(S6, 7), FIfNz(S6, FBase(CNop), body)])
+}
+
+// ---------------------------------------------------------------------------
+// 2. Label 21: `k0_5_same_leaf_fn` (locals = 4)
+//    S0=ctx, S1=a, S2=b -> S0=0/1
+
+fn same_leaf_body() → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2),
+        FBase(CStmt(SelectEq(S3, Var(S1), Var(S2), k_imm(1), k_imm(0)))),
+        FIfNz(S3,
+            k_set_imm(S0, 1),
+            fseq([
+                k_load_arena_L(S4, 1, 0), FSpill(S4, 3),
+                k_load_arena_L(S5, 2, 0), FReload(S4, 3),
+                FBase(CStmt(Seq(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)),
+                            Seq(SelectLt(S7, Var(S4), k_imm(10), k_imm(1), k_imm(0)),
+                                Bin(S6, And, Var(S6), Var(S7)))))),
+                FIfNz(S6,
+                    fseq([
+                        FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(6), k_imm(1), k_imm(0)),
+                                    Seq(SelectEq(S7, Var(S4), k_imm(7), k_imm(1), k_imm(0)),
+                                        Bin(S6, Or, Var(S6), Var(S7)))))),
+                        FIfNz(S6,
+                            k_set_imm(S0, 1),
+                            fseq([
+                                k_load_arena_L(S4, 1, 1), FSpill(S4, 3),
+                                k_load_arena_L(S5, 2, 1), FReload(S4, 3),
+                                FBase(CStmt(SelectEq(S0, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                            ])),
+                    ]),
+                    k_set_imm(S0, 0)),
+            ])),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 3. Label 22: `k0_5_delta_head_fn` (locals = 3)
+//    S0=ctx, S1=e -> S0=const_id_or_all_ones
+
+fn elim_scrut_field_stmt() → Stmt {
+    Seq(Assign(S6, k_imm(0)),
+    Seq(SelectEq(S5, Var(S4), k_imm(10), k_imm(2), Var(S6)),
+    Seq(SelectEq(S6, Var(S4), k_imm(11), k_imm(2), Var(S5)),
+    Seq(SelectEq(S5, Var(S4), k_imm(14), k_imm(2), Var(S6)),
+    Seq(SelectEq(S6, Var(S4), k_imm(15), k_imm(2), Var(S5)),
+    Seq(SelectEq(S5, Var(S4), k_imm(25), k_imm(3), Var(S6)),
+    Seq(SelectEq(S6, Var(S4), k_imm(26), k_imm(3), Var(S5)),
+    Seq(SelectEq(S5, Var(S4), k_imm(31), k_imm(4), Var(S6)),
+    Seq(SelectEq(S6, Var(S4), k_imm(32), k_imm(4), Var(S5)),
+    Seq(SelectEq(S5, Var(S4), k_imm(33), k_imm(4), Var(S6)),
+    Seq(SelectEq(S6, Var(S4), k_imm(34), k_imm(4), Var(S5)),
+    Seq(SelectEq(S5, Var(S4), k_imm(38), k_imm(5), Var(S6)),
+        SelectEq(S6, Var(S4), k_imm(39), k_imm(5), Var(S5))))))))))))))
+}
+
+fn delta_head_body() → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1),
+        k_all_ones(S2), FSpill(S2, 2),
+        k_set_imm(S7, 1),
+        FWhileNz(S7, fseq([
+            k_load_arena_L(S4, 1, 0),
+            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(1), k_imm(1), k_imm(0)))),
+            FIfNz(S5,
+                fseq([
+                    k_load_arena_L(S2, 1, 1),
+                    k_load_ctx(S3, 4),
+                    FBase(CStmt(SelectLt(S5, Var(S2), Var(S3), k_imm(1), k_imm(0)))),
+                    FIfNz(S5,
+                        fseq([
+                            k_load_ctx(S0, 3),
+                            FBase(CIndexedLoad(S5, S0, S2)),
+                            FBase(CStmt(Bin(S6, Add, Var(S5), k_imm(1)))),
+                            FIfNz(S6, FSpill(S2, 2), FBase(CNop)),
+                        ]),
+                        FBase(CNop)),
+                    k_set_imm(S7, 0),
+                ]),
+                fseq([
+                    FBase(CStmt(elim_scrut_field_stmt())),
+                    FIfNz(S6,
+                        fseq([
+                            FReload(S0, 0), FReload(S1, 1),
+                            FBase(CStmt(Assign(S2, Var(S6)))),
+                            FCall(LBL_LOAD_ARENA()),
+                            FSpill(S0, 1), k_set_imm(S7, 1),
+                        ]),
+                        k_set_imm(S7, 0)),
+                ])),
+        ])),
+        FReload(S0, 2),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 4. Label 23: `k0_5_unfold_once_fn` (locals = 8)
+//    S0=ctx, S1=e -> S0=unfolded_id (assumes delta_head(e) != ~0u64)
+
+fn unfold_once_body() → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1),
+        k_load_arena_L(S4, 1, 0), FSpill(S4, 2),
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(1), k_imm(1), k_imm(0)))),
+        FIfNz(S5,
+            fseq([k_load_arena_L(S2, 1, 1), k_load_ctx(S0, 3), FBase(CIndexedLoad(S0, S0, S2))]),
+            fseq([
+                FBase(CStmt(elim_scrut_field_stmt())), FSpill(S6, 3),
+                FReload(S0, 0), FReload(S1, 1), FBase(CStmt(Assign(S2, Var(S6)))),
+                FCall(LBL_LOAD_ARENA()),
+                FBase(CStmt(Assign(S1, Var(S0)))), FReload(S0, 0),
+                FCall(LBL_UNFOLD_ONCE()), FSpill(S0, 4), // new_child -> L4
+                k_load_arena_L(S4, 1, 2), FReload(S5, 3), FReload(S6, 4),
+                FBase(CStmt(SelectEq(S4, Var(S5), k_imm(2), Var(S6), Var(S4)))), FSpill(S4, 5),
+                k_load_arena_L(S4, 1, 3), FReload(S5, 3), FReload(S6, 4),
+                FBase(CStmt(SelectEq(S4, Var(S5), k_imm(3), Var(S6), Var(S4)))), FSpill(S4, 6),
+                k_load_arena_L(S4, 1, 4), FReload(S5, 3), FReload(S6, 4),
+                FBase(CStmt(SelectEq(S4, Var(S5), k_imm(4), Var(S6), Var(S4)))), FSpill(S4, 7),
+                k_load_arena_L(S4, 1, 5), FReload(S5, 3), FReload(S6, 4),
+                FBase(CStmt(SelectEq(S6, Var(S5), k_imm(5), Var(S6), Var(S4)))), FSpill(S6, 4),
+                k_load_arena_L(S2, 1, 1), // aux
+                FReload(S0, 0), FReload(S1, 2),
+                FReload(S3, 5), FReload(S4, 6), FReload(S5, 7), FReload(S6, 4),
+                FCall(LBL_ALLOC_NODE()),
+            ])),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 5. Label 24: `k0_5_reduce_eq_fn` (locals = 7)
+//    Unified `reduce_for_eq` (`eta_mode=0`) & `try_meet_before_eta` (`eta_mode=1`):
+//    Input:  S0=ctx, S1=a, S2=b, S3=eta_mode
+//    Output: S0=status (0=met, 1=pair, 2=err), S1=ra, S2=rb
+
+fn unfold_and_whnf_L(lslot: Nat) → FCmd {
+    fseq([
+        FReload(S0, 0), FReload(S1, lslot), FCall(LBL_UNFOLD_ONCE()), FSpill(S0, lslot),
+        k_whnf_L(lslot, 0), FSpill(S0, lslot),
+    ])
+}
+
+fn reduce_eq_step() → FCmd {
+    fseq([
+        k_spend_fuel(),
+        FIfNz(S7,
+            fseq([
+                k_same_leaf_L(1, 2),
+                FIfNz(S0,
+                    fseq([k_set_L_imm(4, 0), k_set_imm(S7, 0)]),
+                    fseq([
+                        FReload(S0, 0), FReload(S1, 1), FCall(LBL_DELTA_HEAD()), FSpill(S0, 5),
+                        FReload(S0, 0), FReload(S1, 2), FCall(LBL_DELTA_HEAD()), FSpill(S0, 6),
+                        FReload(S2, 5), FReload(S3, 6),
+                        FBase(CStmt(Seq(Bin(S4, Add, Var(S2), k_imm(1)),
+                                    Seq(Bin(S5, Add, Var(S3), k_imm(1)),
+                                    Seq(SelectEq(S4, Var(S4), k_imm(0), k_imm(0), k_imm(1)),
+                                    Seq(SelectEq(S5, Var(S5), k_imm(0), k_imm(0), k_imm(1)),
+                                        Bin(S6, And, Var(S4), Var(S5)))))))),
+                        FIfNz(S6,
+                            // Both Some
+                            fseq([
+                                FBase(CStmt(SelectEq(S6, Var(S2), Var(S3), k_imm(1), k_imm(0)))),
+                                FIfNz(S6,
+                                    fseq([
+                                        k_eq_neut_L(1, 2), k_is_some_ok(S0),
+                                        FIfNz(S7,
+                                            fseq([k_set_L_imm(4, 0), k_set_imm(S7, 0)]),
+                                            fseq([
+                                                k_load_ctx(S6, 7),
+                                                FIfNz(S6,
+                                                    fseq([k_set_L_imm(4, 2), k_set_imm(S7, 0)]),
+                                                    fseq([unfold_and_whnf_L(1), unfold_and_whnf_L(2), k_set_imm(S7, 1)])),
+                                            ])),
+                                    ]),
+                                    fseq([
+                                        FBase(CStmt(SelectLt(S6, Var(S3), Var(S2), k_imm(1), k_imm(0)))),
+                                        FIfNz(S6,
+                                            fseq([unfold_and_whnf_L(1), k_set_imm(S7, 1)]),
+                                            fseq([unfold_and_whnf_L(2), k_set_imm(S7, 1)])),
+                                    ])),
+                            ]),
+                        FIfNz(S4,
+                            // (Some, None)
+                            fseq([
+                                FReload(S6, 3),
+                                FIfNz(S6,
+                                    fseq([
+                                        k_load_arena_L(S5, 2, 0),
+                                        FBase(CStmt(Seq(SelectEq(S6, Var(S5), k_imm(21), k_imm(1), k_imm(0)),
+                                                    Seq(SelectEq(S7, Var(S5), k_imm(35), k_imm(1), k_imm(0)),
+                                                        Bin(S6, Or, Var(S6), Var(S7)))))),
+                                        FIfNz(S6,
+                                            fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)]),
+                                            fseq([unfold_and_whnf_L(1), k_set_imm(S7, 1)])),
+                                    ]),
+                                    fseq([k_whnf_L(1, 1), FSpill(S0, 1), k_set_L_imm(4, 1), k_set_imm(S7, 0)])),
+                            ]),
+                        FIfNz(S5,
+                            // (None, Some)
+                            fseq([
+                                FReload(S6, 3),
+                                FIfNz(S6,
+                                    fseq([
+                                        k_load_arena_L(S5, 1, 0),
+                                        FBase(CStmt(Seq(SelectEq(S6, Var(S5), k_imm(21), k_imm(1), k_imm(0)),
+                                                    Seq(SelectEq(S7, Var(S5), k_imm(35), k_imm(1), k_imm(0)),
+                                                        Bin(S6, Or, Var(S6), Var(S7)))))),
+                                        FIfNz(S6,
+                                            fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)]),
+                                            fseq([unfold_and_whnf_L(2), k_set_imm(S7, 1)])),
+                                    ]),
+                                    fseq([k_whnf_L(2, 1), FSpill(S0, 2), k_set_L_imm(4, 1), k_set_imm(S7, 0)])),
+                            ]),
+                            // (None, None)
+                            fseq([
+                                FReload(S6, 3),
+                                FIfNz(S6,
+                                    fseq([
+                                        k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+                                        k_load_arena_L(S5, 2, 0), FReload(S4, 5),
+                                        FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(21), k_imm(1), k_imm(0)),
+                                                    Seq(SelectEq(S7, Var(S4), k_imm(35), k_imm(1), k_imm(0)),
+                                                    Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                                                    Seq(SelectEq(S7, Var(S5), k_imm(21), k_imm(1), k_imm(0)),
+                                                    Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                                                    Seq(SelectEq(S7, Var(S5), k_imm(35), k_imm(1), k_imm(0)),
+                                                        Bin(S6, Or, Var(S6), Var(S7)))))))))),
+                                        FIfNz(S6,
+                                            fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)]),
+                                            fseq([
+                                                k_eq_neut_L(1, 2), k_is_some_ok(S0),
+                                                FIfNz(S7,
+                                                    fseq([k_set_L_imm(4, 0), k_set_imm(S7, 0)]),
+                                                    fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)])),
+                                            ])),
+                                    ]),
+                                    fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)])),
+                            ])))),
+                    ])),
+            ]),
+            fseq([k_set_L_imm(4, 2), k_set_imm(S7, 0)])),
+    ])
+}
+
+fn reduce_eq_body_of(step: FCmd) → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2), FSpill(S3, 3),
+        k_set_L_imm(4, 2),
+        k_whnf_L(1, 0), FSpill(S0, 1),
+        k_if_err_skip(fseq([
+            k_whnf_L(2, 0), FSpill(S0, 2),
+            k_if_err_skip(fseq([
+                k_set_imm(S7, 1),
+                FWhileNz(S7, fseq([
+                    step,
+                    k_load_ctx(S6, 7),
+                    FIfNz(S6, fseq([k_set_L_imm(4, 2), k_set_imm(S7, 0)]), FBase(CNop)),
+                ])),
+            ])),
+        ])),
+        k_load_ctx(S4, 7),
+        FIfNz(S4, k_set_L_imm(4, 2), FBase(CNop)),
+        FReload(S0, 4), FReload(S1, 1), FReload(S2, 2),
+    ])
+}
+
+fn reduce_eq_body() → FCmd { reduce_eq_body_of(reduce_eq_step()) }
+
+// ---------------------------------------------------------------------------
+// 6. Label 26: `k0_5_is_def_eq_ty_fn` (locals = 8)
+//    S0=ctx, S1=a, S2=b -> S0=0/1
+
+fn eq_ty_same_tag() → FCmd {
+    // Assumes `S4 = ta == tb`, `L1 = ra`, `L2 = rb`, `L3 = res(0)`.
+    fseq([
+        // 2(Sort), 3(Unit), 5(Empty), 9(SEmpty) -> aux == aux
+        FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(2), k_imm(1), k_imm(0)),
+                    Seq(SelectEq(S7, Var(S4), k_imm(3), k_imm(1), k_imm(0)),
+                    Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                    Seq(SelectEq(S7, Var(S4), k_imm(5), k_imm(1), k_imm(0)),
+                    Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                    Seq(SelectEq(S7, Var(S4), k_imm(9), k_imm(1), k_imm(0)),
+                        Bin(S6, Or, Var(S6), Var(S7)))))))))),
+        FIfNz(S6,
+            fseq([
+                k_load_arena_L(S4, 1, 1), FSpill(S4, 5),
+                k_load_arena_L(S5, 2, 1), FReload(S4, 5),
+                FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))), FSpill(S6, 3),
+            ]),
+        fseq([
+            FBase(CStmt(SelectEq(S6, Var(S4), k_imm(6), k_imm(1), k_imm(0)))),
+            FIfNz(S6, k_set_L_imm(3, 1),
+        fseq([
+            // 20(Pi), 22(Sigma), 23(W)
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(20), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S4), k_imm(22), k_imm(1), k_imm(0)),
+                        Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                        Seq(SelectEq(S7, Var(S4), k_imm(23), k_imm(1), k_imm(0)),
+                            Bin(S6, Or, Var(S6), Var(S7)))))))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 2), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 2), FSpill(S5, 6),
+                    k_eq_ty_L(5, 6), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([
+                        FReload(S4, 5), k_lctx_push(S4),
+                        k_if_err_skip(fseq([
+                            k_load_arena_L(S4, 1, 3), FSpill(S4, 6),
+                            k_load_arena_L(S5, 2, 3), FSpill(S5, 7),
+                            k_eq_ty_L(6, 7), FSpill(S0, 3), k_lctx_pop(),
+                        ])),
+                    ]), FBase(CNop)),
+                ]),
+        fseq([
+            // 16(Sum)
+            FBase(CStmt(SelectEq(S6, Var(S4), k_imm(16), k_imm(1), k_imm(0)))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 2), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 2), FSpill(S5, 6),
+                    k_eq_ty_L(5, 6), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([
+                        k_load_arena_L(S4, 1, 3), FSpill(S4, 5),
+                        k_load_arena_L(S5, 2, 3), FSpill(S5, 6),
+                        k_eq_ty_L(5, 6), FSpill(S0, 3),
+                    ]), FBase(CNop)),
+                ]),
+        fseq([
+            // 29(Id), 30(SEq)
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(29), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S4), k_imm(30), k_imm(1), k_imm(0)),
+                            Bin(S6, Or, Var(S6), Var(S7)))))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 2), FSpill(S4, 5), // t1
+                    k_load_arena_L(S5, 2, 2), FSpill(S5, 6), // t2
+                    k_eq_ty_L(5, 6), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([
+                        k_load_arena_L(S4, 1, 3), FSpill(S4, 6), // l1
+                        k_load_arena_L(S5, 2, 3), FSpill(S5, 7), // l2
+                        k_eq_tm_L(6, 7, 5), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([
+                            k_load_arena_L(S4, 1, 4), FSpill(S4, 6), // r1
+                            k_load_arena_L(S5, 2, 4), FSpill(S5, 7), // r2
+                            k_eq_tm_L(6, 7, 5), FSpill(S0, 3),
+                        ]), FBase(CNop)),
+                    ]), FBase(CNop)),
+                ]),
+        fseq([
+            // 13(Squash)
+            FBase(CStmt(SelectEq(S6, Var(S4), k_imm(13), k_imm(1), k_imm(0)))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 2), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 2), FSpill(S5, 6),
+                    k_eq_ty_L(5, 6), FSpill(S0, 3),
+                ]),
+        fseq([
+            // 24(Wf)
+            FBase(CStmt(SelectEq(S6, Var(S4), k_imm(24), k_imm(1), k_imm(0)))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 1), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 1), FReload(S4, 5),
+                    FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                    FIfNz(S6, fseq([
+                        k_load_arena_L(S4, 1, 2), FSpill(S4, 5), // s1
+                        k_load_arena_L(S5, 2, 2), FSpill(S5, 6), // s2
+                        k_eq_ty_L(5, 6), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([
+                            FReload(S4, 5), k_lctx_push(S4),
+                            k_if_err_skip(fseq([
+                                k_alloc0_imm(6, 0), FSpill(S0, 5), // Nat
+                                k_load_arena_L(S4, 1, 3), FSpill(S4, 6),
+                                k_load_arena_L(S5, 2, 3), FSpill(S5, 7),
+                                k_eq_tm_L(6, 7, 5), FSpill(S0, 3), k_lctx_pop(),
+                            ])),
+                        ]), FBase(CNop)),
+                    ]), FBase(CNop)),
+                ]),
+                fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 3)])),
+        ]))]))]))]))]))])),
+    ])
+}
+
+fn is_def_eq_ty_body_of(st: FCmd) → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2),
+        k_set_L_imm(3, 0),
+        k_depth_enter(),
+        FIfNz(S7, fseq([
+            k_spend_fuel(),
+            FIfNz(S7, fseq([
+                k_same_leaf_L(1, 2),
+                FIfNz(S0,
+                    k_set_L_imm(3, 1),
+                    fseq([
+                        FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), k_set_imm(S3, 0),
+                        FCall(LBL_REDUCE_EQ()),
+                        FSpill(S1, 1), FSpill(S2, 2),
+                        FIfNz(S0,
+                            fseq([
+                                FBase(CStmt(SelectEq(S4, Var(S0), k_imm(1), k_imm(1), k_imm(0)))),
+                                FIfNz(S4, fseq([
+                                    k_load_arena_L(S4, 1, 0), FSpill(S4, 4),
+                                    k_load_arena_L(S5, 2, 0), FReload(S4, 4),
+                                    FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                                    FIfNz(S6, st, fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 3)])),
+                                ]), FBase(CNop)),
+                            ]),
+                            k_set_L_imm(3, 1)),
+                    ])),
+            ]), FBase(CNop)),
+            k_depth_exit(),
+        ]), FBase(CNop)),
+        FReload(S0, 3),
+    ])
+}
+
+fn is_def_eq_ty_body() → FCmd { is_def_eq_ty_body_of(eq_ty_same_tag()) }
+
+// ---------------------------------------------------------------------------
+// 7. Label 27: `k0_5_is_def_eq_fn` (locals = 10)
+//    S0=ctx, S1=a, S2=b, S3=ty -> S0=0/1
+
+fn is_def_eq_pi_sigma() → FCmd {
+    fseq([
+        FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), k_set_imm(S3, 1),
+        FCall(LBL_REDUCE_EQ()), // try_meet_before_eta
+        FSpill(S1, 1), FSpill(S2, 2),
+        FIfNz(S0,
+            fseq([
+                FBase(CStmt(SelectEq(S5, Var(S0), k_imm(1), k_imm(1), k_imm(0)))),
+                FIfNz(S5, fseq([
+                    k_load_arena_L(S4, 3, 0),
+                    FBase(CStmt(SelectEq(S5, Var(S4), k_imm(20), k_imm(1), k_imm(0)))),
+                    FIfNz(S5,
+                        // Pi η
+                        fseq([
+                            k_load_arena_L(S4, 1, 0),
+                            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(21), k_imm(1), k_imm(0)))),
+                            FIfNz(S5,
+                                fseq([k_load_arena_L(S4, 1, 3), FSpill(S4, 5)]),
+                                fseq([
+                                    FReload(S1, 1), k_lift_call(S1, 0, 1), FSpill(S0, 5),
+                                    k_alloc0_imm(0, 0), FBase(CStmt(Assign(S4, Var(S0)))),
+                                    FReload(S3, 5), k_alloc2_s34(15), FSpill(S0, 5),
+                                ])),
+                            k_load_arena_L(S4, 2, 0),
+                            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(21), k_imm(1), k_imm(0)))),
+                            FIfNz(S5,
+                                fseq([k_load_arena_L(S4, 2, 3), FSpill(S4, 6)]),
+                                fseq([
+                                    FReload(S1, 2), k_lift_call(S1, 0, 1), FSpill(S0, 6),
+                                    k_alloc0_imm(0, 0), FBase(CStmt(Assign(S4, Var(S0)))),
+                                    FReload(S3, 6), k_alloc2_s34(15), FSpill(S0, 6),
+                                ])),
+                            k_load_arena_L(S4, 3, 2), k_lctx_push(S4),
+                            k_if_err_skip(fseq([
+                                k_load_arena_L(S4, 3, 3), FSpill(S4, 7),
+                                k_eq_tm_L(5, 6, 7), FSpill(S0, 4), k_lctx_pop(),
+                            ])),
+                        ]),
+                        // Sigma η
+                        fseq([
+                            k_load_arena_L(S4, 1, 0),
+                            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(35), k_imm(1), k_imm(0)))),
+                            FIfNz(S5,
+                                fseq([k_load_arena_L(S4, 1, 4), FSpill(S4, 5)]),
+                                fseq([FReload(S3, 1), k_alloc1(10, S3), FSpill(S0, 5)])),
+                            k_load_arena_L(S4, 2, 0),
+                            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(35), k_imm(1), k_imm(0)))),
+                            FIfNz(S5,
+                                fseq([k_load_arena_L(S4, 2, 4), FSpill(S4, 6)]),
+                                fseq([FReload(S3, 2), k_alloc1(10, S3), FSpill(S0, 6)])),
+                            k_load_arena_L(S4, 3, 2), FSpill(S4, 7),
+                            k_eq_tm_L(5, 6, 7), k_is_true_ok(S0),
+                            FIfNz(S7, fseq([
+                                k_load_arena_L(S4, 1, 0),
+                                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(35), k_imm(1), k_imm(0)))),
+                                FIfNz(S5,
+                                    fseq([k_load_arena_L(S4, 1, 5), FSpill(S4, 6)]),
+                                    fseq([FReload(S3, 1), k_alloc1(11, S3), FSpill(S0, 6)])),
+                                k_load_arena_L(S4, 2, 0),
+                                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(35), k_imm(1), k_imm(0)))),
+                                FIfNz(S5,
+                                    fseq([k_load_arena_L(S4, 2, 5), FSpill(S4, 7)]),
+                                    fseq([FReload(S3, 2), k_alloc1(11, S3), FSpill(S0, 7)])),
+                                k_load_arena_L(S1, 3, 3), FReload(S3, 5),
+                                k_subst0_s13(), FSpill(S0, 8),
+                                k_eq_tm_L(6, 7, 8), FSpill(S0, 4),
+                            ]), FBase(CNop)),
+                        ])),
+                ]), FBase(CNop)),
+            ]),
+            k_set_L_imm(4, 1)),
+    ])
+}
+
+fn nat_peel_step() → FCmd {
+    // Assumes next (cur_a, cur_b) are in L1, L2; spends fuel, checks same_leaf, reduces!
+    // Leaves S7=1 to continue loop, or S7=0 (with L4 updated if equal).
+    fseq([
+        k_spend_fuel(),
+        FIfNz(S7, fseq([
+            k_same_leaf_L(1, 2),
+            FIfNz(S0,
+                fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)]),
+                fseq([
+                    FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), k_set_imm(S3, 0),
+                    FCall(LBL_REDUCE_EQ()), FSpill(S1, 1), FSpill(S2, 2),
+                    FIfNz(S0,
+                        FBase(CStmt(SelectEq(S7, Var(S0), k_imm(1), k_imm(1), k_imm(0)))),
+                        fseq([k_set_L_imm(4, 1), k_set_imm(S7, 0)])),
+                ])),
+        ]), k_set_imm(S7, 0)),
+    ])
+}
+
+fn is_def_eq_nat_loop() → FCmd {
+    fseq([
+        k_set_imm(S7, 1),
+        FWhileNz(S7, fseq([
+            k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+            k_load_arena_L(S5, 2, 0), FSpill(S5, 6),
+            FReload(S4, 5),
+            // Both Zero(7) or NatLit(8)
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(7), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S4), k_imm(8), k_imm(1), k_imm(0)),
+                        Seq(Bin(S6, Or, Var(S6), Var(S7)),
+                        Seq(SelectEq(S2, Var(S5), k_imm(7), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S3, Var(S5), k_imm(8), k_imm(1), k_imm(0)),
+                        Seq(Bin(S2, Or, Var(S2), Var(S3)),
+                            Bin(S6, And, Var(S6), Var(S2)))))))))),
+            FIfNz(S6,
+                fseq([
+                    k_load_arena_L(S4, 1, 1), FSpill(S4, 7),
+                    k_load_arena_L(S5, 2, 1), FReload(S4, 7),
+                    FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                    FSpill(S6, 4), k_set_imm(S7, 0),
+                ]),
+            fseq([
+                // Both Succ(12)
+                FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(12), k_imm(1), k_imm(0)),
+                            Seq(SelectEq(S7, Var(S5), k_imm(12), k_imm(1), k_imm(0)),
+                                Bin(S6, And, Var(S6), Var(S7)))))),
+                FIfNz(S6,
+                    fseq([
+                        k_load_arena_L(S2, 1, 2), FSpill(S2, 1),
+                        k_load_arena_L(S3, 2, 2), FSpill(S3, 2),
+                        nat_peel_step(),
+                    ]),
+                fseq([
+                    // (NatLit, Succ) or (Succ, NatLit)
+                    FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(8), k_imm(1), k_imm(0)),
+                                Seq(SelectEq(S7, Var(S5), k_imm(12), k_imm(1), k_imm(0)),
+                                Seq(Bin(S6, And, Var(S6), Var(S7)),
+                                Seq(SelectEq(S2, Var(S4), k_imm(12), k_imm(1), k_imm(0)),
+                                Seq(SelectEq(S3, Var(S5), k_imm(8), k_imm(1), k_imm(0)),
+                                Seq(Bin(S2, And, Var(S2), Var(S3)),
+                                    Bin(S3, Or, Var(S6), Var(S2)))))))))),
+                    FIfNz(S3,
+                        fseq([
+                            FIfNz(S6,
+                                fseq([k_load_arena_L(S4, 1, 1), FSpill(S4, 7), k_load_arena_L(S5, 2, 2), FSpill(S5, 8)]),
+                                fseq([k_load_arena_L(S4, 2, 1), FSpill(S4, 7), k_load_arena_L(S5, 1, 2), FSpill(S5, 8)])),
+                            FReload(S4, 7),
+                            FIfNz(S4,
+                                fseq([
+                                    FBase(CStmt(Seq(SelectEq(S1, Var(S4), k_imm(1), k_imm(7), k_imm(8)),
+                                                Seq(Bin(S2, Sub, Var(S4), k_imm(1)),
+                                                Seq(Assign(S3, k_imm(0)), Seq(Assign(S4, k_imm(0)),
+                                                Seq(Assign(S5, k_imm(0)), Assign(S6, k_imm(0))))))))),
+                                    FReload(S0, 0), FCall(LBL_ALLOC_NODE()), FSpill(S0, 1),
+                                    FReload(S5, 8), FSpill(S5, 2),
+                                    nat_peel_step(),
+                                ]),
+                                k_set_imm(S7, 0)),
+                        ]),
+                        fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4), k_set_imm(S7, 0)])),
+                ])),
+            ])),
+        ])),
+    ])
+}
+
+fn is_def_eq_pos_rest() → FCmd {
+    fseq([
+        // 16 = Sum
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(16), k_imm(1), k_imm(0)))),
+        FIfNz(S5, fseq([
+            k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+            k_load_arena_L(S5, 2, 0), FReload(S4, 5),
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(27), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S5), k_imm(27), k_imm(1), k_imm(0)),
+                            Bin(S6, And, Var(S6), Var(S7)))))),
+            FIfNz(S6, fseq([
+                k_load_arena_L(S4, 1, 4), FSpill(S4, 5),
+                k_load_arena_L(S5, 2, 4), FSpill(S5, 6),
+                k_load_arena_L(S6, 3, 2), FSpill(S6, 7),
+                k_eq_tm_L(5, 6, 7), FSpill(S0, 4),
+            ]), fseq([
+                FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(28), k_imm(1), k_imm(0)),
+                            Seq(SelectEq(S7, Var(S5), k_imm(28), k_imm(1), k_imm(0)),
+                                Bin(S6, And, Var(S6), Var(S7)))))),
+                FIfNz(S6, fseq([
+                    k_load_arena_L(S4, 1, 4), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 4), FSpill(S5, 6),
+                    k_load_arena_L(S6, 3, 3), FSpill(S6, 7),
+                    k_eq_tm_L(5, 6, 7), FSpill(S0, 4),
+                ]), fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4)])),
+            ])),
+        ]),
+    fseq([
+        // 29 = Id
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(29), k_imm(1), k_imm(0)))),
+        FIfNz(S5, fseq([
+            k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+            k_load_arena_L(S5, 2, 0), FReload(S4, 5),
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(17), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S5), k_imm(17), k_imm(1), k_imm(0)),
+                            Bin(S6, And, Var(S6), Var(S7)))))),
+            FIfNz(S6, fseq([
+                k_load_arena_L(S4, 1, 3), FSpill(S4, 5),
+                k_load_arena_L(S5, 2, 3), FSpill(S5, 6),
+                k_load_arena_L(S6, 3, 2), FSpill(S6, 7),
+                k_eq_tm_L(5, 6, 7), FSpill(S0, 4),
+            ]), fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4)])),
+        ]),
+    fseq([
+        // 23 = W
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(23), k_imm(1), k_imm(0)))),
+        FIfNz(S5, fseq([
+            k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+            k_load_arena_L(S5, 2, 0), FReload(S4, 5),
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(36), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S5), k_imm(36), k_imm(1), k_imm(0)),
+                            Bin(S6, And, Var(S6), Var(S7)))))),
+            FIfNz(S6, fseq([
+                k_load_arena_L(S4, 1, 4), FSpill(S4, 5), // a1
+                k_load_arena_L(S5, 2, 4), FSpill(S5, 6), // a2
+                k_load_arena_L(S6, 3, 2), FSpill(S6, 7), // shape
+                k_eq_tm_L(5, 6, 7), k_is_true_ok(S0),
+                FIfNz(S7, fseq([
+                    k_load_arena_L(S1, 3, 3), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 8),
+                    FReload(S1, 3), k_lift_call(S1, 0, 1),
+                    FBase(CStmt(Assign(S4, Var(S0)))), FReload(S3, 8), k_alloc2_s34(20), FSpill(S0, 7),
+                    k_load_arena_L(S4, 1, 5), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 5), FSpill(S5, 6),
+                    k_eq_tm_L(5, 6, 7), FSpill(S0, 4),
+                ]), FBase(CNop)),
+            ]), fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4)])),
+        ]),
+    fseq([
+        // 24 = Wf
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(24), k_imm(1), k_imm(0)))),
+        FIfNz(S5, fseq([
+            k_load_arena_L(S4, 1, 0), FSpill(S4, 5),
+            k_load_arena_L(S5, 2, 0), FReload(S4, 5),
+            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(37), k_imm(1), k_imm(0)),
+                        Seq(SelectEq(S7, Var(S5), k_imm(37), k_imm(1), k_imm(0)),
+                            Bin(S6, And, Var(S6), Var(S7)))))),
+            FIfNz(S6, fseq([
+                k_load_arena_L(S4, 1, 4), FSpill(S4, 5),
+                k_load_arena_L(S5, 2, 4), FSpill(S5, 6),
+                k_load_arena_L(S6, 3, 2), FSpill(S6, 7),
+                k_eq_tm_L(5, 6, 7), k_is_true_ok(S0),
+                FIfNz(S7, fseq([
+                    k_load_arena_L(S1, 3, 3), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 8),
+                    k_load_arena_L(S1, 3, 1), FReload(S0, 0), FReload(S2, 3), FReload(S3, 8),
+                    FCall(LBL_MK_VEC()), FSpill(S0, 7),
+                    k_load_arena_L(S4, 1, 5), FSpill(S4, 5),
+                    k_load_arena_L(S5, 2, 5), FSpill(S5, 6),
+                    k_eq_tm_L(5, 6, 7), FSpill(S0, 4),
+                ]), FBase(CNop)),
+            ]), fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4)])),
+        ]),
+        fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 4)])),
+    ]))]))]))])
+}
+
+fn is_def_eq_pos_of(nat_lp, rest: FCmd) → FCmd {
+    fseq([
+        FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), k_set_imm(S3, 0),
+        FCall(LBL_REDUCE_EQ()), FSpill(S1, 1), FSpill(S2, 2),
+        FIfNz(S0,
+            fseq([
+                FBase(CStmt(SelectEq(S5, Var(S0), k_imm(1), k_imm(1), k_imm(0)))),
+                FIfNz(S5, fseq([
+                    k_load_arena_L(S4, 3, 0),
+                    // 6 = Nat
+                    FBase(CStmt(SelectEq(S5, Var(S4), k_imm(6), k_imm(1), k_imm(0)))),
+                    FIfNz(S5, nat_lp, rest),
+                ]), FBase(CNop)),
+            ]),
+            k_set_L_imm(4, 1)),
+    ])
+}
+
+fn is_def_eq_body_of(ps, pos: FCmd) → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2), FSpill(S3, 3),
+        k_set_L_imm(4, 0),
+        k_depth_enter(),
+        FIfNz(S7, fseq([
+            k_spend_fuel(),
+            FIfNz(S7, fseq([
+                k_same_leaf_L(1, 2),
+                FIfNz(S0,
+                    k_set_L_imm(4, 1),
+                    fseq([
+                        k_whnf_L(3, 1), FSpill(S0, 3),
+                        k_if_err_skip(fseq([
+                            k_load_arena_L(S4, 3, 0),
+                            FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(3), k_imm(1), k_imm(0)),
+                                        Seq(SelectEq(S6, Var(S4), k_imm(30), k_imm(1), k_imm(0)),
+                                        Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                        Seq(SelectEq(S6, Var(S4), k_imm(9), k_imm(1), k_imm(0)),
+                                        Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                        Seq(SelectEq(S6, Var(S4), k_imm(13), k_imm(1), k_imm(0)),
+                                            Bin(S5, Or, Var(S5), Var(S6)))))))))),
+                            FIfNz(S5, k_set_L_imm(4, 1),
+                            fseq([
+                                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(2), k_imm(1), k_imm(0)))),
+                                FIfNz(S5, fseq([k_eq_ty_L(1, 2), FSpill(S0, 4)]),
+                                fseq([
+                                    FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(20), k_imm(1), k_imm(0)),
+                                                Seq(SelectEq(S6, Var(S4), k_imm(22), k_imm(1), k_imm(0)),
+                                                    Bin(S5, Or, Var(S5), Var(S6)))))),
+                                    FIfNz(S5, ps, pos),
+                                ])),
+                            ])),
+                        ])),
+                    ])),
+            ]), FBase(CNop)),
+            k_depth_exit(),
+        ]), FBase(CNop)),
+        FReload(S0, 4),
+    ])
+}
+
+fn is_def_eq_pos() → FCmd { is_def_eq_pos_of(is_def_eq_nat_loop(), is_def_eq_pos_rest()) }
+fn is_def_eq_body() → FCmd { is_def_eq_body_of(is_def_eq_pi_sigma(), is_def_eq_pos()) }
+
+// ---------------------------------------------------------------------------
+// 8. Labels 28..29: `eq_neutral` (`locals=10`) & `eq_neutral_hi` (`locals=15`)
+
+fn eq_neut_irrel_br() → FCmd {
+    // Handles ElimSEmpty(26), ElimSquash(32), UnsquashEmpty(14); L0=ctx, L1=a, L2=b, L3=res(~0), S4=tag
+    fseq([
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(26), k_imm(1), k_imm(0)))),
+        FIfNz(S5,
+            // ElimSEmpty
+            fseq([
+                k_load_arena_L(S1, 1, 3), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 5),
+                k_if_err_skip(fseq([
+                    k_whnf_L(5, 1), FSpill(S0, 5),
+                    k_load_arena_L(S1, 2, 3), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 6),
+                    k_if_err_skip(fseq([
+                        k_whnf_L(6, 1), FSpill(S0, 6),
+                        k_load_arena_L(S4, 5, 0), FSpill(S4, 7),
+                        k_load_arena_L(S5, 6, 0), FReload(S4, 7),
+                        FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(9), k_imm(1), k_imm(0)),
+                                    Seq(SelectEq(S7, Var(S5), k_imm(9), k_imm(1), k_imm(0)),
+                                        Bin(S6, And, Var(S6), Var(S7)))))),
+                        FIfNz(S6, fseq([
+                            k_load_arena_L(S4, 5, 1), FSpill(S4, 7),
+                            k_load_arena_L(S5, 6, 1), FReload(S4, 7),
+                            FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                            FIfNz(S6, fseq([
+                                FReload(S4, 5), k_lctx_push(S4),
+                                k_if_err_skip(fseq([
+                                    k_load_arena_L(S4, 1, 2), FSpill(S4, 7),
+                                    k_load_arena_L(S5, 2, 2), FSpill(S5, 8),
+                                    k_eq_ty_L(7, 8), FSpill(S0, 9), k_lctx_pop(),
+                                    FReload(S0, 9), k_is_true_ok(S0),
+                                    FIfNz(S7, fseq([k_load_arena_L(S3, 1, 3), FReload(S1, 7), k_subst0_s13(), FSpill(S0, 3)]), FBase(CNop)),
+                                ])),
+                            ]), FBase(CNop)),
+                        ]), FBase(CNop)),
+                    ])),
+                ])),
+            ]),
+        fseq([
+            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(32), k_imm(1), k_imm(0)))),
+            FIfNz(S5,
+                // ElimSquash
+                fseq([
+                    k_load_arena_L(S1, 1, 4), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 5),
+                    k_if_err_skip(fseq([
+                        k_whnf_L(5, 1), FSpill(S0, 5),
+                        k_load_arena_L(S1, 2, 4), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 6),
+                        k_if_err_skip(fseq([
+                            k_whnf_L(6, 1), FSpill(S0, 6),
+                            k_load_arena_L(S4, 5, 0), FSpill(S4, 7),
+                            k_load_arena_L(S5, 6, 0), FReload(S4, 7),
+                            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(13), k_imm(1), k_imm(0)),
+                                        Seq(SelectEq(S7, Var(S5), k_imm(13), k_imm(1), k_imm(0)),
+                                            Bin(S6, And, Var(S6), Var(S7)))))),
+                            FIfNz(S6, fseq([
+                                k_load_arena_L(S4, 5, 2), FSpill(S4, 7),
+                                k_load_arena_L(S5, 6, 2), FSpill(S5, 8),
+                                k_eq_ty_L(7, 8), k_is_true_ok(S0),
+                                FIfNz(S7, fseq([
+                                    FReload(S4, 5), k_lctx_push(S4),
+                                    k_if_err_skip(fseq([
+                                        k_load_arena_L(S4, 1, 2), FSpill(S4, 7),
+                                        k_load_arena_L(S5, 2, 2), FSpill(S5, 8),
+                                        k_eq_ty_L(7, 8), FSpill(S0, 9), k_lctx_pop(),
+                                        FReload(S0, 9), k_is_true_ok(S0),
+                                        FIfNz(S7, fseq([
+                                            k_load_arena_L(S3, 1, 4), FReload(S1, 7), k_subst0_s13(),
+                                            k_alloc1(13, S0), FSpill(S0, 3),
+                                        ]), FBase(CNop)),
+                                    ])),
+                                ]), FBase(CNop)),
+                            ]), FBase(CNop)),
+                        ])),
+                    ])),
+                ]),
+                // UnsquashEmpty
+                fseq([
+                    k_load_arena_L(S1, 1, 2), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 5),
+                    k_if_err_skip(fseq([
+                        k_whnf_L(5, 1), FSpill(S0, 5),
+                        k_load_arena_L(S1, 2, 2), FReload(S0, 0), FCall(LBL_INFER()), FSpill(S0, 6),
+                        k_if_err_skip(fseq([
+                            k_whnf_L(6, 1), FSpill(S0, 6),
+                            k_load_arena_L(S4, 5, 0), FSpill(S4, 7),
+                            k_load_arena_L(S5, 6, 0), FReload(S4, 7),
+                            FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(13), k_imm(1), k_imm(0)),
+                                        Seq(SelectEq(S7, Var(S5), k_imm(13), k_imm(1), k_imm(0)),
+                                            Bin(S6, And, Var(S6), Var(S7)))))),
+                            FIfNz(S6, fseq([
+                                k_load_arena_L(S4, 5, 2), FSpill(S4, 5), k_whnf_L(5, 1), FSpill(S0, 5),
+                                k_load_arena_L(S4, 6, 2), FSpill(S4, 6), k_whnf_L(6, 1), FSpill(S0, 6),
+                                k_load_arena_L(S4, 5, 0), FSpill(S4, 7),
+                                k_load_arena_L(S5, 6, 0), FReload(S4, 7),
+                                FBase(CStmt(Seq(SelectEq(S6, Var(S4), k_imm(5), k_imm(1), k_imm(0)),
+                                            Seq(SelectEq(S7, Var(S5), k_imm(5), k_imm(1), k_imm(0)),
+                                                Bin(S6, And, Var(S6), Var(S7)))))),
+                                FIfNz(S6, fseq([
+                                    k_load_arena_L(S4, 5, 1), FSpill(S4, 7),
+                                    k_load_arena_L(S5, 6, 1), FReload(S4, 7),
+                                    FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                                    FIfNz(S6, fseq([FReload(S4, 5), FSpill(S4, 3)]), FBase(CNop)),
+                                ]), FBase(CNop)),
+                            ]), FBase(CNop)),
+                        ])),
+                    ])),
+                ])),
+        ])),
+    ])
+}
+
+fn eq_neut_var_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 1), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 1), FReload(S4, 5),
+        FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+        FIfNz(S6, fseq([FReload(S0, 0), FReload(S1, 5), FCall(LBL_LCTX_LOOKUP()), FSpill(S0, 3)]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_const_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 1), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 1), FReload(S4, 5),
+        FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+        FIfNz(S6, fseq([
+            k_load_ctx(S3, 4),
+            FBase(CStmt(SelectLt(S6, Var(S4), Var(S3), k_imm(1), k_imm(0)))),
+            FIfNz(S6, fseq([k_load_ctx(S0, 11), FBase(CIndexedLoad(S5, S0, S4)), FSpill(S5, 3)]), FBase(CNop)),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_app_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 2), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 2), FSpill(S5, 6),
+        k_eq_neut_L(5, 6), FSpill(S0, 5), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(5, 1), FSpill(S0, 5),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 5, 0),
+                FBase(CStmt(SelectEq(S6, Var(S4), k_imm(20), k_imm(1), k_imm(0)))),
+                FIfNz(S6, fseq([
+                    k_load_arena_L(S4, 1, 3), FSpill(S4, 6),
+                    k_load_arena_L(S5, 2, 3), FSpill(S5, 7),
+                    k_load_arena_L(S6, 5, 2), FSpill(S6, 8),
+                    k_eq_tm_L(6, 7, 8), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([k_load_arena_L(S1, 5, 3), FReload(S3, 6), k_subst0_s13(), FSpill(S0, 3)]), FBase(CNop)),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_proj_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 2), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 2), FSpill(S5, 6),
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FBase(CStmt(SelectEq(S6, Var(S4), k_imm(22), k_imm(1), k_imm(0)))),
+                FIfNz(S6, fseq([
+                    FReload(S4, 4),
+                    FBase(CStmt(SelectEq(S6, Var(S4), k_imm(10), k_imm(1), k_imm(0)))),
+                    FIfNz(S6,
+                        fseq([k_load_arena_L(S4, 6, 2), FSpill(S4, 3)]),
+                        fseq([
+                            FReload(S3, 5), k_alloc1(10, S3), FSpill(S0, 7),
+                            k_load_arena_L(S1, 6, 3), FReload(S3, 7), k_subst0_s13(), FSpill(S0, 3),
+                        ])),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_empty_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 3), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 3), FSpill(S5, 6),
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FBase(CStmt(SelectEq(S6, Var(S4), k_imm(5), k_imm(1), k_imm(0)))),
+                FIfNz(S6, fseq([
+                    FReload(S4, 6), k_lctx_push(S4),
+                    k_if_err_skip(fseq([
+                        k_load_arena_L(S4, 1, 2), FSpill(S4, 7),
+                        k_load_arena_L(S5, 2, 2), FSpill(S5, 8),
+                        k_eq_ty_L(7, 8), FSpill(S0, 9), k_lctx_pop(),
+                        FReload(S0, 9), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([FReload(S1, 7), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 3)]), FBase(CNop)),
+                    ])),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_core_br_of(v, c, a, p, e, irrel: FCmd) → FCmd {
+    // Assumes S4 = tag (same on L1 and L2), L3 = res(~0).
+    fseq([
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(0), k_imm(1), k_imm(0)))),
+        FIfNz(S5, v,
+        fseq([
+            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(1), k_imm(1), k_imm(0)))),
+            FIfNz(S5, c,
+            fseq([
+                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(15), k_imm(1), k_imm(0)))),
+                FIfNz(S5, a,
+                fseq([
+                    FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(10), k_imm(1), k_imm(0)),
+                                Seq(SelectEq(S6, Var(S4), k_imm(11), k_imm(1), k_imm(0)),
+                                    Bin(S5, Or, Var(S5), Var(S6)))))),
+                    FIfNz(S5, p,
+                    fseq([
+                        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(25), k_imm(1), k_imm(0)))),
+                        FIfNz(S5, e,
+                        fseq([
+                            FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(26), k_imm(1), k_imm(0)),
+                                        Seq(SelectEq(S6, Var(S4), k_imm(32), k_imm(1), k_imm(0)),
+                                        Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                        Seq(SelectEq(S6, Var(S4), k_imm(14), k_imm(1), k_imm(0)),
+                                            Bin(S5, Or, Var(S5), Var(S6)))))))),
+                            FIfNz(S5, irrel,
+                            fseq([
+                                FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(31), k_imm(1), k_imm(0)),
+                                            Seq(SelectEq(S6, Var(S4), k_imm(33), k_imm(1), k_imm(0)),
+                                            Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                            Seq(SelectEq(S6, Var(S4), k_imm(34), k_imm(1), k_imm(0)),
+                                            Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                            Seq(SelectEq(S6, Var(S4), k_imm(38), k_imm(1), k_imm(0)),
+                                            Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                                            Seq(SelectEq(S6, Var(S4), k_imm(39), k_imm(1), k_imm(0)),
+                                                Bin(S5, Or, Var(S5), Var(S6)))))))))))),
+                                FIfNz(S5,
+                                    fseq([FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), FReload(S3, 4), FCall(LBL_EQ_NEUTRAL_HI()), FSpill(S0, 3)]),
+                                    FBase(CNop)),
+                            ])),
+                        ])),
+                    ])),
+                ])),
+            ])),
+        ])),
+    ])
+}
+
+fn eq_neut_core_br() → FCmd {
+    eq_neut_core_br_of(eq_neut_var_br(), eq_neut_const_br(), eq_neut_app_br(), eq_neut_proj_br(), eq_neut_empty_br(), eq_neut_irrel_br())
+}
+
+fn eq_neutral_body_of(core: FCmd) → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2),
+        k_all_ones(S3), FSpill(S3, 3),
+        k_depth_enter(),
+        FIfNz(S7, fseq([
+            k_spend_fuel(),
+            FIfNz(S7, fseq([
+                k_load_arena_L(S4, 1, 0), FSpill(S4, 4),
+                k_load_arena_L(S5, 2, 0), FReload(S4, 4),
+                FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))),
+                FIfNz(S6, core, FBase(CNop)),
+            ]), FBase(CNop)),
+            k_depth_exit(),
+        ]), FBase(CNop)),
+        FReload(S0, 3),
+    ])
+}
+
+fn eq_neut_case_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 5), FSpill(S4, 5), // s1
+        k_load_arena_L(S5, 2, 5), FSpill(S5, 6), // s2
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(16), k_imm(1), k_imm(0)))),
+                FIfNz(S5, fseq([
+                    k_load_arena_L(S4, 6, 2), FSpill(S4, 7), // l_ty
+                    k_load_arena_L(S5, 6, 3), FSpill(S5, 8), // r_ty
+                    FReload(S4, 6), k_lctx_push(S4),
+                    k_if_err_skip(fseq([
+                        k_load_arena_L(S4, 1, 2), FSpill(S4, 9), // m1
+                        k_load_arena_L(S5, 2, 2), FSpill(S5, 10), // m2
+                        k_eq_ty_L(9, 10), FSpill(S0, 11), k_lctx_pop(),
+                        FReload(S0, 11), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([
+                            // Left branch
+                            FReload(S4, 7), k_lctx_push(S4),
+                            k_if_err_skip(fseq([
+                                FReload(S1, 7), k_lift_call(S1, 0, 1), FSpill(S0, 10),
+                                FReload(S1, 8), k_lift_call(S1, 0, 1), FSpill(S0, 11),
+                                k_alloc0_imm(0, 0), FSpill(S0, 12),
+                                FReload(S3, 10), FReload(S4, 11), FReload(S5, 12), k_alloc3_s345(27), FSpill(S0, 13),
+                                FReload(S1, 9), k_lift_call(S1, 1, 1),
+                                FBase(CStmt(Assign(S1, Var(S0)))), FReload(S3, 13), k_subst0_s13(), FSpill(S0, 13),
+                                k_load_arena_L(S4, 1, 3), FSpill(S4, 14),
+                                k_load_arena_L(S5, 2, 3), FSpill(S5, 6),
+                                k_eq_tm_L(14, 6, 13), FSpill(S0, 14), k_lctx_pop(),
+                                FReload(S0, 14), k_is_true_ok(S0),
+                                FIfNz(S7, fseq([
+                                    // Right branch
+                                    FReload(S4, 8), k_lctx_push(S4),
+                                    k_if_err_skip(fseq([
+                                        FReload(S3, 10), FReload(S4, 11), FReload(S5, 12), k_alloc3_s345(28), FSpill(S0, 13),
+                                        FReload(S1, 9), k_lift_call(S1, 1, 1),
+                                        FBase(CStmt(Assign(S1, Var(S0)))), FReload(S3, 13), k_subst0_s13(), FSpill(S0, 13),
+                                        k_load_arena_L(S4, 1, 4), FSpill(S4, 14),
+                                        k_load_arena_L(S5, 2, 4), FSpill(S5, 6),
+                                        k_eq_tm_L(14, 6, 13), FSpill(S0, 14), k_lctx_pop(),
+                                        FReload(S0, 14), k_is_true_ok(S0),
+                                        FIfNz(S7, fseq([FReload(S1, 9), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 4)]), FBase(CNop)),
+                                    ])),
+                                ]), FBase(CNop)),
+                            ])),
+                        ]), FBase(CNop)),
+                    ])),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_elimnat_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 5), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 5), FSpill(S5, 6),
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(6), k_imm(1), k_imm(0)))),
+                FIfNz(S5, fseq([
+                    k_alloc0_imm(6, 0), FSpill(S0, 7), // Nat
+                    FReload(S4, 7), k_lctx_push(S4),
+                    k_if_err_skip(fseq([
+                        k_load_arena_L(S4, 1, 2), FSpill(S4, 8), // m1
+                        k_load_arena_L(S5, 2, 2), FSpill(S5, 9), // m2
+                        k_eq_ty_L(8, 9), FSpill(S0, 10), k_lctx_pop(),
+                        FReload(S0, 10), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([
+                            k_alloc0_imm(7, 0), FBase(CStmt(Assign(S3, Var(S0)))),
+                            FReload(S1, 8), k_subst0_s13(), FSpill(S0, 9), // base_ty
+                            k_load_arena_L(S4, 1, 3), FSpill(S4, 10),
+                            k_load_arena_L(S5, 2, 3), FSpill(S5, 11),
+                            k_eq_tm_L(10, 11, 9), k_is_true_ok(S0),
+                            FIfNz(S7, fseq([
+                                FReload(S4, 7), k_lctx_push(S4),
+                                FReload(S4, 8), k_lctx_push(S4),
+                                k_if_err_skip(fseq([
+                                    k_alloc0_imm(0, 1), k_alloc1(12, S0), FSpill(S0, 9),
+                                    FReload(S1, 8), k_lift_call(S1, 1, 2),
+                                    FBase(CStmt(Assign(S1, Var(S0)))), FReload(S3, 9), k_subst0_s13(), FSpill(S0, 9),
+                                    k_load_arena_L(S4, 1, 4), FSpill(S4, 10),
+                                    k_load_arena_L(S5, 2, 4), FSpill(S5, 11),
+                                    k_eq_tm_L(10, 11, 9), FSpill(S0, 12),
+                                    k_lctx_pop(), k_lctx_pop(),
+                                    FReload(S0, 12), k_is_true_ok(S0),
+                                    FIfNz(S7, fseq([FReload(S1, 8), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 4)]), FBase(CNop)),
+                                ])),
+                            ]), FBase(CNop)),
+                        ]), FBase(CNop)),
+                    ])),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_j_br() → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 4), FSpill(S4, 5), // eq1
+        k_load_arena_L(S5, 2, 4), FSpill(S5, 6), // eq2
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(29), k_imm(1), k_imm(0)))),
+                FIfNz(S5, fseq([
+                    k_load_arena_L(S4, 6, 2), FSpill(S4, 7), // a_ty
+                    k_load_arena_L(S5, 6, 3), FSpill(S5, 8), // lhs
+                    k_load_arena_L(S6, 6, 4), FSpill(S6, 9), // rhs
+                    FReload(S4, 7), k_lctx_push(S4),
+                    FReload(S1, 7), k_lift_call(S1, 0, 1), FSpill(S0, 10),
+                    FReload(S1, 8), k_lift_call(S1, 0, 1), FSpill(S0, 11),
+                    k_alloc0_imm(0, 0), FBase(CStmt(Assign(S5, Var(S0)))),
+                    FReload(S3, 10), FReload(S4, 11), k_alloc3_s345(29),
+                    FBase(CStmt(Assign(S4, Var(S0)))), k_lctx_push(S4),
+                    k_if_err_skip(fseq([
+                        k_load_arena_L(S4, 1, 2), FSpill(S4, 10), // m1
+                        k_load_arena_L(S5, 2, 2), FSpill(S5, 11), // m2
+                        k_eq_ty_L(10, 11), FSpill(S0, 12),
+                        k_lctx_pop(), k_lctx_pop(),
+                        FReload(S0, 12), k_is_true_ok(S0),
+                        FIfNz(S7, fseq([
+                            FReload(S3, 7), FReload(S4, 8), k_alloc2_s34(17),
+                            FBase(CStmt(Assign(S3, Var(S0)))), FReload(S0, 0), FReload(S1, 10), FReload(S2, 8),
+                            FCall(LBL_SUBST2()), FSpill(S0, 11),
+                            k_load_arena_L(S4, 1, 3), FSpill(S4, 12),
+                            k_load_arena_L(S5, 2, 3), FSpill(S5, 13),
+                            k_eq_tm_L(12, 13, 11), k_is_true_ok(S0),
+                            FIfNz(S7, fseq([
+                                FReload(S0, 0), FReload(S1, 10), FReload(S2, 9), FReload(S3, 5),
+                                FCall(LBL_SUBST2()), FSpill(S0, 4),
+                            ]), FBase(CNop)),
+                        ]), FBase(CNop)),
+                    ])),
+                ]), FBase(CNop)),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neut_elimw_br() → FCmd {
+    // Assumes L6 = s_ty_w (tag 23=W), L5 = s1, L1=a, L2=b, L4=res(~0)
+    fseq([
+        k_load_arena_L(S4, 6, 2), FSpill(S4, 7), // shape
+        k_load_arena_L(S5, 6, 3), FSpill(S5, 8), // pos
+        FReload(S4, 6), k_lctx_push(S4),
+        k_if_err_skip(fseq([
+            k_load_arena_L(S4, 1, 2), FSpill(S4, 9),
+            k_load_arena_L(S5, 2, 2), FSpill(S5, 10),
+            k_eq_ty_L(9, 10), FSpill(S0, 11), k_lctx_pop(),
+            FReload(S0, 11), k_is_true_ok(S0),
+            FIfNz(S7, fseq([
+                FReload(S4, 7), k_lctx_push(S4),
+                FReload(S1, 6), k_lift_call(S1, 0, 2),
+                FBase(CStmt(Assign(S4, Var(S0)))), FReload(S3, 8), k_alloc2_s34(20),
+                FBase(CStmt(Assign(S4, Var(S0)))), k_lctx_push(S4),
+                k_alloc0_imm(0, 1), FSpill(S0, 10), // v1
+                k_alloc0_imm(0, 0), FBase(CStmt(Assign(S4, Var(S0)))), FReload(S3, 10),
+                k_alloc2_s34(15), FSpill(S0, 11), // App(v1, v0)
+                FReload(S1, 9), k_lift_call(S1, 1, 3), FSpill(S0, 12), // m1^(3,1)
+                FReload(S1, 12), FReload(S3, 11), k_subst0_s13(), FSpill(S0, 11),
+                FReload(S1, 8), k_lift_call(S1, 0, 1),
+                FBase(CStmt(Assign(S3, Var(S0)))), FReload(S4, 11), k_alloc2_s34(20),
+                FBase(CStmt(Assign(S4, Var(S0)))), k_lctx_push(S4),
+                k_if_err_skip(fseq([
+                    FReload(S1, 7), k_lift_call(S1, 0, 3), FSpill(S0, 11),
+                    FReload(S1, 8), k_lift_call(S1, 1, 3), FSpill(S0, 13),
+                    k_alloc0_imm(0, 2), FBase(CStmt(Assign(S5, Var(S0)))),
+                    FReload(S3, 11), FReload(S4, 13), FReload(S6, 10), k_alloc4_s3456(36),
+                    FBase(CStmt(Assign(S3, Var(S0)))), FReload(S1, 12), k_subst0_s13(), FSpill(S0, 11),
+                    k_load_arena_L(S4, 1, 3), FSpill(S4, 13),
+                    k_load_arena_L(S5, 2, 3), FSpill(S5, 14),
+                    k_eq_tm_L(13, 14, 11), FSpill(S0, 14),
+                    k_lctx_pop(), k_lctx_pop(), k_lctx_pop(),
+                    FReload(S0, 14), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([FReload(S1, 9), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 4)]), FBase(CNop)),
+                ])),
+            ]), FBase(CNop)),
+        ])),
+    ])
+}
+
+fn eq_neut_elimwf_br() → FCmd {
+    // Assumes L6 = s_ty_w (tag 24=Wf), L5 = s1, L1=a, L2=b, L4=res(~0)
+    fseq([
+        k_load_arena_L(S4, 6, 2), FSpill(S4, 7), // shape
+        k_load_arena_L(S5, 6, 3), FSpill(S5, 8), // arity
+        k_load_arena_L(S5, 6, 1), FSpill(S5, 14), // l
+        FReload(S4, 6), k_lctx_push(S4),
+        k_if_err_skip(fseq([
+            k_load_arena_L(S4, 1, 2), FSpill(S4, 9),
+            k_load_arena_L(S5, 2, 2), FSpill(S5, 10),
+            k_eq_ty_L(9, 10), FSpill(S0, 11), k_lctx_pop(),
+            FReload(S0, 11), k_is_true_ok(S0),
+            FIfNz(S7, fseq([
+                FReload(S4, 7), k_lctx_push(S4),
+                FReload(S1, 6), k_lift_call(S1, 0, 1), FSpill(S0, 10),
+                FReload(S0, 0), FReload(S1, 14), FReload(S2, 10), FReload(S3, 8), FCall(LBL_MK_VEC()),
+                FBase(CStmt(Assign(S4, Var(S0)))), k_lctx_push(S4),
+                FReload(S1, 6), k_lift_call(S1, 0, 3), FSpill(S0, 10),
+                FReload(S1, 8), k_lift_call(S1, 0, 2), FSpill(S0, 11),
+                k_alloc0_imm(0, 1), FSpill(S0, 12),
+                k_alloc0_imm(0, 0), FBase(CStmt(Assign(S5, Var(S0)))),
+                FReload(S0, 0), FReload(S1, 14), FReload(S2, 10), FReload(S3, 11), FReload(S4, 12), FCall(LBL_MK_NTH()),
+                FSpill(S0, 10),
+                FReload(S1, 9), k_lift_call(S1, 1, 3), FSpill(S0, 11),
+                FReload(S1, 11), FReload(S3, 10), k_subst0_s13(), FSpill(S0, 10),
+                FReload(S1, 8), k_lift_call(S1, 0, 1),
+                FBase(CStmt(Assign(S1, Var(S0)))), FReload(S0, 0), FCall(LBL_MK_FIN()),
+                FBase(CStmt(Assign(S3, Var(S0)))), FReload(S4, 10), k_alloc2_s34(20),
+                FBase(CStmt(Assign(S4, Var(S0)))), k_lctx_push(S4),
+                k_if_err_skip(fseq([
+                    FReload(S1, 7), k_lift_call(S1, 0, 3), FSpill(S0, 10),
+                    FReload(S1, 8), k_lift_call(S1, 1, 3), FSpill(S0, 13),
+                    k_alloc0_imm(0, 2), FBase(CStmt(Assign(S5, Var(S0)))),
+                    FReload(S0, 0), k_set_imm(S1, 37), FReload(S2, 14),
+                    FReload(S3, 10), FReload(S4, 13), FReload(S6, 12), FCall(LBL_ALLOC_NODE()),
+                    FBase(CStmt(Assign(S3, Var(S0)))), FReload(S1, 11), k_subst0_s13(), FSpill(S0, 10),
+                    k_load_arena_L(S4, 1, 3), FSpill(S4, 12),
+                    k_load_arena_L(S5, 2, 3), FSpill(S5, 13),
+                    k_eq_tm_L(12, 13, 10), FSpill(S0, 13),
+                    k_lctx_pop(), k_lctx_pop(), k_lctx_pop(),
+                    FReload(S0, 13), k_is_true_ok(S0),
+                    FIfNz(S7, fseq([FReload(S1, 9), FReload(S3, 5), k_subst0_s13(), FSpill(S0, 4)]), FBase(CNop)),
+                ])),
+            ]), FBase(CNop)),
+        ])),
+    ])
+}
+
+fn eq_neut_w_wf_of(ew, ewf: FCmd) → FCmd {
+    fseq([
+        k_load_arena_L(S4, 1, 4), FSpill(S4, 5),
+        k_load_arena_L(S5, 2, 4), FSpill(S5, 6),
+        k_eq_neut_L(5, 6), FSpill(S0, 6), k_is_some_ok(S0),
+        FIfNz(S7, fseq([
+            k_whnf_L(6, 1), FSpill(S0, 6),
+            k_if_err_skip(fseq([
+                k_load_arena_L(S4, 6, 0),
+                FReload(S5, 3),
+                FBase(CStmt(SelectEq(S6, Var(S5), k_imm(33), k_imm(1), k_imm(0)))),
+                FIfNz(S6,
+                    fseq([FBase(CStmt(SelectEq(S6, Var(S4), k_imm(23), k_imm(1), k_imm(0)))), FIfNz(S6, ew, FBase(CNop))]),
+                    fseq([FBase(CStmt(SelectEq(S6, Var(S4), k_imm(24), k_imm(1), k_imm(0)))), FIfNz(S6, ewf, FBase(CNop))])),
+            ])),
+        ]), FBase(CNop)),
+    ])
+}
+
+fn eq_neutral_hi_body_of(cb, en, jb, ww: FCmd) → FCmd {
+    fseq([
+        FSpill(S0, 0), FSpill(S1, 1), FSpill(S2, 2), FSpill(S3, 3),
+        k_all_ones(S4), FSpill(S4, 4),
+        FReload(S4, 3),
+        FBase(CStmt(SelectEq(S5, Var(S4), k_imm(38), k_imm(1), k_imm(0)))),
+        FIfNz(S5, cb,
+        fseq([
+            FBase(CStmt(SelectEq(S5, Var(S4), k_imm(39), k_imm(1), k_imm(0)))),
+            FIfNz(S5, en,
+            fseq([
+                FBase(CStmt(SelectEq(S5, Var(S4), k_imm(31), k_imm(1), k_imm(0)))),
+                FIfNz(S5, jb, ww),
+            ])),
+        ])),
+        FReload(S0, 4),
+    ])
+}
+
+fn eq_neutral_body() → FCmd { eq_neutral_body_of(eq_neut_core_br()) }
+fn eq_neut_w_wf() → FCmd { eq_neut_w_wf_of(eq_neut_elimw_br(), eq_neut_elimwf_br()) }
+fn eq_neutral_hi_body() → FCmd { eq_neutral_hi_body_of(eq_neut_case_br(), eq_neut_elimnat_br(), eq_neut_j_br(), eq_neut_w_wf()) }
+
+// ---------------------------------------------------------------------------
+// 9. Compositional length proofs & `compile_k0_5_conv` (8 functions, 37,284 B)
+
+theorem len_same_leaf_body(): fcmd_len(same_leaf_body()) = 462 { refl }
+theorem len_delta_head_body(): fcmd_len(delta_head_body()) = 780 { refl }
+theorem len_unfold_once_body(): fcmd_len(unfold_once_body()) = 934 { refl }
+theorem len_reduce_eq_step(): fcmd_len(reduce_eq_step()) = 2172 { refl }
+
+theorem len_reduce_eq_body(): fcmd_len(reduce_eq_body()) = 2478 {
+    let s42 = fcmd_len(k_set_L_imm(4, 2));
+    let w1 = fcmd_len(k_whnf_L(1, 0));
+    let w2 = fcmd_len(k_whnf_L(2, 0));
+    let e6 = fcmd_len(k_load_ctx(S6, 7));
+    let e4 = fcmd_len(k_load_ctx(S4, 7));
+    let i1 = fcmd_len(k_set_imm(S7, 1));
+    let i0 = fcmd_len(k_set_imm(S7, 0));
+    let stop = 14 + ((s42 + (i0 + 0)) + 0);
+    let tail = e4 + ((14 + (s42 + 0)) + (5 + (5 + (5 + 0))));
+    trans(cong_fn<Nat, Nat>(λ n =>
+        5 + (5 + (5 + (5 + (s42 + (w1 + (5 + ((e6 + (14 + (0 + (w2 + (5 + ((e6 + (14 + (0 + (i1 + ((14 + (n + (e6 + (stop + 0)))) + 0))))) + 0)))))) + tail))))))),
+        len_reduce_eq_step()), refl)
+}
+
+theorem len_eq_ty_same_tag(): fcmd_len(eq_ty_same_tag()) = 3283 { refl }
+
+theorem len_is_def_eq_ty_body(): fcmd_len(is_def_eq_ty_body()) = 4155 {
+    let s30 = fcmd_len(k_set_L_imm(3, 0));
+    let s31 = fcmd_len(k_set_L_imm(3, 1));
+    let de = fcmd_len(k_depth_enter());
+    let dx = fcmd_len(k_depth_exit());
+    let sf = fcmd_len(k_spend_fuel());
+    let sl = fcmd_len(k_same_leaf_L(1, 2));
+    let i0 = fcmd_len(k_set_imm(S3, 0));
+    let eq1 = fcmd_len(FBase(CStmt(SelectEq(S4, Var(S0), k_imm(1), k_imm(1), k_imm(0)))));
+    let la1 = fcmd_len(k_load_arena_L(S4, 1, 0));
+    let la2 = fcmd_len(k_load_arena_L(S5, 2, 0));
+    let eqs = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))));
+    let fb = fcmd_len(fseq([k_eq_neut_L(1, 2), k_is_some_ok(S0), FSpill(S7, 3)]));
+    trans(cong_fn<Nat, Nat>(λ n =>
+        5 + (5 + (5 + (s30 + (de + ((14 + ((sf + ((14 + ((sl + ((14 + (s31 + (5 + (5 + (5 + (i0 + (5 + (5 + (5 + ((14 + ((eq1 + ((14 + ((la1 + (5 + (la2 + (5 + (eqs + ((14 + (n + fb)) + 0)))))) + 0)) + 0)) + s31)) + 0))))))))) + 0)) + 0)) + (dx + 0))) + 0)) + (5 + 0))))))),
+        len_eq_ty_same_tag()), refl)
+}
+
+theorem len_is_def_eq_pi_sigma(): fcmd_len(is_def_eq_pi_sigma()) = 2229 { refl }
+theorem len_is_def_eq_nat_loop(): fcmd_len(is_def_eq_nat_loop()) = 1941 { refl }
+theorem len_is_def_eq_pos_rest(): fcmd_len(is_def_eq_pos_rest()) = 3162 { refl }
+
+theorem len_is_def_eq_pos(): fcmd_len(is_def_eq_pos()) = 5308 {
+    let i0 = fcmd_len(k_set_imm(S3, 0));
+    let s41 = fcmd_len(k_set_L_imm(4, 1));
+    let eq1 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S0), k_imm(1), k_imm(1), k_imm(0)))));
+    let la3 = fcmd_len(k_load_arena_L(S4, 3, 0));
+    let eq6 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(6), k_imm(1), k_imm(0)))));
+    have h1 = cong_fn<Nat, Nat>(λ n =>
+        5 + (5 + (5 + (i0 + (5 + (5 + (5 + ((14 + ((eq1 + ((14 + ((la3 + (eq6 + ((14 + (n + fcmd_len(is_def_eq_pos_rest()))) + 0))) + 0)) + 0)) + s41)) + 0))))))),
+        len_is_def_eq_nat_loop());
+    have h2 = cong_fn<Nat, Nat>(λ m =>
+        5 + (5 + (5 + (i0 + (5 + (5 + (5 + ((14 + ((eq1 + ((14 + ((la3 + (eq6 + ((14 + (1941 + m)) + 0))) + 0)) + 0)) + s41)) + 0))))))),
+        len_is_def_eq_pos_rest());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_is_def_eq_body(): fcmd_len(is_def_eq_body()) = 8524 {
+    let s40 = fcmd_len(k_set_L_imm(4, 0));
+    let s41 = fcmd_len(k_set_L_imm(4, 1));
+    let de = fcmd_len(k_depth_enter());
+    let dx = fcmd_len(k_depth_exit());
+    let sf = fcmd_len(k_spend_fuel());
+    let sl = fcmd_len(k_same_leaf_L(1, 2));
+    let w3 = fcmd_len(k_whnf_L(3, 1));
+    let e6 = fcmd_len(k_load_ctx(S6, 7));
+    let la3 = fcmd_len(k_load_arena_L(S4, 3, 0));
+    let c_irr = fcmd_len(FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(3), k_imm(1), k_imm(0)),
+                Seq(SelectEq(S6, Var(S4), k_imm(30), k_imm(1), k_imm(0)),
+                Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                Seq(SelectEq(S6, Var(S4), k_imm(9), k_imm(1), k_imm(0)),
+                Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                Seq(SelectEq(S6, Var(S4), k_imm(13), k_imm(1), k_imm(0)),
+                    Bin(S5, Or, Var(S5), Var(S6)))))))))));
+    let c_sort = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(2), k_imm(1), k_imm(0)))));
+    let br_sort = fcmd_len(fseq([k_eq_ty_L(1, 2), FSpill(S0, 4)]));
+    let c_ps = fcmd_len(FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(20), k_imm(1), k_imm(0)),
+               Seq(SelectEq(S6, Var(S4), k_imm(22), k_imm(1), k_imm(0)),
+                   Bin(S5, Or, Var(S5), Var(S6)))))));
+    have h1 = cong_fn<Nat, Nat>(λ n =>
+        5 + (5 + (5 + (5 + (s40 + (de + ((14 + ((sf + ((14 + ((sl + ((14 + (s41 + (w3 + (5 + ((e6 + (14 + (0 + (la3 + (c_irr + ((14 + (s41 + (c_sort + ((14 + (br_sort + (c_ps + ((14 + (n + fcmd_len(is_def_eq_pos()))) + 0)))) + 0)))) + 0)))))) + 0))))) + 0)) + 0)) + (dx + 0))) + 0)) + (5 + 0))))))),
+        len_is_def_eq_pi_sigma());
+    have h2 = cong_fn<Nat, Nat>(λ m =>
+        5 + (5 + (5 + (5 + (s40 + (de + ((14 + ((sf + ((14 + ((sl + ((14 + (s41 + (w3 + (5 + ((e6 + (14 + (0 + (la3 + (c_irr + ((14 + (s41 + (c_sort + ((14 + (br_sort + (c_ps + ((14 + (2229 + m)) + 0)))) + 0)))) + 0)))))) + 0))))) + 0)) + 0)) + (dx + 0))) + 0)) + (5 + 0))))))),
+        len_is_def_eq_pos());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_eq_neut_var_br(): fcmd_len(eq_neut_var_br()) = 133 { refl }
+theorem len_eq_neut_const_br(): fcmd_len(eq_neut_const_br()) = 207 { refl }
+theorem len_eq_neut_app_br(): fcmd_len(eq_neut_app_br()) = 697 { refl }
+theorem len_eq_neut_proj_br(): fcmd_len(eq_neut_proj_br()) = 613 { refl }
+theorem len_eq_neut_empty_br(): fcmd_len(eq_neut_empty_br()) = 949 { refl }
+theorem len_eq_neut_irrel_br(): fcmd_len(eq_neut_irrel_br()) = 3252 { refl }
+
+theorem len_eq_neut_core_br(): fcmd_len(eq_neut_core_br()) = 6623 {
+    let c0 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(0), k_imm(1), k_imm(0)))));
+    let c1 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(1), k_imm(1), k_imm(0)))));
+    let c15 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(15), k_imm(1), k_imm(0)))));
+    let cp = fcmd_len(FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(10), k_imm(1), k_imm(0)),
+             Seq(SelectEq(S6, Var(S4), k_imm(11), k_imm(1), k_imm(0)),
+                 Bin(S5, Or, Var(S5), Var(S6)))))));
+    let c25 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(25), k_imm(1), k_imm(0)))));
+    let cirr = fcmd_len(FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(26), k_imm(1), k_imm(0)),
+               Seq(SelectEq(S6, Var(S4), k_imm(32), k_imm(1), k_imm(0)),
+               Seq(Bin(S5, Or, Var(S5), Var(S6)),
+               Seq(SelectEq(S6, Var(S4), k_imm(14), k_imm(1), k_imm(0)),
+                   Bin(S5, Or, Var(S5), Var(S6)))))))));
+    let hi = fcmd_len(fseq([
+        FBase(CStmt(Seq(SelectEq(S5, Var(S4), k_imm(31), k_imm(1), k_imm(0)),
+                    Seq(SelectEq(S6, Var(S4), k_imm(33), k_imm(1), k_imm(0)),
+                    Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                    Seq(SelectEq(S6, Var(S4), k_imm(34), k_imm(1), k_imm(0)),
+                    Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                    Seq(SelectEq(S6, Var(S4), k_imm(38), k_imm(1), k_imm(0)),
+                    Seq(Bin(S5, Or, Var(S5), Var(S6)),
+                    Seq(SelectEq(S6, Var(S4), k_imm(39), k_imm(1), k_imm(0)),
+                        Bin(S5, Or, Var(S5), Var(S6)))))))))))),
+        FIfNz(S5,
+            fseq([FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), FReload(S3, 4), FCall(LBL_EQ_NEUTRAL_HI()), FSpill(S0, 3)]),
+            FBase(CNop)),
+    ]));
+    have h0 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (n + (c1 + ((14 + (fcmd_len(eq_neut_const_br()) + (c15 + ((14 + (fcmd_len(eq_neut_app_br()) + (cp + ((14 + (fcmd_len(eq_neut_proj_br()) + (c25 + ((14 + (fcmd_len(eq_neut_empty_br()) + (cirr + ((14 + (fcmd_len(eq_neut_irrel_br()) + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_var_br());
+    have h1 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (133 + (c1 + ((14 + (n + (c15 + ((14 + (fcmd_len(eq_neut_app_br()) + (cp + ((14 + (fcmd_len(eq_neut_proj_br()) + (c25 + ((14 + (fcmd_len(eq_neut_empty_br()) + (cirr + ((14 + (fcmd_len(eq_neut_irrel_br()) + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_const_br());
+    have h2 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (133 + (c1 + ((14 + (207 + (c15 + ((14 + (n + (cp + ((14 + (fcmd_len(eq_neut_proj_br()) + (c25 + ((14 + (fcmd_len(eq_neut_empty_br()) + (cirr + ((14 + (fcmd_len(eq_neut_irrel_br()) + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_app_br());
+    have h3 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (133 + (c1 + ((14 + (207 + (c15 + ((14 + (697 + (cp + ((14 + (n + (c25 + ((14 + (fcmd_len(eq_neut_empty_br()) + (cirr + ((14 + (fcmd_len(eq_neut_irrel_br()) + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_proj_br());
+    have h4 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (133 + (c1 + ((14 + (207 + (c15 + ((14 + (697 + (cp + ((14 + (613 + (c25 + ((14 + (n + (cirr + ((14 + (fcmd_len(eq_neut_irrel_br()) + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_empty_br());
+    have h5 = cong_fn<Nat, Nat>(λ n => c0 + ((14 + (133 + (c1 + ((14 + (207 + (c15 + ((14 + (697 + (cp + ((14 + (613 + (c25 + ((14 + (949 + (cirr + ((14 + (n + hi)) + 0)))) + 0)))) + 0)))) + 0)))) + 0)))) + 0), len_eq_neut_irrel_br());
+    trans(h0, trans(h1, trans(h2, trans(h3, trans(h4, trans(h5, refl))))))
+}
+
+theorem len_eq_neutral_body(): fcmd_len(eq_neutral_body()) = 7184 {
+    let ao = fcmd_len(k_all_ones(S3));
+    let de = fcmd_len(k_depth_enter());
+    let dx = fcmd_len(k_depth_exit());
+    let sf = fcmd_len(k_spend_fuel());
+    let la1 = fcmd_len(k_load_arena_L(S4, 1, 0));
+    let la2 = fcmd_len(k_load_arena_L(S5, 2, 0));
+    let eqs = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S4), Var(S5), k_imm(1), k_imm(0)))));
+    trans(cong_fn<Nat, Nat>(λ n =>
+        5 + (5 + (5 + (ao + (5 + (de + ((14 + ((sf + ((14 + ((la1 + (5 + (la2 + (5 + (eqs + ((14 + (n + 0)) + 0)))))) + 0)) + (dx + 0))) + 0)) + (5 + 0))))))),
+        len_eq_neut_core_br()), refl)
+}
+
+theorem len_eq_neut_case_br(): fcmd_len(eq_neut_case_br()) = 2556 { refl }
+theorem len_eq_neut_elimnat_br(): fcmd_len(eq_neut_elimnat_br()) = 2381 { refl }
+theorem len_eq_neut_j_br(): fcmd_len(eq_neut_j_br()) = 1834 { refl }
+theorem len_eq_neut_elimw_br(): fcmd_len(eq_neut_elimw_br()) = 2485 { refl }
+theorem len_eq_neut_elimwf_br(): fcmd_len(eq_neut_elimwf_br()) = 2579 { refl }
+
+theorem len_eq_neut_w_wf(): fcmd_len(eq_neut_w_wf()) = 5557 {
+    let la1 = fcmd_len(k_load_arena_L(S4, 1, 4));
+    let la2 = fcmd_len(k_load_arena_L(S5, 2, 4));
+    let en = fcmd_len(k_eq_neut_L(5, 6));
+    let iso = fcmd_len(k_is_some_ok(S0));
+    let w6 = fcmd_len(k_whnf_L(6, 1));
+    let e6 = fcmd_len(k_load_ctx(S6, 7));
+    let la6 = fcmd_len(k_load_arena_L(S4, 6, 0));
+    let c33 = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S5), k_imm(33), k_imm(1), k_imm(0)))));
+    let c23 = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S4), k_imm(23), k_imm(1), k_imm(0)))));
+    let c24 = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S4), k_imm(24), k_imm(1), k_imm(0)))));
+    have h1 = cong_fn<Nat, Nat>(λ n =>
+        la1 + (5 + (la2 + (5 + (en + (5 + (iso + ((14 + ((w6 + (5 + ((e6 + (14 + (0 + (la6 + (5 + (c33 + ((14 + ((c23 + ((14 + (n + 0)) + 0)) + (c24 + ((14 + (fcmd_len(eq_neut_elimwf_br()) + 0)) + 0)))) + 0))))))) + 0))) + 0)) + 0))))))),
+        len_eq_neut_elimw_br());
+    have h2 = cong_fn<Nat, Nat>(λ m =>
+        la1 + (5 + (la2 + (5 + (en + (5 + (iso + ((14 + ((w6 + (5 + ((e6 + (14 + (0 + (la6 + (5 + (c33 + ((14 + ((c23 + ((14 + (2485 + 0)) + 0)) + (c24 + ((14 + (m + 0)) + 0)))) + 0))))))) + 0))) + 0)) + 0))))))),
+        len_eq_neut_elimwf_br());
+    trans(h1, trans(h2, refl))
+}
+
+theorem len_eq_neutral_hi_body(): fcmd_len(eq_neutral_hi_body()) = 12551 {
+    let ao = fcmd_len(k_all_ones(S4));
+    let c38 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(38), k_imm(1), k_imm(0)))));
+    let c39 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(39), k_imm(1), k_imm(0)))));
+    let c31 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(31), k_imm(1), k_imm(0)))));
+    have h1 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (5 + (ao + (5 + (5 + (c38 + ((14 + (n + (c39 + ((14 + (fcmd_len(eq_neut_elimnat_br()) + (c31 + ((14 + (fcmd_len(eq_neut_j_br()) + fcmd_len(eq_neut_w_wf()))) + 0)))) + 0)))) + (5 + 0))))))))), len_eq_neut_case_br());
+    have h2 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (5 + (ao + (5 + (5 + (c38 + ((14 + (2556 + (c39 + ((14 + (n + (c31 + ((14 + (fcmd_len(eq_neut_j_br()) + fcmd_len(eq_neut_w_wf()))) + 0)))) + 0)))) + (5 + 0))))))))), len_eq_neut_elimnat_br());
+    have h3 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (5 + (ao + (5 + (5 + (c38 + ((14 + (2556 + (c39 + ((14 + (2381 + (c31 + ((14 + (n + fcmd_len(eq_neut_w_wf()))) + 0)))) + 0)))) + (5 + 0))))))))), len_eq_neut_j_br());
+    have h4 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (5 + (ao + (5 + (5 + (c38 + ((14 + (2556 + (c39 + ((14 + (2381 + (c31 + ((14 + (1834 + n)) + 0)))) + 0)))) + (5 + 0))))))))), len_eq_neut_w_wf());
+    trans(h1, trans(h2, trans(h3, trans(h4, refl))))
+}
+
+fn compile_k0_5_conv(start: Prog, lo: Nat) → Compiled {
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 4, same_leaf_body());
+    let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 3, delta_head_body());
+    let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 8, unfold_once_body());
+    let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 7, reduce_eq_body());
+    let r4 = compile_c0_fn(r3.prog, LBL_IS_DEF_EQ_TY(), r3.next_lbl, 8, is_def_eq_ty_body());
+    let r5 = compile_c0_fn(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 10, is_def_eq_body());
+    let r6 = compile_c0_fn(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 10, eq_neutral_body());
+    compile_c0_fn(r6.prog, LBL_EQ_NEUTRAL_HI(), r6.next_lbl, 15, eq_neutral_hi_body())
+}
+
+theorem compile_k0_5_conv_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fills())):
+    FillsFit(compile_k0_5_conv(start, lo).prog, no_fills()) {
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 4, same_leaf_body());
+    let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 3, delta_head_body());
+    let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 8, unfold_once_body());
+    let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 7, reduce_eq_body());
+    let r4 = compile_c0_fn(r3.prog, LBL_IS_DEF_EQ_TY(), r3.next_lbl, 8, is_def_eq_ty_body());
+    let r5 = compile_c0_fn(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 10, is_def_eq_body());
+    let r6 = compile_c0_fn(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 10, eq_neutral_body());
+    compile_c0_fn_fits(r6.prog, LBL_EQ_NEUTRAL_HI(), r6.next_lbl, 15, eq_neutral_hi_body(),
+    compile_c0_fn_fits(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 10, eq_neutral_body(),
+    compile_c0_fn_fits(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 10, is_def_eq_body(),
+    compile_c0_fn_fits(r3.prog, LBL_IS_DEF_EQ_TY(), r3.next_lbl, 8, is_def_eq_ty_body(),
+    compile_c0_fn_fits(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 7, reduce_eq_body(),
+    compile_c0_fn_fits(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 8, unfold_once_body(),
+    compile_c0_fn_fits(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 3, delta_head_body(),
+    compile_c0_fn_fits(start, LBL_SAME_LEAF(), lo, 4, same_leaf_body(), h))))))))
+}
+
+theorem prog_len_compile_k0_5_conv(start: Prog, lo, base: Nat, h_base: prog_len(start) = base):
+    prog_len(compile_k0_5_conv(start, lo).prog) = base + 37284 {
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 4, same_leaf_body());
+    let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 3, delta_head_body());
+    let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 8, unfold_once_body());
+    let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 7, reduce_eq_body());
+    let r4 = compile_c0_fn(r3.prog, LBL_IS_DEF_EQ_TY(), r3.next_lbl, 8, is_def_eq_ty_body());
+    let r5 = compile_c0_fn(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 10, is_def_eq_body());
+    let r6 = compile_c0_fn(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 10, eq_neutral_body());
+    have e0 = prog_len_compile_c0_fn_step(start, LBL_SAME_LEAF(), lo, 4, base, 462, base + 489, same_leaf_body(), h_base, len_same_leaf_body(), refl);
+    have e1 = prog_len_compile_c0_fn_step(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 3, base + 489, 780, base + 1296, delta_head_body(), e0, len_delta_head_body(), Nat::add_assoc(base, 489, 807));
+    have e2 = prog_len_compile_c0_fn_step(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 8, base + 1296, 934, base + 2257, unfold_once_body(), e1, len_unfold_once_body(), Nat::add_assoc(base, 1296, 961));
+    have e3 = prog_len_compile_c0_fn_step(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 7, base + 2257, 2478, base + 4762, reduce_eq_body(), e2, len_reduce_eq_body(), Nat::add_assoc(base, 2257, 2505));
+    have e4 = prog_len_compile_c0_fn_step(r3.prog, LBL_IS_DEF_EQ_TY(), r3.next_lbl, 8, base + 4762, 4155, base + 8944, is_def_eq_ty_body(), e3, len_is_def_eq_ty_body(), Nat::add_assoc(base, 4762, 4182));
+    have e5 = prog_len_compile_c0_fn_step(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 10, base + 8944, 8524, base + 17495, is_def_eq_body(), e4, len_is_def_eq_body(), Nat::add_assoc(base, 8944, 8551));
+    have e6 = prog_len_compile_c0_fn_step(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 10, base + 17495, 7184, base + 24706, eq_neutral_body(), e5, len_eq_neutral_body(), Nat::add_assoc(base, 17495, 7211));
+    prog_len_compile_c0_fn_step(r6.prog, LBL_EQ_NEUTRAL_HI(), r6.next_lbl, 15, base + 24706, 12551, base + 37284, eq_neutral_hi_body(), e6, len_eq_neutral_hi_body(), Nat::add_assoc(base, 24706, 12578))
+}

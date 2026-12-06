@@ -1,0 +1,1083 @@
+//! `heather export-k0` — untrusted bridge from Heather's elaborated `Ψ` to
+//! `K0` (`heather-core-kernel`), emitting the `.k0` DAG wire format and
+//! optionally verifying the decoded output directly with `K0`.
+//!
+//! Everything here is untrusted: `translate_psi` translates elaborated Heather
+//! declarations (with checked introductions spelled out) into `K0` Russell
+//! expressions, `prune` extracts the dependency cone of requested `--root`
+//! declarations, and `encode` serializes the result to `.k0`. Soundness rests
+//! solely on `K0` (`crates/core-kernel/` or an independent checker reading the
+//! emitted `.k0` file).
+
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use heather_cache::Cache;
+use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
+use heather_core_kernel::expr::{
+    Decl, Expr, Level as KLevel, Node, app, fst, konst, lam, mk_fin, mk_vec, pair, pi, rc, sigma,
+    snd, sort, var,
+};
+use heather_core_kernel::wire::{decode, encode, encode_bin, prune};
+use heather_elab::{Elaborator, function_ir_source};
+use heather_kernel::layer::Layer;
+use heather_kernel::level::Level;
+use heather_kernel::rc::Rc as KRc;
+use heather_kernel::term::{
+    CtxBase, GlobalBinding, GlobalCtx, GlobalVar, LocalSubst, SubstTail, Term, Type,
+    vec_items_chain, vec_items_live, vec_lit_chain, vec_lit_in_range,
+};
+use heather_kernel::typing::{
+    DEFAULT_FUEL as KERNEL_EXPORT_FUEL, spell_checked_for_export, spell_checked_for_export_ty,
+};
+
+use crate::loader;
+
+pub const DEFAULT_K0_FUEL: u64 = 5_000_000;
+
+const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...";
+
+const DEFAULT_LIB: &str = loader::STDLIB_DIR;
+const DEFAULT_LIB_ROOT: &str = "lib";
+
+/// A declaration in Heather's `Ψ` that the untrusted `Ψ→K0` bridge could not
+/// translate into `K0`'s layer-free fragment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedDecl {
+    pub abs: usize,
+    pub name: String,
+    pub reason: String,
+}
+
+/// Output of translating Heather's elaborated `Ψ` into `K0` declarations.
+pub struct BridgeResult {
+    pub decls: Vec<Decl>,
+    pub refused: Vec<RefusedDecl>,
+}
+
+/// Parsed options for `heather export-k0`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportOpts {
+    pub search: Vec<PathBuf>,
+    pub cache: bool,
+    pub cache_dir: PathBuf,
+    pub output: Option<PathBuf>,
+    pub binary: bool,
+    pub emit_k0_5: Option<PathBuf>,
+    pub roots: Vec<String>,
+    pub check: bool,
+    pub strict: bool,
+    pub fuel: u64,
+    pub allow_refused: bool,
+    pub paths: Vec<String>,
+}
+
+/// Result of parsing `heather export-k0` arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportAction {
+    Help,
+    Run(ExportOpts),
+}
+
+/// Parse CLI arguments for `heather export-k0`.
+pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
+    let mut opts = ExportOpts {
+        search: Vec::new(),
+        cache: false,
+        cache_dir: heather_cache::default_dir(),
+        output: None,
+        binary: false,
+        emit_k0_5: None,
+        roots: Vec::new(),
+        check: false,
+        strict: false,
+        fuel: DEFAULT_K0_FUEL,
+        allow_refused: false,
+        paths: Vec::new(),
+    };
+
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "-h" || a == "--help" {
+            return Ok(ExportAction::Help);
+        }
+        if let Some(dir) = a.strip_prefix("-L") {
+            let dir = if dir.is_empty() {
+                it.next().ok_or("`-L` needs a directory")?.clone()
+            } else {
+                dir.to_string()
+            };
+            opts.search.push(PathBuf::from(dir));
+            continue;
+        }
+        if a == "--cache" {
+            opts.cache = true;
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--cache-dir") {
+            let dir = match rest.strip_prefix('=') {
+                Some(d) if !d.is_empty() => d.to_string(),
+                _ if rest.is_empty() => {
+                    it.next().ok_or("`--cache-dir` needs a directory")?.clone()
+                }
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.cache_dir = PathBuf::from(dir);
+            opts.cache = true;
+            continue;
+        }
+        if a == "-o" {
+            let path = it.next().ok_or("`-o` needs a file path")?.clone();
+            opts.output = Some(PathBuf::from(path));
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--output") {
+            let path = match rest.strip_prefix('=') {
+                Some(p) if !p.is_empty() => p.to_string(),
+                _ if rest.is_empty() => it.next().ok_or("`--output` needs a file path")?.clone(),
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.output = Some(PathBuf::from(path));
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--root") {
+            let decl = match rest.strip_prefix('=') {
+                Some(d) if !d.is_empty() => d.to_string(),
+                _ if rest.is_empty() => {
+                    it.next().ok_or("`--root` needs a declaration name")?.clone()
+                }
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.roots.push(decl);
+            continue;
+        }
+        if a == "--check" {
+            opts.check = true;
+            continue;
+        }
+        if a == "--strict" {
+            opts.strict = true;
+            opts.check = true;
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--fuel") {
+            let spec = match rest.strip_prefix('=') {
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ if rest.is_empty() => it.next().ok_or("`--fuel` needs an integer")?.clone(),
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.fuel = spec
+                .parse::<u64>()
+                .map_err(|_| format!("`--fuel` needs a non-negative integer, got `{spec}`"))?;
+            continue;
+        }
+        if a == "--bin" {
+            opts.binary = true;
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--emit-k0-5") {
+            let path = match rest.strip_prefix('=') {
+                Some(p) if !p.is_empty() => p.to_string(),
+                _ if rest.is_empty() => it.next().ok_or("`--emit-k0-5` needs an output path")?.clone(),
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.emit_k0_5 = Some(PathBuf::from(path));
+            continue;
+        }
+        if a == "--allow-refused" {
+            opts.allow_refused = true;
+            continue;
+        }
+        if a.starts_with('-') {
+            return Err(format!("unknown option `{a}`"));
+        }
+        opts.paths.push(a.clone());
+    }
+
+    if opts.paths.is_empty() {
+        return Err("missing <path> argument".into());
+    }
+
+    if opts.search.is_empty() {
+        for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
+            let p = PathBuf::from(dir);
+            if p.is_dir() {
+                opts.search.push(p);
+            }
+        }
+    }
+
+    Ok(ExportAction::Run(opts))
+}
+
+/// Entry point for `heather export-k0`.
+pub fn run(args: &[String]) -> ExitCode {
+    let opts = match parse_args(args) {
+        Ok(ExportAction::Help) => {
+            eprintln!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(ExportAction::Run(opts)) => opts,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    // Expand file and directory arguments into a single deduplicated import closure.
+    let mut search = opts.search.clone();
+    let mut roots = Vec::new();
+    for raw in &opts.paths {
+        let p = Path::new(raw);
+        if p.is_dir() && !same_search_dir(&search, p) {
+            search.push(p.to_path_buf());
+        }
+        match expand_path(p, &search) {
+            Ok(mut found) => roots.append(&mut found),
+            Err(msg) => {
+                eprintln!("error: {msg}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let modules = match loader::load_many(&root_refs, &search) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("error: {}", e.msg);
+            return ExitCode::from(2);
+        }
+    };
+
+    // Elaborate the closure with theorem proofs retained for export.
+    let mut elab = match Elaborator::with_prelude_for_export() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("internal error: the prelude failed to check: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    elab.set_kernel_workers(
+        heather_elab::kernel_workers_from_env().unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+    );
+
+    let cache = opts.cache.then(|| {
+        let (c, rejected) = Cache::open(opts.cache_dir.clone());
+        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+            eprintln!("{msg}");
+        }
+        c.begin_run();
+        let c = Arc::new(c);
+        elab.set_gate(Arc::clone(&c) as Arc<dyn heather_elab::gate::KernelGate>);
+        c
+    });
+
+    for m in &modules {
+        if let Err(err) = elab.elab_module_source(&m.name, &m.src) {
+            let shown = m.path.display().to_string();
+            eprint!("{}", err.render_snippet(&m.src, &shown));
+            eprintln!();
+            return ExitCode::from(1);
+        }
+        let _ = elab.take_warnings();
+    }
+    elab.set_gate(Arc::new(heather_elab::gate::NoGate));
+    if let Some(c) = &cache
+        && let Err(e) = c.save()
+    {
+        eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
+    }
+
+    // Optional fast in-process emission of the verified static Linux x86-64 ELF64
+    // `./k0_5` executable from an elaborated `k0_5_elf` closure (zero Python).
+    if let Some(elf_path) = &opts.emit_k0_5 {
+        match emit_k0_5_elf(&mut elab, elf_path) {
+            Ok(n) => eprintln!("emit-k0-5: wrote {n} bytes to `{}`", elf_path.display()),
+            Err(msg) => {
+                eprintln!("error: emit-k0-5: {msg}");
+                return ExitCode::from(1);
+            }
+        }
+        if opts.output.is_none() && !opts.check && !opts.strict {
+            return ExitCode::SUCCESS;
+        }
+    }
+
+    // Translate elaborated Ψ into K0 declarations.
+    let bridged = translate_psi(&elab);
+    let refused_count = bridged.refused.len();
+
+    let to_export = match select_decls(bridged, &opts.roots, opts.allow_refused) {
+        Ok(selected) => selected,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let wire_text = encode(&to_export);
+    let out_bytes: Vec<u8> = if opts.binary {
+        encode_bin(&to_export, opts.fuel, false)
+    } else {
+        wire_text.as_bytes().to_vec()
+    };
+
+    // Write `.k0` (or `.k0b` with `--bin`) output to `-o <file>` or stdout.
+    match &opts.output {
+        Some(path) if path.as_os_str() != "-" => {
+            if let Err(e) = std::fs::write(path, &out_bytes) {
+                eprintln!("error: cannot write `{}`: {e}", path.display());
+                return ExitCode::from(1);
+            }
+        }
+        _ => {
+            let mut out = std::io::stdout().lock();
+            if let Err(e) = out.write_all(&out_bytes).and_then(|()| out.flush()) {
+                eprintln!("error: cannot write to stdout: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    eprintln!(
+        "export-k0: {} decls exported, {} refused, {} {} bytes",
+        to_export.len(),
+        refused_count,
+        out_bytes.len(),
+        if opts.binary { "k0b" } else { "wire" },
+    );
+
+    if opts.check || opts.strict {
+        let decoded = match decode(&wire_text) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: failed to decode emitted .k0 wire format: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let report = check_env(
+            &decoded,
+            CheckConfig {
+                fuel_per_decl: opts.fuel,
+                allow_axioms: false,
+            },
+        );
+        let axioms = report
+            .statuses
+            .iter()
+            .filter(|s| matches!(s, DeclStatus::Axiom))
+            .count();
+
+        for (i, st) in report.statuses.iter().enumerate() {
+            if let DeclStatus::Rejected(err) = st {
+                eprintln!("rejected\t{i}\t{}\t{err}", decoded[i].name);
+            }
+        }
+        if opts.strict {
+            let mut shown_fuel = 0usize;
+            for (i, st) in report.statuses.iter().enumerate() {
+                if matches!(st, DeclStatus::SkippedFuel) {
+                    if shown_fuel < 10 {
+                        eprintln!("skipped-fuel\t{i}\t{}", decoded[i].name);
+                    }
+                    shown_fuel += 1;
+                }
+            }
+            if shown_fuel > 10 {
+                eprintln!("skipped-fuel\t... and {} more", shown_fuel - 10);
+            }
+        }
+
+        eprintln!(
+            "k0-check: {} decls, {} verified, {} axioms, {} skipped-fuel, {} skipped-dep, {} rejected",
+            decoded.len(),
+            report.verified_count(),
+            axioms,
+            report.skipped_fuel_count(),
+            report.skipped_dep_count(),
+            report.rejected_count(),
+        );
+
+        let ok = if opts.strict {
+            report.verified_count() == decoded.len()
+        } else {
+            report.rejected_count() == 0
+        };
+        if !ok {
+            return ExitCode::from(1);
+        }
+    }
+
+    ExitCode::SUCCESS
+}
+
+/// Select the declarations to export from a [`BridgeResult`]:
+///
+/// - When `roots` is non-empty, locates each root (failing with a specific
+///   message if any root was refused or is missing) and returns the pruned
+///   dependency cone via [`prune`]. Unreferenced refused declarations in
+///   unrelated modules are tolerated.
+/// - When `roots` is empty, fails if any declaration was refused unless
+///   `allow_refused` is true (printing a concise refusal summary to stderr).
+pub fn select_decls(
+    bridged: BridgeResult,
+    roots: &[String],
+    allow_refused: bool,
+) -> Result<Vec<Decl>, String> {
+    if !roots.is_empty() {
+        let mut root_ids = Vec::with_capacity(roots.len());
+        for name in roots {
+            if let Some(pos) = bridged.decls.iter().position(|d| d.name == *name) {
+                root_ids.push(pos);
+            } else if let Some(refused) = bridged.refused.iter().find(|r| r.name == *name) {
+                return Err(format!(
+                    "requested root `{name}` was refused by the K0 bridge: {}",
+                    refused.reason
+                ));
+            } else {
+                return Err(format!(
+                    "requested root `{name}` not found in elaborated environment"
+                ));
+            }
+        }
+        return Ok(prune(&bridged.decls, &root_ids));
+    }
+
+    if !bridged.refused.is_empty() {
+        print_refusal_summary(&bridged.refused);
+        if !allow_refused {
+            return Err(format!(
+                "bridge refused {} declaration{} (pass `--root <decl>` to export a supported cone or `--allow-refused` to skip refused declarations)",
+                bridged.refused.len(),
+                if bridged.refused.len() == 1 { "" } else { "s" },
+            ));
+        }
+    }
+    Ok(bridged.decls)
+}
+
+fn print_refusal_summary(refused: &[RefusedDecl]) {
+    let n = refused.len();
+    eprintln!(
+        "export-k0: bridge refused {n} declaration{}:",
+        if n == 1 { "" } else { "s" }
+    );
+    for r in refused.iter().take(10) {
+        eprintln!("  @{}\t{}\t{}", r.abs, r.name, r.reason);
+    }
+    if n > 10 {
+        eprintln!("  ... and {} more", n - 10);
+    }
+}
+
+fn expand_path(path: &Path, search: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    if !path.is_dir() {
+        return Ok(vec![path.to_path_buf()]);
+    }
+    let mut roots = hthr_files(path)?;
+    let answered = |stem: &std::ffi::OsStr| {
+        search
+            .iter()
+            .any(|dir| dir.join(stem).with_extension("hthr").is_file())
+    };
+    let mut pending = child_dirs(path)?;
+    while let Some(dir) = pending.pop() {
+        for file in hthr_files(&dir)? {
+            if !file.file_stem().is_some_and(answered) {
+                roots.push(file);
+            }
+        }
+        pending.extend(child_dirs(&dir)?);
+    }
+    roots.sort();
+    if roots.is_empty() {
+        return Err(format!(
+            "directory `{}` contains no `.hthr` files",
+            path.display()
+        ));
+    }
+    Ok(roots)
+}
+
+fn hthr_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read directory `{}`: {e}", dir.display()))?
+        .filter_map(|entry| match entry {
+            Ok(entry)
+                if entry.path().extension().is_some_and(|ext| ext == "hthr")
+                    && entry.path().is_file() =>
+            {
+                Some(Ok(entry.path()))
+            }
+            Ok(_) => None,
+            Err(e) => Some(Err(format!("cannot read directory `{}`: {e}", dir.display()))),
+        })
+        .collect()
+}
+
+fn child_dirs(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read directory `{}`: {e}", dir.display()))?
+        .filter_map(|entry| match entry {
+            Ok(entry)
+                if entry.path().is_dir()
+                    && !entry.file_name().to_string_lossy().starts_with('.') =>
+            {
+                Some(Ok(entry.path()))
+            }
+            Ok(_) => None,
+            Err(e) => Some(Err(format!("cannot read directory `{}`: {e}", dir.display()))),
+        })
+        .collect()
+}
+
+fn same_search_dir(search: &[PathBuf], dir: &Path) -> bool {
+    let canonical = dir.canonicalize().ok();
+    search.iter().any(|existing| {
+        existing.as_path() == dir
+            || canonical
+                .as_ref()
+                .is_some_and(|dir| existing.canonicalize().is_ok_and(|existing| existing == *dir))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Untrusted Ψ → K0 bridge.
+
+struct Bridge<'a> {
+    at: usize,
+    remap: &'a [Option<u32>],
+    ty_memo: HashMap<usize, Expr>,
+    tm_memo: HashMap<usize, Expr>,
+}
+
+fn tr_level(l: &Level) -> Result<KLevel, String> {
+    match *l {
+        Level::Omega => Err("level ω".into()),
+        _ => l
+            .as_constant()
+            .ok_or_else(|| "universe variable (level polymorphism)".into()),
+    }
+}
+
+impl<'a> Bridge<'a> {
+    fn new(at: usize, remap: &'a [Option<u32>]) -> Self {
+        Self {
+            at,
+            remap,
+            ty_memo: HashMap::new(),
+            tm_memo: HashMap::new(),
+        }
+    }
+
+    fn ty(&mut self, t: &KRc<Type>) -> Result<Expr, String> {
+        let key = KRc::as_ptr(t) as usize;
+        if let Some(e) = self.ty_memo.get(&key) {
+            return Ok(e.clone());
+        }
+        let out = self.ty_node(t)?;
+        self.ty_memo.insert(key, out.clone());
+        Ok(out)
+    }
+
+    fn tm(&mut self, t: &KRc<Term>) -> Result<Expr, String> {
+        let key = KRc::as_ptr(t) as usize;
+        if let Some(e) = self.tm_memo.get(&key) {
+            return Ok(e.clone());
+        }
+        let out = self.tm_node(t)?;
+        self.tm_memo.insert(key, out.clone());
+        Ok(out)
+    }
+
+    fn global(&mut self, var_g: GlobalVar, subst: &LocalSubst) -> Result<Expr, String> {
+        if !matches!(subst.tail, SubstTail::Empty) {
+            return Err("global with weakening substitution".into());
+        }
+        let abs = var_g
+            .position(self.at)
+            .ok_or_else(|| "global variable out of scope".to_string())?;
+        let Some(k0_id) = self.remap.get(abs).copied().flatten() else {
+            return Err(format!("depends on refused declaration @{abs}"));
+        };
+        let mut out = konst(k0_id);
+        for arg in &subst.terms {
+            let a = self.tm(arg)?;
+            out = app(out, a);
+        }
+        Ok(out)
+    }
+
+    fn ty_node(&mut self, t: &Type) -> Result<Expr, String> {
+        Ok(match t {
+            Type::Nat => rc(Node::Nat),
+            Type::Pi { dom, cod, .. } => pi(self.ty(dom)?, self.ty(cod)?),
+            Type::Ty(l) => sort(tr_level(l)?),
+            Type::El { tm, .. } => self.tm(tm)?,
+            Type::Id { ty, lhs, rhs, .. } => {
+                rc(Node::Id(self.ty(ty)?, self.tm(lhs)?, self.tm(rhs)?))
+            }
+            Type::SEq { ty, lhs, rhs, .. } => {
+                rc(Node::SEq(self.ty(ty)?, self.tm(lhs)?, self.tm(rhs)?))
+            }
+            Type::SEmpty { level } => rc(Node::SEmpty(tr_level(level)?)),
+            Type::Squash { ty, .. } => rc(Node::Squash(self.ty(ty)?)),
+            Type::Sigma { fst: a, snd: b, .. } => sigma(self.ty(a)?, self.ty(b)?),
+            Type::Unit { level } => rc(Node::Unit(tr_level(level)?)),
+            Type::Empty { level } => rc(Node::Empty(tr_level(level)?)),
+            Type::Sum { lhs, rhs, .. } => rc(Node::Sum(self.ty(lhs)?, self.ty(rhs)?)),
+            Type::W { shape, pos, .. } => rc(Node::W(self.ty(shape)?, self.ty(pos)?)),
+            Type::Vec { level, elem, len } => {
+                let l = tr_level(level)?;
+                let e = self.ty(elem)?;
+                let n = self.tm(len)?;
+                mk_vec(l, &e, &n)
+            }
+            Type::Fin { len } => {
+                let n = self.tm(len)?;
+                mk_fin(&n)
+            }
+            Type::Wf { level, shape, arity } => {
+                rc(Node::Wf(tr_level(level)?, self.ty(shape)?, self.tm(arity)?))
+            }
+            Type::DVec { .. } | Type::IWf { .. } => return Err("DVec/IWf (outside K0)".into()),
+            Type::M { .. } => return Err("M codata (outside K0)".into()),
+            Type::UPi { .. } => return Err("ΠΠ universe polymorphism (outside K0)".into()),
+            Type::GlobalTy { .. } => return Err("GlobalTy (modal)".into()),
+            Type::CtxPi { .. } | Type::TyPi { .. } => return Err("CtxPi/TyPi (modal)".into()),
+            Type::CodeTy { .. } | Type::CodeTm { .. } => return Err("□ code type (modal)".into()),
+        })
+    }
+
+    fn tm_node(&mut self, t: &Term) -> Result<Expr, String> {
+        Ok(match t {
+            Term::Var(v) => var(v.0),
+            // Type codes collapse directly into Russell Exprs.
+            Term::TmNat => rc(Node::Nat),
+            Term::TmPi { dom, cod, .. } => pi(self.tm(dom)?, self.tm(cod)?),
+            Term::TmTy(l) => sort(tr_level(l)?),
+            Term::TmId { ty, lhs, rhs, .. } => {
+                rc(Node::Id(self.tm(ty)?, self.tm(lhs)?, self.tm(rhs)?))
+            }
+            Term::TmSEq { ty, lhs, rhs, .. } => {
+                rc(Node::SEq(self.tm(ty)?, self.tm(lhs)?, self.tm(rhs)?))
+            }
+            Term::TmSEmpty { level } => rc(Node::SEmpty(tr_level(level)?)),
+            Term::TmSquash { ty, .. } => rc(Node::Squash(self.tm(ty)?)),
+            Term::TmSigma { fst: a, snd: b, .. } => sigma(self.tm(a)?, self.tm(b)?),
+            Term::TmUnit { level } => rc(Node::Unit(tr_level(level)?)),
+            Term::TmEmpty { level } => rc(Node::Empty(tr_level(level)?)),
+            Term::TmSum { lhs, rhs, .. } => rc(Node::Sum(self.tm(lhs)?, self.tm(rhs)?)),
+            Term::TmW { shape, pos, .. } => rc(Node::W(self.tm(shape)?, self.tm(pos)?)),
+            Term::TmVec { level, elem, len } => {
+                let l = tr_level(level)?;
+                let e = self.tm(elem)?;
+                let n = self.tm(len)?;
+                mk_vec(l, &e, &n)
+            }
+            Term::TmFin { len } => {
+                let n = self.tm(len)?;
+                mk_fin(&n)
+            }
+            Term::TmWf { level, shape, arity } => {
+                rc(Node::Wf(tr_level(level)?, self.tm(shape)?, self.tm(arity)?))
+            }
+            Term::TmDVec { .. } | Term::TmIWf { .. } => {
+                return Err("TmDVec/TmIWf (outside K0)".into());
+            }
+            Term::TmM { .. } => return Err("TmM (outside K0)".into()),
+
+            Term::Zero => rc(Node::Zero),
+            Term::NatLit(n) => {
+                let val = n
+                    .as_u64()
+                    .ok_or_else(|| format!("NatLit ({n}) exceeds u64 in K0"))?;
+                if val == 0 {
+                    rc(Node::Zero)
+                } else {
+                    rc(Node::NatLit(val))
+                }
+            }
+            Term::Succ(n) => rc(Node::Succ(self.tm(n)?)),
+            Term::ElimNat { motive, base, step, scrut, .. } => rc(Node::ElimNat(
+                self.ty(motive)?,
+                self.tm(base)?,
+                self.tm(step)?,
+                self.tm(scrut)?,
+            )),
+
+            Term::Refl { ty, tm, .. } => rc(Node::Refl(self.ty(ty)?, self.tm(tm)?)),
+            Term::J { motive, case, proof, .. } => {
+                rc(Node::J(self.ty(motive)?, self.tm(case)?, self.tm(proof)?))
+            }
+            Term::SRefl { ty, tm, .. } => rc(Node::SRefl(self.ty(ty)?, self.tm(tm)?)),
+            Term::ElimSEmpty { motive, scrut, .. } => {
+                rc(Node::ElimSEmpty(self.ty(motive)?, self.tm(scrut)?))
+            }
+            Term::Squash { ty, tm, .. } => rc(Node::MkSquash(self.ty(ty)?, self.tm(tm)?)),
+            Term::ElimSquash { motive, case, scrut, .. } => rc(Node::ElimSquash(
+                self.ty(motive)?,
+                self.tm(case)?,
+                self.tm(scrut)?,
+            )),
+            Term::UnsquashEmpty { scrut, .. } => rc(Node::UnsquashEmpty(self.tm(scrut)?)),
+
+            Term::VecLit { level, elem, zero, one, width, bits } => {
+                if !vec_lit_in_range(*width, *bits) {
+                    return Err("VecLit out of range".into());
+                }
+                let chain = KRc::new(vec_lit_chain(level, elem, zero, one, *width, *bits));
+                self.tm(&chain)?
+            }
+            Term::VecItems { level, elem, items, from } => {
+                let live = vec_items_live(items, *from)
+                    .ok_or_else(|| "VecItems out of range".to_string())?;
+                let chain = KRc::new(vec_items_chain(level, elem, live));
+                self.tm(&chain)?
+            }
+
+            Term::Pair { fst_ty, snd_ty, fst: a, snd: b, .. } => {
+                pair(self.ty(fst_ty)?, self.ty(snd_ty)?, self.tm(a)?, self.tm(b)?)
+            }
+            Term::Fst { pair: p, .. } | Term::FstAt { pair: p } => fst(self.tm(p)?),
+            Term::Snd { pair: p, .. } | Term::SndAt { pair: p } => snd(self.tm(p)?),
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+                app(self.tm(fun)?, self.tm(arg)?)
+            }
+            Term::PairAt { .. } | Term::InlAt { .. } | Term::InrAt { .. } => {
+                return Err("unspelled checked intro (PairAt/InlAt/InrAt)".into());
+            }
+
+            Term::Triv { level } => rc(Node::Triv(tr_level(level)?)),
+            Term::ElimEmpty { motive, scrut, .. } => {
+                rc(Node::ElimEmpty(self.ty(motive)?, self.tm(scrut)?))
+            }
+            Term::Inl { lhs, rhs, val, .. } => {
+                rc(Node::Inl(self.ty(lhs)?, self.ty(rhs)?, self.tm(val)?))
+            }
+            Term::Inr { lhs, rhs, val, .. } => {
+                rc(Node::Inr(self.ty(lhs)?, self.ty(rhs)?, self.tm(val)?))
+            }
+            Term::Case { motive, case_l, case_r, scrut, .. } => rc(Node::Case(
+                self.ty(motive)?,
+                self.tm(case_l)?,
+                self.tm(case_r)?,
+                self.tm(scrut)?,
+            )),
+
+            Term::Sup { shape_ty, pos_ty, label, children, .. } => rc(Node::Sup(
+                self.ty(shape_ty)?,
+                self.ty(pos_ty)?,
+                self.tm(label)?,
+                self.tm(children)?,
+            )),
+            Term::ElimW { motive, step, scrut, .. } => {
+                rc(Node::ElimW(self.ty(motive)?, self.tm(step)?, self.tm(scrut)?))
+            }
+            Term::Supf { level, shape, arity, label, children } => rc(Node::Supf(
+                tr_level(level)?,
+                self.ty(shape)?,
+                self.tm(arity)?,
+                self.tm(label)?,
+                self.tm(children)?,
+            )),
+            Term::ElimWf { motive, step, scrut, .. } => {
+                rc(Node::ElimWf(self.ty(motive)?, self.tm(step)?, self.tm(scrut)?))
+            }
+
+            Term::Lam { dom, body, .. } => lam(self.ty(dom)?, self.tm(body)?),
+            Term::GlobalTm { var: v, subst } => self.global(*v, subst)?,
+
+            Term::Supi { .. } | Term::ElimIWf { .. } => {
+                return Err("Supi/ElimIWf (outside K0)".into());
+            }
+            Term::Corec { .. } | Term::Out { .. } => {
+                return Err("Corec/Out codata (outside K0)".into());
+            }
+            Term::ULam { .. } | Term::UApp { .. } => {
+                return Err("ULam/UApp (universe poly)".into());
+            }
+            Term::CtxLam { .. }
+            | Term::CtxApp { .. }
+            | Term::TyLam { .. }
+            | Term::TyApp { .. }
+            | Term::BoxTy { .. }
+            | Term::BoxTm { .. }
+            | Term::LetBoxTy { .. }
+            | Term::LetBoxTm { .. }
+            | Term::ElimCodeTy { .. }
+            | Term::ElimCodeTm { .. } => return Err("modal term (outside K0)".into()),
+        })
+    }
+}
+
+/// Translate every declaration in `e`'s elaborated global context `Ψ` that
+/// falls within `K0`'s layer-free fragment.
+pub fn translate_psi(e: &Elaborator) -> BridgeResult {
+    let psi: &GlobalCtx = e.psi();
+    let total = psi.bindings.len();
+    let mut remap: Vec<Option<u32>> = vec![None; total];
+    let mut decls = Vec::new();
+    let mut refused = Vec::new();
+
+    for abs in 0..total {
+        let name = e
+            .global_key_at(abs)
+            .map(str::to_string)
+            .or_else(|| e.generated_key_at(abs))
+            .unwrap_or_else(|| format!("g{abs}"));
+
+        let GlobalBinding::Tm { ctx, ty, level, body, .. } = &psi.bindings[abs] else {
+            refused.push(RefusedDecl {
+                abs,
+                name,
+                reason: "context/type global binding".into(),
+            });
+            continue;
+        };
+        if ctx.base != CtxBase::Nil {
+            refused.push(RefusedDecl {
+                abs,
+                name,
+                reason: "global over context variable".into(),
+            });
+            continue;
+        }
+        let prefix = psi.prefix(abs);
+        let proof = body
+            .clone()
+            .or_else(|| psi.sealed_proof(abs).cloned())
+            .or_else(|| e.export_proof(abs).cloned());
+
+        let spelled_ctx: Result<Vec<KRc<Type>>, String> = ctx
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                spell_checked_for_export_ty(
+                    &prefix,
+                    0,
+                    Layer::Prog,
+                    &ctx.prefix(i),
+                    entry.ty.clone(),
+                    &entry.level,
+                    KERNEL_EXPORT_FUEL,
+                )
+                .map_err(|err| format!("ctx spelling: {err:?}"))
+            })
+            .collect();
+        let spelled_ctx = match spelled_ctx {
+            Ok(v) => v,
+            Err(reason) => {
+                refused.push(RefusedDecl { abs, name, reason });
+                continue;
+            }
+        };
+
+        let spelled_ty = match spell_checked_for_export_ty(
+            &prefix,
+            0,
+            Layer::Prog,
+            ctx,
+            ty.clone(),
+            level,
+            KERNEL_EXPORT_FUEL,
+        ) {
+            Ok(t) => t,
+            Err(err) => {
+                refused.push(RefusedDecl {
+                    abs,
+                    name,
+                    reason: format!("ty spelling: {err:?}"),
+                });
+                continue;
+            }
+        };
+
+        let spelled_body = match proof {
+            Some(p) => match spell_checked_for_export(
+                &prefix,
+                0,
+                Layer::Code,
+                ctx,
+                p,
+                ty,
+                level,
+                KERNEL_EXPORT_FUEL,
+            ) {
+                Ok(b) => Some(b),
+                Err(err) => {
+                    refused.push(RefusedDecl {
+                        abs,
+                        name,
+                        reason: format!("body spelling: {err:?}"),
+                    });
+                    continue;
+                }
+            },
+            None => None,
+        };
+
+        let mut bridge = Bridge::new(abs, &remap);
+        let tr = (|| -> Result<(Expr, Option<Expr>), String> {
+            let mut k_ctx = Vec::with_capacity(spelled_ctx.len());
+            for c in &spelled_ctx {
+                k_ctx.push(bridge.ty(c)?);
+            }
+            let mut k_ty = bridge.ty(&spelled_ty)?;
+            let mut k_body = match &spelled_body {
+                Some(b) => Some(bridge.tm(b)?),
+                None => None,
+            };
+            // Close over any local context entries as Π / λ.
+            for dom in k_ctx.into_iter().rev() {
+                k_ty = pi(dom.clone(), k_ty);
+                k_body = k_body.map(|b| lam(dom, b));
+            }
+            Ok((k_ty, k_body))
+        })();
+
+        match tr {
+            Ok((k_ty, k_body)) => {
+                let k0_id = decls.len() as u32;
+                remap[abs] = Some(k0_id);
+                decls.push(Decl {
+                    name,
+                    ty: k_ty,
+                    body: k_body,
+                });
+            }
+            Err(reason) => {
+                refused.push(RefusedDecl { abs, name, reason });
+            }
+        }
+    }
+
+    BridgeResult { decls, refused }
+}
+
+/// Emit the standalone static Linux x86-64 ELF64 `./k0_5` executable directly
+/// from an elaborated `k0_5_elf` closure using Heather's in-process `List<Nat>`
+/// evaluator (single `with_reads` session, zero subprocesses, zero Python).
+pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, String> {
+    let probe_src = "import k0_5_elf;\nimport c0_func;\nimport x86_64_asm;\nimport list;\n\
+        fn emit_len() → List<Nat> { [prog_len(k0_5_elf_prog())] }\n\
+        fn emit_hdr() → List<Nat> { k0_5_elf_header_nats(prog_len(k0_5_elf_prog())) }\n\
+        fn emit_code() → List<Nat> { c0_fast_nats_slice(k0_5_elf_prog(), 0, 100000) }\n";
+    elab.elab_module_source("k0_5_emit_probe", probe_src)
+        .map_err(|e| format!("probe failed (is lib/c0/k0_5_elf.hthr loaded?): {e}"))?;
+
+    let (len_nums, hdr_nums, code_nums, code_cut) =
+        function_ir_source::with_reads(elab, |reads| -> Result<_, function_ir_source::SourceError> {
+            let (lens, _) = reads.numbers_up_to("k0_5_emit_probe::emit_len", 4)?;
+            let (hdr, _) = reads.numbers_up_to("k0_5_emit_probe::emit_hdr", 512)?;
+            let (code, cut) = reads.numbers_up_to("k0_5_emit_probe::emit_code", 1 << 20)?;
+            Ok((lens, hdr, code, cut))
+        })
+        .map_err(|e| format!("evaluate k0_5_elf: {e}"))?;
+
+    if code_cut {
+        return Err("emit_code truncated at 1 MiB cap".into());
+    }
+    let expected_code_len = *len_nums.first().ok_or("emit_len returned empty list")? as usize;
+    let mut elf = Vec::with_capacity(232 + expected_code_len);
+    for n in hdr_nums {
+        if n > 255 {
+            return Err(format!("header byte out of range: {n}"));
+        }
+        elf.push(n as u8);
+    }
+    if elf.len() != 232 || &elf[..4] != b"\x7fELF" {
+        return Err(format!("invalid ELF64 header ({} bytes)", elf.len()));
+    }
+    for n in code_nums {
+        if n > 255 {
+            return Err(format!("code byte out of range: {n}"));
+        }
+        elf.push(n as u8);
+    }
+    let code_len = elf.len() - 232;
+    if code_len != expected_code_len {
+        return Err(format!(
+            "extracted code length ({code_len}) != verified prog_len ({expected_code_len})"
+        ));
+    }
+
+    std::fs::write(out_path, &elf)
+        .map_err(|e| format!("write `{}`: {e}", out_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let perms = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(out_path, perms)
+            .map_err(|e| format!("chmod +x `{}`: {e}", out_path.display()))?;
+    }
+    Ok(elf.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strs(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_args_parses_all_flags() {
+        let action = parse_args(&strs(&[
+            "-L",
+            "dir1",
+            "-Ldir2",
+            "--cache",
+            "--cache-dir",
+            "/tmp/c",
+            "-o",
+            "out.k0",
+            "--bin",
+            "--emit-k0-5",
+            "out_k0_5",
+            "--root",
+            "m::a",
+            "--root=m::b",
+            "--strict",
+            "--fuel=1234",
+            "--allow-refused",
+            "foo.hthr",
+            "bar.hthr",
+        ]))
+        .expect("parse");
+        let ExportAction::Run(opts) = action else {
+            panic!("expected Run");
+        };
+        assert_eq!(opts.search, vec![PathBuf::from("dir1"), PathBuf::from("dir2")]);
+        assert!(opts.cache);
+        assert_eq!(opts.cache_dir, PathBuf::from("/tmp/c"));
+        assert_eq!(opts.output, Some(PathBuf::from("out.k0")));
+        assert!(opts.binary);
+        assert_eq!(opts.emit_k0_5, Some(PathBuf::from("out_k0_5")));
+        assert_eq!(opts.roots, vec!["m::a", "m::b"]);
+        assert!(opts.check);
+        assert!(opts.strict);
+        assert_eq!(opts.fuel, 1234);
+        assert!(opts.allow_refused);
+        assert_eq!(opts.paths, vec!["foo.hthr", "bar.hthr"]);
+    }
+
+    #[test]
+    fn parse_args_rejects_missing_path_and_unknown_flag() {
+        assert!(parse_args(&strs(&["--check"])).is_err());
+        assert!(parse_args(&strs(&["--bogus", "a.hthr"])).is_err());
+        assert!(parse_args(&strs(&["--fuel", "abc", "a.hthr"])).is_err());
+    }
+
+    #[test]
+    fn parse_args_help() {
+        assert_eq!(parse_args(&strs(&["--help"])), Ok(ExportAction::Help));
+        assert_eq!(parse_args(&strs(&["-h"])), Ok(ExportAction::Help));
+    }
+}

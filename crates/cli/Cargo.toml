@@ -22,6 +22,8 @@ heather-elab-lib = { path = "../elab-lib" }
 heather-cache = { path = "../cache" }
 # The solver of certified bit-level decisions (`heather sat`, `src/sat.rs`).
 heather-sat = { path = "../sat" }
+# The minimal zero-dependency core kernel (`heather export-k0`, `src/export_k0.rs`).
+heather-core-kernel = { path = "../core-kernel" }
 
 # Heather's own scanner, compiled and linked (`crates/linked`): what
 # `HEATHER_LEXER=linked` hands the lexer (`src/main.rs`,

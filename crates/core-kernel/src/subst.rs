@@ -1,0 +1,419 @@
+//! De Bruijn lifting and substitution over `Expr`.
+//!
+//! One uniform recursive traversal per operation. Global constants (`Const`)
+//! are always closed and addressed by absolute position, so they are untouched.
+
+use crate::check::Error;
+use crate::expr::{Expr, Node, rc};
+use crate::reduce::Budget;
+
+/// Visit every child of `node` with `f(child, added_binders)`.
+pub fn for_each_child(node: &Node, mut f: impl FnMut(&Expr, u32)) {
+    match node {
+        Node::Var(_)
+        | Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => {}
+
+        Node::Pi(a, b) | Node::Lam(a, b) | Node::Sigma(a, b) | Node::W(a, b) | Node::Wf(_, a, b) => {
+            f(a, 0);
+            f(b, 1);
+        }
+        Node::App(a, b)
+        | Node::Sum(a, b)
+        | Node::Refl(a, b)
+        | Node::SRefl(a, b)
+        | Node::MkSquash(a, b) => {
+            f(a, 0);
+            f(b, 0);
+        }
+        Node::Pair(at, bt, a, b) | Node::Sup(at, bt, a, b) | Node::Supf(_, at, bt, a, b) => {
+            f(at, 0);
+            f(bt, 1);
+            f(a, 0);
+            f(b, 0);
+        }
+        Node::Fst(p) | Node::Snd(p) | Node::Succ(p) | Node::Squash(p) | Node::UnsquashEmpty(p) => {
+            f(p, 0);
+        }
+        Node::ElimEmpty(m, s) | Node::ElimSEmpty(m, s) => {
+            f(m, 1);
+            f(s, 0);
+        }
+        Node::Inl(a, b, c) | Node::Inr(a, b, c) | Node::Id(a, b, c) | Node::SEq(a, b, c) => {
+            f(a, 0);
+            f(b, 0);
+            f(c, 0);
+        }
+        Node::Case(m, cl, cr, s) => {
+            f(m, 1);
+            f(cl, 1);
+            f(cr, 1);
+            f(s, 0);
+        }
+        Node::ElimNat(m, b, st, s) => {
+            f(m, 1);
+            f(b, 0);
+            f(st, 2);
+            f(s, 0);
+        }
+        Node::J(m, b, eq) => {
+            f(m, 2);
+            f(b, 0);
+            f(eq, 0);
+        }
+        Node::ElimSquash(m, c, s) => {
+            f(m, 1);
+            f(c, 1);
+            f(s, 0);
+        }
+        Node::ElimW(m, st, s) | Node::ElimWf(m, st, s) => {
+            f(m, 1);
+            f(st, 3);
+            f(s, 0);
+        }
+    }
+}
+
+/// Compute the strict upper bound on free de Bruijn indices of `node` in O(1)
+/// from its immediate children's `loose_bvars` bounds.
+pub fn node_loose_bvars(node: &Node) -> u32 {
+    if let Node::Var(i) = node {
+        return i.saturating_add(1);
+    }
+    let mut bound = 0u32;
+    for_each_child(node, |c, k| {
+        bound = bound.max(c.loose_bvars().saturating_sub(k));
+    });
+    bound
+}
+
+/// Map every child of `node` with `f(child, added_binders)`.
+///
+/// Centralizing the binder structure here ensures `lift`, `subst_at`, and
+/// `collect_consts` can never disagree about how many binders a child sits under.
+pub fn map_children(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -> Node {
+    match node {
+        Node::Var(_)
+        | Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => node.clone(),
+
+        Node::Pi(a, b) => Node::Pi(f(a, 0), f(b, 1)),
+        Node::Lam(a, b) => Node::Lam(f(a, 0), f(b, 1)),
+        Node::App(a, b) => Node::App(f(a, 0), f(b, 0)),
+
+        Node::Sigma(a, b) => Node::Sigma(f(a, 0), f(b, 1)),
+        Node::Pair(at, bt, a, b) => Node::Pair(f(at, 0), f(bt, 1), f(a, 0), f(b, 0)),
+        Node::Fst(p) => Node::Fst(f(p, 0)),
+        Node::Snd(p) => Node::Snd(f(p, 0)),
+
+        Node::ElimEmpty(m, s) => Node::ElimEmpty(f(m, 1), f(s, 0)),
+
+        Node::Sum(a, b) => Node::Sum(f(a, 0), f(b, 0)),
+        Node::Inl(a, b, x) => Node::Inl(f(a, 0), f(b, 0), f(x, 0)),
+        Node::Inr(a, b, y) => Node::Inr(f(a, 0), f(b, 0), f(y, 0)),
+        Node::Case(m, cl, cr, s) => Node::Case(f(m, 1), f(cl, 1), f(cr, 1), f(s, 0)),
+
+        Node::Succ(n) => Node::Succ(f(n, 0)),
+        Node::ElimNat(m, b, st, s) => Node::ElimNat(f(m, 1), f(b, 0), f(st, 2), f(s, 0)),
+
+        Node::Id(t, a, b) => Node::Id(f(t, 0), f(a, 0), f(b, 0)),
+        Node::Refl(t, a) => Node::Refl(f(t, 0), f(a, 0)),
+        Node::J(m, b, eq) => Node::J(f(m, 2), f(b, 0), f(eq, 0)),
+
+        Node::SEq(t, a, b) => Node::SEq(f(t, 0), f(a, 0), f(b, 0)),
+        Node::SRefl(t, a) => Node::SRefl(f(t, 0), f(a, 0)),
+        Node::ElimSEmpty(m, s) => Node::ElimSEmpty(f(m, 1), f(s, 0)),
+        Node::Squash(a) => Node::Squash(f(a, 0)),
+        Node::MkSquash(t, a) => Node::MkSquash(f(t, 0), f(a, 0)),
+        Node::ElimSquash(m, c, s) => Node::ElimSquash(f(m, 1), f(c, 1), f(s, 0)),
+        Node::UnsquashEmpty(s) => Node::UnsquashEmpty(f(s, 0)),
+
+        Node::W(s, p) => Node::W(f(s, 0), f(p, 1)),
+        Node::Sup(s, p, a, cs) => Node::Sup(f(s, 0), f(p, 1), f(a, 0), f(cs, 0)),
+        Node::ElimW(m, st, s) => Node::ElimW(f(m, 1), f(st, 3), f(s, 0)),
+
+        Node::Wf(l, s, n) => Node::Wf(*l, f(s, 0), f(n, 1)),
+        Node::Supf(l, s, n, a, cs) => Node::Supf(*l, f(s, 0), f(n, 1), f(a, 0), f(cs, 0)),
+        Node::ElimWf(m, st, s) => Node::ElimWf(f(m, 1), f(st, 3), f(s, 0)),
+    }
+}
+
+/// Map every child with `f(child, added_binders)`, returning `None` if every
+/// child is pointer-identical (`Rc::ptr_eq`) to the original. Preserves DAG
+/// sharing across `lift` and `subst_at` without duplicating match arms.
+fn map_children_if_changed(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -> Option<Node> {
+    let mut changed = false;
+    let mapped = map_children(node, |c, k| {
+        let nc = f(c, k);
+        if !Expr::ptr_eq(c, &nc) {
+            changed = true;
+        }
+        nc
+    });
+    changed.then_some(mapped)
+}
+
+/// Shift every free variable `>= cutoff` up by `by`.
+pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
+    if by == 0 || e.loose_bvars() <= cutoff {
+        return e.clone();
+    }
+    match &**e {
+        Node::Var(i) => {
+            if *i >= cutoff {
+                rc(Node::Var(*i + by))
+            } else {
+                e.clone()
+            }
+        }
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => e.clone(),
+        other => match map_children_if_changed(other, |c, k| lift(c, by, cutoff + k)) {
+            Some(node) => rc(node),
+            None => e.clone(),
+        },
+    }
+}
+
+/// Substitute `Var(depth)` with `lift(val, depth, 0)` and decrement `Var(i)`
+/// for `i > depth`.
+pub fn subst_at(e: &Expr, val: &Expr, depth: u32) -> Expr {
+    if e.loose_bvars() <= depth {
+        return e.clone();
+    }
+    match &**e {
+        Node::Var(i) => {
+            if *i == depth {
+                lift(val, depth, 0)
+            } else if *i > depth {
+                rc(Node::Var(*i - 1))
+            } else {
+                e.clone()
+            }
+        }
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => e.clone(),
+        other => match map_children_if_changed(other, |c, k| subst_at(c, val, depth + k)) {
+            Some(node) => rc(node),
+            None => e.clone(),
+        },
+    }
+}
+
+/// Substitute the innermost binder (`Var(0)`) with `val`.
+pub fn subst(e: &Expr, val: &Expr) -> Expr {
+    subst_at(e, val, 0)
+}
+
+/// Substitute two binders (`Var(1) := v1`, `Var(0) := v0`) simultaneously,
+/// where `v1` and `v0` both live in the outer context.
+pub fn subst2(e: &Expr, v1: &Expr, v0: &Expr) -> Expr {
+    subst(&subst_at(e, v1, 1), v0)
+}
+
+/// Map every child of `node` with a fallible `f(child, added_binders) -> Option<Expr>`,
+/// returning `None` on fuel exhaustion (8-byte niche-optimized return path).
+fn try_map_children_opt(
+    node: &Node,
+    mut f: impl FnMut(&Expr, u32) -> Option<Expr>,
+) -> Option<Node> {
+    Some(match node {
+        Node::Var(_)
+        | Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => node.clone(),
+
+        Node::Pi(a, b) => Node::Pi(f(a, 0)?, f(b, 1)?),
+        Node::Lam(a, b) => Node::Lam(f(a, 0)?, f(b, 1)?),
+        Node::App(a, b) => Node::App(f(a, 0)?, f(b, 0)?),
+
+        Node::Sigma(a, b) => Node::Sigma(f(a, 0)?, f(b, 1)?),
+        Node::Pair(at, bt, a, b) => Node::Pair(f(at, 0)?, f(bt, 1)?, f(a, 0)?, f(b, 0)?),
+        Node::Fst(p) => Node::Fst(f(p, 0)?),
+        Node::Snd(p) => Node::Snd(f(p, 0)?),
+
+        Node::ElimEmpty(m, s) => Node::ElimEmpty(f(m, 1)?, f(s, 0)?),
+
+        Node::Sum(a, b) => Node::Sum(f(a, 0)?, f(b, 0)?),
+        Node::Inl(a, b, x) => Node::Inl(f(a, 0)?, f(b, 0)?, f(x, 0)?),
+        Node::Inr(a, b, y) => Node::Inr(f(a, 0)?, f(b, 0)?, f(y, 0)?),
+        Node::Case(m, cl, cr, s) => Node::Case(f(m, 1)?, f(cl, 1)?, f(cr, 1)?, f(s, 0)?),
+
+        Node::Succ(n) => Node::Succ(f(n, 0)?),
+        Node::ElimNat(m, b, st, s) => Node::ElimNat(f(m, 1)?, f(b, 0)?, f(st, 2)?, f(s, 0)?),
+
+        Node::Id(t, a, b) => Node::Id(f(t, 0)?, f(a, 0)?, f(b, 0)?),
+        Node::Refl(t, a) => Node::Refl(f(t, 0)?, f(a, 0)?),
+        Node::J(m, b, eq) => Node::J(f(m, 2)?, f(b, 0)?, f(eq, 0)?),
+
+        Node::SEq(t, a, b) => Node::SEq(f(t, 0)?, f(a, 0)?, f(b, 0)?),
+        Node::SRefl(t, a) => Node::SRefl(f(t, 0)?, f(a, 0)?),
+        Node::ElimSEmpty(m, s) => Node::ElimSEmpty(f(m, 1)?, f(s, 0)?),
+        Node::Squash(a) => Node::Squash(f(a, 0)?),
+        Node::MkSquash(t, a) => Node::MkSquash(f(t, 0)?, f(a, 0)?),
+        Node::ElimSquash(m, c, s) => Node::ElimSquash(f(m, 1)?, f(c, 1)?, f(s, 0)?),
+        Node::UnsquashEmpty(s) => Node::UnsquashEmpty(f(s, 0)?),
+
+        Node::W(s, p) => Node::W(f(s, 0)?, f(p, 1)?),
+        Node::Sup(s, p, a, cs) => Node::Sup(f(s, 0)?, f(p, 1)?, f(a, 0)?, f(cs, 0)?),
+        Node::ElimW(m, st, s) => Node::ElimW(f(m, 1)?, f(st, 3)?, f(s, 0)?),
+
+        Node::Wf(l, s, n) => Node::Wf(*l, f(s, 0)?, f(n, 1)?),
+        Node::Supf(l, s, n, a, cs) => Node::Supf(*l, f(s, 0)?, f(n, 1)?, f(a, 0)?, f(cs, 0)?),
+        Node::ElimWf(m, st, s) => Node::ElimWf(f(m, 1)?, f(st, 3)?, f(s, 0)?),
+    })
+}
+
+fn lift_opt(e: &Expr, by: u32, cutoff: u32, budget: &mut Budget) -> Option<Expr> {
+    if by == 0 || e.loose_bvars() <= cutoff {
+        return Some(e.clone());
+    }
+    if !budget.spend_subst_node() {
+        return None;
+    }
+    match &**e {
+        Node::Var(i) => Some(if *i >= cutoff {
+            rc(Node::Var(*i + by))
+        } else {
+            e.clone()
+        }),
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => Some(e.clone()),
+        other => {
+            let mut changed = false;
+            let mapped = try_map_children_opt(other, |c, k| {
+                let nc = lift_opt(c, by, cutoff + k, budget)?;
+                if !Expr::ptr_eq(c, &nc) {
+                    changed = true;
+                }
+                Some(nc)
+            })?;
+            Some(if changed { rc(mapped) } else { e.clone() })
+        }
+    }
+}
+
+fn subst_at_opt(e: &Expr, val: &Expr, depth: u32, budget: &mut Budget) -> Option<Expr> {
+    if e.loose_bvars() <= depth {
+        return Some(e.clone());
+    }
+    if !budget.spend_subst_node() {
+        return None;
+    }
+    match &**e {
+        Node::Var(i) => {
+            if *i == depth {
+                lift_opt(val, depth, 0, budget)
+            } else if *i > depth {
+                Some(rc(Node::Var(*i - 1)))
+            } else {
+                Some(e.clone())
+            }
+        }
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => Some(e.clone()),
+        other => {
+            let mut changed = false;
+            let mapped = try_map_children_opt(other, |c, k| {
+                let nc = subst_at_opt(c, val, depth + k, budget)?;
+                if !Expr::ptr_eq(c, &nc) {
+                    changed = true;
+                }
+                Some(nc)
+            })?;
+            Some(if changed { rc(mapped) } else { e.clone() })
+        }
+    }
+}
+
+/// Fuel-metered `lift`: charges `budget.subst_fuel` per visited open node so
+/// shared DAGs cannot cause unmetered CPU blowup.
+pub fn lift_b(e: &Expr, by: u32, cutoff: u32, budget: &mut Budget) -> Result<Expr, Error> {
+    lift_opt(e, by, cutoff, budget).ok_or(Error::OutOfFuel)
+}
+
+/// Fuel-metered `subst_at`: charges `budget.subst_fuel` per visited open node
+/// so shared DAGs cannot cause unmetered CPU blowup.
+pub fn subst_at_b(
+    e: &Expr,
+    val: &Expr,
+    depth: u32,
+    budget: &mut Budget,
+) -> Result<Expr, Error> {
+    subst_at_opt(e, val, depth, budget).ok_or(Error::OutOfFuel)
+}
+
+pub fn subst_b(e: &Expr, val: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
+    subst_at_b(e, val, 0, budget)
+}
+
+pub fn subst2_b(e: &Expr, v1: &Expr, v0: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
+    let e1 = subst_at_b(e, v1, 1, budget)?;
+    subst_b(&e1, v0, budget)
+}
+
+pub fn subst3_b(
+    e: &Expr,
+    v2: &Expr,
+    v1: &Expr,
+    v0: &Expr,
+    budget: &mut Budget,
+) -> Result<Expr, Error> {
+    let e1 = subst_at_b(e, v2, 2, budget)?;
+    let e2 = subst_at_b(&e1, v1, 1, budget)?;
+    subst_b(&e2, v0, budget)
+}
+
+/// Substitute three binders (`Var(2) := v2`, `Var(1) := v1`, `Var(0) := v0`)
+/// simultaneously, where all three live in the outer context.
+pub fn subst3(e: &Expr, v2: &Expr, v1: &Expr, v0: &Expr) -> Expr {
+    subst(&subst_at(&subst_at(e, v2, 2), v1, 1), v0)
+}

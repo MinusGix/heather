@@ -1,0 +1,2566 @@
+// C0 Track A: Verified Higher-Level Structured Imperative IR (`c0_high`).
+//
+// Eliminates manual `S0..S7` register allocation and register-clobber bugs by
+// construction, compiling directly to `FCmd` (`c0_func.hthr`) with end-to-end
+// machine-code soundness (`Site::Returns`) for multi-function programs:
+//
+//   1. Virtual local variables `0 .. locals - 1` (`locals <= 16`) backed by
+//      stack slots `[rsp + 8*k]`, abstracted by `HFrameRel` and `StackAboveEq`.
+//   2. Pure expressions `HExpr` (`HConst`, `HVar`, `HBin`, `HShiftImm`,
+//      `HSelectEq`, `HSelectLt`, `HLoad`, `HIndexLoad`) compiled with an
+//      automatic register-stack discipline (`dst .. 7`) proved by
+//      `compile_hexpr_sound` to:
+//        - write the exact mathematical value into `hslot(dst)`,
+//        - NEVER clobber any register `< dst`, and
+//        - NEVER mutate stack or heap memory.
+//   3. Structured commands `HCmd` (`HNop`, `HSet`, `HStore`, `HSeq`, `HIfNz`,
+//      `HWhileNz`, `HCall1`, `HCall2`, `HCall3`) proved by `compile_hcmd_sound`
+//      to preserve `HFrameRel` and `StackAboveEq(d + 8 * locals)` across
+//      assignments, loops, and nested `HCall*` subroutine calls!
+//   4. End-to-end function compilers `compile_hfn` (27 B internal C0 ABI) and
+//      `compile_hsysv_fn` (System V AMD64 ABI), proved sound via
+//      `compile_hfn_callee` and `compile_hsysv_returns`.
+//   5. Concrete multi-function verified SysV AMD64 demo (`demo_hash_array`
+//      calling `demo_mix_step` via `HCall2` inside an `HWhileNz` + `HIndexLoad`
+//      loop), strictly K0-verified (Rust `k0_check` + Lean 4 `k0_lean`, zero
+//      axioms, `diff = 0`) and executed natively on x86-64 via `ctypes`.
+
+import c0;
+import c0_asm;
+import c0_ir;
+import c0_func;
+import c0_call;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_layout;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. Register-stack indexing (`hslot`), `FCmdStep` monotonicity, and Frame Abstraction
+
+fn hslot(r: Nat) → Slot {
+    match r {
+        Zero => S0,
+        Succ(r1) => match r1 {
+            Zero => S1,
+            Succ(r2) => match r2 {
+                Zero => S2,
+                Succ(r3) => match r3 {
+                    Zero => S3,
+                    Succ(r4) => match r4 {
+                        Zero => S4,
+                        Succ(r5) => match r5 {
+                            Zero => S5,
+                            Succ(r6) => match r6 {
+                                Zero => S6,
+                                Succ(_) => S7,
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem slot_same_self(s: Slot): s.same(s) = True {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+
+theorem env_set_self(env: Env(), s: Slot, v: BitVec(64)): env_set(env, s, v)(s) = v {
+    j(sym(slot_same_self(s)), λ b _ => (match b { True => v, False => env(s) }) = v, refl)
+}
+
+theorem env_set_diff(env: Env(), s, q: Slot, v: BitVec(64), ne: s.same(q) = False):
+    env_set(env, s, v)(q) = env(q) {
+    j(sym(ne), λ b _ => (match b { True => v, False => env(q) }) = env(q), refl)
+}
+
+// Helper: `j < dst` and `dst < 8` implies `hslot(dst).same(hslot(j)) = False`!
+theorem hslot_ne_lt(j, dst: Nat, h_lt: j < dst, h_b: dst < 8):
+    hslot(dst).same(hslot(j)) = False {
+    match dst {
+        Zero => false_elim(h_lt),
+        Succ(d1) => match j {
+            Zero => match d1 { Zero => refl, Succ(d2) => match d2 { Zero => refl, Succ(d3) => match d3 { Zero => refl, Succ(d4) => match d4 { Zero => refl, Succ(d5) => match d5 { Zero => refl, Succ(d6) => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } } } } } } },
+            Succ(j1) => match d1 {
+                Zero => false_elim(h_lt),
+                Succ(d2) => match j1 {
+                    Zero => match d2 { Zero => refl, Succ(d3) => match d3 { Zero => refl, Succ(d4) => match d4 { Zero => refl, Succ(d5) => match d5 { Zero => refl, Succ(d6) => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } } } } } },
+                    Succ(j2) => match d2 {
+                        Zero => false_elim(h_lt),
+                        Succ(d3) => match j2 {
+                            Zero => match d3 { Zero => refl, Succ(d4) => match d4 { Zero => refl, Succ(d5) => match d5 { Zero => refl, Succ(d6) => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } } } } },
+                            Succ(j3) => match d3 {
+                                Zero => false_elim(h_lt),
+                                Succ(d4) => match j3 {
+                                    Zero => match d4 { Zero => refl, Succ(d5) => match d5 { Zero => refl, Succ(d6) => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } } } },
+                                    Succ(j4) => match d4 {
+                                        Zero => false_elim(h_lt),
+                                        Succ(d5) => match j4 {
+                                            Zero => match d5 { Zero => refl, Succ(d6) => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } } },
+                                            Succ(j5) => match d5 {
+                                                Zero => false_elim(h_lt),
+                                                Succ(d6) => match j5 {
+                                                    Zero => match d6 { Zero => refl, Succ(d7) => match d7 { Zero => refl, Succ(_) => false_elim(h_b) } },
+                                                    Succ(j6) => match d6 {
+                                                        Zero => false_elim(h_lt),
+                                                        Succ(d7) => match j6 {
+                                                            Zero => match d7 { Zero => refl, Succ(_) => false_elim(h_b) },
+                                                            Succ(_) => match d7 { Zero => false_elim(h_lt), Succ(_) => false_elim(h_b) },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem hslot_sib_ok(r: Nat, h: r < 5): slot_sib_base_ok(hslot(r)) = True {
+    match r {
+        Zero => refl,
+        Succ(r1) => match r1 {
+            Zero => refl,
+            Succ(r2) => match r2 {
+                Zero => refl,
+                Succ(r3) => match r3 {
+                    Zero => refl,
+                    Succ(r4) => match r4 {
+                        Zero => refl,
+                        Succ(_) => false_elim(h),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// `CmdStep` and `FCmdStep` monotonicity in fuel & postcondition weakening.
+theorem cmd_step_weaken<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Type,
+    fuel: Nat): (cmd: Cmd) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+    ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+    CmdStep(data, writes, resident, fuel, cmd, env, m, p1) →
+    CmdStep(data, writes, resident, fuel, cmd, env, m, p2) {
+    match fuel {
+        Zero => λ _ _ _ _ _ _ h => h,
+        Succ(f) => λ cmd env m p1 p2 imp h => match cmd {
+            CNop => imp(env, m, h),
+            CStmt(s) => imp(eval_stmt(s, env), m, h),
+            CShiftImm(dst, op, src, imm) => imp(env_set(env, dst, op.by(eval_atom(src, env), shift_count(imm))), m, h),
+            CShift(dst, op, lhs, rhs) => imp(env_set(env, dst, op.by(eval_atom(lhs, env), eval_atom(rhs, env).toNat().mod(64))), m, h),
+            CLoad(dst, base) => ⟨h.left, Exists(h.right.witness, ⟨h.right.proof.left, imp(env_set(env, dst, h.right.witness), m, h.right.proof.right)⟩)⟩,
+            CIndexedLoad(dst, base, idx) => ⟨h.left, ⟨h.right.left, Exists(h.right.right.witness, ⟨h.right.right.proof.left, imp(env_set(env, dst, h.right.right.witness), m, h.right.right.proof.right)⟩)⟩⟩,
+            CStore(base, src) => ⟨h.left, ⟨h.right.left, ⟨h.right.right.left, imp(env, writes.store(m, env(base), word_bytes(env(src))), h.right.right.right)⟩⟩⟩,
+            CSeq(c1, c2) => cmd_step_weaken(data, writes, resident, f, c1, env, m,
+                λ e1 m1 => CmdStep(data, writes, resident, f, c2, e1, m1, p1),
+                λ e1 m1 => CmdStep(data, writes, resident, f, c2, e1, m1, p2),
+                λ e1 m1 h2 => cmd_step_weaken(data, writes, resident, f, c2, e1, m1, p1, p2, imp, h2), h),
+            CIfNz(cond, c_nz, c_z) =>
+                match is_zero_bits(64, env(cond)) as λ b =>
+                    (match b { False => CmdStep(data, writes, resident, f, c_nz, env, m, p1), True => CmdStep(data, writes, resident, f, c_z, env, m, p1) }) →
+                    (match b { False => CmdStep(data, writes, resident, f, c_nz, env, m, p2), True => CmdStep(data, writes, resident, f, c_z, env, m, p2) }) {
+                    False => λ h1 => cmd_step_weaken(data, writes, resident, f, c_nz, env, m, p1, p2, imp, h1),
+                    True => λ h1 => cmd_step_weaken(data, writes, resident, f, c_z, env, m, p1, p2, imp, h1),
+                }(h),
+            CWhileNz(cond, body) =>
+                match is_zero_bits(64, env(cond)) as λ b =>
+                    (match b { True => p1(env, m), False => CmdStep(data, writes, resident, f, body, env, m, λ e1 m1 => CmdStep(data, writes, resident, f, CWhileNz(cond, body), e1, m1, p1)) }) →
+                    (match b { True => p2(env, m), False => CmdStep(data, writes, resident, f, body, env, m, λ e1 m1 => CmdStep(data, writes, resident, f, CWhileNz(cond, body), e1, m1, p2)) }) {
+                    True => λ h1 => imp(env, m, h1),
+                    False => λ h1 => cmd_step_weaken(data, writes, resident, f, body, env, m,
+                        λ e1 m1 => CmdStep(data, writes, resident, f, CWhileNz(cond, body), e1, m1, p1),
+                        λ e1 m1 => CmdStep(data, writes, resident, f, CWhileNz(cond, body), e1, m1, p2),
+                        λ e1 m1 hr => cmd_step_weaken(data, writes, resident, f, CWhileNz(cond, body), e1, m1, p1, p2, imp, hr), h1),
+                }(h),
+        },
+    }
+}
+
+theorem cmd_step_mono<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Type,
+    f1: Nat): (f2: Nat) → f1 <= f2 → (cmd: Cmd) → (env: Env()) → (m: M) → (p: Env() → M → Type) →
+    CmdStep(data, writes, resident, f1, cmd, env, m, p) →
+    CmdStep(data, writes, resident, f2, cmd, env, m, p) {
+    match f1 {
+        Zero => λ _ _ _ _ _ _ h => false_elim(h),
+        Succ(a) => λ f2 le cmd env m p h => match f2 {
+            Zero => false_elim(le),
+            Succ(b) => match cmd {
+                CNop => h,
+                CStmt(_) => h,
+                CShiftImm(_, _, _, _) => h,
+                CShift(_, _, _, _) => h,
+                CLoad(_, _) => h,
+                CIndexedLoad(_, _, _) => h,
+                CStore(_, _) => h,
+                CSeq(c1, c2) => cmd_step_mono(data, writes, resident, a, b, le, c1, env, m,
+                    λ e1 m1 => CmdStep(data, writes, resident, b, c2, e1, m1, p),
+                    cmd_step_weaken(data, writes, resident, a, c1, env, m,
+                        λ e1 m1 => CmdStep(data, writes, resident, a, c2, e1, m1, p),
+                        λ e1 m1 => CmdStep(data, writes, resident, b, c2, e1, m1, p),
+                        λ e1 m1 h2 => cmd_step_mono(data, writes, resident, a, b, le, c2, e1, m1, p, h2), h)),
+                CIfNz(cond, c_nz, c_z) =>
+                    match is_zero_bits(64, env(cond)) as λ bv =>
+                        (match bv { False => CmdStep(data, writes, resident, a, c_nz, env, m, p), True => CmdStep(data, writes, resident, a, c_z, env, m, p) }) →
+                        (match bv { False => CmdStep(data, writes, resident, b, c_nz, env, m, p), True => CmdStep(data, writes, resident, b, c_z, env, m, p) }) {
+                        False => λ h1 => cmd_step_mono(data, writes, resident, a, b, le, c_nz, env, m, p, h1),
+                        True => λ h1 => cmd_step_mono(data, writes, resident, a, b, le, c_z, env, m, p, h1),
+                    }(h),
+                CWhileNz(cond, body) =>
+                    match is_zero_bits(64, env(cond)) as λ bv =>
+                        (match bv { True => p(env, m), False => CmdStep(data, writes, resident, a, body, env, m, λ e1 m1 => CmdStep(data, writes, resident, a, CWhileNz(cond, body), e1, m1, p)) }) →
+                        (match bv { True => p(env, m), False => CmdStep(data, writes, resident, b, body, env, m, λ e1 m1 => CmdStep(data, writes, resident, b, CWhileNz(cond, body), e1, m1, p)) }) {
+                        True => λ h1 => h1,
+                        False => λ h1 => cmd_step_mono(data, writes, resident, a, b, le, body, env, m,
+                            λ e1 m1 => CmdStep(data, writes, resident, b, CWhileNz(cond, body), e1, m1, p),
+                            cmd_step_weaken(data, writes, resident, a, body, env, m,
+                                λ e1 m1 => CmdStep(data, writes, resident, a, CWhileNz(cond, body), e1, m1, p),
+                                λ e1 m1 => CmdStep(data, writes, resident, b, CWhileNz(cond, body), e1, m1, p),
+                                λ e1 m1 hr => cmd_step_mono(data, writes, resident, a, b, le, CWhileNz(cond, body), e1, m1, p, hr), h1)),
+                    }(h),
+            },
+        },
+    }
+}
+
+theorem fcmd_step_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fuel: Nat): (fc: FCmd) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+    ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+    FCmdStep(site, stack, d, callee_spec, fuel, fc, env, m, p1) →
+    FCmdStep(site, stack, d, callee_spec, fuel, fc, env, m, p2) {
+    match fuel {
+        Zero => λ _ _ _ _ _ _ h => h,
+        Succ(f) => λ fc env m p1 p2 imp h => match fc {
+            FBase(cmd) => cmd_step_weaken(site.data, stack.writes, λ mem => site.Resident(mem), f, cmd, env, m, p1, p2, imp, h),
+            FSpill(src, k) => ⟨h.left, ⟨h.right.left, imp(env, stack.writes.store(m, stack.at(d + 8 * k), word_bytes(env(src))), h.right.right)⟩⟩,
+            FReload(dst, k) => ⟨h.left, ⟨h.right.left, Exists(h.right.right.witness, ⟨h.right.right.proof.left, imp(env_set(env, dst, h.right.right.witness), m, h.right.right.proof.right)⟩)⟩⟩,
+            FCall(tgt) => ⟨h.left, ⟨h.right.left, λ ret_addr => spec_weaken(tgt, d, env, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)), p1, p2, imp, h.right.right(ret_addr))⟩⟩,
+            FSeq(c1, c2) => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, c1, env, m,
+                λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, c2, e1, m1, p1),
+                λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, c2, e1, m1, p2),
+                λ e1 m1 h2 => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, c2, e1, m1, p1, p2, imp, h2), h),
+            FIfNz(cond, c_nz, c_z) =>
+                match is_zero_bits(64, env(cond)) as λ bv =>
+                    (match bv { False => FCmdStep(site, stack, d, callee_spec, f, c_nz, env, m, p1), True => FCmdStep(site, stack, d, callee_spec, f, c_z, env, m, p1) }) →
+                    (match bv { False => FCmdStep(site, stack, d, callee_spec, f, c_nz, env, m, p2), True => FCmdStep(site, stack, d, callee_spec, f, c_z, env, m, p2) }) {
+                    False => λ h1 => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, c_nz, env, m, p1, p2, imp, h1),
+                    True => λ h1 => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, c_z, env, m, p1, p2, imp, h1),
+                }(h),
+            FWhileNz(cond, body) =>
+                match is_zero_bits(64, env(cond)) as λ bv =>
+                    (match bv { True => p1(env, m), False => FCmdStep(site, stack, d, callee_spec, f, body, env, m, λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, FWhileNz(cond, body), e1, m1, p1)) }) →
+                    (match bv { True => p2(env, m), False => FCmdStep(site, stack, d, callee_spec, f, body, env, m, λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, FWhileNz(cond, body), e1, m1, p2)) }) {
+                    True => λ h1 => imp(env, m, h1),
+                    False => λ h1 => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, body, env, m,
+                        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, FWhileNz(cond, body), e1, m1, p1),
+                        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f, FWhileNz(cond, body), e1, m1, p2),
+                        λ e1 m1 hr => fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f, FWhileNz(cond, body), e1, m1, p1, p2, imp, hr), h1),
+                }(h),
+        },
+    }
+}
+
+theorem fcmd_step_mono<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f1: Nat): (f2: Nat) → f1 <= f2 → (fc: FCmd) → (env: Env()) → (m: M) → (p: Env() → M → Type) →
+    FCmdStep(site, stack, d, callee_spec, f1, fc, env, m, p) →
+    FCmdStep(site, stack, d, callee_spec, f2, fc, env, m, p) {
+    match f1 {
+        Zero => λ _ _ _ _ _ _ h => false_elim(h),
+        Succ(a) => λ f2 le fc env m p h => match f2 {
+            Zero => false_elim(le),
+            Succ(b) => match fc {
+                FBase(cmd) => cmd_step_mono(site.data, stack.writes, λ mem => site.Resident(mem), a, b, le, cmd, env, m, p, h),
+                FSpill(_, _) => h,
+                FReload(_, _) => h,
+                FCall(_) => h,
+                FSeq(c1, c2) => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, c1, env, m,
+                    λ e1 m1 => FCmdStep(site, stack, d, callee_spec, b, c2, e1, m1, p),
+                    fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, a, c1, env, m,
+                        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, a, c2, e1, m1, p),
+                        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, b, c2, e1, m1, p),
+                        λ e1 m1 h2 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, c2, e1, m1, p, h2), h)),
+                FIfNz(cond, c_nz, c_z) =>
+                    match is_zero_bits(64, env(cond)) as λ bv =>
+                        (match bv { False => FCmdStep(site, stack, d, callee_spec, a, c_nz, env, m, p), True => FCmdStep(site, stack, d, callee_spec, a, c_z, env, m, p) }) →
+                        (match bv { False => FCmdStep(site, stack, d, callee_spec, b, c_nz, env, m, p), True => FCmdStep(site, stack, d, callee_spec, b, c_z, env, m, p) }) {
+                        False => λ h1 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, c_nz, env, m, p, h1),
+                        True => λ h1 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, c_z, env, m, p, h1),
+                    }(h),
+                FWhileNz(cond, body) =>
+                    match is_zero_bits(64, env(cond)) as λ bv =>
+                        (match bv { True => p(env, m), False => FCmdStep(site, stack, d, callee_spec, a, body, env, m, λ e1 m1 => FCmdStep(site, stack, d, callee_spec, a, FWhileNz(cond, body), e1, m1, p)) }) →
+                        (match bv { True => p(env, m), False => FCmdStep(site, stack, d, callee_spec, b, body, env, m, λ e1 m1 => FCmdStep(site, stack, d, callee_spec, b, FWhileNz(cond, body), e1, m1, p)) }) {
+                        True => λ h1 => h1,
+                        False => λ h1 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, body, env, m,
+                            λ e1 m1 => FCmdStep(site, stack, d, callee_spec, b, FWhileNz(cond, body), e1, m1, p),
+                            fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, a, body, env, m,
+                                λ e1 m1 => FCmdStep(site, stack, d, callee_spec, a, FWhileNz(cond, body), e1, m1, p),
+                                λ e1 m1 => FCmdStep(site, stack, d, callee_spec, b, FWhileNz(cond, body), e1, m1, p),
+                                λ e1 m1 hr => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, a, b, le, FWhileNz(cond, body), e1, m1, p, hr), h1)),
+                    }(h),
+            },
+        },
+    }
+}
+
+// Virtual local environment & frame abstraction
+fn HEnv() → Type { Nat → BitVec(64) }
+
+fn nat_eqb(a, b: Nat) → Bool { a.leb(b) && b.leb(a) }
+
+fn henv_set(h: HEnv(), k: Nat, v: BitVec(64)) → HEnv() {
+    λ j => match nat_eqb(k, j) { True => v, False => h(j) }
+}
+
+theorem nat_eqb_refl(n: Nat): nat_eqb(n, n) = True {
+    have h: (n.leb(n) = True) = Nat::leb_refl(n);
+    j(sym(h), λ b _ => (b && b) = True, refl)
+}
+
+theorem henv_set_same(h: HEnv(), k: Nat, v: BitVec(64)): henv_set(h, k, v)(k) = v {
+    j(sym(nat_eqb_refl(k)), λ b _ => (match b { True => v, False => h(k) }) = v, refl)
+}
+
+theorem nat_eqb_false_of_lt(a, b: Nat, h: a < b): nat_eqb(a, b) = False {
+    have hba: (b.leb(a) = False) = Nat::leb_false(b, a, h);
+    j(sym(hba), λ x _ => (a.leb(b) && x) = False,
+        match a.leb(b) as λ y => (y && False) = False { True => refl, False => refl })
+}
+
+theorem nat_eqb_false_of_gt(a, b: Nat, h: b < a): nat_eqb(a, b) = False {
+    have hab: (a.leb(b) = False) = Nat::leb_false(a, b, h);
+    j(sym(hab), λ x _ => (x && b.leb(a)) = False, refl)
+}
+
+// Frame relation: stack slots `d + 8*k` for `k < locals` hold `henv(k)`.
+fn HFrameRel<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals: Nat, henv: HEnv(), m: M) → Type {
+    (k: Nat) → k < locals → read_word(data, m, stack.at(d + 8 * k)) = Some(henv(k))
+}
+
+// All stack words at offset `>= bound` are unchanged from `m1` to `m2`.
+fn StackAboveEq<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), bound: Nat, m1, m2: M) → Type {
+    (j: Nat) → bound <= j → j + 8 <= stack.size →
+        read_word(data, m2, stack.at(j)) = read_word(data, m1, stack.at(j))
+}
+
+theorem stack_above_refl<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), bound: Nat, m: M):
+    StackAboveEq(stack, bound, m, m) {
+    λ _ _ _ => refl
+}
+
+theorem stack_above_trans<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), bound: Nat, m1, m2, m3: M,
+    h12: StackAboveEq(stack, bound, m1, m2),
+    h23: StackAboveEq(stack, bound, m2, m3)):
+    StackAboveEq(stack, bound, m1, m3) {
+    λ j ge room => trans(h23(j, ge, room), h12(j, ge, room))
+}
+
+theorem stack_above_mono<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), b1, b2: Nat, le: b1 <= b2, m1, m2: M,
+    h: StackAboveEq(stack, b1, m1, m2)):
+    StackAboveEq(stack, b2, m1, m2) {
+    λ j ge room => h(j, Nat::le_trans(b1, b2, j, le, ge), room)
+}
+
+theorem slot_end_le_frame(d, k, locals: Nat, hk: k < locals):
+    (d + 8 * k) + 8 <= d + 8 * locals {
+    have eq1: ((d + 8 * k) + 8 = d + (8 * k + 8)) = Nat::add_assoc(d, 8 * k, 8);
+    have eq2: (8 * k + 8 = 8 * (k + 1)) =
+        trans(cong_fn<Nat, Nat>(λ x => 8 * k + x, refl),
+            sym(Nat::mul_add_distr(8, k, 1)));
+    have le_m: (8 * (k + 1) <= 8 * locals) = Nat::mul_le_mono_l(8, k + 1, locals, hk);
+    j(sym(eq1), λ x _ => x <= d + 8 * locals,
+        Nat::add_le_mono_l(d, 8 * k + 8, 8 * locals,
+            j(sym(eq2), λ y _ => y <= 8 * locals, le_m)))
+}
+
+theorem stack_store_below_preserves_above<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), bound, pos: Nat, m: M, val: BitVec(64),
+    h_below: pos + 8 <= bound,
+    h_room: pos + 8 <= stack.size):
+    StackAboveEq(stack, bound, m, stack.writes.store(m, stack.at(pos), word_bytes(val))) {
+    λ j ge room_j =>
+        stack.apart(m, pos, j, h_room, room_j, Inl(Nat::le_trans(pos + 8, bound, j, h_below, ge)), val)
+}
+
+theorem hframe_rel_above_preserve<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals: Nat, henv: HEnv(), m1, m2: M,
+    room: d + 8 * locals <= stack.size,
+    h_fr: HFrameRel(stack, d, locals, henv, m1),
+    h_ab: StackAboveEq(stack, d, m1, m2)):
+    HFrameRel(stack, d, locals, henv, m2) {
+    λ k hk => {
+        have r_k: ((d + 8 * k) + 8 <= stack.size) =
+            Nat::le_trans((d + 8 * k) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, k, locals, hk), room);
+        trans(h_ab(d + 8 * k, Nat::le_add_l(d, 8 * k), r_k), h_fr(k, hk))
+    }
+}
+
+theorem nat_lt_or_eq_or_gt(a, b: Nat): (a < b) ∨ ((a = b) ∨ (b < a)) {
+    Nat::lt_trichotomy(a, b)
+}
+
+// Storing into local `k < locals` updates `henv` at `k` and preserves every
+// other local slot AND every stack word at offset `>= d + 8 * locals`!
+theorem hframe_rel_spill<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals, k: Nat, henv: HEnv(), m: M, val: BitVec(64),
+    hk: k < locals,
+    room: d + 8 * locals <= stack.size,
+    h_fr: HFrameRel(stack, d, locals, henv, m)):
+    HFrameRel(stack, d, locals, henv_set(henv, k, val), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(val))) ∧
+    StackAboveEq(stack, d + 8 * locals, m, stack.writes.store(m, stack.at(d + 8 * k), word_bytes(val))) {
+    let m2 = stack.writes.store(m, stack.at(d + 8 * k), word_bytes(val));
+    have rk: ((d + 8 * k) + 8 <= stack.size) =
+        Nat::le_trans((d + 8 * k) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, k, locals, hk), room);
+    have fr2: HFrameRel(stack, d, locals, henv_set(henv, k, val), m2) =
+        λ j hj => {
+            have rj: ((d + 8 * j) + 8 <= stack.size) =
+                Nat::le_trans((d + 8 * j) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, j, locals, hj), room);
+            match nat_lt_or_eq_or_gt(k, j) {
+                Inl(k_lt_j) => {
+                    have apt: WordsApart(d + 8 * k, d + 8 * j) = Inl(slot_end_le_frame(d, k, j, k_lt_j));
+                    have neq: (nat_eqb(k, j) = False) = nat_eqb_false_of_lt(k, j, k_lt_j);
+                    have val_eq: (henv_set(henv, k, val)(j) = henv(j)) =
+                        j(sym(neq), λ b _ => (match b { True => val, False => henv(j) }) = henv(j), refl);
+                    trans(stack.apart(m, d + 8 * k, d + 8 * j, rk, rj, apt, val),
+                        trans(h_fr(j, hj), cong_fn<BitVec(64), Option<BitVec(64)>>(λ x => Some(x), sym(val_eq))))
+                },
+                Inr(rest) => match rest {
+                    Inl(k_eq_j) =>
+                        j(k_eq_j, λ jj _ => read_word(data, m2, stack.at(d + 8 * jj)) = Some(henv_set(henv, k, val)(jj)),
+                            trans(stack.stored(m, d + 8 * k, rk, val),
+                                cong_fn<BitVec(64), Option<BitVec(64)>>(λ x => Some(x), sym(henv_set_same(henv, k, val))))),
+                    Inr(j_lt_k) => {
+                        have apt: WordsApart(d + 8 * k, d + 8 * j) = Inr(slot_end_le_frame(d, j, k, j_lt_k));
+                        have neq: (nat_eqb(k, j) = False) = nat_eqb_false_of_gt(k, j, j_lt_k);
+                        have val_eq: (henv_set(henv, k, val)(j) = henv(j)) =
+                            j(sym(neq), λ b _ => (match b { True => val, False => henv(j) }) = henv(j), refl);
+                        trans(stack.apart(m, d + 8 * k, d + 8 * j, rk, rj, apt, val),
+                            trans(h_fr(j, hj), cong_fn<BitVec(64), Option<BitVec(64)>>(λ x => Some(x), sym(val_eq))))
+                    },
+                },
+            }
+        };
+    have ab2: StackAboveEq(stack, d + 8 * locals, m, m2) =
+        stack_store_below_preserves_above(stack, d + 8 * locals, d + 8 * k, m, val, slot_end_le_frame(d, k, locals, hk), rk);
+    ⟨fr2, ab2⟩
+}
+
+// ---------------------------------------------------------------------------
+// 2. Pure High-Level Expressions (`HExpr`), Zero-Clobber Compiler & Soundness
+
+inductive HExpr {
+    HConst(v: BitVec(64)),
+    HVar(idx: Nat),
+    HBin(op: BinOp, lhs: HExpr, rhs: HExpr),
+    HShiftImm(op: ShiftOp, arg: HExpr, amt: BitVec(8)),
+    HSelectEq(a: HExpr, b: HExpr, t: HExpr, f: HExpr),
+    HSelectLt(a: HExpr, b: HExpr, t: HExpr, f: HExpr),
+    HLoad(addr: HExpr),
+    HIndexLoad(base: HExpr, idx: HExpr),
+}
+
+fn h_imm(n: Nat) → HExpr { HConst(BitVec::ofNat(n)) }
+
+// Register-stack compiler: writes result into `hslot(dst)`, never modifies
+// any register `< dst`, and never modifies memory!
+fn compile_hexpr(e: HExpr, dst: Nat) → FCmd {
+    match e {
+        HConst(v) => FBase(CStmt(Assign(hslot(dst), Imm(v)))),
+        HVar(k) => FReload(hslot(dst), k),
+        HBin(op, l, r) =>
+            FSeq(compile_hexpr(l, dst),
+            FSeq(compile_hexpr(r, dst + 1),
+                 FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))),
+        HShiftImm(op, a, amt) =>
+            FSeq(compile_hexpr(a, dst),
+                 FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))),
+        HSelectEq(a, b, t, f) =>
+            FSeq(compile_hexpr(a, dst),
+            FSeq(compile_hexpr(b, dst + 1),
+            FSeq(compile_hexpr(t, dst + 2),
+            FSeq(compile_hexpr(f, dst + 3),
+                 FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
+                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+        HSelectLt(a, b, t, f) =>
+            FSeq(compile_hexpr(a, dst),
+            FSeq(compile_hexpr(b, dst + 1),
+            FSeq(compile_hexpr(t, dst + 2),
+            FSeq(compile_hexpr(f, dst + 3),
+                 FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
+                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+        HLoad(a) =>
+            FSeq(compile_hexpr(a, dst),
+                 FBase(CLoad(hslot(dst), hslot(dst)))),
+        HIndexLoad(b, i) =>
+            FSeq(compile_hexpr(b, dst),
+            FSeq(compile_hexpr(i, dst + 1),
+                 FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))),
+    }
+}
+
+// Exact evaluation predicate for `HExpr` at register depth `dst`.
+fn HExprEval<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    e: HExpr, dst: Nat, val: BitVec(64)) → Type {
+    match e {
+        HConst(v) => (dst < 8) ∧ (val = v),
+        HVar(k) => (dst < 8) ∧ ((k < locals) ∧ (val = henv(k))),
+        HBin(op, l, r) =>
+            (dst + 1 < 8) ∧
+            Exists<BitVec(64)>(λ vl => Exists<BitVec(64)>(λ vr =>
+                HExprEval(data, locals, henv, m, l, dst, vl) ∧
+                (HExprEval(data, locals, henv, m, r, dst + 1, vr) ∧
+                 (val = eval_op(op, vl, vr))))),
+        HShiftImm(op, a, amt) =>
+            (dst < 8) ∧
+            Exists<BitVec(64)>(λ va =>
+                HExprEval(data, locals, henv, m, a, dst, va) ∧
+                (val = op.by(va, shift_count(amt)))),
+        HSelectEq(a, b, t, f) =>
+            (dst + 3 < 8) ∧
+            Exists<BitVec(64)>(λ va => Exists<BitVec(64)>(λ vb =>
+            Exists<BitVec(64)>(λ vt => Exists<BitVec(64)>(λ vf =>
+                HExprEval(data, locals, henv, m, a, dst, va) ∧
+                (HExprEval(data, locals, henv, m, b, dst + 1, vb) ∧
+                (HExprEval(data, locals, henv, m, t, dst + 2, vt) ∧
+                (HExprEval(data, locals, henv, m, f, dst + 3, vf) ∧
+                 (val = match va.eq_bit(vb) { True => vt, False => vf })))))))),
+        HSelectLt(a, b, t, f) =>
+            (dst + 3 < 8) ∧
+            Exists<BitVec(64)>(λ va => Exists<BitVec(64)>(λ vb =>
+            Exists<BitVec(64)>(λ vt => Exists<BitVec(64)>(λ vf =>
+                HExprEval(data, locals, henv, m, a, dst, va) ∧
+                (HExprEval(data, locals, henv, m, b, dst + 1, vb) ∧
+                (HExprEval(data, locals, henv, m, t, dst + 2, vt) ∧
+                (HExprEval(data, locals, henv, m, f, dst + 3, vf) ∧
+                 (val = match va.borrow_sub_bit(vb) { True => vt, False => vf })))))))),
+        HLoad(a) =>
+            (dst < 8) ∧
+            Exists<BitVec(64)>(λ addr =>
+                HExprEval(data, locals, henv, m, a, dst, addr) ∧
+                ((addr.toNat() + 8 <= Nat::pow(2, 47)) ∧
+                 (read_word(data, m, addr) = Some(val)))),
+        HIndexLoad(b, i) =>
+            (dst < 5) ∧
+            Exists<BitVec(64)>(λ vb => Exists<BitVec(64)>(λ vi =>
+                HExprEval(data, locals, henv, m, b, dst, vb) ∧
+                (HExprEval(data, locals, henv, m, i, dst + 1, vi) ∧
+                 ((vb.add(vi.shift_left(3)).toNat() + 8 <= Nat::pow(2, 47)) ∧
+                  (read_word(data, m, vb.add(vi.shift_left(3))) = Some(val)))))),
+    }
+}
+
+fn RegsBelowEq(dst: Nat, e1, e2: Env()) → Type {
+    (j: Nat) → j < dst → e2(hslot(j)) = e1(hslot(j))
+}
+
+theorem regs_below_trans(dst: Nat, e1, e2, e3: Env(),
+    h12: RegsBelowEq(dst, e1, e2), h23: RegsBelowEq(dst, e2, e3)):
+    RegsBelowEq(dst, e1, e3) {
+    λ j hj => trans(h23(j, hj), h12(j, hj))
+}
+
+theorem regs_below_mono(d1, d2: Nat, le: d1 <= d2, e1, e2: Env(), h: RegsBelowEq(d2, e1, e2)):
+    RegsBelowEq(d1, e1, e2) {
+    λ j hj => h(j, Nat::le_trans(j + 1, d1, d2, hj, le))
+}
+
+theorem regs_below_set(dst: Nat, dst_b: dst < 8, env: Env(), v: BitVec(64)):
+    RegsBelowEq(dst, env, env_set(env, hslot(dst), v)) {
+    λ j hj => env_set_diff(env, hslot(dst), hslot(j), v, hslot_ne_lt(j, dst, hj, dst_b))
+}
+
+// Explicit deterministic fuel budget for pure expressions (constants on right so `+ k` reduces definitionally to `Succ^k`!)
+fn hexpr_fuel(e: HExpr) → Nat {
+    match e {
+        HConst(_) => 2,
+        HVar(_) => 1,
+        HBin(_, l, r) => (hexpr_fuel(l) + hexpr_fuel(r)) + 2,
+        HShiftImm(_, a, _) => hexpr_fuel(a) + 2,
+        HSelectEq(a, b, t, f) => (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4,
+        HSelectLt(a, b, t, f) => (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4,
+        HLoad(a) => hexpr_fuel(a) + 2,
+        HIndexLoad(b, i) => (hexpr_fuel(b) + hexpr_fuel(i)) + 2,
+    }
+}
+
+theorem le_add_r(a, b: Nat): b <= a + b {
+    j(Nat::add_comm(b, a), λ x _ => b <= x, Nat::le_add_l(b, a))
+}
+
+theorem hexpr_fuel_ge1(e: HExpr): 1 <= hexpr_fuel(e) {
+    match e as λ x => 1 <= hexpr_fuel(x) {
+        HConst(_) => trivial,
+        HVar(_) => trivial,
+        HBin(_, l, r) => Nat::le_trans(1, 2, (hexpr_fuel(l) + hexpr_fuel(r)) + 2, trivial, le_add_r(hexpr_fuel(l) + hexpr_fuel(r), 2)),
+        HShiftImm(_, a, _) => Nat::le_trans(1, 2, hexpr_fuel(a) + 2, trivial, le_add_r(hexpr_fuel(a), 2)),
+        HSelectEq(a, b, t, f) => Nat::le_trans(1, 4, (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4, trivial, le_add_r(hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f))), 4)),
+        HSelectLt(a, b, t, f) => Nat::le_trans(1, 4, (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4, trivial, le_add_r(hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f))), 4)),
+        HLoad(a) => Nat::le_trans(1, 2, hexpr_fuel(a) + 2, trivial, le_add_r(hexpr_fuel(a), 2)),
+        HIndexLoad(b, i) => Nat::le_trans(1, 2, (hexpr_fuel(b) + hexpr_fuel(i)) + 2, trivial, le_add_r(hexpr_fuel(b) + hexpr_fuel(i), 2)),
+    }
+}
+
+theorem succ_le_succ(a, b: Nat, h: a <= b): Succ(a) <= Succ(b) { h }
+
+// Modular non-recursive helpers for `compile_hexpr_sound` (keeps W-eliminator tiny & O(1) in K0!)
+theorem sound_hexpr_shift<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, op: ShiftOp, a: HExpr, amt: BitVec(8),
+    dst: Nat, dst_b: dst < 8, va, val: BitVec(64), val_eq: val = op.by(va, shift_count(amt)),
+    env: Env(), post: Env() → M → Type,
+    ih_a: (p: Env() → M → Type) →
+        ((e1: Env()) → (e1(hslot(dst)) = va) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a), compile_hexpr(a, dst), env, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a) + 2,
+        FSeq(compile_hexpr(a, dst), FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))), env, m, post) {
+    let fa = hexpr_fuel(a);
+    have s_a = ih_a(
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fa + 1, FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt)), e1, m1, post),
+        λ e1 eq1 below1 => {
+            let vout = op.by(e1(hslot(dst)), shift_count(amt));
+            have vout_eq: (vout = val) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ x => op.by(x, shift_count(amt)), eq1), sym(val_eq));
+            have step_sh: FCmdStep(site, stack, d, callee_spec, 2, FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt)), e1, m, post) =
+                hp(env_set(e1, hslot(dst), vout),
+                   trans(env_set_self(e1, hslot(dst), vout), vout_eq),
+                   regs_below_trans(dst, env, e1, env_set(e1, hslot(dst), vout), below1, regs_below_set(dst, dst_b, e1, vout)));
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fa + 1,
+                Nat::add_le_mono_r(1, 1, fa, hexpr_fuel_ge1(a)),
+                FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt)), e1, m, post, step_sh)
+        });
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fa, fa + 1, Nat::le_add_l(fa, 1), compile_hexpr(a, dst), env, m,
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fa + 1, FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt)), e1, m1, post),
+        s_a)
+}
+
+theorem sound_hexpr_load<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, a: HExpr, dst: Nat, dst_b: dst < 8, addr, val: BitVec(64),
+    in_bounds: addr.toNat() + 8 <= Nat::pow(2, 47),
+    rd_ok: read_word(site.data, m, addr) = Some(val),
+    env: Env(), post: Env() → M → Type,
+    ih_a: (p: Env() → M → Type) →
+        ((e1: Env()) → (e1(hslot(dst)) = addr) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a), compile_hexpr(a, dst), env, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a) + 2,
+        FSeq(compile_hexpr(a, dst), FBase(CLoad(hslot(dst), hslot(dst)))), env, m, post) {
+    let fa = hexpr_fuel(a);
+    have s_a = ih_a(
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fa + 1, FBase(CLoad(hslot(dst), hslot(dst))), e1, m1, post),
+        λ e1 eq1 below1 => {
+            have step_ld: FCmdStep(site, stack, d, callee_spec, 2, FBase(CLoad(hslot(dst), hslot(dst))), e1, m, post) =
+                ⟨j(sym(eq1), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), in_bounds),
+                 Exists(val, ⟨j(sym(eq1), λ x _ => read_word(site.data, m, x) = Some(val), rd_ok),
+                     hp(env_set(e1, hslot(dst), val),
+                        env_set_self(e1, hslot(dst), val),
+                        regs_below_trans(dst, env, e1, env_set(e1, hslot(dst), val), below1, regs_below_set(dst, dst_b, e1, val)))⟩)⟩;
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fa + 1,
+                Nat::add_le_mono_r(1, 1, fa, hexpr_fuel_ge1(a)),
+                FBase(CLoad(hslot(dst), hslot(dst))), e1, m, post, step_ld)
+        });
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fa, fa + 1, Nat::le_add_l(fa, 1), compile_hexpr(a, dst), env, m,
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fa + 1, FBase(CLoad(hslot(dst), hslot(dst))), e1, m1, post),
+        s_a)
+}
+
+theorem sound_hexpr_bin<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, op: BinOp, l, r: HExpr, dst: Nat, dst_b: dst + 1 < 8,
+    vl, vr, val: BitVec(64), val_eq: val = eval_op(op, vl, vr),
+    env: Env(), post: Env() → M → Type,
+    ih_l: (p: Env() → M → Type) →
+        ((e1: Env()) → (e1(hslot(dst)) = vl) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(l), compile_hexpr(l, dst), env, m, p),
+    ih_r: (e1: Env()) → (p: Env() → M → Type) →
+        ((e2: Env()) → (e2(hslot(dst + 1)) = vr) → RegsBelowEq(dst + 1, e1, e2) → p(e2, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(r), compile_hexpr(r, dst + 1), e1, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, (hexpr_fuel(l) + hexpr_fuel(r)) + 2,
+        FSeq(compile_hexpr(l, dst), FSeq(compile_hexpr(r, dst + 1), FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))), env, m, post) {
+    let fl = hexpr_fuel(l); let fr = hexpr_fuel(r); let fm = fl + fr;
+    have dst_lt8: dst < 8 = Nat::le_trans(dst + 1, dst + 2, 8, Nat::le_add_l(dst + 1, 1), dst_b);
+    have s_l = ih_l(
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fm + 1,
+            FSeq(compile_hexpr(r, dst + 1), FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1)))))), e1, m1, post),
+        λ e1 eq1 below1 => {
+            have s_r = ih_r(e1,
+                λ e2 m2 => FCmdStep(site, stack, d, callee_spec, fm,
+                    FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))), e2, m2, post),
+                λ e2 eq2 below2 => {
+                    have e2_dst: (e2(hslot(dst)) = vl) = trans(below2(dst, Nat::le_refl(dst + 1)), eq1);
+                    let vout = eval_op(op, e2(hslot(dst)), e2(hslot(dst + 1)));
+                    have vout_eq: (vout = val) =
+                        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => eval_op(op, x, e2(hslot(dst + 1))), e2_dst),
+                            trans(cong_fn<BitVec(64), BitVec(64)>(λ y => eval_op(op, vl, y), eq2), sym(val_eq)));
+                    have step_b: FCmdStep(site, stack, d, callee_spec, 2,
+                        FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))), e2, m, post) =
+                        hp(env_set(e2, hslot(dst), vout),
+                           trans(env_set_self(e2, hslot(dst), vout), vout_eq),
+                           regs_below_trans(dst, env, e2, env_set(e2, hslot(dst), vout),
+                               regs_below_trans(dst, env, e1, e2, below1, regs_below_mono(dst, dst + 1, Nat::le_add_l(dst, 1), e1, e2, below2)),
+                               regs_below_set(dst, dst_lt8, e2, vout)));
+                    have fm_ge2: 2 <= fm = Nat::add_le_mono(1, fl, 1, fr, hexpr_fuel_ge1(l), hexpr_fuel_ge1(r));
+                    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm, fm_ge2,
+                        FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))), e2, m, post, step_b)
+                });
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fr, fm, le_add_r(fl, fr), compile_hexpr(r, dst + 1), e1, m,
+                λ e2 m2 => FCmdStep(site, stack, d, callee_spec, fm,
+                    FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))), e2, m2, post), s_r)
+        });
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fl, fm + 1,
+        Nat::le_trans(fl, fm, fm + 1, Nat::le_add_l(fl, fr), Nat::le_add_l(fm, 1)),
+        compile_hexpr(l, dst), env, m,
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fm + 1,
+            FSeq(compile_hexpr(r, dst + 1), FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1)))))), e1, m1, post), s_l)
+}
+
+theorem sound_hexpr_index_load<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, b, i: HExpr, dst: Nat, dst_b: dst < 5,
+    vb, vi, val: BitVec(64),
+    in_bounds: vb.add(vi.shift_left(3)).toNat() + 8 <= Nat::pow(2, 47),
+    rd_ok: read_word(site.data, m, vb.add(vi.shift_left(3))) = Some(val),
+    env: Env(), post: Env() → M → Type,
+    ih_b: (p: Env() → M → Type) →
+        ((e1: Env()) → (e1(hslot(dst)) = vb) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(b), compile_hexpr(b, dst), env, m, p),
+    ih_i: (e1: Env()) → (p: Env() → M → Type) →
+        ((e2: Env()) → (e2(hslot(dst + 1)) = vi) → RegsBelowEq(dst + 1, e1, e2) → p(e2, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(i), compile_hexpr(i, dst + 1), e1, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, (hexpr_fuel(b) + hexpr_fuel(i)) + 2,
+        FSeq(compile_hexpr(b, dst), FSeq(compile_hexpr(i, dst + 1), FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))), env, m, post) {
+    let fb = hexpr_fuel(b); let fi = hexpr_fuel(i); let fm = fb + fi;
+    have dst_lt8: dst < 8 = Nat::le_trans(dst + 1, 5, 8, dst_b, trivial);
+    have s_b = ih_b(
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fm + 1,
+            FSeq(compile_hexpr(i, dst + 1), FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1)))), e1, m1, post),
+        λ e1 eq1 below1 => {
+            have s_i = ih_i(e1,
+                λ e2 m2 => FCmdStep(site, stack, d, callee_spec, fm,
+                    FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))), e2, m2, post),
+                λ e2 eq2 below2 => {
+                    have e2_dst: (e2(hslot(dst)) = vb) = trans(below2(dst, Nat::le_refl(dst + 1)), eq1);
+                    have addr_eq: (e2(hslot(dst)).add(e2(hslot(dst + 1)).shift_left(3)) = vb.add(vi.shift_left(3))) =
+                        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => x.add(e2(hslot(dst + 1)).shift_left(3)), e2_dst),
+                            cong_fn<BitVec(64), BitVec(64)>(λ y => vb.add(y.shift_left(3)), eq2));
+                    have step_il: FCmdStep(site, stack, d, callee_spec, 2,
+                        FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))), e2, m, post) =
+                        ⟨hslot_sib_ok(dst, dst_b),
+                         ⟨j(sym(addr_eq), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), in_bounds),
+                          Exists(val, ⟨j(sym(addr_eq), λ a _ => read_word(site.data, m, a) = Some(val), rd_ok),
+                              hp(env_set(e2, hslot(dst), val),
+                                 env_set_self(e2, hslot(dst), val),
+                                 regs_below_trans(dst, env, e2, env_set(e2, hslot(dst), val),
+                                     regs_below_trans(dst, env, e1, e2, below1, regs_below_mono(dst, dst + 1, Nat::le_add_l(dst, 1), e1, e2, below2)),
+                                     regs_below_set(dst, dst_lt8, e2, val)))⟩)⟩⟩;
+                    have fm_ge2: 2 <= fm = Nat::add_le_mono(1, fb, 1, fi, hexpr_fuel_ge1(b), hexpr_fuel_ge1(i));
+                    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm, fm_ge2,
+                        FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))), e2, m, post, step_il)
+                });
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fi, fm, le_add_r(fb, fi), compile_hexpr(i, dst + 1), e1, m,
+                λ e2 m2 => FCmdStep(site, stack, d, callee_spec, fm,
+                    FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))), e2, m2, post), s_i)
+        });
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fb, fm + 1,
+        Nat::le_trans(fb, fm, fm + 1, Nat::le_add_l(fb, fi), Nat::le_add_l(fm, 1)),
+        compile_hexpr(b, dst), env, m,
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, fm + 1,
+            FSeq(compile_hexpr(i, dst + 1), FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1)))), e1, m1, post), s_b)
+}
+
+// O(1) linear chaining of a single `HExpr` step followed by `c_rest` (zero AST doubling in K0!).
+theorem hexpr_seq_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, dst, f_cur, f_rest: Nat, le: f_cur <= f_rest,
+    c_cur, c_rest: FCmd, v: BitVec(64), env: Env(), post: Env() → M → Type,
+    ih: (p: Env() → M → Type) → ((e1: Env()) → (e1(hslot(dst)) = v) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, f_cur, c_cur, env, m, p),
+    k: (e1: Env()) → (e1(hslot(dst)) = v) → RegsBelowEq(dst, env, e1) →
+        FCmdStep(site, stack, d, callee_spec, f_rest, c_rest, e1, m, post)):
+    FCmdStep(site, stack, d, callee_spec, f_rest + 1, FSeq(c_cur, c_rest), env, m, post) {
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, f_cur, f_rest, le, c_cur, env, m,
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f_rest, c_rest, e1, m1, post),
+        ih(λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f_rest, c_rest, e1, m1, post), k))
+}
+
+theorem regs_below_4_extract(dst: Nat, env, e1, e2, e3, e4: Env(), va, vb, vt: BitVec(64),
+    eq1: e1(hslot(dst)) = va, below1: RegsBelowEq(dst, env, e1),
+    eq2: e2(hslot(dst + 1)) = vb, below2: RegsBelowEq(dst + 1, e1, e2),
+    eq3: e3(hslot(dst + 2)) = vt, below3: RegsBelowEq(dst + 2, e2, e3),
+    below4: RegsBelowEq(dst + 3, e3, e4)):
+    (e4(hslot(dst)) = va) ∧ ((e4(hslot(dst + 1)) = vb) ∧ ((e4(hslot(dst + 2)) = vt) ∧ RegsBelowEq(dst, env, e4))) {
+    have e4_0: (e4(hslot(dst)) = va) =
+        trans(below4(dst, Nat::add_le_mono_l(dst, 1, 3, trivial)),
+        trans(below3(dst, Nat::add_le_mono_l(dst, 1, 2, trivial)),
+        trans(below2(dst, Nat::le_refl(dst + 1)), eq1)));
+    have e4_1: (e4(hslot(dst + 1)) = vb) =
+        trans(below4(dst + 1, j(sym(Nat::add_assoc(dst, 1, 1)), λ x _ => x <= dst + 3, Nat::add_le_mono_l(dst, 2, 3, trivial))),
+        trans(below3(dst + 1, j(sym(Nat::add_assoc(dst, 1, 1)), λ x _ => x <= dst + 2, Nat::le_refl(dst + 2))), eq2));
+    have e4_2: (e4(hslot(dst + 2)) = vt) =
+        trans(below4(dst + 2, j(sym(Nat::add_assoc(dst, 2, 1)), λ x _ => x <= dst + 3, Nat::le_refl(dst + 3))), eq3);
+    have b14: RegsBelowEq(dst, env, e4) =
+        regs_below_trans(dst, env, e3, e4,
+            regs_below_trans(dst, env, e2, e3,
+                regs_below_trans(dst, env, e1, e2, below1, regs_below_mono(dst, dst + 1, Nat::le_add_l(dst, 1), e1, e2, below2)),
+                regs_below_mono(dst, dst + 2, Nat::le_add_l(dst, 2), e2, e3, below3)),
+            regs_below_mono(dst, dst + 3, Nat::le_add_l(dst, 3), e3, e4, below4));
+    ⟨e4_0, ⟨e4_1, ⟨e4_2, b14⟩⟩⟩
+}
+
+// Generic 4-expression sequencing lemma over opaque `FCmd`s & opaque fuels
+// (1x linear via `hexpr_seq_step` — zero exponential AST duplication in K0!).
+theorem sound_hexpr_eval4_opaque<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, dst: Nat, fa, fb, ft, ff: Nat,
+    fa1: 1 <= fa, fb1: 1 <= fb, ft1: 1 <= ft, ff1: 1 <= ff,
+    ca, cb, ct, cf, c_fin: FCmd,
+    va, vb, vt, vf: BitVec(64), env: Env(), post: Env() → M → Type,
+    ih_a: (p: Env() → M → Type) → ((e1: Env()) → (e1(hslot(dst)) = va) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, fa, ca, env, m, p),
+    ih_b: (e1: Env()) → (p: Env() → M → Type) → ((e2: Env()) → (e2(hslot(dst + 1)) = vb) → RegsBelowEq(dst + 1, e1, e2) → p(e2, m)) →
+        FCmdStep(site, stack, d, callee_spec, fb, cb, e1, m, p),
+    ih_t: (e2: Env()) → (p: Env() → M → Type) → ((e3: Env()) → (e3(hslot(dst + 2)) = vt) → RegsBelowEq(dst + 2, e2, e3) → p(e3, m)) →
+        FCmdStep(site, stack, d, callee_spec, ft, ct, e2, m, p),
+    ih_f: (e3: Env()) → (p: Env() → M → Type) → ((e4: Env()) → (e4(hslot(dst + 3)) = vf) → RegsBelowEq(dst + 3, e3, e4) → p(e4, m)) →
+        FCmdStep(site, stack, d, callee_spec, ff, cf, e3, m, p),
+    h_fin: (e4: Env()) → (e4(hslot(dst)) = va) → (e4(hslot(dst + 1)) = vb) →
+        (e4(hslot(dst + 2)) = vt) → (e4(hslot(dst + 3)) = vf) →
+        RegsBelowEq(dst, env, e4) →
+        FCmdStep(site, stack, d, callee_spec, 2, c_fin, e4, m, post)):
+    FCmdStep(site, stack, d, callee_spec, (fa + (fb + (ft + ff))) + 4,
+        FSeq(ca, FSeq(cb, FSeq(ct, FSeq(cf, c_fin)))), env, m, post) {
+    let fm = fa + (fb + (ft + ff));
+    have fm_ge2: 2 <= fm =
+        Nat::le_trans(2, 1 + (1 + (1 + 1)), fm, trivial,
+            Nat::add_le_mono(1, fa, 1 + (1 + 1), fb + (ft + ff), fa1,
+                Nat::add_le_mono(1, fb, 1 + 1, ft + ff, fb1,
+                    Nat::add_le_mono(1, ft, 1, ff, ft1, ff1))));
+    have fa_le: fa <= fm + 3 = Nat::le_trans(fa, fm, fm + 3, Nat::le_add_l(fa, fb + (ft + ff)), Nat::le_add_l(fm, 3));
+    have fb_le: fb <= fm + 2 = Nat::le_trans(fb, fm, fm + 2, Nat::le_trans(fb, fb + (ft + ff), fm, Nat::le_add_l(fb, ft + ff), le_add_r(fa, fb + (ft + ff))), Nat::le_add_l(fm, 2));
+    have ft_le: ft <= fm + 1 = Nat::le_trans(ft, fm, fm + 1, Nat::le_trans(ft, ft + ff, fm, Nat::le_add_l(ft, ff), Nat::le_trans(ft + ff, fb + (ft + ff), fm, le_add_r(fb, ft + ff), le_add_r(fa, fb + (ft + ff)))), Nat::le_add_l(fm, 1));
+    have ff_le: ff <= fm = Nat::le_trans(ff, ft + ff, fm, le_add_r(ft, ff), Nat::le_trans(ft + ff, fb + (ft + ff), fm, le_add_r(fb, ft + ff), le_add_r(fa, fb + (ft + ff))));
+    hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, dst, fa, fm + 3, fa_le,
+        ca, FSeq(cb, FSeq(ct, FSeq(cf, c_fin))), va, env, post, ih_a,
+        λ e1 eq1 below1 =>
+            hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, dst + 1, fb, fm + 2, fb_le,
+                cb, FSeq(ct, FSeq(cf, c_fin)), vb, e1, post, ih_b(e1),
+                λ e2 eq2 below2 =>
+                    hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, dst + 2, ft, fm + 1, ft_le,
+                        ct, FSeq(cf, c_fin), vt, e2, post, ih_t(e2),
+                        λ e3 eq3 below3 =>
+                            hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, dst + 3, ff, fm, ff_le,
+                                cf, c_fin, vf, e3, post, ih_f(e3),
+                                λ e4 eq4 below4 => {
+                                    let ex = regs_below_4_extract(dst, env, e1, e2, e3, e4, va, vb, vt, eq1, below1, eq2, below2, eq3, below3, below4);
+                                    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm, fm_ge2,
+                                        c_fin, e4, m, post, h_fin(e4, ex.left, ex.right.left, ex.right.right.left, eq4, ex.right.right.right))
+                                }))))
+}
+
+theorem sound_hexpr_select_eq_fin<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    m: M, dst: Nat, dst_b: dst + 3 < 8,
+    va, vb, vt, vf, val: BitVec(64),
+    val_eq: val = match va.eq_bit(vb) { True => vt, False => vf },
+    env, e4: Env(), post: Env() → M → Type,
+    e4_0: e4(hslot(dst)) = va, e4_1: e4(hslot(dst + 1)) = vb,
+    e4_2: e4(hslot(dst + 2)) = vt, e4_3: e4(hslot(dst + 3)) = vf,
+    b14: RegsBelowEq(dst, env, e4),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, 2,
+        FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))),
+        e4, m, post) {
+    have dst_lt8: dst < 8 = Nat::le_trans(dst + 1, (dst + 3) + 1, 8, Nat::add_le_mono_r(1, dst, dst + 3, Nat::le_add_l(dst, 3)), dst_b);
+    let vout = match e4(hslot(dst)).eq_bit(e4(hslot(dst + 1))) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) };
+    have vout_eq: (vout = val) =
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match x.eq_bit(e4(hslot(dst + 1))) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) }, e4_0),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.eq_bit(x) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) }, e4_1),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.eq_bit(vb) { True => x, False => e4(hslot(dst + 3)) }, e4_2),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.eq_bit(vb) { True => vt, False => x }, e4_3), sym(val_eq)))));
+    hp(env_set(e4, hslot(dst), vout),
+       trans(env_set_self(e4, hslot(dst), vout), vout_eq),
+       regs_below_trans(dst, env, e4, env_set(e4, hslot(dst), vout), b14, regs_below_set(dst, dst_lt8, e4, vout)))
+}
+
+theorem sound_hexpr_select_lt_fin<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    m: M, dst: Nat, dst_b: dst + 3 < 8,
+    va, vb, vt, vf, val: BitVec(64),
+    val_eq: val = match va.borrow_sub_bit(vb) { True => vt, False => vf },
+    env, e4: Env(), post: Env() → M → Type,
+    e4_0: e4(hslot(dst)) = va, e4_1: e4(hslot(dst + 1)) = vb,
+    e4_2: e4(hslot(dst + 2)) = vt, e4_3: e4(hslot(dst + 3)) = vf,
+    b14: RegsBelowEq(dst, env, e4),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, 2,
+        FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))),
+        e4, m, post) {
+    have dst_lt8: dst < 8 = Nat::le_trans(dst + 1, (dst + 3) + 1, 8, Nat::add_le_mono_r(1, dst, dst + 3, Nat::le_add_l(dst, 3)), dst_b);
+    let vout = match e4(hslot(dst)).borrow_sub_bit(e4(hslot(dst + 1))) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) };
+    have vout_eq: (vout = val) =
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match x.borrow_sub_bit(e4(hslot(dst + 1))) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) }, e4_0),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.borrow_sub_bit(x) { True => e4(hslot(dst + 2)), False => e4(hslot(dst + 3)) }, e4_1),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.borrow_sub_bit(vb) { True => x, False => e4(hslot(dst + 3)) }, e4_2),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => match va.borrow_sub_bit(vb) { True => vt, False => x }, e4_3), sym(val_eq)))));
+    hp(env_set(e4, hslot(dst), vout),
+       trans(env_set_self(e4, hslot(dst), vout), vout_eq),
+       regs_below_trans(dst, env, e4, env_set(e4, hslot(dst), vout), b14, regs_below_set(dst, dst_lt8, e4, vout)))
+}
+
+theorem sound_hexpr_select_eq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, a, b, t, f: HExpr, dst: Nat, dst_b: dst + 3 < 8,
+    va, vb, vt, vf, val: BitVec(64),
+    val_eq: val = match va.eq_bit(vb) { True => vt, False => vf },
+    env: Env(), post: Env() → M → Type,
+    ih_a: (p: Env() → M → Type) → ((e1: Env()) → (e1(hslot(dst)) = va) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a), compile_hexpr(a, dst), env, m, p),
+    ih_b: (e1: Env()) → (p: Env() → M → Type) → ((e2: Env()) → (e2(hslot(dst + 1)) = vb) → RegsBelowEq(dst + 1, e1, e2) → p(e2, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(b), compile_hexpr(b, dst + 1), e1, m, p),
+    ih_t: (e2: Env()) → (p: Env() → M → Type) → ((e3: Env()) → (e3(hslot(dst + 2)) = vt) → RegsBelowEq(dst + 2, e2, e3) → p(e3, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(t), compile_hexpr(t, dst + 2), e2, m, p),
+    ih_f: (e3: Env()) → (p: Env() → M → Type) → ((e4: Env()) → (e4(hslot(dst + 3)) = vf) → RegsBelowEq(dst + 3, e3, e4) → p(e4, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(f), compile_hexpr(f, dst + 3), e3, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4,
+        FSeq(compile_hexpr(a, dst), FSeq(compile_hexpr(b, dst + 1), FSeq(compile_hexpr(t, dst + 2), FSeq(compile_hexpr(f, dst + 3),
+            FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))), env, m, post) {
+    sound_hexpr_eval4_opaque(site, stack, d, callee_spec, spec_weaken, m, dst,
+        hexpr_fuel(a), hexpr_fuel(b), hexpr_fuel(t), hexpr_fuel(f),
+        hexpr_fuel_ge1(a), hexpr_fuel_ge1(b), hexpr_fuel_ge1(t), hexpr_fuel_ge1(f),
+        compile_hexpr(a, dst), compile_hexpr(b, dst + 1), compile_hexpr(t, dst + 2), compile_hexpr(f, dst + 3),
+        FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))),
+        va, vb, vt, vf, env, post, ih_a, ih_b, ih_t, ih_f,
+        λ e4 e4_0 e4_1 e4_2 e4_3 b14 =>
+            sound_hexpr_select_eq_fin(site, stack, d, callee_spec, m, dst, dst_b, va, vb, vt, vf, val, val_eq, env, e4, post, e4_0, e4_1, e4_2, e4_3, b14, hp))
+}
+
+theorem sound_hexpr_select_lt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    m: M, a, b, t, f: HExpr, dst: Nat, dst_b: dst + 3 < 8,
+    va, vb, vt, vf, val: BitVec(64),
+    val_eq: val = match va.borrow_sub_bit(vb) { True => vt, False => vf },
+    env: Env(), post: Env() → M → Type,
+    ih_a: (p: Env() → M → Type) → ((e1: Env()) → (e1(hslot(dst)) = va) → RegsBelowEq(dst, env, e1) → p(e1, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(a), compile_hexpr(a, dst), env, m, p),
+    ih_b: (e1: Env()) → (p: Env() → M → Type) → ((e2: Env()) → (e2(hslot(dst + 1)) = vb) → RegsBelowEq(dst + 1, e1, e2) → p(e2, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(b), compile_hexpr(b, dst + 1), e1, m, p),
+    ih_t: (e2: Env()) → (p: Env() → M → Type) → ((e3: Env()) → (e3(hslot(dst + 2)) = vt) → RegsBelowEq(dst + 2, e2, e3) → p(e3, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(t), compile_hexpr(t, dst + 2), e2, m, p),
+    ih_f: (e3: Env()) → (p: Env() → M → Type) → ((e4: Env()) → (e4(hslot(dst + 3)) = vf) → RegsBelowEq(dst + 3, e3, e4) → p(e4, m)) →
+        FCmdStep(site, stack, d, callee_spec, hexpr_fuel(f), compile_hexpr(f, dst + 3), e3, m, p),
+    hp: (env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)):
+    FCmdStep(site, stack, d, callee_spec, (hexpr_fuel(a) + (hexpr_fuel(b) + (hexpr_fuel(t) + hexpr_fuel(f)))) + 4,
+        FSeq(compile_hexpr(a, dst), FSeq(compile_hexpr(b, dst + 1), FSeq(compile_hexpr(t, dst + 2), FSeq(compile_hexpr(f, dst + 3),
+            FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))), env, m, post) {
+    sound_hexpr_eval4_opaque(site, stack, d, callee_spec, spec_weaken, m, dst,
+        hexpr_fuel(a), hexpr_fuel(b), hexpr_fuel(t), hexpr_fuel(f),
+        hexpr_fuel_ge1(a), hexpr_fuel_ge1(b), hexpr_fuel_ge1(t), hexpr_fuel_ge1(f),
+        compile_hexpr(a, dst), compile_hexpr(b, dst + 1), compile_hexpr(t, dst + 2), compile_hexpr(f, dst + 3),
+        FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))),
+        va, vb, vt, vf, env, post, ih_a, ih_b, ih_t, ih_f,
+        λ e4 e4_0 e4_1 e4_2 e4_3 b14 =>
+            sound_hexpr_select_lt_fin(site, stack, d, callee_spec, m, dst, dst_b, va, vb, vt, vf, val, val_eq, env, e4, post, e4_0, e4_1, e4_2, e4_3, b14, hp))
+}
+
+// Main Zero-Clobber Expression Soundness Theorem:
+// Compiling `e` at register depth `dst` evaluates to exact `val` in `hslot(dst)`,
+// leaves ALL registers `< dst` strictly untouched, and leaves memory untouched!
+theorem compile_hexpr_sound<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    locals_small: locals <= 16,
+    room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    henv: HEnv(), m: M, h_fr: HFrameRel(stack, d, locals, henv, m),
+    e: HExpr):
+    (dst: Nat) → (val: BitVec(64)) → (env: Env()) → (post: Env() → M → Type) →
+    HExprEval(site.data, locals, henv, m, e, dst, val) →
+    ((env2: Env()) → (env2(hslot(dst)) = val) → RegsBelowEq(dst, env, env2) → post(env2, m)) →
+    FCmdStep(site, stack, d, callee_spec, hexpr_fuel(e), compile_hexpr(e, dst), env, m, post) {
+    match e {
+        HConst(v) => λ dst val env post hev hp =>
+            hp(env_set(env, hslot(dst), v),
+               trans(env_set_self(env, hslot(dst), v), sym(hev.right)),
+               regs_below_set(dst, hev.left, env, v)),
+        HVar(k) => λ dst val env post hev hp => {
+            have k16: k < 16 = Nat::le_trans(k + 1, locals, 16, hev.right.left, locals_small);
+            have rk: (d + 8 * k) + 8 <= stack.size =
+                Nat::le_trans((d + 8 * k) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, k, locals, hev.right.left), room);
+            ⟨k16, ⟨rk, Exists(henv(k), ⟨h_fr(k, hev.right.left),
+                hp(env_set(env, hslot(dst), henv(k)),
+                   trans(env_set_self(env, hslot(dst), henv(k)), sym(hev.right.right)),
+                   regs_below_set(dst, hev.left, env, henv(k)))⟩)⟩⟩
+        },
+        HShiftImm(op, a, amt) => λ dst val env post hev hp =>
+            sound_hexpr_shift(site, stack, d, locals, callee_spec, spec_weaken, m, op, a, amt,
+                dst, hev.left, hev.right.witness, val, hev.right.proof.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a,
+                    dst, hev.right.witness, env, p, hev.right.proof.left, h_cont), hp),
+        HLoad(a) => λ dst val env post hev hp =>
+            sound_hexpr_load(site, stack, d, locals, callee_spec, spec_weaken, m, a,
+                dst, hev.left, hev.right.witness, val, hev.right.proof.right.left, hev.right.proof.right.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a,
+                    dst, hev.right.witness, env, p, hev.right.proof.left, h_cont), hp),
+        HBin(op, l, r) => λ dst val env post hev hp =>
+            sound_hexpr_bin(site, stack, d, locals, callee_spec, spec_weaken, m, op, l, r,
+                dst, hev.left, hev.right.witness, hev.right.proof.witness, val, hev.right.proof.proof.right.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, l,
+                    dst, hev.right.witness, env, p, hev.right.proof.proof.left, h_cont),
+                λ e1 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, r,
+                    dst + 1, hev.right.proof.witness, e1, p, hev.right.proof.proof.right.left, h_cont), hp),
+        HIndexLoad(b, i) => λ dst val env post hev hp =>
+            sound_hexpr_index_load(site, stack, d, locals, callee_spec, spec_weaken, m, b, i,
+                dst, hev.left, hev.right.witness, hev.right.proof.witness, val,
+                hev.right.proof.proof.right.right.left, hev.right.proof.proof.right.right.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, b,
+                    dst, hev.right.witness, env, p, hev.right.proof.proof.left, h_cont),
+                λ e1 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, i,
+                    dst + 1, hev.right.proof.witness, e1, p, hev.right.proof.proof.right.left, h_cont), hp),
+        HSelectEq(a, b, t, f) => λ dst val env post hev hp =>
+            sound_hexpr_select_eq(site, stack, d, locals, callee_spec, spec_weaken, m, a, b, t, f,
+                dst, hev.left, hev.right.witness, hev.right.proof.witness, hev.right.proof.proof.witness, hev.right.proof.proof.proof.witness,
+                val, hev.right.proof.proof.proof.proof.right.right.right.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a,
+                    dst, hev.right.witness, env, p, hev.right.proof.proof.proof.proof.left, h_cont),
+                λ e1 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, b,
+                    dst + 1, hev.right.proof.witness, e1, p, hev.right.proof.proof.proof.proof.right.left, h_cont),
+                λ e2 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, t,
+                    dst + 2, hev.right.proof.proof.witness, e2, p, hev.right.proof.proof.proof.proof.right.right.left, h_cont),
+                λ e3 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, f,
+                    dst + 3, hev.right.proof.proof.proof.witness, e3, p, hev.right.proof.proof.proof.proof.right.right.right.left, h_cont), hp),
+        HSelectLt(a, b, t, f) => λ dst val env post hev hp =>
+            sound_hexpr_select_lt(site, stack, d, locals, callee_spec, spec_weaken, m, a, b, t, f,
+                dst, hev.left, hev.right.witness, hev.right.proof.witness, hev.right.proof.proof.witness, hev.right.proof.proof.proof.witness,
+                val, hev.right.proof.proof.proof.proof.right.right.right.right, env, post,
+                λ p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a,
+                    dst, hev.right.witness, env, p, hev.right.proof.proof.proof.proof.left, h_cont),
+                λ e1 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, b,
+                    dst + 1, hev.right.proof.witness, e1, p, hev.right.proof.proof.proof.proof.right.left, h_cont),
+                λ e2 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, t,
+                    dst + 2, hev.right.proof.proof.witness, e2, p, hev.right.proof.proof.proof.proof.right.right.left, h_cont),
+                λ e3 p h_cont => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, f,
+                    dst + 3, hev.right.proof.proof.proof.witness, e3, p, hev.right.proof.proof.proof.proof.right.right.right.left, h_cont), hp),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. High-Level Structured Commands (`HCmd`), Compositional `HCall*`, and `compile_hcmd_sound`
+
+inductive HCmd {
+    HNop,
+    HSet(dst: Nat, val: HExpr),
+    HStore(base: HExpr, val: HExpr),
+    HSeq(first: HCmd, second: HCmd),
+    HIfNz(cond: HExpr, then_cmd: HCmd, else_cmd: HCmd),
+    HWhileNz(cond: HExpr, body: HCmd),
+    HCall1(dst: Nat, target: Nat, a0: HExpr),
+    HCall2(dst: Nat, target: Nat, a0: HExpr, a1: HExpr),
+    HCall3(dst: Nat, target: Nat, a0: HExpr, a1: HExpr, a2: HExpr),
+}
+
+fn hseq(xs: List<HCmd>) → HCmd {
+    match xs {
+        Nil => HNop,
+        Cons(x, rest) => match rest {
+            Nil => x,
+            Cons(_, _) => HSeq(x, hseq(rest)),
+        },
+    }
+}
+
+fn compile_hcmd(c: HCmd) → FCmd {
+    match c {
+        HNop => FBase(CNop),
+        HSet(k, e) => FSeq(compile_hexpr(e, 0), FSpill(S0, k)),
+        HStore(b, v) =>
+            FSeq(compile_hexpr(b, 0),
+            FSeq(compile_hexpr(v, 1),
+                 FBase(CStore(S0, S1)))),
+        HSeq(c1, c2) => FSeq(compile_hcmd(c1), compile_hcmd(c2)),
+        HIfNz(cond, t, e) =>
+            FSeq(compile_hexpr(cond, 0),
+                 FIfNz(S0, compile_hcmd(t), compile_hcmd(e))),
+        HWhileNz(cond, body) =>
+            FSeq(compile_hexpr(cond, 0),
+                 FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0)))),
+        HCall1(dst, tgt, a0) =>
+            FSeq(compile_hexpr(a0, 0),
+            FSeq(FCall(tgt),
+                 FSpill(S0, dst))),
+        HCall2(dst, tgt, a0, a1) =>
+            FSeq(compile_hexpr(a0, 0),
+            FSeq(compile_hexpr(a1, 1),
+            FSeq(FCall(tgt),
+                 FSpill(S0, dst)))),
+        HCall3(dst, tgt, a0, a1, a2) =>
+            FSeq(compile_hexpr(a0, 0),
+            FSeq(compile_hexpr(a1, 1),
+            FSeq(compile_hexpr(a2, 2),
+            FSeq(FCall(tgt),
+                 FSpill(S0, dst))))),
+    }
+}
+
+// High-level callee specification: takes `(target, args_env, m_pushed, hpost)`
+// where `args_env` holds arguments in `S0..S2`, and guarantees return value in
+// `S0` + `StackAboveEq(d)` (callee never corrupts caller's frame!) + `hpost`.
+// Note: we parameterize `HStep` directly over `callee_spec` satisfying
+// `StackAboveEq(d)` framing so `compile_hcmd_sound` works seamlessly with ANY
+// `compile_c0_fn_callee` / `compile_hfn_callee`!
+fn HStep<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    fuel: Nat, cmd: HCmd, henv: HEnv(), m: M,
+    post: HEnv() → M → Type) → Type {
+    match fuel {
+        Zero => logic::False,
+        Succ(f) => match cmd {
+            HNop => post(henv, m),
+            HSet(k, e) =>
+                (k < locals) ∧
+                Exists<BitVec(64)>(λ v =>
+                    HExprEval(site.data, locals, henv, m, e, 0, v) ∧
+                    post(henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)))),
+            HStore(b, v) =>
+                Exists<BitVec(64)>(λ addr => Exists<BitVec(64)>(λ val =>
+                    HExprEval(site.data, locals, henv, m, b, 0, addr) ∧
+                    (HExprEval(site.data, locals, henv, m, v, 1, val) ∧
+                     (stack.writes.writable(m, addr, 8) ∧
+                      ((site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val)))) ∧
+                       (StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))) ∧
+                        post(henv, stack.writes.store(m, addr, word_bytes(val))))))))),
+            HSeq(c1, c2) =>
+                HStep(site, stack, d, locals, callee_spec, f, c1, henv, m, λ h1 m1 =>
+                    HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, post)),
+            HIfNz(cond, t, e) =>
+                Exists<BitVec(64)>(λ vc =>
+                    HExprEval(site.data, locals, henv, m, cond, 0, vc) ∧
+                    match is_zero_bits(64, vc) {
+                        False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, post),
+                        True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, post),
+                    }),
+            HWhileNz(cond, body) =>
+                Exists<BitVec(64)>(λ vc =>
+                    HExprEval(site.data, locals, henv, m, cond, 0, vc) ∧
+                    match is_zero_bits(64, vc) {
+                        True => post(henv, m),
+                        False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m, λ h1 m1 =>
+                            HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, post)),
+                    }),
+            HCall1(dst, tgt, a0) =>
+                (dst < locals) ∧ ((8 <= d) ∧
+                Exists<BitVec(64)>(λ v0 =>
+                    HExprEval(site.data, locals, henv, m, a0, 0, v0) ∧
+                    ((env_c: Env()) → (env_c(S0) = v0) → (ret_addr: BitVec(64)) →
+                        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                                post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))))),
+            HCall2(dst, tgt, a0, a1) =>
+                (dst < locals) ∧ ((8 <= d) ∧
+                Exists<BitVec(64)>(λ v0 => Exists<BitVec(64)>(λ v1 =>
+                    HExprEval(site.data, locals, henv, m, a0, 0, v0) ∧
+                    (HExprEval(site.data, locals, henv, m, a1, 1, v1) ∧
+                     ((env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (ret_addr: BitVec(64)) →
+                         callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                             λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                                 post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))))))),
+            HCall3(dst, tgt, a0, a1, a2) =>
+                (dst < locals) ∧ ((8 <= d) ∧
+                Exists<BitVec(64)>(λ v0 => Exists<BitVec(64)>(λ v1 => Exists<BitVec(64)>(λ v2 =>
+                    HExprEval(site.data, locals, henv, m, a0, 0, v0) ∧
+                    (HExprEval(site.data, locals, henv, m, a1, 1, v1) ∧
+                    (HExprEval(site.data, locals, henv, m, a2, 2, v2) ∧
+                     ((env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (ret_addr: BitVec(64)) →
+                         callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                             λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                                 post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))))))))),
+        },
+    }
+}
+
+// Explicit fuel upper bound translating `HStep` fuel to `FCmdStep` fuel
+// (constants on the right and `fuel` on the right of `*` so `hcmd_fuel(Succ(f), c)`
+// reduces definitionally to `Succ^k(...)`!)
+fn hcmd_fuel_unit(c: HCmd) → Nat {
+    match c {
+        HNop => 2,
+        HSet(_, e) => hexpr_fuel(e) + 2,
+        HStore(b, v) => (hexpr_fuel(b) + hexpr_fuel(v)) + 4,
+        HSeq(c1, c2) => (hcmd_fuel_unit(c1) + hcmd_fuel_unit(c2)) + 2,
+        HIfNz(cond, t, e) => (hexpr_fuel(cond) + (hcmd_fuel_unit(t) + hcmd_fuel_unit(e))) + 3,
+        HWhileNz(cond, body) => (hexpr_fuel(cond) + hcmd_fuel_unit(body)) + 4,
+        HCall1(_, _, a0) => hexpr_fuel(a0) + 4,
+        HCall2(_, _, a0, a1) => (hexpr_fuel(a0) + hexpr_fuel(a1)) + 5,
+        HCall3(_, _, a0, a1, a2) => (hexpr_fuel(a0) + (hexpr_fuel(a1) + hexpr_fuel(a2))) + 6,
+    }
+}
+
+fn hcmd_fuel(fuel: Nat, c: HCmd) → Nat {
+    hcmd_fuel_unit(c) * fuel
+}
+
+// Fused monotonicity + postcondition weakening (avoids 2x AST duplication in K0!).
+theorem fcmd_mono_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f1, f2: Nat, le: f1 <= f2, fc: FCmd, env: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    h: FCmdStep(site, stack, d, callee_spec, f1, fc, env, m, p1)):
+    FCmdStep(site, stack, d, callee_spec, f2, fc, env, m, p2) {
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, f1, f2, le, fc, env, m, p2,
+        fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f1, fc, env, m, p1, p2, imp, h))
+}
+
+fn HCmdPost<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals: Nat, m: M, post: HEnv() → M → Type,
+    env2: Env(), m2: M) → Type {
+    Exists<HEnv()>(λ henv2 =>
+        HFrameRel(stack, d, locals, henv2, m2) ∧
+        (StackAboveEq(stack, d + 8 * locals, m, m2) ∧ post(henv2, m2)))
+}
+
+// Inner cond + recursive-loop step of `hwhile_loop_step` (opaque `c_loop`, `f_rem`, `f_inner` -> O(1) in K0!).
+theorem hwhile_cond_rec<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    cond: HExpr, c_loop: FCmd, f_rem, f_inner: Nat,
+    fc_le: hexpr_fuel(cond) <= f_inner,
+    rec_le: f_rem + 1 <= f_inner + 1,
+    m, m1: M, h1: HEnv(), e1: Env(), vc2: BitVec(64), post: HEnv() → M → Type,
+    fr1: HFrameRel(stack, d, locals, h1, m1),
+    ab1: StackAboveEq(stack, d + 8 * locals, m, m1),
+    ev2: HExprEval<M>(site.data, locals, h1, m1, cond, 0, vc2),
+    h_rec: (e2: Env()) → (e2(S0) = vc2) →
+        FCmdStep(site, stack, d, callee_spec, f_rem + 1, c_loop, e2, m1, HCmdPost(stack, d, locals, m1, post))):
+    FCmdStep(site, stack, d, callee_spec, f_inner, compile_hexpr(cond, 0), e1, m1,
+        λ e2 m2 => FCmdStep(site, stack, d, callee_spec, f_inner + 1, c_loop, e2, m2, HCmdPost(stack, d, locals, m, post))) {
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, hexpr_fuel(cond), f_inner, fc_le, compile_hexpr(cond, 0), e1, m1,
+        λ e2 m2 => FCmdStep(site, stack, d, callee_spec, f_inner + 1, c_loop, e2, m2, HCmdPost(stack, d, locals, m, post)),
+        compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, h1, m1, fr1, cond,
+            0, vc2, e1,
+            λ e2 m2 => FCmdStep(site, stack, d, callee_spec, f_inner + 1, c_loop, e2, m2, HCmdPost(stack, d, locals, m, post)),
+            ev2,
+            λ e2 eq2 _ =>
+                fcmd_mono_weaken(site, stack, d, callee_spec, spec_weaken, f_rem + 1, f_inner + 1, rec_le,
+                    c_loop, e2, m1, HCmdPost(stack, d, locals, m1, post), HCmdPost(stack, d, locals, m, post),
+                    λ e3 m3 ex3 => Exists(ex3.witness, ⟨ex3.proof.left, ⟨stack_above_trans(stack, d + 8 * locals, m, m1, m3, ab1, ex3.proof.right.left), ex3.proof.right.right⟩⟩),
+                    h_rec(e2, eq2))))
+}
+
+// Pure arithmetic bounds for `hwhile_loop_sound` (checked once, zero `Site`/`FCmdStep` overhead!).
+theorem hwhile_fuel_bounds(cond: HExpr, body: HCmd, f: Nat):
+    (hcmd_fuel(Succ(f), body) <= hcmd_fuel(f, HWhileNz(cond, body)) + ((hexpr_fuel(cond) + hcmd_fuel_unit(body)) + 3)) ∧
+    ((hexpr_fuel(cond) <= hcmd_fuel(f, HWhileNz(cond, body)) + ((hexpr_fuel(cond) + hcmd_fuel_unit(body)) + 3)) ∧
+     (hcmd_fuel(f, HWhileNz(cond, body)) + 1 <= (hcmd_fuel(f, HWhileNz(cond, body)) + ((hexpr_fuel(cond) + hcmd_fuel_unit(body)) + 3)) + 1)) {
+    let u = hcmd_fuel_unit(HWhileNz(cond, body));
+    let u_b = hcmd_fuel_unit(body);
+    let fc = hexpr_fuel(cond);
+    let f_rem = hcmd_fuel(f, HWhileNz(cond, body));
+    let f_inner = f_rem + ((fc + u_b) + 3);
+    have u_b_le: u_b <= u = Nat::le_trans(u_b, fc + u_b, (fc + u_b) + 4, le_add_r(fc, u_b), Nat::le_add_l(fc + u_b, 4));
+    have fb_le: hcmd_fuel(Succ(f), body) <= f_inner =
+        Nat::add_le_mono(u_b * f, f_rem, u_b, (fc + u_b) + 3,
+            Nat::mul_le_mono_r(f, u_b, u, u_b_le),
+            Nat::le_trans(u_b, fc + u_b, (fc + u_b) + 3, le_add_r(fc, u_b), Nat::le_add_l(fc + u_b, 3)));
+    have fc_le: fc <= f_inner =
+        Nat::le_trans(fc, (fc + u_b) + 3, f_inner,
+            Nat::le_trans(fc, fc + u_b, (fc + u_b) + 3, Nat::le_add_l(fc, u_b), Nat::le_add_l(fc + u_b, 3)),
+            le_add_r(f_rem, (fc + u_b) + 3));
+    have rec_le: f_rem + 1 <= f_inner + 1 = Nat::add_le_mono_r(1, f_rem, f_inner, Nat::le_add_l(f_rem, (fc + u_b) + 3));
+    ⟨fb_le, ⟨fc_le, rec_le⟩⟩
+}
+
+// Non-recursive step helper for `hwhile_loop_sound` over opaque fuels & `c_body`!
+theorem hwhile_loop_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    cond: HExpr, c_body: FCmd,
+    f_b, f_rem, f_inner: Nat,
+    fb_le: f_b <= f_inner, fc_le: hexpr_fuel(cond) <= f_inner, rec_le: f_rem + 1 <= f_inner + 1,
+    m: M, env: Env(), post: HEnv() → M → Type,
+    nxt_pred: HEnv() → M → Type,
+    s_b: FCmdStep(site, stack, d, callee_spec, f_b, c_body, env, m, HCmdPost(stack, d, locals, m, nxt_pred)),
+    ih_nxt: (h1: HEnv()) → (m1: M) → HFrameRel(stack, d, locals, h1, m1) → nxt_pred(h1, m1) →
+        Exists<BitVec(64)>(λ vc2 =>
+            HExprEval<M>(site.data, locals, h1, m1, cond, 0, vc2) ∧
+            ((e2: Env()) → (e2(S0) = vc2) →
+                FCmdStep(site, stack, d, callee_spec, f_rem + 1,
+                    FWhileNz(S0, FSeq(c_body, compile_hexpr(cond, 0))), e2, m1,
+                    HCmdPost(stack, d, locals, m1, post))))):
+    FCmdStep(site, stack, d, callee_spec, f_inner + 1,
+        FSeq(c_body, compile_hexpr(cond, 0)), env, m,
+        λ env1 m1 => FCmdStep(site, stack, d, callee_spec, f_inner + 1,
+            FWhileNz(S0, FSeq(c_body, compile_hexpr(cond, 0))), env1, m1,
+            HCmdPost(stack, d, locals, m, post))) {
+    fcmd_mono_weaken(site, stack, d, callee_spec, spec_weaken, f_b, f_inner, fb_le, c_body, env, m,
+        HCmdPost(stack, d, locals, m, nxt_pred),
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f_inner, compile_hexpr(cond, 0), e1, m1,
+            λ e2 m2 => FCmdStep(site, stack, d, callee_spec, f_inner + 1, FWhileNz(S0, FSeq(c_body, compile_hexpr(cond, 0))), e2, m2, HCmdPost(stack, d, locals, m, post))),
+        λ e1 m1 ex1 => {
+            let un = ih_nxt(ex1.witness, m1, ex1.proof.left, ex1.proof.right.right);
+            hwhile_cond_rec(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                cond, FWhileNz(S0, FSeq(c_body, compile_hexpr(cond, 0))), f_rem, f_inner, fc_le, rec_le,
+                m, m1, ex1.witness, e1, un.witness, post,
+                ex1.proof.left, ex1.proof.right.left, un.proof.left, un.proof.right)
+        }, s_b)
+}
+
+// Generic branch dispatcher for `FWhileNz(S0, c_body)` over opaque `P_t`, `P_f`, `c_body`!
+theorem fwhile_branch_eq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d: Nat, callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    f_step: Nat, c_body: FCmd, env: Env(), m: M, vc: BitVec(64),
+    eq0: env(S0) = vc,
+    P_t, P_f: Type, post: Env() → M → Type,
+    h_br: match is_zero_bits(64, vc) { True => P_t, False => P_f },
+    on_t: P_t → post(env, m),
+    on_f: P_f → FCmdStep(site, stack, d, callee_spec, f_step, c_body, env, m,
+        λ env1 m1 => FCmdStep(site, stack, d, callee_spec, f_step, FWhileNz(S0, c_body), env1, m1, post))):
+    FCmdStep(site, stack, d, callee_spec, f_step + 1, FWhileNz(S0, c_body), env, m, post) {
+    j(sym(eq0), λ x _ => match is_zero_bits(64, x) {
+        True => post(env, m),
+        False => FCmdStep(site, stack, d, callee_spec, f_step, c_body, env, m,
+            λ env1 m1 => FCmdStep(site, stack, d, callee_spec, f_step, FWhileNz(S0, c_body), env1, m1, post)),
+    },
+    match is_zero_bits(64, vc) as λ b =>
+        (match b { True => P_t, False => P_f }) →
+        (match b {
+            True => post(env, m),
+            False => FCmdStep(site, stack, d, callee_spec, f_step, c_body, env, m,
+                λ env1 m1 => FCmdStep(site, stack, d, callee_spec, f_step, FWhileNz(S0, c_body), env1, m1, post)),
+        }) {
+        True => on_t,
+        False => on_f,
+    }(h_br))
+}
+
+// Helper for `HWhileNz`: body + cond inside `FWhileNz`!
+theorem hwhile_loop_sound<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    locals_small: locals <= 16,
+    room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    cond: HExpr, body: HCmd,
+    fuel: Nat):
+    (h_body_sound: (ff: Nat) → (ff <= fuel) → (henv: HEnv()) → (m: M) → (env: Env()) → (post: HEnv() → M → Type) →
+        HFrameRel(stack, d, locals, henv, m) →
+        HStep(site, stack, d, locals, callee_spec, ff, body, henv, m, post) →
+        FCmdStep(site, stack, d, callee_spec, hcmd_fuel(ff, body), compile_hcmd(body), env, m,
+            HCmdPost(stack, d, locals, m, post))) →
+    (henv: HEnv()) → (m: M) → (env: Env()) → (vc: BitVec(64)) → (post: HEnv() → M → Type) →
+    (env(S0) = vc) →
+    HFrameRel(stack, d, locals, henv, m) →
+    (match is_zero_bits(64, vc) {
+        True => post(henv, m),
+        False => HStep(site, stack, d, locals, callee_spec, fuel, body, henv, m, λ h1 m1 =>
+            HStep(site, stack, d, locals, callee_spec, fuel, HWhileNz(cond, body), h1, m1, post)),
+    }) →
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(fuel, HWhileNz(cond, body)) + 1,
+        FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0))), env, m,
+        HCmdPost(stack, d, locals, m, post)) {
+    match fuel {
+        Zero => λ _ henv m env vc post eq0 h_fr h_br =>
+            fwhile_branch_eq(site, stack, d, callee_spec, 0,
+                FSeq(compile_hcmd(body), compile_hexpr(cond, 0)), env, m, vc, eq0,
+                post(henv, m), logic::False, HCmdPost(stack, d, locals, m, post), h_br,
+                λ hp => Exists(henv, ⟨h_fr, ⟨stack_above_refl(stack, d + 8 * locals, m), hp⟩⟩),
+                λ abs => false_elim(abs)),
+        Succ(f) => λ h_body_sound henv m env vc post eq0 h_fr h_br => {
+            let bnds = hwhile_fuel_bounds(cond, body, f);
+            fwhile_branch_eq(site, stack, d, callee_spec,
+                hcmd_fuel(Succ(f), HWhileNz(cond, body)),
+                FSeq(compile_hcmd(body), compile_hexpr(cond, 0)), env, m, vc, eq0,
+                post(henv, m),
+                HStep(site, stack, d, locals, callee_spec, Succ(f), body, henv, m, λ h1 m1 =>
+                    HStep(site, stack, d, locals, callee_spec, Succ(f), HWhileNz(cond, body), h1, m1, post)),
+                HCmdPost(stack, d, locals, m, post), h_br,
+                λ hp => Exists(henv, ⟨h_fr, ⟨stack_above_refl(stack, d + 8 * locals, m), hp⟩⟩),
+                λ h_step =>
+                    hwhile_loop_step(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                        cond, compile_hcmd(body), hcmd_fuel(Succ(f), body),
+                        hcmd_fuel(f, HWhileNz(cond, body)),
+                        hcmd_fuel(f, HWhileNz(cond, body)) + ((hexpr_fuel(cond) + hcmd_fuel_unit(body)) + 3),
+                        bnds.left, bnds.right.left, bnds.right.right, m, env, post,
+                        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, Succ(f), HWhileNz(cond, body), h1, m1, post),
+                        h_body_sound(Succ(f), Nat::le_refl(Succ(f)), henv, m, env, λ h1 m1 => HStep(site, stack, d, locals, callee_spec, Succ(f), HWhileNz(cond, body), h1, m1, post), h_fr, h_step),
+                        λ h1 m1 fr1 h_nxt =>
+                            Exists(h_nxt.witness, ⟨h_nxt.proof.left, λ e2 eq2 =>
+                                hwhile_loop_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, cond, body, f,
+                                    λ ff le_ff => h_body_sound(ff, Nat::le_trans(ff, f, Succ(f), le_ff, Nat::le_add_l(f, 1))),
+                                    h1, m1, e2, h_nxt.witness, post, eq2, fr1, h_nxt.proof.right)⟩)))
+        },
+    }
+}
+
+// Modular non-recursive helpers for `compile_hcmd_sound` (keeps recursion tiny & linear in K0!).
+theorem hcall_finish<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, dst_lt: dst < locals, d_ge8: 8 <= d,
+    henv: HEnv(), m: M, h_fr: HFrameRel(stack, d, locals, henv, m),
+    env_c: Env(), post: HEnv() → M → Type,
+    h_call: (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    FCmdStep(site, stack, d, callee_spec, 2, FSeq(FCall(tgt), FSpill(S0, dst)), env_c, m, HCmdPost(stack, d, locals, m, post)) {
+    have d_le_sz: d <= stack.size = Nat::le_trans(d, d + 8 * locals, stack.size, Nat::le_add_l(d, 8 * locals), room);
+    have d16: dst < 16 = Nat::le_trans(dst + 1, locals, 16, dst_lt, locals_small);
+    have r_dst: (d + 8 * dst) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * dst) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, dst, locals, dst_lt), room);
+    ⟨d_ge8, ⟨d_le_sz, λ ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧ post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))),
+            λ env_r m_r => FCmdStep(site, stack, d, callee_spec, 1, FSpill(S0, dst), env_r, m_r, HCmdPost(stack, d, locals, m, post)),
+            λ env_r m_r h_ret => {
+                let fr_r = hframe_rel_above_preserve(stack, d, locals, henv, m, m_r, room, h_fr, h_ret.left);
+                let sp_r = hframe_rel_spill(stack, d, locals, dst, henv, m_r, env_r(S0), dst_lt, room, fr_r);
+                let ab_all = stack_above_trans(stack, d + 8 * locals, m, m_r,
+                    stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0))),
+                    stack_above_mono(stack, d, d + 8 * locals, Nat::le_add_l(d, 8 * locals), m, m_r, h_ret.left),
+                    sp_r.right);
+                ⟨d16, ⟨r_dst, Exists(henv_set(henv, dst, env_r(S0)), ⟨sp_r.left, ⟨ab_all, h_ret.right⟩⟩)⟩⟩
+            },
+            h_call(ret_addr))⟩⟩
+}
+
+theorem sound_hset<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f, k: Nat, e: HExpr, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    k_lt: k < locals, v: BitVec(64),
+    h_ev: HExprEval(site.data, locals, henv, m, e, 0, v),
+    h_p: post(henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HSet(k, e)), FSeq(compile_hexpr(e, 0), FSpill(S0, k)), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let fe = hexpr_fuel(e);
+    have k16: k < 16 = Nat::le_trans(k + 1, locals, 16, k_lt, locals_small);
+    have rk: (d + 8 * k) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * k) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, k, locals, k_lt), room);
+    have s_seq = hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, fe, fe + 1, Nat::le_add_l(fe, 1),
+        compile_hexpr(e, 0), FSpill(S0, k), v, env, HCmdPost(stack, d, locals, m, post),
+        λ p hc => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, e, 0, v, env, p, h_ev, hc),
+        λ e1 eq1 _ => {
+            let sp_res = hframe_rel_spill(stack, d, locals, k, henv, m, v, k_lt, room, h_fr);
+            have step_sp: FCmdStep(site, stack, d, callee_spec, 1, FSpill(S0, k), e1, m, HCmdPost(stack, d, locals, m, post)) =
+                ⟨k16, ⟨rk, j(sym(eq1), λ x _ => HCmdPost(stack, d, locals, m, post, e1, stack.writes.store(m, stack.at(d + 8 * k), word_bytes(x))),
+                    Exists(henv_set(henv, k, v), ⟨sp_res.left, ⟨sp_res.right, h_p⟩⟩))⟩⟩;
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 1, fe + 1, le_add_r(fe, 1), FSpill(S0, k), e1, m, HCmdPost(stack, d, locals, m, post), step_sp)
+        });
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fe + 2, hcmd_fuel(Succ(f), HSet(k, e)),
+        le_add_r((fe + 2) * f, fe + 2), FSeq(compile_hexpr(e, 0), FSpill(S0, k)), env, m, HCmdPost(stack, d, locals, m, post), s_seq)
+}
+
+theorem sound_hstore<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f: Nat, b, v: HExpr, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    addr, val: BitVec(64),
+    ev_b: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    ev_v: HExprEval(site.data, locals, henv, m, v, 1, val),
+    h_wr: stack.writes.writable(m, addr, 8),
+    h_res: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    h_ab: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    h_p: post(henv, stack.writes.store(m, addr, word_bytes(val)))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HStore(b, v)),
+        FSeq(compile_hexpr(b, 0), FSeq(compile_hexpr(v, 1), FBase(CStore(S0, S1)))), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let fb = hexpr_fuel(b); let fv = hexpr_fuel(v); let fm = (fb + fv) + 2;
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have s_all = hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, fb, fm + 1,
+        Nat::le_trans(fb, fb + fv, fm + 1, Nat::le_add_l(fb, fv), Nat::le_add_l(fb + fv, 3)),
+        compile_hexpr(b, 0), FSeq(compile_hexpr(v, 1), FBase(CStore(S0, S1))), addr, env, fp,
+        λ p hc => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, b, 0, addr, env, p, ev_b, hc),
+        λ e1 eq1 _ => hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 1, fv, fm,
+            Nat::le_trans(fv, fb + fv, fm, le_add_r(fb, fv), Nat::le_add_l(fb + fv, 2)),
+            compile_hexpr(v, 1), FBase(CStore(S0, S1)), val, e1, fp,
+            λ p hc => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, v, 1, val, e1, p, ev_v, hc),
+            λ e2 eq2 below2 => {
+                have e2_0: (e2(S0) = addr) = trans(below2(0, trivial), eq1);
+                let m2 = stack.writes.store(m, addr, word_bytes(val));
+                have fr2: HFrameRel(stack, d, locals, henv, m2) = hframe_rel_above_preserve(stack, d, locals, henv, m, m2, room, h_fr, h_ab);
+                have ab2: StackAboveEq(stack, d + 8 * locals, m, m2) = stack_above_mono(stack, d, d + 8 * locals, Nat::le_add_l(d, 8 * locals), m, m2, h_ab);
+                have st_ok: (stack.writes.writable(m, e2(S0), 8) ∧
+                    ((site.Resident(m) → site.Resident(stack.writes.store(m, e2(S0), word_bytes(e2(S1))))) ∧
+                     fp(e2, stack.writes.store(m, e2(S0), word_bytes(e2(S1)))))) =
+                    j(sym(e2_0), λ a _ => stack.writes.writable(m, a, 8) ∧
+                        ((site.Resident(m) → site.Resident(stack.writes.store(m, a, word_bytes(e2(S1))))) ∧
+                         fp(e2, stack.writes.store(m, a, word_bytes(e2(S1))))),
+                        j(sym(eq2), λ vl _ => stack.writes.writable(m, addr, 8) ∧
+                            ((site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(vl)))) ∧
+                             fp(e2, stack.writes.store(m, addr, word_bytes(vl)))),
+                            ⟨h_wr, ⟨h_res, Exists(henv, ⟨fr2, ⟨ab2, h_p⟩⟩)⟩⟩));
+                fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm, le_add_r(fb + fv, 2), FBase(CStore(S0, S1)), e2, m, fp, ⟨refl, st_ok⟩)
+            }));
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fm + 2, hcmd_fuel(Succ(f), HStore(b, v)),
+        le_add_r(((fb + fv) + 4) * f, (fb + fv) + 4),
+        FSeq(compile_hexpr(b, 0), FSeq(compile_hexpr(v, 1), FBase(CStore(S0, S1)))), env, m, fp, s_all)
+}
+
+theorem sound_hseq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f: Nat, c1, c2: HCmd, m: M, env: Env(), post: HEnv() → M → Type,
+    s1: FCmdStep(site, stack, d, callee_spec, hcmd_fuel(f, c1), compile_hcmd(c1), env, m,
+        HCmdPost(stack, d, locals, m, λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, post))),
+    ih2: (h1: HEnv()) → (m1: M) → (e1: Env()) → HFrameRel(stack, d, locals, h1, m1) →
+        HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, post) →
+        FCmdStep(site, stack, d, callee_spec, hcmd_fuel(f, c2), compile_hcmd(c2), e1, m1, HCmdPost(stack, d, locals, m1, post))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HSeq(c1, c2)), FSeq(compile_hcmd(c1), compile_hcmd(c2)), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let u1 = hcmd_fuel_unit(c1); let u2 = hcmd_fuel_unit(c2);
+    let u = (u1 + u2) + 2;
+    let f1 = hcmd_fuel(f, c1); let f2 = hcmd_fuel(f, c2);
+    let f_sub = (u * f) + ((u1 + u2) + 1);
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have f1_le: f1 <= f_sub =
+        Nat::le_trans(f1, u * f, f_sub,
+            Nat::mul_le_mono_r(f, u1, u, Nat::le_trans(u1, u1 + u2, u, Nat::le_add_l(u1, u2), Nat::le_add_l(u1 + u2, 2))),
+            Nat::le_add_l(u * f, (u1 + u2) + 1));
+    have f2_le: f2 <= f_sub =
+        Nat::le_trans(f2, u * f, f_sub,
+            Nat::mul_le_mono_r(f, u2, u, Nat::le_trans(u2, u1 + u2, u, le_add_r(u1, u2), Nat::le_add_l(u1 + u2, 2))),
+            Nat::le_add_l(u * f, (u1 + u2) + 1));
+    fcmd_mono_weaken(site, stack, d, callee_spec, spec_weaken, f1, f_sub, f1_le, compile_hcmd(c1), env, m,
+        HCmdPost(stack, d, locals, m, λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, post)),
+        λ e1 m1 => FCmdStep(site, stack, d, callee_spec, f_sub, compile_hcmd(c2), e1, m1, fp),
+        λ e1 m1 ex1 =>
+            fcmd_mono_weaken(site, stack, d, callee_spec, spec_weaken, f2, f_sub, f2_le, compile_hcmd(c2), e1, m1,
+                HCmdPost(stack, d, locals, m1, post), fp,
+                λ e2 m2 ex2 => Exists(ex2.witness, ⟨ex2.proof.left, ⟨stack_above_trans(stack, d + 8 * locals, m, m1, m2, ex1.proof.right.left, ex2.proof.right.left), ex2.proof.right.right⟩⟩),
+                ih2(ex1.witness, m1, e1, ex1.proof.left, ex1.proof.right.right)), s1)
+}
+
+theorem sound_hif<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f: Nat, cond: HExpr, t, e: HCmd, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    vc: BitVec(64), ev_c: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    h_br: match is_zero_bits(64, vc) { False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, post), True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, post) },
+    ih_t: (e1: Env()) → HStep(site, stack, d, locals, callee_spec, f, t, henv, m, post) →
+        FCmdStep(site, stack, d, callee_spec, hcmd_fuel(f, t), compile_hcmd(t), e1, m, HCmdPost(stack, d, locals, m, post)),
+    ih_e: (e1: Env()) → HStep(site, stack, d, locals, callee_spec, f, e, henv, m, post) →
+        FCmdStep(site, stack, d, callee_spec, hcmd_fuel(f, e), compile_hcmd(e), e1, m, HCmdPost(stack, d, locals, m, post))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HIfNz(cond, t, e)),
+        FSeq(compile_hexpr(cond, 0), FIfNz(S0, compile_hcmd(t), compile_hcmd(e))), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let fc = hexpr_fuel(cond);
+    let ut = hcmd_fuel_unit(t); let ue = hcmd_fuel_unit(e);
+    let u = (fc + (ut + ue)) + 3;
+    let f_sub = (u * f) + ((fc + (ut + ue)) + 2);
+    let f_br = (u * f) + ((fc + (ut + ue)) + 1);
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have fc_le: fc <= f_sub =
+        Nat::le_trans(fc, (fc + (ut + ue)) + 2, f_sub,
+            Nat::le_trans(fc, fc + (ut + ue), (fc + (ut + ue)) + 2, Nat::le_add_l(fc, ut + ue), Nat::le_add_l(fc + (ut + ue), 2)),
+            le_add_r(u * f, (fc + (ut + ue)) + 2));
+    have ft_le: hcmd_fuel(f, t) <= f_br =
+        Nat::le_trans(hcmd_fuel(f, t), u * f, f_br,
+            Nat::mul_le_mono_r(f, ut, u, Nat::le_trans(ut, ut + ue, u, Nat::le_add_l(ut, ue), Nat::le_trans(ut + ue, fc + (ut + ue), u, le_add_r(fc, ut + ue), Nat::le_add_l(fc + (ut + ue), 3)))),
+            Nat::le_add_l(u * f, (fc + (ut + ue)) + 1));
+    have fe_le: hcmd_fuel(f, e) <= f_br =
+        Nat::le_trans(hcmd_fuel(f, e), u * f, f_br,
+            Nat::mul_le_mono_r(f, ue, u, Nat::le_trans(ue, ut + ue, u, le_add_r(ut, ue), Nat::le_trans(ut + ue, fc + (ut + ue), u, le_add_r(fc, ut + ue), Nat::le_add_l(fc + (ut + ue), 3)))),
+            Nat::le_add_l(u * f, (fc + (ut + ue)) + 1));
+    hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, fc, f_sub, fc_le,
+        compile_hexpr(cond, 0), FIfNz(S0, compile_hcmd(t), compile_hcmd(e)), vc, env, fp,
+        λ p hc => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, cond, 0, vc, env, p, ev_c, hc),
+        λ e1 eq1 _ =>
+            j(sym(eq1), λ x _ =>
+                match is_zero_bits(64, x) {
+                    False => FCmdStep(site, stack, d, callee_spec, f_br, compile_hcmd(t), e1, m, fp),
+                    True => FCmdStep(site, stack, d, callee_spec, f_br, compile_hcmd(e), e1, m, fp),
+                },
+                match is_zero_bits(64, vc) as λ bv =>
+                    (match bv { False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, post), True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, post) }) →
+                    (match bv { False => FCmdStep(site, stack, d, callee_spec, f_br, compile_hcmd(t), e1, m, fp), True => FCmdStep(site, stack, d, callee_spec, f_br, compile_hcmd(e), e1, m, fp) }) {
+                    False => λ ht => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, hcmd_fuel(f, t), f_br, ft_le, compile_hcmd(t), e1, m, fp, ih_t(e1, ht)),
+                    True => λ he => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, hcmd_fuel(f, e), f_br, fe_le, compile_hcmd(e), e1, m, fp, ih_e(e1, he)),
+                }(h_br)))
+}
+
+theorem sound_hwhile<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f: Nat, cond: HExpr, body: HCmd, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    vc: BitVec(64), ev_c: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    h_br: match is_zero_bits(64, vc) {
+        True => post(henv, m),
+        False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m, λ h1 m1 =>
+            HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, post)),
+    },
+    h_body_sound: (ff: Nat) → (ff <= f) → (hh: HEnv()) → (mm: M) → (ee: Env()) → (pp: HEnv() → M → Type) →
+        HFrameRel(stack, d, locals, hh, mm) →
+        HStep(site, stack, d, locals, callee_spec, ff, body, hh, mm, pp) →
+        FCmdStep(site, stack, d, callee_spec, hcmd_fuel(ff, body), compile_hcmd(body), ee, mm, HCmdPost(stack, d, locals, mm, pp))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HWhileNz(cond, body)),
+        FSeq(compile_hexpr(cond, 0), FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0)))),
+        env, m, HCmdPost(stack, d, locals, m, post)) {
+    let fc = hexpr_fuel(cond);
+    let u_b = hcmd_fuel_unit(body);
+    let u = (fc + u_b) + 4;
+    let f_sub = (u * f) + ((fc + u_b) + 3);
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have fc_le: fc <= f_sub =
+        Nat::le_trans(fc, (fc + u_b) + 3, f_sub,
+            Nat::le_trans(fc, fc + u_b, (fc + u_b) + 3, Nat::le_add_l(fc, u_b), Nat::le_add_l(fc + u_b, 3)),
+            le_add_r(u * f, (fc + u_b) + 3));
+    have lp_le: hcmd_fuel(f, HWhileNz(cond, body)) + 1 <= f_sub =
+        Nat::add_le_mono_l(u * f, 1, (fc + u_b) + 3, Nat::le_trans(1, 3, (fc + u_b) + 3, trivial, le_add_r(fc + u_b, 3)));
+    hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, fc, f_sub, fc_le,
+        compile_hexpr(cond, 0), FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0))), vc, env, fp,
+        λ p hc => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, cond, 0, vc, env, p, ev_c, hc),
+        λ e1 eq1 _ =>
+            fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, hcmd_fuel(f, HWhileNz(cond, body)) + 1, f_sub, lp_le,
+                FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0))), e1, m, fp,
+                hwhile_loop_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, cond, body, f, h_body_sound, henv, m, e1, vc, post, eq1, h_fr, h_br)))
+}
+
+theorem sound_hcall1<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f, dst, tgt: Nat, a0: HExpr, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    dst_lt: dst < locals, d_ge8: 8 <= d, v0: BitVec(64),
+    ev0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧ post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HCall1(dst, tgt, a0)),
+        FSeq(compile_hexpr(a0, 0), FSeq(FCall(tgt), FSpill(S0, dst))), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let f0 = hexpr_fuel(a0);
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have s_all = hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, f0, f0 + 3, Nat::le_add_l(f0, 3),
+        compile_hexpr(a0, 0), FSeq(FCall(tgt), FSpill(S0, dst)), v0, env, fp,
+        λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a0, 0, v0, env, p, ev0, k),
+        λ e1 eq1 _ => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, f0 + 3, Nat::le_trans(2, 3, f0 + 3, trivial, le_add_r(f0, 3)),
+            FSeq(FCall(tgt), FSpill(S0, dst)), e1, m, fp,
+            hcall_finish(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, dst, tgt, dst_lt, d_ge8, henv, m, h_fr, e1, post, hc(e1, eq1))));
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, f0 + 4, hcmd_fuel(Succ(f), HCall1(dst, tgt, a0)),
+        le_add_r((f0 + 4) * f, f0 + 4), FSeq(compile_hexpr(a0, 0), FSeq(FCall(tgt), FSpill(S0, dst))), env, m, fp, s_all)
+}
+
+theorem sound_hcall2<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f, dst, tgt: Nat, a0, a1: HExpr, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    dst_lt: dst < locals, d_ge8: 8 <= d, v0, v1: BitVec(64),
+    ev0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    ev1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧ post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HCall2(dst, tgt, a0, a1)),
+        FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(FCall(tgt), FSpill(S0, dst)))), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let f0 = hexpr_fuel(a0); let f1 = hexpr_fuel(a1); let fm = f0 + f1;
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have s_all = hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, f0, fm + 4,
+        Nat::le_trans(f0, fm, fm + 4, Nat::le_add_l(f0, f1), Nat::le_add_l(fm, 4)),
+        compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(FCall(tgt), FSpill(S0, dst))), v0, env, fp,
+        λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a0, 0, v0, env, p, ev0, k),
+        λ e1 eq1 _ => hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 1, f1, fm + 3,
+            Nat::le_trans(f1, fm, fm + 3, le_add_r(f0, f1), Nat::le_add_l(fm, 3)),
+            compile_hexpr(a1, 1), FSeq(FCall(tgt), FSpill(S0, dst)), v1, e1, fp,
+            λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a1, 1, v1, e1, p, ev1, k),
+            λ e2 eq2 below2 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm + 3, Nat::le_trans(2, 3, fm + 3, trivial, le_add_r(fm, 3)),
+                FSeq(FCall(tgt), FSpill(S0, dst)), e2, m, fp,
+                hcall_finish(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, dst, tgt, dst_lt, d_ge8, henv, m, h_fr, e2, post,
+                    hc(e2, trans(below2(0, trivial), eq1), eq2)))));
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fm + 5, hcmd_fuel(Succ(f), HCall2(dst, tgt, a0, a1)),
+        le_add_r((fm + 5) * f, fm + 5),
+        FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(FCall(tgt), FSpill(S0, dst)))), env, m, fp, s_all)
+}
+
+theorem sound_hcall3<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f, dst, tgt: Nat, a0, a1, a2: HExpr, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    dst_lt: dst < locals, d_ge8: 8 <= d, v0, v1, v2: BitVec(64),
+    ev0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    ev1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    ev2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧ post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(Succ(f), HCall3(dst, tgt, a0, a1, a2)),
+        FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst))))), env, m, HCmdPost(stack, d, locals, m, post)) {
+    let f0 = hexpr_fuel(a0); let f1 = hexpr_fuel(a1); let f2 = hexpr_fuel(a2); let fm = f0 + (f1 + f2);
+    let fp = HCmdPost(stack, d, locals, m, post);
+    have s_all = hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 0, f0, fm + 5,
+        Nat::le_trans(f0, fm, fm + 5, Nat::le_add_l(f0, f1 + f2), Nat::le_add_l(fm, 5)),
+        compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst)))), v0, env, fp,
+        λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a0, 0, v0, env, p, ev0, k),
+        λ e1 eq1 _ => hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 1, f1, fm + 4,
+            Nat::le_trans(f1, fm, fm + 4, Nat::le_trans(f1, f1 + f2, fm, Nat::le_add_l(f1, f2), le_add_r(f0, f1 + f2)), Nat::le_add_l(fm, 4)),
+            compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst))), v1, e1, fp,
+            λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a1, 1, v1, e1, p, ev1, k),
+            λ e2 eq2 below2 => hexpr_seq_step(site, stack, d, callee_spec, spec_weaken, m, 2, f2, fm + 3,
+                Nat::le_trans(f2, fm, fm + 3, Nat::le_trans(f2, f1 + f2, fm, le_add_r(f1, f2), le_add_r(f0, f1 + f2)), Nat::le_add_l(fm, 3)),
+                compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst)), v2, e2, fp,
+                λ p k => compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, henv, m, h_fr, a2, 2, v2, e2, p, ev2, k),
+                λ e3 eq3 below3 => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, fm + 3, Nat::le_trans(2, 3, fm + 3, trivial, le_add_r(fm, 3)),
+                    FSeq(FCall(tgt), FSpill(S0, dst)), e3, m, fp,
+                    hcall_finish(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, dst, tgt, dst_lt, d_ge8, henv, m, h_fr, e3, post,
+                        hc(e3, trans(below3(0, trivial), trans(below2(0, trivial), eq1)), trans(below3(1, trivial), eq2), eq3))))));
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, fm + 6, hcmd_fuel(Succ(f), HCall3(dst, tgt, a0, a1, a2)),
+        le_add_r((fm + 6) * f, fm + 6),
+        FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst))))), env, m, fp, s_all)
+}
+
+// Cumulative-fuel induction for `compile_hcmd_sound` (strictly structural on `bound_fuel`!).
+theorem compile_hcmd_sound_le<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    locals_small: locals <= 16,
+    room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    bound_fuel: Nat):
+    (fuel: Nat) → (fuel <= bound_fuel) →
+    (cmd: HCmd) → (henv: HEnv()) → (m: M) → (env: Env()) → (post: HEnv() → M → Type) →
+    HFrameRel(stack, d, locals, henv, m) →
+    HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, post) →
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(fuel, cmd), compile_hcmd(cmd), env, m,
+        HCmdPost(stack, d, locals, m, post)) {
+    match bound_fuel {
+        Zero => λ fuel le _ _ _ _ _ _ h => match fuel {
+            Zero => false_elim(h),
+            Succ(_) => false_elim(le),
+        },
+        Succ(bf) => λ fuel le cmd henv m env post h_fr h_step => match fuel {
+            Zero => false_elim(h_step),
+            Succ(f) => match cmd {
+                HNop => fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, hcmd_fuel(Succ(f), HNop),
+                    le_add_r(2 * f, 2), FBase(CNop), env, m, HCmdPost(stack, d, locals, m, post),
+                    Exists(henv, ⟨h_fr, ⟨stack_above_refl(stack, d + 8 * locals, m), h_step⟩⟩)),
+                HSet(k, e) => sound_hset(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, k, e, henv, m, env, post, h_fr, h_step.left, h_step.right.witness, h_step.right.proof.left, h_step.right.proof.right),
+                HStore(b, v) => sound_hstore(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, b, v, henv, m, env, post, h_fr, h_step.witness, h_step.proof.witness,
+                    h_step.proof.proof.left, h_step.proof.proof.right.left, h_step.proof.proof.right.right.left,
+                    h_step.proof.proof.right.right.right.left, h_step.proof.proof.right.right.right.right.left,
+                    h_step.proof.proof.right.right.right.right.right),
+                HSeq(c1, c2) => sound_hseq(site, stack, d, locals, callee_spec, spec_weaken, f, c1, c2, m, env, post,
+                    compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, bf, f, le, c1, henv, m, env,
+                        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, post), h_fr, h_step),
+                    λ h1 m1 e1 fr1 st2 => compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, bf, f, le, c2, h1, m1, e1, post, fr1, st2)),
+                HIfNz(cond, t, e) => sound_hif(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, cond, t, e, henv, m, env, post, h_fr, h_step.witness, h_step.proof.left, h_step.proof.right,
+                    λ e1 ht => compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, bf, f, le, t, henv, m, e1, post, h_fr, ht),
+                    λ e1 he => compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, bf, f, le, e, henv, m, e1, post, h_fr, he)),
+                HWhileNz(cond, body) => sound_hwhile(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, cond, body, henv, m, env, post, h_fr, h_step.witness, h_step.proof.left, h_step.proof.right,
+                    λ ff le_ff hh mm ee pp fr_b st_b =>
+                        compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken, bf, ff, Nat::le_trans(ff, f, bf, le_ff, le), body, hh, mm, ee, pp, fr_b, st_b)),
+                HCall1(dst, tgt, a0) => sound_hcall1(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, dst, tgt, a0, henv, m, env, post, h_fr, h_step.left, h_step.right.left,
+                    h_step.right.right.witness, h_step.right.right.proof.left, h_step.right.right.proof.right),
+                HCall2(dst, tgt, a0, a1) => sound_hcall2(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, dst, tgt, a0, a1, henv, m, env, post, h_fr, h_step.left, h_step.right.left,
+                    h_step.right.right.witness, h_step.right.right.proof.witness,
+                    h_step.right.right.proof.proof.left, h_step.right.right.proof.proof.right.left, h_step.right.right.proof.proof.right.right),
+                HCall3(dst, tgt, a0, a1, a2) => sound_hcall3(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                    f, dst, tgt, a0, a1, a2, henv, m, env, post, h_fr, h_step.left, h_step.right.left,
+                    h_step.right.right.witness, h_step.right.right.proof.witness, h_step.right.right.proof.proof.witness,
+                    h_step.right.right.proof.proof.proof.left, h_step.right.right.proof.proof.proof.right.left,
+                    h_step.right.right.proof.proof.proof.right.right.left, h_step.right.right.proof.proof.proof.right.right.right),
+            },
+        },
+    }
+}
+
+// Main High-Level Command Soundness Theorem (`compile_hcmd_sound`)!
+theorem compile_hcmd_sound<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    locals_small: locals <= 16,
+    room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fuel: Nat, cmd: HCmd, henv: HEnv(), m: M, env: Env(), post: HEnv() → M → Type,
+    h_fr: HFrameRel(stack, d, locals, henv, m),
+    h_step: HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, post)):
+    FCmdStep(site, stack, d, callee_spec, hcmd_fuel(fuel, cmd), compile_hcmd(cmd), env, m,
+        HCmdPost(stack, d, locals, m, post)) {
+    compile_hcmd_sound_le(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+        fuel, fuel, Nat::le_refl(fuel), cmd, henv, m, env, post, h_fr, h_step)
+}
+
+// ---------------------------------------------------------------------------
+// 4. High-Level Function Compilers (`compile_hfn`, `compile_hsysv_fn`) & End-to-End Soundness
+
+// Entry spill sequence copying arguments `S0..S(n_args - 1)` into virtual locals `0..n_args - 1`.
+fn h_spill_args(n_args: Nat) → FCmd {
+    match n_args {
+        Zero => FBase(CNop),
+        Succ(n1) => match n1 {
+            Zero => FSpill(S0, 0),
+            Succ(n2) => match n2 {
+                Zero => FSeq(FSpill(S0, 0), FSpill(S1, 1)),
+                Succ(n3) => match n3 {
+                    Zero => FSeq(FSpill(S0, 0), FSeq(FSpill(S1, 1), FSpill(S2, 2))),
+                    Succ(_) => FSeq(FSpill(S0, 0), FSeq(FSpill(S1, 1), FSeq(FSpill(S2, 2), FSpill(S3, 3)))),
+                },
+            },
+        },
+    }
+}
+
+fn compile_hfn_body(n_args: Nat, body: HCmd, ret_expr: HExpr) → FCmd {
+    FSeq(h_spill_args(n_args), FSeq(compile_hcmd(body), compile_hexpr(ret_expr, 0)))
+}
+
+fn compile_hfn(start: Prog, fn_lbl, next_lbl, locals, n_args: Nat, body: HCmd, ret_expr: HExpr) → Compiled {
+    compile_c0_fn(start, fn_lbl, next_lbl, locals, compile_hfn_body(n_args, body, ret_expr))
+}
+
+fn compile_hsysv_fn(start: Prog, fn_lbl, next_lbl, locals, n_args: Nat, body: HCmd, ret_expr: HExpr) → Compiled {
+    compile_sysv_fn(start, fn_lbl, next_lbl, locals, compile_hfn_body(n_args, body, ret_expr), S0)
+}
+
+// Initial virtual local environment populated with arbitrary stack words for
+// uninitialized slots and incoming arguments in slots `0..n_args - 1`.
+fn h_init_mem<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, n_args: Nat, env: Env(), m: M) → M {
+    match n_args {
+        Zero => m,
+        Succ(n1) => match n1 {
+            Zero => stack.writes.store(m, stack.at(d), word_bytes(env(S0))),
+            Succ(n2) => match n2 {
+                Zero => stack.writes.store(stack.writes.store(m, stack.at(d), word_bytes(env(S0))), stack.at(d + 8), word_bytes(env(S1))),
+                Succ(n3) => match n3 {
+                    Zero => stack.writes.store(stack.writes.store(stack.writes.store(m, stack.at(d), word_bytes(env(S0))), stack.at(d + 8), word_bytes(env(S1))), stack.at(d + 16), word_bytes(env(S2))),
+                    Succ(_) => stack.writes.store(stack.writes.store(stack.writes.store(stack.writes.store(m, stack.at(d), word_bytes(env(S0))), stack.at(d + 8), word_bytes(env(S1))), stack.at(d + 16), word_bytes(env(S2))), stack.at(d + 24), word_bytes(env(S3))),
+                },
+            },
+        },
+    }
+}
+
+// Extract an initial `HEnv` directly from any stack frame `m` (every slot `< locals`
+// is readable via `stack.readable`!).
+theorem h_frame_exists<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals: Nat, m: M,
+    room: d + 8 * locals <= stack.size):
+    Exists<HEnv()>(λ henv => HFrameRel(stack, d, locals, henv, m)) {
+    match locals {
+        Zero => Exists(λ _ => BitVec::ofNat(0), λ k hk => false_elim(hk)),
+        Succ(l) => {
+            have r_prev: d + 8 * l <= stack.size =
+                Nat::le_trans(d + 8 * l, d + 8 * Succ(l), stack.size,
+                    Nat::add_le_mono_l(d, 8 * l, 8 * Succ(l), Nat::mul_le_mono_l(8, l, Succ(l), Nat::le_add_l(l, 1))), room);
+            let ex_prev = h_frame_exists(stack, d, l, m, r_prev);
+            have r_l: (d + 8 * l) + 8 <= stack.size =
+                Nat::le_trans((d + 8 * l) + 8, d + 8 * Succ(l), stack.size, slot_end_le_frame(d, l, Succ(l), Nat::le_refl(Succ(l))), room);
+            let ex_w = stack.readable(m, d + 8 * l, r_l);
+            Exists(henv_set(ex_prev.witness, l, ex_w.witness), λ k hk =>
+                match nat_lt_or_eq_or_gt(k, l) {
+                    Inl(k_lt_l) => {
+                        have neq: (nat_eqb(l, k) = False) = nat_eqb_false_of_gt(l, k, k_lt_l);
+                        have veq: (henv_set(ex_prev.witness, l, ex_w.witness)(k) = ex_prev.witness(k)) =
+                            j(sym(neq), λ b _ => (match b { True => ex_w.witness, False => ex_prev.witness(k) }) = ex_prev.witness(k), refl);
+                        trans(ex_prev.proof(k, k_lt_l), cong_fn<BitVec(64), Option<BitVec(64)>>(λ x => Some(x), sym(veq)))
+                    },
+                    Inr(rest) => match rest {
+                        Inl(k_eq_l) =>
+                            j(sym(k_eq_l), λ kk _ => read_word(data, m, stack.at(d + 8 * kk)) = Some(henv_set(ex_prev.witness, l, ex_w.witness)(kk)),
+                                trans(ex_w.proof, cong_fn<BitVec(64), Option<BitVec(64)>>(λ x => Some(x), sym(henv_set_same(ex_prev.witness, l, ex_w.witness))))),
+                        Inr(l_lt_k) => false_elim(Nat::lt_irrefl(Succ(l))(Nat::le_trans(Succ(Succ(l)), Succ(k), Succ(l), l_lt_k, hk))),
+                    },
+                })
+        },
+    }
+}
+
+// Spill 2 arguments (`S0 -> local[0]`, `S1 -> local[1]`) and run `compile_hcmd(body); compile_hexpr(ret_expr, 0)`!
+// Initialize a 2-argument frame from any memory `m`: proves `henv(0)=S0`, `henv(1)=S1`, `HFrameRel`, and `StackAboveEq`!
+theorem h_spill2_setup<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals: Nat,
+    locals_ge2: 2 <= locals, room: d + 8 * locals <= stack.size,
+    env: Env(), m: M):
+    Exists<HEnv()>(λ henv2 =>
+        (henv2(0) = env(S0)) ∧
+        ((henv2(1) = env(S1)) ∧
+         (HFrameRel(stack, d, locals, henv2, h_init_mem(stack, d, 2, env, m)) ∧
+          StackAboveEq(stack, d + 8 * locals, m, h_init_mem(stack, d, 2, env, m))))) {
+    let ex_fr = h_frame_exists(stack, d, locals, m, room);
+    have h0: 0 < locals = Nat::le_trans(1, 2, locals, trivial, locals_ge2);
+    let sp0 = hframe_rel_spill(stack, d, locals, 0, ex_fr.witness, m, env(S0), h0, room, ex_fr.proof);
+    let m1 = stack.writes.store(m, stack.at(d), word_bytes(env(S0)));
+    let h_env1 = henv_set(ex_fr.witness, 0, env(S0));
+    let sp1 = hframe_rel_spill(stack, d, locals, 1, h_env1, m1, env(S1), locals_ge2, room, sp0.left);
+    let h_env2 = henv_set(h_env1, 1, env(S1));
+    have eq_v0: (h_env2(0) = env(S0)) =
+        trans(j(sym(nat_eqb_false_of_gt(1, 0, trivial)), λ b _ => (match b { True => env(S1), False => h_env1(0) }) = h_env1(0), refl),
+            henv_set_same(ex_fr.witness, 0, env(S0)));
+    have eq_v1: (h_env2(1) = env(S1)) = henv_set_same(h_env1, 1, env(S1));
+    let ab_in = stack_above_trans(stack, d + 8 * locals, m, m1, h_init_mem(stack, d, 2, env, m), sp0.right, sp1.right);
+    Exists(h_env2, ⟨eq_v0, ⟨eq_v1, ⟨sp1.left, ab_in⟩⟩⟩)
+}
+
+// Wrap any opaque `c_rest` step at opaque fuel `f_rest` (`2 <= f_rest`) after `h_init_mem(2)` with `h_spill_args(2)`!
+theorem h_spill2_wrap<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_ge2: 2 <= locals, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f_rest: Nat, f_ge2: 2 <= f_rest, c_rest: FCmd, env: Env(), m: M, final_p: Env() → M → Type,
+    s_br: FCmdStep(site, stack, d, callee_spec, f_rest, c_rest, env, h_init_mem(stack, d, 2, env, m), final_p)):
+    FCmdStep(site, stack, d, callee_spec, f_rest + 1, FSeq(h_spill_args(2), c_rest), env, m, final_p) {
+    have h0: 0 < locals = Nat::le_trans(1, 2, locals, trivial, locals_ge2);
+    have r0: (d + 8 * 0) + 8 <= stack.size = Nat::le_trans((d + 8 * 0) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, 0, locals, h0), room);
+    have r1: (d + 8 * 1) + 8 <= stack.size = Nat::le_trans((d + 8 * 1) + 8, d + 8 * locals, stack.size, slot_end_le_frame(d, 1, locals, locals_ge2), room);
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, 2, f_rest, f_ge2,
+        h_spill_args(2), env, m,
+        λ e_a m_a => FCmdStep(site, stack, d, callee_spec, f_rest, c_rest, e_a, m_a, final_p),
+        ⟨trivial, ⟨r0, ⟨trivial, ⟨r1, s_br⟩⟩⟩⟩)
+}
+
+fn HRetPost<M>(data: ByteReadAccess<M>, locals: Nat, ret_expr: HExpr,
+    post: BitVec(64) → M → Type, h1: HEnv(), m2: M) → Type {
+    Exists<BitVec(64)>(λ rval => HExprEval<M>(data, locals, h1, m2, ret_expr, 0, rval) ∧ post(rval, m2))
+}
+
+// Stage 1a: evaluate return expression at opaque fuel `fm` (`hexpr_fuel(ret_expr) <= fm`).
+theorem hfn_ret_expr_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fm: Nat, ret_expr: HExpr, fr_le: hexpr_fuel(ret_expr) <= fm,
+    m, m_in, m2: M, h1: HEnv(), e1: Env(),
+    ab_in: StackAboveEq(stack, d + 8 * locals, m, m_in),
+    fr1: HFrameRel(stack, d, locals, h1, m2),
+    ab1: StackAboveEq(stack, d + 8 * locals, m_in, m2),
+    post: BitVec(64) → M → Type,
+    h_ret: HRetPost<M>(site.data, locals, ret_expr, post, h1, m2)):
+    FCmdStep(site, stack, d, callee_spec, fm, compile_hexpr(ret_expr, 0), e1, m2,
+        λ env2 m3 => StackAboveEq(stack, d + 8 * locals, m, m3) ∧ post(env2(S0), m3)) {
+    fcmd_step_mono(site, stack, d, callee_spec, spec_weaken, hexpr_fuel(ret_expr), fm, fr_le,
+        compile_hexpr(ret_expr, 0), e1, m2,
+        λ env2 m3 => StackAboveEq(stack, d + 8 * locals, m, m3) ∧ post(env2(S0), m3),
+        compile_hexpr_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+            h1, m2, fr1, ret_expr, 0, h_ret.witness, e1,
+            λ env2 m3 => StackAboveEq(stack, d + 8 * locals, m, m3) ∧ post(env2(S0), m3),
+            h_ret.proof.left,
+            λ e2 eq_r _ => ⟨stack_above_trans(stack, d + 8 * locals, m, m_in, m2, ab_in, ab1),
+                j(sym(eq_r), λ rv _ => post(rv, m2), h_ret.proof.right)⟩))
+}
+
+// Stage 1b: chain `compile_hcmd(body)` with `compile_hexpr(ret_expr, 0)` over opaque `c_body`, `fb`, `fm`, `m_in`.
+theorem hfn_body_ret_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, locals_small: locals <= 16, room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    c_body: FCmd, ret_expr: HExpr,
+    fb, fm: Nat, fb_le: fb <= fm, fr_le: hexpr_fuel(ret_expr) <= fm,
+    env: Env(), m, m_in: M,
+    ab_in: StackAboveEq(stack, d + 8 * locals, m, m_in),
+    post: BitVec(64) → M → Type,
+    s_body: FCmdStep(site, stack, d, callee_spec, fb, c_body, env, m_in,
+        HCmdPost(stack, d, locals, m_in, HRetPost<M>(site.data, locals, ret_expr, post)))):
+    FCmdStep(site, stack, d, callee_spec, fm + 1,
+        FSeq(c_body, compile_hexpr(ret_expr, 0)), env, m_in,
+        λ env2 m2 => StackAboveEq(stack, d + 8 * locals, m, m2) ∧ post(env2(S0), m2)) {
+    fcmd_mono_weaken(site, stack, d, callee_spec, spec_weaken, fb, fm, fb_le, c_body, env, m_in,
+        HCmdPost(stack, d, locals, m_in, HRetPost<M>(site.data, locals, ret_expr, post)),
+        λ e1 m2 => FCmdStep(site, stack, d, callee_spec, fm, compile_hexpr(ret_expr, 0), e1, m2,
+            λ env2 m3 => StackAboveEq(stack, d + 8 * locals, m, m3) ∧ post(env2(S0), m3)),
+        λ e1 m2 ex =>
+            hfn_ret_expr_step(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+                fm, ret_expr, fr_le, m, m_in, m2, ex.witness, e1, ab_in,
+                ex.proof.left, ex.proof.right.left, post, ex.proof.right.right),
+        s_body)
+}
+
+// Spill 2 arguments (`S0 -> local[0]`, `S1 -> local[1]`) and run `compile_hcmd(body); compile_hexpr(ret_expr, 0)`!
+theorem compile_hfn2_body_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    locals_ge2: 2 <= locals,
+    locals_small: locals <= 16,
+    room: d + 8 * locals <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    body: HCmd, ret_expr: HExpr,
+    fuel: Nat, env: Env(), m: M,
+    post: BitVec(64) → M → Type,
+    h_body: (henv0: HEnv()) →
+        (henv0(0) = env(S0)) → (henv0(1) = env(S1)) →
+        HStep(site, stack, d, locals, callee_spec, fuel, body, henv0, h_init_mem(stack, d, 2, env, m),
+            HRetPost<M>(site.data, locals, ret_expr, post))):
+    Exists<Nat>(λ f_tot =>
+        FCmdStep(site, stack, d, callee_spec, f_tot, compile_hfn_body(2, body, ret_expr), env, m,
+            λ env2 m2 => StackAboveEq(stack, d + 8 * locals, m, m2) ∧ post(env2(S0), m2))) {
+    let setup = h_spill2_setup(stack, d, locals, locals_ge2, room, env, m);
+    let m_in = h_init_mem(stack, d, 2, env, m);
+    let fb = hcmd_fuel(fuel, body);
+    let fr = hexpr_fuel(ret_expr);
+    let fm = (fb + fr) + 2;
+    let s_body = compile_hcmd_sound(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+        fuel, body, setup.witness, m_in, env,
+        HRetPost<M>(site.data, locals, ret_expr, post),
+        setup.proof.right.right.left, h_body(setup.witness, setup.proof.left, setup.proof.right.left));
+    let s_br = hfn_body_ret_step(site, stack, d, locals, locals_small, room, callee_spec, spec_weaken,
+        compile_hcmd(body), ret_expr, fb, fm,
+        Nat::le_trans(fb, fb + fr, fm, Nat::le_add_l(fb, fr), Nat::le_add_l(fb + fr, 2)),
+        Nat::le_trans(fr, fb + fr, fm, le_add_r(fb, fr), Nat::le_add_l(fb + fr, 2)),
+        env, m, m_in, setup.proof.right.right.right, post, s_body);
+    Exists(fm + 2, h_spill2_wrap(site, stack, d, locals, locals_ge2, room, callee_spec, spec_weaken,
+        fm + 1, Nat::le_trans(2, fm, fm + 1, le_add_r(fb + fr, 2), Nat::le_add_l(fm, 1)),
+        FSeq(compile_hcmd(body), compile_hexpr(ret_expr, 0)), env, m,
+        λ env2 m2 => StackAboveEq(stack, d + 8 * locals, m, m2) ∧ post(env2(S0), m2), s_br))
+}
+
+// Package ANY 2-arg `compile_hfn` subroutine directly as a `C0Callee`!
+// Pure functions (writing only their own stack frame) AUTOMATICALLY satisfy
+// `StackAboveEq(d_caller - 8)` so callers' return address & virtual locals are 100% preserved!
+theorem compile_hfn2_callee<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    start: Prog, fn_lbl, next_lbl, locals, k_fn: Nat,
+    body: HCmd, ret_expr: HExpr,
+    lo_pos: 1 <= next_lbl,
+    locals_ge2: 2 <= locals,
+    locals_small: locals <= 16,
+    at_fn: asm_back(site.program, k_fn) = compile_hfn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog,
+    out_body: Outside(k_fn + 2, site.program, next_lbl, compile_hfn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).next_lbl),
+    lbl_eq: asm_labels(site.program)(fn_lbl) = prog_len(start),
+    entry_bound: prog_len(start) < Nat::pow(2, 31),
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
+    my_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    h_spec_ok: (d_call: Nat) → (env: Env()) → (m_pushed: M) → (post: Env() → M → Type) →
+        (8 <= d_call) → (d_call <= stack.size) → my_spec(d_call, env, m_pushed, post) →
+        (8 * locals <= d_call - 8) ∧
+        Exists<Nat>(λ fuel =>
+            (henv0: HEnv()) → (henv0(0) = env(S0)) → (henv0(1) = env(S1)) →
+            HStep(site, stack, (d_call - 8) - 8 * locals, locals, callee_spec, fuel, body, henv0,
+                h_init_mem(stack, (d_call - 8) - 8 * locals, 2, env, m_pushed),
+                HRetPost<M>(site.data, locals, ret_expr,
+                    λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1))))):
+    C0Callee<M>(site, stack, fn_lbl, my_spec) {
+    compile_c0_fn_callee(site, stack, fits, bound, start, fn_lbl, next_lbl, locals, k_fn,
+        compile_hfn_body(2, body, ret_expr), lo_pos, locals_small, at_fn, out_body, lbl_eq, entry_bound,
+        callee_spec, callees, my_spec,
+        λ d_call env m_pushed post d_ge8 d_le h_sp => {
+            let ok = h_spec_ok(d_call, env, m_pushed, post, d_ge8, d_le, h_sp);
+            let d_sub = (d_call - 8) - 8 * locals;
+            have eq_i: (d_sub + 8 * locals = d_call - 8) = Nat::sub_add_cancel(8 * locals, d_call - 8, ok.left);
+            have i_room: (d_call - 8) + 8 <= stack.size =
+                j(sym(Nat::sub_add_cancel(8, d_call, d_ge8)), λ x _ => x <= stack.size, d_le);
+            have room_sub: d_sub + 8 * locals <= stack.size =
+                j(sym(eq_i), λ x _ => x <= stack.size, Nat::le_trans(d_call - 8, (d_call - 8) + 8, stack.size, Nat::le_add_l(d_call - 8, 8), i_room));
+            let ex_step = compile_hfn2_body_step(site, stack, d_sub, locals, locals_ge2, locals_small, room_sub,
+                callee_spec, spec_weaken, body, ret_expr, ok.right.witness, env, m_pushed,
+                λ rval m2 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(env2, m2),
+                ok.right.proof);
+            Exists(ex_step.witness, ⟨ok.left,
+                fcmd_step_weaken(site, stack, d_sub, callee_spec, spec_weaken, ex_step.witness,
+                    compile_hfn_body(2, body, ret_expr), env, m_pushed,
+                    λ env2 m2 => StackAboveEq(stack, d_sub + 8 * locals, m_pushed, m2) ∧
+                        ((ev: Env()) → (ev(S0) = env2(S0)) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(ev, m2)),
+                    λ env2 m2 => (read_word(site.data, m2, stack.at(d_call - 8)) = read_word(site.data, m_pushed, stack.at(d_call - 8))) ∧ post(env2, m2),
+                    λ env2 m2 h2 => {
+                        have ab_i: StackAboveEq(stack, d_call - 8, m_pushed, m2) =
+                            j(eq_i, λ b _ => StackAboveEq(stack, b, m_pushed, m2), h2.left);
+                        ⟨ab_i(d_call - 8, Nat::le_refl(d_call - 8), i_room), h2.right(env2, refl, ab_i)⟩
+                    },
+                    ex_step.proof)⟩)
+        })
+}
+
+// Helper: `sysv_spilled_mem` stores `R12..R15` at `d + 8*(locals + 0..3)` and preserves `stack.at(i)`!
+theorem sysv_spilled_mem_props<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), d, locals, i: Nat, g0: Gprs, m0: M,
+    d_eq: d + 8 * (locals + 4) = i,
+    room_i: i + 8 <= stack.size):
+    (read_word(data, sysv_spilled_mem(stack, d, locals, g0, m0), stack.at(i)) = read_word(data, m0, stack.at(i))) ∧
+    ((read_word(data, sysv_spilled_mem(stack, d, locals, g0, m0), stack.at(d + 8 * locals)) = Some(read_gpr(R12, g0))) ∧
+     ((read_word(data, sysv_spilled_mem(stack, d, locals, g0, m0), stack.at(d + 8 * (locals + 1))) = Some(read_gpr(R13, g0))) ∧
+      ((read_word(data, sysv_spilled_mem(stack, d, locals, g0, m0), stack.at(d + 8 * (locals + 2))) = Some(read_gpr(R14, g0))) ∧
+       (read_word(data, sysv_spilled_mem(stack, d, locals, g0, m0), stack.at(d + 8 * (locals + 3))) = Some(read_gpr(R15, g0)))))) {
+    let m1 = stack.writes.store(m0, stack.at(d + 8 * locals), word_bytes(read_gpr(R12, g0)));
+    let m2 = stack.writes.store(m1, stack.at(d + 8 * (locals + 1)), word_bytes(read_gpr(R13, g0)));
+    let m3 = stack.writes.store(m2, stack.at(d + 8 * (locals + 2)), word_bytes(read_gpr(R14, g0)));
+    let m4 = stack.writes.store(m3, stack.at(d + 8 * (locals + 3)), word_bytes(read_gpr(R15, g0)));
+    have room_d: d + 8 * (locals + 4) <= stack.size =
+        j(sym(d_eq), λ x _ => x <= stack.size, Nat::le_trans(i, i + 8, stack.size, Nat::le_add_l(i, 8), room_i));
+    have r0: (d + 8 * locals) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * locals) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals, locals + 4, Nat::add_le_mono_l(locals, 1, 4, trivial)), room_d);
+    have r1: (d + 8 * (locals + 1)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 1)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 1, locals + 4, Nat::add_le_mono_l(locals, 2, 4, trivial)), room_d);
+    have r2: (d + 8 * (locals + 2)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 2)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 2, locals + 4, Nat::add_le_mono_l(locals, 3, 4, trivial)), room_d);
+    have r3: (d + 8 * (locals + 3)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 3)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 3, locals + 4, Nat::le_refl(locals + 4)), room_d);
+    have p_i0: WordsApart(d + 8 * locals, i) = Inl(j(d_eq, λ x _ => (d + 8 * locals) + 8 <= x, slot_end_le_frame(d, locals, locals + 4, Nat::add_le_mono_l(locals, 1, 4, trivial))));
+    have p_i1: WordsApart(d + 8 * (locals + 1), i) = Inl(j(d_eq, λ x _ => (d + 8 * (locals + 1)) + 8 <= x, slot_end_le_frame(d, locals + 1, locals + 4, Nat::add_le_mono_l(locals, 2, 4, trivial))));
+    have p_i2: WordsApart(d + 8 * (locals + 2), i) = Inl(j(d_eq, λ x _ => (d + 8 * (locals + 2)) + 8 <= x, slot_end_le_frame(d, locals + 2, locals + 4, Nat::add_le_mono_l(locals, 3, 4, trivial))));
+    have p_i3: WordsApart(d + 8 * (locals + 3), i) = Inl(j(d_eq, λ x _ => (d + 8 * (locals + 3)) + 8 <= x, slot_end_le_frame(d, locals + 3, locals + 4, Nat::le_refl(locals + 4))));
+    have eq_i: (read_word(data, m4, stack.at(i)) = read_word(data, m0, stack.at(i))) =
+        trans(stack.apart(m3, d + 8 * (locals + 3), i, r3, room_i, p_i3, read_gpr(R15, g0)),
+        trans(stack.apart(m2, d + 8 * (locals + 2), i, r2, room_i, p_i2, read_gpr(R14, g0)),
+        trans(stack.apart(m1, d + 8 * (locals + 1), i, r1, room_i, p_i1, read_gpr(R13, g0)),
+              stack.apart(m0, d + 8 * locals, i, r0, room_i, p_i0, read_gpr(R12, g0)))));
+    have eq_r12: (read_word(data, m4, stack.at(d + 8 * locals)) = Some(read_gpr(R12, g0))) =
+        trans(stack.apart(m3, d + 8 * (locals + 3), d + 8 * locals, r3, r0, Inr(slot_end_le_frame(d, locals, locals + 3, Nat::add_le_mono_l(locals, 1, 3, trivial))), read_gpr(R15, g0)),
+        trans(stack.apart(m2, d + 8 * (locals + 2), d + 8 * locals, r2, r0, Inr(slot_end_le_frame(d, locals, locals + 2, Nat::add_le_mono_l(locals, 1, 2, trivial))), read_gpr(R14, g0)),
+        trans(stack.apart(m1, d + 8 * (locals + 1), d + 8 * locals, r1, r0, Inr(slot_end_le_frame(d, locals, locals + 1, Nat::le_refl(locals + 1))), read_gpr(R13, g0)),
+              stack.stored(m0, d + 8 * locals, r0, read_gpr(R12, g0)))));
+    have eq_r13: (read_word(data, m4, stack.at(d + 8 * (locals + 1))) = Some(read_gpr(R13, g0))) =
+        trans(stack.apart(m3, d + 8 * (locals + 3), d + 8 * (locals + 1), r3, r1, Inr(slot_end_le_frame(d, locals + 1, locals + 3, Nat::add_le_mono_l(locals, 2, 3, trivial))), read_gpr(R15, g0)),
+        trans(stack.apart(m2, d + 8 * (locals + 2), d + 8 * (locals + 1), r2, r1, Inr(slot_end_le_frame(d, locals + 1, locals + 2, Nat::le_refl(locals + 2))), read_gpr(R14, g0)),
+              stack.stored(m1, d + 8 * (locals + 1), r1, read_gpr(R13, g0))));
+    have eq_r14: (read_word(data, m4, stack.at(d + 8 * (locals + 2))) = Some(read_gpr(R14, g0))) =
+        trans(stack.apart(m3, d + 8 * (locals + 3), d + 8 * (locals + 2), r3, r2, Inr(slot_end_le_frame(d, locals + 2, locals + 3, Nat::le_refl(locals + 3))), read_gpr(R15, g0)),
+              stack.stored(m2, d + 8 * (locals + 2), r2, read_gpr(R14, g0)));
+    have eq_r15: (read_word(data, m4, stack.at(d + 8 * (locals + 3))) = Some(read_gpr(R15, g0))) =
+        stack.stored(m3, d + 8 * (locals + 3), r3, read_gpr(R15, g0));
+    ⟨eq_i, ⟨eq_r12, ⟨eq_r13, ⟨eq_r14, eq_r15⟩⟩⟩⟩
+}
+
+// High-level System V AMD64 ABI precondition for a 2-argument `compile_hsysv_fn`:
+// ZERO mention of `S0..S7`, `R12..R15`, `ret_addr`, or `SysVBodyPost`!
+fn HSysV2Pre<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    locals: Nat, body: HCmd, ret_expr: HExpr,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    fuel: Nat, post: BitVec(64) → M → Type, i: Nat, s: MachineState<M>) → Type {
+    let d = i - 8 * (locals + 4);
+    let m_sp = sysv_spilled_mem(stack, d, locals, s.gprs, s.memory);
+    let m_in = h_init_mem(stack, d, 2, sysv_init_env(s.gprs), m_sp);
+    (8 * (locals + 4) <= i) ∧
+    ((henv0: HEnv()) →
+     (henv0(0) = read_gpr(Rdi, s.gprs)) →
+     (henv0(1) = read_gpr(Rsi, s.gprs)) →
+     HStep(site, stack, d, locals, callee_spec, fuel, body, henv0, m_in,
+         HRetPost<M>(site.data, locals, ret_expr, post)))
+}
+
+fn HSysVPost<M>(post: BitVec(64) → M → Type, i: Nat, s, t: MachineState<M>) → Type {
+    SysVCalleeSaved(s.gprs, t.gprs) ∧ post(read_gpr(Rax, t.gprs), t.memory)
+}
+
+// Stage helper: discharge `SysVBodyPost` (all 4 callee-saved slots + `ret_addr`)
+// from `StackAboveEq(stack, d + 8 * locals, m_sp, m2)` over opaque `site`, `d`, `c_body`, `f_tot`.
+theorem hsysv_weaken_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, i: Nat,
+    d_def: d = i - 8 * (locals + 4),
+    d_eq: d + 8 * (locals + 4) = i,
+    room: i + 8 <= stack.size,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f_tot: Nat, c_body: FCmd, s0: MachineState<M>,
+    post: BitVec(64) → M → Type,
+    h_step: FCmdStep(site, stack, d, callee_spec, f_tot, c_body,
+        sysv_init_env(s0.gprs), sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory),
+        λ env2 m2 => StackAboveEq(stack, d + 8 * locals, sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory), m2) ∧ post(env2(S0), m2))):
+    FCmdStep(site, stack, d, callee_spec, f_tot, c_body,
+        sysv_init_env(s0.gprs), sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory),
+        λ env2 m2 => SysVBodyPost(site.data, stack, locals, i, s0, λ ev mm => post(ev(S0), mm), env2, m2)) {
+    have room_d: d + 8 * (locals + 4) <= stack.size =
+        j(sym(d_eq), λ x _ => x <= stack.size, Nat::le_trans(i, i + 8, stack.size, Nat::le_add_l(i, 8), room));
+    let m_sp = sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory);
+    let sp_props = sysv_spilled_mem_props(stack, d, locals, i, s0.gprs, s0.memory, d_eq, room);
+    have r_r12: (d + 8 * locals) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * locals) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals, locals + 4, Nat::add_le_mono_l(locals, 1, 4, trivial)), room_d);
+    have r_r13: (d + 8 * (locals + 1)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 1)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 1, locals + 4, Nat::add_le_mono_l(locals, 2, 4, trivial)), room_d);
+    have r_r14: (d + 8 * (locals + 2)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 2)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 2, locals + 4, Nat::add_le_mono_l(locals, 3, 4, trivial)), room_d);
+    have r_r15: (d + 8 * (locals + 3)) + 8 <= stack.size =
+        Nat::le_trans((d + 8 * (locals + 3)) + 8, d + 8 * (locals + 4), stack.size, slot_end_le_frame(d, locals + 3, locals + 4, Nat::le_refl(locals + 4)), room_d);
+    have ge_i: d + 8 * locals <= i =
+        j(d_eq, λ x _ => d + 8 * locals <= x,
+            Nat::add_le_mono_l(d, 8 * locals, 8 * (locals + 4), Nat::mul_le_mono_l(8, locals, locals + 4, Nat::le_add_l(locals, 4))));
+    fcmd_step_weaken(site, stack, d, callee_spec, spec_weaken, f_tot,
+        c_body, sysv_init_env(s0.gprs), m_sp,
+        λ env2 m2 => StackAboveEq(stack, d + 8 * locals, m_sp, m2) ∧ post(env2(S0), m2),
+        λ env2 m2 => SysVBodyPost(site.data, stack, locals, i, s0, λ ev mm => post(ev(S0), mm), env2, m2),
+        λ env2 m2 h2 => {
+            let ab = h2.left;
+            ⟨trans(ab(i, ge_i, room), sp_props.left),
+             j(d_def, λ x _ =>
+                (read_word(site.data, m2, stack.at(x + 8 * locals)) = Some(read_gpr(R12, s0.gprs))) ∧
+                ((read_word(site.data, m2, stack.at(x + 8 * (locals + 1))) = Some(read_gpr(R13, s0.gprs))) ∧
+                 ((read_word(site.data, m2, stack.at(x + 8 * (locals + 2))) = Some(read_gpr(R14, s0.gprs))) ∧
+                  ((read_word(site.data, m2, stack.at(x + 8 * (locals + 3))) = Some(read_gpr(R15, s0.gprs))) ∧
+                   post(env2(S0), m2)))),
+                ⟨trans(ab(d + 8 * locals, Nat::le_refl(d + 8 * locals), r_r12), sp_props.right.left),
+                 ⟨trans(ab(d + 8 * (locals + 1), Nat::add_le_mono_l(d, 8 * locals, 8 * (locals + 1), Nat::mul_le_mono_l(8, locals, locals + 1, Nat::le_add_l(locals, 1))), r_r13), sp_props.right.right.left),
+                  ⟨trans(ab(d + 8 * (locals + 2), Nat::add_le_mono_l(d, 8 * locals, 8 * (locals + 2), Nat::mul_le_mono_l(8, locals, locals + 2, Nat::le_add_l(locals, 2))), r_r14), sp_props.right.right.right.left),
+                   ⟨trans(ab(d + 8 * (locals + 3), Nat::add_le_mono_l(d, 8 * locals, 8 * (locals + 3), Nat::mul_le_mono_l(8, locals, locals + 3, Nat::le_add_l(locals, 3))), r_r15), sp_props.right.right.right.right),
+                    h2.right⟩⟩⟩⟩)⟩
+        }, h_step)
+}
+
+// End-to-end machine-code System V AMD64 ABI soundness theorem for ANY 2-arg
+// `compile_hsysv_fn` appended after helper prefix `start`: automatically
+// discharges `R12..R15` and `ret_addr` preservation via `StackAboveEq`!
+theorem compile_hsysv2_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    start: Prog, fn_lbl, next_lbl, locals: Nat, body: HCmd, ret_expr: HExpr,
+    start_fits: FillsFit(start, no_fills()),
+    lo_pos: 1 <= next_lbl,
+    bound: prog_len(compile_hsysv_fn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog) < Nat::pow(2, 31),
+    locals_ge2: 2 <= locals,
+    locals_small: locals + 4 <= 16,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    callees: (target: Nat) → C0Callee<M>(Site<M>(fetch, data, compile_hsysv_fn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog, Nil, origin), stack, target, callee_spec(target)),
+    fuel: Nat, post: BitVec(64) → M → Type):
+    Site<M>(fetch, data, compile_hsysv_fn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog, Nil, origin).Returns(
+        stack, prog_len(start),
+        HSysV2Pre(Site<M>(fetch, data, compile_hsysv_fn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog, Nil, origin),
+            stack, locals, body, ret_expr, callee_spec, fuel, post),
+        HSysVPost(post)) {
+    let site = Site<M>(fetch, data, compile_hsysv_fn(start, fn_lbl, next_lbl, locals, 2, body, ret_expr).prog, Nil, origin);
+    have loc16: locals <= 16 = Nat::le_trans(locals, locals + 4, 16, Nat::le_add_l(locals, 4), locals_small);
+    λ s0 here resident i rsp room pre_h ret saved => {
+        let d = i - 8 * (locals + 4);
+        have d_eq: (d + 8 * (locals + 4) = i) = Nat::sub_add_cancel(8 * (locals + 4), i, pre_h.left);
+        have room_d: d + 8 * (locals + 4) <= stack.size =
+            j(sym(d_eq), λ x _ => x <= stack.size, Nat::le_trans(i, i + 8, stack.size, Nat::le_add_l(i, 8), room));
+        have room_loc: d + 8 * locals <= stack.size =
+            Nat::le_trans(d + 8 * locals, d + 8 * (locals + 4), stack.size,
+                Nat::add_le_mono_l(d, 8 * locals, 8 * (locals + 4), Nat::mul_le_mono_l(8, locals, locals + 4, Nat::le_add_l(locals, 4))), room_d);
+        let ex_step = compile_hfn2_body_step(site, stack, d, locals, locals_ge2, loc16, room_loc,
+            callee_spec, spec_weaken, body, ret_expr, fuel, sysv_init_env(s0.gprs),
+            sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory), post, pre_h.right);
+        let step_sysv = hsysv_weaken_step(site, stack, d, locals, i, refl, d_eq, room,
+            callee_spec, spec_weaken, ex_step.witness, compile_hfn_body(2, body, ret_expr),
+            s0, post, ex_step.proof);
+        let ran = compile_sysv_fn_returns(fetch, data, stack, origin, start, fn_lbl, next_lbl, locals,
+            compile_hfn_body(2, body, ret_expr), S0, start_fits, lo_pos, bound, locals_small,
+            callee_spec, callees, ex_step.witness, λ ev mm => post(ev(S0), mm))(
+                s0, here, resident, i, rsp, room, ⟨pre_h.left, step_sysv⟩, ret, saved);
+        let t = ran.witness;
+        let sp = ran.proof.right.right.right.right;
+        let ex_ev = sp.right;
+        Exists(t, ⟨ran.proof.left, ⟨ran.proof.right.left, ⟨ran.proof.right.right.left, ⟨ran.proof.right.right.right.left,
+            ⟨sp.left, j(sym(ex_ev.proof.left), λ v _ => post(v, t.memory), ex_ev.proof.right)⟩⟩⟩⟩⟩)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Concrete Multi-Function Verified Demo (`demo_mix_step` + `demo_hash_array`)
+//
+//   uint64_t demo_mix_step(uint64_t acc, uint64_t x) {
+//       return ((acc << 1) + x) ^ (x >> 1);
+//   }
+//   uint64_t demo_hash_array(const uint64_t *ptr, uint64_t len) {
+//       uint64_t acc = 0;
+//       uint64_t i = 0;
+//       while (i < len) {
+//           uint64_t x = ptr[i];
+//           acc = demo_mix_step(acc, x);
+//           i = i + 1;
+//       }
+//       return acc;
+//   }
+//
+// Callable directly from C / Python `ctypes` under System V AMD64 ABI, using
+// ZERO manual register allocation, ZERO `no_callees` cheat, and proved sound
+// end-to-end (`demo_hash_array_returns`) via `compile_hfn2_callee` + `compile_hsysv2_returns`!
+
+fn LBL_DEMO_MIX() → Nat { 10 }
+
+fn demo_mix_ret() → HExpr {
+    HBin(Xor,
+        HBin(Add, HShiftImm(OpShl, HVar(0), BitVec::ofNat(1)), HVar(1)),
+        HShiftImm(OpShr, HVar(1), BitVec::ofNat(1)))
+}
+
+fn demo_hash_body() → HCmd {
+    // locals: 0=ptr, 1=len, 2=acc, 3=i, 4=x
+    hseq([
+        HSet(2, h_imm(0)),
+        HSet(3, h_imm(0)),
+        HWhileNz(HSelectLt(HVar(3), HVar(1), h_imm(1), h_imm(0)), hseq([
+            HSet(4, HIndexLoad(HVar(0), HVar(3))),
+            HCall2(2, LBL_DEMO_MIX(), HVar(2), HVar(4)),
+            HSet(3, HBin(Add, HVar(3), h_imm(1))),
+        ])),
+    ])
+}
+
+// Unified 2-function program:
+//   Offset 0: `demo_mix_step` (internal C0 ABI, label 10, locals = 2, args = 2)
+//   Entry `demo_hash_entry()`: `demo_hash_array` (SysV AMD64 ABI, label 0, locals = 5, args = 2)
+fn demo_mix_compiled() → Compiled {
+    compile_hfn(Start, LBL_DEMO_MIX(), 20, 2, 2, HNop, demo_mix_ret())
+}
+
+fn demo_hash_entry() → Nat {
+    prog_len(demo_mix_compiled().prog)
+}
+
+fn demo_hash_prog() → Prog {
+    compile_hsysv_fn(demo_mix_compiled().prog, 0, 1, 5, 2, demo_hash_body(), HVar(2)).prog
+}
+
+fn demo_hash_bytes() → List<BitVec(8)> {
+    c0_fast_bytes(demo_hash_prog())
+}
+
+fn prog_depth(p: Prog) → Nat {
+    match p {
+        Start => 0,
+        At(b, _, _) => Succ(prog_depth(b)),
+    }
+}
+
+theorem outside_empty_range(k: Nat): (p: Prog) → (n: Nat) → Outside(k, p, n, n) {
+    match k {
+        Zero => λ _ _ => trivial,
+        Succ(k1) => λ p n => match p {
+            Start => trivial,
+            At(before, lbl, _) =>
+                ⟨match nat_lt_or_eq_or_gt(lbl, n) {
+                    Inl(lt) => Inl(lt),
+                    Inr(rest) => match rest {
+                        Inl(eq) => Inr(j(eq, λ x _ => x <= lbl, Nat::le_refl(lbl))),
+                        Inr(gt) => Inr(Nat::le_trans(n, Succ(n), lbl, Nat::le_add_l(n, 1), gt)),
+                    },
+                }, outside_empty_range(k1, before, n)⟩,
+        },
+    }
+}
+
+theorem demo_mix_prog_fits(): FillsFit(demo_mix_compiled().prog, no_fills()) {
+    compile_c0_fn_fits(Start, LBL_DEMO_MIX(), 20, 2, compile_hfn_body(2, HNop, demo_mix_ret()), trivial)
+}
+
+theorem demo_hash_prog_fits(): FillsFit(demo_hash_prog(), no_fills()) {
+    compile_sysv_fn_fits(demo_mix_compiled().prog, 0, 1, 5,
+        compile_hfn_body(2, demo_hash_body(), HVar(2)), S0, demo_mix_prog_fits())
+}
+
+theorem demo_hash_prog_bound(): prog_len(demo_hash_prog()) < Nat::pow(2, 31) {
+    have h_small: prog_len(demo_hash_prog()) < Nat::pow(2, 10) = trivial;
+    have h_pow: Nat::pow(2, 10) <= Nat::pow(2, 31) = Nat::pow_le_pow_add(2, 10, trivial, 21);
+    Nat::le_trans(prog_len(demo_hash_prog()) + 1, Nat::pow(2, 10), Nat::pow(2, 31), h_small, h_pow)
+}
+
+// Mathematical spec of `demo_mix_step`!
+fn mix_spec(acc, x: BitVec(64)) → BitVec(64) {
+    acc.shift_left(1).add(x).bxor(x.shift_right(1))
+}
+
+// Machine-code `C0Callee` spec for `demo_mix_step` (Label 10) inside `demo_hash_prog()`!
+fn DemoMixCalleeSpec<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), tgt, d_call: Nat, env: Env(), m: M, post: Env() → M → Type) → Type {
+    (tgt = LBL_DEMO_MIX()) ∧
+    ((24 <= d_call) ∧
+     ((env2: Env()) → (m2: M) →
+         (env2(S0) = mix_spec(env(S0), env(S1))) →
+         StackAboveEq(stack, d_call - 8, m, m2) →
+         post(env2, m2)))
+}
+
+theorem demo_mix_spec_weaken<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), tgt, d_call: Nat, env: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    h: DemoMixCalleeSpec(stack, tgt, d_call, env, m, p1)):
+    DemoMixCalleeSpec(stack, tgt, d_call, env, m, p2) {
+    ⟨h.left, ⟨h.right.left, λ e2 m2 eqv ab => imp(e2, m2, h.right.right(e2, m2, eqv, ab))⟩⟩
+}
+
+theorem sub8_ge16_of_ge24(d: Nat, h: 24 <= d): 16 <= d - 8 {
+    Nat::le_sub_of_add_le(16, 8, d, h)
+}
+
+// Proves `demo_mix_step` (Label 10) inside `demo_hash_prog()` satisfies
+// `DemoMixCalleeSpec` as a genuine `C0Callee`!
+theorem demo_mix_is_callee<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64)):
+    (target: Nat) → C0Callee<M>(Site<M>(fetch, data, demo_hash_prog(), Nil, origin), stack, target,
+        DemoMixCalleeSpec(stack, target)) {
+    let site = Site<M>(fetch, data, demo_hash_prog(), Nil, origin);
+    let fits = demo_hash_prog_fits();
+    let bound = demo_hash_prog_bound();
+    let k_mix = prog_depth(demo_hash_prog()) - prog_depth(demo_mix_compiled().prog);
+    λ target => match nat_eqb(target, LBL_DEMO_MIX()) as λ b => (nat_eqb(target, LBL_DEMO_MIX()) = b) →
+        C0Callee<M>(site, stack, target, DemoMixCalleeSpec(stack, target)) {
+        False => λ h_ne => C0Callee(
+            entry := asm_labels(site.program)(target),
+            label_eq := refl,
+            entry_bound := Nat::le_trans(asm_labels(site.program)(target) + 1, prog_len(site.program) + 1, Nat::pow(2, 31),
+                Nat::add_le_mono_r(1, asm_labels(site.program)(target), prog_len(site.program), asm_labels_le_prog_len(site.program, target)), bound),
+            runs := λ _ _ _ _ _ _ _ h_sp => false_elim(
+                j(trans(sym(h_ne), cong_fn<Nat, Bool>(λ x => nat_eqb(x, LBL_DEMO_MIX()), h_sp.left)),
+                  λ bb _ => match bb as λ _ => Type { True => logic::False, False => 0 = 0 }, refl))),
+        True => λ h_eq => {
+            have t_eq: (target = LBL_DEMO_MIX()) =
+                Nat::le_antisym(target, LBL_DEMO_MIX(),
+                    Nat::le_of_leb(target, LBL_DEMO_MIX(),
+                        match target.leb(LBL_DEMO_MIX()) as λ x => (x && LBL_DEMO_MIX().leb(target)) = True → x = True { True => λ _ => refl, False => λ hh => hh }(h_eq)),
+                    Nat::le_of_leb(LBL_DEMO_MIX(), target,
+                        match target.leb(LBL_DEMO_MIX()) as λ x => (x && LBL_DEMO_MIX().leb(target)) = True → LBL_DEMO_MIX().leb(target) = True { True => λ hh => hh, False => λ hh => false_elim(j(hh, λ bb _ => match bb as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)) }(h_eq)));
+            have c_mix: C0Callee<M>(site, stack, LBL_DEMO_MIX(), DemoMixCalleeSpec(stack, LBL_DEMO_MIX())) =
+                compile_hfn2_callee(site, stack, fits, bound,
+                    Start, LBL_DEMO_MIX(), 20, 2, k_mix,
+                    HNop, demo_mix_ret(), trivial, trivial, trivial,
+                    refl, outside_empty_range(k_mix + 2, demo_hash_prog(), 20), refl,
+                    Nat::le_trans(1, Nat::pow(2, 10), Nat::pow(2, 31), trivial, Nat::pow_le_pow_add(2, 10, trivial, 21)),
+                    λ _ _ _ _ _ => logic::False,
+                    λ _ _ _ _ _ _ _ h => false_elim(h),
+                    no_callees(site, stack, bound),
+                    DemoMixCalleeSpec(stack, LBL_DEMO_MIX()),
+                    λ d_call env m_pushed post d_ge8 d_le h_sp =>
+                        ⟨sub8_ge16_of_ge24(d_call, h_sp.right.left),
+                         Exists(1, λ henv0 eq0 eq1 =>
+                            Exists(mix_spec(env(S0), env(S1)),
+                                ⟨⟨trivial, Exists(env(S0).shift_left(1).add(env(S1)), Exists(env(S1).shift_right(1),
+                                    ⟨⟨trivial, Exists(env(S0).shift_left(1), Exists(env(S1),
+                                        ⟨⟨trivial, Exists(env(S0), ⟨⟨trivial, ⟨trivial, sym(eq0)⟩⟩, refl⟩)⟩,
+                                         ⟨⟨trivial, ⟨trivial, sym(eq1)⟩⟩, refl⟩⟩))⟩,
+                                     ⟨⟨trivial, Exists(env(S1), ⟨⟨trivial, ⟨trivial, sym(eq1)⟩⟩, refl⟩)⟩, refl⟩⟩))⟩,
+                                 λ env2 eq2 ab => h_sp.right.right(env2, h_init_mem(stack, (d_call - 8) - 16, 2, env, m_pushed), eq2, ab)⟩))⟩);
+            j(sym(t_eq), λ tt _ => C0Callee<M>(site, stack, tt, DemoMixCalleeSpec(stack, tt)), c_mix)
+        },
+    }(refl)
+}
+
+// End-to-end strictly K0-verified machine-code System V AMD64 ABI soundness
+// theorem for the 2-function program `demo_hash_prog()` (`demo_hash_array`
+// calling `demo_mix_step` via genuine `FCall(10)` + `demo_mix_is_callee`,
+// with ZERO `no_callees` cheat)!
+theorem demo_hash_array_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    fuel: Nat, post: BitVec(64) → M → Type):
+    Site<M>(fetch, data, demo_hash_prog(), Nil, origin).Returns(
+        stack, demo_hash_entry(),
+        HSysV2Pre(Site<M>(fetch, data, demo_hash_prog(), Nil, origin),
+            stack, 5, demo_hash_body(), HVar(2),
+            DemoMixCalleeSpec(stack), fuel, post),
+        HSysVPost(post)) {
+    compile_hsysv2_returns(fetch, data, stack, origin,
+        demo_mix_compiled().prog, 0, 1, 5, demo_hash_body(), HVar(2),
+        demo_mix_prog_fits(), trivial, demo_hash_prog_bound(), trivial, trivial,
+        DemoMixCalleeSpec(stack),
+        λ tgt d_c env m p1 p2 imp h => demo_mix_spec_weaken(stack, tgt, d_c, env, m, p1, p2, imp, h),
+        demo_mix_is_callee(fetch, data, stack, origin),
+        fuel, post)
+}

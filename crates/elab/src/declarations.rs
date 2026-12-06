@@ -1646,7 +1646,13 @@ impl DeclarationsMut<'_> {
         } = pending;
         // A lifted proof has no name to register: like a key-less generated
         // definition, it travels in the module's Ψ suffix.
-        for lemma in aux {
+        for (lemma, aux_proof) in aux {
+            let aux_abs = self.psi.bindings.len();
+            if let (Some(kept), Some(proof), GlobalBinding::Tm { ty, .. }) =
+                (&mut self.pass.export_proofs, aux_proof, &lemma)
+            {
+                kept.insert(aux_abs, (Rc::clone(ty), proof));
+            }
             self.psi.commit(lemma);
         }
         let abs = self.psi.bindings.len() as u32;
@@ -2551,7 +2557,7 @@ impl DeclarationsMut<'_> {
     /// Ψ to (`None` when nothing was lifted). The substitution's payloads are
     /// scoped in that world: a caller shifts its term's committed globals up
     /// past the lifted ones before applying it.
-    fn lift_proved(&mut self, name: &str, span: Span) -> R<(GlobalSubst, Vec<GlobalBinding>, Option<Rc<GlobalCtx>>)> {
+    fn lift_proved(&mut self, name: &str, span: Span) -> R<(GlobalSubst, Vec<(GlobalBinding, Option<Rc<Term>>)>, Option<Rc<GlobalCtx>>)> {
         let mut sigma = self.goal_subst();
         let lifted = self.attempt.goal_arena.lifted();
         if lifted.is_empty() {
@@ -2605,15 +2611,23 @@ impl DeclarationsMut<'_> {
                 continue;
             }
             self.gate_bodied(&at, &format!("{name}#aux{j}"), span, &gamma, &ty, &slot.level, &body, !slot.transparent)?;
+            let keep_export = !slot.transparent && self.pass.export_proofs.is_some();
+            let (body_in_psi, aux_export_proof) = if slot.transparent {
+                (Some(Rc::new(body)), None)
+            } else if keep_export {
+                (None, Some(Rc::new(body)))
+            } else {
+                (None, None)
+            };
             let binding = GlobalBinding::Tm {
                 ctx: gamma.clone(),
                 layer: Layer::Code,
                 ty: Rc::new(ty),
                 level: slot.level,
-                body: slot.transparent.then(|| Rc::new(body)),
+                body: body_in_psi,
             };
             world.commit(binding.clone());
-            aux.push(binding);
+            aux.push((binding, aux_export_proof));
             earlier.insert(slot.slot, (j, gamma.clone()));
             sigma.entries[slot.slot] = heather_kernel::subst::GlobalEntry::Tm(Rc::new(Term::GlobalTm {
                 var: GlobalVar::constant(first + j as u32),

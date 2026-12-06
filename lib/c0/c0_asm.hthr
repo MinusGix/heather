@@ -1,0 +1,833 @@
+// C0 structured control flow & fetched-code x86-64 lowering
+// (Rung 1, docs/kernel/core-kernel-bootstrap-design.md §5):
+//
+// Lifts `lib/c0/c0.hthr` straight-line blocks into Heather's assembled
+// label-program layer (`x86_64_asm::Prog`) and fetched-code machine semantics
+// (`x86_64_asm_runs::Site::Runs`), adding real conditional branches
+// (`TestRR` + `Jcc(E, else)` + `Jmp(join)`).
+//
+// Everything is 100% layer-free and verifies strictly under `K0` (zero axioms).
+
+import c0;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_asm;
+import x86_64_asm_runs;
+import bitvec;
+import bitvec_concat;
+import bool;
+import list;
+import logic;
+import nat;
+import omega;
+
+// ---------------------------------------------------------------------------
+// 1. Bitvector helper: `TEST r, r` zero flag equals `is_zero_bits(n, x)`
+
+theorem band_bool_self(b: Bool): (b && b) = b {
+    match b { False => refl, True => refl }
+}
+
+theorem zero_bits_band_self(n: Nat): (x: BitVec(n)) → is_zero_bits(n, x.band(x)) = is_zero_bits(n, x) {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ x =>
+            trans(
+                cong_fn<Bool, Bool>(λ h => h.not() && is_zero_bits(k, x.tail_bits().band(x.tail_bits())),
+                    band_bool_self(x.head_bit())),
+                cong_fn<Bool, Bool>(λ r => x.head_bit().not() && r, ih(x.tail_bits()))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Lifting straight-line `c0::Stmt` and `c0::C0Prog` into `Site::Runs`
+
+theorem site_runs_c0_stmt<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, s: Stmt,
+    at: asm_back(site.program, k) = At(before, name, Block(compile_stmt(s))),
+    env: Env(), g0: Gprs):
+    site.Runs(prog_len(before), prog_len(before) + block_length(compile_stmt(s)),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_stmt(s, env), g) ∧ Preserved(g0, g)) {
+    site.runs_block(fits, k, before, name, compile_stmt(s), at, compile_stmt_reads(s),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_stmt(s, env), g) ∧ Preserved(g0, g),
+        λ st holds => {
+            let res = compile_stmt_gprs_sound(s, env, st, holds.left);
+            ⟨res.left, preserved_trans(g0, st.gprs, execute_block_normal(compile_stmt(s), st).gprs,
+                holds.right, res.right)⟩
+        })
+}
+
+theorem site_runs_c0_ret<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, ret: Atom,
+    at: asm_back(site.program, k) = At(before, name, Block([compile_load(Rax, ret)])),
+    env: Env(), g0: Gprs):
+    site.Runs(prog_len(before), prog_len(before) + block_length([compile_load(Rax, ret)]),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(ret, env)) ∧ Preserved(g0, g)) {
+    site.runs_block(fits, k, before, name, [compile_load(Rax, ret)], at,
+        compile_load_block_cons(Rax, ret, Nil, DefinedFlags::none(), refl),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(ret, env)) ∧ Preserved(g0, g),
+        λ st holds => {
+            let after = execute_normal(decoded_canonical(compile_load(Rax, ret)), st);
+            have eq_g: (after.gprs = write_gpr(Rax, eval_atom(ret, env), st.gprs)) =
+                step_compile_load_gprs(Rax, ret, env, st, holds.left);
+            have rax_eq: (read_gpr(Rax, after.gprs) = eval_atom(ret, env)) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq_g),
+                    read_gpr_self(Rax, eval_atom(ret, env), st.gprs));
+            have pres_step: Preserved(st.gprs, after.gprs) =
+                j(sym(eq_g), λ g _ => Preserved(st.gprs, g),
+                    preserved_write(Rax, eval_atom(ret, env), st.gprs, refl, refl, refl, refl, refl));
+            ⟨rax_eq, preserved_trans(g0, st.gprs, after.gprs, holds.right, pres_step)⟩
+        })
+}
+
+// ---------------------------------------------------------------------------
+// 3. Structured conditional branch: `if cond != 0 { nz } else { z }`
+
+fn eval_if_nz(cond: Slot, nz, z: Stmt, env: Env()) → Env() {
+    match is_zero_bits(64, env(cond)) {
+        False => eval_stmt(nz, env),
+        True => eval_stmt(z, env),
+    }
+}
+
+fn emit_if_nz(start: Prog, cond: Slot, else_name, join_name: Nat, nz, z: Stmt) → Prog {
+    let branched = start.branch_label_by(slot_gpr(cond), else_name, True);
+    let yes_end = then(branched, Block(compile_stmt(nz)));
+    let jumped = then(yes_end, JmpShort(join_name));
+    At(jumped, else_name, Block(compile_stmt(z)))
+}
+
+theorem site_runs_c0_if_nz<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, else_name, join_name: Nat, nz, z: Stmt,
+    test_k, branch_k, yes_k, jump_k, no_k: Nat,
+    test_at: asm_back(site.program, test_k) = start.test_label(slot_gpr(cond)),
+    branch_at: asm_back(site.program, branch_k) = start.branch_label_by(slot_gpr(cond), else_name, True),
+    yes_at: asm_back(site.program, yes_k) = then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz))),
+    jump_at: asm_back(site.program, jump_k) = then(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz))), JmpShort(join_name)),
+    no_at: asm_back(site.program, no_k) = emit_if_nz(start, cond, else_name, join_name, nz, z),
+    else_lands: ShortForward(prog_len(start.test_label(slot_gpr(cond))),
+        asm_short_of(asm_labels(site.program), prog_len(start.test_label(slot_gpr(cond))), JccShort(E, else_name)),
+        prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))) + 2),
+    join_lands: ShortLands(
+        prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))),
+            JmpShort(join_name)),
+        prog_len(emit_if_nz(start, cond, else_name, join_name, nz, z))),
+    env: Env(), g0: Gprs):
+    site.Runs(prog_len(start), prog_len(emit_if_nz(start, cond, else_name, join_name, nz, z)),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_if_nz(cond, nz, z, env), g) ∧ Preserved(g0, g)) {
+    let reg = slot_gpr(cond);
+    let tested = start.test_label(reg);
+    let branched = start.branch_label_by(reg, else_name, True);
+    let yes_end = then(branched, Block(compile_stmt(nz)));
+    let jumped = then(yes_end, JmpShort(join_name));
+    let no_end = emit_if_nz(start, cond, else_name, join_name, nz, z);
+    let post = λ (g: Gprs) => StateRel(eval_if_nz(cond, nz, z, env), g) ∧ Preserved(g0, g);
+    λ s here resident holds => {
+        let test = Nonzero(reg);
+        let instr = TestRR(reg, reg);
+        let item = site.item_resident(fits, s.memory, resident, test_k, start, 0, Block([instr]), test_at);
+        let ran = block_steps(site.fetch, site.data, [instr], s,
+            j(sym(here), λ addr _ => CodeResident(site.fetch, s.memory, canonical_block_bytes([instr]), addr), item),
+            test.reads(s));
+        let u = execute_block_normal([instr], s);
+        let u_rip: (u.rip = next_rip(site.origin, prog_len(tested))) = trans(ran.right.left, trans(
+            cong_fn<BitVec(64), BitVec(64)>(λ addr => next_rip(addr, block_length([instr])), here),
+            rip_compose(site.origin, prog_len(start), block_length([instr]))));
+        let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
+        let stepped = test.steps<M>(s);
+        let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, else_name, branch_at,
+            prog_len(yes_end) + 2, else_lands, u, u_rip, u_res, test.jcc_reads(s));
+        let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, else_name, u);
+        let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
+            fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
+        let v_holds: (StateRel(env, v.gprs) ∧ Preserved(g0, v.gprs)) =
+            j(sym(stepped.left), λ g _ => StateRel(env, g) ∧ Preserved(g0, g), holds);
+        have cond_same: (condition_holds(E, u.flags) = is_zero_bits(64, env(cond))) =
+            trans(stepped.right,
+                trans(cong_fn<BitVec(64), Bool>(λ x => is_zero_bits(64, x.band(x)), holds.left(cond)),
+                    zero_bits_band_self(64, env(cond))));
+        match hz: is_zero_bits(64, env(cond)) {
+            False => {
+                let v_rip = jstep.right.left(trans(cond_same, hz));
+                let arm = site_runs_c0_stmt(site, fits, yes_k, branched, 0, nz, yes_at, env, g0,
+                    v, v_rip, resident, v_holds);
+                let w = arm.witness;
+                let w_res = j(sym(arm.proof.right.right.left), λ m _ => site.Resident(m), resident);
+                let w_post: post(w.gprs) =
+                    j(sym(hz), λ b _ => StateRel(match b { False => eval_stmt(nz, env), True => eval_stmt(z, env) }, w.gprs) ∧ Preserved(g0, w.gprs),
+                        arm.proof.right.right.right);
+                let jumped_run = site.runs_short_jump(fits, jump_k, yes_end, 0, join_name, jump_at,
+                    prog_len(no_end), join_lands, post, w, arm.proof.right.left, w_res, w_post);
+                site.reaches_after(s, v, prog_len(no_end), post, entry, refl,
+                    site.reaches_after(v, w, prog_len(no_end), post, arm.proof.left, arm.proof.right.right.left, jumped_run))
+            },
+            True => {
+                let v_rip = jstep.right.right(trans(cond_same, hz));
+                let arm = site_runs_c0_stmt(site, fits, no_k, jumped, else_name, z, no_at, env, g0,
+                    v, v_rip, resident, v_holds);
+                let w = arm.witness;
+                let w_post: post(w.gprs) =
+                    j(sym(hz), λ b _ => StateRel(match b { False => eval_stmt(nz, env), True => eval_stmt(z, env) }, w.gprs) ∧ Preserved(g0, w.gprs),
+                        arm.proof.right.right.right);
+                site.reaches_after(s, v, prog_len(no_end), post, entry, refl,
+                    Exists(w, ⟨arm.proof.left, ⟨arm.proof.right.left, ⟨arm.proof.right.right.left, w_post⟩⟩⟩))
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Concrete assembled branching x86-64 program verified end-to-end:
+//    `if S0 != 0 { S2 := S0 + S1 } else { S2 := S1 + S1 }; return S2`
+
+fn sample_nz_stmt() → Stmt { Bin(S2, Add, Var(S0), Var(S1)) }
+fn sample_z_stmt() → Stmt { Bin(S2, Add, Var(S1), Var(S1)) }
+
+fn sample_branch_prog() → Prog {
+    let body = emit_if_nz(Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt());
+    At(body, 2, Block([compile_load(Rax, Var(S2))]))
+}
+
+// Concrete assembled x86-64 machine-code bytes (with resolved JccShort/JmpShort offsets).
+fn sample_branch_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_branch_prog(), Nil)
+}
+
+theorem repeat_bit_false(m: Nat): BitVec::repeat_bit(False, n := m) = BitVec::zero(n := m) {
+    match m {
+        Zero => refl,
+        Succ(k, ih) => cong_fn<BitVec(k), BitVec(k + 1)>(λ rest => BitVec::cons_bit(False, rest), ih),
+    }
+}
+
+theorem sign_extend_nonneg_toNat(n, extra: Nat, x: BitVec(n + 1),
+    nonneg: x.get(BitVec::last_index(n)) = False):
+    x.sign_extend(extra).toNat() = x.toNat() {
+    trans(
+        cong_fn<Bool, Nat>(λ b => x.concat(BitVec::repeat_bit(b, n := extra)).toNat(), nonneg),
+        trans(
+            cong_fn<BitVec(extra), Nat>(λ hi => x.concat(hi).toNat(), repeat_bit_false(extra)),
+            BitVec::concat_zero_toNat(n + 1, extra, x)))
+}
+
+theorem short_forward_nonneg(from: Nat, disp: BitVec(8), to: Nat,
+    nonneg: disp.get(BitVec::last_index(7)) = False,
+    eq_to: from + 2 + disp.toNat() = to):
+    ShortForward(from, disp, to) {
+    trans(cong_fn<Nat, Nat>(λ d => from + 2 + d, sign_extend_nonneg_toNat(7, 56, disp, nonneg)), eq_to)
+}
+
+theorem sample_else_lands():
+    ShortForward(prog_len(Start.test_label(slot_gpr(S0))),
+        asm_short_of(asm_labels(sample_branch_prog()), prog_len(Start.test_label(slot_gpr(S0))), JccShort(E, 1)),
+        prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))) + 2) {
+    short_forward_nonneg(
+        prog_len(Start.test_label(slot_gpr(S0))),
+        asm_short_of(asm_labels(sample_branch_prog()), prog_len(Start.test_label(slot_gpr(S0))), JccShort(E, 1)),
+        prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))) + 2,
+        refl, refl)
+}
+
+theorem sample_join_lands():
+    ShortLands(
+        prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))),
+        asm_short_of(asm_labels(sample_branch_prog()),
+            prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))),
+            JmpShort(2)),
+        prog_len(emit_if_nz(Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt()))) {
+    Inl(short_forward_nonneg(
+        prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))),
+        asm_short_of(asm_labels(sample_branch_prog()),
+            prog_len(then(Start.branch_label_by(slot_gpr(S0), 1, True), Block(compile_stmt(sample_nz_stmt())))),
+            JmpShort(2)),
+        prog_len(emit_if_nz(Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt())),
+        refl, refl))
+}
+
+// Complete closed fetched-code soundness proof: ZERO open layout/jump hypotheses!
+theorem sample_branch_prog_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    origin: BitVec(64), env: Env(), g0: Gprs):
+    Site<M>(fetch, data, sample_branch_prog(), Nil, origin).Runs(0, prog_len(sample_branch_prog()),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) =
+            match is_zero_bits(64, env(S0)) {
+                False => env(S0).add(env(S1)),
+                True => env(S1).add(env(S1)),
+            }) ∧ Preserved(g0, g)) {
+    let p = sample_branch_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let body = emit_if_nz(Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt());
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let run_branch = site_runs_c0_if_nz(site, fits, Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt(),
+        5, 4, 3, 2, 1, refl, refl, refl, refl, refl, sample_else_lands(), sample_join_lands(), env, g0);
+    let run_ret = site_runs_c0_ret(site, fits, 0, body, 2, Var(S2), refl,
+        eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env), g0);
+    let both = site.runs_trans(0, prog_len(body), prog_len(p),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env), g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(Var(S2), eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env))) ∧ Preserved(g0, g),
+        run_branch, run_ret);
+    match hz: is_zero_bits(64, env(S0)) {
+        False => site.runs_weaken(0, prog_len(p),
+            λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+            λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(Var(S2), eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env))) ∧ Preserved(g0, g),
+            λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+            λ (g: Gprs) => (read_gpr(Rax, g) = env(S0).add(env(S1))) ∧ Preserved(g0, g),
+            both, λ g h => h,
+            λ g h => ⟨trans(h.left, j(sym(hz), λ b _ => eval_atom(Var(S2), match b { False => eval_stmt(sample_nz_stmt(), env), True => eval_stmt(sample_z_stmt(), env) }) = env(S0).add(env(S1)), refl)), h.right⟩),
+        True => site.runs_weaken(0, prog_len(p),
+            λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+            λ (g: Gprs) => (read_gpr(Rax, g) = eval_atom(Var(S2), eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env))) ∧ Preserved(g0, g),
+            λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+            λ (g: Gprs) => (read_gpr(Rax, g) = env(S1).add(env(S1))) ∧ Preserved(g0, g),
+            both, λ g h => h,
+            λ g h => ⟨trans(h.left, j(sym(hz), λ b _ => eval_atom(Var(S2), match b { False => eval_stmt(sample_nz_stmt(), env), True => eval_stmt(sample_z_stmt(), env) }) = env(S1).add(env(S1)), refl)), h.right⟩),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Backward short jumps and structured `while_nz` loops
+
+theorem all_ones_toNat_succ(n: Nat): BitVec::all_ones(n := n).toNat() + 1 = Nat::pow(2, n) {
+    match n {
+        Zero => refl,
+        Succ(k, ih) => {
+            let tw = BitVec::all_ones(n := k).toNat().twice_add_self();
+            let p = Nat::pow(2, k);
+            let m2: (p * 2 = p + p) = omega;
+            let eq: ((1 + BitVec::all_ones(n := k).toNat().twice()) + 1 = p * 2) = omega;
+            eq
+        },
+    }
+}
+
+theorem add_cancel_256(a, b, c, d: Nat, h1: a = b + c, h2: c + 256 = d): a + 256 = b + d {
+    omega
+}
+
+theorem short_back_arith(from, disp_nat, ext_nat, to, pow64: Nat,
+    hext: ext_nat + 256 = disp_nat + pow64,
+    heq: from + 2 + disp_nat = to + 256):
+    from + 2 + ext_nat = to + pow64 {
+    omega
+}
+
+theorem sign_extend_neg_byte_toNat(disp: BitVec(8),
+    neg: disp.get(BitVec::last_index(7)) = True):
+    disp.sign_extend(56).toNat() + 256 = disp.toNat() + Nat::pow(2, 64) {
+    have ext: (disp.sign_extend(56).toNat() = disp.toNat() + 256 * BitVec::all_ones(n := 56).toNat()) =
+        trans(cong_fn<Bool, Nat>(λ b => disp.concat(BitVec::repeat_bit(b, n := 56)).toNat(), neg),
+            BitVec::toNat_concat_byte(56, disp, BitVec::all_ones(n := 56)));
+    let a = BitVec::all_ones(n := 56).toNat();
+    let p56 = all_ones_toNat_succ(56);
+    have mul_step: (256 * a + 256 = 256 * Nat::pow(2, 56)) =
+        trans(
+            sym(Nat::mul_add_distr(256, a, 1)),
+            cong_fn<Nat, Nat>(λ x => 256 * x, p56));
+    have p64: (256 * Nat::pow(2, 56) = Nat::pow(2, 64)) = sym(Nat::pow_add(2, 8, 56));
+    add_cancel_256(disp.sign_extend(56).toNat(), disp.toNat(), 256 * a, Nat::pow(2, 64),
+        ext, trans(mul_step, p64))
+}
+
+theorem short_back_neg(from: Nat, disp: BitVec(8), to: Nat,
+    neg: disp.get(BitVec::last_index(7)) = True,
+    eq_to: from + 2 + disp.toNat() = to + 256):
+    ShortBack(from, disp, to) {
+    short_back_arith(from, disp.toNat(), disp.sign_extend(56).toNat(), to, Nat::pow(2, 64),
+        sign_extend_neg_byte_toNat(disp, neg), eq_to)
+}
+
+// Fuel-indexed denotational semantics for `while cond != 0 { body }`.
+fn eval_while_nz(cond: Slot, body: Stmt, steps: Nat) → Env() → Env() {
+    match steps {
+        Zero => λ env => env,
+        Succ(k, ih) => λ env => match is_zero_bits(64, env(cond)) {
+            True => env,
+            False => ih(eval_stmt(body, env)),
+        },
+    }
+}
+
+// Loop layout starting at `start`:
+//   head_name: TEST reg, reg        (3 bytes)
+//              JE   exit_name       (2 bytes, forward)
+//              <compile_stmt(body)>
+//              JMP  head_name       (2 bytes, backward)
+fn emit_while_nz(start: Prog, cond: Slot, head_name, exit_name: Nat, body: Stmt) → Prog {
+    let tested = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]));
+    let branched = then(tested, JccShort(E, exit_name));
+    let bodied = then(branched, Block(compile_stmt(body)));
+    then(bodied, JmpShort(head_name))
+}
+
+// Loop-header exit: when `env(cond) == 0`, `TEST` + `JE exit_name` jumps directly to `exit_off`.
+theorem site_c0_while_exit<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, exit_off: Nat,
+    test_k, branch_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        exit_off),
+    env: Env(), g0: Gprs,
+    is_zero: is_zero_bits(64, env(cond)) = True):
+    site.Runs(prog_len(start), exit_off,
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    λ s here resident holds => {
+        let test = Nonzero(reg);
+        let instr = TestRR(reg, reg);
+        let item = site.item_resident(fits, s.memory, resident, test_k, start, head_name, Block([instr]), test_at);
+        let ran = block_steps(site.fetch, site.data, [instr], s,
+            j(sym(here), λ addr _ => CodeResident(site.fetch, s.memory, canonical_block_bytes([instr]), addr), item),
+            test.reads(s));
+        let u = execute_block_normal([instr], s);
+        let u_rip: (u.rip = next_rip(site.origin, prog_len(tested))) = trans(ran.right.left, trans(
+            cong_fn<BitVec(64), BitVec(64)>(λ addr => next_rip(addr, block_length([instr])), here),
+            rip_compose(site.origin, prog_len(start), block_length([instr]))));
+        let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
+        let stepped = test.steps<M>(s);
+        let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
+            exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+        let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
+        let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
+            fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
+        let v_holds: (StateRel(env, v.gprs) ∧ Preserved(g0, v.gprs)) =
+            j(sym(stepped.left), λ g _ => StateRel(env, g) ∧ Preserved(g0, g), holds);
+        have cond_same: (condition_holds(E, u.flags) = is_zero_bits(64, env(cond))) =
+            trans(stepped.right,
+                trans(cong_fn<BitVec(64), Bool>(λ x => is_zero_bits(64, x.band(x)), holds.left(cond)),
+                    zero_bits_band_self(64, env(cond))));
+        let v_rip = jstep.right.right(trans(cond_same, is_zero));
+        Exists(v, ⟨entry, ⟨v_rip, ⟨refl, v_holds⟩⟩⟩)
+    }
+}
+
+// Loop-header enter: when `env(cond) != 0`, `TEST` + `JE exit_name` falls through to the body.
+theorem site_c0_while_enter<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, exit_off: Nat,
+    test_k, branch_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        exit_off),
+    env: Env(), g0: Gprs,
+    not_zero: is_zero_bits(64, env(cond)) = False):
+    site.Runs(prog_len(start),
+        prog_len(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name))),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    λ s here resident holds => {
+        let test = Nonzero(reg);
+        let instr = TestRR(reg, reg);
+        let item = site.item_resident(fits, s.memory, resident, test_k, start, head_name, Block([instr]), test_at);
+        let ran = block_steps(site.fetch, site.data, [instr], s,
+            j(sym(here), λ addr _ => CodeResident(site.fetch, s.memory, canonical_block_bytes([instr]), addr), item),
+            test.reads(s));
+        let u = execute_block_normal([instr], s);
+        let u_rip: (u.rip = next_rip(site.origin, prog_len(tested))) = trans(ran.right.left, trans(
+            cong_fn<BitVec(64), BitVec(64)>(λ addr => next_rip(addr, block_length([instr])), here),
+            rip_compose(site.origin, prog_len(start), block_length([instr]))));
+        let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
+        let stepped = test.steps<M>(s);
+        let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
+            exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+        let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
+        let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
+            fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
+        let v_holds: (StateRel(env, v.gprs) ∧ Preserved(g0, v.gprs)) =
+            j(sym(stepped.left), λ g _ => StateRel(env, g) ∧ Preserved(g0, g), holds);
+        have cond_same: (condition_holds(E, u.flags) = is_zero_bits(64, env(cond))) =
+            trans(stepped.right,
+                trans(cong_fn<BitVec(64), Bool>(λ x => is_zero_bits(64, x.band(x)), holds.left(cond)),
+                    zero_bits_band_self(64, env(cond))));
+        let v_rip = jstep.right.left(trans(cond_same, not_zero));
+        Exists(v, ⟨entry, ⟨v_rip, ⟨refl, v_holds⟩⟩⟩)
+    }
+}
+
+theorem site_runs_c0_while_nz<M>(site: Site<M>, fits: FillsFit(site.program, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, body: Stmt,
+    test_k, branch_k, body_k, back_k: Nat,
+    test_at: asm_back(site.program, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(site.program, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    body_at: asm_back(site.program, body_k) = then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body))),
+    back_at: asm_back(site.program, back_k) = emit_while_nz(start, cond, head_name, exit_name, body),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+            JccShort(E, exit_name)),
+        prog_len(emit_while_nz(start, cond, head_name, exit_name, body))),
+    back_lands: ShortBack(
+        prog_len(then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body)))),
+        asm_short_of(asm_labels(site.program),
+            prog_len(then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body)))),
+            JmpShort(head_name)),
+        prog_len(start)),
+    g0: Gprs, steps: Nat):
+    (env: Env()) →
+    is_zero_bits(64, eval_while_nz(cond, body, steps, env)(cond)) = True →
+    site.Runs(prog_len(start), prog_len(emit_while_nz(start, cond, head_name, exit_name, body)),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(eval_while_nz(cond, body, steps, env), g) ∧ Preserved(g0, g)) {
+    let reg = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(reg, reg)]));
+    let branched = then(tested, JccShort(E, exit_name));
+    let bodied = then(branched, Block(compile_stmt(body)));
+    let loop_end = emit_while_nz(start, cond, head_name, exit_name, body);
+    match steps {
+        Zero => λ env done =>
+            site_c0_while_exit(site, fits, start, cond, head_name, exit_name, prog_len(loop_end),
+                test_k, branch_k, test_at, branch_at, exit_lands, env, g0, done),
+        Succ(k, ih) => λ env done => {
+            let env1 = eval_stmt(body, env);
+            let pre = λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g);
+            let mid = λ (g: Gprs) => StateRel(env1, g) ∧ Preserved(g0, g);
+            let post = λ (g: Gprs) => StateRel(eval_while_nz(cond, body, Succ(k), env), g) ∧ Preserved(g0, g);
+            match hz: is_zero_bits(64, env(cond)) {
+                True => {
+                    let exited = site_c0_while_exit(site, fits, start, cond, head_name, exit_name, prog_len(loop_end),
+                        test_k, branch_k, test_at, branch_at, exit_lands, env, g0, hz);
+                    site.runs_weaken(prog_len(start), prog_len(loop_end), pre, pre, pre, post, exited,
+                        λ g h => h,
+                        λ g h => j(sym(hz), λ b _ => StateRel(match b { True => env, False => eval_while_nz(cond, body, k, env1) }, g) ∧ Preserved(g0, g), h))
+                },
+                False => {
+                    let entered = site_c0_while_enter(site, fits, start, cond, head_name, exit_name, prog_len(loop_end),
+                        test_k, branch_k, test_at, branch_at, exit_lands, env, g0, hz);
+                    let ran_body = site_runs_c0_stmt(site, fits, body_k, branched, 0, body, body_at, env, g0);
+                    let jumped = site.runs_short_jump(fits, back_k, bodied, 0, head_name, back_at,
+                        prog_len(start), Inr(back_lands), mid);
+                    have done_next: (is_zero_bits(64, eval_while_nz(cond, body, k, env1)(cond)) = True) =
+                        j(hz, λ b _ => is_zero_bits(64, (match b { True => env, False => eval_while_nz(cond, body, k, env1) })(cond)) = True, done);
+                    let rest = ih(env1, done_next);
+                    let s1 = site.runs_trans(prog_len(start), prog_len(branched), prog_len(bodied), pre, pre, mid, entered, ran_body);
+                    let s2 = site.runs_trans(prog_len(start), prog_len(bodied), prog_len(start), pre, mid, mid, s1, jumped);
+                    let s3 = site.runs_trans(prog_len(start), prog_len(start), prog_len(loop_end),
+                        pre, mid, λ (g: Gprs) => StateRel(eval_while_nz(cond, body, k, env1), g) ∧ Preserved(g0, g), s2, rest);
+                    site.runs_weaken(prog_len(start), prog_len(loop_end),
+                        pre, λ (g: Gprs) => StateRel(eval_while_nz(cond, body, k, env1), g) ∧ Preserved(g0, g),
+                        pre, post, s3,
+                        λ g h => h,
+                        λ g h => j(sym(hz), λ b _ => StateRel(match b { True => env, False => eval_while_nz(cond, body, k, env1) }, g) ∧ Preserved(g0, g), h))
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Concrete closed looping x86-64 program verified end-to-end:
+//    `S2 := 0; while S0 != 0 { S2 := S2 + S0; S0 := S0 - 1 }; return S2`
+
+fn sample_sum_init() → Stmt { Assign(S2, Imm(BitVec::ofNat(0))) }
+
+fn sample_sum_body() → Stmt {
+    Seq(Bin(S2, Add, Var(S2), Var(S0)),
+        Bin(S0, Sub, Var(S0), Imm(BitVec::ofNat(1))))
+}
+
+fn sample_sum_prog() → Prog {
+    let init = then(Start, Block(compile_stmt(sample_sum_init())));
+    let looped = emit_while_nz(init, S0, 1, 2, sample_sum_body());
+    At(looped, 2, Block([compile_load(Rax, Var(S2))]))
+}
+
+// Concrete assembled looping x86-64 machine-code bytes (forward JE + backward JMP).
+fn sample_sum_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_sum_prog(), Nil)
+}
+
+theorem sample_sum_exit_lands():
+    ShortForward(
+        prog_len(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]))),
+        asm_short_of(asm_labels(sample_sum_prog()),
+            prog_len(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]))),
+            JccShort(E, 2)),
+        prog_len(emit_while_nz(then(Start, Block(compile_stmt(sample_sum_init()))), S0, 1, 2, sample_sum_body()))) {
+    short_forward_nonneg(
+        prog_len(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]))),
+        asm_short_of(asm_labels(sample_sum_prog()),
+            prog_len(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]))),
+            JccShort(E, 2)),
+        prog_len(emit_while_nz(then(Start, Block(compile_stmt(sample_sum_init()))), S0, 1, 2, sample_sum_body())),
+        refl, refl)
+}
+
+theorem sample_sum_back_lands():
+    ShortBack(
+        prog_len(then(then(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))])), JccShort(E, 2)), Block(compile_stmt(sample_sum_body())))),
+        asm_short_of(asm_labels(sample_sum_prog()),
+            prog_len(then(then(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))])), JccShort(E, 2)), Block(compile_stmt(sample_sum_body())))),
+            JmpShort(1)),
+        prog_len(then(Start, Block(compile_stmt(sample_sum_init()))))) {
+    short_back_neg(
+        prog_len(then(then(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))])), JccShort(E, 2)), Block(compile_stmt(sample_sum_body())))),
+        asm_short_of(asm_labels(sample_sum_prog()),
+            prog_len(then(then(At(then(Start, Block(compile_stmt(sample_sum_init()))), 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))])), JccShort(E, 2)), Block(compile_stmt(sample_sum_body())))),
+            JmpShort(1)),
+        prog_len(then(Start, Block(compile_stmt(sample_sum_init())))),
+        refl, refl)
+}
+
+// Complete closed fetched-code soundness proof for the looping sum program:
+// ZERO open layout/jump hypotheses!
+theorem sample_sum_prog_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    origin: BitVec(64), env: Env(), g0: Gprs, steps: Nat,
+    terminates: is_zero_bits(64, eval_while_nz(S0, sample_sum_body(), steps, eval_stmt(sample_sum_init(), env))(S0)) = True):
+    Site<M>(fetch, data, sample_sum_prog(), Nil, origin).Runs(0, prog_len(sample_sum_prog()),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) =
+            eval_while_nz(S0, sample_sum_body(), steps, eval_stmt(sample_sum_init(), env))(S2)) ∧ Preserved(g0, g)) {
+    let p = sample_sum_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let init = then(Start, Block(compile_stmt(sample_sum_init())));
+    let looped = emit_while_nz(init, S0, 1, 2, sample_sum_body());
+    let env1 = eval_stmt(sample_sum_init(), env);
+    let env2 = eval_while_nz(S0, sample_sum_body(), steps, env1);
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let run_init = site_runs_c0_stmt(site, fits, 5, Start, 0, sample_sum_init(), refl, env, g0);
+    let run_loop = site_runs_c0_while_nz(site, fits, init, S0, 1, 2, sample_sum_body(),
+        4, 3, 2, 1, refl, refl, refl, refl, sample_sum_exit_lands(), sample_sum_back_lands(),
+        g0, steps, env1, terminates);
+    let run_ret = site_runs_c0_ret(site, fits, 0, looped, 2, Var(S2), refl, env2, g0);
+    let init_and_loop = site.runs_trans(0, prog_len(init), prog_len(looped),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(env1, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(env2, g) ∧ Preserved(g0, g),
+        run_init, run_loop);
+    site.runs_trans(0, prog_len(looped), prog_len(p),
+        λ (g: Gprs) => StateRel(env, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => StateRel(env2, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) => (read_gpr(Rax, g) = env2(S2)) ∧ Preserved(g0, g),
+        init_and_loop, run_ret)
+}
+
+// O(1) short-rel byte helper: evaluates `(256 + to) - end` ONCE at `Nat` instead
+// of 8 times across `BitVec(8)` bits under call-by-name `K0`.
+theorem short_rel_eval(end, to, d: Nat, h: (Nat::pow(2, 8) + to) - end = d):
+    short_rel(end, to) = BitVec::ofNat(d, n := 8) {
+    cong_fn<Nat, BitVec(8)>(λ n => BitVec::ofNat(n, n := 8), h)
+}
+
+theorem bytes_append_cong(a1, a2, b1, b2: List<BitVec(8)>, ha: a1 = a2, hb: b1 = b2):
+    a1 ++ b1 = a2 ++ b2 {
+    trans(cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ x => x ++ b1, ha),
+        cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ y => a2 ++ y, hb))
+}
+
+theorem asm_code_step(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    before: Prog, name: Nat, item: Asm,
+    a, b, ab: List<BitVec(8)>,
+    ha: asm_code(fills, labels, before) = a,
+    hb: asm_bytes(fills, labels, prog_len(before), item) = b,
+    hab: a ++ b = ab):
+    asm_code(fills, labels, At(before, name, item)) = ab {
+    trans(bytes_append_cong(asm_code(fills, labels, before), a,
+        asm_bytes(fills, labels, prog_len(before), item), b, ha, hb), hab)
+}
+
+theorem asm_code_start_hex(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    name: Nat, item: Asm, ys: List<HexByte>,
+    hb: asm_bytes(fills, labels, 0, item) = c0_bytes(ys)):
+    asm_code(fills, labels, At(Start, name, item)) = c0_bytes(ys) {
+    hb
+}
+
+theorem asm_code_step_hex(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    before: Prog, name: Nat, item: Asm,
+    xs, ys: List<HexByte>,
+    ha: asm_code(fills, labels, before) = c0_bytes(xs),
+    hb: asm_bytes(fills, labels, prog_len(before), item) = c0_bytes(ys)):
+    asm_code(fills, labels, At(before, name, item)) = c0_bytes(xs ++ ys) {
+    asm_code_step(fills, labels, before, name, item,
+        c0_bytes(xs), c0_bytes(ys), c0_bytes(xs ++ ys),
+        ha, hb, c0_bytes_append(xs, ys))
+}
+
+theorem canonical_block_bytes_append_eq(c1, c2: List<Instruction>):
+    canonical_block_bytes(c1 ++ c2) =
+        canonical_block_bytes(c1) ++ canonical_block_bytes(c2) {
+    match c1 {
+        Nil => refl,
+        Cons(inst, rest) =>
+            trans(
+                cong_fn<List<BitVec(8)>, List<BitVec(8)>>(
+                    λ t => canonical_bytes(inst) ++ t,
+                    canonical_block_bytes_append_eq(rest, c2)),
+                sym(List::append_assoc(canonical_bytes(inst),
+                    canonical_block_bytes(rest), canonical_block_bytes(c2)))),
+    }
+}
+
+theorem c0_block_bytes_hex_append(c1, c2: List<Instruction>, xs, ys: List<HexByte>,
+    h1: canonical_block_bytes(c1) = c0_bytes(xs),
+    h2: canonical_block_bytes(c2) = c0_bytes(ys)):
+    canonical_block_bytes(c1 ++ c2) = c0_bytes(xs ++ ys) {
+    trans(canonical_block_bytes_append_eq(c1, c2),
+        trans(bytes_append_cong(canonical_block_bytes(c1), c0_bytes(xs),
+                canonical_block_bytes(c2), c0_bytes(ys), h1, h2),
+            c0_bytes_append(xs, ys)))
+}
+
+theorem assemble_of_code(p: Prog, bs: List<BitVec(8)>,
+    h: asm_code(no_fills(), asm_labels(p), p) = bs):
+    assemble(no_fills(), p, Nil) = bs {
+    trans(cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ x => x ++ Nil, h), List::append_nil(bs))
+}
+
+theorem assemble_of_code_hex(p: Prog, xs, ys: List<HexByte>,
+    h: asm_code(no_fills(), asm_labels(p), p) = c0_bytes(xs),
+    eq_hex: xs = ys):
+    assemble(no_fills(), p, Nil) = c0_bytes(ys) {
+    trans(assemble_of_code(p, c0_bytes(xs), h),
+        cong_fn<List<HexByte>, List<BitVec(8)>>(c0_bytes, eq_hex))
+}
+
+theorem jcc_short_bytes_eval(labels: Nat → Nat, here: Nat, cc: ConditionCode, target, d: Nat,
+    h: (Nat::pow(2, 8) + labels(target)) - (here + 2) = d):
+    asm_bytes(no_fills(), labels, here, JccShort(cc, target)) =
+        short_control_bytes(JumpIf(cc, BitVec::ofNat(d, n := 8))) {
+    cong_fn<BitVec(8), List<BitVec(8)>>(λ r => short_control_bytes(JumpIf(cc, r)),
+        short_rel_eval(here + 2, labels(target), d, h))
+}
+
+theorem jmp_short_bytes_eval(labels: Nat → Nat, here, target, d: Nat,
+    h: (Nat::pow(2, 8) + labels(target)) - (here + 2) = d):
+    asm_bytes(no_fills(), labels, here, JmpShort(target)) =
+        short_control_bytes(Jump(BitVec::ofNat(d, n := 8))) {
+    cong_fn<BitVec(8), List<BitVec(8)>>(λ r => short_control_bytes(Jump(r)),
+        short_rel_eval(here + 2, labels(target), d, h))
+}
+
+// Certified concrete 34-byte branching and 51-byte looping x86-64 machine code.
+theorem sample_branch_bytes_eq():
+    sample_branch_bytes() = c0_bytes([
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+        bx(H7, H4), bx(H0, He),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(He, Hb), bx(H0, Hc),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_branch_prog());
+    let p1 = Start.test_label(slot_gpr(S0));
+    let p2 = Start.branch_label_by(slot_gpr(S0), 1, True);
+    let p3 = then(p2, Block(compile_stmt(sample_nz_stmt())));
+    let p4 = then(p3, JmpShort(2));
+    let p5 = At(p4, 1, Block(compile_stmt(sample_z_stmt())));
+    let s1: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H0)];
+    let s2: List<HexByte> = [bx(H7, H4), bx(H0, He)];
+    let s3: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+                             bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let s4: List<HexByte> = [bx(He, Hb), bx(H0, Hc)];
+    let s5: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+                             bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let s6: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, p1, 0, JccShort(E, 1),
+        s1, s2, c1,
+        trans(jcc_short_bytes_eval(labels, prog_len(p1), E, 1, 270, refl), refl));
+    let c3 = asm_code_step_hex(no_fills(), labels, p2, 0, Block(compile_stmt(sample_nz_stmt())),
+        s1 ++ s2, s3, c2, refl);
+    let c4 = asm_code_step_hex(no_fills(), labels, p3, 0, JmpShort(2),
+        (s1 ++ s2) ++ s3, s4, c3,
+        trans(jmp_short_bytes_eval(labels, prog_len(p3), 2, 268, refl), refl));
+    let c5 = asm_code_step_hex(no_fills(), labels, p4, 1, Block(compile_stmt(sample_z_stmt())),
+        ((s1 ++ s2) ++ s3) ++ s4, s5, c4, refl);
+    let c6 = asm_code_step_hex(no_fills(), labels, p5, 2, Block([compile_load(Rax, Var(S2))]),
+        (((s1 ++ s2) ++ s3) ++ s4) ++ s5, s6, c5, refl);
+    assemble_of_code_hex(sample_branch_prog(),
+        ((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6,
+        [bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+         bx(H7, H4), bx(H0, He),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(He, Hb), bx(H0, Hc),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c6, refl)
+}
+
+theorem sample_sum_bytes_eq():
+    sample_sum_bytes() = c0_bytes([
+        bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+        bx(H7, H4), bx(H2, H1),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(He, Hb), bx(Hd, Ha),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_sum_prog());
+    let init = then(Start, Block(compile_stmt(sample_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]));
+    let branched = then(tested, JccShort(E, 2));
+    let bodied = then(branched, Block(compile_stmt(sample_sum_body())));
+    let looped = then(bodied, JmpShort(1));
+    let s1: List<HexByte> = [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s2: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H0)];
+    let s3: List<HexByte> = [bx(H7, H4), bx(H2, H1)];
+    let sb1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let sb2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let s5: List<HexByte> = [bx(He, Hb), bx(Hd, Ha)];
+    let s6: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block(compile_stmt(sample_sum_init())), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, init, 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]), s1, s2, c1, refl);
+    let c3 = asm_code_step_hex(no_fills(), labels, tested, 0, JccShort(E, 2), s1 ++ s2, s3,
+        c2, trans(jcc_short_bytes_eval(labels, prog_len(tested), E, 2, 289, refl), refl));
+    let hb_body = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S2, Add, Var(S2), Var(S0))),
+        compile_stmt(Bin(S0, Sub, Var(S0), Imm(BitVec::ofNat(1)))),
+        sb1, sb2, refl, refl);
+    let c4 = asm_code_step_hex(no_fills(), labels, branched, 0, Block(compile_stmt(sample_sum_body())),
+        (s1 ++ s2) ++ s3, sb1 ++ sb2, c3, hb_body);
+    let c5 = asm_code_step_hex(no_fills(), labels, bodied, 0, JmpShort(1),
+        ((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2), s5,
+        c4, trans(jmp_short_bytes_eval(labels, prog_len(bodied), 1, 218, refl), refl));
+    let c6 = asm_code_step_hex(no_fills(), labels, looped, 2, Block([compile_load(Rax, Var(S2))]),
+        (((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2)) ++ s5, s6, c5, refl);
+    assemble_of_code_hex(sample_sum_prog(),
+        ((((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2)) ++ s5) ++ s6,
+        [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+         bx(H7, H4), bx(H2, H1),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(He, Hb), bx(Hd, Ha),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c6, refl)
+}

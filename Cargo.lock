@@ -100,6 +100,7 @@ name = "heather-cli"
 version = "0.0.1"
 dependencies = [
  "heather-cache",
+ "heather-core-kernel",
  "heather-elab-lib",
  "heather-kernel-lib",
  "heather-linked",
@@ -107,6 +108,16 @@ dependencies = [
  "heather-sat",
  "heather-syntax",
  "libc",
+]
+
+[[package]]
+name = "heather-core-kernel"
+version = "0.0.1"
+dependencies = [
+ "heather-cache",
+ "heather-cli",
+ "heather-elab-lib",
+ "heather-kernel-lib",
 ]
 
 [[package]]
