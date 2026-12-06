@@ -126,6 +126,15 @@ theorem copy_at_arity(): arity(copy_at::ir) = 3 { refl }
 theorem copy_at_plain(): joins(copy_at::ir.body) = 0 ∧ lens(copy_at::ir.body) = 0 { ⟨refl, refl⟩ }
 theorem copy_at_checked(): owned::check_ok(copy_at::schema, copy_at::ir) = True { copy_at::checked }
 
+// The same conjunction unsquashed.
+owned fn copy_plain(dst: &mut List<u64>, src: List<u64>, i: u64, h: i.toNat() < dst.len() ∧ i.toNat() < src.len()) {
+    dst[i.toNat()] := src.nth(i.toNat()).unwrap_or(0);
+}
+
+theorem copy_plain_arity(): arity(copy_plain::ir) = 3 { refl }
+theorem copy_plain_plain(): joins(copy_plain::ir.body) = 0 ∧ lens(copy_plain::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem copy_plain_checked(): owned::check_ok(copy_plain::schema, copy_plain::ir) = True { copy_plain::checked }
+
 // One conjunct only: the list it does not bound keeps its guard.
 owned fn copy_half(dst: &mut List<u64>, src: List<u64>, i: u64, h: ∥i.toNat() < src.len()∥) {
     dst[i.toNat()] := src.nth(i.toNat()).unwrap_or(0);

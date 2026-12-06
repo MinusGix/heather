@@ -5076,17 +5076,6 @@ impl Host<'_> {
                 let n = run.issue(at, Held::Term((**len).clone(), Type::Nat, Level::Zero));
                 HeadView::Global(run.global_ref(GlobalKey::Builtin("Vec")), "Vec".into(), vec![a, n])
             }
-            // `∥P∥`: the squash former by the kernel's name, on its carrier
-            // (what an `owned fn`'s erased proof parameter is recognised by).
-            Type::Squash { level, ty: carrier } => {
-                let p = run.issue(at, Held::Type((**carrier).clone(), level.clone()));
-                HeadView::Global(run.global_ref(GlobalKey::Builtin("Squash")), "Squash".into(), vec![p])
-            }
-            Type::El { tm, .. } if matches!(**tm, Term::TmSquash { .. }) => {
-                let Term::TmSquash { level, ty: carrier } = &**tm else { unreachable!() };
-                let p = run.issue(at, Held::Type(Type::El { level: level.clone(), tm: carrier.clone() }, level.clone()));
-                HeadView::Global(run.global_ref(GlobalKey::Builtin("Squash")), "Squash".into(), vec![p])
-            }
             Type::El { tm, .. } if matches!(**tm, Term::TmVec { .. }) => {
                 let Term::TmVec { level, elem, len } = &**tm else { unreachable!() };
                 let a = run.issue(at, Held::Type(Type::El { level: level.clone(), tm: elem.clone() }, level.clone()));

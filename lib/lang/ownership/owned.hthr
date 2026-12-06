@@ -1143,29 +1143,34 @@ fn unplanned(tbl: List<TypeEntry>, ps: List<body::Param>, cs: List<TupleComponen
 // Callee signature inspection & `&mut` write-back emission
 
 fn is_proof_name(bn: String) → Bool {
-    str_same(bn, "Squash") || str_same(bn, "Lt") || str_same(bn, "Le") || str_same(bn, "unsigned_lt")
-        || str_same(bn, "unsigned_le") || str_same(bn, "And") || str_same(bn, "Or") || str_same(bn, "Not")
-        || str_same(bn, "True") || str_same(bn, "False") || str_same(bn, "Iff") || str_same(bn, "Ne")
+    str_same(bn, "Lt") || str_same(bn, "Le") || str_same(bn, "unsigned_lt") || str_same(bn, "unsigned_le")
+        || str_same(bn, "And") || str_same(bn, "Or") || str_same(bn, "Not") || str_same(bn, "True")
+        || str_same(bn, "False") || str_same(bn, "Iff") || str_same(bn, "Ne")
 }
 
-fn is_proof_ty(fuel: Nat, ty: Handle) → Tac<Bool> {
-    match fuel {
-        Zero => pure(False),
-        Succ(f) => {
-            let v <- view(ty);
-            match v {
-                HEq(_, _) => pure(True),
-                HGlobal(_, gn, _) => pure(is_proof_name(base_name(gn))),
-                HOther => whnf(ty).bind(λ cw => match cw {
-                    Refused(_) => pure(False),
-                    Accepted(tw) => view(tw).bind(λ vw => match vw {
-                        HOther => pure(False),
-                        _ => is_proof_ty(f, tw),
-                    }),
-                }),
-                _ => pure(False),
-            }
+// Whether any two inhabitants of `ty` are definitionally one: a squash
+// `∥P∥`, which the host's view shows no layer of (`HOther`), is
+// (`rt_is_proof_ty` reads a `runtime fn`'s proofs the same way).
+fn is_irrelevant_ty(ty: Handle, under: Option<LocalRef>) → Tac<Bool> {
+    let cp <- assume(Hd(ty), "p", under);
+    match cp {
+        Refused(_) => pure(False),
+        Accepted(p) => {
+            let cq <- assume(Hd(ty), "q", Some(p.ref));
+            match cq { Refused(_) => pure(False), Accepted(q) => defeq(Local(p.ref), Local(q.ref)) }
         },
+    }
+}
+
+// A proposition by its head: a comparison, an equation, a connective,
+// `True`/`False`, or (shown as no layer) a squash.
+fn is_proof_ty(ty: Handle, under: Option<LocalRef>) → Tac<Bool> {
+    let v <- view(ty);
+    match v {
+        HEq(_, _) => pure(True),
+        HGlobal(_, gn, _) => pure(is_proof_name(base_name(gn))),
+        HOther => is_irrelevant_ty(ty, under),
+        _ => pure(False),
     }
 }
 
@@ -1214,7 +1219,7 @@ fn open_ty_params_go(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: Li
                     match co {
                         Refused(why) => fail("`owned`: callee type " ++ why, []),
                         Accepted(op) => {
-                            let pf <- is_proof_ty(8, op.local.ty);
+                            let pf <- is_proof_ty(op.local.ty, Some(op.local.ref));
                             match pf {
                                 True => open_ty_params_go(gn, mrest, op.body, ps, tbl, Cons(False, keep)),
                                 False => {
@@ -4057,6 +4062,56 @@ fn lt_bound(ah, bh: Handle) → Tac<List<IdBound>> {
     }
 }
 
+// The `P` of a squash `∥P∥`: `squash_carrier_of`'s conclusion matched
+// against it, its `P` the unknown.
+fn squash_carrier_of(P: Type, q: ∥P∥) → ∥P∥ { q }
+
+// The first `n` unknowns `helper`'s conclusion takes when matched against
+// `ty`, where the match determines each (its proof parameter it does not).
+fn matched_by(helper: String, n: Nat, ty: Handle) → Tac<Option<List<Handle>>> {
+    let cg <- lookup(helper);
+    match cg {
+        Refused(_) => pure(None),
+        Accepted(g) => {
+            let ct <- infer(Global(g));
+            match ct {
+                Refused(_) => pure(None),
+                Accepted(th) => {
+                    let cm <- match_conclusion(th, ty);
+                    match cm {
+                        Refused(_) => pure(None),
+                        Accepted(xs) => pure(match xs.take(n).len().same(n) { True => all_some(xs.take(n)), False => None }),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// A conjunction's two sides, the same way, where the view shows no layer
+// of it (a squash's carrier, read back from its code).
+fn and_parts_of(A: Type, B: Type, q: A ∧ B) → A ∧ B { q }
+
+fn types_of(hs: List<Handle>) → Tac<Option<List<Handle>>> {
+    match hs {
+        Nil => pure(Some(Nil)),
+        Cons(h, rest) => {
+            let ct <- as_type(Hd(h));
+            match ct {
+                Refused(_) => pure(None),
+                Accepted(t) => types_of(rest).bind(λ ot => pure(ot.map(λ ts => Cons(t, ts)))),
+            }
+        },
+    }
+}
+
+// The `n` unknowns `helper` matched against `ty`, read as the types their
+// codes stand for.
+fn matched_types(helper: String, n: Nat, ty: Handle) → Tac<Option<List<Handle>>> {
+    let om <- matched_by(helper, n, ty);
+    match om { None => pure(None), Some(hs) => types_of(hs) }
+}
+
 // The bounds a proof parameter's type states: through `∥…∥` and `∧`, each
 // `<` of an index below a sequence's length (a natural's `a < b` arrives
 // as `a + 1 <= b`, read back as `reflect_cond_prop` does).
@@ -4068,34 +4123,43 @@ fn proof_bounds(fuel: Nat, ty: Handle) → Tac<List<IdBound>> {
             match v {
                 HGlobal(_, gn, args) => {
                     let bn = base_name(gn);
-                    match str_same(bn, "Squash") {
-                        True => match args { Cons(p, Nil) => proof_bounds(f, p), _ => pure(Nil) },
-                        False => match str_same(bn, "And") {
-                            True => match args.rev() {
-                                Cons(b, Cons(a, _)) => proof_bounds(f, a).bind(λ xs => proof_bounds(f, b).bind(λ ys => pure(xs ++ ys))),
-                                _ => pure(Nil),
-                            },
-                            False => {
-                                let is_lt = str_same(bn, "Lt") || str_same(bn, "unsigned_lt");
-                                let is_le = str_same(bn, "Le") || str_same(bn, "unsigned_le");
-                                match args {
-                                    Cons(ah, Cons(bh, Nil)) => match is_lt {
-                                        True => lt_bound(ah, bh),
-                                        False => match is_le {
-                                            True => strip_succ(ah).bind(λ os => match os { Some(ah1) => lt_bound(ah1, bh), None => pure(Nil) }),
-                                            False => pure(Nil),
-                                        },
+                    match str_same(bn, "And") {
+                        True => match args.rev() {
+                            Cons(b, Cons(a, _)) => proof_bounds(f, a).bind(λ xs => proof_bounds(f, b).bind(λ ys => pure(xs ++ ys))),
+                            _ => pure(Nil),
+                        },
+                        False => {
+                            let is_lt = str_same(bn, "Lt") || str_same(bn, "unsigned_lt");
+                            let is_le = str_same(bn, "Le") || str_same(bn, "unsigned_le");
+                            match args {
+                                Cons(ah, Cons(bh, Nil)) => match is_lt {
+                                    True => lt_bound(ah, bh),
+                                    False => match is_le {
+                                        True => strip_succ(ah).bind(λ os => match os { Some(ah1) => lt_bound(ah1, bh), None => pure(Nil) }),
+                                        False => pure(Nil),
                                     },
-                                    _ => pure(Nil),
-                                }
-                            },
+                                },
+                                _ => pure(Nil),
+                            }
                         },
                     }
                 },
-                HOther => whnf(ty).bind(λ cw => match cw {
-                    Refused(_) => pure(Nil),
-                    Accepted(tw) => view(tw).bind(λ vw => match vw { HOther => pure(Nil), _ => proof_bounds(f, tw) }),
-                }),
+                HOther => {
+                    let oq <- matched_types("owned::squash_carrier_of", 1, ty);
+                    match oq {
+                        Some(ps) => match ps { Cons(p, _) => proof_bounds(f, p), Nil => pure(Nil) },
+                        None => {
+                            let oa <- matched_types("owned::and_parts_of", 2, ty);
+                            match oa {
+                                Some(ab) => match ab {
+                                    Cons(a, Cons(b, _)) => proof_bounds(f, a).bind(λ xs => proof_bounds(f, b).bind(λ ys => pure(xs ++ ys))),
+                                    _ => pure(Nil),
+                                },
+                                None => pure(Nil),
+                            }
+                        },
+                    }
+                },
                 _ => pure(Nil),
             }
         },
@@ -4146,7 +4210,7 @@ fn open_params_go(props: Bool, names: List<String>, ms: List<tactic::ParamMode>,
             match co {
                 Refused(why) => fail("`owned`: " ++ why, []),
                 Accepted(op) => {
-                    let pf <- match props { True => is_proof_ty(8, op.local.ty), False => pure(False) };
+                    let pf <- match props { True => is_proof_ty(op.local.ty, Some(op.local.ref)), False => pure(False) };
                     let oi <- match pf as λ _ => Tac<Option<Interned>> { True => pure(None), False => intern_ty(8, tbl, op.local.ty) };
                     match oi {
                         Some(it) => open_params_go(props, names, mrest, facts.drop(1), op.body,
