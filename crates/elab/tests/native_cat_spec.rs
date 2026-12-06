@@ -24,6 +24,9 @@ const PREFIX: &[(&str, &str)] = &[
     ("stream_filter", include_str!("../../../lib/native/stream_filter.hthr")),
     ("stream_filter_spec", include_str!("../../../lib/native/stream_filter_spec.hthr")),
     ("function_ir_eval", include_str!("../../../lib/native/function_ir/function_ir_eval.hthr")),
+    ("solver_laws", include_str!("../../../lib/std/tactic/solver_laws.hthr")),
+    ("when", include_str!("../../../lib/std/core/when.hthr")),
+    ("collection_api", include_str!("../../../lib/std/data/collection_api.hthr")),
     ("nat_map", include_str!("../../../lib/std/data/nat_map.hthr")),
     ("function_ir_state", include_str!("../../../lib/native/function_ir/function_ir_state.hthr")),
     // The placeless check is stated over the run with the file threaded too.

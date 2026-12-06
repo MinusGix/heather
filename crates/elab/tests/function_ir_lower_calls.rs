@@ -22,6 +22,9 @@ fn verified_call_lowering_checks_and_lowers_the_examples() {
         ("function_ir_eval", include_str!("../../../lib/native/function_ir/function_ir_eval.hthr")),
         // The state a function's meaning threads and its runs over a file
         // (`function_ir_writes`), which the reads and the calls are stated over.
+        ("solver_laws", include_str!("../../../lib/std/tactic/solver_laws.hthr")),
+        ("when", include_str!("../../../lib/std/core/when.hthr")),
+        ("collection_api", include_str!("../../../lib/std/data/collection_api.hthr")),
         ("nat_map", include_str!("../../../lib/std/data/nat_map.hthr")),
         ("function_ir_state", include_str!("../../../lib/native/function_ir/function_ir_state.hthr")),
         ("function_ir_writes", include_str!("../../../lib/native/function_ir/function_ir_writes.hthr")),
