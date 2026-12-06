@@ -91,7 +91,10 @@ theorem sim_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines)): 
 // The placed program, merged or not, runs as itself.
 theorem base_runs_same(q: Program, merge: Bool): RunsSame(q, owned_base(q, merge)) {
     match merge {
-        True => sim_runs_same(q, q.merged(), routines_merged_sim(q.routines)),
+        True => match q.allocates() as λ a => RunsSame(q, match a { True => q, False => q.merged() }) {
+            True => ⟨λ blocks n f args heap io => refl, refl⟩,
+            False => sim_runs_same(q, q.merged(), routines_merged_sim(q.routines)),
+        },
         False => ⟨λ blocks n f args heap io => refl, refl⟩,
     }
 }

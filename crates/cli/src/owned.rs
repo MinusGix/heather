@@ -648,7 +648,7 @@ fn compile_in(
             let _ = answers.save();
         }
         let claims = if defs.allocates {
-            "placed, lowered at its arena with its start, the bytes, `StartRunsDone` and `LowerArenaTracks` at them"
+            "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone` and `LowerArenaTracks` at them"
         } else {
             "placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them"
         };

@@ -22,8 +22,12 @@ import option;
 fn owned_rules() → List<Rule> { rules_with([]) }
 
 // The program the plan is for: the placed one, its runs of leaves merged
-// where it is optimized (`Program::merged`).
-fn owned_base(q: Program, merge: Bool) → Program { match merge { True => q.merged(), False => q } }
+// where it is optimized (`Program::merged`) and does not allocate: the arena's
+// lowering (`Program::lower_arena`) refuses an allocating program merged
+// (issues/bytes-level-passes.md).
+fn owned_base(q: Program, merge: Bool) → Program {
+    match merge { True => match q.allocates() { True => q, False => q.merged() }, False => q }
+}
 
 // The placed program (merged where `merge`) replayed at `plans`, where both
 // answer.
@@ -48,7 +52,7 @@ fn plans_compact(plans: List<RoutinePlan>) → List<RoutinePlan> {
 fn owned_plans(o: Option<Program>, optimize: Bool) → List<RoutinePlan> {
     match o {
         None => Nil,
-        Some(q) => match optimize { True => plans_compact(search([], q.merged())), False => routines_kept(q.routines) },
+        Some(q) => match optimize { True => plans_compact(search([], owned_base(q, True))), False => routines_kept(q.routines) },
     }
 }
 
