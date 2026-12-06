@@ -1352,6 +1352,8 @@ fn plans_literal(codes: &[u64]) -> Result<String, String> {
                     3 => "Edit::Forward".to_string(),
                     4 => "Edit::DropStore".to_string(),
                     5 => "Edit::Fold".to_string(),
+                    6 => "Edit::Prune".to_string(),
+                    7 => format!("Edit::Reuse({})", next()?),
                     _ => return Err(bad()),
                 });
             }

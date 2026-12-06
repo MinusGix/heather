@@ -20,6 +20,11 @@
 //   else is kept; a store a later store of its width at its place
 //   overwrites, with only word nodes between, goes. Each edit is the first
 //   the replayer's own check accepts.
+// - Each body, walked as the replayer walks it (`Body::planned`), so a
+//   leaf starts from what is known where it starts: a branch's bit in its
+//   arms, the facts both arms keep after it. A branch whose bit is known is
+//   replaced by the arm it takes (`[Prune]`); a word node a fact already
+//   computed reads it (`Reuse`).
 // - Rounds: the views read are computed again over the program the last
 //   round's plan gives, and the edits found again at them, so what a fold
 //   or a forward left unread goes too (`routine_rounds`).
@@ -124,11 +129,29 @@ fn rule_edits(matchables: List<Matchable>, node: Node, had: Walked) → List<Edi
     }
 }
 
+// A fact that computed what the node computes, read in its place. A
+// comparison is as cheap as the move, and placed beside the branch reading
+// it the two fuse, so it is reused only where its bit is known (a
+// constant, which a branch on it then prunes).
+fn Node::compares(self node: Node) → Bool {
+    match node { UnsignedLessThan(_, _, _, _) => True, SignedLessThan(_, _, _, _) => True, Equal(_, _, _, _) => True, _ => False }
+}
+
+fn reuse_edits(known: Known, node: Node) → List<Edit> {
+    match reuse_find(known.facts, node) {
+        None => Nil,
+        Some(g) => match node.compares() {
+            False => [Reuse(g)],
+            True => match reuse_node(known.facts, node, g) { None => Nil, Some(n2) => match n2.is_const() { True => [Reuse(g)], False => Nil } },
+        },
+    }
+}
+
 fn Instr::candidates(self instr: Instr, matchables: List<Matchable>, known: Known) → List<Edit> {
     match instr {
         Compute(node) => Cons(Drop, match node {
             Const(_, _, _) => rule_edits(matchables, node, facts_walked(known.after(instr).facts)),
-            _ => Cons(Fold, rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
+            _ => Cons(Fold, reuse_edits(known, node) ++ rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
         }),
         Load(_, _, _, _) => [Drop, Forward],
         _ => Nil,
@@ -172,17 +195,38 @@ fn leaf_edits(table: List<Rule>, matchables: List<Matchable>, live: Live, known:
     leaf_edits_fuel(table, matchables, live, known, instrs, instrs.len())
 }
 
-// Each leaf's edits, in the order the replayer reads them.
-fn Body::edits(self body: Body, table: List<Rule>, matchables: List<Matchable>, live: Live) → List<List<Edit>> {
+// Each leaf's edits, in the order the replayer reads them, and what the
+// replayer knows after the body. Each leaf starts from what is known where
+// it starts, as the replayer walks it (`replay_body`); a branch whose bit
+// the facts know is replaced by the arm it takes (`[Prune]` first). The
+// replayer reads a kept branch's first entry as its own, so a branch at
+// the head of a kept branch's entries (`head` false) is kept.
+record Planned { leaves: List<List<Edit>>, known: Known }
+
+fn Body::planned(self body: Body, table: List<Rule>, matchables: List<Matchable>, live: Live, known: Known, head: Bool) → Planned {
     match body {
-        Leaf(instrs) => [leaf_edits(table, matchables, live, Known::none(), instrs)],
-        Seq(first, rest) => first.edits(table, matchables, live) ++ rest.edits(table, matchables, live),
-        Branch(_, yes, no) => yes.edits(table, matchables, live) ++ no.edits(table, matchables, live),
-        Call(_, _, _) => Nil,
-        Loop(_, _, inner, _, _, _) => inner.edits(table, matchables, live),
-        Sys(_) => Nil,
-        Exit(_) => Nil,
+        Leaf(instrs) => Planned([leaf_edits(table, matchables, live, known, instrs)], known.through(instrs)),
+        Seq(first, rest) => shared(first.planned(table, matchables, live, known, head), λ p =>
+            shared(rest.planned(table, matchables, live, p.known, match p.leaves { Nil => head, Cons(_, _) => True }), λ q =>
+                Planned(p.leaves ++ q.leaves, q.known))),
+        Branch(condition, yes, no) => match head.then(known.bit(condition)) {
+            Some(taken) => match taken {
+                True => shared(yes.planned(table, matchables, live, known, True), λ p => Planned(Cons([Prune], p.leaves), p.known)),
+                False => shared(no.planned(table, matchables, live, known, True), λ p => Planned(Cons([Prune], p.leaves), p.known)),
+            },
+            None => shared(yes.planned(table, matchables, live, known.when(condition, True), False), λ p =>
+                shared(no.planned(table, matchables, live, known.when(condition, False), match p.leaves { Nil => False, Cons(_, _) => True }), λ q =>
+                    Planned(p.leaves ++ q.leaves, p.known.meet(q.known)))),
+        },
+        Call(_, _, _) => Planned(Nil, Known::none()),
+        Loop(_, _, inner, _, _, _) => Planned(inner.planned(table, matchables, live, Known::none(), head).leaves, Known::none()),
+        Sys(_) => Planned(Nil, Known::none()),
+        Exit(_) => Planned(Nil, Known::none()),
     }
+}
+
+fn Body::edits(self body: Body, table: List<Rule>, matchables: List<Matchable>, live: Live) → List<List<Edit>> {
+    body.planned(table, matchables, live, Known::none(), True).leaves
 }
 
 fn routine_plan_at(table: List<Rule>, matchables: List<Matchable>, r: Routine, live: Live) → RoutinePlan { RoutinePlan(live, r.body.edits(table, matchables, live)) }
@@ -253,34 +297,43 @@ theorem instrs_closed_all(instrs: List<Instr>): instrs_closed(instrs, All) = Tru
     }
 }
 
-theorem replay_body_kept(table: List<Rule>, body: Body): replay_body(table, All, body, Nil) = Some(Shaped(body, Nil)) {
+// With no edits every leaf is kept and no branch is pruned: the body
+// replays to itself, whatever is known.
+theorem replay_body_kept(table: List<Rule>, body: Body): (k: Known) → Exists<Known>(λ k2 => replay_body(table, All, k, body, Nil) = Some(Shaped(body, Nil, k2))) {
     match body {
-        Leaf(instrs) => j(sym(instrs_closed_all(instrs)), λ v _ => v.then(Some(instrs)).map(λ (new: List<Instr>) => Shaped(Leaf(new), Nil)) = Some(Shaped(Leaf(instrs), Nil)),
-            refl),
-        Seq(first, rest) => j(sym(replay_body_kept(table, first)), λ o _ =>
-                o.and_then(λ (s: Shaped) => replay_body(table, All, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves))) =
-                    Some(Shaped(Seq(first, rest), Nil)),
-            j(sym(replay_body_kept(table, rest)), λ o _ => o.map(λ (t: Shaped) => Shaped(Seq(first, t.body), t.leaves)) = Some(Shaped(Seq(first, rest), Nil)), refl)),
-        Branch(condition, yes, no) => j(sym(replay_body_kept(table, yes)), λ o _ =>
-                o.and_then(λ (s: Shaped) => replay_body(table, All, no, s.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s.body, t.body), t.leaves))) =
-                    Some(Shaped(Branch(condition, yes, no), Nil)),
-            j(sym(replay_body_kept(table, no)), λ o _ => o.map(λ (t: Shaped) => Shaped(Branch(condition, yes, t.body), t.leaves)) =
-                Some(Shaped(Branch(condition, yes, no), Nil)), refl)),
-        Call(callee, arguments, results) => j(sym(all_covers(word_views(arguments))), λ v _ =>
-            v.then(Some(Shaped(Call(callee, arguments, results), Nil))) = Some(Shaped(Call(callee, arguments, results), Nil)), refl),
-        Loop(inputs, parameters, inner, exit, next, outputs) => {
-            let kept = Shaped(Loop(inputs, parameters, inner, exit, next, outputs), Nil);
-            let has_exit: (Live::All.has(1, exit) = True) = refl;
-            let inner_kept: (replay_body(table, All, inner, Nil).map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves)) =
-                    Some(kept)) =
-                j(sym(replay_body_kept(table, inner)), λ o _ => o.map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves)) =
-                    Some(kept), refl);
-            j(sym(Bool::and_cong(all_covers(word_views(inputs)), Bool::and_cong(has_exit, all_covers(word_views(next))))), λ v _ =>
-                v.then(replay_body(table, All, inner, Nil).map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves))) =
-                    Some(kept), inner_kept)
+        Leaf(instrs) => λ k => Exists(k.through(instrs), j(sym(instrs_closed_all(instrs)), λ v _ =>
+            v.then(Some(instrs)).map(λ (new: List<Instr>) => Shaped(Leaf(new), Nil, k.through(instrs))) = Some(Shaped(Leaf(instrs), Nil, k.through(instrs))), refl)),
+        Seq(first, rest) => λ k => {
+            let ⟨k1, e1⟩ = replay_body_kept(table, first, k);
+            let ⟨k2, e2⟩ = replay_body_kept(table, rest, k1);
+            Exists(k2, j(sym(e1), λ o _ => o.and_then(λ (s: Shaped) => replay_body(table, All, s.known, rest, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Seq(s.body, t.body), t.leaves, t.known))) = Some(Shaped(Seq(first, rest), Nil, k2)),
+                j(sym(e2), λ o _ => o.map(λ (t: Shaped) => Shaped(Seq(first, t.body), t.leaves, t.known)) = Some(Shaped(Seq(first, rest), Nil, k2)), refl)))
         },
-        Sys(call) => j(sym(all_covers(call.demands())), λ v _ => v.then(Some(Shaped(Sys(call), Nil))) = Some(Shaped(Sys(call), Nil)), refl),
-        Exit(_) => refl,
+        Branch(condition, yes, no) => λ k => {
+            let ⟨ky, ey⟩ = replay_body_kept(table, yes, k.when(condition, True));
+            let ⟨kn, en⟩ = replay_body_kept(table, no, k.when(condition, False));
+            Exists(ky.meet(kn), j(sym(ey), λ o _ => o.and_then(λ (s: Shaped) => replay_body(table, All, k.when(condition, False), no, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Branch(condition, s.body, t.body), t.leaves, s.known.meet(t.known)))) = Some(Shaped(Branch(condition, yes, no), Nil, ky.meet(kn))),
+                j(sym(en), λ o _ => o.map(λ (t: Shaped) => Shaped(Branch(condition, yes, t.body), t.leaves, ky.meet(t.known))) =
+                    Some(Shaped(Branch(condition, yes, no), Nil, ky.meet(kn))), refl)))
+        },
+        Call(callee, arguments, results) => λ k => Exists(Known::none(), j(sym(all_covers(word_views(arguments))), λ v _ =>
+            v.then(Some(Shaped(Call(callee, arguments, results), Nil, Known::none()))) = Some(Shaped(Call(callee, arguments, results), Nil, Known::none())), refl)),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ k => {
+            let ⟨ki, ei⟩ = replay_body_kept(table, inner, Known::none());
+            let kept = Shaped(Loop(inputs, parameters, inner, exit, next, outputs), Nil, Known::none());
+            let has_exit: (Live::All.has(1, exit) = True) = refl;
+            let inner_kept: (replay_body(table, All, Known::none(), inner, Nil).map(λ (s: Shaped) =>
+                    Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves, Known::none())) = Some(kept)) =
+                j(sym(ei), λ o _ => o.map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves, Known::none())) = Some(kept), refl);
+            Exists(Known::none(), j(sym(Bool::and_cong(all_covers(word_views(inputs)), Bool::and_cong(has_exit, all_covers(word_views(next))))), λ v _ =>
+                v.then(replay_body(table, All, Known::none(), inner, Nil).map(λ (s: Shaped) =>
+                    Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves, Known::none()))) = Some(kept), inner_kept))
+        },
+        Sys(call) => λ k => Exists(Known::none(), j(sym(all_covers(call.demands())), λ v _ =>
+            v.then(Some(Shaped(Sys(call), Nil, Known::none()))) = Some(Shaped(Sys(call), Nil, Known::none())), refl)),
+        Exit(_) => λ k => Exists(Known::none(), refl),
     }
 }
 
@@ -288,13 +341,13 @@ theorem replay_routines_kept(table: List<Rule>, routines: List<Routine>): replay
     match routines {
         Nil => refl,
         Cons(r, rest) => {
-            let body_kept: (replay_body(table, All, r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) =
+            let ⟨k2, e⟩ = replay_body_kept(table, r.body, Known::none());
+            let body_kept: (replay_body(table, All, Known::none(), r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) =
                     Some(Routine(r.parameters, r.body, r.results))) =
-                j(sym(replay_body_kept(table, r.body)), λ o _ => o.map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) =
-                    Some(Routine(r.parameters, r.body, r.results)), refl);
+                j(sym(e), λ o _ => o.map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) = Some(Routine(r.parameters, r.body, r.results)), refl);
             let here: (replay_routine(table, r, RoutinePlan(All, Nil)) = Some(Routine(r.parameters, r.body, r.results))) =
                 j(sym(all_covers(word_views(r.results))), λ v _ =>
-                    v.then(replay_body(table, All, r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results))) =
+                    v.then(replay_body(table, All, Known::none(), r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results))) =
                         Some(Routine(r.parameters, r.body, r.results)), body_kept);
             j(sym(here), λ o _ => o.and_then(λ (r2: Routine) => replay_routines(table, rest, routines_kept(rest)).map(λ (rest2: List<Routine>) => Cons(r2, rest2))) =
                     Some(Cons(r, rest)),
@@ -330,7 +383,7 @@ theorem search_accepted(entries: List<RuleEntry>, p: Program): Exists<Program>(�
 fn Body::merged(self body: Body) → Body {
     match body {
         Leaf(instrs) => Leaf(instrs),
-        Seq(first, rest) => seq_merge(first.merged(), rest.merged()),
+        Seq(first, rest) => seq_join(first.merged(), rest.merged()),
         Branch(condition, yes, no) => Branch(condition, yes.merged(), no.merged()),
         Call(callee, arguments, results) => Call(callee, arguments, results),
         Loop(inputs, parameters, inner, exit, next, outputs) => Loop(inputs, parameters, inner.merged(), exit, next, outputs),
@@ -363,6 +416,7 @@ theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) {
 theorem routines_merged_sim(routines: List<Routine>): RoutinesSim(routines, routines_merged(routines)) {
     match routines {
         Nil => trivial,
-        Cons(r, rest) => ⟨Exists(All, Exists(r.body.merged(), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.merged_sim()⟩⟩)), routines_merged_sim(rest)⟩,
+        Cons(r, rest) => ⟨Exists(All, Exists(r.body.merged(), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.runs_alike(All, r.body.merged(), r.body.merged_sim())⟩⟩)),
+            routines_merged_sim(rest)⟩,
     }
 }
