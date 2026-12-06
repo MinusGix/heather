@@ -39,6 +39,7 @@ library's:
 | Stage | Library | A refusal says |
 |---|---|---|
 | placement | `owned::place_program` | the first construct outside the fragment `place` covers, by `place_why` (§3) |
+| optimizer | `owned_plans::placed_replayed` (owned_plans.hthr) | nothing: the search's plan is always accepted (`search_accepted`); `--no-optimize` writes the plan that keeps every node |
 | register plan | `Program::plan` (bytes_level_plan.hthr) | the routine the planner gave up on, or a routine taking more than eight words; then the planner's report (below) |
 | lowering | `Program::lower` | whether the table of stack room by routine settled; then the lowering's report (below) |
 | start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
@@ -74,9 +75,16 @@ Before anything is written, the kernel checks a certificate module. It
 is written beside the first output as `<stem>_certificate.hthr`, and
 `heather check -L lib/std -L lib -L <source dir>` rechecks it. It states:
 
-- `<p>_placed`: `owned::place_program(schema, program) = Some(<p>_q())`,
-  the placed program written out a routine a definition (`<p>_r<k>`), so
-  nothing after it places the program again;
+- `<p>_placed`: `owned_plans::placed_replayed(owned::place_program(schema,
+  program), <p>_merge(), <p>_plans()) = Some(<p>_q())`. The placed program,
+  its runs of leaves merged (`Program::merged`, not for an allocating
+  program), is replayed at the optimizer's plan (`bytes_level_replay`): the
+  plan is the search's (`bytes_level_search`), read on the untrusted
+  evaluator and written out as a literal, so the kernel checks the replay
+  and never runs the search. `<p>_q()` is the optimized program written out
+  a routine a definition (`<p>_r<k>`), so nothing after it places or
+  replays the program again. `--no-optimize` writes the plan that keeps
+  every node and no merge;
 - `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its plan `<p>_ps()`
   with the start code for the budget, and without it. The plan is the one
   the untrusted evaluator found, written out as a literal: the kernel does
@@ -96,7 +104,10 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   `ownership_end_to_end`) at the specification `owned_spec` builds for the
   program, from two `refl`s: `<p>_checks_spec` (the program checks at that
   specification) and `<p>_placed_spec` (`place`
-  answers `<p>_q()` at its schema). Entered with its room, on arguments
+  answers `<p>_q()` at its schema, replayed). `owned_end_to_end_replayed`
+  (owned_optimized.hthr) carries the composed theorem across the replay:
+  the optimized program runs as the placed one (`RunsSame`, from
+  `replay_with_sound`), so placement's soundness is the optimized run's. Entered with its room, on arguments
   meeting the precondition, the code returns an answer that lowers the
   source function's meaning, or it stops spent out of room.
 
@@ -304,7 +315,9 @@ states `StartRunsDone` (`lower_started_arena_runs`: a run done at a heap
 the arena's prophecy holds of exits with its answer or is spent) and
 `LowerArenaTracks`, not yet `EndToEnd`
 (issues/owned-fresh-arena-end-to-end.md); it is checked whole, not
-staged. An allocating function has no `.s` output: the shim has no arena
+staged. Its `<p>_q()` is the placed program `<p>_r()` replayed at the
+optimizer's plan, and `<p>_same` states it runs as `<p>_r()`
+(`placed_replayed_runs_same`). An allocating function has no `.s` output: the shim has no arena
 to give it. See examples/owned-native/fresh.hthr.
 
 ## 5. Arguments (`--arg`, one per source parameter)
