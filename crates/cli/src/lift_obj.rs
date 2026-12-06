@@ -93,7 +93,7 @@ pub fn run(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn sanitize(symbol: &str) -> String {
+pub(crate) fn sanitize(symbol: &str) -> String {
     let mut s: String = symbol.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if !s.starts_with(|c: char| c.is_ascii_alphabetic()) {
         s.insert_str(0, "f_");
@@ -101,7 +101,7 @@ fn sanitize(symbol: &str) -> String {
     s
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }
 
@@ -144,7 +144,8 @@ fn c_str(bytes: &[u8], at: usize) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
-pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
+/// The section headers, and the index of the section name table.
+fn parse_sections(file: &[u8]) -> Result<(Vec<Section>, usize), String> {
     if file.get(..4) != Some(b"\x7fELF".as_slice()) {
         return Err("not an ELF file".into());
     }
@@ -176,6 +177,45 @@ pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
             info: le(file, at + 44, 4)? as u32,
         });
     }
+    Ok((sections, shstrndx))
+}
+
+/// The functions an object defines (`STT_FUNC` symbols of `.symtab`, else
+/// `.dynsym`, in an executable section, with a size), in address order and
+/// each name once.
+pub(crate) fn functions(file: &[u8]) -> Result<Vec<String>, String> {
+    let (sections, _) = parse_sections(file)?;
+    let mut table = sections.iter().find(|s| s.kind == 2);
+    if table.is_none() {
+        table = sections.iter().find(|s| s.kind == 11);
+    }
+    let table = table.ok_or("no symbol table (a stripped file?)")?;
+    let strings = sections.get(table.link as usize).ok_or("a symbol table without its string table")?;
+    let entries = file.get(table.offset as usize..(table.offset + table.size) as usize).ok_or("a symbol table past the end of the file")?;
+    let mut out: Vec<(usize, u64, String)> = Vec::new();
+    for k in 0..entries.len() / 24 {
+        let at = k * 24;
+        let info = entries[at + 4];
+        let shndx = le(entries, at + 6, 2)? as usize;
+        let value = le(entries, at + 8, 8)?;
+        let size = le(entries, at + 16, 8)?;
+        if info & 0xf != 2 || shndx == 0 || shndx >= 0xff00 || size == 0 {
+            continue;
+        }
+        if sections.get(shndx).map_or(true, |s| s.flags & 4 == 0) {
+            continue;
+        }
+        let name = c_str(file, strings.offset as usize + le(entries, at, 4)? as usize)?;
+        if !name.is_empty() && !out.iter().any(|(_, _, n)| *n == name) {
+            out.push((shndx, value, name));
+        }
+    }
+    out.sort();
+    Ok(out.into_iter().map(|(_, _, n)| n).collect())
+}
+
+pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
+    let (sections, shstrndx) = parse_sections(file)?;
     let names = sections.get(shstrndx).ok_or("no section name table")?;
     let section_name = |s: &Section| c_str(file, (names.offset + s.name as u64) as usize);
     let data = |s: &Section| -> Result<&[u8], String> {
@@ -225,7 +265,7 @@ pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
             let start = value.checked_sub(section.addr).ok_or_else(|| format!("`{wanted}` lies before its section"))?;
             let bytes = data(section)?.get(start as usize..(start + size) as usize)
                 .ok_or_else(|| format!("`{wanted}` ({size} bytes at {start:#x}) runs past its section `{sname}`"))?.to_vec();
-            let relocations = relocations_in(file, &sections, shndx, start, size)?;
+            let relocations = relocations_in(file, &sections, shstrndx, shndx, start, size)?;
             return Ok(Symbol { bytes, section: sname, offset: start, relocations });
         }
     }
@@ -238,7 +278,7 @@ pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
 
 /// The relocations of section `target` whose four or eight bytes start in
 /// `[start, start + size)`, by offset from `start`.
-fn relocations_in(file: &[u8], sections: &[Section], target: usize, start: u64, size: u64) -> Result<Vec<Relocation>, String> {
+fn relocations_in(file: &[u8], sections: &[Section], shstrndx: usize, target: usize, start: u64, size: u64) -> Result<Vec<Relocation>, String> {
     let mut out = Vec::new();
     for s in sections {
         // SHT_RELA (4) and SHT_REL (9) for this section.
@@ -259,9 +299,14 @@ fn relocations_in(file: &[u8], sections: &[Section], target: usize, start: u64, 
             let target = match symtab {
                 Some(table) => {
                     let strings = &sections[table.link as usize];
-                    let name = le(file, table.offset as usize + index * 24, 4)? as usize;
+                    let entry = table.offset as usize + index * 24;
+                    let name = le(file, entry, 4)? as usize;
                     let n = c_str(file, strings.offset as usize + name)?;
-                    if n.is_empty() { format!("symbol #{index}") } else { n }
+                    // A section symbol (STT_SECTION) is named by its section.
+                    let section = (le(file, entry + 4, 1)? & 0xf == 3).then(|| le(file, entry + 6, 2).ok()).flatten()
+                        .and_then(|i| sections.get(i as usize)).zip(sections.get(shstrndx))
+                        .and_then(|(s, names)| c_str(file, (names.offset + s.name as u64) as usize).ok());
+                    match (n.is_empty(), section) { (false, _) => n, (true, Some(sec)) => sec, (true, None) => format!("symbol #{index}") }
                 }
                 None => format!("symbol #{index}"),
             };
@@ -611,7 +656,7 @@ impl Refusal {
 }
 
 /// A name for common bytes the model lacks, to say what the refusal means.
-fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
+pub(crate) fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
     let (rex, rest) = match b.first() { Some(&x) if x & 0xf0 == 0x40 => (Some(x), &b[1..]), _ => (None, b) };
     let w = rex.map_or(false, |r| r & 8 != 0);
     Some(match (rest.first()?, rest.get(1)) {
@@ -641,6 +686,13 @@ fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
 /// to be exactly the model's encoding.
 fn decode(b: &[u8], here: usize) -> Result<Item, Refusal> {
     let item = propose(b, here).ok_or(Refusal::Unmodelled { offset: here })?;
+    // A target before the symbol or past its end is a jump out of it (its
+    // displacement read back from `usize::MAX` would not re-encode).
+    if let Item::Jcc { target, .. } | Item::Jmp { target, .. } | Item::Call { target } = item {
+        if target == usize::MAX || target >= here + b.len() {
+            return Err(Refusal::Lands { offset: here, target, why: "outside the symbol (a tail call or a jump to another function)" });
+        }
+    }
     let canonical = encode(item, here);
     if b.get(..canonical.len()) != Some(canonical.as_slice()) {
         let len = canonical.len().min(b.len());
@@ -953,6 +1005,33 @@ pub(crate) struct Lifted {
     items: Vec<(usize, Item)>,
 }
 
+impl Lifted {
+    pub(crate) fn len(&self) -> usize { self.items.len() }
+
+    /// lift-obj writes its register-effect `Site::Returns` for this program.
+    pub(crate) fn has_effect_contract(&self) -> bool { returns_shape(self).is_some() }
+
+    /// What the lifted code does beyond register arithmetic, for a reader
+    /// deciding what a proof about it would have to cover.
+    pub(crate) fn features(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut note = |f: &'static str| if !out.contains(&f) { out.push(f) };
+        for &(_, item) in &self.items {
+            match item {
+                Item::Mem(_) | Item::Load { .. } | Item::LoadByte { .. } => note("reads memory"),
+                Item::Store { .. } | Item::StoreByte { .. } => note("writes memory"),
+                Item::Spill { .. } | Item::Reload { .. } | Item::SpillFar { .. } | Item::ReloadFar { .. } => note("uses RSP-relative stack slots"),
+                Item::Jcc { .. } | Item::Jmp { .. } => note("branches"),
+                Item::Call { .. } => note("calls inside the symbol"),
+                Item::Syscall => note("makes a system call"),
+                Item::Ins(Ins::DivR(_)) => note("divides (faults on zero)"),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
 pub(crate) fn lift(bytes: &[u8]) -> Result<Lifted, Refusal> {
     if bytes.is_empty() {
         return Err(Refusal::Empty);
@@ -1145,7 +1224,7 @@ fn bytes_text(bytes: &[u8]) -> String {
     out
 }
 
-fn module_text(p: &str, symbol: &str, object: &str, object_digest: &str, found: &Symbol, lifted: &Lifted) -> String {
+pub(crate) fn module_text(p: &str, symbol: &str, object: &str, object_digest: &str, found: &Symbol, lifted: &Lifted) -> String {
     let digest = heather_cache::sha256::hex(&heather_cache::sha256::sha256(&found.bytes));
     let landed = targets(lifted);
     let name = |offset: usize| landed.binary_search(&offset).map_or(0, |i| i + 1);

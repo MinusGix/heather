@@ -1,3 +1,6 @@
+// audit-obj: symbol=sum_bytes name=c_sum contract=c_sum_refines paths=lib/std,lib,examples/owned-native
+// audit-obj-claim: entered with xs readable at RDI and its length in RSI, returns sum_bytes(xs) (= byte_sum(xs), wrapping) in RAX; RBX, RBP, R12-R15 kept; memory untouched
+//
 // Mode 1 for a loop (stage D3-loops of
 // docs/native/verified-drop-in-equivalence-design.md §6.1), over the module
 // `heather lift-obj <sum_bytes.o> sum_bytes --name c_sum` writes for GCC 13's
