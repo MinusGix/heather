@@ -17,6 +17,7 @@ import function_ir_operation;
 import bitvec;
 import bitvec_nat;
 import bitvec_div;
+import bitvec_count;
 import bitvec_ring;
 import bitvec_shift_nat;
 import bitvec_reciprocal;
@@ -519,6 +520,34 @@ fn word_divide_row(divisor, result: Gpr) → Option<Row> {
 }
 
 // ---------------------------------------------------------------------------
+// A count of one word: `TZCNT d, s` (LZCNT, POPCNT), read from wherever the
+// file holds the operand (or the destination, loaded there), written to the
+// destination. The right operand is read from the same register, so a node
+// naming its operand twice places nothing more; the count reads only the
+// left.
+
+fn count_row(count: CountOp, destination: Gpr, left: Option<Gpr>) → Row {
+    match left {
+        Some(source) => Row([BitCount(count, destination, source)], source, InRegister(source), destination),
+        None => Row([BitCount(count, destination, destination)], destination, InRegister(destination), destination),
+    }
+}
+
+theorem count_row_computes<M>(count: CountOp, op: Operation,
+    same: (x, y: BitVec(64)) → op.run(x, y) = count.value(x), destination: Gpr, left: Option<Gpr>):
+    count_row(count, destination, left).Computes<M>(op)
+{
+    match left {
+        Some(source) => λ s _ => ⟨no_divides_safe<M>([BitCount(count, destination, source)], refl, s),
+            trans(read_gpr_self(destination, count.value(read_gpr(source, s.gprs)), s.gprs),
+                sym(same(read_gpr(source, s.gprs), read_gpr(source, s.gprs))))⟩,
+        None => λ s _ => ⟨no_divides_safe<M>([BitCount(count, destination, destination)], refl, s),
+            trans(read_gpr_self(destination, count.value(read_gpr(destination, s.gprs)), s.gprs),
+                sym(same(read_gpr(destination, s.gprs), read_gpr(destination, s.gprs))))⟩,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The rows
 
 // A row offered computes the operation.
@@ -528,14 +557,14 @@ fn Row::Offered<M>(offered: Option<Row>, op: Operation) → Type {
 
 // The shift an operation is, where it is a shift by a word.
 fn Operation::shift(self op: Operation) → Option<ShiftOp> {
-    match op { Mul => None, ShlBy => Some(OpShl), ShrBy => Some(OpShr), UDiv => None, URem => None }
+    match op { Mul => None, ShlBy => Some(OpShl), ShrBy => Some(OpShr), UDiv => None, URem => None, Ctz => None, Clz => None, Popcount => None }
 }
 
 // The registers an operation's row writes whatever its destination, which
 // a planner keeps values it still needs out of: the shift count goes
 // through RCX, and a quotient's multiply through RAX and RDX.
 fn Operation::writes_fixed(self op: Operation) → List<Gpr> {
-    match op { Mul => [], ShlBy => [Rcx], ShrBy => [Rcx], UDiv => [Rax, Rdx], URem => [Rax, Rdx] }
+    match op { Mul => [], ShlBy => [Rcx], ShrBy => [Rcx], UDiv => [Rax, Rdx], URem => [Rax, Rdx], Ctz => [], Clz => [], Popcount => [] }
 }
 
 // The row for `op` with its result in `destination`, given the registers
@@ -565,6 +594,9 @@ fn Operation::row(self op: Operation, destination: Gpr, left, right: Option<Gpr>
             Some(d) => divide_row(d, dividend_register(left, destination),
                 λ r => quotient_code(dividend_register(left, destination), r.twos, r.multiplier, r.shift) ++ remainder_tail(dividend_register(left, destination), d)),
         },
+        Ctz => Some(count_row(CountTrailing, destination, left)),
+        Clz => Some(count_row(CountLeading, destination, left)),
+        Popcount => Some(count_row(CountOnes, destination, left)),
     }
 }
 
@@ -648,5 +680,8 @@ theorem Operation::row_computes<M>(self op: Operation, destination: Gpr, left, r
                 λ r fits apart_a apart_d state => remainder_reads<M>(dividend_register(left, destination), d, r.odd, r.twos, r.multiplier, r.shift,
                     apart_a, apart_d, fits, state)),
         },
+        Ctz => count_row_computes<M>(CountTrailing, Ctz, λ _ _ => refl, destination, left),
+        Clz => count_row_computes<M>(CountLeading, Clz, λ _ _ => refl, destination, left),
+        Popcount => count_row_computes<M>(CountOnes, Popcount, λ _ _ => refl, destination, left),
     }
 }

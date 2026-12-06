@@ -18,6 +18,7 @@
 // numbers are written into certificates.
 import bitvec;
 import bitvec_div;
+import bitvec_count;
 import bool;
 import logic;
 import list;
@@ -33,6 +34,12 @@ inductive Operation {
     // `x.udiv(y)` and `x.urem(y)`: unsigned quotient and remainder.
     UDiv,
     URem,
+    // `x.ctz()`, `x.clz()` and `x.popcount()`: one operand, the right one
+    // read by nothing (a node names the left one twice). The counts are
+    // total: zero has the width's trailing and leading zeros.
+    Ctz,
+    Clz,
+    Popcount,
 }
 
 // What an operation asks of its operands: nothing, but that a divisor is
@@ -46,6 +53,9 @@ fn Operation::Requires(self op: Operation, {w: Nat}, x, y: BitVec(w)) → Type {
         ShrBy => True,
         UDiv => y ≠ BitVec::zero(),
         URem => y ≠ BitVec::zero(),
+        Ctz => True,
+        Clz => True,
+        Popcount => True,
     }
 }
 
@@ -60,6 +70,9 @@ fn Operation::run(self op: Operation, {w: Nat}, x, y: BitVec(w)) → BitVec(w) {
         ShrBy => x.shift_right(y.toNat()),
         UDiv => x.udiv(y),
         URem => x.urem(y),
+        Ctz => x.ctz(),
+        Clz => x.clz(),
+        Popcount => x.popcount(),
     }
 }
 
@@ -103,6 +116,9 @@ fn Operation::requires_bit(self op: Operation, {w: Nat}, x, y: BitVec(w)) → Bo
         ShrBy => True,
         UDiv => !y.eq_bit(BitVec::zero()),
         URem => !y.eq_bit(BitVec::zero()),
+        Ctz => True,
+        Clz => True,
+        Popcount => True,
     }
 }
 
@@ -120,6 +136,9 @@ theorem Operation::requires_of_bit(self op: Operation, {w: Nat}, x, y: BitVec(w)
         ShrBy => λ _ => trivial,
         UDiv => λ yes => Operation::nonzero_of_bit(y, yes),
         URem => λ yes => Operation::nonzero_of_bit(y, yes),
+        Ctz => λ _ => trivial,
+        Clz => λ _ => trivial,
+        Popcount => λ _ => trivial,
     })(ok)
 }
 
@@ -140,11 +159,14 @@ theorem Operation::bit_of_requires(self op: Operation, {w: Nat}, x, y: BitVec(w)
         ShrBy => λ _ => refl,
         UDiv => λ nonzero => Operation::bit_of_nonzero(y, nonzero),
         URem => λ nonzero => Operation::bit_of_nonzero(y, nonzero),
+        Ctz => λ _ => refl,
+        Clz => λ _ => refl,
+        Popcount => λ _ => refl,
     })(needs)
 }
 
 fn Operation::code(self op: Operation) → Nat {
-    match op { Mul => 0, ShlBy => 1, ShrBy => 2, UDiv => 3, URem => 4 }
+    match op { Mul => 0, ShlBy => 1, ShrBy => 2, UDiv => 3, URem => 4, Ctz => 5, Clz => 6, Popcount => 7 }
 }
 
 fn Operation::of_code(n: Nat) → Operation {
@@ -152,13 +174,22 @@ fn Operation::of_code(n: Nat) → Operation {
         Zero => Mul,
         Succ(a) => match a {
             Zero => ShlBy,
-            Succ(b) => match b { Zero => ShrBy, Succ(c) => match c { Zero => UDiv, Succ(_) => URem } },
+            Succ(b) => match b {
+                Zero => ShrBy,
+                Succ(c) => match c {
+                    Zero => UDiv,
+                    Succ(d) => match d {
+                        Zero => URem,
+                        Succ(e) => match e { Zero => Ctz, Succ(f) => match f { Zero => Clz, Succ(_) => Popcount } },
+                    },
+                },
+            },
         },
     }
 }
 
 theorem Operation::of_code_code(self op: Operation): Operation::of_code(op.code()) = op {
-    match op { Mul => refl, ShlBy => refl, ShrBy => refl, UDiv => refl, URem => refl }
+    match op { Mul => refl, ShlBy => refl, ShrBy => refl, UDiv => refl, URem => refl, Ctz => refl, Clz => refl, Popcount => refl }
 }
 
 fn Operation::same(self a, b: Operation) → Bool { a.code().same(b.code()) }
