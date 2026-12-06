@@ -334,6 +334,12 @@ thread_local! {
     static ORACLE_MEMO: RefCell<OracleMemo> = RefCell::new(OracleMemo::default());
 }
 
+pub(crate) fn clear_memo() {
+    ORACLE_MEMO.with(|cell| {
+        *cell.borrow_mut() = OracleMemo::default();
+    });
+}
+
 #[inline]
 fn gamma_key_ty(gamma: &LocalCtx, ty: &Type) -> Option<u32> {
     if !matches!(gamma.base, CtxBase::Nil) {

@@ -1160,6 +1160,12 @@ thread_local! {
     static INSTANCES: std::cell::RefCell<Instances> = std::cell::RefCell::new(Instances::default());
 }
 
+pub(crate) fn clear_instances() {
+    INSTANCES.with(|cell| {
+        *cell.borrow_mut() = Instances::default();
+    });
+}
+
 /// A hash of a template's arguments, whole: the formers, literals,
 /// variables and global references met in a walk through the code formers,
 /// applications and the substitutions on global references. It is never the

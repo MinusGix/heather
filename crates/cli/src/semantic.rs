@@ -2257,13 +2257,21 @@ impl SemanticSession {
         stats::timed(stats::Timer::ImageDecode, || {
             std::thread::scope(|scope| {
                 for _ in 0..workers {
-                    scope.spawn(|| loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((_, key, wlen, source_len)) = to_decode.get(idx) else { break };
-                        if let Ok(Some(loaded)) = images.load(*key, placeholder(*wlen), *source_len, freshness) {
-                            *slots[idx].lock().unwrap() = Some((loaded.delta, loaded.content));
-                        }
-                    });
+                    let _ = std::thread::Builder::new()
+                        .name("delta-prefetch".into())
+                        .stack_size(heather_elab::DECODE_THREAD_STACK)
+                        .spawn_scoped(scope, || {
+                            heather_elab::mark_thread_has_decode_stack();
+                            loop {
+                                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some((_, key, wlen, source_len)) = to_decode.get(idx) else { break };
+                                if let Ok(Some(loaded)) =
+                                    images.load(*key, placeholder(*wlen), *source_len, freshness)
+                                {
+                                    *slots[idx].lock().unwrap() = Some((loaded.delta, loaded.content));
+                                }
+                            }
+                        });
                 }
             });
         });

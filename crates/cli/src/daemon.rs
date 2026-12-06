@@ -1365,8 +1365,9 @@ impl ResidentState {
                                         let tx = tx.clone();
                                         std::thread::Builder::new()
                                             .name("module-worker".into())
-                                            .stack_size(16 * 1024 * 1024)
+                                            .stack_size(heather_elab::DECODE_THREAD_STACK)
                                             .spawn_scoped(scope, move || {
+                                                heather_elab::mark_thread_has_decode_stack();
                                                 let done = prepared.execute(collect_timings);
                                                 let _ = tx.send(done);
                                             })
@@ -1976,8 +1977,9 @@ fn serve_unix(args: &[String]) -> ExitCode {
         let last_w = Arc::clone(&last_activity);
         let handle = std::thread::Builder::new()
             .name(format!("daemon-worker-{worker_id}"))
-            .stack_size(16 * 1024 * 1024)
+            .stack_size(heather_elab::DECODE_THREAD_STACK)
             .spawn(move || loop {
+                heather_elab::mark_thread_has_decode_stack();
                 let (job, active_key, is_native) = {
                     let (lock, cvar) = &*pool_w;
                     let mut st = lock.lock().unwrap();

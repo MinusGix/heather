@@ -3710,6 +3710,44 @@ impl DecodeWorker {
 
 thread_local! {
     static DECODE_WORKER: std::cell::RefCell<Option<DecodeWorker>> = const { std::cell::RefCell::new(None) };
+    /// Set on threads spawned with at least [`DECODE_THREAD_STACK`] bytes of
+    /// stack so `.hmi` decoding runs inline on the caller's own thread and
+    /// allocator heap instead of bouncing through [`DECODE_WORKER`].
+    static HAS_DECODE_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Stack size (16 MiB) for threads that decode module images inline without
+/// hopping onto [`DECODE_WORKER`].
+pub const DECODE_THREAD_STACK: usize = 16 * 1024 * 1024;
+
+/// Mark the current thread as having at least [`DECODE_THREAD_STACK`] bytes of
+/// stack so module-image decoding runs inline on this thread.
+pub fn mark_thread_has_decode_stack() {
+    HAS_DECODE_STACK.with(|c| c.set(true));
+}
+
+/// Run `f` on a thread with [`DECODE_THREAD_STACK`] bytes of stack, allowing
+/// module-image decoding to run inline on that thread (avoiding cross-thread
+/// allocator retention in [`DECODE_WORKER`]).
+pub fn run_on_decode_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("heather-main".into())
+            .stack_size(DECODE_THREAD_STACK)
+            .spawn_scoped(scope, move || {
+                mark_thread_has_decode_stack();
+                f()
+            })
+            .expect("spawn thread with decode stack")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+pub(crate) fn clear_decode_worker() {
+    DECODE_WORKER.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
 }
 
 fn run_on_decode_worker<T: Send + 'static>(
@@ -3720,6 +3758,9 @@ fn run_on_decode_worker<T: Send + 'static>(
         .saturating_mul(DECODE_FRAME_BYTES)
         .saturating_add(DECODE_BASE_BYTES);
     if stack <= DEFAULT_DECODE_STACK {
+        if HAS_DECODE_STACK.with(|c| c.get()) {
+            return f();
+        }
         return DECODE_WORKER.with(|cell| {
             let mut slot = cell.borrow_mut();
             if slot.is_none() {
@@ -3758,6 +3799,12 @@ pub(crate) fn decode_delta(
     dependency_psi: GlobalCtx,
     limits: ModuleImageLimits,
 ) -> Result<ModuleDelta, ModuleImageDecodeError> {
+    let stack = (limits.max_depth as usize)
+        .saturating_mul(DECODE_FRAME_BYTES)
+        .saturating_add(DECODE_BASE_BYTES);
+    if stack <= DEFAULT_DECODE_STACK && HAS_DECODE_STACK.with(|c| c.get()) {
+        return decode_delta_here(bytes, dependency_psi, limits);
+    }
     decode_on_own_stack(&limits, || decode_delta_here(bytes, dependency_psi, limits))
 }
 

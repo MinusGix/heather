@@ -226,6 +226,14 @@ thread_local! {
     static VERIFIED: RefCell<HashMap<usize, (Rc<Term>, bool)>> = RefCell::new(HashMap::new());
 }
 
+pub(crate) fn clear_verified() {
+    VERIFIED.with(|cell| {
+        let mut map = cell.borrow_mut();
+        map.clear();
+        map.shrink_to_fit();
+    });
+}
+
 const VERIFIED_CAP: usize = 4096;
 
 /// The verdict recorded for `body` ([`record_verdict`]), if any.

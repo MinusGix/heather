@@ -699,6 +699,17 @@ impl<T: Clone> DerefMut for Shared<T> {
     }
 }
 
+pub use module_image::{DECODE_THREAD_STACK, mark_thread_has_decode_stack, run_on_decode_stack};
+
+/// Release thread-local elaborator caches (`ORACLE_MEMO`, `INSTANCES`,
+/// `VERIFIED`, and any per-thread module-image decode worker).
+pub fn clear_thread_caches() {
+    oracle::clear_memo();
+    gendefs::clear_instances();
+    refold::clear_verified();
+    module_image::clear_decode_worker();
+}
+
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct CommittedWorld {

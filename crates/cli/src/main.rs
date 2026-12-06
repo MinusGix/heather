@@ -167,7 +167,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     choose_lexer();
-    let code = run(args);
+    let code = heather_elab::run_on_decode_stack(move || run(args));
     report_lexer();
     code
 }
@@ -968,8 +968,9 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                                 let tx = tx.clone();
                                 std::thread::Builder::new()
                                     .name("module-worker".into())
-                                    .stack_size(16 * 1024 * 1024)
+                                    .stack_size(heather_elab::DECODE_THREAD_STACK)
                                     .spawn_scoped(scope, move || {
+                                        heather_elab::mark_thread_has_decode_stack();
                                         let done = prepared.execute(collect_timings);
                                         let _ = tx.send(done);
                                     })
