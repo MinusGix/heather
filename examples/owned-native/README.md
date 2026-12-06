@@ -112,7 +112,7 @@ signature against a bitwise C reference:
 heather compile-owned examples/owned-native/crc.hthr crc32 --asm crc32.s
 # C: uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);
 heather compile-owned examples/owned-native/crc.hthr crc32 --run --arg 0 --arg 'str:123456789'
-# ran: answer [3421780262]   (0xCBF43926, the standard check value)
+# ran: exit status 38   (0x26, the low byte of 0xCBF43926, the standard check value)
 ```
 
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
