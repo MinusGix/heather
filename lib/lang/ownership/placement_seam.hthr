@@ -39,6 +39,10 @@
 //   level-2 heap after, or stops spent out of room (§17.9's one resource
 //   stop, `Site::OutOfRoom`).
 //   `end_to_end` states it from `PlacementSound` and `CheckSound`.
+//   An allocating program, lowered at an arena, states `EndToEndArena`: the
+//   same answers, returned where the spans' arena lays out the answer's
+//   heap (its prophecy, chosen from that heap: `Spans::prophesy`), or spent
+//   (`Site::SpentAt`: the stack or the arena out).
 import logic;
 import bool;
 import nat;
@@ -58,6 +62,9 @@ import verdict;
 import checker;
 import placement;
 import bytes_memory;
+import bytes_level_arena;
+import bytes_level_alloc;
+import bytes_level_lower::{ArenaCode};
 import bytes_level;
 import bytes_level_routines;
 import bytes_level_scope;
@@ -308,6 +315,41 @@ fn EndClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site:
 fn EndToEnd<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks) → Type {
     site.Entering(stack, spans, top, blocks.Lent(spans), any_guard(program_guards(placed.routines)), placed.routines.len(),
         EndClause(tys, p, placed, site, stack, spans, blocks))
+}
+
+// With an arena (issues/owned-fresh-arena-end-to-end.md): `EndClause` for
+// the code of a program `Program::lower_arena` lowers, whose fresh blocks
+// are bumped out of the spans' arena. The answers are as `EndClause`'s,
+// the bytes level's the placed program's at fuel `m` (`placed_meaning`), so
+// a lending can choose its spans from that answer's heap: the arena's
+// prophecy (`Spans::prophesy`, bytes_level_arena.hthr, holds of the heap it
+// is chosen from). Where the spans' arena lays out that heap's blocks
+// (`ArenaConsistent`), the code returns the answer, or stops spent
+// (`Site::SpentAt`: the stack's room or the arena out, one exit).
+fn EndClauseArena<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    blocks: Blocks) → Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
+    λ g args hb io s i ret => routine_rooms(placed.routines)(g) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(g)).body) = False →
+        (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (ds: List<Dyn(tys)>) → (inj: Nat → Nat) →
+        Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) → Lendable(tys, p.strs, (p.fns(g)).sig.params, h, vs) →
+        HeapInjects(tys, p.strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, p.strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (p.fns(g)).sig.params, vs) →
+        (need: Need(tys)) → p.need(g) = Some(need) → need(g, ds) <= n →
+        Exists<level2::Answer(tys)>(λ a => Exists<x86_64_call_contract::Answer>(λ a2 =>
+            Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, p.w(g, ds)) ∧
+            (AnswerLowers(tys, p.strs, (p.fns(g)).sig, inj, h, a, a2) ∧
+                ((bytes_level::run(placed, blocks, m, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
+                    (ArenaConsistent(spans, spans.arena, a2.heap) →
+                        site.Tracked(stack, spans, s, i, ret, io, m, x86_64_call_contract::Done(a2),
+                            site.SpentAt(stack, placed_meaning(placed, blocks), g, args, hb, io)))))))
+}
+
+// The composed statement for an allocating program's code, lowered at the
+// arena `code`: where the spans' arena is the code's, entered as the
+// contract enters a routine, under one lending, with the floor (the arena's
+// lowering guards every routine).
+fn EndToEndArena<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    blocks: Blocks, code: ArenaCode) → Type {
+    ArenaHas(spans, code) → site.Entering(stack, spans, top, blocks.Lent(spans), True, placed.routines.len(),
+        EndClauseArena(tys, p, placed, site, stack, spans, blocks))
 }
 
 // The composed theorem's type: from `placement_sound` (the seam) and

@@ -312,10 +312,13 @@ of its own (`owned_image::ARENA_ADDRESS`): the bump word, holding the
 arena's start, then the arena, zero filled. An exhausted arena reaches
 the same stop as a guarded call out of stack, exit 139. Its certificate
 states `StartRunsDone` (`lower_started_arena_runs`: a run done at a heap
-the arena's prophecy holds of exits with its answer or is spent) and
-`LowerArenaTracks`, not yet `EndToEnd`
-(issues/owned-fresh-arena-end-to-end.md); it is checked whole, not
-staged. Its `<p>_q()` is the placed program `<p>_r()` replayed at the
+the arena's prophecy holds of exits with its answer or is spent),
+`LowerArenaTracks`, and the composed `EndToEndArena` (placement_seam.hthr,
+`owned_end_to_end_arena`): at the level-2 specification, the code's answer
+lowers the source function's and is the placed program's at that fuel, and
+where the spans' arena lays out that answer's heap (a prophecy a lending
+can choose from it: `Spans::prophesy`) the code returns it or is spent. It
+is checked whole, not staged. Its `<p>_q()` is the placed program `<p>_r()` replayed at the
 optimizer's plan, and `<p>_same` states it runs as `<p>_r()`
 (`placed_replayed_runs_same`). An allocating function has no `.s` output: the shim has no arena
 to give it. See examples/owned-native/fresh.hthr.

@@ -51,6 +51,7 @@ import bytes_level_replay::{replay};
 import bytes_level_search;
 import owned_plans;
 import bytes_level_routines;
+import bytes_level_lower::{ArenaCode};
 import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -179,5 +180,73 @@ theorem owned_end_to_end_replayed<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spe
     end_to_end_same_at<M>(tys, strs, s.w, s.pres, s.need, λ _ => False, s.reaches, fs, s.laws, s.laid, placement_sound(tys, strs, s.w, λ _ => False), check_sound(tys),
         s.checked, x.witness, x.proof.left, opt, runs_same_trans(x.witness, owned_base(x.witness, merge), opt, base_runs_same(x.witness, merge),
             replay_runs_same(owned_rules(), owned_base(x.witness, merge), opt, plans, x.proof.right)), placement, program, lowered,
+        fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+// ---------------------------------------------------------------------------
+// With an arena (issues/owned-fresh-arena-end-to-end.md)
+
+// `end_to_end_same_at` for code lowered at an arena (`Program::lower_arena`,
+// `lower_arena_tracks`): placement's soundness gives the bytes level's
+// answer at one fuel more than level 2's, and where the spans' arena lays
+// out that answer's heap the code returns it, or is spent.
+theorem end_to_end_arena_same_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
+    psa: PlacementSoundAll(tys, strs, w, prim), cs: CheckSound(tys, check(tys)), pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed), opt: Program, same: RunsSame(placed, opt),
+    code: ArenaCode, placement: List<Place>, program: Prog, lowered: opt.lower_arena(code, placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEndArena<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), opt, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks,
+        code)
+{
+    let p = prog_of_list(tys, strs, fs, w, pres, need, prim, reaches);
+    let all: ((g: Nat) → Safety(tys, p, g)) = λ g => {
+        let c = pc.right.right(g);
+        cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
+    };
+    let tracks = lower_arena_tracks<M>(opt, code, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
+    λ has loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable bj n em vs h ds inj ra cod pre lend injh
+        room low wr nd hn le => {
+        let sa = safe_at(tys, p, all, n, f, vs, h, io, ds, ra, cod, pre, lend);
+        let needs = j(hn, λ o _ => match o as λ _ => Type {
+            Some(k) => k(f, ds) <= n → Exists<level2::Answer(tys)>(λ a => p.run(tys, n, f, vs, h, io) = level2::Done(a)),
+            None => True,
+        }, sa.right.left);
+        let ex = needs(le);
+        let a = ex.witness;
+        let done = sa.right.right.left(a, ex.proof);
+        let lens = place_len(tys, strs, prim, fs, placed, hplace);
+        let olen = same.right;
+        let glt: (f < fs.len()) = { omega };
+        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, bj, vs, h, io, inj, heap, args, blocks, injh, room, low, lend.live, wr, ds, ra, cod);
+        let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, funcs_at(fs, f).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
+        let a2 = ps2.witness;
+        let ran: (bytes_level::run(opt, blocks, n + 1, f, args, heap, io) = x86_64_call_contract::Done(a2)) =
+            trans(same.left(blocks, n + 1, f, args, heap, io), ps2.proof.left);
+        let ran_m: (bytes_level::run(opt, blocks, m, f, args, heap, io) = x86_64_call_contract::Done(a2)) =
+            trans(cong_fn(λ (x: Nat) => bytes_level::run(opt, blocks, x, f, args, heap, io), em), ran);
+        Exists(a, Exists(a2, ⟨done.left, ⟨ps2.proof.right, ⟨ran_m, λ con =>
+            tracks(has, loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable,
+                a2, ran_m, con)⟩⟩⟩))
+    }
+}
+
+// `owned_end_to_end_replayed` for an allocating program, lowered at the
+// arena `code`: the code meets `EndToEndArena` at the program `spec_prog`
+// states, with no hypothesis on the program.
+theorem owned_end_to_end_arena<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
+    merge: Bool, plans: List<RoutinePlan>, opt: Program, hopt: placed_replayed(place(spec_tys(ds), spec_strs(ds), λ _ => False, fs), merge, plans) = Some(opt),
+    code: ArenaCode, placement: List<Place>, program: Prog, lowered: opt.lower_arena(code, placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEndArena<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), opt,
+        x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks, code)
+{
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let s = owned_spec(ds, fs, hc);
+    let x = Option::and_then_some(place(tys, strs, λ _ => False, fs), λ (q: Program) => replay(owned_rules(), owned_base(q, merge), plans), opt, hopt);
+    end_to_end_arena_same_at<M>(tys, strs, s.w, s.pres, s.need, λ _ => False, s.reaches, fs, s.laws, s.laid, placement_sound(tys, strs, s.w, λ _ => False),
+        check_sound(tys), s.checked, x.witness, x.proof.left, opt, runs_same_trans(x.witness, owned_base(x.witness, merge), opt, base_runs_same(x.witness, merge),
+            replay_runs_same(owned_rules(), owned_base(x.witness, merge), opt, plans, x.proof.right)), code, placement, program, lowered,
         fetch, data, last, origin, stack, top, spans, blocks)
 }
