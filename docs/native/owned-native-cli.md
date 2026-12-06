@@ -274,6 +274,17 @@ Everything around the certified bytes is plain Rust, outside the proof:
   whether any call is guarded), which `crates/linked` reads (§7). The
   certificate is named by its file name, beside the `.s`, so the text does
   not depend on where it was written.
+- **Stack arrays** (`let mut t = List::on_stack(v, N);` at the head of
+  the body, lib/lang/ownership/owned_stack.hthr): each is the entry's
+  last parameters to the certificate, a lent buffer the certified code
+  fills with `v` before it reads it, and none to C. The `.s` shim carves
+  them out of its own frame, below the saved registers and above the
+  entry's return address, at 16-byte boundaries (`sub rsp`, counted in
+  `# stack:`), and passes their addresses and counts. `--elf` and
+  `--report` lend zeroed buffers from the data segment, and `--arg` takes
+  only the source's own parameters. That carving is the shim's, outside
+  the proof; `crc32` (examples/owned-native/crc.hthr) carves its 1 KiB
+  table so.
 
 `--stack` (default 1 MiB) is both the static check's budget
 (`routine_rooms(entry) + 8 <= budget`, refused otherwise) and where the
@@ -281,6 +292,20 @@ floor goes. The start theorem's one premise about the system is that
 these bytes below the entry's stack pointer are the process's to write.
 For the ELF that is Linux's main-thread stack (8 MiB by default). For the
 `.s` it is the calling thread's stack.
+
+`--arena` (default 1 MiB) is the arena an allocating function
+(`List::replicate`, a fresh buffer) bumps its blocks out of. Such a
+function is lowered at it (`Program::lower_arena`, each `Alloc` a bump
+checked against the arena's end), and the ELF reserves it as a segment
+of its own (`owned_image::ARENA_ADDRESS`): the bump word, holding the
+arena's start, then the arena, zero filled. An exhausted arena reaches
+the same stop as a guarded call out of stack, exit 139. Its certificate
+states `StartRunsDone` (`lower_started_arena_runs`: a run done at a heap
+the arena's prophecy holds of exits with its answer or is spent) and
+`LowerArenaTracks`, not yet `EndToEnd`
+(issues/owned-fresh-arena-end-to-end.md); it is checked whole, not
+staged. An allocating function has no `.s` output: the shim has no arena
+to give it. See examples/owned-native/fresh.hthr.
 
 ## 5. Arguments (`--arg`, one per source parameter)
 

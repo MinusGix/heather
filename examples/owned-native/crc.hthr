@@ -1,0 +1,209 @@
+// CRC-32 (ISO-HDLC, as zlib's `crc32`, gzip and PNG compute it), a drop-in
+// core in the manner of dropin.hthr
+// (docs/native/verified-drop-in-equivalence-design.md, stage D0) and the
+// first customer of an `owned fn`'s stack arrays
+// (lib/lang/ownership/owned_stack.hthr).
+//
+// - **The code.** `crc32` builds the 256-entry table in a stack array
+//   (`List::on_stack(0u32, 256)`, 1024 bytes of the shim's frame), fills it
+//   with `crc_table`, eight branch-free shift-and-mask steps per entry, and
+//   folds the bytes through it a byte at a time (`crc_update`). Its caller
+//   passes no table: `compile-owned` states the C declaration
+//   `uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);`,
+//   zlib's `crc32` but for the length's type, and its shim carves the table.
+// - **The specification.** `crc32_spec` is the textbook bitwise CRC over the
+//   reflected polynomial 0xEDB88320, one `if` per bit and no table:
+//   `crc32_correct` proves the code computes it, with no axioms. The table
+//   step is the bitwise one because CRC is linear over GF(2) (`iter_lin`):
+//   a byte's eight steps split into the low byte's, the table entry, and
+//   the high bytes', a shift by eight (`fold_gen`).
+//
+// `crates/cli/tests/native_dropin.rs` compiles it with `--asm`, links the
+// object into C and tests it against a bitwise C reference.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import tactics;
+import bitvec_resize;
+import bitvec_omega;
+import owned;
+import owned_stack;
+import owned_laws;
+import shape;
+import list_pointwise;
+
+// The table: entry `i` is eight bitwise steps of `i`.
+owned fn crc_table(t: &mut List<u32>) {
+    let n: u64 = 256;
+    for i in 0..n {
+        let mut c: u32 = i.as_u32();
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        c := (c >> 1).bxor(3988292384 & (0 - (c & 1)));
+        t[i.toNat()] := c;
+    }
+}
+
+// The bytes through the table, a byte at a time.
+owned fn crc_update(t: List<u32>, s: List<u8>, crc: u32) → u32 {
+    let mut c: u32 = crc;
+    for b in s {
+        let k: u64 = (c.bxor(b.as_u32()) & 255).as_u64();
+        c := (c >> 8).bxor(t.nth(k.toNat()).unwrap_or(0));
+    }
+    c
+}
+
+// The entry: zlib's pre- and post-inversion around the table walk.
+owned fn crc32(crc: u32, s: List<u8>) → u32 {
+    let mut t = List::on_stack(0u32, 256);
+    crc_table(&mut t);
+    crc_update(t, s, crc.bxor(4294967295)).bxor(4294967295)
+}
+
+// The standard check value: the CRC-32 of "123456789".
+theorem crc32_check(): crc32(0, [49, 50, 51, 52, 53, 54, 55, 56, 57]) = 3421780262 { refl }
+
+// The specification: one step per bit over the reflected polynomial.
+
+fn poly() → u32 { 3988292384 }
+fn crc_shift(c: u32) → u32 { if c & 1 == 1 { (c >> 1).bxor(poly()) } else { c >> 1 } }
+fn iter(n: Nat, f: u32 → u32, c: u32) → u32 { match n { Zero => c, Succ(k) => f(iter(k, f, c)) } }
+fn crc_shift8(c: u32) → u32 { iter(8, crc_shift, c) }
+fn crc_byte(c: u32, b: u8) → u32 { crc_shift8(c.bxor(b.as_u32())) }
+fn crc_bytes(c: u32, s: List<u8>) → u32 { s.foldl(crc_byte, c) }
+fn crc32_spec(crc: u32, s: List<u8>) → u32 { crc_bytes(crc.bxor(4294967295), s).bxor(4294967295) }
+
+// The proof.
+
+theorem upd_fold(t: List<u32>, s: List<u8>, c: u32): crc_update(t, s, c) = s.foldl(λ (acc: u32) (b: u8) => crc_update::step(t, acc, b), c) { refl }
+
+// Entry `k` of the table the code builds.
+fn tab(k: Nat) → u32 { crc_shift8(BitVec::ofNat(k)) }
+
+fn IsTable(r: List<u32>) → Type { (r.len() = 256) ∧ ((j: Nat) → j < 256 → r.nth(j) = Some(tab(j))) }
+
+fn bstep(c: u32) → u32 { (c >> 1).bxor(3988292384 & (0 - (c & 1))) }
+
+theorem bstep_shift(c: u32): bstep(c) = crc_shift(c) { by bv_decide() }
+
+fn bstep8(c: u32) → u32 { iter(8, bstep, c) }
+
+theorem iter_ext(n: Nat, f, g: u32 → u32, h: (x: u32) → f(x) = g(x), c: u32): iter(n, f, c) = iter(n, g, c) {
+    match n {
+        Zero => refl,
+        Succ(k) => trans(h(iter(k, f, c)), cong_fn(g, iter_ext(k, f, g, h, c))),
+    }
+}
+
+theorem bstep8_shift8(c: u32): bstep8(c) = crc_shift8(c) { iter_ext(8, bstep, crc_shift, bstep_shift, c) }
+
+theorem entry(i: u64): bstep8(i.as_u32()) = tab(i.toNat()) { bstep8_shift8(i.as_u32()) }
+
+theorem run_table(t: List<u32>, i: u64, hl: t.len() = 256, hi: i.toNat() <= 256,
+    pre: (j: Nat) → j < i.toNat() → t.nth(j) = Some(tab(j))): IsTable(crc_table::run(256, t, i)) {
+    induct crc_table::run(256, t, i) {
+        True => {
+            let lt: i.toNat() < 256 = bv_omega;
+            let v = bstep8(i.as_u32());
+            ih(trans(List::len_put(t, i.toNat(), v), hl), bv_omega, λ j jl => match Nat::dec(j, i.toNat()) {
+                Inl(e) => { rewrite e; trans(List::nth_put_same(t, i.toNat(), v, omega), cong_fn(λ (x: u32) => Some(x), entry(i))) },
+                Inr(ne) => trans(List::nth_put_other(t, i.toNat(), v, j, ne), pre(j, bv_omega)),
+            })
+        },
+        False => {
+            let e: (i.toNat() = 256) = bv_omega;
+            ⟨hl, λ j jl => pre(j, omega)⟩
+        },
+    }
+}
+
+theorem bstep_lin(x, y: u32): bstep(x.bxor(y)) = bstep(x).bxor(bstep(y)) { by bv_decide() }
+
+theorem iter_lin(n: Nat, x, y: u32): iter(n, bstep, x.bxor(y)) = iter(n, bstep, x).bxor(iter(n, bstep, y)) {
+    match n {
+        Zero => refl,
+        Succ(k) => trans(cong_fn(bstep, iter_lin(k, x, y)), bstep_lin(iter(k, bstep, x), iter(k, bstep, y))),
+    }
+}
+
+theorem bstep_even(z: u32, h: (z & 1) = 0): bstep(z) = z >> 1 { by bv_decide() }
+
+fn high_mask() → u32 { 4294967040 }
+
+theorem iter_even(k: Nat, z, w: u32, h: iter(k, bstep, z) = w, hw: (w & 1) = 0): iter(k + 1, bstep, z) = w >> 1 {
+    trans(cong_fn(bstep, h), bstep_even(w, hw))
+}
+
+// Eight steps of a word whose low byte is zero only shift it.
+theorem iter_high(x: u32): iter(8, bstep, x & high_mask()) = x >> 8 {
+    let z = x & high_mask();
+    let s1 = iter_even(0, z, z, refl, by bv_decide());
+    let s2 = iter_even(1, z, z >> 1, s1, by bv_decide());
+    let s3 = iter_even(2, z, z >> 1 >> 1, s2, by bv_decide());
+    let s4 = iter_even(3, z, z >> 1 >> 1 >> 1, s3, by bv_decide());
+    let s5 = iter_even(4, z, z >> 1 >> 1 >> 1 >> 1, s4, by bv_decide());
+    let s6 = iter_even(5, z, z >> 1 >> 1 >> 1 >> 1 >> 1, s5, by bv_decide());
+    let s7 = iter_even(6, z, z >> 1 >> 1 >> 1 >> 1 >> 1 >> 1, s6, by bv_decide());
+    let s8 = iter_even(7, z, z >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1, s7, by bv_decide());
+    let last: (z >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 = x >> 8) = by bv_decide();
+    trans(s8, last)
+}
+
+theorem xor_high(a, c, y: u32, hy: (y & high_mask()) = 0): (c >> 8).bxor(a) = a.bxor(c.bxor(y) >> 8) { by bv_decide() }
+
+theorem split_low(x: u32): x = (x & 255).bxor(x & high_mask()) { by bv_decide() }
+
+// The table step: the high bytes shift out, the low byte's eight steps are
+// the table's entry (CRC is linear over GF(2)).
+theorem fold_gen(c, y: u32, hy: (y & high_mask()) = 0): (c >> 8).bxor(bstep8(c.bxor(y) & 255)) = bstep8(c.bxor(y)) {
+    let x = c.bxor(y);
+    let m = x & 255;
+    trans(xor_high(bstep8(m), c, y, hy),
+        trans(cong_fn(λ (w: u32) => bstep8(m).bxor(w), sym(iter_high(x))),
+            trans(sym(iter_lin(8, m, x & high_mask())), cong_fn(bstep8, sym(split_low(x))))))
+}
+
+theorem byte_high(b: u8): (b.as_u32() & high_mask()) = 0 {
+    let zx: (b.as_u32() = b.zero_extend(24)) = BitVec::ofNat_toNat_zero_extend(8, 24, b);
+    rewrite zx;
+    by bv_decide()
+}
+
+theorem fold_byte(c: u32, b: u8): (c >> 8).bxor(bstep8(c.bxor(b.as_u32()) & 255)) = bstep8(c.bxor(b.as_u32())) { fold_gen(c, b.as_u32(), byte_high(b)) }
+
+theorem step_byte(t: List<u32>, ht: IsTable(t), c: u32, b: u8): crc_update::step(t, c, b) = crc_byte(c, b) {
+    let m = c.bxor(b.as_u32()) & 255;
+    let kn: (m.as_u64().toNat() = m.toNat()) = BitVec::resize_toNat(32, 64, omega, m);
+    let lt: m.toNat() < 256 = bv_omega;
+    let at: (t.nth(m.as_u64().toNat()) = Some(tab(m.as_u64().toNat()))) = ht.right(m.as_u64().toNat(), omega);
+    let back: ((BitVec::ofNat(m.as_u64().toNat()): u32) = m) = trans(cong_fn(λ (k: Nat) => (BitVec::ofNat(k): u32), kn), BitVec::ofNat_toNat(32, m));
+    let entry_m: (tab(m.as_u64().toNat()) = bstep8(m)) = trans(cong_fn(crc_shift8, back), sym(bstep8_shift8(m)));
+    let k = m.as_u64().toNat();
+    let e1: (crc_update::step(t, c, b) = (c >> 8).bxor(t.nth(k).unwrap_or(0))) = refl;
+    let e2: ((c >> 8).bxor(t.nth(k).unwrap_or(0)) = (c >> 8).bxor(tab(k))) = cong_fn(λ (o: Option<u32>) => (c >> 8).bxor(o.unwrap_or(0)), at);
+    let e3: ((c >> 8).bxor(tab(k)) = (c >> 8).bxor(bstep8(m))) = cong_fn(λ (w: u32) => (c >> 8).bxor(w), entry_m);
+    trans(e1, trans(e2, trans(e3, trans(fold_byte(c, b), bstep8_shift8(c.bxor(b.as_u32()))))))
+}
+
+theorem update_spec(t: List<u32>, ht: IsTable(t), s: List<u8>, c: u32): crc_update(t, s, c) = crc_bytes(c, s) {
+    trans(upd_fold(t, s, c), List::foldl_ext(s, λ (acc: u32) (b: u8) => crc_update::step(t, acc, b), crc_byte, λ (acc: u32) (b: u8) => step_byte(t, ht, acc, b), c))
+}
+
+theorem table_ok(): IsTable(crc_table(List::on_stack(0u32, 256)).after) {
+    run_table(List::replicate(0u32, 256), 0, List::len_replicate(0u32, 256), bv_omega, λ (j: Nat) (jl: j < (0: u64).toNat()) => { let no: False = bv_omega; false_elim(no) })
+}
+
+// The code computes the specification.
+theorem crc32_correct(crc: u32, s: List<u8>): crc32(crc, s) = crc32_spec(crc, s) {
+    cong_fn(λ (w: u32) => w.bxor(4294967295), update_spec(crc_table(List::on_stack(0u32, 256)).after, table_ok(), s, crc.bxor(4294967295)))
+}

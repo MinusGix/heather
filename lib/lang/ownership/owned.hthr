@@ -650,7 +650,9 @@ fn units_sigs(us: List<Unit>) → List<Sig> { us.map(λ u => u.sig) }
 // and the type table, which starts from `tbl` (a caller's, so a callee's
 // codes are the caller's). `parts`: for a return tuple, the results that
 // are its components, in order (a window's length is not one); else none.
-record Reflected { f: Func, units: List<Unit>, tbl: List<TypeEntry>, parts: List<Nat> }
+// `stack`: the counts of its stack arrays (owned_stack.hthr), its last
+// parameters, in order; none for every other function.
+record Reflected { f: Func, units: List<Unit>, tbl: List<TypeEntry>, parts: List<Nat>, stack: List<Nat> }
 
 // How a call of another `owned fn` is reflected: the callee's declaration
 // (its name, global and the caller's type table) to its `Reflected`, or
@@ -1843,9 +1845,12 @@ fn callee_of(e: REnv, callee_g: GlobalRef, gn: String, csig: Sig) → Tac<Callee
     let ord <- match owned_c as λ _ => Tac<Option<Reflected>> { True => e.sub(gn, callee_g, e.tbl), False => pure(None) };
     match ord {
         None => pure(Callee(csig, 1 + e.callees.len(), e.with_callees(e.callees ++ [Unit(csig, None, base_name(gn))]), Nil)),
-        Some(rd) => {
+        Some(rd) => match rd.stack {
+          Cons(_, _) => fail("`owned`: `" ++ gn ++ "` holds stack arrays (`List::on_stack`), so it is an entry only: a call of it from another `owned fn` would have to lend it the caller's scratch, which is not reflected yet", []),
+          Nil => {
             let sp = splice(e.callees, Cons(Unit(rd.f.sig, Some(rd.f.body), gn), rd.units));
             pure(Callee(rd.f.sig, sp.map.nth(0).unwrap_or(1 + e.callees.len()), e.with_callees(sp.units).with_tbl(rd.tbl), rd.parts))
+          },
         },
     }
 }
@@ -3007,9 +3012,102 @@ fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<Li
     }
 }
 
+// Where a stack array is at a leaf. A write the reflector guards
+// (`guarded_write_join`) or an `if` that writes it yields the array out of
+// a `Join`, and the local after the join holds it, not the parameter; the
+// leaf answers that local. `Held` replays the items emitted so far: for
+// each local (innermost first), the parameter whose object it holds, if
+// any. A replay that does not account for every local answers the
+// parameter itself (the checker then judges it).
+fn held_var(held: List<Option<Nat>>, v: Var) → Option<Nat> {
+    match v { Arg(i) => Some(i), Loc(j) => held.nth(j).unwrap_or(None) }
+}
+
+fn held_same(a, b: Option<Nat>) → Option<Nat> {
+    match a { None => None, Some(i) => match b { None => None, Some(j) => match i.same(j) { True => Some(i), False => None } } }
+}
+
+fn held_zip(a, b: List<Option<Nat>>) → List<Option<Nat>> {
+    match a { Nil => Nil, Cons(x, ra) => match b { Nil => Nil, Cons(y, rb) => Cons(held_same(x, y), held_zip(ra, rb)) } }
+}
+
+// The locals a statement binds, innermost first.
+fn held_stmt(st: Stmt, held: List<Option<Nat>>) → List<Option<Nat>> {
+    match st {
+        Write(_, _) => held,
+        Back(_, _) => held,
+        Death(_) => held,
+        Call(_, _, n) => List::replicate<Option<Nat>>(None, n) ++ held,
+        Take(p) => Cons(match p.steps { Nil => held_var(held, p.root), Cons(_, _) => None }, held),
+        _ => Cons(None, held),
+    }
+}
+
+// A join's yields from its arms' (an arm that leaves yields nothing).
+fn held_comb(a, b: Option<List<Option<Nat>>>) → Option<List<Option<Nat>>> {
+    match a {
+        None => b,
+        Some(ys) => match b { None => Some(ys), Some(ns) => Some(held_zip(ys, ns)) },
+    }
+}
+
+// What an arm yields to its join, `None` where it leaves the function.
+fn held_arm(b: Body, held: List<Option<Nat>>) → Option<List<Option<Nat>>> {
+    match b {
+        Do(st, rest) => held_arm(rest, held_stmt(st, held)),
+        Join(_, y, n, rest) => match held_comb(held_arm(y, held), held_arm(n, held)) {
+            Some(out) => held_arm(rest, out.rev() ++ held),
+            None => None,
+        },
+        Yield(vs) => Some(vs.map(λ v => held_var(held, v))),
+        Ret(_) => None,
+        Jump(_) => None,
+    }
+}
+
+// An emitted `Join` item: its spine's statements and joins, the last join's
+// yields bound after it.
+fn held_spine(b: Body, held: List<Option<Nat>>) → List<Option<Nat>> {
+    match b {
+        Do(st, rest) => held_spine(rest, held_stmt(st, held)),
+        Join(_, y, n, rest) => {
+            let out = held_comb(held_arm(y, held), held_arm(n, held)).unwrap_or(Nil);
+            match rest.spine_joins() {
+                True => held_spine(rest, out.rev() ++ held),
+                False => out.rev() ++ held,
+            }
+        },
+        _ => held,
+    }
+}
+
+fn held_items(its: List<Item>, held: List<Option<Nat>>) → List<Option<Nat>> {
+    match its {
+        Nil => held,
+        Cons(it, rest) => held_items(rest, match it { IStmt(st) => held_stmt(st, held), IJoin(b) => held_spine(b, held) }),
+    }
+}
+
+fn first_holding(held: List<Option<Nat>>, i, j: Nat) → Option<Nat> {
+    match held {
+        Nil => None,
+        Cons(h, rest) => match h { Some(k) => match k.same(i) { True => Some(j), False => first_holding(rest, i, j + 1) }, None => first_holding(rest, i, j + 1) },
+    }
+}
+
+// The variable holding parameter `i`'s array at a leaf of `e`.
+fn REnv::holder(self e: REnv, i: Nat) → Var {
+    let held = held_items(e.stmts.rev(), Nil);
+    match held.len().same(e.locs.len()) {
+        True => match first_holding(held, i, 0) { Some(j) => Loc(j), None => Arg(i) },
+        False => Arg(i),
+    }
+}
+
 // How a leaf that leaves the function answers:
-// - `RSurface(n_writes, has_res)`: the source's `Mutated` nesting (the result,
-//   then the `&mut` parameters' values);
+// - `RSurface(n_writes, has_res, wparams, hidden)`: the source's `Mutated`
+//   nesting (the result, then the `&mut` parameters' values), then the
+//   stack arrays' parameters (`hidden`, owned_stack.hthr), written in place;
 // - `RLoop(multi)`: a lifted loop's state (`f#State(v̄)`, or the one local),
 //   answered as its words (results) and then its buffers (written back).
 // - `RTuple(plan)`: a return tuple (`→ (lo: …, hi: …, f: &{…} …)`), each
@@ -3020,7 +3118,7 @@ fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<Li
 //   The loop takes `nc` captures, the list, `ns` state words or buffers,
 //   and the index.
 inductive RetConv {
-    RSurface(n_writes: Nat, has_res: Bool, wparams: List<Nat>),
+    RSurface(n_writes: Nat, has_res: Bool, wparams: List<Nat>, hidden: List<Nat>),
     RLoop(multi: Bool),
     RFold(exits: Bool, multi: Bool, nc: Nat, ns: Nat),
     // A return tuple's components, as `TuplePlan` lays them out.
@@ -3270,7 +3368,7 @@ fn reflect_tuple_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, plan: 
 
 fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetConv, h: Handle) → Tac<ReflectedBody> {
     match conv {
-        RSurface(n_writes, has_res, wparams) => {
+        RSurface(n_writes, has_res, wparams, hidden) => {
             let peeled <- peel_mutated(n_writes, h);
             let probe = match has_res { True => peeled.inner, False => match peeled.written { Cons(w0, _) => w0, Nil => peeled.inner } };
             let oj_mut <- as_self_call_args(e.ih, e.args.len(), probe);
@@ -3283,7 +3381,7 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
                     let ret_hs = match has_res { True => Cons(peeled.inner, peeled.written), False => peeled.written };
                     let targets: List<Option<Nat>> = (match has_res as λ _ => List<Option<Nat>> { True => [None], False => Nil }) ++ wparams.map(λ i => Some(i));
                     let rm <- reflect_rets(go, e, ret_hs, targets);
-                    pure(ReflectedBody(rm.env.close(Ret(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil, Nil))
+                    pure(ReflectedBody(rm.env.close(Ret(rm.vars ++ hidden.map(λ i => rm.env.holder(i)))), rm.env.callees, rm.env.tbl, Nil, Nil, Nil))
                 },
             }
         },
@@ -4623,6 +4721,9 @@ fn reflect_ctor(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, c
 }
 
 fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<ReflectedVal> {
+    match str_same(base_name(gn), "on_stack") {
+    True => fail("`owned`: a stack array (`List::on_stack`) is declared at the head of an `owned fn`'s body, `let mut t = List::on_stack(v, N);` before any other statement, so it is one parameter the shim lends; here it is not", []),
+    False =>
     match str_same(base_name(gn), "replicate") {
         False => reflect_user_call(go, e, callee_g, gn, args, 0, False),
         True => match args {
@@ -4646,6 +4747,123 @@ fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                 }
             },
             _ => fail("`owned`: `replicate` expects an element and a count", []),
+        },
+    }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stack arrays (owned_stack.hthr; issues/owned-div-rem-and-stack-arrays.md,
+// part 2): the `let mut t = List::on_stack(v, N);` heading a body, each one
+// more parameter of the program, written in place, filled with `v` first.
+
+// One array: the source local, its sequence's code, the fill's handle, its
+// count and its element's bytes.
+record StackArr { id: Nat, shape: Shape, value: Handle, count: Nat, bytes: Nat }
+
+record StackPeel { tbl: List<TypeEntry>, arrays: List<StackArr>, body: Handle }
+
+// A sequence of words of 1, 2, 4 or 8 bytes: its element's bytes.
+fn stack_elem_bytes(tbl: List<TypeEntry>, sh: Shape) → Option<Nat> {
+    match sh {
+        SWord(_) => None,
+        SNamed(k) => match table_descs(tbl).nth(k) {
+            Some(d) => match d {
+                DList(el) => match el {
+                    SWord(w) => match w {
+                        WNat => None,
+                        WBits(n) => match n.same(8) || n.same(16) || n.same(32) || n.same(64) { True => Some(n / 8), False => None },
+                    },
+                    SNamed(_) => None,
+                },
+                DRecord(_, _) => None,
+                DOpaque(_) => None,
+            },
+            None => None,
+        },
+    }
+}
+
+fn stack_cap() → Nat { 4096 }
+
+// The `on_stack` lets heading `h`, each opened (its local's id kept), and
+// what is under them.
+fn peel_stack(fuel: Nat, tbl: List<TypeEntry>, h: Handle, acc: List<StackArr>) → Tac<StackPeel> {
+    let done = pure(StackPeel(tbl, rev_acc(acc, Nil), h));
+    match fuel {
+        Zero => done,
+        Succ(f) => {
+            let ro <- redex(h);
+            match ro {
+                Refused(_) => done,
+                Accepted(ri) => {
+                    let v <- view(ri.value);
+                    match v {
+                        HGlobal(_, gn, args) => match str_same(base_name(gn), "on_stack") {
+                            False => done,
+                            True => match args {
+                                Cons(vh, Cons(nh, Nil)) => {
+                                    let ct <- infer(Hd(ri.value));
+                                    match ct {
+                                        Refused(why) => fail(why, []),
+                                        Accepted(th) => {
+                                            let oi <- intern_ty(8, tbl, th);
+                                            match oi {
+                                                None => fail("`owned`: a stack array of an unsupported type (a `List` of `u8`, `u16`, `u32` or `u64`)", []),
+                                                Some(it) => match stack_elem_bytes(it.tbl, it.shape) {
+                                                    None => fail("`owned`: a stack array's element is a word of 8, 16, 32 or 64 bits (`List::on_stack(0u32, N)`)", []),
+                                                    Some(b) => {
+                                                        let on <- nat_of_handle(64, nh);
+                                                        match on {
+                                                            None => fail("`owned`: a stack array's length is a literal (`List::on_stack(v, 64)`): its bytes are carved from the stack frame when the program is built, so a length known only when it runs is refused", []),
+                                                            Some(n) => match (n * b).leb(stack_cap()) {
+                                                                False => fail("`owned`: a stack array of " ++ nat_key(n) ++ " elements of " ++ nat_key(b) ++ " bytes is " ++ nat_key(n * b) ++ " bytes, over the cap of " ++ nat_key(stack_cap()) ++ " (`owned_stack::stack_array_max_bytes`): a larger buffer is the caller's to pass", []),
+                                                                True => {
+                                                                    let op <- open(ri.body, "x").or_fail("`owned`: a stack array's `let`: ");
+                                                                    let bv <- view(op.body);
+                                                                    let under <- match bv {
+                                                                        HLam(_) => open(op.body, "h").or_fail("`owned`: a stack array's `let` equation: ").bind(λ oh => pure(oh.body)),
+                                                                        _ => pure(op.body),
+                                                                    };
+                                                                    peel_stack(f, it.tbl, under, Cons(StackArr(op.local.ref.id, it.shape, vh, n, b), acc))
+                                                                },
+                                                            },
+                                                        }
+                                                    },
+                                                },
+                                            }
+                                        },
+                                    }
+                                },
+                                _ => fail("`owned`: `on_stack` expects an element and a count", []),
+                            },
+                        },
+                        _ => done,
+                    }
+                },
+            }
+        },
+    }
+}
+
+// Each array filled with its value (`owned_stack::stack_fill_u<bits>`, an
+// `owned fn` spliced in as a callee), the arrays the parameters from `k`.
+fn emit_stack_fills(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, arrays: List<StackArr>, k: Nat) → Tac<REnv> {
+    match arrays {
+        Nil => pure(e),
+        Cons(a, rest) => {
+            let fname = "owned_stack::stack_fill_u" ++ nat_key(8 * a.bytes);
+            let cg <- lookup(fname);
+            match cg {
+                Refused(why) => fail("`owned`: a stack array's fill `" ++ fname ++ "` (import `owned_stack`): " ++ why, []),
+                Accepted(g) => {
+                    let cs <- callee_sig_of(e.tbl, g, fname);
+                    let rv <- go(e.with_tbl(cs.tbl), a.value);
+                    let ce <- callee_of(rv.env, g, fname, cs.sig);
+                    let co = emit_call(ce.env, ce.cid, ce.sig, [Arg(k), rv.var]);
+                    emit_stack_fills(go, co.env, rest, k + 1)
+                },
+            }
         },
     }
 }
@@ -5583,7 +5801,7 @@ fn reflect_tuple_decl(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), nam
                         let plan = TuplePlan(plan0.comps, plan0.results, name);
                         let env = REnv::start(ofn.args, Nil, it.tbl, ot.ih, Some(it.shape), plan.results.len(), sub);
                         let rb <- reflect_body_with(go, 128, env, RTuple(plan), ot.body);
-                        pure(Reflected(Func(Sig(ofn.params, plan.results), rb.body), rb.callees, rb.tbl, plan.parts()))
+                        pure(Reflected(Func(Sig(ofn.params, plan.results), rb.body), rb.callees, rb.tbl, plan.parts(), Nil))
                     },
                     },
                 }
@@ -5606,7 +5824,7 @@ fn reflect_decl_with(sub: Sub(), name: String, g: GlobalRef, tbl: List<TypeEntry
                     match lifted {
                         True => {
                             let lf <- reflect_lifted_loop(go, sub, 128, Nil, tbl, g, name, False);
-                            pure(Reflected(Func(lf.sig, lf.body), lf.callees, lf.tbl, Nil))
+                            pure(Reflected(Func(lf.sig, lf.body), lf.callees, lf.tbl, Nil, Nil))
                         },
                         False => {
                             let ot <- open_target(name, g, ms, tbl);
@@ -5636,12 +5854,19 @@ fn reflect_decl_with(sub: Sub(), name: String, g: GlobalRef, tbl: List<TypeEntry
                                             }
                                         },
                                     };
-                                    let me_nret = (match ores.shape { Some(_) => 1, None => 0 }) + nw;
-                                    let env = REnv::start(ofn.args, Nil, ores.tbl, ot.ih, ores.shape, me_nret, sub);
-                                    let rb <- reflect_body_with(go, 128, env, RSurface(nw, ores.shape.is_some(), written_params(ofn.params, 0)), ot.body);
-                                    match resolve_func(rb.tbl, ofn.params, ores.shape, rv, rb.body, units_sigs(rb.callees)) {
+                                    let sp <- peel_stack(64, ores.tbl, ot.body, Nil);
+                                    let _ns <- match sp.arrays { Nil => pure(trivial), Cons(_, _) => match ot.ih { None => pure(trivial),
+                                        Some(_) => fail("`owned fn " ++ name ++ "` refused: a recursive function holds no stack arrays (`List::on_stack`): each activation would need its own", []) } };
+                                    let np = ofn.params.len();
+                                    let hidden = nat_range(sp.arrays.len()).map(λ k => np + k);
+                                    let hps = sp.arrays.map(λ (a: StackArr) => body::Param(a.shape, ByWrite));
+                                    let me_nret = (match ores.shape { Some(_) => 1, None => 0 }) + nw + sp.arrays.len();
+                                    let env0 = REnv::start(ofn.args ++ sp.arrays.map(λ (a: StackArr) => BLocal(Some(a.id), a.shape)), Nil, sp.tbl, ot.ih, ores.shape, me_nret, sub);
+                                    let env <- emit_stack_fills(go, env0, sp.arrays, np);
+                                    let rb <- reflect_body_with(go, 128, env, RSurface(nw, ores.shape.is_some(), written_params(ofn.params, 0), hidden), sp.body);
+                                    match resolve_func(rb.tbl, ofn.params ++ hps, ores.shape, rv, rb.body, units_sigs(rb.callees)) {
                                         None => fail("`owned fn " ++ name ++ "`: unsupported returned-view region", []),
-                                        Some(f) => pure(Reflected(f, rb.callees, rb.tbl, Nil)),
+                                        Some(f) => pure(Reflected(f, rb.callees, rb.tbl, Nil, sp.arrays.map(λ (a: StackArr) => a.count))),
                                     }
                                     },
                                     },
@@ -5665,13 +5890,30 @@ fn sub_at(depth: Nat) → Sub() {
     }
 }
 
+// `<name>::stack`: the stack arrays' counts, which `compile-owned`'s shim
+// reads to carve and lend them.
+fn stack_decl(name: String, counts: List<Nat>) → Tac<Decl> {
+    let q <- load_qrefs();
+    let t <- need_ref("owned::qk_nat_list_t");
+    pure(Decl(AsValue, name ++ "::stack", Nil, Global(t), q_list(q, λ (n: Nat) => NatLit(n), counts)))
+}
+
+fn qk_nat_list_t() → Type { List<Nat> }
+
 fn owned(name: String) → Tac<List<Decl>> {
     let cg <- lookup(name);
     match cg {
         Refused(why) => fail("`owned`: lookup `" ++ name ++ "` failed: " ++ why, []),
         Accepted(g) => {
             let rd <- reflect_decl_with(sub_at(8), name, g, Nil);
-            publish(name, rd.tbl, rd.f, rd.units)
+            let ds <- publish(name, rd.tbl, rd.f, rd.units);
+            match rd.stack {
+                Nil => pure(ds),
+                Cons(_, _) => {
+                    let st <- stack_decl(name, rd.stack);
+                    pure(ds ++ [st])
+                },
+            }
         },
     }
 }

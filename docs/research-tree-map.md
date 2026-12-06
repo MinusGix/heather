@@ -22,7 +22,7 @@ once**.
 |---|---|---|
 | **Kernel, Elab & Perf** | Zero-axiom kernel (`DeLaM` + `W`/`M` inductives & codata), parallel kernel gate, semantic images, incremental `--cache`, `LazyDecl`, packed `Level`, DAG-memoized unifier/`omega`, vouched cert replay. | Moving reflection/certgen/passes out of Rust into Heather; proof modularity (`lang-proof-modularity`) so large proofs stay opaque at boundaries and don't re-elaborate internals. |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/x86_64.hthr` + `x86_64_memory_operand.hthr` model **120+** canonical GNU `as` forms (64-bit ALU, shifts, `MUL`/`DIV`, `BSWAP`, `SETcc`, `Endbr64`, `Lea`, `Cmov` all 16 cc, 32-bit zero-extending ops on all 16 regs via `Alu32Low`/`Alu32Rex`, reg & byte-mem `MOVZX`/`MOVSX`, byte-mem `CMP`, `Movsxd`, 1–11 B `Nop`s, jumps/calls/syscalls); `x86_64_loop_runs.hthr` (`Site::Finishes`), `linux_x86_64_wp.hthr`, `elf64.hthr`, and coinductive `CoTree`/`Eutt` (**all done**). | Word-mem `MOVZX`/`MOVSX`/`MOVSXD`, `ADC`/`SBB`, RIP-relative & 64-bit mem ALU, signed `IDIV`, variable shifts, SIMD/SSE, and foreign ABI edges (red zone, 16-byte stack alignment). |
-| **Native IRs & Ownership** | Two zero-axiom pipelines exist today: (A) `runtime fn` → `FunctionIR` (plan-replayer optimizer `function_ir_replay.hthr`, 9 GNU tools, linked `sha256_*`/`sha512_*`, linked `scan_token*`), and (B) `owned fn` → `placement` → `lib/native/bytes_level/` → x86/ELF/System V `.s` (`uf_find`/`uf_union`, `sort_u64`, `lex_toks`, `wc_c`, `memchr8`, `arith.hthr`, `mode1_loop.hthr`). `bytes_level` now has its own proved plan-replayer (`bytes_level_replay.hthr` + `bytes_level_search.hthr`, `search_accepted`, PR #930), translates/lowers all 17 `crates/linked` rows, and has half 1 of `Fresh` Stage 5 merged (PRs #925/#928/#931). | Wire `bytes_level_replay`/`search` into `compile-owned` & widen moves (narrow forwarding, dead loads, cross-branch/LICM); finish `Fresh` Stage 5 (escape, `Alloc` emission, ELF `.bss` arena); finish `translated_runs_as_old` and retire `FunctionIR`'s separate lowering; clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`); add small stack arrays (`[u64; N]`). |
+| **Native IRs & Ownership** | Two zero-axiom pipelines exist today: (A) `runtime fn` → `FunctionIR` (plan-replayer optimizer `function_ir_replay.hthr`, 9 GNU tools, linked `sha256_*`/`sha512_*`, linked `scan_token*`), and (B) `owned fn` → `placement` → `lib/native/bytes_level/` → x86/ELF/System V `.s` (`uf_find`/`uf_union`, `sort_u64`, `lex_toks`, `wc_c`, `memchr8`, `arith.hthr`, `mode1_loop.hthr`, stack-array `crc32`). `bytes_level` now has its own proved plan-replayer (`bytes_level_replay.hthr` + `bytes_level_search.hthr`, `search_accepted`, PR #930), translates/lowers all 17 `crates/linked` rows, and has half 1 of `Fresh` Stage 5 merged (PRs #925/#928/#931). | Wire `bytes_level_replay`/`search` into `compile-owned` & widen moves (narrow forwarding, dead loads, cross-branch/LICM); finish `Fresh` Stage 5 (escape, `Alloc` emission, ELF `.bss` arena); finish `translated_runs_as_old` and retire `FunctionIR`'s separate lowering; clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`); stack arrays in callees and recursion (top-level `List::on_stack` landed). |
 | **Stdlib & Math** | Constructive `Nat`/`Int`/`BitVec` (`bitvec_bounds.hthr` named moduli/min/max), full IEEE + P3109 floats (`float-*` mostly done), `CoTree`/`Eutt`, parser library, SHA-256/512. | Settled algebra/order class hierarchy, finite maps/big-ops, Reals/analysis, and `datarepr` separation between logical and runtime layouts. |
 
 ---
@@ -38,8 +38,8 @@ natively.*
                                     (while/for, else if, +=/-=, !=, b'a', xs[i],
                                      /, %, .as_u8() casts, flat enums, match,
                                      uniform-width packed List<Tok>, closed-form linked exports)
-   ├── Dynamic Memory ──────────► Fresh Stage 5 (grown-spans x86 + ELF arena) ─► Growable Vec / arena handles ─► sort, tac, parsers
-   ├── Scratch & Layout ────────► Small stack arrays ([u64; N]) + mixed-width packed records + signed div / variable shift
+   ├── Dynamic Memory ──────────► Fresh Stage 5 ✓ (arena x86 + ELF arena, `--arena`) ─► arena EndToEnd ─► Growable Vec / arena handles ─► sort, tac, parsers
+   ├── Scratch & Layout ────────► Small stack arrays ✓ (List::on_stack, crc32) + mixed-width packed records + signed div / variable shift
    └── Pipeline Convergence ────► Unify runtime fn / FunctionIR onto bytes_level (one IR, one contract)
                                          │
 [Compiler Quality & Dogfooding]          ▼
@@ -52,14 +52,14 @@ natively.*
 ```
 
 ### Status Snapshot
-- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **4.5/5 stages done** (Stage 5 half 1 landed in PRs #925/#928/#931: `ArenaConsistent` prophecy, `AllocCode` bump x86 claim, and `Allocs`/`ArenaRoom` threaded through lowering facts). `bytes_level_from_function_ir.hthr` already translates and lowers all 17 `crates/linked` rows.
+- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **5/5 stages done**: an allocating `owned fn` lowers at an arena (`Program::lower_arena`: the `Alloc` leaf's checked bump, the arena's exhaustion one spent stop with the stack's), is stated whole from the start code (`lower_started_arena_runs`, `StartRunsDone`), and `compile-owned --arena` writes its ELF with a zero-filled arena segment; `examples/owned-native/fresh.hthr`'s `echo_fresh` is certified, run, and exits 139 on a too-small arena. Open: the composed `EndToEnd` for it (`issues/owned-fresh-arena-end-to-end.md`). `bytes_level_from_function_ir.hthr` already translates and lowers all 17 `crates/linked` rows.
 - **Settled consolidation (2026-12-05, `docs/native/optimizer-design.md`):**
   - Converge onto **`bytes_level` as the single canonical IR** (finish `translated_runs_as_old`, retire `FunctionIR`'s separate buffer/lowering half, keep pure word nodes inside `Compute`).
   - **Proved plan-replayer on `bytes_level` (PR #930 landed):** zero-axiom `replay_with_sound` (`bytes_level_replay.hthr`, `bytes_level_agree.hthr`) with keep / dead-node drop / registered word rules / 8-byte forwarding / dead-store drop, baseline searcher with `search_accepted`, and `Heap::Apart` + `Heap::Same` congruence (`bytes_level_canonical.hthr`). Next: wire into `compile-owned` and widen moves (narrow forwarding, dead loads, cross-branch/LICM).
   - Clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`) after cutover.
 - **Next unlocks:**
-  - Finish `Fresh` Stage 5 (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission + 3-reg planner fit, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, self-allocating filter).
-  - Small stack arrays (`issues/owned-div-rem-and-stack-arrays.md` Part 2) + pure-`owned fn` crypto/checksum drop-in `.o`, and packed-record follow-ups (`issues/owned-packed-records-followups.md`).
+  - The arena's composed `EndToEnd` (`issues/owned-fresh-arena-end-to-end.md`: the level-2 run choosing the prophecy's spans), then growable buffers over the arena.
+  - ✓ Small stack arrays (`List::on_stack`, `issues/owned-div-rem-and-stack-arrays.md` Part 2) and a zero-axiom CRC-32 drop-in `.o` (`examples/owned-native/crc.hthr`); next: packed-record follow-ups (`issues/owned-packed-records-followups.md`).
   - Once `Fresh` Stage 5 + optimizer wiring land: **intricate verified high-performance data structures & algorithms** (pushing perf opportunities too error-prone to maintain unverified in C/Rust — surveyed in [`docs/surveys/verified-high-perf-data-structures-survey.md`](surveys/verified-high-perf-data-structures-survey.md)).
 
 ---
@@ -87,19 +87,19 @@ tracked in `issues/foreign-binary-contracts.md`.
              [Equivalence & Bug-Finding]
                ├── Mode 1 (Spec-in-the-Middle):
                │     ├── Straight-line leaf (D3 ✓: max_u64 closed in 1 line by bv_decide + auto counterexample witness, PR #927)
-               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes + p[i+1] control, PR #929; next memchr/adler32 + loop-proof tactic)
+               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes, PR #929; GCC's rotated memchr-shaped first_index meets D0 memchr8 over the x86_64_loop_runs leaf layer; next adler32, invariant inference)
                │     └── Automated counterexamples (✓ straight-line via bv_decide; next concrete-run loop witnesses)
                ├── Mode 2 (DDEC / Semantic Program Alignment, D4):
                │     └── Trace-guided cutpoint invariants + CEGAR for complex C functions without hand-written specs
-               └── Verification Explorer (D5 — strictly honest trust-boundary census):
-                     └── Proved Drop-in / Lifted (bytes only, no contract) / Bug-Refuted / Gray (exact unmodeled opcodes/ABI)
+               └── Verification Explorer (D5 ✓ `heather audit-obj` — strictly honest trust-boundary census):
+                     └── Proved Drop-in / Lifted (bytes only, no contract) / Gray (relocations, unmodeled opcodes/ABI) ✓; Bug-Refuted (concrete-run witnesses) next
 ```
 
 ### Status Snapshot
-- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929).
+- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929; then GCC's rotated two-exit `first_index` meets D0's `owned fn memchr8` through `x86_64_loop_runs.hthr`'s reusable leaf layer, zero axioms, inverted-compare control refused), D5 explorer (`heather audit-obj <file.o | dir>`: proved only where a declared proof checks with `--deny-axioms` over the bytes, lifted reported as bytes only, a gray census of relocations / unmodelled opcodes / ABI features / external jumps, and a model & trust-boundary footer; table, `--json`, `--tsv`).
 - **Next unlocks:**
-  - Reusable Heather tactic/helper for looping `Site::Finishes` proofs + second real GCC `-O2` loop (`memchr` / `strlen` / `adler32`).
-  - Honest D5 Verification Explorer CLI (`heather audit-obj`) explicitly encapsulating what is modeled vs assumed vs unmodeled (never overstating proofs).
+  - Invariant inference for the leaf layer (D4), so a new layout needs no hand-written loop proof; `adler32` (needs ADC-free GCC output or ADC/SBB) and 64-bit IMUL/memory ALU forms (`audit-obj`'s census ranks them).
+  - Concrete-run counterexamples for loops (the explorer's Bug-Refuted class: a buggy loop is refused structurally today, not with a witness).
   - Composing Anchor A's `EndToEnd` with Anchor B's `Site::Returns`/`Wp` into a single byte-to-byte theorem, and scaling to real Linux `lib/` & `crypto/` `.o`s.
 
 ---
@@ -154,8 +154,8 @@ state or concrete counterexamples when stuck.*
 
 Work advancing **multiple** trees simultaneously right now:
 
-1. **Finish `Fresh` Stage 5** (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, certified self-allocating filter) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
+1. **`Fresh` Stage 5 landed** (`issues/owned-io-fresh-buffers.md`: arena escape, `Alloc` emission, the arena's bytes-level and start statements, ELF arena `--arena`, certified self-allocating `echo_fresh`); next the arena's composed `EndToEnd` (`issues/owned-fresh-arena-end-to-end.md`) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
 2. **Wire `bytes_level` proved optimizer into `compile-owned` + widen moves** (`bytes_level_replay.hthr` / `bytes_level_search.hthr`: narrow forwarding, dead loads, cross-branch/LICM hoisting, instruction-count measurements, plus `FunctionIR` cutover prep) — makes `bytes_level` a real optimizing backend for every `owned fn`.
-3. **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — reusable `Site::Finishes` loop-proof helper (second GCC `-O2` loop `memchr`/`adler32`) + honest symbol-by-symbol ELF census explicitly encapsulating modeled vs assumed vs unmodeled x86/ABI boundaries.
-4. **Small fixed stack arrays (`[u64; N]`/`[u8; N]`) + verified pure-`owned fn` crypto/checksum drop-in `.o`** (`issues/owned-div-rem-and-stack-arrays.md` Part 2) — stack scratch buffers for SHA-256 / CRC32 / parsers without heap allocation.
+3. ✓ **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — landed: `x86_64_loop_runs.hthr`'s leaf layer (frame, RETs, decided JCCs, item-then-rest steps) proves GCC's rotated `first_index` meets `memchr8`; `heather audit-obj` reports Proved / Lifted (bytes only) / Gray with a census and the model's trust boundary. Next here: D4 invariant inference and loop counterexamples.
+4. ✓ **Small fixed stack arrays + verified pure-`owned fn` checksum drop-in `.o`** (`issues/owned-div-rem-and-stack-arrays.md` Part 2): `List::on_stack(v, N)` heading an entry's body, carved by the `.s` shim; `crc32` (examples/owned-native/crc.hthr) proved against the bitwise CRC-32 with no axioms and linked behind zlib's signature. Next: arrays in callees and recursion, SHA-256's schedule on the stack.
 5. *(Queued right after #1 & #2)* **Move `blackboard`/`grind` onto `Snapshot` + reflected solver cores compiled via `crates/linked`**, alongside **intricate verified high-performance data structures & algorithms**.

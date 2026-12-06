@@ -144,3 +144,33 @@ theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len() < U64_MOD, h: n
     let ⟨_, absent⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
     absent(h)
 }
+
+// ---------------------------------------------------------------------------
+// For a foreign object meeting the same specification (stage D3-loops of
+// docs/native/verified-drop-in-equivalence-design.md §6.1,
+// crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr): the specification
+// one byte at a time, as a machine's compare decides it, and `memchr8` over
+// a whole span (`n` its length) as the index the specification gives.
+theorem first_index_cons_hit(x, c: u8, rest: List<u8>, h: x.eq_bit(c) = True): first_index(Cons(x, rest), c) = 0 {
+    split_all; all_goals { omega }
+}
+theorem first_index_cons_miss(x, c: u8, rest: List<u8>, h: x.eq_bit(c) = False): first_index(Cons(x, rest), c) = first_index(rest, c) + 1 {
+    split_all; all_goals { omega }
+}
+
+theorem memchr8_span(s: List<u8>, c: u8, fits: s.len() < U64_MOD): memchr8(s, c, BitVec::ofNat(s.len())) = BitVec::ofNat(first_index(s, c)) {
+    let n: u64 = BitVec::ofNat(s.len());
+    let value: (n.toNat() = s.len()) = BitVec::toNat_ofNat(64, s.len(), fits);
+    let le = first_index_le(s, c);
+    match below: Nat::leb(first_index(s, c) + 1, s.len()) {
+        True => {
+            let lt: (first_index(s, c) < s.len()) = omega(below);
+            let found: (memchr8(s, c, n).toNat() = first_index(s, c)) = memchr8_found(s, c, n, fits, omega(value, lt));
+            trans(sym(BitVec::ofNat_toNat(64, memchr8(s, c, n))), cong_fn<Nat, u64>(λ k => BitVec::ofNat(k), found))
+        },
+        False => {
+            let at: (first_index(s, c) = s.len()) = omega(le, below);
+            trans(memchr8_absent(s, c, n, fits, omega(value, at)), cong_fn<Nat, u64>(λ k => BitVec::ofNat(k), sym(at)))
+        },
+    }
+}

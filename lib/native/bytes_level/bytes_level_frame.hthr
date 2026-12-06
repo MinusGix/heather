@@ -35,6 +35,7 @@
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_alloc;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -858,13 +859,75 @@ fn emit_framed_instrs(saves, slots: Nat, prog: Prog, file: File, frame: List<Opt
     }
 }
 
+// A leaf of one `Alloc`: the arena's bump (`emit_alloc`) after the moves
+// heading it, run below the lowest live slot like a call.
+record LeafAlloc(instrs: List<Instr>) {
+    output: Nat,
+    length: Nat,
+    fill: Nat,
+    is: instrs = [Instr::Alloc(output, length, fill)],
+}
+
+fn leaf_alloc(instrs: List<Instr>) → Option<LeafAlloc(instrs)> {
+    match instrs {
+        Nil => None,
+        Cons(i, rest) => match rest {
+            Cons(_, _) => None,
+            Nil => match i {
+                Alloc(output, length, fill) => Some(LeafAlloc(output := output, length := length, fill := fill, is := refl)),
+                _ => None,
+            },
+        },
+    }
+}
+
+fn emit_leaf_with(g: CallGuards, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
+    found: Option<LeafAlloc(instrs)>, placement: List<Place>, names: Nat) → Option<FEmitted> {
+    match found {
+        None => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        Some(a) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => None,
+            Some(moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
+        },
+    }
+}
+
+fn emit_leaf_by(g: CallGuards, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>,
+    names: Nat) → Option<FEmitted> {
+    emit_leaf_with(g, saves, slots, prog, file, frame, instrs, leaf_alloc(instrs), placement, names)
+}
+
+// With no arena a leaf is emitted as with no guards.
+theorem emit_leaf_by_quiet(g: CallGuards, quiet: g.arena = None, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    instrs: List<Instr>, placement: List<Place>, names: Nat):
+    emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names) =
+        emit_leaf_by(CallGuards::none(), saves, slots, prog, file, frame, instrs, placement, names) {
+    match leaf_alloc(instrs) as λ o => emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names) =
+        emit_leaf_with(CallGuards::none(), saves, slots, prog, file, frame, instrs, o, placement, names) {
+        None => refl,
+        Some(a) => match frame_moves(saves, slots, prog, file, frame, placement) as λ m => (match m as λ _ => Option<FEmitted> {
+                None => None,
+                Some(moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
+            }) = (match m as λ _ => Option<FEmitted> {
+                None => None,
+                Some(moved) => framed_as(emit_alloc(CallGuards::none(), saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names),
+                    moved.frame),
+            }) {
+            None => refl,
+            Some(moved) => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
+                j(sym(quiet), λ x _ => emit_alloc_in(x, g.stop, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names) = None,
+                    refl)),
+        },
+    }
+}
+
 // A region's code at its frame of `slots` words, the map `frame` before
 // (the section's head says where the moves go); `short` names the labels
 // whose jumps take their short form.
 fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
     frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → Option<FEmitted> {
     match body {
-        Leaf(instrs) => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        Leaf(instrs) => emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names),
         Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
             None => None,
             Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
@@ -1080,6 +1143,33 @@ theorem may_stop_lifted<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, si
         Some(e) => λ each => lift_stops<M>(x, esc, saves, site, stack, spans, values, d, n, frame_room(frame, n), s0, prog, file, facts, before, frame,
             least, e, each),
     })(inner)
+}
+
+// A leaf: its instructions one by one, or the arena's bump
+// (`alloc_emits`) lifted below the lowest live slot.
+theorem emit_leaf_emits<M>(g: CallGuards, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
+    arena: ArenaEscape<M>(site, stack, spans, g, c.esc), values: Valuation(), answers: RoutineAnswers(), spare, d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat, before, after: Now):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after),
+        before, frame, after, emit_leaf_by(g, saves, n, prog, file, frame, instrs, placement, names)) {
+    let facts = Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after);
+    match leaf_alloc(instrs) as λ o => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+        emit_leaf_with(g, saves, n, prog, file, frame, instrs, o, placement, names)) {
+        None => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs, prog, file,
+            frame, placement, names, before, after),
+        Some(a) => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, n, s0, rsp0, fits, prog, file, frame, placement, facts,
+            before, after,
+            λ (moved: Moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
+            λ moved => may_emit_lifted<M>(saves, site, stack, top, spans, loan, c, values, d, n, s0, fits, moved.prog, moved.file, facts, before, after,
+                moved.frame, emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names),
+                λ s _ => j(sym(a.is), λ xs _ => MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * frame_room(moved.frame, n), s, moved.prog,
+                        moved.file, Body::Leaf(xs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
+                        emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names)),
+                    alloc_emits<M>(saves, site, laid, stack, top, spans, loan, c, g.arena, g.stop, arena, blocks, values, answers, spare,
+                        d + 8 * frame_room(moved.frame, n), s, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names, before, after)))),
+    }
 }
 
 // The branch at the frame: FunctionIR's conditional (`branch_emits_claim`)
@@ -1304,6 +1394,7 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
         callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
     carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+    arena: ArenaEscape<M>(site, stack, spans, g, c.esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
     (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (before, after: Now) →
@@ -1311,8 +1402,8 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
         frame, after, body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
     match body {
         Leaf(instrs) => λ shallow deeply values prog file frame placement names before after =>
-            emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), instrs,
-                prog, file, frame, placement, names, before, after),
+            emit_leaf_emits<M>(g, saves, site, laid, stack, top, spans, loan, blocks, lent, c, arena, values, answers, spare, d, slots, s0, frame_at_start.left,
+                stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), instrs, prog, file, frame, placement, names, before, after),
         Seq(first, rest) => λ shallow deeply values prog file frame placement names before after =>
             (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
                 ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
@@ -1331,11 +1422,11 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
                     rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
                         done.emitted.names),
                     λ mid => Body::emit_emits<M>(rest, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short,
+                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, arena, short,
                         shallow.right, deeply.right, values, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement, done.emitted.names, mid,
                         after)),
             })(λ mid => Body::emit_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.left,
+                answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, arena, short, shallow.left,
                 deeply.left, values, prog, file, frame, placement, names, before, mid)),
         Branch(condition, yes, no) => λ shallow deeply values prog file frame placement names before after =>
             may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
@@ -1349,10 +1440,10 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
                     moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, before, after,
                     λ p f pl nm => Body::emit_emits<M>(yes, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.left,
+                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, arena, short, shallow.left,
                         deeply.left, values, p, f, moved.frame, pl, nm, before, after),
                     λ p f pl nm => Body::emit_emits<M>(no, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.right,
+                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, arena, short, shallow.right,
                         deeply.right, values, p, f, moved.frame, pl, nm, before, after))),
         Call(callee, arguments, results) => λ shallow deeply values prog file frame placement names before after =>
             may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
@@ -1389,7 +1480,7 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
                                 Body::emit_emits<M>(inner, g, saves, frame_room(moved.frame, slots), site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
                                     answers, grows, floored, spends, callees, c, spare, d, s,
                                     stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, frame_room(moved.frame, slots), frame_room_le(slots, moved.frame), s, kept),
-                                    λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, carries,
+                                    λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, carries, arena,
                                     short, shallow, deeply, v, start, head, [], rest, names + 4, from, to))))
                 }),
         Sys(call) => λ shallow deeply values prog file frame placement names before after =>
@@ -1439,6 +1530,7 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
     spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
         callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
     carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+    arena: ArenaEscape<M>(site, stack, spans, g, esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
     (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (fuel: Nat) → fuel <= cap → (before: Now) →
@@ -1449,9 +1541,10 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
         Leaf(instrs) => λ shallow deeply values prog file frame placement names fuel capped before =>
             stops_framed_never<M>(x, esc, saves, site, stack, spans, c, values, d, slots, s0, prog, file,
                 InstrsHold(spans, blocks, values, instrs, before.heap, before.heap) ∧ (before.io = before.io), before, frame, before, x.least(fuel),
-                emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
-                emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), instrs,
-                    prog, file, frame, placement, names, before, before)),
+                emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names),
+                emit_leaf_emits<M>(g, saves, site, laid, stack, top, spans, loan, blocks, lent, c, arena, values, answers, spare, d, slots, s0,
+                    frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), instrs, prog, file, frame, placement, names, before,
+                    before)),
         Seq(first, rest) => λ shallow deeply values prog file frame placement names fuel capped before =>
             (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
                 ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
@@ -1475,14 +1568,14 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
                         done.emitted.names),
                     λ mid => Body::emit_stops<M>(rest, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
                         deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start,
-                        floor, guarding, stopping, spent, spent_stop, carries, short, shallow.right, deeply.right, values, done.emitted.prog, done.emitted.file,
+                        floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow.right, deeply.right, values, done.emitted.prog, done.emitted.file,
                         done.frame, done.emitted.placement, done.emitted.names, fuel, capped, mid)),
             })(λ mid => Body::emit_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                    answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.left,
+                    answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, arena, short, shallow.left,
                     deeply.left, values, prog, file, frame, placement, names, before, mid),
                 Body::emit_stops<M>(first, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
                     answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start, floor,
-                    guarding, stopping, spent, spent_stop, carries, short, shallow.left, deeply.left, values, prog, file, frame, placement, names, fuel, capped,
+                    guarding, stopping, spent, spent_stop, carries, arena, short, shallow.left, deeply.left, values, prog, file, frame, placement, names, fuel, capped,
                     before)),
         Branch(condition, yes, no) => λ shallow deeply values prog file frame placement names fuel capped before =>
             may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
@@ -1497,11 +1590,11 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
                     moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, fuel, before,
                     λ p f pl nm => Body::emit_stops<M>(yes, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
                         deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start,
-                        floor, guarding, stopping, spent, spent_stop, carries, short, shallow.left, deeply.left, values, p, f, moved.frame, pl, nm, fuel, capped,
+                        floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow.left, deeply.left, values, p, f, moved.frame, pl, nm, fuel, capped,
                         before),
                     λ p f pl nm => Body::emit_stops<M>(no, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
                         deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start,
-                        floor, guarding, stopping, spent, spent_stop, carries, short, shallow.right, deeply.right, values, p, f, moved.frame, pl, nm, fuel,
+                        floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow.right, deeply.right, values, p, f, moved.frame, pl, nm, fuel,
                         capped, before))),
         Call(callee, arguments, results) => λ shallow deeply values prog file frame placement names fuel capped before =>
             may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
@@ -1546,13 +1639,13 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
                                     inner.emit_by(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4),
                                     Body::emit_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
                                         deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
-                                        spent, carries, short, shallow, deeply, v, start, head, [], rest, names + 4, from, to)),
+                                        spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, from, to)),
                                 λ start head rest v k le from => framed_stops_heap<M>(x, esc, saves, site, stack, spans, v, d, room_x, s, start, head,
                                     inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from, x.least(k),
                                     inner.emit_by(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4),
                                     Body::emit_stops<M>(inner, x, esc, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
                                         deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s,
-                                        inner_frame, inner_floor, guarding, stopping, spent, spent_stop, carries, short, shallow, deeply, v, start, head, [], rest,
+                                        inner_frame, inner_floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow, deeply, v, start, head, [], rest,
                                         names + 4, k, le, from)))
                         })
                 }),

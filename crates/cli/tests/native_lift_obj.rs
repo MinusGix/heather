@@ -32,6 +32,13 @@
 //!   return `examples/owned-native/mode1_loop.hthr`'s `owned fn`'s answer
 //!   (crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr, no axioms); the
 //!   same proof over the loop reading `p[i + 1]` is refused.
+//! - A second loop (`first_index`, memchr's shape, rotated by GCC) is proved
+//!   to return the D0 `owned fn memchr8`'s answer over x86_64_loop_runs's
+//!   leaf layer (crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr, no
+//!   axioms); the inverted compare is refused at the item that differs.
+//! - `heather audit-obj` (stage D5) over a multi-function GCC object: proved
+//!   only where a declared proof checks, lifted reported as bytes only, the
+//!   gray functions' blockers censused, the model's boundary stated.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -499,5 +506,148 @@ fn lift_obj_mode1_loop_meets_the_owned_fn() {
     let out = check_in(&paths, &[&proof]);
     let said = text(&out);
     assert!(!out.status.success() && said.contains("unbound name `c_sum_returns`") && !said.contains("c_sum_lifted"), "{said}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A second loop, `memchr`'s shape (stage D3-loops): GCC rotates it and
+/// enters it in the middle, with two exits and an indexed byte compare.
+/// The buggy control keeps going while the byte *is* `c` (one byte differs:
+/// JE for JNE at 0x1c). The fallbacks are GCC 13's bytes.
+const FIND_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
+    size_t first_index(const uint8_t *p, size_t n, uint8_t c) { size_t i = 0; while (i < n && p[i] != c) i++; return i; }\n";
+const FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
+    xorl %ecx, %ecx\n    testq %rsi, %rsi\n    jne .L11\n    ret\n    .p2align 4,,10\n    .p2align 3\n\
+.L13:\n    addq $1, %rcx\n    cmpq %rcx, %rax\n    je .L12\n.L11:\n    cmpb %dl, (%rdi,%rcx)\n    jne .L13\n\
+    movq %rcx, %rax\n.L12:\n    ret\n    .size first_index, .-first_index\n";
+const BUGGY_FIND_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
+    size_t first_index(const uint8_t *p, size_t n, uint8_t c) { size_t i = 0; while (i < n && p[i] == c) i++; return i; }\n";
+const BUGGY_FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
+    xorl %ecx, %ecx\n    testq %rsi, %rsi\n    jne .L11\n    ret\n    .p2align 4,,10\n    .p2align 3\n\
+.L13:\n    addq $1, %rcx\n    cmpq %rcx, %rax\n    je .L12\n.L11:\n    cmpb %dl, (%rdi,%rcx)\n    je .L13\n\
+    movq %rcx, %rax\n.L12:\n    ret\n    .size first_index, .-first_index\n";
+
+/// `object`'s `first_index` lifted as the module `c_find` into `dir`, and
+/// the loop's proof beside it.
+fn find_modules(dir: &Path, object: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let lifted = dir.join("c_find.hthr");
+    let out = heather(&["lift-obj", object.to_str().unwrap(), "first_index", "--name", "c_find", "-o", lifted.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proof = dir.join("c_find_mode1.hthr");
+    std::fs::copy(root().join("crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr"), &proof).unwrap();
+    proof
+}
+
+/// GCC's rotated byte search returns `examples/owned-native/dropin.hthr`'s
+/// D0 `owned fn memchr8` over the span (`c_find_refines`, no axioms),
+/// proved over x86_64_loop_runs's leaf layer; the same proof over the
+/// inverted compare is refused at the item that differs.
+#[test]
+fn lift_obj_mode1_second_loop_meets_memchr8() {
+    let dir = scratch("find");
+    let object = gcc13_or_as(&dir, "find", FIND_C, FIND_S);
+    let good = dir.join("good");
+    let proof = find_modules(&good, &object);
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], good.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // The negative control: it lifts and its encoder check holds, but the
+    // proof is refused where it steps the JNE the object does not have, so
+    // its contract is never stated.
+    let buggy = gcc13_or_as(&dir, "find_buggy", BUGGY_FIND_C, BUGGY_FIND_S);
+    let bad = dir.join("buggy");
+    let proof = find_modules(&bad, &buggy);
+    let out = check(&[&bad.join("c_find.hthr")]);
+    assert!(out.status.success(), "{}", text(&out));
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], bad.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains("rejected `c_find_step`") && said.contains("JccShort(NE, 1)")
+        && said.contains("unbound name `c_find_returns`") && !said.contains("c_find_lifted"), "{said}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `heather audit-obj` over a real multi-function `gcc -O2` object (and the
+/// buggy search's): each function in exactly one class, lifting never
+/// reported as verification, the gray census naming why, and the model's
+/// boundary stated.
+#[test]
+fn audit_obj_separates_lifted_from_proved_and_names_the_gray() {
+    let dir = scratch("audit");
+    let fixtures = root().join("crates/cli/tests/fixtures/lift_obj");
+    let source = std::fs::read_to_string(fixtures.join("audit.c")).unwrap();
+    let fallback = std::fs::read_to_string(fixtures.join("audit_gcc13.s")).unwrap();
+    let objects = dir.join("objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    gcc13_or_as(&objects, "audit", &source, &fallback);
+    gcc13_or_as(&objects, "find_buggy", BUGGY_FIND_C, BUGGY_FIND_S);
+    let audit = |format: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+        cmd.current_dir(root()).arg("audit-obj").arg(&objects).arg("--proofs").arg(&fixtures).args(format)
+            .args(heather_cli::showcase::native_image_args());
+        cmd.output().unwrap()
+    };
+    let out = audit(&[]);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    let row = |object: &str, symbol: &str| -> String {
+        let section = said.split("\n\n").find(|s| s.contains(&format!("{object} (sha256"))).unwrap_or_else(|| panic!("{object}:\n{said}"));
+        section.lines().find(|l| l.split_whitespace().next() == Some(symbol)).unwrap_or_else(|| panic!("{symbol}:\n{said}")).to_string()
+    };
+    // Proved only where a proof module checked with --deny-axioms over these bytes.
+    for (symbol, contract) in [("sum_bytes", "c_sum_refines"), ("first_index", "c_find_refines")] {
+        let r = row("audit.o", symbol);
+        assert!(r.contains("PROVED DROP-IN") && r.contains(contract), "{r}");
+    }
+    // Lifted is bytes only, and says so.
+    for symbol in ["mix", "max_u64", "helper"] {
+        let r = row("audit.o", symbol);
+        assert!(r.contains("LIFTED (bytes only)") && r.contains("no functional contract proved") && !r.contains("PROVED"), "{r}");
+    }
+    // The buggy search lifts; its declared proof is refused, so it stays lifted.
+    let r = row("find_buggy.o", "first_index");
+    assert!(r.contains("LIFTED (bytes only)") && r.contains("proof `c_find_refines` refused by the kernel") && !r.contains("PROVED"), "{r}");
+    // Gray, with the reason.
+    for (symbol, needle) in [
+        ("scale", "abi-sse"),
+        ("call_strlen", "relocation at 0x9: R_X86_64_PLT32"),
+        ("call_strlen", "`strlen`"),
+        ("uses_helper", "external-jump at 0x4: CALL outside the symbol"),
+        ("keep_regs", "IMUL r, r/m [0f af]"),
+        ("classify", "R_X86_64_PC32"),
+        ("classify", "`.rodata`"),
+    ] {
+        let r = row("audit.o", symbol);
+        assert!(r.contains("GRAY") && r.contains(needle), "{needle}: {r}");
+    }
+    assert!(said.contains("Summary: 2 proved drop-in, 4 lifted (bytes only), 5 gray"), "{said}");
+    let census = said.split("Gray census").nth(1).unwrap_or_else(|| panic!("{said}"));
+    for needle in ["abi-stack-frame", "ADD/SUB RSP, imm (a stack frame) [83] — call_strlen", "relocation", "external-jump", "IMUL r, r/m [0f af] — keep_regs"] {
+        assert!(census.contains(needle), "{needle}:\n{census}");
+    }
+    let boundary = said.split("Model & trust boundary").nth(1).unwrap_or_else(|| panic!("{said}"));
+    for needle in ["16-byte RSP alignment", "red zone", "XMM", "x86-TSO", "Not modelled: relocations", "C ABI shim", "Lifted means", "Proved means",
+        "not stated as one theorem"] {
+        assert!(boundary.contains(needle), "{needle}:\n{boundary}");
+    }
+
+    // The JSON and TSV say the same.
+    let out = audit(&["--json"]);
+    let json = text(&out);
+    assert!(out.status.success(), "{json}");
+    assert_eq!(json.matches("\"status\": \"proved\"").count(), 2, "{json}");
+    assert_eq!(json.matches("\"status\": \"gray\"").count(), 5, "{json}");
+    assert!(json.contains("\"holds\": false") && json.contains("\"boundary\": {") && json.contains("\"kernel_checked\": true"), "{json}");
+    let out = audit(&["--tsv"]);
+    let tsv = text(&out);
+    assert!(out.status.success(), "{tsv}");
+    assert!(tsv.lines().any(|l| l.contains("\tfirst_index\t34\tproved\t")) && tsv.lines().any(|l| l.contains("\tscale\t9\tgray\tabi-sse\t")), "{tsv}");
+
+    // Without the kernel nothing is lifted or proved.
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root()).args(["audit-obj", "--no-check", "--proofs"]).arg(&fixtures).arg(&objects)
+        .output().unwrap();
+    let said = text(&out);
+    assert!(out.status.success() && !said.contains("PROVED DROP-IN") && !said.contains("LIFTED (bytes only)") && said.contains("DECODED (not checked)"), "{said}");
     std::fs::remove_dir_all(dir).unwrap();
 }

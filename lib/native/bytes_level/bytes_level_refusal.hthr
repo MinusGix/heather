@@ -324,7 +324,7 @@ fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k
 }
 
 fn routine_guards(guarded: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, stop, k: Nat) → CallGuards {
-    match guarded { True => guards_for(guards, rooms, stop, k), False => CallGuards::none() }
+    match guarded { True => guards_for(guards, rooms, stop, None, k), False => CallGuards::none() }
 }
 
 fn routine_emitted(r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {

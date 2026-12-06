@@ -1,0 +1,298 @@
+// audit-obj: symbol=first_index name=c_find contract=c_find_refines paths=lib/std,lib,examples/owned-native
+// audit-obj-claim: entered with xs readable at RDI, its length in RSI and c in DL, returns memchr8(xs, c, len) (= first_index(xs, c)) in RAX; RBX, RBP, R12-R15 kept; memory untouched
+//
+// Mode 1 for a second loop (stage D3-loops of
+// docs/native/verified-drop-in-equivalence-design.md §6.1), over the module
+// `heather lift-obj <find.o> first_index --name c_find` writes for GCC 13's
+// `-O2` code for
+//
+//     size_t first_index(const uint8_t *p, size_t n, uint8_t c) {
+//         size_t i = 0; while (i < n && p[i] != c) i++; return i;
+//     }
+//
+// GCC rotates the loop and enters it in the middle: `mov rax, rsi; xor
+// ecx, ecx; test rsi, rsi; jne L2; ret`, then `L1: add rcx, 1; cmp rax,
+// rcx; je L3; L2: cmp [rdi + rcx], dl; jne L1; mov rax, rcx; L3: ret`.
+// Entered with `xs` readable at RDI, its length in RSI and the byte in DL,
+// the object returns `first_index(xs, c)` (examples/owned-native/dropin.hthr's
+// specification) in RAX (`c_find_returns`), so it returns what the D0
+// `owned fn memchr8(xs, c, len)` returns (`c_find_refines`). The loop is an
+// induction on the bytes from the one RCX indexes (`c_find_loop`), its
+// invariant RCX = the index and RAX/RDI/RDX as entered.
+//
+// The proof is written with x86_64_loop_runs's leaf layer: the frame, the
+// RETs, the contract and the decided JCCs are the library's, so what is
+// left here is the invariant, the item each step runs (its position from
+// the back of the program, `asm_back`), and the arithmetic. Every step is
+// the model's step for the bytes `c_find_lifted` pins;
+// crates/cli/tests/native_lift_obj.rs checks this module with no axioms and
+// checks it is refused over GCC's code for a loop that misses the last byte.
+import c_find;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_memory_operand;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import x86_64_loop_runs;
+import dropin;
+import bitvec;
+import bitvec_bounds;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn c_find_site<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64)) → Site<M> { Site<M>(fetch, data, c_find_prog(), Nil, origin) }
+
+// What the C function is called with, and what it answers: the byte is DL.
+fn c_find_pre<M>(data: ByteReadAccess<M>, xs: List<BitVec(8)>, s: MachineState<M>) → Type {
+    Readable(data, s.memory, read_gpr(Rdi, s.gprs), xs) ∧ (read_gpr(Rsi, s.gprs) = BitVec::ofNat(xs.len()))
+}
+fn c_find_byte<M>(s: MachineState<M>) → BitVec(8) { low8(read_gpr(Rdx, s.gprs)) }
+fn c_find_answer<M>(xs: List<BitVec(8)>, s: MachineState<M>) → BitVec(64) { BitVec::ofNat(first_index(xs, c_find_byte(s))) }
+
+// The registers the body keeps from the entry: RDI the span, RAX its
+// length (MOV RAX, RSI), RDX the byte; RCX at index `i`.
+fn c_find_head<M>(s0: MachineState<M>, top: BitVec(64), i: Nat, g: Gprs, m: M) → Type {
+    LeafFrame(s0, top, g, m) ∧ ((read_gpr(Rdi, g) = read_gpr(Rdi, s0.gprs)) ∧ ((read_gpr(Rax, g) = read_gpr(Rsi, s0.gprs)) ∧
+        ((read_gpr(Rdx, g) = read_gpr(Rdx, s0.gprs)) ∧ (read_gpr(Rcx, g) = BitVec::ofNat(i)))))
+}
+// After TEST RSI, RSI.
+fn c_find_entered<M>(s0: MachineState<M>, top: BitVec(64), g: Gprs, f: Flags, m: M) → Type {
+    c_find_head(s0, top, 0, g, m) ∧ ((read_gpr(Rsi, g) = read_gpr(Rsi, s0.gprs)) ∧ ((condition_defined(NE, f.defined) = True) ∧
+        (condition_holds(NE, f) = is_zero_bits(64, read_gpr(Rsi, g).band(read_gpr(Rsi, g))).not())))
+}
+// After CMP [RDI + RCX], DL, which read `x`.
+fn c_find_compared<M>(s0: MachineState<M>, top: BitVec(64), i: Nat, x: BitVec(8), g: Gprs, f: Flags, m: M) → Type {
+    c_find_head(s0, top, i, g, m) ∧ ((condition_defined(NE, f.defined) = True) ∧
+        (condition_holds(NE, f) = is_zero_bits(8, x.sub(low8(read_gpr(Rdx, g)))).not()))
+}
+// After ADD RCX, 1; CMP RAX, RCX.
+fn c_find_counted<M>(s0: MachineState<M>, top: BitVec(64), i: Nat, g: Gprs, f: Flags, m: M) → Type {
+    c_find_head(s0, top, i, g, m) ∧ ((condition_defined(E, f.defined) = True) ∧
+        (condition_holds(E, f) = is_zero_bits(64, read_gpr(Rax, g).sub(read_gpr(Rcx, g)))))
+}
+
+// One pass from L2 (0x19), RCX at `i` and the bytes from there
+// `Cons(x, more)`: CMP [RDI + RCX], DL reads `x`; where it is `c`, JNE falls
+// to MOV RAX, RCX and the RET answers `i`; where it is not, JNE goes back to
+// L1, ADD RCX, 1; CMP RAX, RCX, and `next` finishes from the JE.
+theorem c_find_step<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, at: Nat, room: at + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(at)) = Some(ret),
+    xs: List<BitVec(8)>, pre: c_find_pre(data, xs, s0), more: List<BitVec(8)>, x: BitVec(8), i: Nat,
+    count: i + (more.len() + 1) = xs.len(), total: i + first_index(Cons(x, more), c_find_byte(s0)) = first_index(xs, c_find_byte(s0)),
+    reads: Readable(data, s0.memory, next_rip(read_gpr(Rdi, s0.gprs), i), Cons(x, more)),
+    next: x.eq_bit(c_find_byte(s0)) = False → c_find_site<M>(fetch, data, origin).Finishes(stack.writes, 23,
+        λ (s: MachineState<M>) => c_find_counted(s0, stack.at(at), i + 1, s.gprs, s.flags, s.memory),
+        λ (t: MachineState<M>) => c_find_site<M>(fetch, data, origin).LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t))):
+    c_find_site<M>(fetch, data, origin).Finishes(stack.writes, 25,
+        λ (s: MachineState<M>) => c_find_head(s0, stack.at(at), i, s.gprs, s.memory),
+        λ (t: MachineState<M>) => c_find_site<M>(fetch, data, origin).LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t)) {
+    let site = c_find_site<M>(fetch, data, origin);
+    let top = stack.at(at);
+    let p = read_gpr(Rdi, s0.gprs);
+    let c = c_find_byte(s0);
+    let goal = λ (t: MachineState<M>) => site.LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let span = pre.left.left;
+    let first = readable_first(data, s0.memory, next_rip(p, i), x, more, reads);
+    let index: (p.add(BitVec::ofNat(i)) = next_rip(p, i)) = word_index_address(p, i, omega(count, span, wide));
+    let compared = λ (g: Gprs) (f: Flags) (m: M) => c_find_compared(s0, top, i, x, g, f, m);
+    // At L2: CMP [RDI + RCX], DL reads the byte RCX indexes.
+    site.finishes_memory(stack.writes, trivial, 3, asm_back(c_find_prog(), 4), 2, CompareByteReg(AtLea(SibPlain(BRdi, Rcx, Times1)), Dl), refl,
+        λ (s: MachineState<M>) => c_find_head(s0, top, i, s.gprs, s.memory),
+        λ (s: MachineState<M>) => compared(s.gprs, s.flags, s.memory), goal,
+        λ s held => {
+            let rdi: (read_gpr(Rdi, s.gprs) = p) = held.right.left;
+            let rcx: (read_gpr(Rcx, s.gprs) = BitVec::ofNat(i)) = held.right.right.right.right;
+            let mem: (s.memory = s0.memory) = held.left.left;
+            let address: (read_gpr(Rdi, s.gprs).add(read_gpr(Rcx, s.gprs)) = next_rip(p, i)) =
+                j(sym(rdi), λ a _ => a.add(read_gpr(Rcx, s.gprs)) = next_rip(p, i),
+                    j(sym(rcx), λ b _ => p.add(b) = next_rip(p, i), index));
+            Exists(x, ⟨j(sym(address), λ a _ => a.toNat() + 1 <= Nat::pow(2, 47), first.left),
+                ⟨j(sym(address), λ a _ => data.read(s.memory, a) = Some(x), j(sym(mem), λ m _ => data.read(m, next_rip(p, i)) = Some(x), first.right)),
+                 ⟨held, ⟨refl, refl⟩⟩⟩⟩)
+        },
+        // JNE L1: taken where the byte is not `c`.
+        match hit: x.eq_bit(c) {
+            // The byte is `c`: MOV RAX, RCX and return the index.
+            True => site.finishes_jcc_falls(stack.writes, trivial, 2, asm_back(c_find_prog(), 3), 0, NE, 1, refl, 16, Inr(refl), compared, goal,
+                λ g f m held => held.right.left,
+                λ g f m held => {
+                    let rdx: (read_gpr(Rdx, g) = read_gpr(Rdx, s0.gprs)) = held.left.right.right.right.left;
+                    let same: (is_zero_bits(8, x.sub(low8(read_gpr(Rdx, g)))) = True) =
+                        j(sym(rdx), λ d _ => is_zero_bits(8, x.sub(low8(d))) = True, trans(zero_bits_sub(8, x, c), hit));
+                    trans(held.right.right, cong_fn<Bool, Bool>(λ b => b.not(), same))
+                },
+                site.finishes_block(stack.writes, trivial, 1, asm_back(c_find_prog(), 2), 0, c_find_block3(), refl, refl,
+                    λ (s: MachineState<M>) => compared(s.gprs, s.flags, s.memory),
+                    λ (t: MachineState<M>) => LeafFrame(s0, top, t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = c_find_answer(xs, s0)), goal,
+                    λ s held => {
+                        let rcx: (read_gpr(Rcx, s.gprs) = BitVec::ofNat(i)) = held.left.right.right.right.right;
+                        let hits: (first_index(Cons(x, more), c) = 0) = first_index_cons_hit(x, c, more, hit);
+                        let found: (i = first_index(xs, c)) = omega(hits, total);
+                        ⟨held.left.left, trans(rcx, cong_fn<Nat, BitVec(64)>(λ k => BitVec::ofNat(k), found))⟩
+                    },
+                    site.finishes_leaf_ret(stack, trivial, 0, asm_back(c_find_prog(), 1), 3, refl, at, room, ret, s0, saved, c_find_answer(xs, s0)))),
+            // Not `c`: ADD RCX, 1; CMP RAX, RCX, then the JE.
+            False => {
+                let bump: (BitVec::ofNat(i, n := 64).add(BitVec::ofNat(1)) = BitVec::ofNat(i + 1)) = BitVec::ofNat_add(64, i, 1);
+                site.finishes_jcc_taken(stack.writes, trivial, 2, asm_back(c_find_prog(), 3), 0, NE, 1, refl, 16, Inr(refl), compared, goal,
+                    λ g f m held => held.right.left,
+                    λ g f m held => {
+                        let rdx: (read_gpr(Rdx, g) = read_gpr(Rdx, s0.gprs)) = held.left.right.right.right.left;
+                        let other: (is_zero_bits(8, x.sub(low8(read_gpr(Rdx, g)))) = False) =
+                            j(sym(rdx), λ d _ => is_zero_bits(8, x.sub(low8(d))) = False, trans(zero_bits_sub(8, x, c), hit));
+                        trans(held.right.right, cong_fn<Bool, Bool>(λ b => b.not(), other))
+                    },
+                    site.finishes_block(stack.writes, trivial, 5, asm_back(c_find_prog(), 6), 1, c_find_block2(), refl, refl,
+                        λ (s: MachineState<M>) => compared(s.gprs, s.flags, s.memory),
+                        λ (s: MachineState<M>) => c_find_counted(s0, top, i + 1, s.gprs, s.flags, s.memory), goal,
+                        λ s held => {
+                            let head = held.left;
+                            let rcx: (read_gpr(Rcx, s.gprs) = BitVec::ofNat(i)) = head.right.right.right.right;
+                            ⟨⟨head.left, ⟨head.right.left, ⟨head.right.right.left, ⟨head.right.right.right.left,
+                                trans(cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(BitVec::ofNat(1)), rcx), bump)⟩⟩⟩⟩, ⟨refl, refl⟩⟩
+                        },
+                        next(hit)))
+            },
+        })
+}
+
+// The loop, by induction on the bytes after the one RCX indexes: at the
+// last byte the JE returns the length, otherwise it falls back to L2.
+theorem c_find_loop<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    s0: MachineState<M>, at: Nat, room: at + 8 <= stack.size, ret: BitVec(64), saved: read_word(data, s0.memory, stack.at(at)) = Some(ret),
+    xs: List<BitVec(8)>, pre: c_find_pre(data, xs, s0), more: List<BitVec(8)>): (x: BitVec(8)) → (i: Nat) →
+    i + (more.len() + 1) = xs.len() → i + first_index(Cons(x, more), c_find_byte(s0)) = first_index(xs, c_find_byte(s0)) →
+    Readable(data, s0.memory, next_rip(read_gpr(Rdi, s0.gprs), i), Cons(x, more)) →
+    c_find_site<M>(fetch, data, origin).Finishes(stack.writes, 25,
+        λ (s: MachineState<M>) => c_find_head(s0, stack.at(at), i, s.gprs, s.memory),
+        λ (t: MachineState<M>) => c_find_site<M>(fetch, data, origin).LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t)) {
+    let site = c_find_site<M>(fetch, data, origin);
+    let top = stack.at(at);
+    let p = read_gpr(Rdi, s0.gprs);
+    let c = c_find_byte(s0);
+    let goal = λ (t: MachineState<M>) => site.LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t);
+    let counted = λ (i: Nat) (g: Gprs) (f: Flags) (m: M) => c_find_counted(s0, top, i, g, f, m);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let n_fits: (xs.len() < Nat::pow(2, 64)) = omega(pre.left.left, wide);
+    match more {
+        // The last byte: RCX reaches RAX, the length, and JE returns it.
+        Nil => λ x i count total reads => c_find_step(fetch, data, origin, stack, s0, at, room, ret, saved, xs, pre, Nil, x, i, count, total, reads,
+            λ hit => site.finishes_jcc_taken(stack.writes, trivial, 4, asm_back(c_find_prog(), 5), 0, E, 3, refl, 33, Inl(refl), counted(i + 1), goal,
+                λ g f m held => held.right.left,
+                λ g f m held => {
+                    let head = held.left;
+                    let ends: (i + 1 = xs.len()) = omega(count);
+                    let rax: (read_gpr(Rax, g) = BitVec::ofNat(i + 1)) = trans(head.right.right.left,
+                        trans(pre.right, cong_fn<Nat, BitVec(64)>(λ k => BitVec::ofNat(k), sym(ends))));
+                    let rcx: (read_gpr(Rcx, g) = BitVec::ofNat(i + 1)) = head.right.right.right.right;
+                    trans(held.right.right, j(sym(rax), λ a _ => is_zero_bits(64, a.sub(read_gpr(Rcx, g))) = True,
+                        j(sym(rcx), λ b _ => is_zero_bits(64, BitVec::ofNat(i + 1, n := 64).sub(b)) = True, zero_bits_sub_self(64, BitVec::ofNat(i + 1)))))
+                },
+                site.finishes_weaken(stack.writes, 33,
+                    λ (t: MachineState<M>) => LeafFrame(s0, top, t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = c_find_answer(xs, s0)),
+                    λ (s: MachineState<M>) => counted(i + 1, s.gprs, s.flags, s.memory), goal,
+                    site.finishes_leaf_ret(stack, trivial, 0, asm_back(c_find_prog(), 1), 3, refl, at, room, ret, s0, saved, c_find_answer(xs, s0)),
+                    λ s held => {
+                        let head = held.left;
+                        let missed: (first_index([x], c) = first_index(Nil, c) + 1) = first_index_cons_miss(x, c, Nil, hit);
+                        let found: (xs.len() = first_index(xs, c)) = omega(count, total, missed);
+                        ⟨head.left, trans(head.right.right.left, trans(pre.right, cong_fn<Nat, BitVec(64)>(λ k => BitVec::ofNat(k), found)))⟩
+                    }))),
+        // More bytes: RCX is not yet the length, back to L2 at the next byte.
+        Cons(y, rest) => λ x i count total reads => c_find_step(fetch, data, origin, stack, s0, at, room, ret, saved, xs, pre, Cons(y, rest), x, i, count, total, reads,
+            λ hit => site.finishes_jcc_falls(stack.writes, trivial, 4, asm_back(c_find_prog(), 5), 0, E, 3, refl, 33, Inl(refl), counted(i + 1), goal,
+                λ g f m held => held.right.left,
+                λ g f m held => {
+                    let head = held.left;
+                    let rax: (read_gpr(Rax, g) = BitVec::ofNat(xs.len())) = trans(head.right.right.left, pre.right);
+                    let rcx: (read_gpr(Rcx, g) = BitVec::ofNat(i + 1)) = head.right.right.right.right;
+                    let differ: (BitVec::ofNat(xs.len(), n := 64).eq_bit(BitVec::ofNat(i + 1)) = False) =
+                        word_counts_differ(xs.len(), i + 1, n_fits, omega(n_fits, count), λ e => omega(e, count));
+                    trans(held.right.right, j(sym(rax), λ a _ => is_zero_bits(64, a.sub(read_gpr(Rcx, g))) = False,
+                        j(sym(rcx), λ b _ => is_zero_bits(64, BitVec::ofNat(xs.len(), n := 64).sub(b)) = False,
+                            trans(zero_bits_sub(64, BitVec::ofNat(xs.len()), BitVec::ofNat(i + 1)), differ))))
+                },
+                {
+                    let missed: (first_index(Cons(x, Cons(y, rest)), c) = first_index(Cons(y, rest), c) + 1) = first_index_cons_miss(x, c, Cons(y, rest), hit);
+                    let next: (next_rip(next_rip(p, i), 1) = next_rip(p, i + 1)) = rip_compose(p, i, 1);
+                    let again = c_find_loop(fetch, data, origin, stack, s0, at, room, ret, saved, xs, pre, rest, y, i + 1,
+                        omega(count), omega(total, missed),
+                        j(next, λ q _ => Readable(data, s0.memory, q, Cons(y, rest)), readable_drop_one(data, s0.memory, next_rip(p, i), x, Cons(y, rest), reads)));
+                    λ s here resident held => again(s, here, resident, held.left)
+                })),
+    }
+}
+
+// The contract: entered with `xs` readable at RDI, its length in RSI and
+// the byte in DL, the object returns the index of the first such byte.
+theorem c_find_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data), xs: List<BitVec(8)>):
+    c_find_site<M>(fetch, data, origin).Returns(stack, 0, λ _ s => c_find_pre(data, xs, s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = c_find_answer(xs, s)) ∧ (callee_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))) {
+    let site = c_find_site<M>(fetch, data, origin);
+    site.leaf_returns(stack, 0, λ s => c_find_pre(data, xs, s), λ s => c_find_answer(xs, s),
+        λ s0 at ret room rsp pre saved => {
+            let top = stack.at(at);
+            let goal = λ (t: MachineState<M>) => site.LeafGoal(stack.at(at + 8), ret, s0, c_find_answer(xs, s0), t);
+            let entered = λ (g: Gprs) (f: Flags) (m: M) => c_find_entered(s0, top, g, f, m);
+            let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+            // MOV RAX, RSI; XOR ECX, ECX; TEST RSI, RSI.
+            site.finishes_block(stack.writes, trivial, 9, asm_back(c_find_prog(), 10), 0, c_find_block0(), refl, refl,
+                λ (s: MachineState<M>) => s = s0, λ (s: MachineState<M>) => entered(s.gprs, s.flags, s.memory), goal,
+                λ s same => j(sym(same), λ v _ => entered(execute_block_normal(c_find_block0(), v).gprs, execute_block_normal(c_find_block0(), v).flags,
+                        execute_block_normal(c_find_block0(), v).memory),
+                    ⟨⟨leaf_frame_entry(s0, top, rsp), ⟨refl, ⟨refl, ⟨refl, xor32_self_zero(read_gpr(Rcx, s0.gprs))⟩⟩⟩⟩, ⟨refl, ⟨refl, refl⟩⟩⟩),
+                // JNE L2 where there are bytes; RET (RAX = RSI = 0) where there are none.
+                match xs {
+                    Nil => site.finishes_jcc_falls(stack.writes, trivial, 8, asm_back(c_find_prog(), 9), 0, NE, 2, refl, 25, Inl(refl), entered, goal,
+                        λ g f m held => held.right.right.left,
+                        λ g f m held => {
+                            let rsi: (read_gpr(Rsi, g) = BitVec::ofNat(0)) = trans(held.right.left, pre.right);
+                            trans(held.right.right.right, j(sym(rsi), λ v _ => is_zero_bits(64, v.band(v)).not() = False, refl))
+                        },
+                        site.finishes_weaken(stack.writes, 14,
+                            λ (t: MachineState<M>) => LeafFrame(s0, top, t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = c_find_answer(Nil, s0)),
+                            λ (s: MachineState<M>) => entered(s.gprs, s.flags, s.memory), goal,
+                            site.finishes_leaf_ret(stack, trivial, 7, asm_back(c_find_prog(), 8), 0, refl, at, room, ret, s0, saved, c_find_answer(Nil, s0)),
+                            λ s held => ⟨held.left.left, trans(held.left.right.right.left, pre.right)⟩)),
+                    Cons(x, rest) => site.finishes_jcc_taken(stack.writes, trivial, 8, asm_back(c_find_prog(), 9), 0, NE, 2, refl, 25, Inl(refl), entered, goal,
+                        λ g f m held => held.right.right.left,
+                        λ g f m held => {
+                            let len: (Cons(x, rest).len() = rest.len() + 1) = refl;
+                            let rsi: (read_gpr(Rsi, g) = BitVec::ofNat(rest.len() + 1)) = trans(held.right.left, pre.right);
+                            let nonzero: (is_zero_bits(64, read_gpr(Rsi, g).band(read_gpr(Rsi, g))) = False) =
+                                j(sym(rsi), λ v _ => is_zero_bits(64, v.band(v)) = False,
+                                    word_count_nonzero(rest.len() + 1, omega(), omega(pre.left.left, len, wide)));
+                            trans(held.right.right.right, cong_fn<Bool, Bool>(λ b => b.not(), nonzero))
+                        },
+                        {
+                            let loop = c_find_loop(fetch, data, origin, stack, s0, at, room, ret, saved, Cons(x, rest), pre, rest, x, 0, omega(), omega(), pre.left);
+                            λ s here resident held => loop(s, here, resident, held.left)
+                        }),
+                })
+        })
+}
+
+// Mode 1: the object returns what the D0 `owned fn memchr8` returns over
+// the whole span.
+theorem c_find_refines<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data), xs: List<BitVec(8)>):
+    c_find_site<M>(fetch, data, origin).Returns(stack, 0, λ _ s => c_find_pre(data, xs, s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = memchr8(xs, c_find_byte(s), BitVec::ofNat(xs.len()))) ∧ (callee_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))) {
+    λ s here resident i rsp room held ret saved => {
+        let ran = c_find_returns(fetch, data, origin, stack, xs, s, here, resident, i, rsp, room, held, ret, saved);
+        let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+        let fits: (xs.len() < U64_MOD) = omega(held.left.left, wide, U64_MOD_pow());
+        let post = ran.proof.right.right.right.right;
+        Exists(ran.witness, ⟨ran.proof.left, ⟨ran.proof.right.left, ⟨ran.proof.right.right.left, ⟨ran.proof.right.right.right.left,
+            ⟨trans(post.left, sym(memchr8_span(xs, c_find_byte(s), fits))), post.right⟩⟩⟩⟩⟩)
+    }
+}
