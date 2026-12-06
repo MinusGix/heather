@@ -226,13 +226,42 @@ fn FramesSat(rp: List<Var> → Type, frames: List<JFrame>) → Type {
     match frames { Nil => True, Cons(fr, outer) => match fr { JShare(_, _) => FramesSat(rp, outer), JCopy(rest, _) => RetsSat(rp, rest) ∧ FramesSat(rp, outer) } }
 }
 
+// A loop pass's end at a leaf: the code's turn at the words the path ends
+// with (`Body::turn`) goes on (`again`) or leaves with ids reading `low`,
+// and the locals below `n0` are as the path's start `l0` left them (the
+// branches the turn reads were tested there).
+fn LoopOut(again: Bool, code: bytes_level::Body, l0: Locals, n0: Nat, l: Locals, low: Option<List<x86_64_call_contract::Value>>) → Type {
+    Exists<List<Typed>>(λ ids => (code.turn(l.words) = Some(Turn(again, ids))) ∧ ((read_values(ids, l) = low) ∧ ((low.is_some() = True) ∧ Locals::Agree(l0, l, n0))))
+}
+
+fn xkind(x: x86_64_call_contract::Value) → ValueKind { match x { Word(_) => WordKind, Ref(_) => RefKind } }
+
+fn kinds_v(xs: List<x86_64_call_contract::Value>) → List<ValueKind> { xs.map(λ (x: x86_64_call_contract::Value) => xkind(x)) }
+
+fn kinds_t(ts: List<Typed>) → List<ValueKind> { ts.map(λ (t: Typed) => t.kind) }
+
+// The kinds of the ids a value of code `c` lowers to.
+fn code_kinds(tys: Nat → Type, strs: Strs(tys), c: Shape) → List<ValueKind> {
+    match c.word_size() { Some(_) => [WordKind], None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil } }
+}
+
+// The arguments at a `Ret`, each lowered to the kinds its parameter's code
+// has: what a loop answering its parameters binds its outputs from.
+fn ArgsKinds(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), args: List<level2::Value(tys)>) → Type {
+    (i: Nat) → (v: level2::Value(tys)) → (p: Param) → args.nth(i) = Some(v) → sig.params.nth(i) = Some(p) → (x: List<x86_64_call_contract::Value>) →
+        value_lower(tys, strs, inj, h, v) = Some(x) → kinds_v(x) = code_kinds(tys, strs, p.code)
+}
+
 // What a `Ret` leaves in the leave's ids: the answer's returned values
-// lowered; at a loop's pass, its leaf leaves with them (STUB(loop-exits):
-// stated with the pass's turn).
-fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, l: Locals) → Type {
+// lowered; at a loop's pass, the pass leaves with them, or with the
+// parameters as the path left them (`args`) where the loop keeps its answer
+// in them.
+fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, code: bytes_level::Body,
+    l0: Locals, n0: Nat, l: Locals) → Type
+{
     match tail {
         TRet(res) => (read_values(res, l) = values_lower(tys, strs, inj, h, sig.returned(tys, vals))) ∧ ((values_lower(tys, strs, inj, h, sig.returned(tys, vals))).is_some() = True),
-        TLoop(_) => True,
+        TLoop(kept) => LoopOut(False, code, l0, n0, l, values_lower(tys, strs, inj, h, match kept as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) })),
     }
 }
 
@@ -246,7 +275,9 @@ fn ArgsLens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: l
 
 // A path ending at a `Ret(rs)` in the environment `en`: every block older
 // than the activation kept live, the activation's stores writable.
-record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config) {
+record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config,
+    code: bytes_level::Body, l0: Locals, n0: Nat)
+{
     rs: List<Var>,
     en: REnv(tys),
     vals: a.results = rs.map(λ x => (REnv::get(tys, en, x)).v),
@@ -259,21 +290,24 @@ record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig:
     room: RoomPast(blocks, c2.memory),
     io: c2.io = a.io,
     coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
-    out: RetOut(tys, strs, sig, tail, inj2, a.heap, a.results, en.args.map(λ (cl: Cell(tys)) => cl.v), c2.locals),
+    out: RetOut(tys, strs, sig, tail, inj2, a.heap, a.results, en.args.map(λ (cl: Cell(tys)) => cl.v), code, l0, n0, c2.locals),
     shape: ArgsLens(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)),
+    kinds: ArgsKinds(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)),
 }
 
-// What a `Jump` leaves for the next pass: its arguments lowered
-// (STUB(loop-exits): stated with the pass's turn).
-fn JumpOut(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>, l: Locals) → Type {
-    match tail { TRet(_) => False, TLoop(_) => True }
+// What a `Jump` leaves for the next pass: the pass goes on with its
+// arguments lowered.
+fn JumpOut(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>, code: bytes_level::Body, l0: Locals, n0: Nat,
+    l: Locals) → Type
+{
+    match tail { TRet(_) => False, TLoop(_) => LoopOut(True, code, l0, n0, l, values_lower(tys, strs, inj, h, vs)) }
 }
 
 // A path ending at a `Jump`: level 2's call of the function itself, from
 // arguments it lends as `place`'s next state holds them, and the pass's
 // flag zero.
 record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, tail: Leave, inj: Nat → Nat, h0: level2::Heap(tys),
-    a: level2::Answer(tys), c2: Config)
+    a: level2::Answer(tys), c2: Config, code: bytes_level::Body, l0: Locals, n0: Nat)
 {
     vs: List<level2::Value(tys)>,
     hj: level2::Heap(tys),
@@ -293,7 +327,7 @@ record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Call
     ds: List<Dyn(tys)>,
     read_all: Value::ReadAll(tys, strs, hj, hj.len(), vs, ds),
     coded: Dyn::Coded(tys, ds, (fns(me)).sig.params),
-    out: JumpOut(tys, strs, tail, inj2, hj, vs, c2.locals),
+    out: JumpOut(tys, strs, tail, inj2, hj, vs, code, l0, n0, c2.locals),
 }
 
 // A path ending at the first shared join's outputs: what follows that join
@@ -320,6 +354,7 @@ record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y:
     fits: SlotsFit(tys, strs, outs, c2.locals),
     below: (k: Nat) → (s: PSlot) → outs.nth(k) = Some(s) → (t: Typed) → Mem(t, s.ids) → t.id < next_out,
     agree: (t: Typed) → t.id < next0 → ¬Mem(t.id, PSlot::ids_of(outs).map(λ (x: Typed) => x.id)) → c2.locals.read(t) = l0.read(t),
+    keep: (id: Nat) → id < next0 → ¬Mem(id, PSlot::ids_of(outs).map(λ (x: Typed) => x.id)) → (w: Nat) → c2.locals.words(w, id) = l0.words(w, id),
 }
 
 // The simulation itself (`BodySimOk`) is stated and proved in

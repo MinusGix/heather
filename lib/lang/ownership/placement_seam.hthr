@@ -784,7 +784,11 @@ record StageRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Bl
 }
 
 // Locals agreeing below an id: every id a later leaf writes is at or past it.
-fn Locals::Agree(l, l2: Locals, next: Nat) → Type { (t: Typed) → t.id < next → l2.read(t) = l.read(t) }
+// Each id below reads alike, and its word is alike at every width (a loop
+// pass's turn reads its branches' tests at width one, `Body::turn`).
+fn Locals::Agree(l, l2: Locals, next: Nat) → Type {
+    ((t: Typed) → t.id < next → l2.read(t) = l.read(t)) ∧ ((id: Nat) → id < next → (w: Nat) → l2.words(w, id) = l.words(w, id))
+}
 
 // The heap after a step, against the heap before: a block live after was
 // live before or is made by the step (past the heap's end before: a death

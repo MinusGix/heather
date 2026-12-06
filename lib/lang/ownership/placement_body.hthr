@@ -41,6 +41,32 @@ import x86_64_call_contract;
 import linux_world;
 
 // ---------------------------------------------------------------------------
+// The kinds a read finds
+
+theorem read_kind(l: Locals, id: Nat, kd: ValueKind, y: x86_64_call_contract::Value, e: l.read(Typed(id, kd)) = Some(y)): kd = xkind(y) {
+    (match kd as λ k2 => l.read(Typed(id, k2)) = Some(y) → k2 = xkind(y) {
+        WordKind => λ e2 => cong_fn(λ (z: x86_64_call_contract::Value) => xkind(z), Option::some_inj(x86_64_call_contract::Word(l.word(id)), y, e2)),
+        RefKind => λ e2 => {
+            let m = map_some(l.refs(id), λ (loc: Loc) => x86_64_call_contract::Ref(loc), y, e2);
+            cong_fn(λ (z: x86_64_call_contract::Value) => xkind(z), m.proof.right)
+        },
+    })(e)
+}
+
+theorem read_kinds(l: Locals, ts: List<Typed>): (xs: List<x86_64_call_contract::Value>) → read_values(ts, l) = Some(xs) → kinds_t(ts) = kinds_v(xs) {
+    match ts {
+        Nil => λ xs e => cong_fn(λ (y: List<x86_64_call_contract::Value>) => kinds_v(y), Option::some_inj(Nil, xs, e)),
+        Cons(t, tr) => λ xs e => {
+            let s1 = Option::and_then_some(l.read(t), λ (y: x86_64_call_contract::Value) => read_values(tr, l).and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys))), xs, e);
+            let s2 = Option::and_then_some(read_values(tr, l), λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(s1.witness, ys)), xs, s1.proof.right);
+            let ex: (Cons(s1.witness, s2.witness) = xs) = Option::some_inj(Cons(s1.witness, s2.witness), xs, s2.proof.right);
+            trans(eq2(λ (k: ValueKind) (ks: List<ValueKind>) => Cons(k, ks), read_kind(l, t.id, t.kind, s1.witness, s1.proof.left), read_kinds(l, tr, s2.witness, s2.proof.left)),
+                cong_fn(λ (y: List<x86_64_call_contract::Value>) => kinds_v(y), ex))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Ids an environment holds
 
 // An id some slot of the environment holds.
@@ -394,6 +420,7 @@ record FreshOut(tys: Nat → Type, strs: Strs(tys), c: Shape, n: Nat, a: Ids) {
     range: InRange(nids(a.ids), n, a.next),
     apart: Apart(nids(a.ids)),
     len: a.ids.len() = code_len(tys, strs, c),
+    kinds: kinds_t(a.ids) = code_kinds(tys, strs, c),
 }
 
 theorem bs_lt_succ(n: Nat): n < n + 1 { omega() }
@@ -422,7 +449,8 @@ theorem bs_fresh(tys: Nat → Type, strs: Strs(tys), c: Shape, n: Nat, a: Ids, g
         }) = Some(a) → FreshOut(tys, strs, c, n, a) {
         Some(_) => λ g1 => j(Option::some_inj(Ids([word_id(n)], n + 1), a, g1), λ x _ => FreshOut(tys, strs, c, n, x),
             FreshOut(grows := bs_le_succ(n), range := bs_one_range(n), apart := ⟨λ f => false_elim(f), trivial⟩,
-                len := j(sym(hz), λ z _ => 1 = (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }), refl))),
+                len := j(sym(hz), λ z _ => 1 = (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }), refl),
+                kinds := j(sym(hz), λ z _ => Cons(WordKind, Nil) = (match z { Some(_) => [WordKind], None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil } }), refl))),
         None => λ g1 => (match hl: Shape::layout(tys, strs, c) as λ ly => (match ly {
                 LSeq(_, _, _) => Some(Ids([ref_id(n), word_id(n + 1)], n + 2)),
                 LRecord(_) => Some(Ids([ref_id(n)], n + 1)),
@@ -431,11 +459,15 @@ theorem bs_fresh(tys: Nat → Type, strs: Strs(tys), c: Shape, n: Nat, a: Ids, g
             LSeq(_, _, _) => λ g2 => j(Option::some_inj(Ids([ref_id(n), word_id(n + 1)], n + 2), a, g2), λ x _ => FreshOut(tys, strs, c, n, x),
                 FreshOut(grows := { omega }, range := bs_two_range(n), apart := bs_two_apart(n),
                     len := j(sym(hz), λ z _ => 2 = (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }),
-                        j(sym(hl), λ ly _ => 2 = (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }), refl)))),
+                        j(sym(hl), λ ly _ => 2 = (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }), refl)),
+                    kinds := j(sym(hz), λ z _ => Cons(RefKind, Cons(WordKind, Nil)) = (match z { Some(_) => [WordKind], None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil } }),
+                        j(sym(hl), λ ly _ => Cons(RefKind, Cons(WordKind, Nil)) = (match ly { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil }), refl)))),
             LRecord(_) => λ g2 => j(Option::some_inj(Ids([ref_id(n)], n + 1), a, g2), λ x _ => FreshOut(tys, strs, c, n, x),
                 FreshOut(grows := bs_le_succ(n), range := bs_one_range(n), apart := ⟨λ f => false_elim(f), trivial⟩,
                     len := j(sym(hz), λ z _ => 1 = (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }),
-                        j(sym(hl), λ ly _ => 1 = (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }), refl)))),
+                        j(sym(hl), λ ly _ => 1 = (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }), refl)),
+                    kinds := j(sym(hz), λ z _ => Cons(RefKind, Nil) = (match z { Some(_) => [WordKind], None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil } }),
+                        j(sym(hl), λ ly _ => Cons(RefKind, Nil) = (match ly { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil }), refl)))),
             LNone => λ g2 => absurd(g2),
         })(g1),
     })(g)
@@ -1203,12 +1235,12 @@ theorem bs_envrel_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: 
     EnvRel(tys, strs, inj2, h2, env, en, l2, nenv, h0)
 {
     EnvRel(na := r.na,
-        holds := bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env.vars, en.args ++ en.locs.rev(), r.good, λ t m => ag(t, bs_below_mem(env, nenv, r.below, t, m)), r.holds),
+        holds := bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env.vars, en.args ++ en.locs.rev(), r.good, λ t m => ag.left(t, bs_below_mem(env, nenv, r.below, t, m)), r.holds),
         below := r.below, good := bs_good_move(tys, strs, inj, h, inj2, h2, ev, en.args ++ en.locs.rev(), r.good),
         args := args_stay(tys, h0, h, h2, st, en.args, r.args), owners := r.owners, fits := fits_agree(tys, strs, env, l, l2, nenv, ag, r.below, r.fits))
 }
 
-theorem bs_agree_below(l, l2: Locals, n, n2: Nat, a: Locals::Agree(l, l2, n2), le: n <= n2): Locals::Agree(l, l2, n) { λ t lt => a(t, omega(lt, le)) }
+theorem bs_agree_below(l, l2: Locals, n, n2: Nat, a: Locals::Agree(l, l2, n2), le: n <= n2): Locals::Agree(l, l2, n) { Locals::agree_lower(l, l2, n2, n, a, le) }
 
 theorem bs_frames_move(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, lo, hi: Nat, Y: Yld(tys),
     inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2), st: Stays(tys, act.h0, h, h2),
@@ -1424,6 +1456,7 @@ theorem bs_word_inj(a, b: BitVec(64), e: Some(x86_64_call_contract::Word(a)) = S
 record CopyOne(l: Locals, d, s: Typed, l1: Locals) {
     here: l1.read(d) = l.read(s),
     other: (t: Typed) → ¬(t.id = d.id) → l1.read(t) = l.read(t),
+    wother: (id: Nat) → ¬(id = d.id) → (w: Nat) → l1.words(w, id) = l.words(w, id),
 }
 
 theorem bs_set_other_read(l: Locals, id: Nat, value: (w: Nat) → BitVec(w), t: Typed, ne: ¬(t.id = id)): (Locals(Valuation::set(l.words, id, value), l.refs)).read(t) = l.read(t) {
@@ -1459,7 +1492,8 @@ theorem bs_copy_word(blocks: Blocks, d, s: Typed, zero: Nat, l: Locals, mem: x86
     Exists(l1, ⟨refl, CopyOne(
         here := trans(bs_read_word(l1, d, dw), trans(cong_fn(λ (x: BitVec(64)) => Some(x86_64_call_contract::Word(x)), Valuation::set_here(l.words, d.id, λ (w: Nat) => l.words(w, s.id), 64)),
             sym(bs_read_word(l, s, sw)))),
-        other := λ t ne => bs_set_other_read(l, d.id, λ (w: Nat) => l.words(w, s.id), t, ne))⟩)
+        other := λ t ne => bs_set_other_read(l, d.id, λ (w: Nat) => l.words(w, s.id), t, ne),
+        wother := λ id ne w => Valuation::set_other(l.words, d.id, λ (w2: Nat) => l.words(w2, s.id), w, id, ne))⟩)
 }
 
 theorem bs_loc_zero(loc: x86_64_memory_contract::Loc, z: Nat, e: z = 0): x86_64_memory_contract::Loc(loc.block, loc.offset + z) = loc { j(sym(e), λ x _ => x86_64_memory_contract::Loc(loc.block, loc.offset + x) = loc, refl) }
@@ -1484,7 +1518,7 @@ theorem bs_copy_ref(blocks: Blocks, d, s: Typed, zero: Nat, l: Locals, mem: x86_
             Exists(l1, ⟨st, CopyOne(
                 here := trans(bs_read_ref(l1, d, dr), trans(cong_fn(λ (b: Bool) => (match b { True => Some(loc), False => l.refs(d.id) }).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)),
                     Nat::same_self(d.id)), sym(trans(bs_read_ref(l, s, sr), cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)), hr))))),
-                other := λ t ne => bs_set_ref_other_read(l, d.id, loc, t, ne))⟩)
+                other := λ t ne => bs_set_ref_other_read(l, d.id, loc, t, ne), wother := λ id ne w => refl)⟩)
         },
     }
 }
@@ -1519,6 +1553,7 @@ record CopiesRan(blocks: Blocks, is: List<Instr>, ds, ss: List<Typed>, l: Locals
     ran: run_instrs(blocks, is, Config(l, mem, io)) = Some(Config(l2, mem, io)),
     reads: read_values(ds, l2) = read_values(ss, l),
     kept: (t: Typed) → ¬Mem(t.id, nids(ds)) → l2.read(t) = l.read(t),
+    wkept: (id: Nat) → ¬Mem(id, nids(ds)) → (w: Nat) → l2.words(w, id) = l.words(w, id),
 }
 
 theorem bs_copies_run(blocks: Blocks, zero: Nat, ds: List<Typed>): (ss: List<Typed>) → (is: List<Instr>) → (l: Locals) → (mem: x86_64_memory_contract::Heap) → (io: Io) →
@@ -1528,7 +1563,7 @@ theorem bs_copies_run(blocks: Blocks, zero: Nat, ds: List<Typed>): (ss: List<Typ
     match ds {
         Nil => λ ss => match hs: ss {
             Nil => λ is l mem io g _ _ _ _ _ => j(Option::some_inj(Nil, is, g), λ x _ => CopiesRan(blocks, x, Nil, Nil, l, mem, io),
-                CopiesRan(l2 := l, ran := refl, reads := refl, kept := λ t _ => refl)),
+                CopiesRan(l2 := l, ran := refl, reads := refl, kept := λ t _ => refl, wkept := λ id _ w => refl)),
             Cons(_, _) => λ is l mem io g => absurd(g),
         },
         Cons(d, dr) => λ ss => match hs: ss {
@@ -1553,7 +1588,8 @@ theorem bs_copies_run(blocks: Blocks, zero: Nat, ds: List<Typed>): (ss: List<Typ
                             l2 := ih.l2,
                             ran := trans(cong_fn(λ (o: Option<Config>) => o.and_then(λ (after: Config) => run_instrs(blocks, rest, after)), one.proof.left), ih.ran),
                             reads := bs_read_cons(l, ih.l2, d, s, dr, sr, trans(d_kept, co.here), trans(ih.reads, src_kept)),
-                            kept := λ t nm => trans(ih.kept(t, λ m2 => nm(Inr(m2))), co.other(t, λ e2 => nm(Inl(e2)))));
+                            kept := λ t nm => trans(ih.kept(t, λ m2 => nm(Inr(m2))), co.other(t, λ e2 => nm(Inl(e2)))),
+                            wkept := λ id nm w => trans(ih.wkept(id, λ m2 => nm(Inr(m2)), w), co.wother(id, λ e2 => nm(Inl(e2)), w)));
                         j(Option::some_inj(Cons(copy_into(d, s, zero), rest), is, g), λ x _ => CopiesRan(blocks, x, Cons(d, dr), Cons(s, sr), l, mem, io), res)
                     },
                 },
@@ -1567,6 +1603,7 @@ record LeafCopies(blocks: Blocks, zero: Nat, is: List<Instr>, ds, ss: List<Typed
     ran: run_instrs(blocks, zero_for(ds, zero) ++ is, Config(l, mem, io)) = Some(Config(l2, mem, io)),
     reads: read_values(ds, l2) = read_values(ss, l),
     kept: (t: Typed) → ¬Mem(t.id, nids(ds)) → ¬(t.id = zero) → l2.read(t) = l.read(t),
+    wkept: (id: Nat) → ¬Mem(id, nids(ds)) → ¬(id = zero) → (w: Nat) → l2.words(w, id) = l.words(w, id),
 }
 
 theorem bs_zero_word(l: Locals, zero: Nat): ((Locals(Valuation::set(l.words, zero, λ (w: Nat) => BitVec::ofNat(0)), l.refs)).word(zero)).toNat() = 0 {
@@ -1585,7 +1622,8 @@ theorem bs_leaf_copies(blocks: Blocks, zero: Nat, ds, ss: List<Typed>, is: List<
             let cr = bs_copies_run(blocks, zero, ds, ss, is, l0, mem, io, g, ap, dsx, zn, λ d m rk => bs_zero_word(l, zero),
                 trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => o.is_some(), src0), rd));
             LeafCopies(l2 := cr.l2, ran := cr.ran, reads := trans(cr.reads, src0),
-                kept := λ t nm nz => trans(cr.kept(t, nm), bs_set_other_read(l, zero, λ (w: Nat) => BitVec::ofNat(0), t, nz)))
+                kept := λ t nm nz => trans(cr.kept(t, nm), bs_set_other_read(l, zero, λ (w: Nat) => BitVec::ofNat(0), t, nz)),
+                wkept := λ id nm nz w => trans(cr.wkept(id, nm, w), Valuation::set_other(l.words, zero, λ (w2: Nat) => BitVec::ofNat(0), w, id, nz)))
         },
         False => {
             let cr = bs_copies_run(blocks, zero, ds, ss, is, l, mem, io, g, ap, dsx, zn, λ d m rk => {
@@ -1593,7 +1631,7 @@ theorem bs_leaf_copies(blocks: Blocks, zero: Nat, ds, ss: List<Typed>, is: List<
                     let q2: ((!(ValueKind::RefKind).same(WordKind)) = False) = j(rk, λ k _ => (!k.same(WordKind)) = False, q);
                     absurd(q2)
                 }, rd);
-            LeafCopies(l2 := cr.l2, ran := cr.ran, reads := cr.reads, kept := λ t nm nz => cr.kept(t, nm))
+            LeafCopies(l2 := cr.l2, ran := cr.ran, reads := cr.reads, kept := λ t nm nz => cr.kept(t, nm), wkept := λ id nm nz w => cr.wkept(id, nm, w))
         },
     }
 }
@@ -2102,7 +2140,7 @@ theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
 // ids: a statement only appends slots, and rebinds a word to a word.
 fn ArgShape(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv) → Type {
     (e.na = sig.params.len()) ∧ ((i: Nat) → (p: Param) → sig.params.nth(i) = Some(p) →
-        Exists<PSlot>(λ s => (e.vars.nth(i) = Some(s)) ∧ (s.ids.len() = code_len(tys, strs, p.code))))
+        Exists<PSlot>(λ s => (e.vars.nth(i) = Some(s)) ∧ ((s.ids.len() = code_len(tys, strs, p.code)) ∧ (kinds_t(s.ids) = code_kinds(tys, strs, p.code)))))
 }
 
 // Every copied frame's environment, likewise.
@@ -2135,12 +2173,26 @@ theorem bs_word_len(s: PSlot, t: Typed, w: s.word() = Some(t)): s.ids.len() = 1 
     })(w)
 }
 
+theorem bs_word_kinds(s: PSlot, t: Typed, w: s.word() = Some(t)): kinds_t(s.ids) = [WordKind] {
+    (match s.ids as λ ids => (match ids { Cons(t0, rest) => match rest { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }, Nil => None }) = Some(t) →
+            kinds_t(ids) = [WordKind] {
+        Nil => λ never => absurd(never),
+        Cons(t0, rest) => λ g => (match rest as λ r => (match r { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }) = Some(t) → kinds_t(Cons(t0, r)) = [WordKind] {
+            Cons(_, _) => λ never => absurd(never),
+            Nil => λ g2 => (match hk: t0.kind as λ k => (match k { WordKind => Some(t0), RefKind => None }) = Some(t) → Cons(k, Nil) = Cons(WordKind, Nil) {
+                WordKind => λ _ => refl,
+                RefKind => λ never => absurd(never),
+            })(g2),
+        })(g),
+    })(w)
+}
+
 theorem bs_get_level(e: PEnv, v: Var, l: Nat, s: PSlot, hl: e.level(v) = Some(l), g: e.get(v) = Some(s)): e.vars.nth(l) = Some(s) {
     j(hl, λ o _ => o.and_then(λ k => e.vars.nth(k)) = Some(s), g)
 }
 
 theorem bs_shape_set(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, a: ArgShape(tys, strs, sig, e), l: Nat, sr, sv: PSlot, at: e.vars.nth(l) = Some(sr),
-    same: sv.ids.len() = sr.ids.len()): ArgShape(tys, strs, sig, e.set(l, sv))
+    same: sv.ids.len() = sr.ids.len(), samek: kinds_t(sv.ids) = kinds_t(sr.ids)): ArgShape(tys, strs, sig, e.set(l, sv))
 {
     ⟨a.left, λ i p g => {
         let q = a.right(i, p, g);
@@ -2149,7 +2201,7 @@ theorem bs_shape_set(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, a: A
                 let q2: (e.vars.nth(l) = Some(q.witness)) = j(eq, λ z _ => e.vars.nth(z) = Some(q.witness), q.proof.left);
                 let same2: (sr = q.witness) = Option::some_inj(sr, q.witness, trans(sym(at), q2));
                 Exists(sv, ⟨j(sym(eq), λ z _ => (e.vars.update(l, λ _ => sv)).nth(z) = Some(sv), e.vars.nth_update_here(l, λ _ => sv, sr, at)),
-                    trans(same, trans(cong_fn(λ (z: PSlot) => z.ids.len(), same2), q.proof.right))⟩)
+                    ⟨trans(same, trans(cong_fn(λ (z: PSlot) => z.ids.len(), same2), q.proof.right.left)), trans(samek, trans(cong_fn(λ (z: PSlot) => kinds_t(z.ids), same2), q.proof.right.right))⟩⟩)
             },
             Inr(ne) => Exists(q.witness, ⟨trans(e.vars.nth_update_other(l, λ _ => sv, i, ne), q.proof.left), q.proof.right⟩),
         }
@@ -2169,7 +2221,8 @@ theorem bs_shape_write(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, a:
                     Some(sr) => match hr: sr.word() {
                         None => absurd(g),
                         Some(tr) => j(Option::some_inj(SOut(leaf(Nil), e.set(l, sv), next), o, g), λ x _ => ArgShape(tys, strs, sig, x.env),
-                            bs_shape_set(tys, strs, sig, e, a, l, sr, sv, bs_get_level(e, p.root, l, sr, hl, hg), trans(bs_word_len(sv, tv, hw), sym(bs_word_len(sr, tr, hr))))),
+                            bs_shape_set(tys, strs, sig, e, a, l, sr, sv, bs_get_level(e, p.root, l, sr, hl, hg), trans(bs_word_len(sv, tv, hw), sym(bs_word_len(sr, tr, hr))),
+                                trans(bs_word_kinds(sv, tv, hw), sym(bs_word_kinds(sr, tr, hr))))),
                     },
                 },
             },
@@ -2361,13 +2414,33 @@ theorem bs_args_lens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → 
         let w = bs_some_of(value_lower(tys, strs, inj, m.heap, found.witness.v), si.lowers);
         let vv: (found.witness.v = v) = trans(cong_fn(λ (z: Cell(tys)) => z.v, same), cl.proof.right);
         Exists(w.witness, ⟨j(vv, λ z _ => value_lower(tys, strs, inj, m.heap, z) = Some(w.witness), w.proof),
-            trans(bs_read_len(c.locals, sl.witness.ids, w.witness, trans(si.reads, w.proof)), sl.proof.right)⟩)
+            trans(bs_read_len(c.locals, sl.witness.ids, w.witness, trans(si.reads, w.proof)), sl.proof.right.left)⟩)
     }⟩
+}
+
+// The parameters' slots hold the arguments: each lowered to its kinds.
+theorem bs_args_kinds(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), ash: ArgShape(tys, strs, sig, e)): ArgsKinds(tys, strs, sig, inj, m.heap, m.env.args.map(λ (cl: Cell(tys)) => cl.v))
+{
+    let cells = m.env.args ++ m.env.locs.rev();
+    λ i v p ev ep x ex => {
+        let cl = bs_nth_map_inv(m.env.args, λ (cl: Cell(tys)) => cl.v, i, v, ev);
+        let sl = ash.right(i, p, ep);
+        let found = bs_slots_nth(tys, strs, inj, m.heap, c.locals, e.vars, cells, rel.holds, i, sl.witness, sl.proof.left);
+        let at: (cells.nth(i) = Some(cl.witness)) = m.env.args.nth_append_l(m.env.locs.rev(), i, cl.witness, cl.proof.left);
+        let same: (found.witness = cl.witness) = Option::some_inj(found.witness, cl.witness, trans(sym(found.proof.left), at));
+        let live: (value_live(tys, m.heap, found.witness.v) = True) =
+            j(sym(same), λ z _ => value_live(tys, m.heap, z.v) = True, (rel.args(cl.witness, List::nth_mem(m.env.args, i, cl.witness, cl.proof.left))).left);
+        let si = found.proof.right(slot_live_of(tys, m.heap, sl.witness, found.witness, live));
+        let vv: (found.witness.v = v) = trans(cong_fn(λ (z: Cell(tys)) => z.v, same), cl.proof.right);
+        let lx: (value_lower(tys, strs, inj, m.heap, found.witness.v) = Some(x)) = j(sym(vv), λ z _ => value_lower(tys, strs, inj, m.heap, z) = Some(x), ex);
+        trans(sym(read_kinds(c.locals, sl.witness.ids, x, trans(si.reads, lx))), sl.proof.right.right)
+    }
 }
 
 // The parameters' slots as `PSlot::many` makes them.
 theorem bs_many_shape(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n: Nat) → (ps: Pair<List<PSlot>, Nat>) → PSlot::many(tys, strs, cs, n) = Some(ps) →
-    (i: Nat) → (p: Param) → cs.nth(i) = Some(p) → Exists<PSlot>(λ s => (ps.fst.nth(i) = Some(s)) ∧ (s.ids.len() = code_len(tys, strs, p.code)))
+    (i: Nat) → (p: Param) → cs.nth(i) = Some(p) → Exists<PSlot>(λ s => (ps.fst.nth(i) = Some(s)) ∧ ((s.ids.len() = code_len(tys, strs, p.code)) ∧ (kinds_t(s.ids) = code_kinds(tys, strs, p.code))))
 {
     match cs {
         Nil => λ n ps g i p no => absurd(no),
@@ -2378,9 +2451,10 @@ theorem bs_many_shape(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n: 
                 Some(b) => {
                     let eq = Option::some_inj(Pair(Cons(PSlot(c.code, a.ids), b.fst), b.snd), ps, g);
                     λ i => match hi: i {
-                        Zero => λ p ep => j(eq, λ z _ => Exists<PSlot>(λ s => (z.fst.nth(0) = Some(s)) ∧ (s.ids.len() = code_len(tys, strs, p.code))),
-                            Exists(PSlot(c.code, a.ids), ⟨refl, j(Option::some_inj(c, p, ep), λ q _ => a.ids.len() = code_len(tys, strs, q.code), (bs_fresh(tys, strs, c.code, n, a, hf)).len)⟩)),
-                        Succ(k) => λ p ep => j(eq, λ z _ => Exists<PSlot>(λ s => (z.fst.nth(Succ(k)) = Some(s)) ∧ (s.ids.len() = code_len(tys, strs, p.code))),
+                        Zero => λ p ep => j(eq, λ z _ => Exists<PSlot>(λ s => (z.fst.nth(0) = Some(s)) ∧ ((s.ids.len() = code_len(tys, strs, p.code)) ∧ (kinds_t(s.ids) = code_kinds(tys, strs, p.code)))),
+                            Exists(PSlot(c.code, a.ids), ⟨refl, j(Option::some_inj(c, p, ep), λ q _ => (a.ids.len() = code_len(tys, strs, q.code)) ∧ (kinds_t(a.ids) = code_kinds(tys, strs, q.code)),
+                                ⟨(bs_fresh(tys, strs, c.code, n, a, hf)).len, (bs_fresh(tys, strs, c.code, n, a, hf)).kinds⟩)⟩)),
+                        Succ(k) => λ p ep => j(eq, λ z _ => Exists<PSlot>(λ s => (z.fst.nth(Succ(k)) = Some(s)) ∧ ((s.ids.len() = code_len(tys, strs, p.code)) ∧ (kinds_t(s.ids) = code_kinds(tys, strs, p.code)))),
                             bs_many_shape(tys, strs, rest, a.next, b, hm, k, p, ep)),
                     }
                 },
@@ -2400,10 +2474,10 @@ theorem bs_entry_shape(tys: Nat → Type, strs: Strs(tys), sig: Sig, n: Nat, ps:
 
 // How a path ends (`BodySimOk`'s disjunction).
 fn PathEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type, y: Yld(tys),
-    ex: Bool, inj: Nat → Nat, h0: level2::Heap(tys), l0: Locals, next0: Nat, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), c2: Config) → Type
+    ex: Bool, inj: Nat → Nat, h0: level2::Heap(tys), l0: Locals, next0: Nat, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), c2: Config, code: bytes_level::Body) → Type
 {
-    ((ex = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, h0, a, c2)) ∨
-        (((ex = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, h0, a, c2)) ∨ YieldEnd(tys, strs, blocks, act, y, inj, h0, l0, next0, fo, no, a, c2))
+    ((ex = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, h0, a, c2, code, l0, next0)) ∨
+        (((ex = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, h0, a, c2, code, l0, next0)) ∨ YieldEnd(tys, strs, blocks, act, y, inj, h0, l0, next0, fo, no, a, c2))
 }
 
 // The body's simulation, given the shared outputs' ids apart from every
@@ -2419,20 +2493,59 @@ fn BodySimOk(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
         (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) → (fb: Nat) →
         InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb) →
         Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-            PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(b, frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2))
+            PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(b, frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2, out.code))
+}
+
+// A loop pass's end moved to an earlier start: the turn read through the
+// enclosing code (`tr`), the locals agreeing back to the earlier start.
+theorem bs_loopout_compose(again: Bool, code, code2: bytes_level::Body, l0, l2: Locals, n0, n2: Nat, l: Locals, low: Option<List<x86_64_call_contract::Value>>,
+    lo: LoopOut(again, code2, l2, n2, l, low), ag: Locals::Agree(l0, l2, n0), le: n0 <= n2,
+    tr: (l3: Locals) → Locals::Agree(l2, l3, n2) → (t: Turn) → code2.turn(l3.words) = Some(t) → code.turn(l3.words) = Some(t)): LoopOut(again, code, l0, n0, l, low)
+{
+    let ag2 = lo.proof.right.right.right;
+    Exists(lo.witness, ⟨tr(l, ag2, Turn(again, lo.witness), lo.proof.left),
+        ⟨lo.proof.right.left, ⟨lo.proof.right.right.left, Locals::agree_trans(l0, l2, l, n0, ag, Locals::agree_lower(l2, l, n2, n0, ag2, le))⟩⟩⟩)
+}
+
+theorem bs_retout_compose(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>,
+    code, code2: bytes_level::Body, l0, l2: Locals, n0, n2: Nat, l: Locals, ag: Locals::Agree(l0, l2, n0), le: n0 <= n2,
+    tr: (l3: Locals) → Locals::Agree(l2, l3, n2) → (t: Turn) → code2.turn(l3.words) = Some(t) → code.turn(l3.words) = Some(t),
+    o: RetOut(tys, strs, sig, tail, inj, h, vals, args, code2, l2, n2, l)): RetOut(tys, strs, sig, tail, inj, h, vals, args, code, l0, n0, l)
+{
+    (match tail as λ tl => RetOut(tys, strs, sig, tl, inj, h, vals, args, code2, l2, n2, l) → RetOut(tys, strs, sig, tl, inj, h, vals, args, code, l0, n0, l) {
+        TRet(res) => λ q => q,
+        TLoop(kept) => λ q => bs_loopout_compose(False, code, code2, l0, l2, n0, n2, l,
+            values_lower(tys, strs, inj, h, match kept as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) }), q, ag, le, tr),
+    })(o)
+}
+
+theorem bs_jumpout_compose(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>,
+    code, code2: bytes_level::Body, l0, l2: Locals, n0, n2: Nat, l: Locals, ag: Locals::Agree(l0, l2, n0), le: n0 <= n2,
+    tr: (l3: Locals) → Locals::Agree(l2, l3, n2) → (t: Turn) → code2.turn(l3.words) = Some(t) → code.turn(l3.words) = Some(t),
+    o: JumpOut(tys, strs, tail, inj, h, vs, code2, l2, n2, l)): JumpOut(tys, strs, tail, inj, h, vs, code, l0, n0, l)
+{
+    (match tail as λ tl => JumpOut(tys, strs, tl, inj, h, vs, code2, l2, n2, l) → JumpOut(tys, strs, tl, inj, h, vs, code, l0, n0, l) {
+        TRet(res) => λ q => q,
+        TLoop(kept) => λ q => bs_loopout_compose(True, code, code2, l0, l2, n0, n2, l, values_lower(tys, strs, inj, h, vs), q, ag, le, tr),
+    })(o)
 }
 
 theorem bs_end_compose(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type, y: Yld(tys),
     ex, ex2: Bool, inj, inj2: Nat → Nat, h0, h2: level2::Heap(tys), l0, l2: Locals, n0, n2: Nat, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), c2: Config,
-    pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex2, inj2, h2, l2, n2, fo, no, a, c2), ev: HeapEvolves(tys, strs, inj, h0, inj2, h2),
-    st: Stays(tys, act.h0, h0, h2), ag: Locals::Agree(l0, l2, n0), le: n0 <= n2, ee: ex2 = True → ex = True): PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2)
+    code, code2: bytes_level::Body,
+    pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex2, inj2, h2, l2, n2, fo, no, a, c2, code2), ev: HeapEvolves(tys, strs, inj, h0, inj2, h2),
+    st: Stays(tys, act.h0, h0, h2), ag: Locals::Agree(l0, l2, n0), le: n0 <= n2, ee: ex2 = True → ex = True,
+    tr: (l3: Locals) → Locals::Agree(l2, l3, n2) → (t: Turn) → code2.turn(l3.words) = Some(t) → code.turn(l3.words) = Some(t)):
+    PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2, code)
 {
     match pe {
         Inl(r) => {
             let re = r.right;
             Inl(⟨ee(r.left), RetEnd(rs := re.rs, en := re.en, vals := re.vals, sat := re.sat, inj2 := re.inj2,
                 evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, re.inj2, a.heap, ev, re.evolves), stays := stays_trans(tys, act.h0, h0, h2, a.heap, st, re.stays),
-                writes := re.writes, injects := re.injects, room := re.room, io := re.io, coded := re.coded, out := re.out, shape := re.shape)⟩)
+                writes := re.writes, injects := re.injects, room := re.room, io := re.io, coded := re.coded,
+                out := bs_retout_compose(tys, strs, sig, tail, re.inj2, a.heap, a.results, re.en.args.map(λ (cl: Cell(tys)) => cl.v), code, code2, l0, l2, n0, n2, c2.locals, ag, le, tr, re.out),
+                shape := re.shape, kinds := re.kinds)⟩)
         },
         Inr(o) => match o {
             Inl(r) => {
@@ -2440,13 +2553,15 @@ theorem bs_end_compose(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 Inr(Inl(⟨ee(r.left), JumpEnd(vs := je.vs, hj := je.hj, ioj := je.ioj, a1 := je.a1, called := je.called, answer := je.answer, inj2 := je.inj2,
                     evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, je.inj2, je.hj, ev, je.evolves), stays := stays_trans(tys, act.h0, h0, h2, je.hj, st, je.stays),
                     act_writes := je.act_writes, injects := je.injects, room := je.room, io := je.io, fits := je.fits, writes := je.writes,
-                    ds := je.ds, read_all := je.read_all, coded := je.coded, out := je.out)⟩))
+                    ds := je.ds, read_all := je.read_all, coded := je.coded,
+                    out := bs_jumpout_compose(tys, strs, tail, je.inj2, je.hj, je.vs, code, code2, l0, l2, n0, n2, c2.locals, ag, le, tr, je.out))⟩))
             },
             Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2,
                 evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, ye.inj2, ye.mend.heap, ev, ye.evolves), stays := stays_trans(tys, act.h0, h0, h2, ye.mend.heap, st, ye.stays),
                 injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
                 outs := ye.outs, shared := ye.shared, holds := ye.holds, good := ye.good, owners := ye.owners, fits := ye.fits, below := ye.below,
-                agree := λ t lt nm => trans(ye.agree(t, omega(lt, le), nm), ag(t, lt))))),
+                agree := λ t lt nm => trans(ye.agree(t, omega(lt, le), nm), ag.left(t, lt)),
+                keep := λ id lt nm w => trans(ye.keep(id, omega(lt, le), nm, w), ag.right(id, lt, w))))),
         },
     }
 }
@@ -2494,12 +2609,30 @@ theorem bs_get_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: leve
 
 theorem bs_retout(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, l, l2: Locals, vids, cur: List<Typed>,
     rv: ReadsLower(tys, strs, inj, h, vids, Sig::returned(tys, sig, vals), l), rc: ReadsLower(tys, strs, inj, h, cur, args, l),
-    f: (match tail as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False })): RetOut(tys, strs, sig, tail, inj, h, vals, args, l2)
+    code: bytes_level::Body, l0: Locals, n0: Nat,
+    f: (match tail as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False })): RetOut(tys, strs, sig, tail, inj, h, vals, args, code, l0, n0, l2)
 {
-    (match tail as λ tl => (match tl as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False }) → RetOut(tys, strs, sig, tl, inj, h, vals, args, l2) {
+    (match tail as λ tl => (match tl as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False }) →
+            RetOut(tys, strs, sig, tl, inj, h, vals, args, code, l0, n0, l2) {
         TRet(res) => λ g => ⟨trans(g, rv.reads), rv.some⟩,
-        TLoop(_) => λ g => trivial,
+        TLoop(_) => λ g => false_elim(g),
     })(f)
+}
+
+// A pass's leaf leaving the loop: the turn ends it, with the returned values
+// or, where the loop keeps its answer in its parameters, the arguments.
+theorem bs_leave_out(tys: Nat → Type, strs: Strs(tys), sig: Sig, kept: Bool, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, done, vids, cur: List<Typed>,
+    l: Locals, n0: Nat, rv: ReadsLower(tys, strs, inj, h, vids, Sig::returned(tys, sig, vals), l), rc: ReadsLower(tys, strs, inj, h, cur, args, l),
+    q: done = (match kept { True => cur, False => vids })): RetOut(tys, strs, sig, TLoop(kept), inj, h, vals, args, bytes_level::Leave(done), l, n0, l)
+{
+    let rd: (read_values(match kept { True => cur, False => vids }, l) = values_lower(tys, strs, inj, h, match kept as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) })) ∧
+            ((values_lower(tys, strs, inj, h, match kept as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) })).is_some() = True) =
+        (match kept as λ k => (read_values(match k { True => cur, False => vids }, l) = values_lower(tys, strs, inj, h, match k as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) })) ∧
+                ((values_lower(tys, strs, inj, h, match k as λ _ => List<level2::Value(tys)> { True => args, False => sig.returned(tys, vals) })).is_some() = True) {
+            True => ⟨rc.reads, rc.some⟩,
+            False => ⟨rv.reads, rv.some⟩,
+        });
+    Exists(done, ⟨refl, ⟨trans(cong_fn(λ (z: List<Typed>) => read_values(z, l), q), rd.left), ⟨rd.right, Locals::agree_refl(l, n0)⟩⟩⟩)
 }
 
 fn SlotAt(e: PEnv, next: Nat, x: Typed) → Type { (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids))) }
@@ -2571,7 +2704,7 @@ fn RetGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(t
     y: Yld(tys), ex: Bool, inj: Nat → Nat, m: Mach(tys), c: Config, next: Nat, out: BOut, a: level2::Answer(tys), fb: Nat) → Type
 {
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))
+        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, out.frames, out.next, a, c2, out.code))
 }
 
 theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
@@ -2595,19 +2728,35 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
             let p = ex.proof;
             let mem_eq = p.right.left;
             let io_eq = p.right.right.left;
-            let re: RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a0, c2) = RetEnd(
+            let re: RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a0, c2, Leaf(is), c.locals, next) = RetEnd(
                 rs := rs, en := m.env, vals := List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v), sat := rsat, inj2 := inj,
                 evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), writes := rel.writes,
                 injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects), room := j(sym(mem_eq), λ z _ => RoomPast(blocks, z), rel.room),
                 io := trans(io_eq, rel.io),
                 coded := trans(bs_get_all(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, lr), cong_fn(λ (z: List<Shape>) => Some(z), codes)),
-                out := bs_retout(tys, strs, sig, tail, inj, m.heap, vs, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals, c2.locals, vals, cur, rv, rc, p.right.right.right),
-                shape := bs_args_lens(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash));
+                out := bs_retout(tys, strs, sig, tail, inj, m.heap, vs, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals, c2.locals, vals, cur, rv, rc, Leaf(is), c.locals, next,
+                    p.right.right.right),
+                shape := bs_args_lens(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash),
+                kinds := bs_args_kinds(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash));
             Exists(c2, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), Inl(⟨refl, re⟩)⟩)
         },
-        // STUB(loop-exits): the pass's leaf, its end the configuration it
-        // starts from.
-        bytes_level::Leave(_) => λ q => loop_exits_stub(),
+        // The pass's leaf: its end the configuration it starts from.
+        bytes_level::Leave(done) => λ q => {
+            let args = m.env.args.map(λ (cl: Cell(tys)) => cl.v);
+            let re: RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a0, c, bytes_level::Leave(done), c.locals, next) = RetEnd(
+                rs := rs, en := m.env, vals := List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v), sat := rsat, inj2 := inj,
+                evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), writes := rel.writes,
+                injects := rel.injects, room := rel.room, io := rel.io,
+                coded := trans(bs_get_all(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, lr), cong_fn(λ (z: List<Shape>) => Some(z), codes)),
+                out := (match tail as λ tl => (match tl as λ _ => Type { TRet(_) => False, TLoop(kept) => done = (match kept { True => cur, False => vals }) }) →
+                        RetOut(tys, strs, sig, tl, inj, m.heap, vs, args, bytes_level::Leave(done), c.locals, next, c.locals) {
+                    TRet(_) => λ g => false_elim(g),
+                    TLoop(kept) => λ g => bs_leave_out(tys, strs, sig, kept, inj, m.heap, vs, args, done, vals, cur, c.locals, next, rv, rc, g),
+                })(q),
+                shape := bs_args_lens(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash),
+                kinds := bs_args_kinds(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash));
+            Exists(c, ⟨refl, Inl(⟨refl, re⟩)⟩)
+        },
         Seq(_, _) => λ q => false_elim(q),
         Branch(_, _, _) => λ q => false_elim(q),
         Call(_, _, _) => λ q => false_elim(q),
@@ -2624,7 +2773,7 @@ theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), ash: ArgShape(tys, strs, sig, e),
     y, yld: Yld(tys), rsat: RetsSat(rp, Ret(rs)), a: level2::Answer(tys), ran: run::Body::run(Ret(rs), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Ret(rs), frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2))
+        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Ret(rs), frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2, out.code))
 {
     let rp0 = bs_ret_placed(tys, stage_cx(tys, strs, fns, prim, how), sig, tail, f, rs, frames, e, next, out, g);
     let ss = rp0.ss;
@@ -2990,8 +3139,19 @@ theorem bs_jump_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
 {
     (match code as λ cd => StageJumpOut(blocks, tail, vals, c, cd) →
             RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Jump(xs), frames), inj, m, c, next, BOut(cd, next + 1, frames), a, fb) {
-        // STUB(loop-exits): the pass's leaf going on.
-        Again(_) => λ q => loop_exits_stub(),
+        // The pass's leaf going on: its end the configuration it starts from.
+        Again(nids) => λ q => {
+            let je: JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c, Again(nids), c.locals, next) = JumpEnd(
+                vs := jr.vs, hj := m.heap, ioj := m.io, a1 := jr.a1, called := jr.called, answer := jr.answer, inj2 := inj,
+                evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), act_writes := rel.writes,
+                injects := rel.injects, room := rel.room, io := rel.io, writes := writes, fits := fits, ds := ds, read_all := read_all, coded := coded,
+                out := (match tail as λ tl => (match tl as λ _ => Type { TRet(_) => False, TLoop(_) => nids = vals }) →
+                        JumpOut(tys, strs, tl, inj, m.heap, jr.vs, Again(nids), c.locals, next, c.locals) {
+                    TRet(_) => λ g => false_elim(g),
+                    TLoop(_) => λ g => Exists(nids, ⟨refl, ⟨trans(cong_fn(λ (z: List<Typed>) => read_values(z, c.locals), g), rv.reads), ⟨rv.some, Locals::agree_refl(c.locals, next)⟩⟩⟩),
+                })(q));
+            Exists(c, ⟨refl, Inr(Inl(⟨refl, je⟩))⟩)
+        },
         Leaf(_) => λ q => false_elim(q),
         Seq(_, _) => λ q => false_elim(q),
         Branch(_, _, _) => λ q => false_elim(q),
@@ -3383,7 +3543,8 @@ theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
                     good := go.good, owners := λ cl mc => rel.owners(cl, go.mem(cl, mc)),
                     fits := bs_fit_of_reads(tys, strs, lc.l2, ts, j(sym(lc.reads), λ o _ => o.is_some() = True, rdss), si.shaped),
                     below := λ k s gk t mt => (si.below(t.id, bs_mem_nids(PSlot::ids_of(ts), t, bs_ids_of_mem(ts, s, List::nth_mem(ts, k, s, gk), t, mt)))).right,
-                    agree := λ t lt nm => lc.kept(t, nm, λ eq => { omega(lt, eq) }));
+                    agree := λ t lt nm => lc.kept(t, nm, λ eq => { omega(lt, eq) }),
+                    keep := λ id lt nm w => lc.wkept(id, nm, λ eq => { omega(lt, eq) }, w));
                 let run_eq: (bytes_level::Body::run(leaf(zero_for(PSlot::ids_of(ts), next) ++ so.is), blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) =
                     cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), lc.ran);
                 let res: RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(JShare(env, outs), outer)), inj, m, c, next,
@@ -3401,8 +3562,9 @@ theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
 
 theorem bs_end_reframe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type, y: Yld(tys),
     ex: Bool, inj: Nat → Nat, h0: level2::Heap(tys), l0: Locals, n0: Nat, fo, fo2: List<JFrame>, no, no2: Nat, a: level2::Answer(tys), c2: Config,
-    pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2), eq: (ts: List<PSlot>) → first_share(fo) = Some(ts) → first_share(fo2) = Some(ts),
-    le: no <= no2): PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo2, no2, a, c2)
+    code: bytes_level::Body, pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2, code),
+    eq: (ts: List<PSlot>) → first_share(fo) = Some(ts) → first_share(fo2) = Some(ts),
+    le: no <= no2): PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo2, no2, a, c2, code)
 {
     match pe {
         Inl(r) => Inl(r),
@@ -3410,7 +3572,7 @@ theorem bs_end_reframe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
             Inl(r) => Inr(Inl(r)),
             Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
                 outs := ye.outs, shared := eq(ye.outs, ye.shared), holds := ye.holds, good := ye.good, stays := ye.stays, owners := ye.owners, fits := ye.fits,
-                below := λ k s g t m => { let q = ye.below(k, s, g, t, m); omega(q, le) }, agree := ye.agree))),
+                below := λ k s g t m => { let q = ye.below(k, s, g, t, m); omega(q, le) }, agree := ye.agree, keep := ye.keep))),
         },
     }
 }
@@ -3472,7 +3634,7 @@ theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                 let res2: RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(JCopy(rest, env), outer)), inj, m, c, next,
                         BOut(r.code, r.next, Cons(JCopy(rest, env), r.frames)), a, fb) =
                     Exists(res.witness, ⟨res.proof.left, bs_end_reframe(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(rest, outer), inj, m.heap, c.locals, next,
-                        r.frames, Cons(JCopy(rest, env), r.frames), r.next, r.next, a, res.witness, res.proof.right, λ ts q => q, Nat::le_refl(r.next))⟩);
+                        r.frames, Cons(JCopy(rest, env), r.frames), r.next, r.next, a, res.witness, r.code, res.proof.right, λ ts q => q, Nat::le_refl(r.next))⟩);
                 j(Option::some_inj(BOut(r.code, r.next, Cons(JCopy(rest, env), r.frames)), out, g),
                     λ z _ => RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(JCopy(rest, env), outer)), inj, m, c, next, z, a, fb), res2)
             },
@@ -3534,7 +3696,8 @@ theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
                             rsat, fsat, a, ran2, fb, il);
                         Exists(ih2.witness, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(r.code, blocks, calls, fb, mid)), q.left), ih2.proof.left),
                             bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Do(s, rest), frames), reach_exits(rest, frames), inj, inj2, m.heap, m2.heap,
-                                c.locals, c2.locals, next, o.next, r.frames, r.next, a, ih2.witness, ih2.proof.right, stp.evolves, stp.stays, stp.agree, g0, λ e3 => e3)⟩)
+                                c.locals, c2.locals, next, o.next, r.frames, r.next, a, ih2.witness, bytes_level::Seq(o.code, r.code), r.code, ih2.proof.right, stp.evolves, stp.stays, stp.agree, g0,
+                                λ e3 => e3, λ l3 ag3 t3 h3 => h3)⟩)
                     },
                 };
                 j(Option::some_inj(BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames), out, g),
@@ -3548,6 +3711,26 @@ theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
 // A join
 
 fn pick<A>(b: Bool, x, z: A) → A { match b { True => x, False => z } }
+
+// The turn through a tested branch: the arm the test picked, while the
+// condition word stands.
+theorem bs_branch_turn(next: Nat, is: List<Instr>, sw, bit: Bool, yc, nc: bytes_level::Body, w: Valuation(), hb: w(1, next).head_bit() = (match sw { False => bit, True => !bit }),
+    t: Turn, h: (pick(bit, yc, nc)).turn(w) = Some(t)): (bytes_level::Seq(leaf(is), match sw { False => Branch(next, yc, nc), True => Branch(next, nc, yc) })).turn(w) = Some(t)
+{
+    let e: ((match sw { False => Branch(next, yc, nc), True => Branch(next, nc, yc) }).turn(w) = (pick(bit, yc, nc)).turn(w)) =
+        (match sw as λ sw2 => w(1, next).head_bit() = (match sw2 { False => bit, True => !bit }) →
+                (match sw2 { False => Branch(next, yc, nc), True => Branch(next, nc, yc) }).turn(w) = (pick(bit, yc, nc)).turn(w) {
+            False => λ h1 => (match bit as λ b => w(1, next).head_bit() = b → (match w(1, next).head_bit() { True => yc.turn(w), False => nc.turn(w) }) = (pick(b, yc, nc)).turn(w) {
+                True => λ h2 => cong_fn(λ (z: Bool) => match z { True => yc.turn(w), False => nc.turn(w) }, h2),
+                False => λ h2 => cong_fn(λ (z: Bool) => match z { True => yc.turn(w), False => nc.turn(w) }, h2),
+            })(h1),
+            True => λ h1 => (match bit as λ b => w(1, next).head_bit() = !b → (match w(1, next).head_bit() { True => nc.turn(w), False => yc.turn(w) }) = (pick(b, yc, nc)).turn(w) {
+                True => λ h2 => cong_fn(λ (z: Bool) => match z { True => nc.turn(w), False => yc.turn(w) }, h2),
+                False => λ h2 => cong_fn(λ (z: Bool) => match z { True => nc.turn(w), False => yc.turn(w) }, h2),
+            })(h1),
+        })(hb);
+    trans(e, h)
+}
 
 // What follows the join, from its environment.
 fn after_of(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, m: Mach(tys), rest: body::Body, yld: Yld(tys)) → Yld(tys) {
@@ -3677,10 +3860,11 @@ theorem bs_ex_shared(bit: Bool, yes, no: body::Body, ev: PEnv, o: Option<List<PS
 }
 
 fn ArmGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type,
-    y: Yld(tys), ex: Bool, inj: Nat → Nat, m: Mach(tys), l0: Locals, next: Nat, code: bytes_level::Body, c1: Config, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), fb: Nat) → Type
+    y: Yld(tys), ex: Bool, inj: Nat → Nat, m: Mach(tys), l0: Locals, next: Nat, code: bytes_level::Body, c1: Config, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), fb: Nat,
+    outer: bytes_level::Body) → Type
 {
     Exists<Config>(λ c2 => (bytes_level::Body::run(code, blocks, calls, fb, c1) = x86_64_call_contract::Done(c2)) ∧
-        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, l0, next, fo, no, a, c2))
+        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, l0, next, fo, no, a, c2, outer))
 }
 
 // An arm of a join whose arms leave: what follows the join copied into it.
@@ -3695,8 +3879,9 @@ theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
     arm_ran: run::Body::run(arm, tys, strs, fns, call, act, me, m, place_ret0(tys), after_of(tys, strs, fns, call, act, me, m, rest, yld)) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb),
     c1: Config, rel1: StageRel(tys, strs, inj, blocks, act, e, m, c1, next + 1), ag1: Locals::Agree(c.locals, c1.locals, next),
     ex: Bool, ex_ok: reach_exits(arm, Cons(JCopy(rest, e), F)) = True → ex = True, fo2: List<JFrame>, no2: Nat,
-    fo_ok: (ts: List<PSlot>) → first_share(ox.frames) = Some(ts) → first_share(fo2) = Some(ts), no_le: ox.next <= no2):
-    ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, ox.code, c1, fo2, no2, a, fb)
+    fo_ok: (ts: List<PSlot>) → first_share(ox.frames) = Some(ts) → first_share(fo2) = Some(ts), no_le: ox.next <= no2,
+    outer: bytes_level::Body, tr: (l3: Locals) → Locals::Agree(c1.locals, l3, next + 1) → (t: Turn) → ox.code.turn(l3.words) = Some(t) → outer.turn(l3.words) = Some(t)):
+    ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, ox.code, c1, fo2, no2, a, fb, outer)
 {
     let after = after_of(tys, strs, fns, call, act, me, m, rest, yld);
     let le0: (next <= nx) = omega(le_nx);
@@ -3712,9 +3897,10 @@ theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
         ⟨sF, ⟨sF, bs_below_mono(e, next + 1, nx, eb, le_nx)⟩⟩, ash, ⟨ash, bs_fshape_step(tys, strs, sig, next + 1, nx, frames, F, stepF, fsh)⟩, y, after, frA, rsat_arm,
         ⟨rsat_rest, bs_framessat_step(tys, strs, rp, next + 1, nx, frames, F, stepF, fsat)⟩, a, arm_ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, reach_exits(arm, Cons(JCopy(rest, e), F)), inj, inj, m.heap, m.heap, c.locals, c1.locals,
-        next, nx, ox.frames, ox.next, a, res.witness, res.proof.right, evolves_refl(tys, strs, inj, m.heap), stays_refl(tys, act.h0, m.heap), ag1, le0, ex_ok);
+        next, nx, ox.frames, ox.next, a, res.witness, outer, ox.code, res.proof.right, evolves_refl(tys, strs, inj, m.heap), stays_refl(tys, act.h0, m.heap), ag1, le0, ex_ok,
+        λ l3 ag3 => tr(l3, Locals::agree_lower(c1.locals, l3, nx, next + 1, ag3, le_nx)));
     Exists(res.witness, ⟨res.proof.left, bs_end_reframe(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, ox.frames, fo2, ox.next, no2, a,
-        res.witness, pe, fo_ok, no_le)⟩)
+        res.witness, outer, pe, fo_ok, no_le)⟩)
 }
 
 theorem bs_join_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
@@ -3752,17 +3938,23 @@ theorem bs_join_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     };
     have fo_no: ((ts: List<PSlot>) → first_share(no_.frames) = Some(ts) → first_share(fn2) = Some(ts)) = λ ts q =>
         j(sn.left, λ z _ => first_share(Cons(z, fn2)) = Some(ts), j(hnf, λ z _ => first_share(z) = Some(ts), q));
-    let arm: ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(bit, yo.code, no_.code), c1, fn2, no_.next, a, fb) =
+    let outer = bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) });
+    // The pass's turn reads the condition word the test set, which the arm keeps.
+    have trp: ((l3: Locals) → Locals::Agree(c1.locals, l3, next + 1) → (t3: Turn) → (pick(bit, yo.code, no_.code)).turn(l3.words) = Some(t3) → outer.turn(l3.words) = Some(t3)) =
+        λ l3 ag3 t3 h3 => bs_branch_turn(next, tested.fst, tested.snd, bit, yo.code, no_.code, l3.words,
+            trans(cong_fn(λ (z: BitVec(1)) => z.head_bit(), ag3.right(next, { omega }, 1)), tp.right.left), t3, h3);
+    let arm: ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(bit, yo.code, no_.code), c1, fn2, no_.next, a, fb, outer) =
         (match bit as λ b => run::Body::run(pick(b, yes, no), tys, strs, fns, call, act, me, m, place_ret0(tys), after_of(tys, strs, fns, call, act, me, m, rest, yld)) = level2::Done(a) →
-                ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(b, yo.code, no_.code), c1, fn2, no_.next, a, fb) {
-            True => λ ar => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, yes, frames, next + 1, yo, hy,
+                ((l3: Locals) → Locals::Agree(c1.locals, l3, next + 1) → (t3: Turn) → (pick(b, yo.code, no_.code)).turn(l3.words) = Some(t3) → outer.turn(l3.words) = Some(t3)) →
+                ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(b, yo.code, no_.code), c1, fn2, no_.next, a, fb, outer) {
+            True => λ ar trb => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, yes, frames, next + 1, yo, hy,
                 bs_fr_refl(tys, strs, frames, next + 1, next + 1), Nat::le_refl(next + 1), inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.left, a, ar, fb, il,
-                c1, tp.right.right.left, tp.right.right.right, ex, λ q => bs_ex_yes(t, yes, no, rest, e, frames, q), fn2, no_.next, fo_yes, n1),
-            False => λ ar => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, no, fy, yo.next, no_, hn2,
+                c1, tp.right.right.left, tp.right.right.right, ex, λ q => bs_ex_yes(t, yes, no, rest, e, frames, q), fn2, no_.next, fo_yes, n1, outer, trb),
+            False => λ ar trb => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, no, fy, yo.next, no_, hn2,
                 sy.right, y1, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.right.left, a, ar, fb, il,
                 c1, tp.right.right.left, tp.right.right.right, ex, λ q => bs_ex_no(t, yes, no, rest, e, frames, fy, bs_exit_step(tys, strs, next + 1, yo.next, frames, fy, sy.right), q),
-                fn2, no_.next, fo_no, Nat::le_refl(no_.next)),
-        })(jr.proof.right);
+                fn2, no_.next, fo_no, Nat::le_refl(no_.next), outer, trb),
+        })(jr.proof.right, trp);
     Exists(arm.witness, ⟨trans(bs_branch_run(blocks, calls, fb, next, tested.fst, tested.snd, bit, yo.code, no_.code, c, c1, tp.left, tp.right.left), arm.proof.left), arm.proof.right⟩)
 }
 
@@ -3858,11 +4050,16 @@ theorem bs_sharm_of(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act
     ShArm(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, stays := ye.stays, injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
         holds := j(same, λ z _ => SlotsHold(tys, strs, ye.inj2, ye.mend.heap, z, ye.cs, c2.locals), ye.holds), good := ye.good, owners := ye.owners,
         fits := j(same, λ z _ => SlotsFit(tys, strs, z, c2.locals), ye.fits),
-        agree := λ t lt => trans(ye.agree(t, omega(lt, le), λ mt => {
+        agree := ⟨λ t lt => trans(ye.agree(t, omega(lt, le), λ mt => {
                 let mt2: Mem(t.id, nids(PSlot::ids_of(outs))) = j(same, λ z _ => Mem(t.id, nids(PSlot::ids_of(z))), mt);
                 let q = (ge(t.id, mt2)).left;
                 omega(q, lt)
-            }), ag1(t, lt)))
+            }), ag1.left(t, lt)),
+            λ id lt w => trans(ye.keep(id, omega(lt, le), λ mt => {
+                let mt2: Mem(id, nids(PSlot::ids_of(outs))) = j(same, λ z _ => Mem(id, nids(PSlot::ids_of(z))), mt);
+                let q = (ge(id, mt2)).left;
+                omega(q, lt)
+            }, w), ag1.right(id, lt, w))⟩)
 }
 
 theorem bs_pick_t<A>(x, z: A): pick(True, x, z) = x { refl }
@@ -3884,10 +4081,14 @@ theorem bs_noarm_shares(tys: Nat → Type, strs: Strs(tys), oy: Option<List<PSlo
 theorem bs_seq_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave,
     rp: List<Var> → Type, y: Yld(tys), ex: Bool, inj: Nat → Nat, m: Mach(tys), c: Config, next: Nat, first: bytes_level::Body, ro: BOut, a: level2::Answer(tys), fb: Nat,
     c3, c4: Config, r1: bytes_level::Body::run(first, blocks, calls, fb, c) = x86_64_call_contract::Done(c3), r2: bytes_level::Body::run(ro.code, blocks, calls, fb, c3) = x86_64_call_contract::Done(c4),
-    pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, ro.frames, ro.next, a, c4)):
+    pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, ro.frames, ro.next, a, c4, ro.code)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c, next, BOut(bytes_level::Seq(first, ro.code), ro.next, ro.frames), a, fb)
 {
-    Exists(c4, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(ro.code, blocks, calls, fb, mid)), r1), r2), pe⟩)
+    // A sequence turns as its last part does.
+    let pe2 = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, ex, inj, inj, m.heap, m.heap, c.locals, c.locals, next, next, ro.frames, ro.next, a, c4,
+        bytes_level::Seq(first, ro.code), ro.code, pe, evolves_refl(tys, strs, inj, m.heap), stays_refl(tys, act.h0, m.heap), Locals::agree_refl(c.locals, next), Nat::le_refl(next),
+        λ e3 => e3, λ l3 ag3 t3 h3 => h3);
+    Exists(c4, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(ro.code, blocks, calls, fb, mid)), r1), r2), pe2⟩)
 }
 
 theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
@@ -3899,7 +4100,7 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
     rsat_rest: RetsSat(rp, rest), fsat: FramesSat(rp, frames), a: level2::Answer(tys), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb), c3: Config,
     sa: ShArm(tys, strs, blocks, act, after_of(tys, strs, fns, call, act, me, m, rest, yld), inj, m.heap, c.locals, next, outs, a, c3)):
     Exists<Config>(λ c4 => (bytes_level::Body::run(ro.code, blocks, calls, fb, c3) = x86_64_call_contract::Done(c4)) ∧
-        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m.heap, c.locals, next, ro.frames, ro.next, a, c4))
+        PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m.heap, c.locals, next, ro.frames, ro.next, a, c4, ro.code))
 {
     let e3 = e.push_all(outs);
     let m3 = Mach(sa.mend.heap, REnv::push_all(tys, m.env, sa.cs), sa.mend.io);
@@ -3912,7 +4113,7 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
             j(sym(bs_penv_push_all(outs, e)), λ z _ => SlotsHold(tys, strs, inj3, sa.mend.heap, z, cells ++ sa.cs, c3.locals),
                 bs_holds_append(tys, strs, inj3, sa.mend.heap, c3.locals, e.vars, cells, outs, sa.cs,
                     bs_holds_all_move(tys, strs, inj, m.heap, inj3, sa.mend.heap, sa.evolves, c.locals, c3.locals, e.vars, cells, rel.good,
-                        λ t mt => sa.agree(t, bs_below_mem(e, next, rel.below, t, mt)), rel.holds), sa.holds))),
+                        λ t mt => sa.agree.left(t, bs_below_mem(e, next, rel.below, t, mt)), rel.holds), sa.holds))),
         io := sa.io, writes := sa.writes,
         below := λ k s gk => bs_push_all_slot(e, outs, λ s2 => (t: Typed) → Mem(t, s2.ids) → t.id < nn,
             λ s2 m2 t mt => { let q = bs_vars_of(e, λ s3 => (t3: Typed) → Mem(t3, s3.ids) → t3.id < next, rel.below, s2, m2, t, mt); omega(q, le_y) },
@@ -3936,7 +4137,8 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
     let fr3 = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj3, sa.mend.heap, sa.evolves, sa.stays, c.locals, c3.locals, next, nn, sa.agree, omega(le_y), frames, yld, fr);
     let res = ih(rest, frames, e3, nn, ro, hr3, inj3, m3, c3, rel3, omega(hn, le_y), av3, sok3, bs_shape_push_all(tys, strs, sig, outs, e, ash), fsh, y, yld, fr3, rsat_rest, fsat, a, sa.ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), reach_exits(rest, frames), inj, inj3, m.heap, sa.mend.heap,
-        c.locals, c3.locals, next, nn, ro.frames, ro.next, a, res.witness, res.proof.right, sa.evolves, sa.stays, sa.agree, omega(le_y), λ q => bs_ex_rest(t, yes, no, rest, frames, q));
+        c.locals, c3.locals, next, nn, ro.frames, ro.next, a, res.witness, ro.code, ro.code, res.proof.right, sa.evolves, sa.stays, sa.agree, omega(le_y), λ q => bs_ex_rest(t, yes, no, rest, frames, q),
+        λ l3 ag3 t3 h3 => h3);
     Exists(res.witness, ⟨res.proof.left, pe⟩)
 }
 
@@ -4141,8 +4343,8 @@ theorem body_sim_nil(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), ash: ArgShape(tys, strs, sig, e), y, yld: Yld(tys), rsat: RetsSat(rp, b),
     a: level2::Answer(tys), ran: run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a, c2)) ∨
-            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2)) ∨
+        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a, c2, out.code, c.locals, next)) ∨
+            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2, out.code, c.locals, next)) ∨
                 YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))))
 {
     body_sim_ok(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, fuel, b, Nil, e, next, out, g, inj, m, c, rel, hn, av, trivial, ash, trivial,

@@ -967,7 +967,7 @@ theorem writes_lent(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks
 // ---------------------------------------------------------------------------
 // Binding slots in order
 
-theorem agree_weaken(l, l2: Locals, k, k1: Nat, a: Locals::Agree(l, l2, k1), le: k <= k1): Locals::Agree(l, l2, k) { λ t lt => a(t, { omega(lt, le) }) }
+theorem agree_weaken(l, l2: Locals, k, k1: Nat, a: Locals::Agree(l, l2, k1), le: k <= k1): Locals::Agree(l, l2, k) { Locals::agree_lower(l, l2, k1, k, a, le) }
 
 theorem bound_nil(l: Locals, k: Nat): Bound(Nil, Nil, l, k, k) {
     Bound(l2 := l, bound := refl, reads := refl, agree := Locals::agree_refl(l, k), below := λ t m => false_elim(m), grows := Nat::le_refl(k))

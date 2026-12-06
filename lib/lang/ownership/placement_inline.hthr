@@ -852,7 +852,8 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let zd: ZeroLeaf(c, d1, typed_id_list(zw)) = zl.proof.right;
                                         have nb: (next <= base) = Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps)));
                                         have same_c: (id: Nat) → id < base → c.locals.Same(d1.locals, id) = λ id lt => zd.right.right.right(id, il_unlisted_below(base, k, id, lt));
-                                        have ag1: Locals::Agree(c.locals, d1.locals, next) = λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb))));
+                                        have ag1: Locals::Agree(c.locals, d1.locals, next) = ⟨λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb)))),
+                                            λ id lt w => sym((same_c(id, Nat::le_trans(Succ(id), next, base, lt, nb))).left(w))⟩;
                                         // One state for both loops.
                                         have pbelow: (t: Typed) → Mem(t, passed) → t.id < next = λ t m => {
                                             let x = Nat::leb_sound(Succ(t.id), next, Bool::is_true_of_eq(List::all_bit_sound(passed, λ (u: Typed) => Succ(u.id).leb(next), pB, t, m)));
@@ -941,7 +942,8 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let ir: InlineRan(blocks, calls, fb, bytes_level::Seq(leaf(is), LI), c, c2, next) = InlineRan(c3 := c3, ran := run_all,
                                             memory := sym(trans(cong_fn(λ (x: Config) => x.memory, cr.lands), e_heap)),
                                             io := sym(trans(cong_fn(λ (x: Config) => x.io, cr.lands), e_io)),
-                                            agree := λ t lt => trans(sym(cr.locals.read_same(L3, t.id, t.kind, alike(t.id, lt))), cong_fn(λ (x: Config) => x.locals.read(t), sym(cr.lands))));
+                                            agree := ⟨λ t lt => trans(sym(cr.locals.read_same(L3, t.id, t.kind, alike(t.id, lt))), cong_fn(λ (x: Config) => x.locals.read(t), sym(cr.lands))),
+                                                λ id lt w => trans(sym((alike(id, lt)).left(w)), cong_fn(λ (x: Config) => x.locals.words(w, id), sym(cr.lands)))⟩);
                                         let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), LI), o.snd), p, h);
                                         j(same, λ q _ => InlineRan(blocks, calls, fb, q.fst, c, c2, next), ir)
                                     },

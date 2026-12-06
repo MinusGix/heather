@@ -303,9 +303,6 @@ inductive Body {
     Leave(done: List<Typed>),
 }
 
-// STUB(loop-exits): a temporary hole while the loop's proofs are redone.
-axiom loop_exits_stub<T>(): T;
-
 // How a pass ends: going on (`again`) or leaving, with the values at `ids`.
 record Turn { again: Bool, ids: List<Typed> }
 
