@@ -32,3 +32,15 @@ After [[bytes-level-out-of-room]], which is in the same modules.
 ## Done when
 
 `count_newlines`' and `copy_window`'s loops from the slice lower with no flag word, the loop rows of `scripts/bytes-level-compare` are no longer than the old pipeline's, and the lowering's theorem covers the form.
+
+## SwissTable pressure (2026-12-06)
+
+In `lib/std/data/swiss_table.hthr`, switching `swiss_find_slot` and
+`swiss_probe_insert` to `break;` (required so `induct` preserves `ih`; see
+[[induct-join-point-ih-and-hyp-names]]) doubled every mutable loop variable
+with a shadow exit word in `bytes_level`, pushing `swiss_find_slot` from 12 → 16
+state words and `swiss_probe_insert` from 13 → 18 state words and exceeding
+x86-64's GPR count in `Program::plan`. We had to manually fuse `found_slot` and
+`avail_slot` into one tagged `res` and recompute `cap`/`mask_g` inside the loop
+to drop back to 12 state words. Proper per-arm leaving leaves will remove both
+the extra state words and the manual register-packing contortions.
