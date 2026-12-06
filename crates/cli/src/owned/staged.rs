@@ -458,7 +458,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     // The emission, a routine at a time, joined from the back.
     let first_names = if s.cyclic.is_some() { n as u64 + 1 } else { n as u64 };
     let names_before = |k: usize| if k == 0 { first_names } else { s.emits[k - 1].names };
-    let guards_of = |k: usize| format!("CallGuards(guards_at({p}_guards(), {k}), room_table({p}_rooms()), {})", n + 1);
+    let guards_of = |k: usize| format!("CallGuards(guards_at({p}_guards(), {k}), room_table({p}_rooms()), {}, None)", n + 1);
     if let Some(c) = &s.cyclic {
         let guards: Vec<String> = c.guards.iter().map(|g| format!("[{}]", join(g))).collect();
         t.push_str(&format!("fn {p}_guards() → List<List<Nat>> {{ [{}] }}\nfn {p}_rooms() → List<Nat> {{ [{}] }}\n", guards.join(", "), join(&c.rooms)));

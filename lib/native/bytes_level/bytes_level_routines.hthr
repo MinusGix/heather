@@ -34,6 +34,7 @@ import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_frame;
+import bytes_level_alloc;
 import bytes_level_scope;
 import bytes_level_grows;
 import bytes_level_arena;
@@ -749,7 +750,7 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
         callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
     carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) →
         spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
-    before, after: Now, in_memory: Injected<M>(site.data, spans, before.heap, s0.memory),
+    arena: ArenaEscape<M>(site, stack, spans, g, c.esc), before, after: Now, in_memory: Injected<M>(site.data, spans, before.heap, s0.memory),
     passed: stack.Passes(words_of(values, typed_ids(r.parameters)), argument_registers(), (d + r.frame(asked, saves)) + 8, s0.gprs, s0.memory),
     holds: r.whole(spare).Holds(spans, blocks, values, answers, spare, before, after), reach: c.Under(after)):
     site.Claims(stack.writes, site.ceiling(stack, c), c.count(), 0, prog_len(prog),
@@ -773,7 +774,7 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
                 r.whole(spare).emit_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
                     grows, floored, spends, callees, c, spare, d, x1, ⟨rsp_x1, ⟨room, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
                     λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s0.gprs, x1.gprs, kept1), floor0(fl))),
-                    guarding, stopping, spent, carries, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after))),
+                    guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after))),
         moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, under, in_memory, passed, ⟨holds, reach⟩)
 }
 
@@ -812,7 +813,7 @@ theorem routine_closes<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
 theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
     lent: blocks.Lent(spans), g: CallGuards, floored: Bool, few_saves: floored.IsTrue() → saves <= 5,
-    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None,
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
     emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
@@ -863,7 +864,7 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
                 ⟨exit, λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le)⟩
             },
             λ callee below2 fit count few2 t spent => ⟨spent.left, λ le => spent.right(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le))⟩,
-            Now(heap, io), Now(a.heap, a.io), pre.right.right,
+            arena_escape_quiet<M>(site, stack, spans, g, c.esc, quiet), Now(heap, io), Now(a.heap, a.io), pre.right.right,
             j(facts.passed, λ w _ => stack.Passes(w, argument_registers(), (d + size) + 8, s0.state.gprs, s0.state.memory),
                 j(above, λ n _ => stack.Passes(lower_values(spans, args), argument_registers(), n, s0.state.gprs, s0.state.memory), pre.left.left)),
             facts.holds, extends_refl(a.io.past));
@@ -912,7 +913,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
     asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), g: CallGuards, floored: Bool,
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
-    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None, room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
@@ -932,7 +933,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
                 ((j = i0) ∧ stack.Floored(floored, s.state.gprs)),
             RoutinePostNow<M>(site, stack, spans, a),
             λ s0 i ret => routine_body<M>(r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored, few_saves,
-                guarding, stopping, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
+                guarding, stopping, quiet, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
                 entered, few, closed.within_before(0, Ret, site.program, within), peak_answers(spans, alloc, calls, peaks, cap),
                 λ f args2 heap2 io2 a2 answered => extends(f, args2, heap2, io2, a2, answered.left),
                 λ f args2 heap2 io2 a2 answered => rooms_below_over(room, g.rooms, over, cap, f, peaks(f, args2, heap2, io2), answered.right.left),
@@ -1008,7 +1009,7 @@ theorem Routine::stops_facts(self r: Routine, blocks: Blocks, calls: Calls(), fu
 theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
     lent: blocks.Lent(spans), g: CallGuards, floored: Bool, few_saves: floored.IsTrue() → saves <= 5,
-    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None,
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
     emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
@@ -1080,7 +1081,7 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
                         ⟨exit, λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le)⟩
                     },
                     λ callee below2 fit count few2 t spent => ⟨spent.left, λ le => spent.right(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le))⟩,
-                    short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, opened, file, [], placement, names, fuel, fuel.le_refl(),
+                    arena_escape_quiet<M>(site, stack, spans, g, esc, quiet), short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, opened, file, [], placement, names, fuel, fuel.le_refl(),
                     Now(heap, io)))).right(body_in);
         function_enters_claim_kept<M, Now, Io>(slots, saves, r.slots_few(asked), site, laid, stack, top, spans, now_in<M>(site.data, spans),
             NowWorld(), site.ceiling(stack, c), c.count(), x.least(fuel), now_in_stable<M>(stack, top, spans, loan), k, prog, file,
@@ -1117,7 +1118,7 @@ theorem routine_stops_at<M>(r: Routine, sigs: Nat → Option<Signature>, used: L
     asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), g: CallGuards, floored: Bool,
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
-    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None, room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
@@ -1131,7 +1132,7 @@ theorem routine_stops_at<M>(r: Routine, sigs: Nat → Option<Signature>, used: L
     λ calls peaks fuel cap alloc sub callees grows extends stops kg every x least callees_stop covered args heap io ran peaked i0 => {
         let got = r.stops_facts(blocks, calls, fuel, sigs, spans, args, heap, io, x, used, valid, scope, peaks, cap, grows, kg, alloc, sub, every, ran, peaked);
         routine_stops<M>(x, r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored, few_saves, guarding,
-            stopping, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, grew, moves, entered, few,
+            stopping, quiet, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, grew, moves, entered, few,
             closed.within_before(0, Ret, site.program, within), peak_answers(spans, alloc, calls, peaks, cap),
             λ f args2 heap2 io2 a2 answered => extends(f, args2, heap2, io2, a2, answered.left),
             λ f args2 heap2 io2 a2 answered => rooms_below_over(room, g.rooms, over, cap, f, peaks(f, args2, heap2, io2), answered.right.left),
@@ -1509,11 +1510,23 @@ theorem emit_exit_grows(prog: Prog, file: File, status: Nat, placement: List<Pla
     }
 }
 
+// A leaf: its instructions, or the arena's bump after the moves.
+theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
+    match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
+        None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+        Some(a) => after_moves_grows(saves, slots, prog, file, frame, placement,
+            λ (moved: Moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
+            λ moved => framed_as_grows(moved.prog, emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names),
+                moved.frame, emit_alloc_grows(g.arena, g.stop, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names))),
+    }
+}
+
 theorem Body::emit_by_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat): (prog: Prog) → (file: File) →
     (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) →
     FramedGrows(prog, body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
     match body {
-        Leaf(instrs) => λ prog file frame placement names => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+        Leaf(instrs) => λ prog file frame placement names => emit_leaf_grows(g, saves, slots, instrs, prog, file, frame, placement, names),
         Seq(first, rest) => λ prog file frame placement names =>
             (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o => FramedGrows(prog, o) →
                 FramedGrows(prog, match o {
@@ -1617,7 +1630,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), g: CallGuards, floored: Bool,
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
-    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None, room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
     emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
@@ -1651,10 +1664,10 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
                         let roomy = r.roomy_by_at(g, g.rooms(k), bound, asked, saves, by_routine);
                         let deeply = λ (cap: Nat) => r.roomy_at(rooms_below(room, cap), room(k, cap), bound, asked, saves, most(cap));
                         ⟨routine_returns<M>(r, sigs, used, valid, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored,
-                            few_saves, guarding, stopping, room, over, k, bound, roomy, deeply, prog, file, placement, names, body, emitted, moves, keeps,
+                            few_saves, guarding, stopping, quiet, room, over, k, bound, roomy, deeply, prog, file, placement, names, body, emitted, moves, keeps,
                             checked.left, checked.right, entered, few, within),
                          routine_stops_at<M>(r, sigs, used, valid, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored,
-                            few_saves, guarding, stopping, room, over, k, bound, roomy, deeply, prog, file, placement, names, body, emitted, grew, moves,
+                            few_saves, guarding, stopping, quiet, room, over, k, bound, roomy, deeply, prog, file, placement, names, body, emitted, grew, moves,
                             entered, few, within)⟩
                      }⟩
                 },
@@ -1666,7 +1679,7 @@ theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<S
     short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), g: CallGuards, floored: Bool,
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
-    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None, room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat,
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2):
@@ -1680,7 +1693,7 @@ theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<S
             match e { None => None, Some(body) => r.closing(asked, saves, spare, body) }) {
         None => λ _ _ => trivial,
         Some(body) => λ emitted grown => r.closing_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g,
-            floored, few_saves, guarding, stopping, room, over, k, bound, prog, file, placement, names, body, emitted, grown, entered, few),
+            floored, few_saves, guarding, stopping, quiet, room, over, k, bound, prog, file, placement, names, body, emitted, grown, entered, few),
     })(refl, r.whole(spare).emit_code_grows(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
 }
 
@@ -1715,18 +1728,19 @@ theorem after_moves_ext(saves, slots: Nat, prog: Prog, file: File, frame: List<O
     }
 }
 
-theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (saves, slots: Nat) → (short: List<Nat>) → (bound, spare: Nat) →
+theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = [], quiet: g.arena = None): (saves, slots: Nat) → (short: List<Nat>) → (bound, spare: Nat) →
     (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) →
     body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) =
         body.emit_by(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) {
     match body {
-        Leaf(_) => λ saves slots short bound spare prog file frame placement names => refl,
+        Leaf(instrs) => λ saves slots short bound spare prog file frame placement names =>
+            emit_leaf_by_quiet(g, quiet, saves, slots, prog, file, frame, instrs, placement, names),
         Seq(first, rest) => λ saves slots short bound spare prog file frame placement names =>
             trans(cong_fn<Option<FEmitted>, Option<FEmitted>>(λ o => match o as λ _ => Option<FEmitted> {
                     None => None,
                     Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
                         done.emitted.placement, done.emitted.names),
-                }, first.emit_by_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
+                }, first.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
                 match first.emit_by(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
                     (match o as λ _ => Option<FEmitted> {
                         None => None,
@@ -1738,7 +1752,7 @@ theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (
                             done.frame, done.emitted.placement, done.emitted.names),
                     }) {
                     None => refl,
-                    Some(done) => rest.emit_by_plain(g, plain, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                    Some(done) => rest.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
                         done.emitted.placement, done.emitted.names),
                 }),
         Branch(condition, yes, no) => λ saves slots short bound spare prog file frame placement names =>
@@ -1760,8 +1774,8 @@ theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (
                         yes.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) =>
                         no.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
-                    λ p f pl nm => yes.emit_by_plain(g, plain, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
-                    λ p f pl nm => no.emit_by_plain(g, plain, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => yes.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => no.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
                     moved.prog, moved.file, condition, moved.placement, names, short)),
         Call(callee, arguments, results) => λ saves slots short bound spare prog file frame placement names =>
             after_moves_ext(saves, slots, prog, file, frame, placement,
@@ -1789,27 +1803,27 @@ theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (
                         λ (p: Prog) (f: File) (pl: List<Place>) =>
                             fe_emitted(inner.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
                         λ p f pl => cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
-                            inner.emit_by_plain(g, plain, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                            inner.emit_by_plain(g, plain, quiet, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
                         saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short))),
         Sys(_) => λ saves slots short bound spare prog file frame placement names => refl,
         Exit(_) => λ saves slots short bound spare prog file frame placement names => refl,
     }
 }
 
-theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
+theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], quiet: g.arena = None, saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
     prog: Prog, file: File, placement: List<Place>, names: Nat):
     body.emit_code(g, saves, slots, short, bound, spare, prog, file, placement, names) =
         body.emit_code(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names) {
     cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
-        body.emit_by_plain(g, plain, saves, slots, short, bound, spare, prog, file, [], placement, names))
+        body.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, prog, file, [], placement, names))
 }
 
-theorem Routine::emit_body_plain(self r: Routine, g: CallGuards, plain: g.at = [], asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat,
+theorem Routine::emit_body_plain(self r: Routine, g: CallGuards, plain: g.at = [], quiet: g.arena = None, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat,
     file: File, placement: List<Place>, names: Nat):
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = r.emit_body(asked, saves, short, prog, k, bound, spare, file,
         placement, names) {
     cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o { None => None, Some(body) => r.closing(asked, saves, spare, body) },
-        r.whole(spare).emit_code_plain(g, plain, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+        r.whole(spare).emit_code_plain(g, plain, quiet, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
             placement, names))
 }
 
@@ -1824,7 +1838,7 @@ theorem unguarded_never(g: CallGuards, plain: g.at = [], callee: Nat, guarded: g
 // calls meet theirs.
 theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
-    lent: blocks.Lent(spans), g: CallGuards, plain: g.at = [], room: Nat → Nat → Nat, over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat,
+    lent: blocks.Lent(spans), g: CallGuards, plain: g.at = [], quiet: g.arena = None, room: Nat → Nat → Nat, over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat,
     prog: Prog, placement: List<Place>, names: Nat):
     MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, r.emit(prog, k, bound, placement, names)) {
     let saves = placement_saves(placement);
@@ -1841,11 +1855,11 @@ theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature
                 Some(file) => r.emit_body(asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement), names),
             }) {
             None => λ _ _ => trivial,
-            Some(file) => λ entered fits => j(r.emit_body_plain(g, plain, asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement),
+            Some(file) => λ entered fits => j(r.emit_body_plain(g, plain, quiet, asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement),
                     names), λ o _ => MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, o),
                 r.emit_body_by_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, False,
                     λ never => false_elim(never), λ callee guarded => false_elim(unguarded_never(g, plain, callee, guarded)),
-                    λ callee guarded => false_elim(unguarded_never(g, plain, callee, guarded)), room, over, k, bound, prog, file, placement_body(placement),
+                    λ callee guarded => false_elim(unguarded_never(g, plain, callee, guarded)), quiet, room, over, k, bound, prog, file, placement_body(placement),
                     names, entered, r.loads_few(fits))),
         })(λ values g placed => input_file_represents(values, g, ins, parameter_registers(), placed), input_file_fits(ins, parameter_registers())),
     }
@@ -1856,7 +1870,7 @@ theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature
 // guarded.
 theorem Routine::emit_by_returns<M>(self r: Routine, sigs: Nat → Option<Signature>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
-    lent: blocks.Lent(spans), g: CallGuards, stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
+    lent: blocks.Lent(spans), g: CallGuards, stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), quiet: g.arena = None, room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, placement: List<Place>, names: Nat):
     MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, prog, r.emit_by(g, prog, k, bound, placement, names)) {
     let saves = placement_saves(placement);
@@ -1879,7 +1893,7 @@ theorem Routine::emit_by_returns<M>(self r: Routine, sigs: Nat → Option<Signat
             Some(file) => λ entered fits => match five: saves.leb(5) {
                 False => trivial,
                 True => r.emit_body_by_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, True,
-                    λ _ => saves.leb_sound(5, is_true_of_eq(saves.leb(5), five)), λ callee guarded => trivial, stopping, room, over, k, bound, prog, file,
+                    λ _ => saves.leb_sound(5, is_true_of_eq(saves.leb(5), five)), λ callee guarded => trivial, stopping, quiet, room, over, k, bound, prog, file,
                     placement_body(placement), names, entered, r.loads_few(fits)),
             },
         })(λ values g placed => input_file_represents(values, g, ins, parameter_registers(), placed), input_file_fits(ins, parameter_registers())),
@@ -1979,7 +1993,7 @@ fn emit_routines_guarded(prog: Prog, routines: List<Routine>, guards: List<List<
     placement: List<Place>, names: Nat) → Option<Emitted> {
     match routines {
         Nil => Some(Emitted(prog, File::empty(), placement, names)),
-        Cons(r, rest) => match r.emit_by(CallGuards(guards_at(guards, k), rooms, stop), prog, k, bound, placement, names) {
+        Cons(r, rest) => match r.emit_by(CallGuards(guards_at(guards, k), rooms, stop, None), prog, k, bound, placement, names) {
             None => None,
             Some(out) => emit_routines_guarded(out.prog, rest, guards, rooms, stop, k + 1, bound, out.placement, out.names),
         },
@@ -2040,7 +2054,7 @@ theorem Program::lower_plain_of(self p: Program, placement: List<Place>, program
 
 // The guards routine `k` is emitted with: its guarded callees, the table
 // by routine, the stop's label.
-fn guards_for(guards: List<List<Nat>>, rooms: Nat → Nat, stop, k: Nat) → CallGuards { CallGuards(guards_at(guards, k), rooms, stop) }
+fn guards_for(guards: List<List<Nat>>, rooms: Nat → Nat, stop, k: Nat) → CallGuards { CallGuards(guards_at(guards, k), rooms, stop, None) }
 
 // Each routine of the list, numbered from `k`, valid, with its room by
 // routine and its room at every depth, meets its contract at its label,
@@ -2131,7 +2145,7 @@ theorem emit_routines_returns<M>(site: Site<M>, laid: site.program.laid_out().Is
                     },
                 })(emit_routines_returns<M>(site, laid, stack, top, spans, loan, blocks, lent, guards, rooms, stop, plain, room, over, sigs, bound, rest,
                     out.prog, k + 1, out.placement, out.names)),
-            })(r.emit_returns<M>(sigs, site, laid, stack, top, spans, loan, blocks, lent, g, plain(k), room, over, k, bound, prog, placement, names), refl)
+            })(r.emit_returns<M>(sigs, site, laid, stack, top, spans, loan, blocks, lent, g, plain(k), refl, room, over, k, bound, prog, placement, names), refl)
         },
     }
 }
@@ -2175,7 +2189,7 @@ theorem emit_routines_guarded_returns<M>(site: Site<M>, laid: site.program.laid_
                     },
                 })(emit_routines_guarded_returns<M>(site, laid, stack, top, spans, loan, blocks, lent, guards, rooms, stop, stopping, room, over, sigs, bound,
                     rest, out.prog, k + 1, out.placement, out.names)),
-            })(r.emit_by_returns<M>(sigs, site, laid, stack, top, spans, loan, blocks, lent, g, λ _ _ => stopping, room, over, k, bound, prog, placement,
+            })(r.emit_by_returns<M>(sigs, site, laid, stack, top, spans, loan, blocks, lent, g, λ _ _ => stopping, refl, room, over, k, bound, prog, placement,
                 names), refl)
         },
     }

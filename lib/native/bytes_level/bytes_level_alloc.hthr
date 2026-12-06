@@ -27,8 +27,18 @@
 // holding `head` and every other register as it was, the bump word storing
 // `bump + len`; or, where `bump + len` passes `end`, it escapes at the
 // stop's SYSCALL, the memory and the world as they were.
+import bytes_level;
+import function_ir;
 import bytes_level_lower;
+import bytes_level_arena;
+import bytes_memory;
 import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64_memory_contract;
+import x86_64_kept;
+import linux_world;
 import function_ir_eval;
 import x86_64;
 import x86_64_block;
@@ -209,10 +219,10 @@ theorem Site::alloc_claims<M, W>(self site: Site<M>, writes: ByteWrites<M>, kern
     stop_lands: JccLands(asm_labels(site.program), prog_len(prog.alloc_roomed(code).tested(code.test())), False, code.test().cc(), stop,
         prog_len(stop_prog)),
     pre: Gprs → M → W → Type, post, esc: Running<M, W> → Type,
-    canonical: code.head.toNat() + 8 <= Nat::pow(2, 47),
+    canonical: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) → code.head.toNat() + 8 <= Nat::pow(2, 47),
     word: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) →
         Exists<BitVec(64)>(λ bump => (read_word(site.data, m, code.head) = Some(bump)) ∧ (bump.toNat() <= code.end.toNat())),
-    room: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) → (bump: BitVec(64)) → read_word(site.data, m, code.head) = Some(bump) →
+    room: (g: Gprs) → (m: M) → (w: W) → pre(g, m, w) → site.Resident(m) → (bump: BitVec(64)) → read_word(site.data, m, code.head) = Some(bump) →
         bump.toNat() + read_gpr(code.length, g).toNat() <= code.end.toNat() →
         writes.writable(m, code.head, 8) ∧ site.Resident(writes.store(m, code.head, word_bytes(bump.add(read_gpr(code.length, g))))),
     arrives: (r, t: Running<M, W>) → pre(r.state.gprs, r.state.memory, r.io) → (bump: BitVec(64)) →
@@ -260,7 +270,7 @@ theorem Site::alloc_claims<M, W>(self site: Site<M>, writes: ByteWrites<M>, kern
             λ x h => {
                 let base: (read_gpr(code.temp, x.gprs) = code.head) =
                     trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(code.temp, g), h.left), read_gpr_self(code.temp, code.head, g0));
-                Exists(bump, ⟨j(sym(base), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), canonical),
+                Exists(bump, ⟨j(sym(base), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), canonical(g0, m0, r.io, held)),
                     ⟨j(sym(h.right), λ m _ => read_word(site.data, m, read_gpr(code.temp, x.gprs)) = Some(bump),
                         j(sym(base), λ a _ => read_word(site.data, m0, a) = Some(bump), read_bump)),
                      ⟨cong_fn<Gprs, Gprs>(λ g => write_gpr(code.out, bump, g), h.left), h.right⟩⟩⟩)
@@ -297,7 +307,7 @@ theorem Site::alloc_claims<M, W>(self site: Site<M>, writes: ByteWrites<M>, kern
         match taken: code.test().taken(alloc_g4(code, bump, g0)) {
             False => {
                 let fit: (bump.toNat() + len.toNat() <= code.end.toNat()) = which.right(taken);
-                let roomy = room(g0, m0, r.io, held, bump, read_bump, fit);
+                let roomy = room(g0, m0, r.io, held, resident, bump, read_bump, fit);
                 let m1 = writes.store(m0, code.head, word_bytes(bump.add(len)));
                 // ADD out, length.
                 let a5 = site.moves_block(writes, fits, added_in.witness, prog.alloc_branched(code, stop), 0, [AddRR(code.out, code.length)],
@@ -372,5 +382,448 @@ theorem Site::alloc_claims<M, W>(self site: Site<M>, writes: ByteWrites<M>, kern
                         ⟨⟨stopped.proof.right.left, stopped.proof.right.right.left⟩, stopped.proof.right.right.right.left⟩))
             },
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The node's code (issues/owned-io-fresh-buffers.md Stage 5)
+//
+// An `Alloc` is lowered as its own leaf (`Body::emit_by`'s `emit_leaf_by`):
+// the placement's next two entries name the output's register and the
+// scratch, both ones the body may write; the length is wherever the file
+// says; the fill must be known zero (the arena's blocks are already zero);
+// the registers apart (`AllocCode::fits`). Its stop is the program's, the
+// guards' (`CallGuards::stop`).
+
+record AllocAt { code: AllocCode, later: List<Place> }
+
+// The code's registers: the output and the scratch from the placement's
+// first two places, the length from the file. Layered so the facts below
+// case on one argument at a time.
+fn alloc_code(fits: Bool, code: AllocCode, later: List<Place>) → Option<AllocAt> {
+    match fits { False => None, True => Some(AllocAt(code, later)) }
+}
+
+fn alloc_found(file: File, length: Nat, found: Option<Found(file, Held(length, Word))>, out, temp: Gpr, arena: ArenaCode, later: List<Place>) → Option<AllocAt> {
+    match found {
+        None => None,
+        Some(f) => alloc_code(AllocCode(out, temp, f.register, arena.head, arena.end).fits(), AllocCode(out, temp, f.register, arena.head, arena.end), later),
+    }
+}
+
+fn alloc_temp(temp: Option<Gpr>, out: Gpr, file: File, length: Nat, arena: ArenaCode, later: List<Place>) → Option<AllocAt> {
+    match temp { None => None, Some(t) => alloc_found(file, length, file.find(Held(length, Word)), out, t, arena, later) }
+}
+
+fn alloc_out(out: Option<Gpr>, saves: Nat, file: File, length: Nat, arena: ArenaCode, q: Place, later: List<Place>) → Option<AllocAt> {
+    match out { None => None, Some(o) => alloc_temp(q.destination(saves), o, file, length, arena, later) }
+}
+
+fn alloc_placed(saves: Nat, file: File, length: Nat, arena: ArenaCode, placement: List<Place>) → Option<AllocAt> {
+    match placement {
+        Nil => None,
+        Cons(p, rest) => match rest { Nil => None, Cons(q, later) => alloc_out(p.destination(saves), saves, file, length, arena, q, later) },
+    }
+}
+
+fn alloc_zero(zero: Bool, saves: Nat, file: File, length: Nat, arena: ArenaCode, placement: List<Place>) → Option<AllocAt> {
+    match zero { False => None, True => alloc_placed(saves, file, length, arena, placement) }
+}
+
+fn alloc_known(known: Option<Nat>, saves: Nat, file: File, length: Nat, arena: ArenaCode, placement: List<Place>) → Option<AllocAt> {
+    match known { None => None, Some(v) => alloc_zero(v.same(0), saves, file, length, arena, placement) }
+}
+
+fn alloc_at(saves: Nat, file: File, length, fill: Nat, arena: ArenaCode, placement: List<Place>) → Option<AllocAt> {
+    alloc_known(known_value(file.known, fill), saves, file, length, arena, placement)
+}
+
+// The file after: the scratch forgotten, the output's register holding it.
+fn alloc_file(file: File, code: AllocCode, output: Nat) → File { file.write(code.temp, None).write(code.out, Some(Held(output, Word))) }
+
+fn emit_alloc_in(arena: Option<ArenaCode>, stop, saves: Nat, prog: Prog, file: File, output, length, fill: Nat, placement: List<Place>, names: Nat) →
+    Option<Emitted> {
+    match arena {
+        None => None,
+        Some(code) => match alloc_at(saves, file, length, fill, code, placement) {
+            None => None,
+            Some(at) => Some(Emitted(prog.alloc_bumped(at.code, stop), alloc_file(file, at.code, output), at.later, names)),
+        },
+    }
+}
+
+// An arena to plan registers at: the file after does not depend on it.
+fn ArenaCode::planning() → ArenaCode { ArenaCode(BitVec::zero(), BitVec::zero()) }
+
+fn emit_alloc(g: CallGuards, saves: Nat, prog: Prog, file: File, output, length, fill: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
+    emit_alloc_in(g.arena, g.stop, saves, prog, file, output, length, fill, placement, names)
+}
+
+// What `alloc_at` checked.
+record AllocFacts(saves: Nat, file: File, length, fill: Nat, arena: ArenaCode, at: AllocAt) {
+    zero: known_value(file.known, fill) = Some(0),
+    head: at.code.head = arena.head,
+    end: at.code.end = arena.end,
+    out_apart: at.code.out.apart(body_kept(saves)).IsTrue(),
+    temp_apart: at.code.temp.apart(body_kept(saves)).IsTrue(),
+    found: FoundAt(file, Held(length, Word), at.code.length),
+    fits: at.code.fits() = True,
+}
+
+fn AllocHas(saves: Nat, file: File, length, fill: Nat, arena: ArenaCode, r: Option<AllocAt>) → Type {
+    r.All(λ (at: AllocAt) => AllocFacts(saves, file, length, fill, arena, at))
+}
+
+theorem alloc_at_facts(saves: Nat, file: File, length, fill: Nat, arena: ArenaCode, placement: List<Place>):
+    AllocHas(saves, file, length, fill, arena, alloc_at(saves, file, length, fill, arena, placement)) {
+    match kv: known_value(file.known, fill) as λ o => AllocHas(saves, file, length, fill, arena, alloc_known(o, saves, file, length, arena, placement)) {
+        None => trivial,
+        Some(v) => match z: v.same(0) as λ b => AllocHas(saves, file, length, fill, arena, alloc_zero(b, saves, file, length, arena, placement)) {
+            False => trivial,
+            True => match placement {
+                Nil => trivial,
+                Cons(p, rest) => match rest {
+                    Nil => trivial,
+                    Cons(q, later) => match pn: p.destination(saves) as λ o => AllocHas(saves, file, length, fill, arena, alloc_out(o, saves, file, length, arena, q, later)) {
+                        None => trivial,
+                        Some(out) => match qn: q.destination(saves) as λ o => AllocHas(saves, file, length, fill, arena, alloc_temp(o, out, file, length, arena, later)) {
+                            None => trivial,
+                            Some(temp) => match file.find(Held(length, Word)) as λ o => AllocHas(saves, file, length, fill, arena, alloc_found(file, length, o, out, temp, arena, later)) {
+                                None => trivial,
+                                Some(found) => match f: AllocCode(out, temp, found.register, arena.head, arena.end).fits() as λ b => AllocHas(saves, file, length, fill, arena, alloc_code(b, AllocCode(out, temp, found.register, arena.head, arena.end), later)) {
+                                    False => trivial,
+                                    True => AllocFacts(
+                                        zero := trans(kv, cong_fn<Nat, Option<Nat>>(λ x => Some(x), v.same_sound(0, z))),
+                                        head := refl,
+                                        end := refl,
+                                        out_apart := p.destination_apart(saves, out, pn),
+                                        temp_apart := q.destination_apart(saves, temp, qn),
+                                        found := found.at,
+                                        fits := f,
+                                    ),
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The node's region proof
+
+// The spans' arena is the one the code was lowered for.
+fn ArenaHas(spans: Spans, code: ArenaCode) → Type {
+    Exists<Arena>(λ a => (spans.arena = Some(a)) ∧ ((a.head = code.head) ∧ (a.end = code.end)))
+}
+
+// What an allocating region asks: the stop laid out, the spans' arena the
+// code's, and the stop's exit read as the region's escape `esc`. Nothing
+// where the program does not allocate.
+fn ArenaEscapeIn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, arena: Option<ArenaCode>, stop: Nat,
+    esc: Running<M, Io> → Type) → Type {
+    match arena {
+        None => True,
+        Some(code) => (StopLaid<M>(site, stop) ∧ ArenaHas(spans, code)) ∧ ((t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t)),
+    }
+}
+
+fn ArenaEscape<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, esc: Running<M, Io> → Type) → Type {
+    ArenaEscapeIn<M>(site, stack, spans, g.arena, g.stop, esc)
+}
+
+// Any escape implied keeps it.
+// Where the lowering has no arena, its escape asks nothing.
+theorem arena_escape_quiet<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, esc: Running<M, Io> → Type,
+    quiet: g.arena = None): ArenaEscape<M>(site, stack, spans, g, esc) {
+    j(sym(quiet), λ o _ => ArenaEscapeIn<M>(site, stack, spans, o, g.stop, esc), trivial)
+}
+
+theorem arena_escape_in_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, arena: Option<ArenaCode>, stop: Nat,
+    esc, esc2: Running<M, Io> → Type, implies: (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t) → esc2(t)):
+    ArenaEscapeIn<M>(site, stack, spans, arena, stop, esc) → ArenaEscapeIn<M>(site, stack, spans, arena, stop, esc2) {
+    match arena {
+        None => λ _ => trivial,
+        Some(_) => λ h => ⟨h.left, λ t exit => implies(t, exit, h.right(t, exit))⟩,
+    }
+}
+
+// The JCC to a laid stop lands on it.
+theorem StopLaid::lands<M>({site: Site<M>}, {stop: Nat}, self laid_stop: StopLaid<M>(site, stop), laid: site.program.laid_out().IsTrue(), k: Nat,
+    before: Prog, cc: ConditionCode, at: asm_back(site.program, k) = At(before, 0, jcc_item(False, cc, stop))):
+    JccLands(asm_labels(site.program), prog_len(before), False, cc, stop, prog_len(laid_stop.before)) {
+    let program = site.program;
+    let unique = program.laid_out_unique(laid);
+    let lands = program.laid_out_lands(laid);
+    let block_in = At(laid_stop.before, stop, Block(stop_code())).within_before(0, Syscall, program, laid_stop.within);
+    let named_at: (asm_back(program, block_in.witness) = At(laid_stop.before, laid_stop.name + 1, Block(stop_code()))) =
+        j(laid_stop.named, λ x _ => asm_back(program, block_in.witness) = At(laid_stop.before, x, Block(stop_code())), block_in.proof);
+    let target: (asm_target(program, laid_stop.name + 1) = prog_len(laid_stop.before)) =
+        label_target(block_in.witness, program, laid_stop.before, laid_stop.name, Block(stop_code()), unique, named_at);
+    let target_at: (asm_target(program, stop) = prog_len(laid_stop.before)) =
+        j(sym(laid_stop.named), λ x _ => asm_target(program, x) = prog_len(laid_stop.before), target);
+    j(target_at, λ to _ => JccLands(asm_labels(program), prog_len(before), False, cc, stop, to),
+        jcc_item_lands(asm_labels(program), k, program, before, 0, False, cc, stop, lands, at))
+}
+
+// `n` zero bytes.
+theorem fill_zero_nth(z: BitVec(8), n: Nat): (k: Nat) → k < fill_block([z], n).len() → fill_block([z], n).nth(k) = Some(z) {
+    match n {
+        Zero => λ k short => false_elim({ let s: (k < 0) = short; omega }),
+        Succ(m) => λ k => match k {
+            Zero => λ _ => refl,
+            Succ(i) => λ short => fill_zero_nth(z, m, i, { let s: (Succ(i) < Succ(fill_block([z], m).len())) = short; omega }),
+        },
+    }
+}
+
+// The arena's clause at the heap before, read where the spans' arena is
+// the code's: the bump word reads the next block's span, at or below the
+// end.
+record ArenaRead<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, h: Heap, memory: M, head: BitVec(64)) {
+    sp: ArenaSpans(spans, a),
+    at: ArenaAt<M>(data, spans, a, h.blocks.len(), memory),
+    word_head: spans.at(a.word) = head,
+    read: read_word(data, memory, head) = Some(spans.at(h.blocks.len())),
+}
+
+theorem arena_read<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, on: spans.arena = Some(a), h: Heap, memory: M,
+    inj: Injected<M>(data, spans, h, memory), head: BitVec(64), at_head: a.head = head): ArenaRead<M>(data, spans, a, h, memory, head) {
+    let held: (ArenaSpans(spans, a) ∧ ArenaAt<M>(data, spans, a, h.blocks.len(), memory)) ∧ Bounded(h) =
+        j(on, λ o _ => ArenaIn<M>(data, spans, o, h, memory), inj.arena);
+    let sp = held.left.left;
+    let at = held.left.right;
+    let word_head: (spans.at(a.word) = head) = trans(sp.word_at, at_head);
+    ArenaRead(
+        sp := sp,
+        at := at,
+        word_head := word_head,
+        read := read_word_of_bytes(data, memory, head, spans.at(h.blocks.len()), λ t short =>
+            j(word_head, λ x _ => data.read(memory, next_rip(x, t)) = word_bytes(spans.at(h.blocks.len())).nth(t), at.bump(t, short))),
+    )
+}
+
+// Where the length fits: the post. The output holds the bump, the next
+// block's span; the heap after is the heap with that block, zero, which
+// the memory with the bump word moved holds (`Loan::arena_alloc`).
+theorem alloc_arrives<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), c: Ceiling<M>, code: ArenaCode, blocks: Blocks, values: Valuation(),
+    answers: RoutineAnswers(), spare: Nat, d: Nat, s0: MachineState<M>, file: File, output, length, fill: Nat, at: AllocAt,
+    known: AllocFacts(saves, file, length, fill, code, at), a: Arena, on: spans.arena = Some(a), a_head: a.head = at.code.head,
+    a_end: a.end = at.code.end, before, after: Now, r, t: Running<M, Io>,
+    held: ((file.Represents(values, r.state.gprs) ∧ (Body::Leaf([Instr::Alloc(output, length, fill)]).Holds(spans, blocks, values, answers, spare, before,
+        after) ∧ c.Under(after))) ∧ (Kept(body_kept(saves), s0.gprs, r.state.gprs) ∧
+        stack.TrailBy(spans, now_in<M>(site.data, spans), d, s0.memory, before, r.state.memory))) ∧ NowWorld()(before, r.io),
+    bump: BitVec(64), read: read_word(site.data, r.state.memory, at.code.head) = Some(bump),
+    fit: bump.toNat() + read_gpr(at.code.length, r.state.gprs).toNat() <= at.code.end.toNat(),
+    agree: GprsAgree(t.state.gprs, alloc_left(at.code, bump, r.state.gprs)),
+    stored: t.state.memory = stack.writes.store(r.state.memory, at.code.head, word_bytes(bump.add(read_gpr(at.code.length, r.state.gprs)))),
+    same_io: t.io = r.io):
+    (alloc_file(file, at.code, output).Represents(values, t.state.gprs) ∧
+        stack.TrailedBy(saves, spans, now_in<M>(site.data, spans), d, s0, after, t.state)) ∧ NowWorld()(after, t.io) {
+    let cd = at.code;
+    let g0 = r.state.gprs;
+    let m0 = r.state.memory;
+    let n = before.heap.blocks.len();
+    let rep0: file.Represents(values, g0) = held.left.left.left;
+    let holds = held.left.left.right.left;
+    let mid = holds.left.witness;
+    let allocs: Allocs(spans, values, before.heap, mid, output, length, fill) = holds.left.proof.left;
+    let after_mid: (after.heap = mid) = holds.left.proof.right;
+    let inj: Injected<M>(site.data, spans, before.heap, m0) = held.left.right.right.right;
+    let ar = arena_read<M>(site.data, spans, a, on, before.heap, m0, inj, cd.head, a_head);
+    let bump_at: (bump = spans.at(n)) = Option::some_inj(bump, spans.at(n), trans(sym(read), ar.read));
+    let lenw = read_gpr(cd.length, g0);
+    let len_v: (lenw = values(64, length)) = sym(known.found.rep(values, g0, rep0));
+    let len = values(64, length).toNat();
+    // The registers.
+    let out_val: (values(64, output) = bump) = trans(allocs.left.left, sym(bump_at));
+    let g1 = write_gpr(cd.temp, cd.head, g0);
+    let rep1 = file.represents_write(values, g0, cd.temp, None, cd.head, rep0, trivial);
+    let rep2 = file.write(cd.temp, None).represents_write(values, g1, cd.out, Some(Held(output, Word)), bump, rep1, out_val);
+    let rep: alloc_file(file, cd, output).Represents(values, t.state.gprs) =
+        alloc_file(file, cd, output).represents_agree(values, t.state.gprs, alloc_left(cd, bump, g0), agree, rep2);
+    let kept1 = kept_write(body_kept(saves), cd.temp, cd.head, g0, known.temp_apart);
+    let kept2 = kept_write(body_kept(saves), cd.out, bump, g1, known.out_apart);
+    let kept: Kept(body_kept(saves), s0.gprs, t.state.gprs) = kept_agree(body_kept(saves), s0.gprs, t.state.gprs, alloc_left(cd, bump, g0), agree,
+        kept_trans(body_kept(saves), s0.gprs, g0, alloc_left(cd, bump, g0), held.left.right.left,
+            kept_trans(body_kept(saves), g0, g1, alloc_left(cd, bump, g0), kept1, kept2)));
+    // The block: zero bytes, as many as the length.
+    let zero_v: (values(64, fill) = BitVec::ofNat(0)) = known_value_holds(values, fill, 0, file.known, known.zero, rep0.right);
+    let pattern: (low_bytes(1, values(64, fill)) = [BitVec::zero()]) =
+        trans(cong_fn<BitVec(64), List<BitVec(8)>>(λ w => low_bytes(1, w), zero_v), refl);
+    let bytes = fill_block([BitVec::zero()], len);
+    let heap_eq: (after.heap = before.heap.alloc(bytes)) =
+        trans(after_mid, trans(allocs.left.right, cong_fn<List<BitVec(8)>, Heap>(λ p => before.heap.alloc(fill_block(p, len)), pattern)));
+    let blen: (bytes.len() = len * 1) = fill_block_len([BitVec::zero()], len);
+    let room: (a.first <= n → Chain(spans, a, n, len)) = j(on, λ o _ => ArenaRoom(spans, o, n, len), allocs.right);
+    let chain_len: Chain(spans, a, n, len) = room(ar.at.from);
+    let chain: Chain(spans, a, n, bytes.len()) = j(sym({ let e: (bytes.len() = len) = { omega }; e }), λ x _ => Chain(spans, a, n, x), chain_len);
+    let fit_v: (spans.at(n).toNat() + len <= a.end.toNat()) = {
+        let f1: (bump.toNat() = spans.at(n).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), bump_at);
+        let f2: (lenw.toNat() = len) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), len_v);
+        let f3: (cd.end.toNat() = a.end.toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), sym(a_end));
+        omega
+    };
+    let fit_b: (spans.at(n).toNat() + bytes.len() <= a.end.toNat()) = { omega };
+    let next = chain(fit_b);
+    let low = ar.sp.end_low;
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let sum: (bump.add(lenw).toNat() = bump.toNat() + lenw.toNat()) = {
+        let f1: (bump.toNat() = spans.at(n).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), bump_at);
+        let f2: (lenw.toNat() = len) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), len_v);
+        let f3: (cd.end.toNat() = a.end.toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), sym(a_end));
+        BitVec::toNat_add_of_lt(64, bump, lenw, { omega })
+    };
+    let moved: (bump.add(lenw) = spans.at(n + 1)) = BitVec::toNat_inj(64, {
+        let f1: (bump.toNat() = spans.at(n).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), bump_at);
+        let f2: (lenw.toNat() = len) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), len_v);
+        let f4 = next.left.right;
+        omega
+    });
+    let size = ar.sp.word_size;
+    let inside: (0 < spans.size(a.word)) = { omega };
+    let word_v = word_bytes(spans.at(n + 1));
+    let fits8: (0 + word_v.len() <= spans.size(a.word)) = { let l: (word_v.len() = 8) = refl; omega };
+    let made = loan.arena_alloc(a, on, before.heap, m0, inj, bytes, fill_zero_nth(BitVec::zero(), len), chain, fit_b);
+    // The memory after: the bump word stored at the word's span.
+    let mem_eq: (t.state.memory = stack.writes.store(m0, spans.byte(a.word, 0), word_v)) =
+        trans(stored, trans(cong_fn<BitVec(64), M>(λ x => stack.writes.store(m0, cd.head, word_bytes(x)), moved),
+            cong_fn<BitVec(64), M>(λ x => stack.writes.store(m0, x, word_v), sym(ar.word_head))));
+    let wrote: stack.WroteIn(d, spans, s0.memory, t.state.memory) = j(sym(mem_eq), λ x _ => stack.WroteIn(d, spans, s0.memory, x),
+        stack.wrote_in_trans(d, spans, s0.memory, m0, stack.writes.store(m0, spans.byte(a.word, 0), word_v), held.left.right.right.left,
+            stack.wrote_in_store(d, spans, m0, a.word, 0, ar.sp.word_written, inside, word_v, fits8)));
+    let injected: Injected<M>(site.data, spans, after.heap, t.state.memory) =
+        j(sym(heap_eq), λ h _ => Injected<M>(site.data, spans, h, t.state.memory),
+            j(sym(mem_eq), λ x _ => Injected<M>(site.data, spans, before.heap.alloc(bytes), x), made));
+    let world: (t.io = after.io) = trans(same_io, trans(held.right.left, sym(holds.right)));
+    ⟨⟨rep, ⟨kept, ⟨wrote, injected⟩⟩⟩, ⟨world, j(sym(same_io), λ w _ => w.Answerable(), held.right.right)⟩⟩
+}
+
+theorem alloc_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), c: Ceiling<M>, code: ArenaCode, stop: Nat,
+    esc_h: (StopLaid<M>(site, stop) ∧ ArenaHas(spans, code)) ∧ ((t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t)), blocks: Blocks,
+    values: Valuation(), answers: RoutineAnswers(), spare: Nat, d: Nat, s0: MachineState<M>, prog: Prog, file: File, output, length, fill: Nat,
+    at: AllocAt, known: AllocFacts(saves, file, length, fill, code, at), names: Nat, before, after: Now):
+    EmitsNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
+        Body::Leaf([Instr::Alloc(output, length, fill)]).Holds(spans, blocks, values, answers, spare, before, after), before, after,
+        Emitted(prog.alloc_bumped(at.code, stop), alloc_file(file, at.code, output), at.later, names)) {
+    let cd = at.code;
+    let program = site.program;
+    let fits_prog = program.laid_out_fits(laid);
+    let laid_stop = esc_h.left.left;
+    let has = esc_h.left.right;
+    let a = has.witness;
+    let on: (spans.arena = Some(a)) = has.proof.left;
+    let a_head: (a.head = cd.head) = trans(has.proof.right.left, sym(known.head));
+    let a_end: (a.end = cd.end) = trans(has.proof.right.right, sym(known.end));
+    let mem = now_in<M>(site.data, spans);
+    let linux = site.linux_kernel(stack);
+    let holds = Body::Leaf([Instr::Alloc(output, length, fill)]).Holds(spans, blocks, values, answers, spare, before, after);
+    let facts = holds ∧ c.Under(after);
+    let out_file = alloc_file(file, cd, output);
+    let pre_g = λ (g: Gprs) (m: M) (io: Io) => ((file.Represents(values, g) ∧ facts) ∧ (Kept(body_kept(saves), s0.gprs, g) ∧
+        stack.TrailBy(spans, mem, d, s0.memory, before, m))) ∧ NowWorld()(before, io);
+    let pre = NowPre<M>(saves, site, stack, spans, values, d, s0, file, facts, before);
+    let post = λ (t: Running<M, Io>) => (out_file.Represents(values, t.state.gprs) ∧ stack.TrailedBy(saves, spans, mem, d, s0, after, t.state)) ∧
+        NowWorld()(after, t.io);
+    let goal = NowPost<M>(saves, site, stack, spans, values, d, s0, prog_len(prog.alloc_bumped(cd, stop)), out_file, after);
+    let n = before.heap.blocks.len();
+    // The arena's clause before, from a state the pre holds at.
+    let read_at = λ (g: Gprs) (m: M) (io: Io) (held: pre_g(g, m, io)) =>
+        arena_read<M>(site.data, spans, a, on, before.heap, m, held.left.right.right.right, cd.head, a_head);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    ⟨Exists(10, refl), λ within => {
+        let stored_in = prog.alloc_stored(cd, stop).within_before(0, Block([SubRR(cd.out, cd.length)]), program, within);
+        let reheaded_in = prog.alloc_reheaded(cd, stop).within_before(0, asm_word_store(WordStore(cd.temp, cd.out)), program, stored_in);
+        let added_in = prog.alloc_added(cd, stop).within_before(0, Block([MovRI(cd.temp, cd.head)]), program, reheaded_in);
+        let branched_in = prog.alloc_branched(cd, stop).within_before(0, Block([AddRR(cd.out, cd.length)]), program, added_in);
+        let block_in = At(laid_stop.before, stop, Block(stop_code())).within_before(0, Syscall, program, laid_stop.within);
+        let stop_lands = StopLaid::lands<M>(laid_stop, laid, branched_in.witness, prog.alloc_roomed(cd).tested(cd.test()), cd.test().cc(), branched_in.proof);
+        site.claims_ceiling(stack, c, 1, 0, prog_len(prog), pre, goal,
+            λ r held t arrived => c.under_len(after, t.io, arrived.right.right.left, held.left.left.right.right),
+            site.claims_escaping(stack.writes, linux, 0, 0, prog_len(prog), pre, goal, c.Esc(),
+                site.alloc_claims(stack.writes, linux, fits_prog, prog, cd, stop, known.fits, within, block_in.witness, laid_stop.before, block_in.proof,
+                    stop_lands, pre_g, post, c.Esc(),
+                    λ g m io held => {
+                        let ar = read_at(g, m, io, held);
+                        let size = ar.sp.word_size;
+                        j(ar.word_head, λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.canonical_at(a.word, 0, 8, { omega }))
+                    },
+                    λ g m io held => {
+                        let ar = read_at(g, m, io, held);
+                        Exists(spans.at(n), ⟨ar.read, j(a_end, λ e _ => spans.at(n).toNat() <= e.toNat(), ar.sp.below_end(n, ar.at.from, ar.at.below))⟩)
+                    },
+                    λ g m io held resident bump read fit => {
+                        let ar = read_at(g, m, io, held);
+                        let size = ar.sp.word_size;
+                        let bytes = word_bytes(bump.add(read_gpr(cd.length, g)));
+                        let inside: (0 < spans.size(a.word)) = { omega };
+                        let fits8: (0 + bytes.len() <= spans.size(a.word)) = { let l: (bytes.len() = 8) = refl; omega };
+                        j(ar.word_head, λ x _ => stack.writes.writable(m, x, 8) ∧ site.Resident(stack.writes.store(m, x, bytes)),
+                            ⟨loan.writable(m, a.word, 0, ar.sp.word_written, inside, bytes, fits8),
+                             loan.keeps_code(m, a.word, 0, ar.sp.word_written, inside, bytes, fits8, assemble(no_fills(), site.program, site.last),
+                                next_rip(site.origin, 0), resident)⟩)
+                    },
+                    λ r t held bump read fit agree stored same_io =>
+                        alloc_arrives<M>(saves, site, stack, top, spans, loan, c, code, blocks, values, answers, spare, d, s0, file, output, length, fill, at,
+                            known, a, on, a_head, a_end, before, after, r, t, held, bump, read, fit, agree, stored, same_io),
+                    λ r t held bump read short same_memory same_io stopped => {
+                        let world: (r.io = before.io) = held.right.left;
+                        let same: (after.io = before.io) = held.left.left.right.left.right;
+                        let at_world: Extends(c.top.past, t.io.past) =
+                            j(sym(trans(same_io, trans(world, sym(same)))), λ x _ => Extends(c.top.past, x.past), held.left.left.right.right);
+                        let exit: site.SpentExit(stack)(t) = ⟨site.item_fetched(fits_prog, t.state, stopped.left.right, laid_stop.within.witness,
+                            At(laid_stop.before, stop, Block(stop_code())), 0, Syscall, laid_stop.within.proof, stopped.left.left),
+                            ⟨stopped.right.right, stopped.right.left⟩⟩;
+                        ⟨esc_h.right(t, exit), at_world⟩
+                    })))
+    }⟩
+}
+
+// An allocating leaf's code meets its meaning at the ceiling `c`: the
+// bump (`Site::alloc_claims`) at the escaping kernel, its stop's exit the
+// region's escape (`ArenaEscapeIn`). The block is the heap's next, its span
+// the bump's (the arena's clause), zero, and the bump moved past it
+// (`Loan::arena_alloc`, the prophecy's `Chain` from the facts).
+theorem alloc_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), c: Ceiling<M>, arena: Option<ArenaCode>, stop: Nat,
+    escape: ArenaEscapeIn<M>(site, stack, spans, arena, stop, c.esc), blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat,
+    d: Nat, s0: MachineState<M>, prog: Prog, file: File, output, length, fill: Nat, placement: List<Place>, names: Nat, before, after: Now):
+    MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
+        Body::Leaf([Instr::Alloc(output, length, fill)]).Holds(spans, blocks, values, answers, spare, before, after), before, after,
+        emit_alloc_in(arena, stop, saves, prog, file, output, length, fill, placement, names)) {
+    let facts = Body::Leaf([Instr::Alloc(output, length, fill)]).Holds(spans, blocks, values, answers, spare, before, after);
+    (match arena as λ o => ArenaEscapeIn<M>(site, stack, spans, o, stop, c.esc) →
+        MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file, facts, before, after,
+            emit_alloc_in(o, stop, saves, prog, file, output, length, fill, placement, names)) {
+        None => λ _ => trivial,
+        Some(code) => λ esc_h => (match alloc_at(saves, file, length, fill, code, placement) as λ o =>
+            o.All(λ (at: AllocAt) => AllocFacts(saves, file, length, fill, code, at)) →
+            MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file, facts, before, after, match o {
+                None => None,
+                Some(at) => Some(Emitted(prog.alloc_bumped(at.code, stop), alloc_file(file, at.code, output), at.later, names)),
+            }) {
+            None => λ _ => trivial,
+            Some(at) => λ known => alloc_at_emits<M>(saves, site, laid, stack, top, spans, loan, c, code, stop, esc_h, blocks, values, answers, spare, d,
+                s0, prog, file, output, length, fill, at, known, names, before, after),
+        })(alloc_at_facts(saves, file, length, fill, code, placement)),
+    })(escape)
+}
+
+// The bump's code only grows the program.
+theorem emit_alloc_grows(arena: Option<ArenaCode>, stop, saves: Nat, prog: Prog, file: File, output, length, fill: Nat, placement: List<Place>,
+    names: Nat): Grows(prog, emit_alloc_in(arena, stop, saves, prog, file, output, length, fill, placement, names)) {
+    match arena as λ o => Grows(prog, emit_alloc_in(o, stop, saves, prog, file, output, length, fill, placement, names)) {
+        None => trivial,
+        Some(code) => match alloc_at(saves, file, length, fill, code, placement) as λ o => Grows(prog, match o {
+                None => None,
+                Some(at) => Some(Emitted(prog.alloc_bumped(at.code, stop), alloc_file(file, at.code, output), at.later, names)),
+            }) {
+            None => trivial,
+            Some(_) => Exists(10, refl),
+        },
     }
 }

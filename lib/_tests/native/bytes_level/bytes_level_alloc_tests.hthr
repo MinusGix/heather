@@ -7,17 +7,23 @@
 // premise (`Program::allocates`); a canonical heap kept; and the lowering
 // refusing the node (no compiled program changes until Stage 5). Stage 5's
 // pieces so far: the arena's prophecy, nothing without an arena and
-// nothing of a heap with no arena blocks, and the bump code's registers.
+// nothing of a heap with no arena blocks, and the bump code's registers;
+// the node lowered alone in its leaf where the lowering has an arena, its
+// fill a known zero, and planned at an output and a scratch register.
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_canonical;
 import bytes_level_lower;
 import bytes_level_arena;
 import bytes_level_alloc;
+import bytes_level_frame;
+import bytes_level_plan;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
 import function_ir_lower;
+import function_ir_lower_structured;
+import nat_map;
 import linux_world;
 import bitvec;
 import bool;
@@ -125,7 +131,8 @@ theorem filled_canonical(a: Answer, ran: go(filled(3), everywhere()) = Done(a)):
 }
 
 // ---------------------------------------------------------------------------
-// The lowering refuses the node: its spans are fixed at entry (Stage 5)
+// The node alone is refused: only a leaf of the one node, lowered where
+// the lowering has an arena (below), is the arena's bump
 
 theorem alloc_not_lowered(): (Instr::Alloc(2, 0, 1)).emit(0, Start, File::empty(), [], 0) = None { refl }
 
@@ -152,3 +159,45 @@ theorem bump_code_shared_refused(): AllocCode(Rax, Rax, Rdx, BitVec::zero(), Bit
 
 // Control: RSP as the scratch, a base no plain store takes.
 theorem bump_code_rsp_refused(): AllocCode(Rax, Rsp, Rdx, BitVec::zero(), BitVec::zero()).fits() = False { refl }
+
+// ---------------------------------------------------------------------------
+// The leaf of one `Alloc`, lowered at an arena (Stage 5)
+
+// The length (id 0) in RDX and the fill (id 1) a folded zero.
+fn alloc_ready(fill: Nat) → File {
+    match emit_instrs(0, Start, File::empty().write(Rdx, Some(Held(0, Word))), [Compute(Const(64, 1, fill))], [Folded], 0) {
+        None => File::empty(),
+        Some(e) => e.file,
+    }
+}
+
+fn arena_guards() → CallGuards { CallGuards([], λ (_: Nat) => 0, 7, Some(ArenaCode::planning())) }
+
+fn leaf_lowered(g: CallGuards, fill: Nat, placement: List<Place>) → Bool {
+    (emit_leaf_by(g, 0, 0, Start, alloc_ready(fill), [], [Alloc(2, 0, 1)], placement, 0)).is_some()
+}
+
+theorem alloc_leaf_lowered(): leaf_lowered(arena_guards(), 0, [Into(Rax), Into(Rcx)]) = True { refl }
+
+// The output's register then holds the block's reference.
+theorem alloc_leaf_output(): (match emit_leaf_by(arena_guards(), 0, 0, Start, alloc_ready(0), [], [Alloc(2, 0, 1)], [Into(Rax), Into(Rcx)], 0) {
+    None => None,
+    Some(e) => e.emitted.file.at(Rax),
+}) = Some(Held(2, Word)) { refl }
+
+// Control: with no arena it is not.
+theorem alloc_leaf_no_arena(): leaf_lowered(CallGuards::none(), 0, [Into(Rax), Into(Rcx)]) = False { refl }
+
+// Control: a fill not known zero.
+theorem alloc_leaf_nonzero_fill(): leaf_lowered(arena_guards(), 1, [Into(Rax), Into(Rcx)]) = False { refl }
+
+// Control: the output and the scratch one register.
+theorem alloc_leaf_shared(): leaf_lowered(arena_guards(), 0, [Into(Rax), Into(Rax)]) = False { refl }
+
+// Control: the node beside another in its leaf is not the bump.
+theorem alloc_leaf_not_alone(): (emit_leaf_by(arena_guards(), 0, 0, Start, alloc_ready(0), [], [Alloc(2, 0, 1), Compute(Const(64, 3, 0))],
+    [Into(Rax), Into(Rcx), Into(Rsi)], 0)).is_some() = False { refl }
+
+// The planner places it at two registers: the output's and a scratch.
+theorem alloc_planned(): (match plan_try(0, alloc_ready(0), Alloc(2, 0, 1), NatMap::empty(), [Rax]) { None => None, Some(p) => Some(p.places) }) =
+    Some([Into(Rax), Into(Rcx)]) { refl }
