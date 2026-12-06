@@ -3065,7 +3065,6 @@ fn held_arm(b: Body, held: List<Option<Nat>>) → Option<List<Option<Nat>>> {
     }
 }
 
-
 // An emitted `Join` item: its spine's statements and joins, the last join's
 // yields bound after it.
 fn held_spine(b: Body, held: List<Option<Nat>>) → List<Option<Nat>> {
@@ -4762,7 +4761,6 @@ fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
 // count and its element's bytes.
 record StackArr { id: Nat, shape: Shape, value: Handle, count: Nat, bytes: Nat }
 
-
 record StackPeel { tbl: List<TypeEntry>, arrays: List<StackArr>, body: Handle }
 
 // A sequence of words of 1, 2, 4 or 8 bytes: its element's bytes.
@@ -4869,7 +4867,6 @@ fn emit_stack_fills(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, arrays: 
         },
     }
 }
-
 
 // Reflect an expression handle into a `REnv` plus the `Var` holding its value.
 fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
