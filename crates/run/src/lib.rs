@@ -59,7 +59,7 @@ impl Hasher for FastHasher {
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 const SMALL_NATS: u32 = 64;
-const UNIT_THUNK: Thunk = Thunk(0);
+const UNIT_NODE: NodeId = NodeId(0);
 const COMPACT_THRESHOLD: usize = 2_000_000;
 
 /// Why a run stopped without an answer.
@@ -215,8 +215,12 @@ enum Code {
 #[derive(Default, Clone, Copy)]
 struct LinkEntry {
     body: Option<CodeId>,
-    value: Option<Thunk>,
+    value: Option<NodeId>,
 }
+
+/// Internal arena index into [`Machine::thunks`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NodeId(u32);
 
 /// Arena index into [`Machine::envs`] (`0` is empty, `i >= 1` is `envs[i - 1]`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -228,7 +232,7 @@ impl Env {
 
 #[derive(Clone, Copy)]
 struct EnvNode {
-    value: Thunk,
+    value: NodeId,
     rest: Env,
 }
 
@@ -238,10 +242,10 @@ enum Val {
     Nat(u64),
     BigNat(u32),
     Clo(CodeId, Env),
-    Pair(Thunk, Thunk),
-    Inl(Thunk),
-    Inr(Thunk),
-    Sup(Thunk, Thunk),
+    Pair(NodeId, NodeId),
+    Inl(NodeId),
+    Inr(NodeId),
+    Sup(NodeId, NodeId),
     Unit,
     /// An induction hypothesis: index into `Machine::ih_arena`.
     Ih(u32),
@@ -251,11 +255,15 @@ enum Val {
 struct IhCell {
     step: CodeId,
     env: Env,
-    children: Thunk,
+    children: NodeId,
     tree: Tree,
 }
 
-/// A value not yet asked for, computed once (arena handle into [`Machine`]).
+/// A value not yet asked for, computed once (opaque handle into [`Machine::handles`]).
+///
+/// Indirection through `Machine::handles` allows the evaluator to run Cheney
+/// copying compaction in the middle of a long evaluation without invalidating
+/// any external handle held by a caller (`issues/run-lex-tokens-arena-oom.md`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Thunk(u32);
 
@@ -274,8 +282,39 @@ enum State {
     Done(Val),
 }
 
+/// Explicit continuation frame for the iterative evaluator (`Machine::eval_drive`).
+/// Holding every live continuation root on `Machine::work` instead of the Rust
+/// call stack enables exact mid-evaluation Cheney compaction.
+#[derive(Clone, Copy)]
+enum Frame {
+    Force { node: NodeId, prev: State },
+    AppFun { arg: CodeId, env: Env },
+    ApplyArg(NodeId),
+    IhChildFun { step: CodeId, env: Env, which: NodeId },
+    IhChildTupleIdx { step: CodeId, env: Env, children: NodeId },
+    IhChildTuplePair { step: CodeId, env: Env, index: Val },
+    IhElim { tree: Tree, step: CodeId, env: Env },
+    Prim1Arg { prim: Prim, at: u32, known_idx: u32 },
+    Prim2Arg0 { prim: Prim, at: u32, a1: CodeId, env: Env, known_idx: u32 },
+    Prim2Arg1 { prim: Prim, at: u32, a: Val, known_idx: u32 },
+    Succ,
+    ElimNatScrut { node: CodeId, base: CodeId, step: CodeId, env: Env },
+    Fst,
+    Snd,
+    CaseScrut { left: CodeId, right: CodeId, env: Env },
+    ElimScrut { tree: Tree, step: CodeId, env: Env },
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Eval(CodeId, Env),
+    Force(NodeId),
+    Return(Val),
+}
+
 #[cfg(target_pointer_width = "64")]
 const _: () = {
+    assert!(std::mem::size_of::<NodeId>() == 4);
     assert!(std::mem::size_of::<Thunk>() == 4);
     assert!(std::mem::size_of::<Env>() == 4);
     assert!(std::mem::size_of::<EnvNode>() == 8);
@@ -309,13 +348,19 @@ pub struct Machine {
     prim_known: RefCell<Vec<u8>>,
     thunks: RefCell<Vec<State>>,
     envs: RefCell<Vec<EnvNode>>,
+    thunk_len: Cell<usize>,
+    env_len: Cell<usize>,
+    handles: RefCell<Vec<NodeId>>,
+    work: RefCell<Vec<Frame>>,
+    no_compact: Cell<u32>,
+    compact_floor: Cell<usize>,
     next_compact_thunks: Cell<usize>,
     next_compact_envs: Cell<usize>,
     ih_arena: RefCell<Vec<IhCell>>,
     big_nats: RefCell<Vec<u128>>,
     nat_rec_big: RefCell<Vec<(CodeId, Env, u128)>>,
     codes: RefCell<FastMap<usize, CodeId>>,
-    closed: RefCell<FastMap<usize, Thunk>>,
+    closed: RefCell<FastMap<usize, NodeId>>,
     erased: RefCell<FastMap<(usize, usize), CodeId>>,
     /// Terms built while erasing, kept so no address in `erased` is reused.
     kept: RefCell<Vec<Shared<Term>>>,
@@ -325,7 +370,6 @@ pub struct Machine {
     written: Cell<bool>,
     steps: Cell<u64>,
     fuel: Cell<u64>,
-    depth: Cell<u32>,
     /// The definition entered last, for a stuck run's report.
     last: Cell<usize>,
     /// Past half the nesting allowed: how often each definition was the
@@ -384,6 +428,12 @@ impl Session {
                     prim_known: RefCell::default(),
                     thunks: RefCell::new(initial_thunks()),
                     envs: RefCell::new(Vec::with_capacity(256)),
+                    thunk_len: Cell::new((1 + SMALL_NATS) as usize),
+                    env_len: Cell::new(0),
+                    handles: RefCell::new(Vec::with_capacity(64)),
+                    work: RefCell::new(Vec::with_capacity(256)),
+                    no_compact: Cell::new(0),
+                    compact_floor: Cell::new(COMPACT_THRESHOLD),
                     next_compact_thunks: Cell::new(COMPACT_THRESHOLD),
                     next_compact_envs: Cell::new(COMPACT_THRESHOLD),
                     ih_arena: RefCell::default(),
@@ -397,7 +447,6 @@ impl Session {
                     written: Cell::new(false),
                     steps: Cell::new(0),
                     fuel: Cell::new(fuel),
-                    depth: Cell::new(0),
                     last: Cell::new(usize::MAX),
                     deep: RefCell::default(),
                     deepest: (stack / LEVEL) as u32,
@@ -420,10 +469,12 @@ impl Session {
     pub fn run<R: Send + 'static>(&self, psi: GlobalCtx, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
         let (answer, answered) = std::sync::mpsc::channel();
         let job: Job = Box::new(move |machine| {
+            machine.handles.borrow_mut().clear();
+            machine.work.borrow_mut().clear();
+            machine.no_compact.set(0);
             machine.maybe_compact_roots(&mut []);
             machine.psi = psi;
             machine.steps.set(0);
-            machine.depth.set(0);
             machine.last.set(usize::MAX);
             machine.deep.borrow_mut().clear();
             machine.opened.borrow_mut().clear();
@@ -460,27 +511,53 @@ pub fn with_machine<R: Send + 'static>(psi: &GlobalCtx, prims: &Prims, fuel: u64
 }
 
 impl Machine {
-    /// Compact the thunk/env arenas when they exceed [`COMPACT_THRESHOLD`],
-    /// preserving only `roots` plus cached `closed` / `checked` entries and
-    /// updating `roots` in place. Must be called outside any active evaluation
-    /// with every live external [`Thunk`] listed in `roots`.
+    /// Reclaim dead external [`Thunk`] handles outside `roots` and compact the
+    /// thunk/env arenas when they exceed the current compaction threshold.
+    /// Updates `roots` in place so callers such as the host loop retain only
+    /// their live handles across steps.
     pub fn maybe_compact_roots(&self, roots: &mut [Thunk]) {
-        if self.thunks.borrow().len() <= self.next_compact_thunks.get()
-            && self.envs.borrow().len() <= self.next_compact_envs.get()
+        if !roots.is_empty() || !self.handles.borrow().is_empty() {
+            let mut new_handles = Vec::with_capacity(roots.len());
+            {
+                let old_handles = self.handles.borrow();
+                for r in roots.iter_mut() {
+                    let node = old_handles[r.0 as usize];
+                    let idx = new_handles.len() as u32;
+                    new_handles.push(node);
+                    *r = Thunk(idx);
+                }
+            }
+            *self.handles.borrow_mut() = new_handles;
+        }
+        if self.thunk_len.get() <= self.next_compact_thunks.get()
+            && self.env_len.get() <= self.next_compact_envs.get()
         {
             return;
         }
-        self.compact_with_roots(roots);
-        self.next_compact_thunks.set(self.thunks.borrow().len().saturating_mul(2).max(COMPACT_THRESHOLD));
-        self.next_compact_envs.set(self.envs.borrow().len().saturating_mul(2).max(COMPACT_THRESHOLD));
+        let mut step = Step::Return(Val::Unit);
+        self.compact_step(&mut step);
+    }
+
+    #[inline(always)]
+    fn wrap_handle(&self, id: NodeId) -> Thunk {
+        let mut handles = self.handles.borrow_mut();
+        let idx = handles.len() as u32;
+        handles.push(id);
+        Thunk(idx)
+    }
+
+    #[inline(always)]
+    fn unwrap_handle(&self, t: Thunk) -> NodeId {
+        self.handles.borrow()[t.0 as usize]
     }
 
     /// Zero-allocation Cheney copying compaction: writes forwarding pointers
     /// directly into `old_thunks` / `old_envs` and scans `new_thunks` /
     /// `new_envs` linearly in place. Reclaims dead intermediate values with
-    /// zero auxiliary hash tables or worklists.
-    fn compact_with_roots(&self, roots: &mut [Thunk]) {
-        const ENV_FORWARDED: Thunk = Thunk(u32::MAX);
+    /// zero auxiliary hash tables or worklists, tracing `handles`, `work`,
+    /// `step`, `closed`, and `checked`.
+    fn compact_step(&self, step: &mut Step) {
+        const ENV_FORWARDED: NodeId = NodeId(u32::MAX);
 
         let mut old_thunks = std::mem::replace(&mut *self.thunks.borrow_mut(), initial_thunks());
         let mut old_envs = std::mem::take(&mut *self.envs.borrow_mut());
@@ -504,18 +581,18 @@ impl Machine {
         let new_nat_rec_big: &mut Vec<(CodeId, Env, u128)> = &mut new_nat_rec_big_guard;
 
         #[inline(always)]
-        fn copy_thunk(t: Thunk, old_thunks: &mut [State], new_thunks: &mut Vec<State>) -> Thunk {
+        fn copy_node(t: NodeId, old_thunks: &mut [State], new_thunks: &mut Vec<State>) -> NodeId {
             if t.0 <= SMALL_NATS {
                 return t;
             }
             let slot = &mut old_thunks[t.0 as usize];
             if let State::Forwarded(mapped) = *slot {
-                return Thunk(mapped);
+                return NodeId(mapped);
             }
             let id = new_thunks.len() as u32;
             new_thunks.push(*slot);
             *slot = State::Forwarded(id);
-            Thunk(id)
+            NodeId(id)
         }
 
         #[inline(always)]
@@ -551,14 +628,14 @@ impl Machine {
                 }
                 Val::Clo(c, e) => Val::Clo(c, copy_env(e, old_envs, new_envs)),
                 Val::Pair(a, b) => Val::Pair(
-                    copy_thunk(a, old_thunks, new_thunks),
-                    copy_thunk(b, old_thunks, new_thunks),
+                    copy_node(a, old_thunks, new_thunks),
+                    copy_node(b, old_thunks, new_thunks),
                 ),
-                Val::Inl(a) => Val::Inl(copy_thunk(a, old_thunks, new_thunks)),
-                Val::Inr(a) => Val::Inr(copy_thunk(a, old_thunks, new_thunks)),
+                Val::Inl(a) => Val::Inl(copy_node(a, old_thunks, new_thunks)),
+                Val::Inr(a) => Val::Inr(copy_node(a, old_thunks, new_thunks)),
                 Val::Sup(a, b) => Val::Sup(
-                    copy_thunk(a, old_thunks, new_thunks),
-                    copy_thunk(b, old_thunks, new_thunks),
+                    copy_node(a, old_thunks, new_thunks),
+                    copy_node(b, old_thunks, new_thunks),
                 ),
                 Val::Ih(i) => {
                     let old = old_ih[i as usize];
@@ -566,7 +643,7 @@ impl Machine {
                     new_ih.push(IhCell {
                         step: old.step,
                         env: copy_env(old.env, old_envs, new_envs),
-                        children: copy_thunk(old.children, old_thunks, new_thunks),
+                        children: copy_node(old.children, old_thunks, new_thunks),
                         tree: old.tree,
                     });
                     Val::Ih(idx)
@@ -574,14 +651,91 @@ impl Machine {
             }
         };
 
+        let remap_state = |st: State,
+                           old_thunks: &mut [State],
+                           old_envs: &mut [EnvNode],
+                           new_thunks: &mut Vec<State>,
+                           new_envs: &mut Vec<EnvNode>,
+                           new_ih: &mut Vec<IhCell>,
+                           new_big_nats: &mut Vec<u128>,
+                           new_nat_rec_big: &mut Vec<(CodeId, Env, u128)>|
+         -> State {
+            match st {
+                State::Lazy(c, e) => State::Lazy(c, copy_env(e, old_envs, new_envs)),
+                State::Closed(at) => State::Closed(at),
+                State::NatRec(c, e, n) => State::NatRec(c, copy_env(e, old_envs, new_envs), n),
+                State::NatRecBig(i) => {
+                    let (c, e, n) = old_nat_rec_big[i as usize];
+                    let idx = new_nat_rec_big.len() as u32;
+                    new_nat_rec_big.push((c, copy_env(e, old_envs, new_envs), n));
+                    State::NatRecBig(idx)
+                }
+                State::Busy | State::Forwarded(_) => st,
+                State::Done(v) => State::Done(remap_val(
+                    v, old_thunks, old_envs, new_thunks, new_envs, new_ih, new_big_nats,
+                )),
+            }
+        };
+
         let mut scan_t = new_thunks.len();
         let mut scan_e = 0usize;
 
-        for t in roots.iter_mut() {
-            *t = copy_thunk(*t, &mut old_thunks, new_thunks);
+        match step {
+            Step::Eval(_, env) => *env = copy_env(*env, &mut old_envs, new_envs),
+            Step::Force(node) => *node = copy_node(*node, &mut old_thunks, new_thunks),
+            Step::Return(val) => {
+                *val = remap_val(*val, &mut old_thunks, &mut old_envs, new_thunks, new_envs, new_ih, new_big_nats);
+            }
         }
-        for t in self.closed.borrow_mut().values_mut() {
-            *t = copy_thunk(*t, &mut old_thunks, new_thunks);
+        for frame in self.work.borrow_mut().iter_mut() {
+            match frame {
+                Frame::Force { node, prev } => {
+                    *node = copy_node(*node, &mut old_thunks, new_thunks);
+                    *prev = remap_state(
+                        *prev,
+                        &mut old_thunks,
+                        &mut old_envs,
+                        new_thunks,
+                        new_envs,
+                        new_ih,
+                        new_big_nats,
+                        new_nat_rec_big,
+                    );
+                }
+                Frame::AppFun { env, .. }
+                | Frame::IhElim { env, .. }
+                | Frame::Prim2Arg0 { env, .. }
+                | Frame::ElimNatScrut { env, .. }
+                | Frame::CaseScrut { env, .. }
+                | Frame::ElimScrut { env, .. } => {
+                    *env = copy_env(*env, &mut old_envs, new_envs);
+                }
+                Frame::ApplyArg(arg) => {
+                    *arg = copy_node(*arg, &mut old_thunks, new_thunks);
+                }
+                Frame::IhChildFun { env, which, .. } => {
+                    *env = copy_env(*env, &mut old_envs, new_envs);
+                    *which = copy_node(*which, &mut old_thunks, new_thunks);
+                }
+                Frame::IhChildTupleIdx { env, children, .. } => {
+                    *env = copy_env(*env, &mut old_envs, new_envs);
+                    *children = copy_node(*children, &mut old_thunks, new_thunks);
+                }
+                Frame::IhChildTuplePair { env, index, .. } => {
+                    *env = copy_env(*env, &mut old_envs, new_envs);
+                    *index = remap_val(*index, &mut old_thunks, &mut old_envs, new_thunks, new_envs, new_ih, new_big_nats);
+                }
+                Frame::Prim2Arg1 { a, .. } => {
+                    *a = remap_val(*a, &mut old_thunks, &mut old_envs, new_thunks, new_envs, new_ih, new_big_nats);
+                }
+                Frame::Prim1Arg { .. } | Frame::Succ | Frame::Fst | Frame::Snd => {}
+            }
+        }
+        for node in self.handles.borrow_mut().iter_mut() {
+            *node = copy_node(*node, &mut old_thunks, new_thunks);
+        }
+        for node in self.closed.borrow_mut().values_mut() {
+            *node = copy_node(*node, &mut old_thunks, new_thunks);
         }
         for entry in self.checked.borrow_mut().values_mut() {
             if let Some((yes, no)) = entry {
@@ -593,33 +747,35 @@ impl Machine {
         while scan_t < new_thunks.len() || scan_e < new_envs.len() {
             while scan_t < new_thunks.len() {
                 let st = new_thunks[scan_t];
-                let mapped = match st {
-                    State::Lazy(c, e) => State::Lazy(c, copy_env(e, &mut old_envs, new_envs)),
-                    State::Closed(at) => State::Closed(at),
-                    State::NatRec(c, e, n) => State::NatRec(c, copy_env(e, &mut old_envs, new_envs), n),
-                    State::NatRecBig(i) => {
-                        let (c, e, n) = old_nat_rec_big[i as usize];
-                        let idx = new_nat_rec_big.len() as u32;
-                        new_nat_rec_big.push((c, copy_env(e, &mut old_envs, new_envs), n));
-                        State::NatRecBig(idx)
-                    }
-                    State::Busy | State::Forwarded(_) => st,
-                    State::Done(v) => State::Done(remap_val(
-                        v, &mut old_thunks, &mut old_envs, new_thunks, new_envs, new_ih, new_big_nats,
-                    )),
-                };
-                new_thunks[scan_t] = mapped;
+                new_thunks[scan_t] = remap_state(
+                    st,
+                    &mut old_thunks,
+                    &mut old_envs,
+                    new_thunks,
+                    new_envs,
+                    new_ih,
+                    new_big_nats,
+                    new_nat_rec_big,
+                );
                 scan_t += 1;
             }
             while scan_e < new_envs.len() {
                 let node = new_envs[scan_e];
                 new_envs[scan_e] = EnvNode {
-                    value: copy_thunk(node.value, &mut old_thunks, new_thunks),
+                    value: copy_node(node.value, &mut old_thunks, new_thunks),
                     rest: copy_env(node.rest, &mut old_envs, new_envs),
                 };
                 scan_e += 1;
             }
         }
+
+        let live_thunks = new_thunks.len();
+        let live_envs = new_envs.len();
+        let floor = self.compact_floor.get();
+        self.thunk_len.set(live_thunks);
+        self.env_len.set(live_envs);
+        self.next_compact_thunks.set(live_thunks.saturating_mul(2).max(floor));
+        self.next_compact_envs.set(live_envs.saturating_mul(2).max(floor));
     }
 
     /// The position in Ψ of the definition the run entered last: where a
@@ -659,37 +815,41 @@ impl Machine {
     }
 
     #[inline(always)]
-    fn alloc_thunk(&self, state: State) -> Thunk {
+    fn alloc_thunk(&self, state: State) -> NodeId {
         let mut thunks = self.thunks.borrow_mut();
         let id = thunks.len() as u32;
         thunks.push(state);
-        Thunk(id)
+        self.thunk_len.set(thunks.len());
+        NodeId(id)
     }
 
     #[inline(always)]
-    fn push_env(&self, rest: Env, value: Thunk) -> Env {
+    fn push_env(&self, rest: Env, value: NodeId) -> Env {
         let mut envs = self.envs.borrow_mut();
         envs.push(EnvNode { value, rest });
+        self.env_len.set(envs.len());
         Env(envs.len() as u32)
     }
 
     #[inline(always)]
-    fn push_env2(&self, rest: Env, first: Thunk, second: Thunk) -> Env {
+    fn push_env2(&self, rest: Env, first: NodeId, second: NodeId) -> Env {
         let mut envs = self.envs.borrow_mut();
         envs.push(EnvNode { value: first, rest });
         let mid = Env(envs.len() as u32);
         envs.push(EnvNode { value: second, rest: mid });
+        self.env_len.set(envs.len());
         Env(envs.len() as u32)
     }
 
     #[inline(always)]
-    fn push_env3(&self, rest: Env, a: Thunk, b: Thunk, c: Thunk) -> Env {
+    fn push_env3(&self, rest: Env, a: NodeId, b: NodeId, c: NodeId) -> Env {
         let mut envs = self.envs.borrow_mut();
         envs.push(EnvNode { value: a, rest });
         let m1 = Env(envs.len() as u32);
         envs.push(EnvNode { value: b, rest: m1 });
         let m2 = Env(envs.len() as u32);
         envs.push(EnvNode { value: c, rest: m2 });
+        self.env_len.set(envs.len());
         Env(envs.len() as u32)
     }
 
@@ -715,9 +875,9 @@ impl Machine {
     }
 
     #[inline(always)]
-    fn done_nat(&self, n: u128) -> Thunk {
+    fn done_nat(&self, n: u128) -> NodeId {
         if n < u128::from(SMALL_NATS) {
-            Thunk(1 + n as u32)
+            NodeId(1 + n as u32)
         } else {
             let v = self.nat_val(n);
             self.alloc_thunk(State::Done(v))
@@ -725,9 +885,9 @@ impl Machine {
     }
 
     #[inline(always)]
-    fn done_nat_u64(&self, n: u64) -> Thunk {
+    fn done_nat_u64(&self, n: u64) -> NodeId {
         if n < u64::from(SMALL_NATS) {
-            Thunk(1 + n as u32)
+            NodeId(1 + n as u32)
         } else {
             self.alloc_thunk(State::Done(Val::Nat(n)))
         }
@@ -948,7 +1108,7 @@ impl Machine {
     }
 
     #[inline(always)]
-    fn lookup(&self, mut env: Env, mut left: u32) -> Res<Thunk> {
+    fn lookup(&self, mut env: Env, mut left: u32) -> Res<NodeId> {
         let envs = self.envs.borrow();
         loop {
             if env.0 == 0 {
@@ -965,7 +1125,7 @@ impl Machine {
 
     /// `code` in `env`, for when it is read.
     #[inline]
-    fn delay(&self, code: CodeId, env: Env) -> Res<Thunk> {
+    fn delay(&self, code: CodeId, env: Env) -> Res<NodeId> {
         Ok(match self.code_at(code) {
             Code::Var(i) => self.lookup(env, i)?,
             Code::Nat(n) => self.done_nat_u64(n),
@@ -973,7 +1133,7 @@ impl Machine {
                 let n = self.code_big_nats.borrow()[i as usize];
                 self.done_nat(n)
             }
-            Code::Unit => UNIT_THUNK,
+            Code::Unit => UNIT_NODE,
             Code::Lam(body) => self.alloc_thunk(State::Done(Val::Clo(body, env))),
             Code::Global0(at, link) => self.linked_closed(at as usize, link),
             _ => self.alloc_thunk(State::Lazy(code, env)),
@@ -981,7 +1141,7 @@ impl Machine {
     }
 
     #[inline]
-    fn linked_closed(&self, at: usize, link: u32) -> Thunk {
+    fn linked_closed(&self, at: usize, link: u32) -> NodeId {
         if let Some(t) = self.links.borrow()[link as usize].value {
             return t;
         }
@@ -1001,7 +1161,7 @@ impl Machine {
     }
 
     /// A definition of no arguments: one value for the whole run.
-    fn closed(&self, at: usize) -> Thunk {
+    fn closed(&self, at: usize) -> NodeId {
         if let Some(&thunk) = self.closed.borrow().get(&at) {
             return thunk;
         }
@@ -1010,43 +1170,45 @@ impl Machine {
         thunk
     }
 
-    /// The value of a thunk, computed the first time.
-    #[inline]
-    fn force_id(&self, thunk: Thunk) -> Res<Val> {
-        let state = {
-            let mut thunks = self.thunks.borrow_mut();
-            let slot = &mut thunks[thunk.0 as usize];
-            if let State::Done(value) = *slot {
-                return Ok(value);
-            }
-            std::mem::replace(slot, State::Busy)
-        };
-        // A run that stops leaves the thunk as it was: a session's later
-        // runs may read it again.
-        let value = match state {
-            State::Lazy(code, env) => self.eval(code, env),
-            State::Closed(at) => self.body(at as usize).and_then(|body| self.eval(body, Env::EMPTY)),
-            State::NatRec(node, env, n) => self.elim_nat(node, env, u128::from(n)),
-            State::NatRecBig(i) => {
-                let (node, env, n) = self.nat_rec_big.borrow()[i as usize];
-                self.elim_nat(node, env, n)
-            }
-            State::Busy => return stuck("a value that reads itself"),
-            State::Done(_) | State::Forwarded(_) => unreachable!("handled above"),
-        };
-        match value {
-            Ok(value) => {
-                self.thunks.borrow_mut()[thunk.0 as usize] = State::Done(value);
-                Ok(value)
-            }
-            Err(why) => {
-                self.thunks.borrow_mut()[thunk.0 as usize] = state;
-                Err(why)
-            }
+    #[inline(always)]
+    fn push_frame(&self, frame: Frame) -> Res<()> {
+        let mut work = self.work.borrow_mut();
+        let depth = work.len() as u32;
+        if depth >= self.deepest {
+            return stuck("the run nested too deeply");
         }
+        if depth >= self.deepest / 2 {
+            *self.deep.borrow_mut().entry(self.last.get()).or_default() += 1;
+        }
+        work.push(frame);
+        Ok(())
     }
 
-    fn alloc_nat_rec(&self, node: CodeId, env: Env, n: u128) -> Thunk {
+    /// Unwind `self.work` back to `base`, restoring any in-progress thunks to
+    /// their pre-force state so a session's later runs may read them again.
+    #[cold]
+    fn unwind(&self, base: usize, err: Stuck) -> Stuck {
+        let mut work = self.work.borrow_mut();
+        let mut thunks = self.thunks.borrow_mut();
+        while work.len() > base {
+            if let Some(Frame::Force { node, prev }) = work.pop() {
+                thunks[node.0 as usize] = prev;
+            }
+        }
+        err
+    }
+
+    /// The value of an internal thunk node, computed the first time.
+    #[inline]
+    fn force_node(&self, node: NodeId) -> Res<Val> {
+        if let State::Done(value) = self.thunks.borrow()[node.0 as usize] {
+            return Ok(value);
+        }
+        let base = self.work.borrow().len();
+        self.eval_drive(base, Step::Force(node))
+    }
+
+    fn alloc_nat_rec(&self, node: CodeId, env: Env, n: u128) -> NodeId {
         if n <= u64::MAX as u128 {
             self.alloc_thunk(State::NatRec(node, env, n as u64))
         } else {
@@ -1058,24 +1220,16 @@ impl Machine {
         }
     }
 
-    fn elim_nat(&self, node: CodeId, env: Env, n: u128) -> Res<Val> {
+    #[inline]
+    fn elim_nat_step(&self, node: CodeId, env: Env, n: u128) -> Res<(CodeId, Env)> {
         let Code::ElimNat { base, step, .. } = self.code_at(node) else { return stuck("not an elim_Nat") };
         if n == 0 {
-            return self.eval(base, env);
+            return Ok((base, env));
         }
         let prev = n - 1;
         let rec = self.alloc_nat_rec(node, env, prev);
         let next_env = self.push_env2(env, self.done_nat(prev), rec);
-        self.eval(step, next_env)
-    }
-
-    #[inline(always)]
-    fn nat_of(&self, code: CodeId, env: Env) -> Res<u128> {
-        let v = self.eval(code, env)?;
-        match self.val_nat(v) {
-            Some(n) => Ok(n),
-            None => met("a number", v),
-        }
+        Ok((step, next_env))
     }
 
     /// The step of a tree's eliminator at `scrut`, and the environment it
@@ -1093,201 +1247,393 @@ impl Machine {
         Ok((step, self.push_env3(env, label, children, ih)))
     }
 
-    /// The child an induction hypothesis is asked about.
-    fn child(&self, cell: IhCell, which: Thunk) -> Res<Val> {
-        match cell.tree {
-            Tree::Function => match self.force_id(cell.children)? {
-                Val::Clo(body, env) => self.eval(body, self.push_env(env, which)),
-                _ => stuck("a tree's children were expected to be a function"),
-            },
-            Tree::Tuple => {
-                let mut index = self.force_id(which)?;
-                let mut tuple = self.force_id(cell.children)?;
-                loop {
-                    let Val::Pair(first, rest) = tuple else { return stuck("a tree's children were expected to be a tuple") };
-                    match index {
-                        Val::Inl(_) => return self.force_id(first),
-                        Val::Inr(next) => {
-                            index = self.force_id(next)?;
-                            tuple = self.force_id(rest)?;
-                        }
-                        _ => return stuck("a position among a tree's children was expected"),
-                    }
+    /// Prepare to evaluate the definition at `at` applied to `numbers`,
+    /// pushing any excess applications onto `self.work` so evaluation stays
+    /// iterative and compaction-safe.
+    fn enter_written(&self, at: usize, numbers: &[u128]) -> Res<(CodeId, Env)> {
+        self.last.set(at);
+        let taken = match self.psi.reference(at).and_then(|var| self.psi.lookup(var)) {
+            Some((_, GlobalBinding::Tm { ctx, .. })) => ctx.len().min(numbers.len()),
+            _ => 0,
+        };
+        let mut env = Env::EMPTY;
+        for &n in &numbers[..taken] {
+            env = self.push_env(env, self.done_nat(n));
+        }
+        for &n in numbers[taken..].iter().rev() {
+            let arg = self.done_nat(n);
+            self.push_frame(Frame::ApplyArg(arg))?;
+        }
+        Ok((self.body(at)?, env))
+    }
+
+    /// Iterative continuation-machine evaluator. Because every live `NodeId`,
+    /// `Env`, and `Val` resides in `step`, `self.work`, `self.handles`,
+    /// `self.closed`, or `self.checked`, Cheney copying compaction can reclaim
+    /// dead arena entries right in the middle of a long evaluation.
+    fn eval_drive(&self, base: usize, mut step: Step) -> Res<Val> {
+        macro_rules! try_step {
+            ($expr:expr) => {
+                match $expr {
+                    Ok(v) => v,
+                    Err(e) => return Err(self.unwind(base, e)),
                 }
-            }
+            };
         }
-    }
-
-    #[inline]
-    fn eval(&self, code: CodeId, env: Env) -> Res<Val> {
-        let depth = self.depth.get();
-        if depth >= self.deepest {
-            return stuck("the run nested too deeply");
-        }
-        self.depth.set(depth + 1);
-        if depth >= self.deepest / 2 {
-            *self.deep.borrow_mut().entry(self.last.get()).or_default() += 1;
-        }
-        let out = self.eval_loop(code, env);
-        self.depth.set(depth);
-        out
-    }
-
-    fn eval_loop(&self, mut code: CodeId, mut env: Env) -> Res<Val> {
         loop {
-            self.tick()?;
-            match self.code_at(code) {
-                Code::Var(i) => return self.force_id(self.lookup(env, i)?),
-                Code::Lam(body) => return Ok(Val::Clo(body, env)),
-                Code::App(fun, arg) => {
-                    let fun = self.eval(fun, env)?;
-                    let arg = self.delay(arg, env)?;
-                    match fun {
-                        Val::Clo(body, closed) => {
-                            code = body;
-                            env = self.push_env(closed, arg);
+            if self.no_compact.get() == 0
+                && (self.thunk_len.get() > self.next_compact_thunks.get()
+                    || self.env_len.get() > self.next_compact_envs.get())
+            {
+                self.compact_step(&mut step);
+            }
+            match step {
+                Step::Force(node) => {
+                    let prev = {
+                        let mut thunks = self.thunks.borrow_mut();
+                        let slot = &mut thunks[node.0 as usize];
+                        if let State::Done(val) = *slot {
+                            step = Step::Return(val);
+                            continue;
                         }
-                        Val::Ih(ih_idx) => {
-                            let cell = self.ih_arena.borrow()[ih_idx as usize];
-                            let child = self.child(cell, arg)?;
-                            let (next_code, next_env) = self.elim_tree(cell.tree, cell.step, cell.env, child)?;
-                            code = next_code;
-                            env = next_env;
-                        }
-                        other => return met("a function", other),
-                    }
-                }
-                Code::Global0(at, link) => {
-                    return self.force_id(self.linked_closed(at as usize, link));
-                }
-                Code::Global1(at, a0, link) => {
-                    let t0 = self.delay(a0, env)?;
-                    let body = self.linked_body(at as usize, link)?;
-                    self.last.set(at as usize);
-                    code = body;
-                    env = self.push_env(Env::EMPTY, t0);
-                }
-                Code::Global2(at, a0, a1, link) => {
-                    let t0 = self.delay(a0, env)?;
-                    let t1 = self.delay(a1, env)?;
-                    let body = self.linked_body(at as usize, link)?;
-                    self.last.set(at as usize);
-                    code = body;
-                    env = self.push_env2(Env::EMPTY, t0, t1);
-                }
-                Code::GlobalN { at, args_start, args_len, link } => {
-                    let start = args_start as usize;
-                    let end = start + args_len as usize;
-                    let mut callee = Env::EMPTY;
-                    for idx in start..end {
-                        let arg_code = self.code_args.borrow()[idx];
-                        let t = self.delay(arg_code, env)?;
-                        callee = self.push_env(callee, t);
-                    }
-                    let body = self.linked_body(at as usize, link)?;
-                    self.last.set(at as usize);
-                    code = body;
-                    env = callee;
-                }
-                Code::Prim1 { prim, at, a0, known_idx } => {
-                    let mut known = self.prim_known.borrow()[known_idx as usize];
-                    if known == 0 && !self.written.get() {
-                        known = if self.trusted(prim, at as usize)? { 1 } else { 2 };
-                        self.prim_known.borrow_mut()[known_idx as usize] = known;
-                    }
-                    let a = self.nat_of(a0, env)?;
-                    if self.written.get() || known != 1 {
-                        return self.written_at(at as usize, &[a]);
-                    }
-                    return self.prim(prim, at as usize, a, 0);
-                }
-                Code::Prim2 { prim, at, a0, a1, known_idx } => {
-                    let mut known = self.prim_known.borrow()[known_idx as usize];
-                    if known == 0 && !self.written.get() {
-                        known = if self.trusted(prim, at as usize)? { 1 } else { 2 };
-                        self.prim_known.borrow_mut()[known_idx as usize] = known;
-                    }
-                    let a = self.nat_of(a0, env)?;
-                    let b = self.nat_of(a1, env)?;
-                    if self.written.get() || known != 1 {
-                        return self.written_at(at as usize, &[a, b]);
-                    }
-                    return self.prim(prim, at as usize, a, b);
-                }
-                Code::Nat(n) => return Ok(Val::Nat(n)),
-                Code::BigNat(i) => {
-                    let n = self.code_big_nats.borrow()[i as usize];
-                    return Ok(self.nat_val(n));
-                }
-                Code::Succ(pred) => {
-                    return match self.nat_of(pred, env)?.checked_add(1) {
-                        Some(n) => Ok(self.nat_val(n)),
-                        None => stuck("a number past 128 bits"),
+                        std::mem::replace(slot, State::Busy)
                     };
-                }
-                Code::ElimNat { base, step, scrut, owner } => {
-                    self.last.set(owner as usize);
-                    let n = self.nat_of(scrut, env)?;
-                    if n == 0 {
-                        code = base;
-                    } else {
-                        let prev = n - 1;
-                        let rec = self.alloc_nat_rec(code, env, prev);
-                        env = self.push_env2(env, self.done_nat(prev), rec);
-                        code = step;
+                    match prev {
+                        State::Busy => return Err(self.unwind(base, Stuck("a value that reads itself".into()))),
+                        State::Done(_) | State::Forwarded(_) => unreachable!("handled above"),
+                        State::Lazy(code, env) => {
+                            try_step!(self.push_frame(Frame::Force { node, prev }));
+                            step = Step::Eval(code, env);
+                        }
+                        State::Closed(at) => {
+                            try_step!(self.push_frame(Frame::Force { node, prev }));
+                            let body = try_step!(self.body(at as usize));
+                            step = Step::Eval(body, Env::EMPTY);
+                        }
+                        State::NatRec(rec_node, env, n) => {
+                            try_step!(self.push_frame(Frame::Force { node, prev }));
+                            let (next_code, next_env) = try_step!(self.elim_nat_step(rec_node, env, u128::from(n)));
+                            step = Step::Eval(next_code, next_env);
+                        }
+                        State::NatRecBig(i) => {
+                            try_step!(self.push_frame(Frame::Force { node, prev }));
+                            let (rec_node, env, n) = self.nat_rec_big.borrow()[i as usize];
+                            let (next_code, next_env) = try_step!(self.elim_nat_step(rec_node, env, n));
+                            step = Step::Eval(next_code, next_env);
+                        }
                     }
                 }
-                Code::Pair(first, second) => {
-                    return Ok(Val::Pair(self.delay(first, env)?, self.delay(second, env)?));
-                }
-                Code::Fst(pair) => {
-                    return match self.eval(pair, env)? {
-                        Val::Pair(first, _) => self.force_id(first),
-                        other => met("a pair", other),
-                    };
-                }
-                Code::Snd(pair) => {
-                    return match self.eval(pair, env)? {
-                        Val::Pair(_, second) => self.force_id(second),
-                        other => met("a pair", other),
-                    };
-                }
-                Code::Inl(value) => return Ok(Val::Inl(self.delay(value, env)?)),
-                Code::Inr(value) => return Ok(Val::Inr(self.delay(value, env)?)),
-                Code::Case { left, right, scrut } => {
-                    match self.eval(scrut, env)? {
-                        Val::Inl(value) => {
-                            code = left;
-                            env = self.push_env(env, value);
+                Step::Eval(code, env) => {
+                    try_step!(self.tick());
+                    match self.code_at(code) {
+                        Code::Var(i) => {
+                            let node = try_step!(self.lookup(env, i));
+                            step = Step::Force(node);
                         }
-                        Val::Inr(value) => {
-                            code = right;
-                            env = self.push_env(env, value);
+                        Code::Lam(body) => {
+                            step = Step::Return(Val::Clo(body, env));
                         }
-                        other => return met("a sum", other),
+                        Code::App(fun, arg) => {
+                            try_step!(self.push_frame(Frame::AppFun { arg, env }));
+                            step = Step::Eval(fun, env);
+                        }
+                        Code::Global0(at, link) => {
+                            step = Step::Force(self.linked_closed(at as usize, link));
+                        }
+                        Code::Global1(at, a0, link) => {
+                            let t0 = try_step!(self.delay(a0, env));
+                            let body = try_step!(self.linked_body(at as usize, link));
+                            self.last.set(at as usize);
+                            step = Step::Eval(body, self.push_env(Env::EMPTY, t0));
+                        }
+                        Code::Global2(at, a0, a1, link) => {
+                            let t0 = try_step!(self.delay(a0, env));
+                            let t1 = try_step!(self.delay(a1, env));
+                            let body = try_step!(self.linked_body(at as usize, link));
+                            self.last.set(at as usize);
+                            step = Step::Eval(body, self.push_env2(Env::EMPTY, t0, t1));
+                        }
+                        Code::GlobalN { at, args_start, args_len, link } => {
+                            let start = args_start as usize;
+                            let end = start + args_len as usize;
+                            let mut callee = Env::EMPTY;
+                            for idx in start..end {
+                                let arg_code = self.code_args.borrow()[idx];
+                                let t = try_step!(self.delay(arg_code, env));
+                                callee = self.push_env(callee, t);
+                            }
+                            let body = try_step!(self.linked_body(at as usize, link));
+                            self.last.set(at as usize);
+                            step = Step::Eval(body, callee);
+                        }
+                        Code::Prim1 { prim, at, a0, known_idx } => {
+                            let known = self.prim_known.borrow()[known_idx as usize];
+                            if known == 0 && !self.written.get() {
+                                let ok = try_step!(self.trusted(prim, at as usize));
+                                self.prim_known.borrow_mut()[known_idx as usize] = if ok { 1 } else { 2 };
+                            }
+                            try_step!(self.push_frame(Frame::Prim1Arg { prim, at, known_idx }));
+                            step = Step::Eval(a0, env);
+                        }
+                        Code::Prim2 { prim, at, a0, a1, known_idx } => {
+                            let known = self.prim_known.borrow()[known_idx as usize];
+                            if known == 0 && !self.written.get() {
+                                let ok = try_step!(self.trusted(prim, at as usize));
+                                self.prim_known.borrow_mut()[known_idx as usize] = if ok { 1 } else { 2 };
+                            }
+                            try_step!(self.push_frame(Frame::Prim2Arg0 { prim, at, a1, env, known_idx }));
+                            step = Step::Eval(a0, env);
+                        }
+                        Code::Nat(n) => {
+                            step = Step::Return(Val::Nat(n));
+                        }
+                        Code::BigNat(i) => {
+                            let n = self.code_big_nats.borrow()[i as usize];
+                            step = Step::Return(self.nat_val(n));
+                        }
+                        Code::Succ(pred) => {
+                            try_step!(self.push_frame(Frame::Succ));
+                            step = Step::Eval(pred, env);
+                        }
+                        Code::ElimNat { base: nat_base, step: nat_step, scrut, owner } => {
+                            self.last.set(owner as usize);
+                            try_step!(self.push_frame(Frame::ElimNatScrut {
+                                node: code,
+                                base: nat_base,
+                                step: nat_step,
+                                env,
+                            }));
+                            step = Step::Eval(scrut, env);
+                        }
+                        Code::Pair(first, second) => {
+                            let a = try_step!(self.delay(first, env));
+                            let b = try_step!(self.delay(second, env));
+                            step = Step::Return(Val::Pair(a, b));
+                        }
+                        Code::Fst(pair) => {
+                            try_step!(self.push_frame(Frame::Fst));
+                            step = Step::Eval(pair, env);
+                        }
+                        Code::Snd(pair) => {
+                            try_step!(self.push_frame(Frame::Snd));
+                            step = Step::Eval(pair, env);
+                        }
+                        Code::Inl(value) => {
+                            let v = try_step!(self.delay(value, env));
+                            step = Step::Return(Val::Inl(v));
+                        }
+                        Code::Inr(value) => {
+                            let v = try_step!(self.delay(value, env));
+                            step = Step::Return(Val::Inr(v));
+                        }
+                        Code::Case { left, right, scrut } => {
+                            try_step!(self.push_frame(Frame::CaseScrut { left, right, env }));
+                            step = Step::Eval(scrut, env);
+                        }
+                        Code::Sup(label, children) => {
+                            let l = try_step!(self.delay(label, env));
+                            let c = try_step!(self.delay(children, env));
+                            step = Step::Return(Val::Sup(l, c));
+                        }
+                        Code::Elim { tree, step: tree_step, scrut, owner } => {
+                            self.last.set(owner as usize);
+                            try_step!(self.push_frame(Frame::ElimScrut { tree, step: tree_step, env }));
+                            step = Step::Eval(scrut, env);
+                        }
+                        Code::Let { bound, body } => {
+                            let val = try_step!(self.delay(bound, env));
+                            step = Step::Eval(body, self.push_env(env, val));
+                        }
+                        Code::Opened(at, proof) => {
+                            self.opened.borrow_mut().insert(at as usize);
+                            step = Step::Eval(proof, env);
+                        }
+                        Code::Unit => {
+                            step = Step::Return(Val::Unit);
+                        }
+                        Code::Stuck(why) => {
+                            return Err(self.unwind(base, Stuck(why.into())));
+                        }
                     }
                 }
-                Code::Sup(label, children) => {
-                    return Ok(Val::Sup(self.delay(label, env)?, self.delay(children, env)?));
+                Step::Return(val) => {
+                    let frame = {
+                        let mut work = self.work.borrow_mut();
+                        if work.len() == base {
+                            return Ok(val);
+                        }
+                        work.pop().unwrap()
+                    };
+                    match frame {
+                        Frame::Force { node, .. } => {
+                            self.thunks.borrow_mut()[node.0 as usize] = State::Done(val);
+                        }
+                        Frame::AppFun { arg, env } => {
+                            let arg_node = try_step!(self.delay(arg, env));
+                            match val {
+                                Val::Clo(body, closed) => {
+                                    step = Step::Eval(body, self.push_env(closed, arg_node));
+                                }
+                                Val::Ih(ih_idx) => {
+                                    let cell = self.ih_arena.borrow()[ih_idx as usize];
+                                    match cell.tree {
+                                        Tree::Function => {
+                                            try_step!(self.push_frame(Frame::IhChildFun {
+                                                step: cell.step,
+                                                env: cell.env,
+                                                which: arg_node,
+                                            }));
+                                            step = Step::Force(cell.children);
+                                        }
+                                        Tree::Tuple => {
+                                            try_step!(self.push_frame(Frame::IhChildTupleIdx {
+                                                step: cell.step,
+                                                env: cell.env,
+                                                children: cell.children,
+                                            }));
+                                            step = Step::Force(arg_node);
+                                        }
+                                    }
+                                }
+                                other => try_step!(met("a function", other)),
+                            }
+                        }
+                        Frame::ApplyArg(arg_node) => match val {
+                            Val::Clo(body, closed) => {
+                                step = Step::Eval(body, self.push_env(closed, arg_node));
+                            }
+                            _ => try_step!(stuck("a function was expected")),
+                        },
+                        Frame::IhChildFun { step: ih_step, env, which } => match val {
+                            Val::Clo(body, closed) => {
+                                try_step!(self.push_frame(Frame::IhElim {
+                                    tree: Tree::Function,
+                                    step: ih_step,
+                                    env,
+                                }));
+                                step = Step::Eval(body, self.push_env(closed, which));
+                            }
+                            _ => try_step!(stuck("a tree's children were expected to be a function")),
+                        },
+                        Frame::IhChildTupleIdx { step: ih_step, env, children } => {
+                            try_step!(self.push_frame(Frame::IhChildTuplePair {
+                                step: ih_step,
+                                env,
+                                index: val,
+                            }));
+                            step = Step::Force(children);
+                        }
+                        Frame::IhChildTuplePair { step: ih_step, env, index } => {
+                            let Val::Pair(first, rest) = val else {
+                                try_step!(stuck("a tree's children were expected to be a tuple"));
+                                unreachable!()
+                            };
+                            match index {
+                                Val::Inl(_) => {
+                                    try_step!(self.push_frame(Frame::IhElim {
+                                        tree: Tree::Tuple,
+                                        step: ih_step,
+                                        env,
+                                    }));
+                                    step = Step::Force(first);
+                                }
+                                Val::Inr(next) => {
+                                    try_step!(self.push_frame(Frame::IhChildTupleIdx {
+                                        step: ih_step,
+                                        env,
+                                        children: rest,
+                                    }));
+                                    step = Step::Force(next);
+                                }
+                                _ => try_step!(stuck("a position among a tree's children was expected")),
+                            }
+                        }
+                        Frame::IhElim { tree, step: ih_step, env } => {
+                            let (next_code, next_env) = try_step!(self.elim_tree(tree, ih_step, env, val));
+                            step = Step::Eval(next_code, next_env);
+                        }
+                        Frame::Prim1Arg { prim, at, known_idx } => {
+                            let a = match self.val_nat(val) {
+                                Some(n) => n,
+                                None => try_step!(met("a number", val)),
+                            };
+                            let known = self.prim_known.borrow()[known_idx as usize];
+                            if self.written.get() || known != 1 {
+                                let (next_code, next_env) = try_step!(self.enter_written(at as usize, &[a]));
+                                step = Step::Eval(next_code, next_env);
+                            } else {
+                                step = Step::Return(try_step!(self.prim(prim, at as usize, a, 0)));
+                            }
+                        }
+                        Frame::Prim2Arg0 { prim, at, a1, env, known_idx } => {
+                            if self.val_nat(val).is_none() {
+                                try_step!(met("a number", val));
+                            }
+                            try_step!(self.push_frame(Frame::Prim2Arg1 {
+                                prim,
+                                at,
+                                a: val,
+                                known_idx,
+                            }));
+                            step = Step::Eval(a1, env);
+                        }
+                        Frame::Prim2Arg1 { prim, at, a, known_idx } => {
+                            let a = self.val_nat(a).expect("checked in Prim2Arg0");
+                            let b = match self.val_nat(val) {
+                                Some(n) => n,
+                                None => try_step!(met("a number", val)),
+                            };
+                            let known = self.prim_known.borrow()[known_idx as usize];
+                            if self.written.get() || known != 1 {
+                                let (next_code, next_env) = try_step!(self.enter_written(at as usize, &[a, b]));
+                                step = Step::Eval(next_code, next_env);
+                            } else {
+                                step = Step::Return(try_step!(self.prim(prim, at as usize, a, b)));
+                            }
+                        }
+                        Frame::Succ => {
+                            let n = match self.val_nat(val) {
+                                Some(n) => n,
+                                None => try_step!(met("a number", val)),
+                            };
+                            match n.checked_add(1) {
+                                Some(next) => step = Step::Return(self.nat_val(next)),
+                                None => try_step!(stuck("a number past 128 bits")),
+                            }
+                        }
+                        Frame::ElimNatScrut { node, base: nat_base, step: nat_step, env } => {
+                            let n = match self.val_nat(val) {
+                                Some(n) => n,
+                                None => try_step!(met("a number", val)),
+                            };
+                            if n == 0 {
+                                step = Step::Eval(nat_base, env);
+                            } else {
+                                let prev = n - 1;
+                                let rec = self.alloc_nat_rec(node, env, prev);
+                                let next_env = self.push_env2(env, self.done_nat(prev), rec);
+                                step = Step::Eval(nat_step, next_env);
+                            }
+                        }
+                        Frame::Fst => match val {
+                            Val::Pair(first, _) => step = Step::Force(first),
+                            other => try_step!(met("a pair", other)),
+                        },
+                        Frame::Snd => match val {
+                            Val::Pair(_, second) => step = Step::Force(second),
+                            other => try_step!(met("a pair", other)),
+                        },
+                        Frame::CaseScrut { left, right, env } => match val {
+                            Val::Inl(value) => step = Step::Eval(left, self.push_env(env, value)),
+                            Val::Inr(value) => step = Step::Eval(right, self.push_env(env, value)),
+                            other => try_step!(met("a sum", other)),
+                        },
+                        Frame::ElimScrut { tree, step: tree_step, env } => {
+                            let (next_code, next_env) = try_step!(self.elim_tree(tree, tree_step, env, val));
+                            step = Step::Eval(next_code, next_env);
+                        }
+                    }
                 }
-                Code::Elim { tree, step, scrut, owner } => {
-                    self.last.set(owner as usize);
-                    let scrut = self.eval(scrut, env)?;
-                    let (next_code, next_env) = self.elim_tree(tree, step, env, scrut)?;
-                    code = next_code;
-                    env = next_env;
-                }
-                Code::Let { bound, body } => {
-                    let val = self.delay(bound, env)?;
-                    code = body;
-                    env = self.push_env(env, val);
-                }
-                Code::Opened(at, proof) => {
-                    self.opened.borrow_mut().insert(at as usize);
-                    code = proof;
-                }
-                Code::Unit => return Ok(Val::Unit),
-                Code::Stuck(why) => return stuck(why),
             }
         }
     }
@@ -1305,21 +1651,12 @@ impl Machine {
     /// A definition's body at numbers: as many as its context has are its
     /// environment, and it is applied to the rest.
     fn written_at(&self, at: usize, numbers: &[u128]) -> Res<Val> {
-        self.last.set(at);
-        let taken = match self.psi.reference(at).and_then(|var| self.psi.lookup(var)) {
-            Some((_, GlobalBinding::Tm { ctx, .. })) => ctx.len().min(numbers.len()),
-            _ => 0,
+        let base = self.work.borrow().len();
+        let (code, env) = match self.enter_written(at, numbers) {
+            Ok(pair) => pair,
+            Err(e) => return Err(self.unwind(base, e)),
         };
-        let mut env = Env::EMPTY;
-        for &n in &numbers[..taken] {
-            env = self.push_env(env, self.done_nat(n));
-        }
-        let mut value = self.eval(self.body(at)?, env)?;
-        for &n in &numbers[taken..] {
-            let Val::Clo(body, closed) = value else { return stuck("a function was expected") };
-            value = self.eval(body, self.push_env(closed, self.done_nat(n)))?;
-        }
-        Ok(value)
+        self.eval_drive(base, Step::Eval(code, env))
     }
 
     /// Whether two values are the same data, read to the bottom: only for
@@ -1329,8 +1666,8 @@ impl Machine {
             return Ok(false);
         }
         *budget -= 1;
-        let both = |x: Thunk, y: Thunk, budget: &mut u32| -> Res<bool> {
-            self.alike(self.force_id(x)?, self.force_id(y)?, budget)
+        let both = |x: NodeId, y: NodeId, budget: &mut u32| -> Res<bool> {
+            self.alike(self.force_node(x)?, self.force_node(y)?, budget)
         };
         Ok(match (a, b) {
             (Val::Nat(x), Val::Nat(y)) => x == y,
@@ -1353,6 +1690,15 @@ impl Machine {
         if let Some(known) = self.checked.borrow().get(&at) {
             return Ok(known.is_some());
         }
+        // Hold compaction off while `yes`/`no` live on the Rust stack during
+        // the 9 small-number sample evaluations.
+        self.no_compact.set(self.no_compact.get() + 1);
+        let res = self.trusted_inner(prim, at);
+        self.no_compact.set(self.no_compact.get() - 1);
+        res
+    }
+
+    fn trusted_inner(&self, prim: Prim, at: usize) -> Res<bool> {
         // While it is being compared, the definition runs as written.
         self.checked.borrow_mut().insert(at, None);
         const SAMPLES: [(u128, u128); 9] = [(0, 0), (0, 1), (1, 0), (1, 1), (3, 2), (2, 5), (7, 7), (12, 4), (9, 10)];
@@ -1409,30 +1755,34 @@ impl Machine {
 
     /// The definition at position `at` of Ψ, taking no arguments.
     pub fn global(&self, at: usize) -> Thunk {
-        self.closed(at)
+        self.wrap_handle(self.closed(at))
     }
 
     /// A closed term of Ψ (one built at Ψ's full length, as an elaborator
     /// builds a call), to be computed when read.
     pub fn term(&self, t: Term) -> Thunk {
         let code = self.erase_built(t, self.psi.bindings.len());
-        self.alloc_thunk(State::Lazy(code, Env::EMPTY))
+        let id = self.alloc_thunk(State::Lazy(code, Env::EMPTY));
+        self.wrap_handle(id)
     }
 
     /// `fun` applied to `arg`, computed when read.
     pub fn apply(&self, fun: &Thunk, arg: &Thunk) -> Thunk {
-        let env = self.push_env2(Env::EMPTY, *fun, *arg);
-        self.alloc_thunk(State::Lazy(APPLY_CODE_ID, env))
+        let f = self.unwrap_handle(*fun);
+        let a = self.unwrap_handle(*arg);
+        let env = self.push_env2(Env::EMPTY, f, a);
+        let id = self.alloc_thunk(State::Lazy(APPLY_CODE_ID, env));
+        self.wrap_handle(id)
     }
 
     /// A number as a value.
     pub fn number(&self, n: u64) -> Thunk {
-        self.done_nat_u64(n)
+        self.wrap_handle(self.done_nat_u64(n))
     }
 
     /// A number, where it fits a word.
     pub fn nat(&self, thunk: &Thunk) -> Res<u64> {
-        let v = self.force_id(*thunk)?;
+        let v = self.force_node(self.unwrap_handle(*thunk))?;
         match self.val_nat(v) {
             Some(n) => u64::try_from(n).or_else(|_| stuck("a numeral past 64 bits")),
             None => stuck("a Nat that is not a numeral"),
@@ -1442,33 +1792,50 @@ impl Machine {
     /// A tuple's components: a chain of pairs ended by `⟨⟩`.
     pub fn spine(&self, thunk: &Thunk) -> Res<Vec<Thunk>> {
         let mut out = Vec::new();
-        let mut value = self.force_id(*thunk)?;
-        loop {
-            match value {
-                Val::Unit => return Ok(out),
-                Val::Pair(first, rest) => {
-                    out.push(first);
-                    value = self.force_id(rest)?;
+        let mut cur = *thunk;
+        // Allocate one temporary handle slot for `cur` so mid-spine compaction
+        // updates both `out` and `cur` without leaking handles.
+        let cursor = self.wrap_handle(self.unwrap_handle(cur));
+        cur = cursor;
+        let res = loop {
+            match self.force_node(self.unwrap_handle(cur)) {
+                Ok(Val::Unit) => break Ok(out),
+                Ok(Val::Pair(first, rest)) => {
+                    out.push(self.wrap_handle(first));
+                    self.handles.borrow_mut()[cursor.0 as usize] = rest;
                 }
-                _ => return stuck("a tuple that is not a pair chain"),
+                Ok(_) => break stuck("a tuple that is not a pair chain"),
+                Err(e) => break Err(e),
             }
-        }
+        };
+        res
     }
 
     /// `(constructor index, fields, recursive children)` of a value of a
     /// two-constructor inductive, as the elaborator lowers one.
     pub fn ctor(&self, thunk: &Thunk) -> Res<(usize, Vec<Thunk>, Vec<Thunk>)> {
-        let (label, children) = match self.force_id(*thunk)? {
-            Val::Sup(label, children) => (self.force_id(label)?, self.spine(&children)?),
-            other => (other, vec![]),
-        };
-        let (index, payload) = match label {
-            Val::Inl(payload) => (0, payload),
-            Val::Inr(payload) => (1, payload),
+        let (index, payload_h, children) = match self.force_node(self.unwrap_handle(*thunk))? {
+            Val::Sup(label, children) => {
+                let children_h = self.wrap_handle(children);
+                let label_h = self.wrap_handle(label);
+                let (index, payload) = match self.force_node(self.unwrap_handle(label_h))? {
+                    Val::Inl(payload) => (0, payload),
+                    Val::Inr(payload) => (1, payload),
+                    _ => return stuck("a value that is not a constructor"),
+                };
+                let payload_h = self.wrap_handle(payload);
+                let kids = self.spine(&children_h)?;
+                (index, payload_h, kids)
+            }
+            Val::Inl(payload) => (0, self.wrap_handle(payload), vec![]),
+            Val::Inr(payload) => (1, self.wrap_handle(payload), vec![]),
             _ => return stuck("a value that is not a constructor"),
         };
-        let Val::Pair(_, fields) = self.force_id(payload)? else { return stuck("a constructor payload that is not a pair") };
-        Ok((index, self.spine(&fields)?, children))
+        let Val::Pair(_, fields) = self.force_node(self.unwrap_handle(payload_h))? else {
+            return stuck("a constructor payload that is not a pair");
+        };
+        let fields_h = self.wrap_handle(fields);
+        Ok((index, self.spine(&fields_h)?, children))
     }
 }
 
@@ -1561,7 +1928,7 @@ mod tests {
             let big_val = (u64::MAX as u128) + 2;
             let big = m.term(Term::Succ(rt(Term::Succ(rt(nat_lit(u64::MAX))))));
             // Force `big` before compaction so `Val::BigNat` is stored in `big_nats`.
-            assert_eq!(m.force_id(big).ok().and_then(|v| m.val_nat(v)), Some(big_val));
+            assert_eq!(m.force_node(m.unwrap_handle(big)).ok().and_then(|v| m.val_nat(v)), Some(big_val));
             let applied = m.apply(&g1, &g0);
             let shared = m.term(pair(
                 Term::GlobalTm {
@@ -1587,7 +1954,8 @@ mod tests {
             assert!(envs_before >= 2_000);
 
             let mut roots = [g0, g1, big, applied, shared];
-            m.compact_with_roots(&mut roots);
+            m.next_compact_thunks.set(0);
+            m.maybe_compact_roots(&mut roots);
 
             let thunks_after = m.thunks.borrow().len();
             let envs_after = m.envs.borrow().len();
@@ -1597,14 +1965,108 @@ mod tests {
             let [g0, g1, big, applied, shared] = roots;
             assert_eq!(m.nat(&g0), Ok(42));
             assert_eq!(m.nat(&applied), Ok(43));
-            assert_eq!(m.force_id(big).ok().and_then(|v| m.val_nat(v)), Some(big_val));
-            let Val::Pair(a, b) = m.force_id(shared).unwrap() else { panic!("expected pair") };
+            assert_eq!(m.force_node(m.unwrap_handle(big)).ok().and_then(|v| m.val_nat(v)), Some(big_val));
+            let Val::Pair(a, b) = m.force_node(m.unwrap_handle(shared)).unwrap() else { panic!("expected pair") };
+            let a = m.wrap_handle(a);
+            let b = m.wrap_handle(b);
             assert_eq!(m.nat(&a), Ok(42));
             assert_eq!(m.nat(&b), Ok(43));
 
             // Calling `g1` again after compaction still works through cleared links.
             let again = m.apply(&g1, &m.number(100));
             assert_eq!(m.nat(&again), Ok(101));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn mid_evaluation_compaction_bounds_arena_in_long_loop() {
+        // Strict tail-accumulating loop:
+        // `elim_Nat(n, λacc. acc, λ_ ih acc. elim_Nat(acc, ih 1, λp _. ih (Succ (Succ p)))) 10`
+        // forces `acc` before each recursive call so live memory stays O(1)
+        // while allocating hundreds of thousands of intermediate thunks/envs
+        // inside a single `eval_drive` call.
+        let psi = GlobalCtx::new(vec![]);
+        with_machine(&psi, &Prims::new(), 5_000_000, |m| {
+            let n = 40_000u64;
+            let base = lam(Term::Var(LocalVar(0)));
+            let step = lam(Term::ElimNat {
+                level: z(),
+                motive: rty(Type::Nat),
+                // Inside `step`: Var(0) = acc, Var(1) = ih, Var(2) = prev.
+                base: rt(app(Term::Var(LocalVar(1)), nat_lit(1))),
+                // Inside inner step: Var(0) = inner_ih, Var(1) = p, Var(2) = acc, Var(3) = ih.
+                step: rt(app(
+                    Term::Var(LocalVar(3)),
+                    Term::Succ(rt(Term::Succ(rt(Term::Var(LocalVar(1)))))),
+                )),
+                scrut: rt(Term::Var(LocalVar(0))),
+            });
+            let elim = Term::ElimNat {
+                level: z(),
+                motive: rty(Type::Pi {
+                    dom_level: z(),
+                    cod_level: z(),
+                    dom: rty(Type::Nat),
+                    cod: rty(Type::Nat),
+                }),
+                base: rt(base),
+                step: rt(step),
+                scrut: rt(nat_lit(n)),
+            };
+            let outer = m.term(nat_lit(777));
+            let expr = m.term(app(elim, nat_lit(10)));
+            // Force frequent mid-evaluation compaction.
+            m.compact_floor.set(2_000);
+            m.next_compact_thunks.set(2_000);
+            m.next_compact_envs.set(2_000);
+
+            assert_eq!(m.nat(&expr), Ok(n + 10));
+            // External handle created before mid-evaluation compaction stays valid.
+            assert_eq!(m.nat(&outer), Ok(777));
+            // Arena stayed bounded across dozens of mid-evaluation Cheney cycles.
+            assert!(
+                m.thunks.borrow().len() < 4_000,
+                "mid-evaluation compaction did not bound thunks: {}",
+                m.thunks.borrow().len()
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn prim_trust_check_applies_curried_body() {
+        // Global 0: curried `Nat::add = λa. λb. elim_Nat(a, b, λ_ ih. Succ ih)`
+        // with an empty local context, exercising `written_at` pushing `ApplyArg`
+        // frames during `trusted()` verification.
+        let empty_ctx = LocalCtx { base: CtxBase::Nil, entries: Vec::new().into() };
+        let add_body = lam(lam(Term::ElimNat {
+            level: z(),
+            motive: rty(Type::Nat),
+            base: rt(Term::Var(LocalVar(0))),
+            step: rt(Term::Succ(rt(Term::Var(LocalVar(0))))),
+            scrut: rt(Term::Var(LocalVar(1))),
+        }));
+        let psi = GlobalCtx::new(vec![GlobalBinding::Tm {
+            ctx: empty_ctx,
+            layer: Layer::Code,
+            ty: rty(Type::Nat),
+            level: z(),
+            body: Some(rt(add_body)),
+        }]);
+        let mut prims = Prims::new();
+        prims.insert(0, Prim::Add);
+
+        with_machine(&psi, &prims, 10_000, |m| {
+            let add_g = Term::GlobalTm {
+                var: GlobalVar::constant(0),
+                subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] },
+            };
+            // Large operands that would blow past 10_000 fuel if `Prim::Add`
+            // were not recognized as trusted.
+            let call = m.term(app(app(add_g, nat_lit(1_000_000)), nat_lit(2_000_000)));
+            assert_eq!(m.nat(&call), Ok(3_000_000));
+            assert!(m.work.borrow().is_empty(), "work stack leaked frames after trusted()");
         })
         .unwrap();
     }
