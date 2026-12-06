@@ -26,7 +26,7 @@ pub mod module_image;
 pub mod sha256;
 pub mod store;
 
-use merkle::Hash;
+use merkle::{Hash, PrefixSlot};
 use store::Store;
 
 /// A fingerprint of the kernel's source, computed by `build.rs` over
@@ -143,22 +143,21 @@ struct Shared {
     counts: Counts,
     /// Cross-run and cross-worker cache of pure (assumption-free) Ψ interface-hash
     /// prefixes, keyed by `GlobalMark`. Lets resident edits and parallel workers
-    /// recover thousands of dependency binding hashes in O(chunks) via `Rc::ptr_eq`
+    /// recover materialized dependency binding hashes in O(chunks) via lineage IDs
     /// instead of re-walking the Merkle DAG from binding 0.
-    worlds: Vec<(heather_kernel::term::GlobalMark, Arc<Vec<Option<Hash>>>)>,
+    worlds: Vec<(heather_kernel::term::GlobalMark, Arc<Vec<PrefixSlot>>)>,
 }
 
 /// How many shared assumption-free Ψ prefixes `Shared::worlds` retains.
 /// Each entry holds a lightweight `GlobalMark` (chunk/slot IDs only, no
-/// `GlobalBinding` retention) plus its `Vec<Option<Hash>>` prefix, bounded
+/// `GlobalBinding` retention) plus its `Vec<PrefixSlot>` prefix, bounded
 /// with LRU promotion.
 const SHARED_WORLDS: usize = 12;
 
 #[derive(Default)]
 struct PrefixState {
-    /// Interface hash per Ψ binding, in binding order. `None` is a poisoned
-    /// binding (`merkle::Prefix`).
-    prefix: Vec<Option<Hash>>,
+    /// Lazily-materialized interface hash per Ψ binding, in binding order.
+    prefix: Vec<PrefixSlot>,
     /// True once `assumption()` has recorded an assumption-domain hash in `prefix`;
     /// such worlds are never published to `Shared::worlds`.
     has_assumptions: bool,
@@ -188,10 +187,12 @@ struct PrefixState {
     open: BTreeMap<usize, Vec<OpenQuestion>>,
     /// Prefixes of other Ψs this gate was asked about lately, most recent
     /// last, each with the mark of the Ψ it describes in full.
-    worlds: Vec<(heather_kernel::term::GlobalMark, Vec<Option<Hash>>)>,
+    worlds: Vec<(heather_kernel::term::GlobalMark, Vec<PrefixSlot>)>,
     /// Cross-declaration Merkle node-digest memo for the current `prefix`;
     /// cleared whenever `prefix` is truncated, replaced, or switched.
     digests: merkle::DigestMemo,
+    /// Count of lazily materialized slots since the last publish to `Shared::worlds`.
+    newly_materialized: usize,
 }
 
 /// How many other Ψs' prefixes [`PrefixState::worlds`] keeps.
@@ -278,7 +279,7 @@ impl Cache {
     /// The interface hashes this cache has computed, in Ψ order. Test-facing:
     /// it is how the statement-vs-proof tests observe what moved.
     pub fn interface_hashes(&self) -> Vec<Option<Hash>> {
-        self.local.lock().unwrap().prefix.clone()
+        self.local.lock().unwrap().prefix.iter().map(|s| s.to_option()).collect()
     }
 
     /// Every check key recorded, in sorted order. Test-facing, same reason.
@@ -348,6 +349,7 @@ impl Cache {
         local.open.clear();
         local.worlds.clear();
         local.digests.clear();
+        local.newly_materialized = 0;
     }
 }
 
@@ -457,44 +459,57 @@ impl PrefixState {
             self.open.split_off(&(common + 1));
             self.digests.clear();
         }
-        let hashed_start = self.prefix.len();
+        // Extend lazily: bindings past `common` start as `Uncomputed` and are
+        // materialized on demand only when a walked declaration actually
+        // references them.
         while self.prefix.len() < psi.bindings.len() {
             let i = self.prefix.len();
-            let h = match (self.pending.take(), self.statement.take()) {
+            let slot = match (self.pending.take(), self.statement.take()) {
                 // A variable of Ψ is nothing a key may mention: the walk
                 // reads a free reference as a constant (`merkle`'s module
                 // docs), and a binding past the signature is poison to
                 // whatever does name it.
-                _ if i >= psi.consts() => None,
-                (Some((idx, h)), _) if idx == i => h,
-                (_, Some((idx, b, h))) if idx == i && b == psi.bindings[i] => h,
-                _ => merkle::interface_hash_memo(&self.prefix, &psi.bindings[i], &mut self.digests),
+                _ if i >= psi.consts() => PrefixSlot::Poison,
+                (Some((idx, h)), _) if idx == i => PrefixSlot::from_option(h),
+                (_, Some((idx, b, h))) if idx == i && b == psi.bindings[i] => PrefixSlot::from_option(h),
+                _ => PrefixSlot::Uncomputed,
             };
-            self.prefix.push(h);
+            self.prefix.push(slot);
         }
         self.pending = None;
         self.statement = None;
-        let mark = psi.bindings.mark();
-        let newly_hashed = self.prefix.len().saturating_sub(hashed_start);
-        if !self.has_assumptions
-            && newly_hashed >= 16
-            && psi.consts() == psi.bindings.len()
+        self.mark = Some(psi.bindings.mark());
+    }
+
+    /// Publish newly materialized slots into `Shared::worlds` so sibling
+    /// workers and later forks inherit them without re-hashing.
+    fn maybe_publish_shared(&mut self, psi: &GlobalCtx, shared: &Mutex<Shared>) {
+        if self.has_assumptions
+            || self.newly_materialized < 16
+            || psi.consts() != psi.bindings.len()
         {
-            let snap = Arc::new(self.prefix.clone());
-            let mut guard = shared.lock().unwrap();
-            // Replace any existing entry that is a strict prefix of this world,
-            // or that this world extends along the same chunks.
-            if let Some(pos) = guard.worlds.iter().position(|(m, p)| {
-                p.len() <= snap.len() && psi.bindings.common_shared_prefix(m) == p.len()
-            }) {
-                guard.worlds.remove(pos);
-            }
-            guard.worlds.push((mark.clone(), snap));
-            if guard.worlds.len() > SHARED_WORLDS {
-                guard.worlds.remove(0);
+            return;
+        }
+        let Some(mark) = self.mark.clone() else {
+            return;
+        };
+        let mut snap = self.prefix.clone();
+        let mut guard = shared.lock().unwrap();
+        if let Some(pos) = guard.worlds.iter().position(|(m, p)| {
+            p.len() <= snap.len() && psi.bindings.common_shared_prefix(m) == p.len()
+        }) {
+            let (_, prev) = guard.worlds.remove(pos);
+            for (dst, &src) in snap.iter_mut().zip(prev.iter()) {
+                if *dst == PrefixSlot::Uncomputed && src != PrefixSlot::Uncomputed {
+                    *dst = src;
+                }
             }
         }
-        self.mark = Some(mark);
+        guard.worlds.push((mark, Arc::new(snap)));
+        if guard.worlds.len() > SHARED_WORLDS {
+            guard.worlds.remove(0);
+        }
+        self.newly_materialized = 0;
     }
 
     /// The statement key of `binding` about to land at `psi.bindings.len()`,
@@ -513,13 +528,15 @@ impl PrefixState {
         let iface = match &self.statement {
             Some((idx, b, h)) if *idx == at && b == binding => *h,
             _ => {
-                let h = merkle::interface_hash_memo(&self.prefix, binding, &mut self.digests);
+                let (h, mat) = merkle::interface_hash_lazy(psi, &mut self.prefix, at, binding, &mut self.digests);
+                self.newly_materialized += mat;
+                self.maybe_publish_shared(psi, shared);
                 self.statement = Some((at, binding.clone(), h));
                 h
             }
         };
         let iface = iface?;
-        Some((iface, merkle::statement_key(&self.prefix, &iface)?))
+        Some((iface, merkle::statement_key_of(&iface)))
     }
 
     /// Interface hash and check key for the item at the gate, or `None` if
@@ -553,13 +570,17 @@ impl PrefixState {
         if std::env::var_os("HEATHER_MERKLE_SHARE").is_some() {
             eprintln!("merkle-item\t{}\t{}\t{}", item.name, self.prefix.len(), item.opaque);
         }
-        let iface = merkle::interface_hash_memo(&self.prefix, &binding, &mut self.digests);
+        let (iface, mat1) = merkle::interface_hash_lazy(psi, &mut self.prefix, at, &binding, &mut self.digests);
+        self.newly_materialized += mat1;
         if item.lands_in_psi {
             self.pending = Some((self.prefix.len(), iface));
         }
+        let mut mat2 = 0;
         let answer = (|| {
             let iface = iface?;
-            let key = merkle::check_key_memo(&self.prefix, item.body, item.opaque, &iface, &mut self.digests)?;
+            let (key, m) = merkle::check_key_lazy(psi, &mut self.prefix, at, item.body, item.opaque, &iface, &mut self.digests);
+            mat2 = m;
+            let key = key?;
             let key = match psi.withheld.as_deref() {
                 Some(withheld) => {
                     let mut h = crate::sha256::Sha256::new();
@@ -575,6 +596,8 @@ impl PrefixState {
             };
             Some((iface, key))
         })();
+        self.newly_materialized += mat2;
+        self.maybe_publish_shared(psi, shared);
         self.open.entry(at).or_default().push(OpenQuestion {
             name: item.name.to_string(),
             opaque: item.opaque,
@@ -631,7 +654,7 @@ impl KernelGate for Cache {
                 && item.ctx.len() == 0
                 && psi.withheld.is_none()
             {
-                merkle::statement_key(&local.prefix, &iface).map(|sk| (sk, iface))
+                Some((merkle::statement_key_of(&iface), iface))
             } else {
                 None
             };
@@ -709,10 +732,11 @@ impl KernelGate for Cache {
     ) {
         {
             let mut local = self.local.lock().unwrap();
+            let local = &mut *local;
             local.sync(psi, &self.shared);
             local.has_assumptions = true;
             let at = local.prefix.len();
-            let hash = merkle::assumption_interface_hash(&local.prefix, binding);
+            let (hash, _) = merkle::assumption_interface_hash_lazy(psi, &mut local.prefix, at, binding, &mut local.digests);
             local.pending = Some((at, hash));
         }
         self.shared.lock().unwrap().counts.checked += 1;
@@ -729,6 +753,7 @@ impl KernelGate for Cache {
             open: BTreeMap::new(),
             worlds: snap.worlds.clone(),
             digests: merkle::DigestMemo::default(),
+            newly_materialized: 0,
         };
         drop(snap);
         Some(Arc::new(Cache {

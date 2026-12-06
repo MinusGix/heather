@@ -192,6 +192,18 @@ impl Provenance {
         self.entry(key).is_some_and(|entry| entry.is_axiom)
     }
 
+    pub(crate) fn axiom_keys(&self) -> Vec<&str> {
+        let mut keys = Vec::new();
+        for layer in self.tables.layers_oldest_first() {
+            for (key, entry) in &layer.entries {
+                if entry.is_axiom {
+                    keys.push(key.as_str());
+                }
+            }
+        }
+        keys
+    }
+
     pub(crate) fn report(&self, key: &str) -> Option<AxiomReport> {
         let entry = self.entry(key)?;
         Some(AxiomReport {

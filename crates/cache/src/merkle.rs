@@ -97,7 +97,7 @@ use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::{Mark, Rc};
 use heather_kernel::term::{
-    Branches, CtxBase, CtxEntry, GlobalBinding, GlobalRef, GlobalVar, IWfSig, MSig, LocalCtx, LocalSubst, Motives, SubstTail, Term,
+    Branches, CtxBase, CtxEntry, GlobalBinding, GlobalCtx, GlobalRef, GlobalVar, IWfSig, MSig, LocalCtx, LocalSubst, Motives, SubstTail, Term,
     Type,
 };
 
@@ -151,6 +151,40 @@ const DIGEST_AT: usize = 512;
 /// be computed. Anything referencing it is not hashable either, so the poison
 /// propagates and the declaration is never cached.
 pub type Prefix = [Option<Hash>];
+
+/// One slot of a lazily-materialized Merkle prefix.
+///
+/// Replayed modules populate `PrefixSlot::Uncomputed` in O(1) instead of
+/// eagerly SHA-256 walking tens of thousands of bindings up front; any slot
+/// actually referenced by a walked declaration is materialized bottom-up on
+/// demand with bit-identical hashes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixSlot {
+    /// Not yet hashed; may be materialized on demand from `psi.bindings[i]`.
+    Uncomputed,
+    /// Materialized interface hash (regular or assumption domain).
+    Hash(Hash),
+    /// Poisoned / unhashable binding (e.g. a Ψ variable or unhashable ref).
+    Poison,
+}
+
+impl PrefixSlot {
+    #[inline]
+    pub fn from_option(h: Option<Hash>) -> Self {
+        match h {
+            Some(h) => PrefixSlot::Hash(h),
+            None => PrefixSlot::Poison,
+        }
+    }
+
+    #[inline]
+    pub fn to_option(self) -> Option<Hash> {
+        match self {
+            PrefixSlot::Hash(h) => Some(h),
+            PrefixSlot::Uncomputed | PrefixSlot::Poison => None,
+        }
+    }
+}
 
 /// Every tag byte, in one place, so that "unique across all sorts" is
 /// checkable by reading a single table rather than by trusting each `match`.
@@ -302,6 +336,11 @@ mod tag {
     pub const DIGEST: u8 = 0x1f;
 }
 
+enum PrefixView<'a> {
+    Eager(&'a Prefix),
+    Lazy(&'a [PrefixSlot]),
+}
+
 /// The walk in progress: a SHA-256 state, a small staging buffer, and the Ψ
 /// prefix the global references resolve against.
 struct Walk<'a> {
@@ -312,13 +351,17 @@ struct Walk<'a> {
     /// the same reason), so the stream is staged here and handed over a block
     /// at a time.
     buf: Vec<u8>,
-    prefix: &'a Prefix,
+    prefix: PrefixView<'a>,
     /// The length of Ψ the walked structure is scoped over: a constant at
     /// or past it resolves to nothing.
     len: u32,
     /// Set when a reference failed to resolve. The result is then discarded
     /// entirely: no key is produced at all.
     poisoned: bool,
+    /// Uncomputed constant indices encountered on a `PrefixView::Lazy` walk.
+    /// Empty on the fast path (zero heap allocation); when non-empty, hashing
+    /// is skipped and the caller materializes these indices before retrying.
+    missing: Vec<usize>,
     /// Open term/type nodes. While one is open its bytes may yet be replaced
     /// by its digest, so they stay in `buf`.
     open: u32,
@@ -441,12 +484,32 @@ impl Drop for Walk<'_> {
 
 impl<'a> Walk<'a> {
     fn new(domain: &[u8], prefix: &'a Prefix, len: u32) -> Walk<'a> {
-        Self::new_with(domain, prefix, len, None, false)
+        Self::new_inner(domain, PrefixView::Eager(prefix), len, None, false)
     }
 
     fn new_with(
         domain: &[u8],
         prefix: &'a Prefix,
+        len: u32,
+        shared: Option<&'a mut DigestMemo>,
+        insert_shared: bool,
+    ) -> Walk<'a> {
+        Self::new_inner(domain, PrefixView::Eager(prefix), len, shared, insert_shared)
+    }
+
+    fn new_lazy(
+        domain: &[u8],
+        slots: &'a [PrefixSlot],
+        len: u32,
+        shared: Option<&'a mut DigestMemo>,
+        insert_shared: bool,
+    ) -> Walk<'a> {
+        Self::new_inner(domain, PrefixView::Lazy(slots), len, shared, insert_shared)
+    }
+
+    fn new_inner(
+        domain: &[u8],
+        prefix: PrefixView<'a>,
         len: u32,
         mut shared: Option<&'a mut DigestMemo>,
         insert_shared: bool,
@@ -475,6 +538,7 @@ impl<'a> Walk<'a> {
             prefix,
             len,
             poisoned: false,
+            missing: Vec::new(),
             open: 0,
             terms,
             types,
@@ -509,10 +573,14 @@ impl<'a> Walk<'a> {
         walk(self, node);
         self.open -= 1;
         if self.buf.len() - start >= DIGEST_AT {
-            let mut hasher = Sha256::new();
-            hasher.update(DOMAIN_NODE);
-            hasher.update(&self.buf[start..]);
-            let h = hasher.finish();
+            let h = if self.missing.is_empty() {
+                let mut hasher = Sha256::new();
+                hasher.update(DOMAIN_NODE);
+                hasher.update(&self.buf[start..]);
+                hasher.finish()
+            } else {
+                [0u8; 32]
+            };
             self.buf.truncate(start);
             if types { &mut self.types } else { &mut self.terms }.insert(addr, h);
             self.digest(&h);
@@ -525,9 +593,11 @@ impl<'a> Walk<'a> {
     /// `>= DIGEST_AT` digests across declarations through [`DigestMemo`].
     #[inline]
     fn ty_node_rc(&mut self, rc: &Rc<Type>) {
-        if Rc::marked(rc, Mark::MERKLE_BIG) {
+        if Rc::marked(rc, Mark::MERKLE_BIG) || !self.missing.is_empty() {
             let addr = Rc::as_ptr(rc) as usize;
-            if let Some(shared) = self.shared.as_deref() {
+            if Rc::marked(rc, Mark::MERKLE_BIG)
+                && let Some(shared) = self.shared.as_deref()
+            {
                 if let Some((_, h)) = shared.types.get(&addr) {
                     let h = *h;
                     self.digest(&h);
@@ -554,13 +624,19 @@ impl<'a> Walk<'a> {
         self.ty_node(rc);
         self.open -= 1;
         if self.buf.len() - start >= DIGEST_AT {
+            let addr = Rc::as_ptr(rc) as usize;
+            if !self.missing.is_empty() {
+                self.buf.truncate(start);
+                self.types.insert(addr, [0u8; 32]);
+                self.digest(&[0u8; 32]);
+                return;
+            }
             let mut hasher = Sha256::new();
             hasher.update(DOMAIN_NODE);
             hasher.update(&self.buf[start..]);
             let h = hasher.finish();
             self.buf.truncate(start);
             Rc::mark(rc, Mark::MERKLE_BIG);
-            let addr = Rc::as_ptr(rc) as usize;
             let stored_shared = if !was_poisoned && !self.poisoned {
                 if let Some(shared) = self.shared.as_deref_mut() {
                     if self.insert_shared {
@@ -591,9 +667,11 @@ impl<'a> Walk<'a> {
 
     #[inline]
     fn term_node_rc(&mut self, rc: &Rc<Term>) {
-        if Rc::marked(rc, Mark::MERKLE_BIG) {
+        if Rc::marked(rc, Mark::MERKLE_BIG) || !self.missing.is_empty() {
             let addr = Rc::as_ptr(rc) as usize;
-            if let Some(shared) = self.shared.as_deref() {
+            if Rc::marked(rc, Mark::MERKLE_BIG)
+                && let Some(shared) = self.shared.as_deref()
+            {
                 if let Some((_, h)) = shared.terms.get(&addr) {
                     let h = *h;
                     self.digest(&h);
@@ -620,13 +698,19 @@ impl<'a> Walk<'a> {
         self.term_node(rc);
         self.open -= 1;
         if self.buf.len() - start >= DIGEST_AT {
+            let addr = Rc::as_ptr(rc) as usize;
+            if !self.missing.is_empty() {
+                self.buf.truncate(start);
+                self.terms.insert(addr, [0u8; 32]);
+                self.digest(&[0u8; 32]);
+                return;
+            }
             let mut hasher = Sha256::new();
             hasher.update(DOMAIN_NODE);
             hasher.update(&self.buf[start..]);
             let h = hasher.finish();
             self.buf.truncate(start);
             Rc::mark(rc, Mark::MERKLE_BIG);
-            let addr = Rc::as_ptr(rc) as usize;
             let stored_shared = if !was_poisoned && !self.poisoned {
                 if let Some(shared) = self.shared.as_deref_mut() {
                     if self.insert_shared {
@@ -713,7 +797,9 @@ impl<'a> Walk<'a> {
         if self.open > 0 {
             return;
         }
-        self.hasher.update(&self.buf);
+        if self.missing.is_empty() {
+            self.hasher.update(&self.buf);
+        }
         self.buf.clear();
     }
 
@@ -731,23 +817,43 @@ impl<'a> Walk<'a> {
             GlobalRef::Const(p) => p,
         };
         self.buf.push(CONSTANT_REFERENCE);
-        match Some(at as usize).filter(|at| *at < self.len as usize).and_then(|at| self.prefix.get(at).copied().flatten()) {
-            Some(h) => {
-                self.buf.extend_from_slice(&h);
-                if self.buf.len() >= FLUSH_AT {
-                    self.flush();
-                }
+        let at = at as usize;
+        if at >= self.len as usize {
+            self.poisoned = true;
+            self.buf.extend_from_slice(&[0u8; 32]);
+            if self.buf.len() >= FLUSH_AT {
+                self.flush();
             }
-            // Still write *something* fixed-width, so a poisoned walk does not
-            // also desynchronize the framing of whatever follows it. The
-            // result is discarded either way.
-            None => {
-                self.poisoned = true;
-                self.buf.extend_from_slice(&[0u8; 32]);
-                if self.buf.len() >= FLUSH_AT {
-                    self.flush();
+            return;
+        }
+        let resolved = match self.prefix {
+            PrefixView::Eager(p) => match p.get(at).copied().flatten() {
+                Some(h) => Some(h),
+                None => {
+                    self.poisoned = true;
+                    None
                 }
-            }
+            },
+            PrefixView::Lazy(slots) => match slots.get(at).copied() {
+                Some(PrefixSlot::Hash(h)) => Some(h),
+                Some(PrefixSlot::Uncomputed) => {
+                    self.missing.push(at);
+                    None
+                }
+                Some(PrefixSlot::Poison) | None => {
+                    self.poisoned = true;
+                    None
+                }
+            },
+        };
+        match resolved {
+            Some(h) => self.buf.extend_from_slice(&h),
+            // Still write *something* fixed-width, so a poisoned or retry walk
+            // does not desynchronize the framing of whatever follows it.
+            None => self.buf.extend_from_slice(&[0u8; 32]),
+        }
+        if self.buf.len() >= FLUSH_AT {
+            self.flush();
         }
     }
 
@@ -757,6 +863,17 @@ impl<'a> Walk<'a> {
         }
         self.flush();
         Some(std::mem::replace(&mut self.hasher, Sha256::new()).finish())
+    }
+
+    fn finish_lazy(mut self) -> Result<Option<Hash>, Vec<usize>> {
+        if !self.missing.is_empty() {
+            return Err(std::mem::take(&mut self.missing));
+        }
+        if self.poisoned {
+            return Ok(None);
+        }
+        self.flush();
+        Ok(Some(std::mem::replace(&mut self.hasher, Sha256::new()).finish()))
     }
 
     // ---- the walk itself -------------------------------------------------
@@ -1956,4 +2073,264 @@ pub fn type_hash(prefix: &Prefix, len: u32, t: &Type) -> Option<Hash> {
     let mut w = Walk::new(DOMAIN_IFACE, prefix, len);
     w.ty_ref(t);
     w.finish()
+}
+
+/// Materialize `seeds` and all of their transitive `PrefixSlot::Uncomputed`
+/// dependencies in `psi` bottom-up, returning the count of newly computed slots.
+/// Iterative (stack-safe) and reuses `Walk` directly so there is no duplicated
+/// AST walker.
+pub fn materialize_slots(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    mut seeds: Vec<usize>,
+    memo: &mut DigestMemo,
+    is_assumption: &impl Fn(usize) -> bool,
+) -> usize {
+    let mut computed = 0usize;
+    seeds.sort_unstable();
+    seeds.dedup();
+    let mut stack: Vec<usize> = Vec::with_capacity(seeds.len());
+    // Push in descending order so the smallest index pops first (topological
+    // bottom-up order, minimizing retries among siblings).
+    for idx in seeds.into_iter().rev() {
+        if idx < slots.len() && slots[idx] == PrefixSlot::Uncomputed {
+            stack.push(idx);
+        }
+    }
+    let consts = psi.consts();
+    while let Some(idx) = stack.pop() {
+        if slots[idx] != PrefixSlot::Uncomputed {
+            continue;
+        }
+        if idx >= consts {
+            slots[idx] = PrefixSlot::Poison;
+            computed += 1;
+            continue;
+        }
+        let domain = if is_assumption(idx) { DOMAIN_AXIOM_IFACE } else { DOMAIN_IFACE };
+        let mut w = Walk::new_lazy(domain, slots, idx as u32, Some(memo), true);
+        w.binding(&psi.bindings[idx]);
+        match w.finish_lazy() {
+            Ok(h) => {
+                slots[idx] = PrefixSlot::from_option(h);
+                computed += 1;
+            }
+            Err(mut deps) => {
+                deps.sort_unstable();
+                deps.dedup();
+                stack.push(idx);
+                for dep in deps.into_iter().rev() {
+                    if dep < idx && slots[dep] == PrefixSlot::Uncomputed {
+                        stack.push(dep);
+                    }
+                }
+            }
+        }
+    }
+    computed
+}
+
+/// Ensure `slots[at]` is materialized and return its hash.
+pub fn ensure_index_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    at: usize,
+    memo: &mut DigestMemo,
+    is_assumption: &impl Fn(usize) -> bool,
+) -> Option<Hash> {
+    let slot = *slots.get(at)?;
+    if slot == PrefixSlot::Uncomputed {
+        let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+        materialize_slots(psi, slots, vec![at], memo, is_assumption);
+    }
+    slots.get(at).copied().and_then(PrefixSlot::to_option)
+}
+
+/// Lazy [`interface_hash_memo`]: hashes `b` at position `len`, materializing
+/// only the `PrefixSlot::Uncomputed` constants that `b` transitively references.
+/// Returns `(hash, newly_materialized_count)`.
+pub fn interface_hash_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    len: usize,
+    b: &GlobalBinding,
+    memo: &mut DigestMemo,
+) -> (Option<Hash>, usize) {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len as u32, Some(memo), true);
+    w.binding(b);
+    match w.finish_lazy() {
+        Ok(h) => (h, 0),
+        Err(missing) => {
+            let n = materialize_slots(psi, slots, missing, memo, &|_| false);
+            let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len as u32, Some(memo), true);
+            w.binding(b);
+            (w.finish_lazy().expect("dependencies materialized"), n)
+        }
+    }
+}
+
+/// Lazy [`assumption_interface_hash`]: hashes an assumption binding at `len`.
+pub fn assumption_interface_hash_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    len: usize,
+    b: &GlobalBinding,
+    memo: &mut DigestMemo,
+) -> (Option<Hash>, usize) {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_AXIOM_IFACE, slots, len as u32, Some(memo), false);
+    w.binding(b);
+    match w.finish_lazy() {
+        Ok(h) => (h, 0),
+        Err(missing) => {
+            let n = materialize_slots(psi, slots, missing, memo, &|_| false);
+            let mut w = Walk::new_lazy(DOMAIN_AXIOM_IFACE, slots, len as u32, Some(memo), false);
+            w.binding(b);
+            (w.finish_lazy().expect("dependencies materialized"), n)
+        }
+    }
+}
+
+/// Lazy [`check_key_memo`]: hashes a proof body at `len`, materializing only
+/// the `PrefixSlot::Uncomputed` constants that `body` transitively references.
+pub fn check_key_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    len: usize,
+    body: &Term,
+    opaque: bool,
+    iface: &Hash,
+    memo: &mut DigestMemo,
+) -> (Option<Hash>, usize) {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    if !opaque {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_CHECK);
+        h.update(iface);
+        h.update(&[tag::KEY_DEF]);
+        return (Some(h.finish()), 0);
+    }
+    let mut w = Walk::new_lazy(DOMAIN_CHECK, slots, len as u32, Some(memo), false);
+    w.buf.extend_from_slice(iface);
+    w.tag(tag::KEY_PROOF);
+    w.term_ref(body);
+    match w.finish_lazy() {
+        Ok(h) => (h, 0),
+        Err(missing) => {
+            let n = materialize_slots(psi, slots, missing, memo, &|_| false);
+            let mut w = Walk::new_lazy(DOMAIN_CHECK, slots, len as u32, Some(memo), false);
+            w.buf.extend_from_slice(iface);
+            w.tag(tag::KEY_PROOF);
+            w.term_ref(body);
+            (w.finish_lazy().expect("dependencies materialized"), n)
+        }
+    }
+}
+
+/// Lazy [`term_hash`] for registry projections over a lazy prefix.
+pub fn term_hash_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    len: u32,
+    t: &Term,
+    memo: &mut DigestMemo,
+    is_assumption: &impl Fn(usize) -> bool,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, Some(memo), true);
+    w.term_ref(t);
+    match w.finish_lazy() {
+        Ok(h) => h,
+        Err(missing) => {
+            materialize_slots(psi, slots, missing, memo, is_assumption);
+            let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, Some(memo), true);
+            w.term_ref(t);
+            w.finish_lazy().expect("dependencies materialized")
+        }
+    }
+}
+
+/// Lazy [`type_hash`] for registry projections over a lazy prefix.
+pub fn type_hash_lazy(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    len: u32,
+    t: &Type,
+    memo: &mut DigestMemo,
+    is_assumption: &impl Fn(usize) -> bool,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, Some(memo), true);
+    w.ty_ref(t);
+    match w.finish_lazy() {
+        Ok(h) => h,
+        Err(missing) => {
+            materialize_slots(psi, slots, missing, memo, is_assumption);
+            let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, Some(memo), true);
+            w.ty_ref(t);
+            w.finish_lazy().expect("dependencies materialized")
+        }
+    }
+}
+
+/// Lazy [`statement_key`]: depends only on `iface`.
+pub fn statement_key_of(iface: &Hash) -> Hash {
+    let mut h = Sha256::new();
+    h.update(DOMAIN_STATEMENT);
+    h.update(iface);
+    h.finish()
+}
+
+/// Lazy [`term_hash`] in a caller-mapped coordinate system (used for off-spine
+/// module registry projections whose `GlobalRef::Const` positions live in the
+/// module's own canonical order while `resolve` materializes them in the
+/// observer's world).
+pub fn term_hash_mapped(
+    slots: &mut [PrefixSlot],
+    len: u32,
+    t: &Term,
+    resolve: &mut impl FnMut(usize) -> Option<Hash>,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, None, false);
+    w.term_ref(t);
+    match w.finish_lazy() {
+        Ok(h) => h,
+        Err(missing) => {
+            for idx in missing {
+                if idx < slots.len() && slots[idx] == PrefixSlot::Uncomputed {
+                    slots[idx] = PrefixSlot::from_option(resolve(idx));
+                }
+            }
+            let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, None, false);
+            w.term_ref(t);
+            w.finish_lazy().expect("mapped dependencies materialized")
+        }
+    }
+}
+
+/// Lazy [`type_hash`] in a caller-mapped coordinate system (see [`term_hash_mapped`]).
+pub fn type_hash_mapped(
+    slots: &mut [PrefixSlot],
+    len: u32,
+    t: &Type,
+    resolve: &mut impl FnMut(usize) -> Option<Hash>,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, None, false);
+    w.ty_ref(t);
+    match w.finish_lazy() {
+        Ok(h) => h,
+        Err(missing) => {
+            for idx in missing {
+                if idx < slots.len() && slots[idx] == PrefixSlot::Uncomputed {
+                    slots[idx] = PrefixSlot::from_option(resolve(idx));
+                }
+            }
+            let mut w = Walk::new_lazy(DOMAIN_IFACE, slots, len, None, false);
+            w.ty_ref(t);
+            w.finish_lazy().expect("mapped dependencies materialized")
+        }
+    }
 }
