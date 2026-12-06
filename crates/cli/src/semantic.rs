@@ -1229,6 +1229,28 @@ impl SemanticSession {
         self.load = Some(load);
     }
 
+    /// Declare the ordered slice of modules this session will check, deriving
+    /// each module's in-slice dependencies from its written, tactic, path, and
+    /// implicit `common` imports so finished worlds and deltas are dropped as
+    /// soon as nothing remaining in `modules` depends on them.
+    pub fn expect_modules(&mut self, modules: &[&crate::loader::Module]) {
+        let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
+        let mut seen: HashSet<&str> = HashSet::with_capacity(modules.len());
+        let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
+        for (i, m) in modules.iter().enumerate() {
+            let mut imps = module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i));
+            for t in tactic_imports(&m.src) {
+                if !imps.contains(&t) {
+                    imps.push(t);
+                }
+            }
+            imps.retain(|d| seen.contains(d.as_str()));
+            imports.push(imps);
+            seen.insert(m.name.as_str());
+        }
+        self.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
+    }
+
     /// How many finished modules the session holds the world after, and
     /// how many it holds the delta of: what [`Self::expect_load`] lets go.
     pub fn held(&self) -> (usize, usize) {

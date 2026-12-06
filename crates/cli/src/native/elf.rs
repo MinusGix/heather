@@ -106,7 +106,7 @@ enum StackFrom {
 }
 
 struct LazyWorld<'a> {
-    loaded: Option<(Elaborator, SemanticSession)>,
+    loaded: Option<Elaborator>,
     daemon: Option<&'a NativeDaemonCtx<'a>>,
     cache: Option<&'a Path>,
     cache_scope: &'a Option<PathBuf>,
@@ -123,12 +123,12 @@ impl<'a> LazyWorld<'a> {
     fn ensure(
         &mut self,
         err: &mut dyn std::io::Write,
-    ) -> Result<&mut (Elaborator, SemanticSession), String> {
+    ) -> Result<&mut Elaborator, String> {
         if self.loaded.is_none() {
             if self.vouched_only {
                 return Err(super::FAST_LANE_MISS.into());
             }
-            let loaded = load_prefix_and_modules(
+            let (elab, _session) = load_prefix_and_modules(
                 self.daemon,
                 self.cache,
                 self.cache_scope,
@@ -140,13 +140,13 @@ impl<'a> LazyWorld<'a> {
                 self.base_len,
                 err,
             )?;
-            self.loaded = Some(loaded);
+            self.loaded = Some(elab);
         }
         Ok(self.loaded.as_mut().unwrap())
     }
 
     fn fork(&mut self, err: &mut dyn std::io::Write) -> Result<Elaborator, String> {
-        Ok(self.ensure(err)?.0.fork())
+        Ok(self.ensure(err)?.fork())
     }
 }
 
@@ -347,10 +347,13 @@ pub(super) fn write_in(
         let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+        let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
+        session.expect_modules(&mod_refs);
         for (module, profile, _) in &to_load {
             check_file_to(&mut elab, &mut session, module, *profile, err)?;
         }
-        (Some((elab, session)), run_scope)
+        drop(session);
+        (Some(elab), run_scope)
     } else {
         (None, None)
     };
@@ -957,7 +960,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
         write_new(&unchecked, text.as_bytes())?;
-        let (elab, _session) = world.ensure(err)?;
+        let elab = world.ensure(err)?;
         let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
         let checked = super::check_certificate_direct(
             elab,

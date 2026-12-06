@@ -334,8 +334,8 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
-    let mut world: Option<(heather_elab::Elaborator, heather_cli::semantic::SemanticSession)> = None;
-    let load_world = |world: &mut Option<(heather_elab::Elaborator, heather_cli::semantic::SemanticSession)>,
+    let mut world: Option<heather_elab::Elaborator> = None;
+    let load_world = |world: &mut Option<heather_elab::Elaborator>,
                       err: &mut dyn std::io::Write|
      -> Result<(), String> {
         if world.is_none() {
@@ -344,7 +344,7 @@ fn compile_in(
                 .iter()
                 .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
                 .collect();
-            let loaded = match load_prefix_and_modules(
+            let (elab, _session) = match load_prefix_and_modules(
                 daemon,
                 o.cache.as_deref(),
                 &cache_scope,
@@ -362,7 +362,7 @@ fn compile_in(
                     return Err(e);
                 }
             };
-            *world = Some(loaded);
+            *world = Some(elab);
         }
         Ok(())
     };
@@ -420,7 +420,7 @@ fn compile_in(
                 (defs, lowered, params, results, stack, has_pres)
             } else {
                 load_world(&mut world, err)?;
-                let (elab, _) = world.as_mut().unwrap();
+                let elab = world.as_mut().unwrap();
                 // The function's published program: `<name>::program` where it has
                 // loops, else its one function. Each is asked for by elaborating a
                 // module that names it, on a fork, so a name the file does not publish
@@ -542,7 +542,7 @@ fn compile_in(
                     Some(b) => b,
                     None => {
                         load_world(&mut world, err)?;
-                        let (elab, _) = world.as_mut().unwrap();
+                        let elab = world.as_mut().unwrap();
                         let name = format!("{f}_pres_total");
                         let mut fork = elab.fork();
                         let b = fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
@@ -617,7 +617,7 @@ fn compile_in(
     if o.certify {
         if !cert_vouched {
             load_world(&mut world, err)?;
-            let (elab, _session) = world.as_mut().unwrap();
+            let elab = world.as_mut().unwrap();
             let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
             let cert_module = loader::Module {
                 name: cert_module_name.clone(),
