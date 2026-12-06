@@ -89,6 +89,30 @@ fn is_local_neutral(mut t: &Term) -> bool {
     }
 }
 
+/// Rigid head discriminant of a canonical type code (`Term::Tm*`) that decodes
+/// under `Type::El` directly to the matching canonical `Type` head. Invariant
+/// under arbitrary local substitution (so safe to read under peeled `Lam`s).
+fn canonical_code_head(t: &Term) -> Option<u8> {
+    Some(match t {
+        Term::TmNat => 1,
+        Term::TmTy(_) => 2,
+        Term::TmPi { .. } => 3,
+        Term::TmId { .. } => 5,
+        Term::TmSEq { .. } => 6,
+        Term::TmSEmpty { .. } => 7,
+        Term::TmSquash { .. } => 8,
+        Term::TmSigma { .. } => 9,
+        Term::TmUnit { .. } => 10,
+        Term::TmEmpty { .. } => 11,
+        Term::TmSum { .. } => 12,
+        Term::TmW { .. } => 13,
+        Term::TmWf { .. } => 14,
+        Term::TmIWf { .. } => 15,
+        Term::TmM { .. } => 16,
+        _ => return None,
+    })
+}
+
 /// Rigid head discriminant of a WHNF-canonical type former (or a stuck `El`
 /// neutral rooted at a local variable); `None` for types that may reduce. Two
 /// types with distinct `Some` heads are never convertible.
@@ -114,9 +138,10 @@ fn rigid_type_head(t: &Type) -> Option<u8> {
         Type::TyPi { .. } => 18,
         Type::CodeTy { .. } => 19,
         Type::CodeTm { .. } => 20,
-        Type::El { tm, .. } if is_local_neutral(tm) => 21,
-        Type::El { .. }
-        | Type::GlobalTy { .. }
+        Type::El { tm, .. } => {
+            return canonical_code_head(tm).or_else(|| is_local_neutral(tm).then_some(21));
+        }
+        Type::GlobalTy { .. }
         | Type::Vec { .. }
         | Type::Fin { .. }
         | Type::DVec { .. } => return None,
@@ -490,8 +515,7 @@ impl Resolution<'_> {
             return None;
         }
 
-        let goal_head = rigid_type_head(goal);
-        let goal_tag = self.type_tag_id(goal);
+        let (goal_head, goal_tag) = self.type_head_and_tag(goal);
         let class_info = self.tag_of(goal).and_then(|ind| {
             let k = crate::names::qkey(&ind.scope.module, &ind.name);
             self.traits.has_class(&k).then_some((ind, k))
@@ -1400,6 +1424,98 @@ impl Resolution<'_> {
         })
     }
 
+    /// Unfold a committed global type-code application spine (up to a tiny
+    /// step cap, without allocating) to see a rigid canonical code head or
+    /// nominal inductive tag beneath `fn` abbreviations like `CauchySeq` or
+    /// `EventuallyBelow`.
+    fn el_global_head_and_tag(&self, tm: &Term) -> (Option<u8>, Option<u32>) {
+        let mut apps = [false; 32];
+        let mut len = 0usize;
+        let mut cur = tm;
+        for _ in 0..4 {
+            loop {
+                match cur {
+                    Term::App { fun, .. } | Term::AppAt { fun, .. } => {
+                        if len == apps.len() {
+                            return (None, None);
+                        }
+                        apps[len] = false;
+                        len += 1;
+                        cur = fun;
+                    }
+                    Term::UApp { fun, .. } => {
+                        if len == apps.len() {
+                            return (None, None);
+                        }
+                        apps[len] = true;
+                        len += 1;
+                        cur = fun;
+                    }
+                    _ => break,
+                }
+            }
+            if len == 0
+                && let Some(h) = canonical_code_head(cur)
+            {
+                return (Some(h), None);
+            }
+            let Term::GlobalTm { var, .. } = cur else {
+                return (None, None);
+            };
+            match self.gen_def_of(*var) {
+                Some(crate::gendefs::GenDef::TyCode(tag)) if len == 0 => return (None, Some(tag)),
+                Some(crate::gendefs::GenDef::TyCodeFn(tag)) => return (None, Some(tag)),
+                _ => {}
+            }
+            let heather_kernel::term::GlobalRef::Const(abs) = var.view() else {
+                return (None, None);
+            };
+            if (abs as usize) >= self.psi.consts() {
+                return (None, None);
+            }
+            let Some(GlobalBinding::Tm { body: Some(body), .. }) = self.psi.bindings.get(abs as usize) else {
+                return (None, None);
+            };
+            let mut body_cur: &Term = body;
+            while len > 0 {
+                let is_u = apps[len - 1];
+                match (is_u, body_cur) {
+                    (false, Term::Lam { body, .. }) => {
+                        len -= 1;
+                        body_cur = body;
+                    }
+                    (true, Term::ULam { body, .. }) => {
+                        len -= 1;
+                        body_cur = body;
+                    }
+                    _ => break,
+                }
+            }
+            if len == 0
+                && let Some(h) = canonical_code_head(body_cur)
+            {
+                return (Some(h), None);
+            }
+            cur = body_cur;
+        }
+        (None, None)
+    }
+
+    /// Shift-invariant rigid head and nominal inductive tag of `t`, unfolding
+    /// committed `fn` type-code abbreviations under `Type::El` when neither is
+    /// immediately visible on the surface.
+    fn type_head_and_tag(&self, t: &Type) -> (Option<u8>, Option<u32>) {
+        let h = rigid_type_head(t);
+        let tag = self.type_tag_id(t);
+        if h.is_some() || tag.is_some() {
+            return (h, tag);
+        }
+        if let Type::El { tm, .. } = t {
+            return self.el_global_head_and_tag(tm);
+        }
+        (None, None)
+    }
+
     /// Cheap, shift-invariant pre-check: can `cand` ever be convertible to a
     /// goal with rigid head `goal_head` and optional inductive tag `goal_tag`?
     /// Returns `true` only when disjointness is guaranteed by WHNF injectivity.
@@ -1409,13 +1525,13 @@ impl Resolution<'_> {
         goal_head: Option<u8>,
         goal_tag: Option<u32>,
     ) -> bool {
-        if let (Some(ch), Some(gh)) = (rigid_type_head(cand), goal_head)
+        let (ch, ct) = self.type_head_and_tag(cand);
+        if let (Some(ch), Some(gh)) = (ch, goal_head)
             && ch != gh
         {
             return true;
         }
-        if let Some(gt) = goal_tag
-            && let Some(ct) = self.type_tag_id(cand)
+        if let (Some(ct), Some(gt)) = (ct, goal_tag)
             && ct != gt
         {
             return true;
