@@ -16,6 +16,11 @@
 //   the lowering's own step, so a node the lowering cannot place there (a
 //   `Sub` whose right operand is in the register) moves on to the next. The
 //   order:
+//   - where the node's code first moves an operand into its destination
+//     (a move's source, an offset's reference, a two-operand node's left)
+//     and that operand is read no later, the register holding it
+//     (`plan_coalesced`): the node is written in place, so a copy costs
+//     nothing and an increment is one ADD;
 //   - the register it is wanted in (`PlanCx::hints`), unless that is RAX
 //     and the value is read after a later call (no call keeps RAX);
 //   - a value read after a later call (`PlanCx::calls`) on a path every run
@@ -34,8 +39,9 @@
 //   it must (`File::load_known`). The reads that do not (`plan_hard`) keep
 //   a constant in a register: a load's, store's or exit's operand, a branch
 //   or loop-exit bit, and `node_hard`'s operands (the right operand of a
-//   subtraction or bitwise node, the left one of a comparison, any operand
-//   of a narrow node). A constant read after the branch arm it is made in
+//   bitwise node, the left one of a comparison, any operand of a narrow
+//   node; a 64-bit subtraction's right one is an ADD's negated immediate,
+//   `File::sub`). A constant read after the branch arm it is made in
 //   is not folded either: a join keeps only what was known before the
 //   branch. A 64-bit comparison read only as a branch's or a loop's exit
 //   bit, the last node of its leaf, is folded into the flags its branch
@@ -188,8 +194,9 @@ fn plan_after(k: Reads(), ids: List<Nat>) → Reads() { reads_add(k, ids) }
 // A word node's: a 64-bit `ADD`'s operands, a move's source, a shift's,
 // the left operand of `SUB`, `AND`, `OR` and `XOR` (moved into the
 // destination: `File::place`) and the right of a comparison
-// (`File::cmp_right`) take a known constant; the right operand of `SUB`,
-// `AND`, `OR` and `XOR` is read from a register (`File::binary`), and so
+// (`File::cmp_right`) take a known constant, as does the right operand of
+// a 64-bit `SUB` (added negated: `File::sub`); the right operand of `AND`,
+// `OR` and `XOR` is read from a register (`File::binary`), and so
 // is a comparison's left (a folded comparison's test, `File::compare_test`).
 // A narrow node's operands, and anything else's, are taken as hard.
 fn wide_or(width: Nat, hard, all: List<Nat>) → List<Nat> { match width.same(64) { True => hard, False => all } }
@@ -199,7 +206,7 @@ fn node_hard(node: Node) → List<Nat> {
         Const(_, _, _) => Nil,
         Move(_, _, _) => Nil,
         Add(width, _, left, right) => wide_or(width, Nil, [left, right]),
-        Sub(width, _, left, right) => wide_or(width, [right], [left, right]),
+        Sub(width, _, left, right) => wide_or(width, Nil, [left, right]),
         BitAnd(width, _, left, right) => wide_or(width, [right], [left, right]),
         BitOr(width, _, left, right) => wide_or(width, [right], [left, right]),
         BitXor(width, _, left, right) => wide_or(width, [right], [left, right]),
@@ -480,10 +487,48 @@ fn plan_fold(cx: PlanCx, file: File, i: Instr, id: Nat, last: Bool) → Option<P
     }
 }
 
+fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => False, Some(held) => held.id.same(id) } }
+
+// The operand a node's code first moves into its destination: a move's
+// source, a 64-bit two-operand node's left, an offset's reference.
+fn coalesce_source(i: Instr) → Option<Nat> {
+    match i {
+        Compute(node) => match node {
+            Move(width, _, source) => width.same(64).then(Some(source)),
+            Add(width, _, left, _) => width.same(64).then(Some(left)),
+            Sub(width, _, left, _) => width.same(64).then(Some(left)),
+            BitAnd(width, _, left, _) => width.same(64).then(Some(left)),
+            BitOr(width, _, left, _) => width.same(64).then(Some(left)),
+            BitXor(width, _, left, _) => width.same(64).then(Some(left)),
+            ShiftLeft(width, _, value, _) => width.same(64).then(Some(value)),
+            LogicalShiftRight(width, _, value, _) => width.same(64).then(Some(value)),
+            _ => None,
+        },
+        Offset(_, place, _) => Some(place),
+        _ => None,
+    }
+}
+
+// Coalescing: where that operand is read no later, the register holding it
+// first, so the node is written in place (a copy then costs nothing, an
+// increment is one ADD). Not where the value is wanted in another register
+// (the hint is tried first), is read after a call, or is to keep out of
+// the register.
+fn plan_coalesced(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads()) → List<Gpr> {
+    match coalesce_source(i) {
+        None => Nil,
+        Some(source) => match reads_has(after, source) || reads_has(cx.calls, id) {
+            True => Nil,
+            False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, source) && (avoid_of(cx.avoid, id).spare(r) &&
+                match hint_of(cx.hints, id) { None => True, Some(w) => w.same(r) })),
+        },
+    }
+}
+
 fn plan_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool) → Option<Plan> {
     match plan_fold(cx, file, i, id, last) {
         Some(p) => Some(p),
-        None => plan_try(cx.saves, file, i, after, plan_candidates(cx, id)),
+        None => plan_try(cx.saves, file, i, after, plan_coalesced(cx, file, i, id, after) ++ plan_candidates(cx, id)),
     }
 }
 
@@ -507,8 +552,6 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
 // else a register holding no input, RAX last (a store in the pass wants it
 // free). A parameter read after a call in the pass (`past`) takes a
 // callee-saved register first, and not RAX.
-fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => False, Some(held) => held.id.same(id) } }
-
 fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r) { None => True, Some(held) => !ids.any_bit(λ (x: Nat) => x.same(held.id)) } }
 
 fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses, sys: Bool, taken: List<Gpr>) → List<Gpr> {

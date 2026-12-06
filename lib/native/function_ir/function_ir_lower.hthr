@@ -1262,7 +1262,7 @@ fn File::cmp_right(self file: File, id: Nat) → Option<RightAt(file, id)> {
 }
 
 // `operand` moved to the destination, then the immediate ADD.
-fn File::add_known(self file: File, destination: Gpr, output, operand, value: Nat) → Option<Lowered> {
+fn File::add_known_imm(self file: File, destination: Gpr, output, operand, value: Nat) → Option<Lowered> {
     match file.place(Held(operand, Word), destination) {
         None => None,
         Some(moved) => match moved.file.found_at(Held(operand, Word), destination) {
@@ -1297,8 +1297,8 @@ theorem add_known_after<M>(values: Valuation(), moved: Lowered, destination: Gpr
                         λ x _ => values(64, operand).add(BitVec::ofNat(value)) = x.add(BitVec::ofNat(value)), refl))), holds))
 }
 
-theorem File::add_known_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, operand, value: Nat):
-    MayKeep<M>(values, file, AddsKnown(values, output, operand, value), file.add_known(destination, output, operand, value))
+theorem File::add_known_imm_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, operand, value: Nat):
+    MayKeep<M>(values, file, AddsKnown(values, output, operand, value), file.add_known_imm(destination, output, operand, value))
 {
     let facts = AddsKnown(values, output, operand, value);
     (match file.place(Held(operand, Word), destination) as λ placed => MayKeep<M>(values, file, True, placed) →
@@ -1324,6 +1324,60 @@ theorem File::add_known_keeps<M>(self file: File, values: Valuation(), destinati
             },
         },
     })(file.place_keeps<M>(values, Held(operand, Word), destination))
+}
+
+// A known constant added: zero adds nothing, so the operand is copied
+// (nothing at all where it is already in the destination: a reference
+// offset by zero, `bytes_level`'s copy of a reference, costs no code);
+// any other the immediate ADD.
+fn File::add_known(self file: File, destination: Gpr, output, operand, value: Nat) → Option<Lowered> {
+    match value { Zero => file.copy(destination, output, operand), Succ(_) => file.add_known_imm(destination, output, operand, value) }
+}
+
+theorem File::add_known_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, operand, value: Nat):
+    MayKeep<M>(values, file, AddsKnown(values, output, operand, value), file.add_known(destination, output, operand, value))
+{
+    match value {
+        Zero => keeps_given<M>(values, file, values(64, output) = values(64, operand), AddsKnown(values, output, operand, 0),
+            file.copy(destination, output, operand),
+            λ gprs represents sum => trans(sum, trans(BitVec::add_ofNat_r(64, values(64, operand), 0), BitVec::ofNat_toNat(64, values(64, operand)))),
+            file.copy_keeps<M>(values, destination, output, operand)),
+        Succ(m) => file.add_known_imm_keeps<M>(values, destination, output, operand, Succ(m)),
+    }
+}
+
+// A known constant subtracted is its negation added: `SUB` has no form a
+// constant the file knows but holds nowhere takes, `ADD` its immediate.
+fn neg_value(value: Nat) → Nat { BitVec::ofNat(value, n := 64).neg().toNat() }
+
+fn File::sub(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match file.find(Held(right, Word)) {
+        Some(_) => file.binary(OpSub, destination, output, left, right),
+        None => match known_value(file.known, right) {
+            Some(value) => file.add_known(destination, output, left, neg_value(value)),
+            None => file.binary(OpSub, destination, output, left, right),
+        },
+    }
+}
+
+theorem File::sub_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, OpSub.Holds(values, output, left, right), file.sub(destination, output, left, right))
+{
+    match file.find(Held(right, Word)) {
+        Some(_) => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
+        None => match known: known_value(file.known, right) {
+            Some(value) => keeps_given<M>(values, file, AddsKnown(values, output, left, neg_value(value)), OpSub.Holds(values, output, left, right),
+                file.add_known(destination, output, left, neg_value(value)),
+                λ gprs represents diff => trans(diff, trans(
+                    j(known_value_holds(values, right, value, file.known, known, represents.right),
+                        λ c _ => values(64, left).sub(values(64, right)) = values(64, left).sub(c), refl),
+                    trans(BitVec::sub_eq_add_neg(64, values(64, left), BitVec::ofNat(value)),
+                        @cong(λ (w: BitVec(64)) => values(64, left).add(w), BitVec::ofNat(value, n := 64).neg(), BitVec::ofNat(neg_value(value)),
+                            sym(BitVec::ofNat_toNat(64, BitVec::ofNat(value, n := 64).neg())))))),
+                file.add_known_keeps<M>(values, destination, output, left, neg_value(value))),
+            None => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
+        },
+    }
 }
 
 // An ADD: a register operand to a known constant takes the immediate form
@@ -3181,7 +3235,7 @@ fn Node::lower(self node: Node, destination: Gpr, file: File) → Option<Lowered
             file.add(destination, output, left, right), None,
             file.narrow_binary(OpAdd, width, destination, output, left, right)),
         Sub(width, output, left, right) => by_width(width, width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpSub, destination, output, left, right), None,
+            file.sub(destination, output, left, right), None,
             file.narrow_binary(OpSub, width, destination, output, left, right)),
         BitAnd(width, output, left, right) => by_width(width, width.eq_dec(64), width.eq_dec(1),
             file.binary(OpAnd, destination, output, left, right), file.bits(OpAnd, destination, output, left, right),
@@ -3255,9 +3309,9 @@ theorem Node::lower_keeps<M>(self node: Node, values: Valuation(), destination: 
             λ high => file.narrow_binary_keeps<M>(values, OpAdd, width, destination, output, left, right, high)),
         Sub(width, output, left, right) => by_width_keeps<M>(values, file, width,
             λ w => NodeHolds(values, Sub(w, output, left, right)), width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpSub, destination, output, left, right), None,
+            file.sub(destination, output, left, right), None,
             file.narrow_binary(OpSub, width, destination, output, left, right),
-            file.binary_keeps<M>(values, OpSub, destination, output, left, right), trivial,
+            file.sub_keeps<M>(values, destination, output, left, right), trivial,
             λ high => file.narrow_binary_keeps<M>(values, OpSub, width, destination, output, left, right, high)),
         BitAnd(width, output, left, right) => by_width_keeps<M>(values, file, width,
             λ w => NodeHolds(values, BitAnd(w, output, left, right)), width.eq_dec(64), width.eq_dec(1),
