@@ -47,6 +47,10 @@ pub const SPENT_STATUS: u8 = 139;
 /// Where the written ELF's code is mapped, and its data.
 pub const TEXT_ADDRESS: u64 = 0x40_0000;
 pub const DATA_ADDRESS: u64 = 0x1000_0000;
+/// An allocating function's arena (issues/owned-io-fresh-buffers.md, Stage
+/// 5): the bump word here, holding the arena's start, and the arena after
+/// it, zero filled (memory past the segment's file bytes), up to its end.
+pub const ARENA_ADDRESS: u64 = 0x2000_0000;
 const PAGE: u64 = 0x1000;
 
 /// How a source parameter or result is laid out at the bytes level.
@@ -322,14 +326,24 @@ pub fn elf_code(lowered: &Lowered, words: &[u64], written: &[(u64, u64)], harnes
     }
 }
 
+/// The arena's code (`ArenaCode`): the bump word's address and the arena's
+/// end, for an arena of `size` bytes.
+pub fn arena_code(size: u64) -> (u64, u64) { (ARENA_ADDRESS, ARENA_ADDRESS + 16 + size) }
+
 /// A static ELF of `code` entered at `entry`, with `data` in a writable
 /// segment of its own.
-pub fn elf_file(code: &[u8], entry: usize, data: &[u8]) -> Vec<u8> {
-    let phnum: u16 = if data.is_empty() { 2 } else { 3 };
+pub fn elf_file(code: &[u8], entry: usize, data: &[u8]) -> Vec<u8> { elf_file_with(code, entry, data, None) }
+
+/// And, where the function allocates, an arena of `arena` bytes in a third
+/// writable segment (`arena_code`): its file bytes the bump word holding
+/// the arena's start, the rest zero filled.
+pub fn elf_file_with(code: &[u8], entry: usize, data: &[u8], arena: Option<u64>) -> Vec<u8> {
+    let phnum: u16 = 2 + u16::from(!data.is_empty()) + u16::from(arena.is_some());
     let header = 64 + 56 * phnum as usize;
     let code_at = header.next_multiple_of(16);
     let text_len = (code_at + code.len()) as u64;
     let data_at = text_len.next_multiple_of(PAGE);
+    let arena_at = (data_at + data.len() as u64).next_multiple_of(PAGE);
     let mut f = Vec::new();
     f.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     f.extend_from_slice(&2u16.to_le_bytes()); // ET_EXEC
@@ -340,20 +354,25 @@ pub fn elf_file(code: &[u8], entry: usize, data: &[u8]) -> Vec<u8> {
     f.extend_from_slice(&0u64.to_le_bytes());
     f.extend_from_slice(&0u32.to_le_bytes());
     for half in [64u16, 56, phnum, 64, 0, 0] { f.extend_from_slice(&half.to_le_bytes()); }
-    let mut phdr = |kind: u32, flags: u32, offset: u64, address: u64, size: u64, align: u64| {
+    let mut phdr = |kind: u32, flags: u32, offset: u64, address: u64, size: u64, memory: u64, align: u64| {
         f.extend_from_slice(&kind.to_le_bytes());
         f.extend_from_slice(&flags.to_le_bytes());
-        for word in [offset, address, address, size, size, align] { f.extend_from_slice(&word.to_le_bytes()); }
+        for word in [offset, address, address, size, memory, align] { f.extend_from_slice(&word.to_le_bytes()); }
     };
-    phdr(1, 5, 0, TEXT_ADDRESS, text_len, PAGE);
-    if !data.is_empty() { phdr(1, 6, data_at, DATA_ADDRESS, data.len() as u64, PAGE); }
+    phdr(1, 5, 0, TEXT_ADDRESS, text_len, text_len, PAGE);
+    if !data.is_empty() { phdr(1, 6, data_at, DATA_ADDRESS, data.len() as u64, data.len() as u64, PAGE); }
+    if let Some(size) = arena { phdr(1, 6, arena_at, ARENA_ADDRESS, 8, arena_code(size).1 - ARENA_ADDRESS, PAGE); }
     // PT_GNU_STACK: a stack nothing executes.
-    phdr(0x6474_e551, 6, 0, 0, 0, 16);
+    phdr(0x6474_e551, 6, 0, 0, 0, 0, 16);
     f.resize(code_at, 0);
     f.extend_from_slice(code);
     if !data.is_empty() {
         f.resize(data_at as usize, 0);
         f.extend_from_slice(data);
+    }
+    if arena.is_some() {
+        f.resize(arena_at as usize, 0);
+        f.extend_from_slice(&(ARENA_ADDRESS + 16).to_le_bytes());
     }
     f
 }
@@ -620,6 +639,20 @@ mod tests {
         push(&mut pushed, 0);
         mov_imm(&mut pushed, 7, 1);
         assert_eq!(&code[..pushed.len()], &pushed[..]);
+    }
+
+    #[test]
+    fn an_arena_is_a_zero_filled_segment_after_its_bump_word() {
+        let file = elf_file_with(&[0xc3], 0, &[], Some(4096));
+        assert_eq!(u16::from_le_bytes(file[56..58].try_into().unwrap()), 3);
+        // The second header: loaded at the arena, eight file bytes (the bump
+        // word), the arena's end in memory.
+        let ph = &file[64 + 56..64 + 112];
+        let word = |k: usize| u64::from_le_bytes(ph[8 + 8 * k..16 + 8 * k].try_into().unwrap());
+        assert_eq!((word(1), word(3), word(4)), (ARENA_ADDRESS, 8, 16 + 4096));
+        let at = word(0) as usize;
+        assert_eq!(u64::from_le_bytes(file[at..at + 8].try_into().unwrap()), ARENA_ADDRESS + 16);
+        assert_eq!(file.len(), at + 8);
     }
 
     #[test]
