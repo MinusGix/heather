@@ -32,6 +32,8 @@ import bytes_memory;
 import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_alloc;
+import bytes_level_arena;
 import bytes_level_whole;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -506,4 +508,105 @@ theorem lower_started_runs_at<M>(p: Program, placement: List<Place>, entry, budg
     start_runs_at<M>(Site<M>(fetch, data, started.program, started.start ++ last, origin), stack, spans, blocks.Lent(spans), stop_rooms(p.routines),
         program_peak(p, blocks), p.routines.len(), program_meaning(p, blocks), entry, budget,
         lower_started_runs<M>(p, placement, entry, budget, started, lowered, fetch, data, last, origin, stack, spans, blocks))
+}
+
+// ---------------------------------------------------------------------------
+// A program with an arena (issues/owned-io-fresh-buffers.md, Stage 5)
+
+// The whole program from the start code, for a run that is done at a heap
+// the arena's prophecy holds of: the process exits with the answer's word,
+// or is spent (the stack's room or the arena out, one exit).
+fn Site::StartRunsDone<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, lent: Type, bound: Nat,
+    meaning: Nat → x86_64_call_contract::Calls(), entry, budget: Nat) → Type {
+    Loan<M>(site.fetch, site.data, stack, budget, spans) → lent → entry + 1 <= bound → (args: List<Value>) → (heap: Heap) → (io: Io) →
+    (s: MachineState<M>) → s.rip = next_rip(site.origin, start_at(site.program)) → site.Resident(s.memory) →
+    site.GivenStack(stack, budget, s) → stack.Passed(lower_values(spans, args), budget - 8, s) → Injected<M>(site.data, spans, heap, s.memory) →
+    (n: Nat) → io.Answerable() → (a: Answer) → meaning(n, entry, args, heap, io) = Done(a) → ArenaConsistent(spans, spans.arena, a.heap) →
+    Exists<Nat>(λ calls => site.LinuxRuns(stack, λ r => site.StartEnds(stack, spans, Done(a), r) ∨
+        site.SpentAt(stack, meaning, entry, args, heap, io, r), calls, Running(s, io)))
+}
+
+theorem start_runs_done<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, program: Prog, last: List<BitVec(8)>, origin: BitVec(64), entry,
+    budget: Nat, stack: Stack<M>(fetch, data), spans: Spans, lent: Type, rooms: Nat → Nat, floored: Bool, bound: Nat,
+    meaning: Nat → x86_64_call_contract::Calls(), holes: program.no_holes().IsTrue(), lands: start_lands(program, entry, budget) = True,
+    roomy: rooms(entry) + 8 <= budget,
+    tracks: Site<M>(fetch, data, program, start_code(program, entry, budget) ++ last, origin).TracksDone(stack, spans, budget, lent, rooms, floored,
+        bound, meaning)):
+    Site<M>(fetch, data, program, start_code(program, entry, budget) ++ last, origin).StartRunsDone(stack, spans, lent, bound, meaning, entry, budget) {
+    λ loan law below args heap io s here resident given passed injected n answerable a ran con => {
+        let site = Site<M>(fetch, data, program, start_code(program, entry, budget) ++ last, origin);
+        let eight: (8 <= budget) = { omega };
+        let i = budget - 8;
+        let entered = start_enters<M>(fetch, data, program, last, origin, entry, budget, stack, spans, loan, holes, lands, eight, args, heap, s, here, resident,
+            given, passed, injected);
+        let u = entered.witness;
+        let at = entered.proof;
+        let ret = next_rip(origin, start_call_at(program, budget) + 5);
+        let esc = site.SpentAt(stack, meaning, entry, args, heap, io);
+        let room_i: (rooms(entry) <= i) = { omega };
+        let tracked = tracks(loan, law, entry, below, args, heap, io, u, at.right.left, at.right.right.left, i, at.right.right.right.left, { omega },
+            at.right.right.right.right.left, { omega }, at.right.right.right.right.right.left, ret, at.right.right.right.right.right.right.left,
+            λ _ => at.right.right.right.right.right.right.right, room_i, n, answerable, a, ran, con);
+        let calls = tracked.witness;
+        let ended = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, u, i, ret, Done(a)),
+            site.StartEnds(stack, spans, Done(a)), esc,
+            start_ends_after<M>(fetch, data, program, last, origin, entry, budget, stack, spans, holes, u, i, ret, refl, Done(a)), calls, 0,
+            Running(u, io), tracked.proof);
+        let from_start = site.performs_or_after(stack.writes, site.linux_kernel(stack), site.StartEnds(stack, spans, Done(a)), esc, calls, 0,
+            Running(s, io), u, at.left, ended);
+        Exists(calls, site.linux_runs_of(stack, site.StartEnds(stack, spans, Done(a)), esc, λ r => site.StartEnds(stack, spans, Done(a), r) ∨ esc(r),
+            λ t g => Inl(g), λ t e => Inr(e), calls, 0, Running(s, io), from_start))
+    }
+}
+
+// The arena's lowering with its start: `Program::lower_arena`, then the
+// start after it, refused where it does not fit.
+fn Program::lower_started_arena(self p: Program, code: ArenaCode, placement: List<Place>, entry, budget: Nat) → Option<Started> {
+    match p.lower_arena(code, placement) {
+        None => None,
+        Some(program) => match start_fits(p, program, entry, budget) { False => None, True => Some(Started(program, start_code(program, entry, budget))) },
+    }
+}
+
+theorem Program::lower_started_arena_of(self p: Program, code: ArenaCode, placement: List<Place>, entry, budget: Nat, started: Started,
+    lowered: p.lower_started_arena(code, placement, entry, budget) = Some(started)):
+    Exists<Prog>(λ program => (p.lower_arena(code, placement) = Some(program)) ∧ ((start_fits(p, program, entry, budget) = True) ∧
+        (started = Started(program, start_code(program, entry, budget))))) {
+    (match e: p.lower_arena(code, placement) as λ o => (match o {
+        None => None,
+        Some(program) => match start_fits(p, program, entry, budget) { False => None, True => Some(Started(program, start_code(program, entry, budget))) },
+    }) = Some(started) → Exists<Prog>(λ program => (o = Some(program)) ∧ ((start_fits(p, program, entry, budget) = True) ∧
+        (started = Started(program, start_code(program, entry, budget))))) {
+        None => λ never => absurd(never),
+        Some(program) => λ found => (match f: start_fits(p, program, entry, budget) as λ b =>
+            (match b { False => None, True => Some(Started(program, start_code(program, entry, budget))) }) = Some(started) →
+            Exists<Prog>(λ q => (Some(program) = Some(q)) ∧ ((start_fits(p, q, entry, budget) = True) ∧ (started = Started(q, start_code(q, entry, budget))))) {
+            False => λ never => absurd(never),
+            True => λ same => Exists(program, ⟨refl, ⟨f, sym(Option::some_inj(Started(program, start_code(program, entry, budget)), started, same))⟩⟩),
+        })(found),
+    })(lowered)
+}
+
+// The whole program with an arena from the start, for every program
+// `lower_started_arena` takes, its spans' arena the code's: `StartRunsDone`.
+theorem lower_started_arena_runs<M>(p: Program, code: ArenaCode, placement: List<Place>, entry, budget: Nat, started: Started,
+    lowered: p.lower_started_arena(code, placement, entry, budget) = Some(started), fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>,
+    origin: BitVec(64), stack: Stack<M>(fetch, data), spans: Spans, blocks: Blocks, has: ArenaHas(spans, code)):
+    Site<M>(fetch, data, started.program, started.start ++ last, origin).StartRunsDone(stack, spans, blocks.Lent(spans), p.routines.len(),
+        program_meaning(p, blocks), entry, budget) {
+    let found = p.lower_started_arena_of(code, placement, entry, budget, started, lowered);
+    let program = found.witness;
+    let fits = found.proof.right.left;
+    let parts = Bool::is_true_and((entry + 1).leb(p.routines.len()),
+        (routine_rooms(p.routines)(entry) + 8).leb(budget) && (start_lands(program, entry, budget) && program.no_holes()),
+        j(sym(fits), λ b _ => b.IsTrue(), trivial)).right;
+    let room = Bool::is_true_and((routine_rooms(p.routines)(entry) + 8).leb(budget), start_lands(program, entry, budget) && program.no_holes(), parts);
+    let laid = Bool::is_true_and(start_lands(program, entry, budget), program.no_holes(), room.right);
+    let roomy: (routine_rooms(p.routines)(entry) + 8 <= budget) = Nat::leb_sound(routine_rooms(p.routines)(entry) + 8, budget, room.left);
+    j(sym(found.proof.right.right), λ st _ => Site<M>(fetch, data, st.program, st.start ++ last, origin).StartRunsDone(stack, spans, blocks.Lent(spans),
+        p.routines.len(), program_meaning(p, blocks), entry, budget),
+        start_runs_done<M>(fetch, data, program, last, origin, entry, budget, stack, spans, blocks.Lent(spans), routine_rooms(p.routines), True,
+            p.routines.len(), program_meaning(p, blocks), laid.right, eq_true_of_is_true(start_lands(program, entry, budget), laid.left), roomy,
+            lower_arena_tracks<M>(p, code, placement, program, found.proof.left, fetch, data, start_code(program, entry, budget) ++ last, origin, stack,
+                budget, spans, blocks, has)))
 }

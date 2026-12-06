@@ -58,8 +58,11 @@ const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
 const DEFAULT_BUDGET: u64 = 1 << 20;
+/// An allocating function's arena unless `--arena` names one
+/// (issues/owned-io-fresh-buffers.md, Stage 5).
+const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -135,6 +138,7 @@ struct Options {
     asm: Option<PathBuf>,
     symbol: Option<String>,
     budget: u64,
+    arena: u64,
     args: Vec<String>,
     harness: Harness,
     run: bool,
@@ -154,6 +158,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
         asm: None,
         symbol: None,
         budget: DEFAULT_BUDGET,
+        arena: DEFAULT_ARENA,
         args: Vec::new(),
         harness: Harness::Start,
         run: false,
@@ -174,6 +179,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--asm" | "-o" => o.asm = Some(resolve_in(cwd, Path::new(&value()?))),
             "--symbol" => o.symbol = Some(value()?),
             "--stack" => o.budget = value()?.parse().ok().filter(|&n: &u64| n >= 8).ok_or("--stack needs a number of bytes, at least 8")?,
+            "--arena" => o.arena = value()?.parse().ok().filter(|&n: &u64| n < 1 << 40).ok_or("--arena needs a number of bytes, below 2^40")?,
             "--arg" => o.args.push(value()?),
             "--report" => o.harness = Harness::Report,
             "--run" => o.run = true,
@@ -371,6 +377,8 @@ fn compile_in(
                     places: Some(places.join(", ")),
                     staging: Some(staging),
                     pres: has_pres.then(|| format!("{f}_pres_total")),
+                    arena: image::arena_code(o.arena),
+                    allocates: false,
                 };
                 let signature = image::signature(&o.function, visible(&params, &stack), &results);
                 let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
@@ -398,6 +406,8 @@ fn compile_in(
                     places: Some(places.join(", ")),
                     staging: Some(staging),
                     pres: None,
+                    arena: image::arena_code(o.arena),
+                    allocates: false,
                 };
                 (defs, lowered, params, results, stack, has_pres)
             } else {
@@ -419,7 +429,8 @@ fn compile_in(
                 // Its stack arrays (owned_stack.hthr), published only where it has some.
                 let has_stack = names_it("List<Nat>", &format!("{f}::stack"));
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None };
+                let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
+                    arena: image::arena_code(o.arena), allocates: false };
 
                 let probe = defs.probe();
                 let mut probe_elab = elab.fork();
@@ -430,6 +441,18 @@ fn compile_in(
                     answers.record("oc_stack", stack.clone());
                     let stage = read(reads, "oc_stage")?;
                     if stage.first() != Some(&0) { return Ok(Err(stage)); }
+                    if read(reads, "oc_allocates")? == [1] {
+                        // An allocating function: lowered at the arena and
+                        // certified whole (`Defs::arena_certificate`), not
+                        // staged; its reads are not cached (they name the arena).
+                        let layout = read(reads, "oc_layout")?;
+                        let kinds = read(reads, "oc_kinds")?;
+                        let shapes = read(reads, "oc_params")?;
+                        let bytes = read(reads, "oc_bytes")?;
+                        let places = places_literal(&read(reads, "oc_places")?)?;
+                        let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)?;
+                        return Ok(Ok((lowered, params, results, places, None, stack)));
+                    }
                     let layout = read(reads, "oc_layout")?;
                     let kinds = read(reads, "oc_kinds")?;
                     let shapes = read(reads, "oc_params")?;
@@ -469,12 +492,13 @@ fn compile_in(
                         answers.record("oc_guards", raw_guards);
                         answers.record("oc_rooms", rooms);
                     }
-                    Ok(Ok((lowered, params, results, places, staging, stack)))
+                    Ok(Ok((lowered, params, results, places, Some(staging), stack)))
                 })?;
                 let (lowered, params, results, stack) = match read_out {
                     Ok((lowered, params, results, places, staging, stack)) => {
                         defs.places = Some(places.join(", "));
-                        defs.staging = Some(staging);
+                        defs.allocates = staging.is_none();
+                        defs.staging = staging;
                         (lowered, params, results, stack)
                     }
                     Err(stage) => {
@@ -541,6 +565,10 @@ fn compile_in(
     // What the outputs need, settled before anything is written: the `.s`
     // file's symbol and C declaration, the ELF's arguments.
     let symbol = o.symbol.clone().unwrap_or_else(|| o.function.replace("::", "_"));
+    if defs.allocates && o.asm.is_some() {
+        return Err(format!("`{}` allocates (`List::replicate` makes a fresh buffer), so it runs on the arena its ELF reserves: compile it with --elf (or --run); \
+            the `.s` shim has no arena to give it", o.function));
+    }
     let asm = match &o.asm {
         None => None,
         Some(path) => {
@@ -606,11 +634,16 @@ fn compile_in(
             save(&verdicts, err);
             let _ = answers.save();
         }
+        let claims = if defs.allocates {
+            "placed, lowered at its arena with its start, the bytes, `StartRunsDone` and `LowerArenaTracks` at them"
+        } else {
+            "placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them"
+        };
         if let Some(path) = &certificate_path {
             std::fs::write(path, &certificate_text).map_err(|e| format!("{}: {e}", path.display()))?;
-            let _ = writeln!(out, "certificate: {} (kernel-checked: placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them)", path.display());
+            let _ = writeln!(out, "certificate: {} (kernel-checked: {claims})", path.display());
         } else {
-            let _ = writeln!(out, "certificate: kernel-checked (placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them); name an output to keep it");
+            let _ = writeln!(out, "certificate: kernel-checked ({claims}); name an output to keep it");
         }
     } else {
         save(&verdicts, err);
@@ -653,11 +686,12 @@ fn compile_in(
     }
 
     let built = if let Some(args) = elf_args {
+        let arena = defs.allocates.then_some(o.arena);
         let data = image::lay_data(&args);
         let words = image::entry_words(&params, &args, &data);
         let written = image::written_buffers(&params, &args, &data);
         let (code, entry) = image::elf_code(&lowered, &words, &written, o.harness);
-        let file = image::elf_file(&code, entry, &data.bytes);
+        let file = image::elf_file_with(&code, entry, &data.bytes, arena);
         let path = match &o.elf {
             Some(path) => path.clone(),
             None => {
@@ -684,7 +718,11 @@ fn compile_in(
         if o.elf.is_none() { let _ = std::fs::remove_file(&path); }
         let status = output.status.code();
         if status == Some(SPENT_STATUS as i32) {
-            let _ = writeln!(out, "ran: out of stack room (status {SPENT_STATUS}): a guarded call found less than its need above the floor (raise --stack)");
+            let _ = writeln!(out, "ran: out of room (status {SPENT_STATUS}): {}", if defs.allocates {
+                "a guarded call found less than its need above the floor, or an allocation found the arena spent (raise --stack or --arena)"
+            } else {
+                "a guarded call found less than its need above the floor (raise --stack)"
+            });
         }
         match o.harness {
             Harness::Start => {
@@ -784,7 +822,11 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// report's, read on the untrusted evaluator).
 // `pres`: the source's theorem stating the level-2 precondition in closed
 // form at the program (`SpecTotal`, spec_closed.hthr), where it has one.
-struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String> }
+/// `arena`: the arena's code (`ArenaCode`'s bump word and end, from
+/// `--arena`); `allocates`: the function allocates, so it is lowered and
+/// certified at it.
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String>,
+    arena: (u64, u64), allocates: bool }
 
 impl Defs<'_> {
     fn head(&self, p: &str, extra: &[&str]) -> String {
@@ -807,8 +849,9 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
     fn probe(&self) -> String {
         let mut text = format!("import {};\n", self.root);
         for module in IMPORTS.iter().chain(&["x86_64"]) { text.push_str(&format!("import {module};\n")); }
-        let Defs { schema, program, budget, .. } = self;
+        let Defs { schema, program, budget, arena: (head, end), .. } = self;
         text.push_str(&format!("\n\
+fn oc_arena() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}\n\
 fn oc_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
 fn oc_fs() → List<body::Func> {{ {program} }}\n\
 fn oc_budget() → Nat {{ {budget} }}\n\
@@ -816,15 +859,23 @@ fn oc_q_opt() → Option<bytes_level::Program> {{ owned::place_program(oc_ds(), 
 fn oc_q() → bytes_level::Program {{ oc_q_opt().unwrap_or(bytes_level::Program(Nil)) }}\n\
 fn oc_ps_opt() → Option<List<function_ir_lower::Place>> {{ match oc_q_opt() {{ None => None, Some(q) => q.plan() }} }}\n\
 fn oc_ps() → List<function_ir_lower::Place> {{ oc_ps_opt().unwrap_or(Nil) }}\n\
+// An allocating program is lowered at the arena (`Program::lower_arena`).\n\
+fn oc_lower(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Prog> {{\n\
+    match q.allocates() {{ True => q.lower_arena(oc_arena(), ps), False => q.lower(ps) }}\n\
+}}\n\
+fn oc_lower_started(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Started> {{\n\
+    match q.allocates() {{ True => q.lower_started_arena(oc_arena(), ps, 0, oc_budget()), False => q.lower_started(ps, 0, oc_budget()) }}\n\
+}}\n\
 fn oc_started_opt() → Option<Started> {{\n\
     match oc_q_opt() {{\n\
         None => None,\n\
-        Some(q) => match oc_ps_opt() {{ None => None, Some(ps) => q.lower_started(ps, 0, oc_budget()) }},\n\
+        Some(q) => match oc_ps_opt() {{ None => None, Some(ps) => oc_lower_started(q, ps) }},\n\
     }}\n\
 }}\n\
 fn oc_started() → Started {{ oc_started_opt().unwrap_or(Started(Start, Nil)) }}\n"));
         text.push_str(r#"
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
+fn oc_allocates() → List<Nat> { [oc_bool(oc_q().allocates())] }
 
 // The first routine the plan refuses.
 // `most`: the callee-saved registers a routine may save (`Program::plan_parts`).
@@ -862,7 +913,7 @@ fn oc_stage() → List<Nat> {
             None => Cons(1, oc_place_report()),
             Some(q) => match oc_ps_opt() {
                 None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
-                Some(ps) => match q.lower(ps) {
+                Some(ps) => match oc_lower(q, ps) {
                     None => [3, oc_bool(rooms_settled(q.routines, oc_prog_guards(), oc_prog_rooms())), oc_bool(q.allocates())],
                     Some(prog) => match start_fits(q, prog, 0, oc_budget()) {
                         False => [4, oc_prog_rooms()(0) + 8, oc_bool(start_lands(prog, 0, oc_budget())), oc_bool(prog.no_holes())],
@@ -1051,6 +1102,7 @@ fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, oc_prog_guards(), oc
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
+        if self.allocates { return Ok(self.arena_certificate(p, bytes, signature, recheck)); }
         let budget = self.budget;
         let pres = if self.pres.is_some() { format!("// - `{p}_pres_total`: that precondition (`spec_pres`) holds at every argument list coded\n\
 //   at the signature whose sequences' lengths fit a word (`SpecTotal`, spec_closed.hthr): a\n\
@@ -1120,6 +1172,72 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }
         Ok(text)
+    }
+}
+
+impl Defs<'_> {
+    /// The certificate of an allocating function: lowered at the arena
+    /// (`Program::lower_started_arena`), checked whole by computation (an
+    /// allocating program is small: no staging), and the arena's theorems
+    /// at its bytes.
+    fn arena_certificate(&self, p: &str, bytes: &[u8], signature: &str, recheck: &str) -> String {
+        let Defs { budget, arena: (head, end), .. } = self;
+        let places = self.places.as_deref().unwrap_or_default();
+        let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+        let mut text = format!("// Certificate for `owned fn` {signature}, written by `heather compile-owned`\n\
+// (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
+// The function allocates: its fresh blocks are bumped out of the arena whose bump word\n\
+// is at {head} and whose end is {end} (`{p}_code`, the ELF's arena segment).\n\
+//\n\
+// - `{p}_placed`: the function's program places to `{p}_q()` (owned::place_program).\n\
+// - `{p}_lowered`: `{p}_q()` lowers at its register plan `{p}_ps()` and the arena, with its\n\
+//   start code for a stack budget of {budget} bytes (`Program::lower_started_arena`), and\n\
+//   `{p}_lowers` without the start.\n\
+// - `{p}_bytes`: the program's and the start code's bytes are the literal written.\n\
+// - `{p}_runs`: the whole process from the start code, where the spans' arena is the\n\
+//   code's and the run is done at a heap the arena's prophecy holds of, exits with the\n\
+//   answer's word or stops spent (`lower_started_arena_runs`, `Site::StartRunsDone`).\n\
+// - `{p}_tracks`: every routine meets its meaning so at its label (`lower_arena_tracks`).\n\
+//\n\
+// Outside the proof: the ELF's headers, its arena segment (the bump word holding the\n\
+// arena's start, the rest zero filled: `Injected`'s arena clause), and its argument prelude.\n\
+//\n\
+// Recheck: heather check {recheck} <this file>\n");
+        text.push_str(&format!("import {};\n", self.root));
+        for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(&["bytes_level_alloc"]) { text.push_str(&format!("import {module};\n")); }
+        let (schema, program) = (&self.schema, &self.program);
+        text.push_str(&format!(r#"
+fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}
+fn {p}_fs() → List<body::Func> {{ {program} }}
+fn {p}_q() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).unwrap_or(bytes_level::Program(Nil)) }}
+fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
+fn {p}_budget() → Nat {{ {budget} }}
+fn {p}_code() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}
+fn {p}_started() → Started {{ {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}
+
+theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}
+
+theorem {p}_lowered(): {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{ refl }}
+
+theorem {p}_lowers(): {p}_q().lower_arena({p}_code(), {p}_ps()) = Some({p}_started().program) {{ refl }}
+
+theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{literal}] {{ refl }}
+
+theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    spans: Spans, blocks: Blocks, has: ArenaHas(spans, {p}_code())):
+    Site<M>(fetch, data, {p}_started().program, {p}_started().start ++ last, origin).StartRunsDone(stack, spans, blocks.Lent(spans),
+        {p}_q().routines.len(), program_meaning({p}_q(), blocks), 0, {p}_budget()) {{
+    lower_started_arena_runs<M>({p}_q(), {p}_code(), {p}_ps(), 0, {p}_budget(), {p}_started(), {p}_lowered(), fetch, data, last, origin, stack, spans,
+        blocks, has)
+}}
+
+theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks): LowerArenaTracks<M>({p}_q(), {p}_started().program, fetch, data, last, origin, stack, top, spans, blocks,
+        {p}_code()) {{
+    lower_arena_tracks<M>({p}_q(), {p}_code(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
+}}
+"#));
+        text
     }
 }
 

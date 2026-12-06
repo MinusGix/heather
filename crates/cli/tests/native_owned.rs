@@ -6,7 +6,8 @@
 //! files a C program links and calls with its own buffers against C
 //! references (docs/native/owned-native-cli.md). The I/O filters
 //! (examples/owned-native/filters.hthr) read real standard input and write
-//! real standard output.
+//! real standard output; one of them allocates its own buffer out of the
+//! arena its ELF reserves (examples/owned-native/fresh.hthr).
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -16,6 +17,7 @@ const FILTERS: &str = "examples/owned-native/filters.hthr";
 const NESTED: &str = "examples/owned-native/nested.hthr";
 const ARITH: &str = "examples/owned-native/arith.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
+const FRESH: &str = "examples/owned-native/fresh.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -605,5 +607,41 @@ fn owned_filters_read_stdin_and_write_stdout() {
     }
     let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(run_piped(&wc, b"abc", Some(full)).0, Some(1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A filter that allocates its own 4096-byte buffer (`List::replicate`):
+// lowered at the arena its ELF reserves, its certificate rechecked with no
+// axiom reached, piped through, and with an arena smaller than the
+// request stopped spent (an exit, not a fault).
+#[test]
+fn owned_fresh_buffer_allocates_from_the_arena() {
+    let dir = scratch("fresh");
+    let echo = dir.join("echo_fresh");
+    let stdout = compiled_in(FRESH, "echo_fresh", &["--elf", echo.to_str().unwrap()]);
+    assert!(stdout.contains("StartRunsDone"), "{stdout}");
+    let certificate = dir.join("echo_fresh_certificate.hthr");
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["check", "--deny-axioms", "-L", "lib/std", "-L", "lib", "-L", "examples/owned-native"])
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).arg(&certificate)
+        .output().unwrap();
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
+    // One read, cut to the fresh buffer's 4096 bytes.
+    let long = noise(10_000);
+    assert_eq!(run_piped(&echo, &long, None), (Some(0), long[..4096].to_vec()));
+    assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
+
+    // The exhaustion control: an arena of 1024 bytes cannot hold the
+    // buffer, so the bump reaches the stop.
+    let small = dir.join("echo_small");
+    let stdout = compiled_in(FRESH, "echo_fresh", &["--arena", "1024", "--elf", small.to_str().unwrap()]);
+    assert!(stdout.contains("certificate: "), "{stdout}");
+    assert_eq!(run_piped(&small, b"abc", None), (Some(139), Vec::new()));
+
+    // No `.s` shim: it has no arena to give.
+    let out = compile_owned_in(FRESH, "echo_fresh", &["--asm", dir.join("echo_fresh.s").to_str().unwrap(), "--no-certify"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("arena its ELF reserves"),
+        "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
