@@ -34,6 +34,11 @@ import omega;
 // `2^n`: the number of words of width `n`; every word's `toNat` is below it.
 fn BitVec::modulus(n: Nat) → Nat { Nat::pow(2, n) }
 
+// Unsigned width-fit predicates on both `Nat` and `BitVec`: `x.fits(64)` for a
+// 64-bit word bound, `x.fits(31)` for a 31-bit tagged payload, etc.
+fn Nat::fits(self n: Nat, w: Nat) → Type { n < BitVec::modulus(w) }
+fn BitVec::fits({n: Nat}, self x: BitVec(n), w: Nat) → Type { x.toNat() < BitVec::modulus(w) }
+
 def U8_MOD: Nat = 256;
 def U16_MOD: Nat = 65536;
 def U32_MOD: Nat = 4294967296;
@@ -148,6 +153,15 @@ theorem SInt::i64_max_value_toInt(): SInt::max_value(n := 64).toInt() = I64_MAX 
 // Every word is within its width's bounds
 
 theorem BitVec::toNat_lt_modulus(n: Nat, x: BitVec(n)): x.toNat() < BitVec::modulus(n) { BitVec::toNat_lt_pow(n, x) }
+
+theorem BitVec::fits_self(n: Nat, x: BitVec(n)): x.fits(n) { BitVec::toNat_lt_pow(n, x) }
+
+theorem BitVec::ofNat_inj(n: Nat, i, j: Nat, hi: i.fits(n), hj: j.fits(n),
+    eq: BitVec::ofNat(i, n := n) = BitVec::ofNat(j, n := n)): i = j {
+    let e1: (BitVec::ofNat(i, n := n).toNat() = i) = BitVec::toNat_ofNat(n, i, hi);
+    let e2: (BitVec::ofNat(j, n := n).toNat() = j) = BitVec::toNat_ofNat(n, j, hj);
+    trans(sym(e1), trans(j(eq, λ w _ => BitVec::ofNat(i, n := n).toNat() = w.toNat(), refl), e2))
+}
 
 theorem BitVec::toNat_le_max_value(n: Nat, x: BitVec(n)): x.toNat() <= BitVec::max_value(n := n).toNat() {
     let lt: (x.toNat() < BitVec::modulus(n)) = BitVec::toNat_lt_pow(n, x);

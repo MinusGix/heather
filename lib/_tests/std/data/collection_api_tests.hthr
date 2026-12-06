@@ -1,5 +1,6 @@
-// Tests for composable data structure API typeclasses and naive baselines
-// (`lib/std/data/collection_api.hthr`, `lib/std/data/collection_baselines.hthr`).
+// Tests for composable data structure API typeclasses (`collection_api.hthr`)
+// and co-located baseline instances in `nat_map.hthr`, `assoc.hthr`, `list.hthr`,
+// and `bounded_list.hthr`.
 //
 // Exercises:
 // - `m[k]` indexing syntax returning `When<V, m.Has(k)>` on `NatMap` and `AssocMap`,
@@ -23,7 +24,6 @@ import nat_map;
 import bounded_list;
 import when;
 import collection_api;
-import collection_baselines;
 import tactics for tactics;
 
 // ---------------------------------------------------------------------------
@@ -60,18 +60,29 @@ theorem assoc_map_try_add_miss():
 }
 
 // ---------------------------------------------------------------------------
-// 2. Generic `Lookup` / `MapSet` reuse across `NatMap` and `AssocMap`
+// 2. Generic `Lookup` / `MapSet` / `Map` reuse across `NatMap` and `AssocMap`
+//    (zero function-passing boilerplate!).
 
 theorem generic_set_two_nat_map(m: NatMap<Nat>, k1, k2: Nat, v1, v2: Nat, ne: k1 ≠ k2,
-    h: ∥set_two(NatMap::set<Nat>, m, k1, v1, k2, v2).Has(k1)∥):
-    set_two(NatMap::set<Nat>, m, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
-    set_two_first(m, k1, k2, v1, v2, ne, h)
+    h: ∥set_two(m, k1, v1, k2, v2).Has(k1)∥):
+    set_two(m, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
+    set_two_first(m, k1, k2, v1, v2, ne, h := h)
 }
 
 theorem generic_set_two_assoc_map<K: DecEq>(m: AssocMap<K, Nat>, k1, k2: K, v1, v2: Nat, ne: k1 ≠ k2,
-    h: ∥set_two(AssocMap::set<K, Nat>, m, k1, v1, k2, v2).Has(k1)∥):
-    set_two(AssocMap::set<K, Nat>, m, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
-    set_two_first(m, k1, k2, v1, v2, ne, h, Has := AssocMap::Has, at := AssocMap::at, set := AssocMap::set)
+    h: ∥set_two(m, k1, v1, k2, v2).Has(k1)∥):
+    set_two(m, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
+    set_two_first(m, k1, k2, v1, v2, ne, h := h)
+}
+
+// Generic function over the combined diamond class `Map<C, K, V>`.
+fn set_then_remove_other<C, K, V>(m: C, k1, k2: K, v: V, M: Map<C, K, V> := infer) → C {
+    M.remove(M.set(m, k1, v), k2)
+}
+
+theorem assoc_map_diamond_works():
+    lookup_or(set_then_remove_other(AssocMap::empty<Nat, Nat>(), 1, 2, 42), 1, 0) = 42 {
+    refl
 }
 
 // ---------------------------------------------------------------------------
@@ -97,14 +108,17 @@ fn bounded_get_or(xs: BoundedList<Nat>, i: Nat, fallback: Nat) → Nat {
     if let Present(x) = xs[i] { x } else { fallback }
 }
 
-fn bounded_push_two(xs: BoundedList<Nat>, a, b: Nat, room: xs.len() + 2 <= xs.cap()) → BoundedList<Nat> {
+// Note: `BoundedList::len(xs)` / `BoundedList::cap(xs)` are qualified here
+// because `crates/elab/src/dispatch/receiver.rs`'s `field_is_global` coincidence
+// test currently declines generic records containing a `∥…∥` field (tracked for Wave 8B).
+fn bounded_push_two(xs: BoundedList<Nat>, a, b: Nat, room: BoundedList::len(xs) + 2 <= BoundedList::cap(xs)) → BoundedList<Nat> {
     let xs1 = xs.push_back(a, room := { omega });
-    let len1: (xs1.len() = xs.len() + 1) = BoundedList::len_snoc(xs, a, squash({ omega }));
+    let len1: (BoundedList::len(xs1) = BoundedList::len(xs) + 1) = BoundedList::len_snoc(xs, a, squash({ omega }));
     xs1.push_back(b, room := { omega })
 }
 
-theorem grind_bounded_snoc_last(xs: BoundedList<Nat>, v: Nat, room: ∥xs.len() < xs.cap()∥,
-    h: ∥xs.len() < xs.snoc(v, room).len()∥):
-    xs.snoc(v, room).index_at(xs.len(), h) = v {
+theorem grind_bounded_snoc_last(xs: BoundedList<Nat>, v: Nat, room: ∥BoundedList::len(xs) < BoundedList::cap(xs)∥,
+    h: ∥BoundedList::len(xs) < BoundedList::len(xs.snoc(v, room))∥):
+    xs.snoc(v, room).index_at(BoundedList::len(xs), h) = v {
     by cs_grind()
 }

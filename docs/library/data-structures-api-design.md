@@ -20,11 +20,13 @@ Heather's data structure library serves two coupled goals:
 
 ## 2. Composable Class Hierarchy
 
-Rather than monolithic `Map` / `Set` / `Seq` classes, the hierarchy is decomposed into small orthogonal classes, following [`lib/std/data/set/dec_set.hthr`](../../lib/std/data/set/dec_set.hthr)'s operation-indexed pattern (*index what identifies the structure, field what it provides*).
+Rather than monolithic `Map` / `Set` / `Seq` classes, the hierarchy is decomposed into small orthogonal classes connected by plain `extends`. Unlike algebraic structures (where `Nat` has two `Monoid`s `+` and `*`, requiring operation-indexed classes), a collection type has a single `Has`, `at`, `set`, `remove`, `len`, and `cap`. Heather's `record`/`class ... extends` flattens and deduplicates diamonds automatically (`lib/_tests/lang/record_extends_tests.hthr`), so generic functions take a single dictionary (`M: MapSet<C, K, V> := infer` or `M: Map<C, K, V> := infer`) without passing operation functions separately.
+
+Instances and `GrindRule`s are co-located in each structure's own module (`nat_map.hthr`, `assoc.hthr`, `bounded_list.hthr`, `sparse_set.hthr`), except `List<V>` whose instances live at the bottom of `collection_api.hthr` because `list.hthr` sits below `when`/`solver_laws` in the module DAG.
 
 ### 2.1 Indexing Syntax (`m[k]` and `xs[i]`)
 
-[`crates/elab/src/inference.rs`](../../crates/elab/src/inference.rs) (`ExprKind::Index` / `index_by_method`) already desugars `c[k]` to `c.at(k)` for any receiver/index pair that is not a builtin `Vec` indexed by `Fin` or a numeral, and dot-dispatch resolves through class instances. Naming the read projection `at` in `Lookup` and `SeqRead` therefore gives `[k]` / `[i]` syntax to every implementing container with zero parser changes.
+[`crates/elab/src/inference.rs`](../../crates/elab/src/inference.rs) (`ExprKind::Index` / `index_by_method`) already desugars `c[k]` to `c.at(k)` for any receiver/index pair that is not a builtin `Vec` indexed by `Fin` or a numeral, and [`crates/elab/src/tested.rs`](../../crates/elab/src/tested.rs) handles `ExprKind::Index` in Stage 2 tested calls (`if let Present(x) = xs[i]`, `xs[i]?`).
 
 ### 2.2 Layer 0 — Read-Only Core
 
@@ -34,7 +36,8 @@ class HasKey<C, K> {
     Has: C → K → Type,
 }
 
-// Logical cardinality and optional fixed capacity.
+// Logical cardinality (`Nat` so `omega`/`cs_grind` never need wrapping guards;
+// native `owned fn` kernels store `u64` and erase `Nat` specs).
 class Len<C> {
     len: C → Nat,
 }
@@ -51,63 +54,58 @@ class Lookup<C, K, V> extends HasKey<C, K> {
 
 // Random-access sequence read (test is separate from the read): Vec, List, fixed arrays.
 class SeqRead<C, V> extends Len<C> {
-    at: (c: C) → (i: Nat) → (inside: ∥i < len(c)∥ := known) → V,
+    seq_at: (c: C) → (i: Nat) → ∥i < len(c)∥ → V,
 }
 ```
 
-- Every `SeqRead<C, V>` induces a `Lookup<C, Nat, V>` with `Has(c, i) := i < len(c)` and `at := λ c i => When::of(λ h => c.at(i, inside := h))` (when `SeqRead::at` is proof-irrelevant—which is automatic by `refl` because `inside` is squashed `∥...∥`!).
+- **Why `len` returns `Nat`:** `List::len` is `Nat`, `omega` and `cs_grind` reason over `len + 1` / `len - 1` / `i < len` without `< 2^64` overflow side-conditions, and `owned fn` kernels store/pass `u64` lengths (`n: u64`, `len_u64()`) so `Nat` never reaches native x86-64 codegen. Width-fit bounds use generic `Nat::fits(w)` / `BitVec::fits(w)` in [`bitvec_bounds.hthr`](../../lib/std/bitvec/bitvec_bounds.hthr) (e.g. `n.fits(64)` or `tag.fits(31)`).
 - **Why `HasEmpty` is NOT in Layer 0:** Fixed-capacity containers (e.g. a Sparse Set parameterized by `cap`), read-only sorted/Eytzinger tables, slices, and non-empty structures legitimately implement `HasKey`/`Lookup`/`Len` without a parameterless `empty`.
 
-### 2.3 Layer 1 — Construction, Mutation, and Boundedness (Operation-Indexed)
+### 2.3 Layer 1 — Construction, Mutation, and Boundedness (Plain `extends`)
 
 ```heather
-// Parameterless empty collection (orthogonal to read/write).
-class HasEmpty<C, K>(Has: C → K → Type) {
+// Parameterless empty collection & O(1) clear (orthogonal to read/write).
+class HasEmpty<C, K> extends HasKey<C, K> {
     empty: C,
     not_has_empty: (k: K) → ¬Has(empty, k),
 }
 
-// Unbounded total map insertion/update.
-class MapSet<C, K, V>(L: Lookup<C, K, V>, set: C → K → V → C) {
-    has_set_same:  (m: C, k: K, v: V) → L.Has(set(m, k, v), k),
-    has_set_other: (m: C, k, k': K, v: V) → k' ≠ k → (L.Has(set(m, k, v), k') ↔ L.Has(m, k')),
-    get_set_same:  (m: C, k: K, v: V, h: ∥L.Has(set(m, k, v), k)∥) →
-                   L.at(set(m, k, v), k).val(holds := h) = v,
-    get_set_other: (m: C, k, k': K, v: V, ne: k' ≠ k,
-                    h1: ∥L.Has(set(m, k, v), k')∥, h2: ∥L.Has(m, k')∥) →
-                   L.at(set(m, k, v), k').val(holds := h1) = L.at(m, k').val(holds := h2),
+class Clear<C, K> extends HasKey<C, K> {
+    clear: C → C,
+    not_has_clear: (c: C) → (k: K) → ¬Has(clear(c), k),
 }
 
-// Capacity-bounded map insertion (e.g. fixed-capacity SwissTable, open-addressed table).
-// Updating an existing key never needs extra capacity; inserting a fresh key needs `len < cap`.
-class MapSetBounded<C, K, V>(L: Lookup<C, K, V>, B: Cap<C>,
-    set: (m: C) → (k: K) → (v: V) → (room: ∥L.Has(m, k) ∨ B.len(m) < B.cap(m)∥ := known) → C) {
-    has_set_same:  ...,
-    has_set_other: ...,
-    get_set_same:  ...,
-    get_set_other: ...,
-    cap_set:       (m, k, v, room) → B.cap(set(m, k, v, room)) = B.cap(m),
-    len_set_fresh: (m, k, v, room) → ¬L.Has(m, k) → B.len(set(m, k, v, room)) = B.len(m) + 1,
-    len_set_upd:   (m, k, v, room) → L.Has(m, k) → B.len(set(m, k, v, room)) = B.len(m),
+// Unbounded and capacity-bounded map insertion/update, removal, and combined bundle.
+class MapSet<C, K, V> extends Lookup<C, K, V> {
+    set: C → K → V → C,
+    has_set_same:  (m: C) → (k: K) → (v: V) → Has(set(m, k, v), k),
+    has_set_other: (m: C) → (k, k2: K) → (v: V) → k2 ≠ k → (Has(set(m, k, v), k2) ↔ Has(m, k2)),
+    get_set_same:  (m: C) → (k: K) → (v: V) → (h: ∥Has(set(m, k, v), k)∥) →
+                   at(set(m, k, v), k).val(holds := h) = v,
+    get_set_other: (m: C) → (k, k2: K) → (v: V) → (ne: k2 ≠ k) →
+                   (h1: ∥Has(set(m, k, v), k2)∥) → (h2: ∥Has(m, k2)∥) →
+                   at(set(m, k, v), k2).val(holds := h1) = at(m, k2).val(holds := h2),
 }
 
-// Removal & O(1) clear (e.g. Sparse Set `clear` sets `n := 0`).
-class MapRemove<C, K, V>(L: Lookup<C, K, V>, remove: C → K → C) { ... }
-class Clear<C, K>(Has: C → K → Type, clear: C → C) {
-    not_has_clear: (c: C, k: K) → ¬Has(clear(c), k),
+class MapSetBounded<C, K, V> extends Lookup<C, K, V>, Cap<C> {
+    set: (m: C) → (k: K) → (v: V) → ∥Has(m, k) ∨ len(m) < cap(m)∥ → C,
+    ...
 }
 
-// Sequence push (unbounded vs bounded) and in-place element update (`put`).
-class SeqPush<C, V>(R: SeqRead<C, V>, push: C → V → C) { ... }
-class SeqPushBounded<C, V>(R: SeqRead<C, V>, B: Cap<C>,
-    push: (c: C) → (v: V) → (room: ∥B.len(c) < B.cap(c)∥ := known) → C) {
-    len_push: (c, v, room) → B.len(push(c, v, room)) = B.len(c) + 1,
-    cap_push: (c, v, room) → B.cap(push(c, v, room)) = B.cap(c),
-    at_push_last:  ...,
-    at_push_prior: ...,
+class MapRemove<C, K, V> extends Lookup<C, K, V> {
+    remove: C → K → C,
+    ...
 }
-class SeqPut<C, V>(R: SeqRead<C, V>,
-    put: (c: C) → (i: Nat) → (v: V) → (inside: ∥R.len(c) > i∥ := known) → C) { ... }
+
+// Diamond bundle: `Lookup` and `HasKey` appear once by `extends` flattening.
+class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K> {}
+
+// Key-set mutation and sequence push/put.
+class SetInsertBounded<C, K> extends HasKey<C, K>, Cap<C> { ... }
+class SetRemove<C, K> extends HasKey<C, K> { ... }
+class SeqPush<C, V> extends SeqRead<C, V> { ... }
+class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> { ... }
+class SeqPut<C, V> extends SeqRead<C, V> { ... }
 ```
 
 Boundedness is kept out of the caller's way by two orthogonal mechanisms:
@@ -153,6 +151,6 @@ Why `When` laws previously felt noisier than `Option` laws, and the three target
 ## 4. Rollout & Verification Ladder
 
 1. **Foundation (`When` + `grind`):** `When::val` squashed `holds`, `When` `GrindRule`s, `Squash`-node merging in `blackboard.rs` & `grind.hthr`, operator carrier unwrapping for `When`.
-2. **API Classes + Naive Baselines:** `lib/std/data/api/` defining Layers 0–1 with registered rules, instantiated on `AssocMap`, `NatMap`, and `List` (and checked with `cs_grind` proofs over generic `Lookup`/`MapSet` code).
+2. **API Classes + Co-Located Baselines:** [`lib/std/data/collection_api.hthr`](../../lib/std/data/collection_api.hthr) defining Layers 0–1 via plain `extends`, instantiated directly in `nat_map.hthr`, `assoc.hthr`, `bounded_list.hthr`, and `collection_api.hthr` (for `List`).
 3. **First Intricate `owned fn` Structure — Briggs–Torczon Sparse Set:** Fixed-capacity `O(1)` `has`/`insert`/`remove`/`clear` over `u64` indices, implementing `HasKey`/`Len`/`Cap`/`Clear` + bounded `insert`/`remove`, exposing and fixing any `owned fn` erased-proof-parameter or tactic rough edges interactively.
 4. **High-Perf Verified Structures:** 64-bit SWAR SwissTable (using Wave 7's `TZCNT` bit-ops) and Eytzinger branchless binary search (`Lookup` + `Ordered`).

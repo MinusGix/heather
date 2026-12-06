@@ -16,6 +16,9 @@ import list;
 import option;
 import pair;
 import fintype;
+import when;
+import solver_laws;
+import collection_api;
 
 fn List::assoc_get<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K) → Option<V> {
     match xs {
@@ -194,3 +197,137 @@ theorem Fintype::tabulate_assoc_fn<A: Fintype + DecEq, B>(t: List<Pair<A, B>>, d
 theorem Fintype::assoc_fn_tabulate<A: Fintype + DecEq, B>(f: A → B, d: B, a: A): Fintype::tabulate(f).assoc_fn(d)(a) = f(a) {
     cong_fn(λ (o: Option<B>) => o.unwrap_or(d), Fintype::tabulate_get(f, a))
 }
+
+// ---------------------------------------------------------------------------
+// `AssocMap<K, V>` wrapper + `collection_api` instances and `cs_grind` rules.
+// Wrapping `List<Pair<K, V>>` gives `m[k]` clean `When` dispatch without
+// colliding with `List::at`.
+
+record AssocMap<K, V> { rows: List<Pair<K, V>> }
+
+fn AssocMap::empty<K, V>() → AssocMap<K, V> { AssocMap(Nil) }
+
+fn AssocMap::clear<K, V>(self _m: AssocMap<K, V>) → AssocMap<K, V> { AssocMap(Nil) }
+
+fn AssocMap::get<K: DecEq, V>(self m: AssocMap<K, V>, k: K) → Option<V> { m.rows.assoc_get(k) }
+
+fn AssocMap::Has<K: DecEq, V>(self m: AssocMap<K, V>, k: K) → Type { m.get(k).IsSome() }
+
+// `m[k]` dispatches to `AssocMap::at`, returning `When<V, m.Has(k)>`.
+fn AssocMap::at<K: DecEq, V>(self m: AssocMap<K, V>, k: K) → When<V, m.Has(k)> { When::from_option(m.get(k)) }
+
+fn AssocMap::set<K, V>(self m: AssocMap<K, V>, k: K, v: V) → AssocMap<K, V> { AssocMap(m.rows.assoc_set(k, v)) }
+
+fn AssocMap::remove<K: DecEq, V>(self m: AssocMap<K, V>, k: K) → AssocMap<K, V> { AssocMap(m.rows.assoc_remove(k)) }
+
+theorem AssocMap::has_set_same<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V): m.set(k, v).Has(k) {
+    Option::is_some_of_eq_some(m.set(k, v).get(k), v, m.rows.assoc_get_set_same(k, v))
+}
+
+theorem AssocMap::has_set_other<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.set(k, v).Has(k2) ↔ m.Has(k2) {
+    Option::is_some_iff_of_eq(m.set(k, v).get(k2), m.get(k2), m.rows.assoc_get_set_other(k, v, k2, ne))
+}
+
+theorem AssocMap::at_set_same<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V, h: ∥m.set(k, v).Has(k)∥):
+    m.set(k, v)[k].val(holds := h) = v {
+    When::from_option_val_some(m.set(k, v).get(k), v, m.rows.assoc_get_set_same(k, v), h)
+}
+
+theorem AssocMap::at_set_other<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := h2) {
+    When::from_option_val_eq(m.set(k, v).get(k2), m.get(k2), m.rows.assoc_get_set_other(k, v, k2, ne), h1, h2)
+}
+
+theorem AssocMap::at_set_other_rw<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := squash_map(h1, (AssocMap::has_set_other(m, k, k2, v, ne)).mp)) {
+    AssocMap::at_set_other(m, k, k2, v, ne, h1, squash_map(h1, (AssocMap::has_set_other(m, k, k2, v, ne)).mp))
+}
+
+theorem AssocMap::not_has_remove_same<K: DecEq, V>(m: AssocMap<K, V>, k: K): ¬m.remove(k).Has(k) {
+    Option::not_is_some_of_eq_none(m.remove(k).get(k), m.rows.assoc_get_remove_same(k))
+}
+
+theorem AssocMap::has_remove_other<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.remove(k).Has(k2) ↔ m.Has(k2) {
+    Option::is_some_iff_of_eq(m.remove(k).get(k2), m.get(k2), m.rows.assoc_get_remove_other(k, k2, ne))
+}
+
+theorem AssocMap::at_remove_other<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, ne: k2 ≠ k,
+    h1: ∥m.remove(k).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.remove(k)[k2].val(holds := h1) = m[k2].val(holds := h2) {
+    When::from_option_val_eq(m.remove(k).get(k2), m.get(k2), m.rows.assoc_get_remove_other(k, k2, ne), h1, h2)
+}
+
+theorem AssocMap::at_remove_other_rw<K: DecEq, V>(m: AssocMap<K, V>, k, k2: K, ne: k2 ≠ k,
+    h1: ∥m.remove(k).Has(k2)∥):
+    m.remove(k)[k2].val(holds := h1) = m[k2].val(holds := squash_map(h1, (AssocMap::has_remove_other(m, k, k2, ne)).mp)) {
+    AssocMap::at_remove_other(m, k, k2, ne, h1, squash_map(h1, (AssocMap::has_remove_other(m, k, k2, ne)).mp))
+}
+
+instance<K: DecEq, V> HasKey<AssocMap<K, V>, K> {
+    Has := AssocMap::Has,
+}
+
+instance<K: DecEq, V> Lookup<AssocMap<K, V>, K, V> {
+    Has := AssocMap::Has,
+    at := AssocMap::at,
+}
+
+instance<K: DecEq, V> HasEmpty<AssocMap<K, V>, K> {
+    Has := AssocMap::Has,
+    empty := AssocMap::empty<K, V>(),
+    not_has_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+}
+
+instance<K: DecEq, V> Clear<AssocMap<K, V>, K> {
+    Has := AssocMap::Has,
+    clear := AssocMap::clear,
+    not_has_clear := λ _m k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+}
+
+instance<K: DecEq, V> MapSet<AssocMap<K, V>, K, V> {
+    Has := AssocMap::Has,
+    at := AssocMap::at,
+    set := AssocMap::set,
+    has_set_same := AssocMap::has_set_same,
+    has_set_other := AssocMap::has_set_other,
+    get_set_same := AssocMap::at_set_same,
+    get_set_other := AssocMap::at_set_other,
+}
+
+instance<K: DecEq, V> MapRemove<AssocMap<K, V>, K, V> {
+    Has := AssocMap::Has,
+    at := AssocMap::at,
+    remove := AssocMap::remove,
+    not_has_remove_same := AssocMap::not_has_remove_same,
+    has_remove_other := AssocMap::has_remove_other,
+    get_remove_other := AssocMap::at_remove_other,
+}
+
+instance<K: DecEq, V> Map<AssocMap<K, V>, K, V> {
+    Has := AssocMap::Has,
+    at := AssocMap::at,
+    set := AssocMap::set,
+    has_set_same := AssocMap::has_set_same,
+    has_set_other := AssocMap::has_set_other,
+    get_set_same := AssocMap::at_set_same,
+    get_set_other := AssocMap::at_set_other,
+    remove := AssocMap::remove,
+    not_has_remove_same := AssocMap::not_has_remove_same,
+    has_remove_other := AssocMap::has_remove_other,
+    get_remove_other := AssocMap::at_remove_other,
+    empty := AssocMap::empty<K, V>(),
+    not_has_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+}
+
+register def assoc_map_set_rules: GrindRule = grind_rule(name_of(AssocMap::set), Rewrite, [
+    name_of(AssocMap::at_set_same),
+    name_of(AssocMap::at_set_other_rw),
+]);
+
+register def assoc_map_remove_rules: GrindRule = grind_rule(name_of(AssocMap::remove), Rewrite, [
+    name_of(AssocMap::at_remove_other_rw),
+]);

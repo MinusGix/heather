@@ -1,6 +1,6 @@
 # Research-Tree & Capability Map
 
-Last updated: **2026-12-05** (`26f77c9e4`, post-Wave 5: PRs #925–#931).
+Last updated: **2026-12-06** (post-Wave 7: PRs #938–#942 + Data Structures API & SparseSet).
 
 A living capability map complementing [`docs/roadmap.md`](roadmap.md) (which
 owns area priorities and milestone definitions). Where `roadmap.md` tracks
@@ -23,7 +23,7 @@ once**.
 | **Kernel, Elab & Perf** | Zero-axiom kernel (`DeLaM` + `W`/`M` inductives & codata), parallel kernel gate, semantic images, incremental `--cache`, `LazyDecl`, packed `Level`, DAG-memoized unifier/`omega`, vouched cert replay. | Moving reflection/certgen/passes out of Rust into Heather; proof modularity (`lang-proof-modularity`) so large proofs stay opaque at boundaries and don't re-elaborate internals. |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/x86_64.hthr` + `x86_64_memory_operand.hthr` model **120+** canonical GNU `as` forms (64-bit ALU, shifts, `MUL`/`DIV`, `BSWAP`, `SETcc`, `Endbr64`, `Lea`, `Cmov` all 16 cc, `TZCNT`/`LZCNT`/`POPCNT`, 32-bit zero-extending ops on all 16 regs via `Alu32Low`/`Alu32Rex`, reg & byte-mem `MOVZX`/`MOVSX`, byte-mem `CMP`, `Movsxd`, 1–11 B `Nop`s, jumps/calls/syscalls); `x86_64_loop_runs.hthr` (`Site::Finishes`), `linux_x86_64_wp.hthr`, `elf64.hthr`, and coinductive `CoTree`/`Eutt` (**all done**). | Word-mem `MOVZX`/`MOVSX`/`MOVSXD`, `ADC`/`SBB`, RIP-relative & 64-bit mem ALU, signed `IDIV`, variable shifts, SIMD/SSE, and foreign ABI edges (red zone, 16-byte stack alignment). |
 | **Native IRs & Ownership** | Two zero-axiom pipelines exist today: (A) `runtime fn` → `FunctionIR` (plan-replayer optimizer `function_ir_replay.hthr`, 9 GNU tools, linked `sha256_*`/`sha512_*`, linked `scan_token*`), and (B) `owned fn` → `placement` → `lib/native/bytes_level/` → x86/ELF/System V `.s` (`uf_find`/`uf_union`, `sort_u64`, `lex_toks`, `wc_c`, `memchr8`, `arith.hthr`, `mode1_loop.hthr`, stack-array `crc32`). `bytes_level` now has its own proved plan-replayer (`bytes_level_replay.hthr` + `bytes_level_search.hthr`, `search_accepted`, PR #930), wired into `compile-owned` on by default (`owned_end_to_end_replayed`; fold, narrow forwarding, dead reloads, merged leaves, branch facts, dead-branch pruning, CSE), translates/lowers all 17 `crates/linked` rows, and has half 1 of `Fresh` Stage 5 merged (PRs #925/#928/#931). | Widen the `bytes_level` optimizer's moves (facts into loop bodies / LICM, CSE modulo constants); finish `Fresh` Stage 5 (escape, `Alloc` emission, ELF `.bss` arena); finish `translated_runs_as_old` (decider `program_fits` + `translated_runs_as_checked` landed, rows apply it by `refl`; loop groundwork `shift_run`/`nodes_consts`/`translate_shift` and the region theorem at an offset over growing scopes landed, bound-zero copy gap filed; loops, lends, wide and guarded loads open) and retire `FunctionIR`'s separate lowering; clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`); stack arrays in callees and recursion (top-level `List::on_stack` landed). |
-| **Stdlib & Math** | Constructive `Nat`/`Int`/`BitVec` (`bitvec_bounds.hthr` named moduli/min/max), full IEEE + P3109 floats (`float-*` mostly done), `CoTree`/`Eutt`, parser library, SHA-256/512. | Settled algebra/order class hierarchy, finite maps/big-ops, Reals/analysis, and `datarepr` separation between logical and runtime layouts. |
+| **Stdlib & Math** | Constructive `Nat`/`Int`/`BitVec` (`bitvec_bounds.hthr` named moduli/min/max and `fits(w)`), full IEEE + P3109 floats (`float-*` mostly done), `CoTree`/`Eutt`, `When` proof-gated values (`when.hthr` with `when_val_rules` + `Option` interop), plain-`extends` collection API hierarchy (`collection_api.hthr`: `HasKey`/`Lookup`/`Map`/`SeqRead`/`Set` + co-located baselines `List`/`NatMap`/`AssocMap`/`BoundedList` + `SparseSet`), parser library, SHA-256/512. | Settled algebra/order class hierarchy, finite maps/big-ops, Reals/analysis, and `datarepr` layout-only refinement. |
 
 ---
 
@@ -61,7 +61,7 @@ natively.*
   - Growable buffers over the arena (the arena's composed `EndToEndArena` landed: `issues/owned-fresh-arena-end-to-end.md`).
   - ✓ Small stack arrays (`List::on_stack`, `issues/owned-div-rem-and-stack-arrays.md` Part 2) and a zero-axiom CRC-32 drop-in `.o` (`examples/owned-native/crc.hthr`); next: packed-record follow-ups (`issues/owned-packed-records-followups.md`).
   - ✓ Hardware bit scans and counts: `BitVec::ctz`/`clz`/`popcount` with their laws (`bitvec_count.hthr`), `TZCNT`/`LZCNT`/`POPCNT` in the x86 model (checked against `as` and the processor), `Ctz`/`Clz`/`Popcount` FunctionIR operations with one-instruction rows, and `owned fn`'s `x.ctz()`/`x.clz()`/`x.popcount()` at every width with zero-axiom placement (`examples/owned-native/bitcount.hthr`: SWAR zero/match byte, bit length, Hamming distance).
-  - Once `Fresh` Stage 5 + optimizer wiring land: **intricate verified high-performance data structures & algorithms** (pushing perf opportunities too error-prone to maintain unverified in C/Rust — surveyed in [`docs/surveys/verified-high-perf-data-structures-survey.md`](surveys/verified-high-perf-data-structures-survey.md)).
+  - ✓ **Collection API & first intricate verified data structure** (`docs/library/data-structures-api-design.md`): plain-`extends` collection typeclasses (`collection_api.hthr`) with `GrindRule`s and co-located baselines (`List`, `NatMap`, `AssocMap`, `BoundedList`); Briggs–Torczon O(1) `SparseSet` (`lib/std/data/sparse_set.hthr`) with proved pure model + `owned fn` kernels (`sparse_has`/`sparse_insert`/`sparse_remove`) compiled to zero-axiom `EndToEnd` x86-64 (110B / 174B / 176B). Next: 64-bit SWAR SwissTable (using `TZCNT`), Eytzinger binary search, compressed e-graph (`docs/surveys/verified-high-perf-data-structures-survey.md`).
 
 ---
 
@@ -139,7 +139,7 @@ state or concrete counterexamples when stuck.*
 - **Next unlocks:**
   - Move `blackboard.hthr`'s goal read and `grind`'s graph build onto `Snapshot` + `AtomTable`; a reflected linear/congruence decider on the kit (design §3.4 — queued right after `Fresh` Stage 5 & optimizer wiring so it guides optimization!).
   - `Wp` / `Site::Finishes` loop-proof tactic for looping x86 / foreign binaries (`issues/wp-obligation-tactic.md`).
-  - Differential counterexample diagnostics (`issues/tactics-differential-counterexample-diagnostics.md`) and finishing `registered(T)` migration (`issues/automation-lemma-registries.md`).
+  - Goal merging for deferred/accumulative obligations (`docs/tactics/goal-merging-design.md`), differential counterexample diagnostics (`issues/tactics-differential-counterexample-diagnostics.md`), and finishing `registered(T)` migration (`issues/automation-lemma-registries.md`).
 
 ---
 

@@ -20,6 +20,9 @@ import bool;
 import nat;
 import list;
 import option;
+import when;
+import solver_laws;
+import collection_api;
 
 inductive NatMap<A> { MEmpty, MNode(here: Option<A>, even: NatMap<A>, odd: NatMap<A>) }
 
@@ -345,3 +348,67 @@ theorem Array::nth_update_at_other<A>(a: Array<A>, i: Nat, f: A → A, k: Nat, n
 theorem Array::nth_update_other<A>(a: Array<A>, i: Nat, f: A → A, k: Nat, ne: i ≠ k): a.update(i, f).nth(k) = a.nth(k) {
     Array::nth_update_at_other(a, i, f, k, ne, a.nth(i))
 }
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances and `cs_grind` rewrite rules for `NatMap<V>`.
+
+fn NatMap::Has<V>(self m: NatMap<V>, k: Nat) → Type { m.get(k).IsSome() }
+
+// `m[k]` dispatches to `NatMap::at`, returning `When<V, m.Has(k)>`.
+fn NatMap::at<V>(self m: NatMap<V>, k: Nat) → When<V, m.Has(k)> { When::from_option(m.get(k)) }
+
+theorem NatMap::has_set_same<V>(m: NatMap<V>, k: Nat, v: V): m.set(k, v).Has(k) {
+    Option::is_some_of_eq_some(m.set(k, v).get(k), v, nat_map_get_set_same(m, k, v))
+}
+
+theorem NatMap::has_set_other<V>(m: NatMap<V>, k, k2: Nat, v: V, ne: k2 ≠ k):
+    m.set(k, v).Has(k2) ↔ m.Has(k2) {
+    Option::is_some_iff_of_eq(m.set(k, v).get(k2), m.get(k2), nat_map_get_set_other(m, k, v, k2, λ e => ne(sym(e))))
+}
+
+theorem NatMap::at_set_same<V>(m: NatMap<V>, k: Nat, v: V, h: ∥m.set(k, v).Has(k)∥):
+    m.set(k, v)[k].val(holds := h) = v {
+    When::from_option_val_some(m.set(k, v).get(k), v, nat_map_get_set_same(m, k, v), h)
+}
+
+theorem NatMap::at_set_other<V>(m: NatMap<V>, k, k2: Nat, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := h2) {
+    When::from_option_val_eq(m.set(k, v).get(k2), m.get(k2), nat_map_get_set_other(m, k, v, k2, λ e => ne(sym(e))), h1, h2)
+}
+
+theorem NatMap::at_set_other_rw<V>(m: NatMap<V>, k, k2: Nat, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := squash_map(h1, (NatMap::has_set_other(m, k, k2, v, ne)).mp)) {
+    NatMap::at_set_other(m, k, k2, v, ne, h1, squash_map(h1, (NatMap::has_set_other(m, k, k2, v, ne)).mp))
+}
+
+instance<V> HasKey<NatMap<V>, Nat> {
+    Has := NatMap::Has,
+}
+
+instance<V> Lookup<NatMap<V>, Nat, V> {
+    Has := NatMap::Has,
+    at := NatMap::at,
+}
+
+instance<V> HasEmpty<NatMap<V>, Nat> {
+    Has := NatMap::Has,
+    empty := NatMap::empty<V>(),
+    not_has_empty := λ k => Option::not_is_some_of_eq_none(NatMap::empty<V>().get(k), nat_map_get_empty<V>(k)),
+}
+
+instance<V> MapSet<NatMap<V>, Nat, V> {
+    Has := NatMap::Has,
+    at := NatMap::at,
+    set := NatMap::set,
+    has_set_same := NatMap::has_set_same,
+    has_set_other := NatMap::has_set_other,
+    get_set_same := NatMap::at_set_same,
+    get_set_other := NatMap::at_set_other,
+}
+
+register def nat_map_set_rules: GrindRule = grind_rule(name_of(NatMap::set), Rewrite, [
+    name_of(NatMap::at_set_same),
+    name_of(NatMap::at_set_other_rw),
+]);

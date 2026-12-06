@@ -213,6 +213,27 @@ theorem When::of_option_none<P: Decide, T>(f: P → T, fails: ¬P): When::of<P, 
     When::option_none(When::of<P, T>(f), fails)
 }
 
+// Lift an `Option<T>` into `When<T, o.IsSome()>`, preserving the exact
+// value when present and carrying the contradiction when `None`.
+fn When::from_option<T>(o: Option<T>) → When<T, o.IsSome()> {
+    match o as λ q => When<T, q.IsSome()> {
+        Some(v) => Present(value := v, holds := trivial),
+        None => Absent(fails := λ no => no),
+    }
+}
+
+theorem When::from_option_val_some<T>(o: Option<T>, v: T, eq: o = Some(v), h: ∥o.IsSome()∥):
+    When::from_option(o).val(holds := h) = v {
+    j(sym(eq), λ q _ => (hh: ∥q.IsSome()∥) → When::from_option(q).val(holds := hh) = v,
+        λ _ => refl)(h)
+}
+
+theorem When::from_option_val_eq<T>(a, b: Option<T>, eq: a = b, ha: ∥a.IsSome()∥, hb: ∥b.IsSome()∥):
+    When::from_option(a).val(holds := ha) = When::from_option(b).val(holds := hb) {
+    j(eq, λ x _ => (p: ∥x.IsSome()∥) → When::from_option(a).val(holds := ha) = When::from_option(x).val(holds := p),
+        λ _ => refl)(hb)
+}
+
 // ---------------------------------------------------------------------------
 // Registered `cs_grind` rules (docs/language/when-design.md §12).
 
@@ -221,6 +242,7 @@ register def when_val_rules: GrindRule = grind_rule(name_of(When::val), Rewrite,
     name_of(When::map_val),
     name_of(When::restate_val),
     name_of(When::of_squashed_val),
+    name_of(When::from_option_val_some),
 ]);
 
 register def when_present_rules: GrindRule = grind_rule(name_of(When::is_present), Rewrite, [

@@ -78,25 +78,24 @@ theorem clear_drops_2(): sample_set().clear().has(2) = False { refl }
 theorem clear_drops_3(): sample_set().clear().has(3) = False { refl }
 
 // ---------------------------------------------------------------------------
-// 2. Generic `collection_api` usage instantiated at `SparseSet`
+// 2. Generic `collection_api` usage instantiated at `SparseSet` (zero function-passing!)
 
-theorem generic_clear_absent<C, K>(Has: C → K → Type, clear: C → C, c: C, k: K,
-    Cl: Clear<C, K>(Has, clear) := infer): ¬Has(clear(c), k) {
+theorem generic_clear_absent<C, K>(c: C, k: K, Cl: Clear<C, K> := infer): ¬Cl.Has(Cl.clear(c), k) {
     Cl.not_has_clear(c, k)
 }
 
 theorem sparse_generic_clear(s: SparseSet, k: u64): ¬s.clear().Has(k) {
-    generic_clear_absent(SparseSet::Has, SparseSet::clear, s, k)
+    generic_clear_absent(s, k)
 }
 
-theorem generic_remove_other<C, K>(Has: C → K → Type, remove: C → K → C, c: C, x, k: K, ne: k ≠ x,
-    R: SetRemove<C, K>(Has, remove) := infer): Has(remove(c, x), k) ↔ Has(c, k) {
+theorem generic_remove_other<C, K>(c: C, x, k: K, ne: k ≠ x, R: SetRemove<C, K> := infer):
+    R.Has(R.remove(c, x), k) ↔ R.Has(c, k) {
     R.has_remove_other(c, x, k, ne)
 }
 
 theorem sparse_generic_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
     s.remove(x).Has(k) ↔ s.Has(k) {
-    generic_remove_other(SparseSet::Has, SparseSet::remove, s, x, k, ne)
+    generic_remove_other(s, x, k, ne)
 }
 
 theorem sparse_seq_get_first(): seq_get<SparseSet, u64>(sample_set(), 0, inside := squash({ omega })) = 2 {
