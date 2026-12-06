@@ -827,16 +827,22 @@ pub struct SemanticSession {
 }
 
 /// What the modules still to be checked need of the finished ones. A
-/// module's world after it (its `state`) is where its direct importers start
-/// from (§6); its canonical delta, registry part and hashes are read by any
-/// module whose closure holds it. Each count is of modules still to come;
-/// at zero the session drops what the count kept alive.
+/// module's world after it (its `state`) is only read when it is a pending
+/// module's single spine import (§6); its canonical `delta` is only read when
+/// a pending module needs it off-spine (`closure \ ({spine} ∪ closure[spine])`);
+/// its lightweight metadata (`registry`, `hashes`, `source`) is read by any
+/// pending module whose closure holds it. Each count is of modules still to
+/// come; at zero the session drops what the count kept alive.
 struct Load {
-    /// Per module of the load not yet checked: its imports within the load,
-    /// and its closure (transitive imports) within the load.
-    pending: HashMap<String, (Vec<String>, Vec<String>)>,
-    /// Per module: how many pending modules import it directly.
-    importers: HashMap<String, usize>,
+    /// All module names announced by [`SemanticSession::expect_load`].
+    known: HashSet<String>,
+    /// Per module of the load not yet checked: its single spine import (if any),
+    /// its off-spine closure modules, and its full closure within the load.
+    pending: HashMap<String, (Option<String>, Vec<String>, Vec<String>)>,
+    /// Per module: how many pending modules have it as their spine import.
+    spine_users: HashMap<String, usize>,
+    /// Per module: how many pending modules need its delta off-spine.
+    off_spine_users: HashMap<String, usize>,
     /// Per module: how many pending modules hold it in their closure.
     holders: HashMap<String, usize>,
 }
@@ -1211,20 +1217,41 @@ impl SemanticSession {
         for &m in direct.keys() {
             close(m, &direct, &mut closures);
         }
-        let mut load = Load { pending: HashMap::new(), importers: HashMap::new(), holders: HashMap::new() };
+        let mut load = Load {
+            known: direct.keys().map(|m| (*m).to_string()).collect(),
+            pending: HashMap::new(),
+            spine_users: HashMap::new(),
+            off_spine_users: HashMap::new(),
+            holders: HashMap::new(),
+        };
         for (&m, imports) in &direct {
             let mut imports: Vec<String> =
                 imports.iter().filter(|d| direct.contains_key(*d)).map(|d| d.to_string()).collect();
             imports.sort();
             imports.dedup();
-            for d in &imports {
-                *load.importers.entry(d.clone()).or_default() += 1;
+            // Match `canon_over`: the single import with the largest closure
+            // (lexicographically smallest on tie) is the only direct import
+            // whose `state` `world_before` reads.
+            let spine = imports
+                .iter()
+                .max_by(|a, b| closures[a.as_str()].len().cmp(&closures[b.as_str()].len()).then(b.cmp(a)))
+                .cloned();
+            if let Some(s) = &spine {
+                *load.spine_users.entry(s.clone()).or_default() += 1;
             }
+            let spine_closure: Option<&[&str]> = spine.as_deref().map(|s| closures[s].as_slice());
+            let mut off_spine: Vec<String> = Vec::new();
             let closure: Vec<String> = closures[m].iter().map(|d| d.to_string()).collect();
-            for d in &closure {
-                *load.holders.entry(d.clone()).or_default() += 1;
+            for &d in &closures[m] {
+                *load.holders.entry(d.to_string()).or_default() += 1;
+                let on_spine = spine.as_deref() == Some(d)
+                    || spine_closure.is_some_and(|sc| sc.binary_search(&d).is_ok());
+                if !on_spine {
+                    *load.off_spine_users.entry(d.to_string()).or_default() += 1;
+                    off_spine.push(d.to_string());
+                }
             }
-            load.pending.insert(m.to_string(), (imports, closure));
+            load.pending.insert(m.to_string(), (spine, off_spine, closure));
         }
         self.load = Some(load);
     }
@@ -1257,23 +1284,53 @@ impl SemanticSession {
         (self.done.values().filter(|f| f.state.is_some()).count(), self.done.values().filter(|f| f.delta.is_some()).count())
     }
 
-    /// `name` has been checked: what it needed of its imports and closure is
-    /// no longer needed for it, and what nothing still to come needs is
-    /// dropped. The store keeps every image, so a delta dropped here could
-    /// be decoded again; the counts make sure it never has to be.
+    fn should_keep_state(&self, name: &str) -> bool {
+        if self.retain_hot {
+            return true;
+        }
+        let Some(load) = self.load.as_ref() else { return true };
+        if !load.known.contains(name) {
+            return true;
+        }
+        load.spine_users.get(name).is_some_and(|&n| n > 0)
+    }
+
+    fn should_keep_delta(&self, name: &str) -> bool {
+        if self.retain_hot || self.images.is_none() {
+            return true;
+        }
+        let Some(load) = self.load.as_ref() else { return true };
+        if !load.known.contains(name) {
+            return true;
+        }
+        load.off_spine_users.get(name).is_some_and(|&n| n > 0)
+    }
+
+    /// `name` has been checked: what it needed of its spine, off-spine deltas,
+    /// and closure is no longer needed for it, and what nothing still to come
+    /// needs is dropped. The store keeps every image, so a delta dropped here
+    /// could be decoded again; the counts make sure it never has to be.
     fn finished_with(&mut self, name: &str) {
         if self.retain_hot {
             return;
         }
         let Some(load) = self.load.as_mut() else { return };
-        let Some((imports, closure)) = load.pending.remove(name) else { return };
+        let Some((spine, off_spine, closure)) = load.pending.remove(name) else { return };
         let mut drop_state = Vec::new();
+        let mut drop_delta = Vec::new();
         let mut drop_all = Vec::new();
-        for d in imports {
-            let n = load.importers.get_mut(&d).expect("counted");
+        if let Some(d) = spine {
+            let n = load.spine_users.get_mut(&d).expect("counted");
             *n -= 1;
             if *n == 0 {
                 drop_state.push(d);
+            }
+        }
+        for d in off_spine {
+            let n = load.off_spine_users.get_mut(&d).expect("counted");
+            *n -= 1;
+            if *n == 0 {
+                drop_delta.push(d);
             }
         }
         for d in closure {
@@ -1283,8 +1340,11 @@ impl SemanticSession {
                 drop_all.push(d);
             }
         }
-        if load.importers.get(name).is_none_or(|&n| n == 0) {
+        if load.spine_users.get(name).is_none_or(|&n| n == 0) {
             drop_state.push(name.to_string());
+        }
+        if load.off_spine_users.get(name).is_none_or(|&n| n == 0) {
+            drop_delta.push(name.to_string());
         }
         if load.holders.get(name).is_none_or(|&n| n == 0) {
             drop_all.push(name.to_string());
@@ -1298,7 +1358,13 @@ impl SemanticSession {
         // each module and needs nothing of the canonical ones. Without a
         // store a delta is the only copy, so it stays.
         if self.images.is_none() {
+            drop_delta.clear();
             drop_all.clear();
+        }
+        for m in drop_delta {
+            if let Some(f) = self.done.get_mut(&m) {
+                f.delta = None;
+            }
         }
         for m in drop_all {
             if let Some(f) = self.done.get_mut(&m) {
@@ -2224,6 +2290,11 @@ impl SemanticSession {
         for i in canon.spine..canon.order.len() {
             let order = Arc::clone(&canon.order);
             self.load_into(&mut world, &order[i], &order[..i])?;
+            if !self.should_keep_delta(&order[i])
+                && let Some(f) = self.done.get_mut(&order[i])
+            {
+                f.delta = None;
+            }
         }
         Ok(world)
     }
@@ -2237,7 +2308,9 @@ impl SemanticSession {
         let mut world = self.world_before(template, &canon)?;
         self.load_into(&mut world, name, &canon.order)?;
         let state = Arc::new(world.semantic_image());
-        self.done.get_mut(name).expect("finished").state = Some(Arc::clone(&state));
+        if self.should_keep_state(name) {
+            self.done.get_mut(name).expect("finished").state = Some(Arc::clone(&state));
+        }
         Ok(state)
     }
 

@@ -557,15 +557,18 @@ fn a_session_lets_go_of_what_nothing_left_needs() {
             held.push(session.held());
         }
         if told == 4 {
-            // After `left`, `shades` is still imported by `right`; after
-            // `right` only `top` needs the two sides, and after `top` nothing.
-            assert_eq!(held, [(1, 1), (2, 2), (2, 3), (0, 0)], "{tag}");
+            // `shades` is the spine of both `left` and `right` (never off-spine);
+            // `left` is the spine of `top` (lexicographically before `right`);
+            // `right` is only needed off-spine as a delta by `top`. After `top`
+            // nothing remains held.
+            assert_eq!(held, [(1, 0), (2, 0), (1, 1), (0, 0)], "{tag}");
         } else {
             // Only `shades` and `left` were announced, so after `left` nothing
-            // is needed. `right` and `top` then rebuild the worlds after
-            // `shades` and `left` from the store, and keep what they finish.
+            // is needed. `right` and `top` (unannounced) rebuild what they need
+            // from the store without re-pinning the announced modules' states,
+            // and keep their own states and deltas.
             assert_eq!(held[1], (0, 0), "{tag}");
-            assert_eq!(held[3], (4, 2), "{tag}");
+            assert_eq!(held[3], (2, 2), "{tag}");
         }
         let _ = std::fs::remove_dir_all(cache);
     }
