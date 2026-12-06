@@ -63,7 +63,7 @@ fn owned_plans(o: Option<Program>, optimize: Bool) → List<RoutinePlan> {
 // with its index and its arguments counted, 3 forward, 4 a dropped store,
 // 5 a fold).
 fn edit_numbers(e: Edit) → List<Nat> {
-    match e { Keep => [0], Drop => [1], Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))), Forward => [3], DropStore => [4], Fold => [5] }
+    match e { Keep => [0], Drop => [1], Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))), Forward => [3], DropStore => [4], Fold => [5], Prune => [6], Reuse(g) => [7, g] }
 }
 
 fn edits_numbers(es: List<Edit>) → List<Nat> { match es { Nil => Nil, Cons(e, rest) => edit_numbers(e) ++ edits_numbers(rest) } }
