@@ -476,3 +476,105 @@ theorem nodes_consts(nodes: List<Node>): (known: List<Known>) → (values: Valua
         },
     }
 }
+
+// ---------------------------------------------------------------------------
+// The translation at an offset
+
+// Reading a region at the offset `d` is reading the region moved by `d` at
+// none: a loop's pass, translated at its offset, is the moved pass
+// translated as a function's body is.
+theorem translate_shift(reads: List<Nat>, at: Nat, lents: List<Nat>, d: Nat, region: StructuredRegion): (s: Scope) → (next: Nat) →
+    translate_region(s, region, next, reads, at, lents, d) = translate_region(s, shift_region(region, d), next, reads, at, lents, 0) {
+    match region {
+        Dataflow(body) => λ s next => cong_fn(λ (ns: List<Node>) => translate_nodes(s, ns, next, reads), sym(shift_nodes_zero_of(shift_nodes(body.nodes, d)))),
+        Sequence(prefix, rest) => λ s next => {
+            let after_d = λ (first: Made) => match translate_region(first.scope, rest, first.next, reads, at, lents, d) as λ _ => Option<Made> {
+                None => None,
+                Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+            };
+            let after_0 = λ (first: Made) => match translate_region(first.scope, shift_region(rest, d), first.next, reads, at, lents, 0) as λ _ => Option<Made> {
+                None => None,
+                Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+            };
+            let outer_0 = λ (o: Option<Made>) => match o { None => None, Some(first) => after_0(first) };
+            trans((match translate_nodes(s, shift_nodes(prefix.nodes, d), next, reads) as λ o =>
+                    (match o { None => None, Some(first) => after_d(first) }) = outer_0(o) {
+                None => refl,
+                Some(first) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                    }, translate_shift(reads, at, lents, d, rest, first.scope, first.next)),
+            }), cong_fn(λ (ns: List<Node>) => outer_0(translate_nodes(s, ns, next, reads)), sym(shift_nodes_zero_of(shift_nodes(prefix.nodes, d)))))
+        },
+        Compose(first0, rest) => λ s next => {
+            let outer_0 = λ (o: Option<Made>) => match o as λ _ => Option<Made> {
+                None => None,
+                Some(first) => match translate_region(first.scope, shift_region(rest, d), first.next, reads, at, lents, 0) {
+                    None => None,
+                    Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                },
+            };
+            trans((match translate_region(s, first0, next, reads, at, lents, d) as λ o =>
+                    (match o {
+                        None => None,
+                        Some(first) => match translate_region(first.scope, rest, first.next, reads, at, lents, d) {
+                            None => None,
+                            Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                        },
+                    }) = outer_0(o) {
+                None => refl,
+                Some(first) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                    }, translate_shift(reads, at, lents, d, rest, first.scope, first.next)),
+            }), cong_fn(outer_0, translate_shift(reads, at, lents, d, first0, s, next)))
+        },
+        Conditional(inputs, condition, arguments, outputs, yes, no) => λ s next => {
+            let outer_0 = λ (o: Option<Made>) => match o as λ _ => Option<Made> {
+                None => None,
+                Some(left) => match translate_region(s.know(Falsity(condition + d)), shift_region(no, d), left.next, reads, at, lents, 0) {
+                    None => None,
+                    Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                },
+            };
+            trans((match translate_region(s.know(Truth(condition + d)), yes, next, reads, at, lents, d) as λ o =>
+                    (match o {
+                        None => None,
+                        Some(left) => match translate_region(s.know(Falsity(condition + d)), no, left.next, reads, at, lents, d) {
+                            None => None,
+                            Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                        },
+                    }) = outer_0(o) {
+                None => refl,
+                Some(left) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                    }, translate_shift(reads, at, lents, d, no, s.know(Falsity(condition + d)), left.next)),
+            }), cong_fn(outer_0, translate_shift(reads, at, lents, d, yes, s.know(Truth(condition + d)), next)))
+        },
+        Call(callee, arguments, result, also) => λ s next => eq2(λ (a: List<Nat>) (b: List<Nat>) => match calls_below(at, callee, lents, s, a) {
+                False => None,
+                True => Some(Made(bytes_level::Call(callee, s.typed_all(a), words_typed(b)), next, s)),
+            }, sym(shift_ids_zero_of(shift_ids(arguments, d))), sym(shift_ids_zero_of(shift_ids(Cons(result, also), d)))),
+        Loop(inputs0, bound0, parameters0, count0, body, exit0, later0, outputs0, exhausted0) => λ s next => {
+            let e = next + loop_ids();
+            let parameters = shift_ids(parameters0, e);
+            let later = shift_ids(later0, e);
+            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+            eq2(λ (inputs: List<Nat>) (outputs: List<Nat>) =>
+                match translate_region(Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []), body,
+                    e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
+                    None => None,
+                    Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next),
+                        pass.next, s.after_loop(inputs, parameters, later, outputs))),
+                }, sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d))))
+        },
+        Until(_, _, _, _, _, _) => λ s next => refl,
+        Lend(views0, callee, arguments, result) => λ s next => eq2(λ (views: List<View>) (a: List<Nat>) =>
+                match views_lendable_in(views, s) && (callee + 1).leb(at) {
+                    False => None,
+                    True => Some(Made(Seq(Leaf(view_instrs(views)), bytes_level::Call(callee, s.with_refs(views_bases(views)).typed_all(views_homes(views) ++ a),
+                        [word_id(result + d)])), next, s)),
+                }, sym(shift_views_zero(shift_views(views0, d))), sym(shift_ids_zero_of(shift_ids(arguments, d)))),
+    }
+}
