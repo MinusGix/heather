@@ -352,6 +352,15 @@ struct Holes<'a> {
     /// were settled without it, and the runtime generator's accessor lookup
     /// is one that a newly named instance moves.
     constructor_values: bool,
+    /// True when the single-pass match took an arm that could diverge from
+    /// substituting the recovered arguments into the template (e.g. a
+    /// fallback `==` or template-side `see_through`/`decoded` over a subtree
+    /// that still mentions template holes, a level mismatch on a type-hole
+    /// `El`, or two occurrences of a type hole reconciled via
+    /// `agree_as_codes`). When false, the first pass has already verified the
+    /// identity check without materializing `instance_of_template` or running
+    /// a second `Holes::ty` walk.
+    needs_proof: bool,
     /// The **first** shape the walk stopped on, as a `template/subject` former
     /// pair, for the decline listing.
     ///
@@ -493,6 +502,7 @@ impl Holes<'_> {
             // Two codes for one hole agree when their inline copies do.
             if let Some(keep) = self.agree_as_codes(prev, &code) {
                 self.types[i as usize] = Some(keep);
+                self.needs_proof = true;
                 return Some(());
             }
             return self.stop("type-hole", "two-occurrences-disagree");
@@ -506,32 +516,43 @@ impl Holes<'_> {
     /// at the root and preserving canonical `Rc<Term>` pointer identity).
     #[inline]
     fn ty_rc(&mut self, template: &Rc<Type>, subject: &Rc<Type>, md: u32) -> Option<()> {
-        if self.total == 0 && Rc::ptr_eq(template, subject) {
+        let has_holes = self.total > 0 && heather_kernel::subst::local_bound_ty(template) > md;
+        if !has_holes && Rc::ptr_eq(template, subject) {
             return Some(());
         }
         if md == 0
-            && let Type::El { tm, .. } = &**template
+            && let Type::El { level: l1, tm } = &**template
             && let Term::Var(LocalVar(v)) = &**tm
             && let Some(i) = self.hole(*v, 0)
             && i < self.np
         {
+            if matches!(&**subject, Type::El { level: l2, .. } if l1 != l2) {
+                self.needs_proof = true;
+            }
             let Some(code) = crate::code::code_of_rc_root(subject) else {
                 return self.stop("hole", "not-quotable");
             };
             return self.place_ty(i, code);
         }
-        self.ty(template, subject, md)
+        self.ty_with(template, subject, md, has_holes)
     }
 
     /// `template` against `subject`, both `md` binders inside their own
     /// scopes. Every occurrence of a hole must agree, and everything outside
     /// a hole must be syntactically identical, levels included.
     fn ty(&mut self, template: &Type, subject: &Type, md: u32) -> Option<()> {
-        if let Type::El { tm, .. } = template
+        self.ty_with(template, subject, md, self.total > 0)
+    }
+
+    fn ty_with(&mut self, template: &Type, subject: &Type, md: u32, has_holes: bool) -> Option<()> {
+        if let Type::El { level: l1, tm } = template
             && let Term::Var(LocalVar(v)) = &**tm
             && let Some(i) = self.hole(*v, md)
             && i < self.np
         {
+            if matches!(subject, Type::El { level: l2, .. } if l1 != l2) {
+                self.needs_proof = true;
+            }
             let code = if md == 0 {
                 let Some(code) = crate::code::code_of_to_rc(subject) else {
                     return self.stop("hole", "not-quotable");
@@ -644,6 +665,9 @@ impl Holes<'_> {
             }
             (a, b) => {
                 if a == b {
+                    if has_holes {
+                        self.needs_proof = true;
+                    }
                     return Some(());
                 }
                 // The former-mismatch arm, and the only place §3's relation is
@@ -652,10 +676,13 @@ impl Holes<'_> {
                 // differently. `hole-match-Wf/El`, `Sigma/El` and `Sum/El` are
                 // one relation seen at three formers and leave together (§3.1).
                 if let Some(seen) = self.see_through(b) {
-                    return self.ty(a, &seen, md);
+                    return self.ty_with(a, &seen, md, has_holes);
                 }
                 if let Some(seen) = self.see_through(a) {
-                    return self.ty(&seen, b, md);
+                    if has_holes {
+                        self.needs_proof = true;
+                    }
+                    return self.ty_with(&seen, b, md, has_holes);
                 }
                 // The same component, **quoted** rather than named
                 // (`docs/elaborator/instance-match-quote-arm-design.md` §1): `El «Nat»`
@@ -674,10 +701,13 @@ impl Holes<'_> {
                 // **template** — a declaration's own lowering — because the
                 // two sides descend in lockstep.
                 if let Cow::Owned(seen) = crate::inductive::decoded(b) {
-                    return self.ty(a, &seen, md);
+                    return self.ty_with(a, &seen, md, has_holes);
                 }
                 if let Cow::Owned(seen) = crate::inductive::decoded(a) {
-                    return self.ty(&seen, b, md);
+                    if has_holes {
+                        self.needs_proof = true;
+                    }
+                    return self.ty_with(&seen, b, md, has_holes);
                 }
                 self.stop(ty_former(a), ty_former(b))
             }
@@ -719,7 +749,8 @@ impl Holes<'_> {
 
     #[inline]
     fn tm_rc(&mut self, template: &Rc<Term>, subject: &Rc<Term>, md: u32) -> Option<()> {
-        if self.total == 0 && Rc::ptr_eq(template, subject) {
+        let has_holes = self.total > 0 && heather_kernel::subst::local_bound(template) > md;
+        if !has_holes && Rc::ptr_eq(template, subject) {
             return Some(());
         }
         if md == 0
@@ -728,10 +759,10 @@ impl Holes<'_> {
         {
             return self.place_tm_hole(i, Rc::clone(subject));
         }
-        self.tm(template, subject, md)
+        self.tm_with(template, subject, md, has_holes)
     }
 
-    fn tm(&mut self, template: &Term, subject: &Term, md: u32) -> Option<()> {
+    fn tm_with(&mut self, template: &Term, subject: &Term, md: u32, has_holes: bool) -> Option<()> {
         if let Term::Var(LocalVar(v)) = template
             && let Some(i) = self.hole(*v, md)
         {
@@ -908,16 +939,22 @@ impl Holes<'_> {
             }
             (a, b) => {
                 if a == b {
+                    if has_holes {
+                        self.needs_proof = true;
+                    }
                     return Some(());
                 }
                 // §3 at the code layer: the same component, quoted. A type
                 // argument that went through the chokepoint is `D#tycode^δ`
                 // where the binder-type occurrence's code is `TmSum(…)`.
                 if let Some(seen) = self.see_through_code(b) {
-                    return self.tm(a, &seen, md);
+                    return self.tm_with(a, &seen, md, has_holes);
                 }
                 if let Some(seen) = self.see_through_code(a) {
-                    return self.tm(&seen, b, md);
+                    if has_holes {
+                        self.needs_proof = true;
+                    }
+                    return self.tm_with(&seen, b, md, has_holes);
                 }
                 self.stop(tm_former(a), tm_former(b))
             }
@@ -3300,6 +3337,7 @@ impl GeneratedDefs<'_> {
             types: vec![None; np],
             values: vec![None; arity - np],
             constructor_values: self.attempt.folding_for_motive.get(),
+            needs_proof: false,
             why: None,
         };
         if holes.ty(&entry.template, ty, 0).is_none() {
@@ -3310,7 +3348,7 @@ impl GeneratedDefs<'_> {
             decline!("instance_match", &ind.name, "hole-match-{t}/{s}");
             return None;
         }
-        let Holes { types, values, .. } = holes;
+        let Holes { types, values, needs_proof, .. } = holes;
         let Some(codes) = types.into_iter().collect::<Option<Vec<Rc<Term>>>>() else {
             decline!("instance_match", &ind.name, "unplaced-type-param");
             return None;
@@ -3323,35 +3361,48 @@ impl GeneratedDefs<'_> {
         // meaning is this type, and the reference's meaning is exactly the
         // template at the recovered arguments — so that is what is compared,
         // rather than a second lowering that would have to agree with the
-        // template anyway (§4.1, amended 2026-09-10). The arity slot the
-        // matcher declined to walk is compared here with everything else.
+        // template anyway (§4.1, amended 2026-09-10).
         //
-        // The type arguments are already **codes** (§2.3), which is what the
-        // template's `El (Var i)` slots want substituted into them and what
-        // the quoting step used to produce.
-        let mut inline: Vec<Rc<Term>> = Vec::with_capacity(codes.len() + values.len());
-        inline.extend(codes.iter().map(Rc::clone));
-        inline.extend(values.iter().map(Rc::clone));
-        // The comparison is `Holes::ty` again with **no holes** — an empty
-        // telescope, so no hole arm can fire — rather than a syntactic `!=`
-        // or a second congruence kept in step with the first: the see-through
-        // arms the match needed are exactly the ones the proof is allowed, and
-        // one walk cannot drift from the other.
-        let copy = instance_of_template(entry, &inline);
-        let mut proof = Holes {
-            el: self,
-            g,
-            total: 0,
-            np: 0,
-            types: Vec::new(),
-            values: Vec::new(),
-            constructor_values: self.attempt.folding_for_motive.get(),
-            why: None,
+        // When `needs_proof` is false, pass 1 already visited every sub-node
+        // with the exact same structural/see-through/decoded rules and every
+        // fallback `==` / template-side unfold was on a hole-free subtree, so
+        // `proof.ty(&instance_of_template(entry, &inline), ty, 0)` is
+        // guaranteed to succeed without materializing `copy` or walking `ty` a
+        // second time (`issues/instance-match-walks-the-template-twice.md`).
+        let run_proof = || -> Option<()> {
+            let mut inline: Vec<Rc<Term>> = Vec::with_capacity(codes.len() + values.len());
+            inline.extend(codes.iter().map(Rc::clone));
+            inline.extend(values.iter().map(Rc::clone));
+            let copy = instance_of_template(entry, &inline);
+            let mut proof = Holes {
+                el: self,
+                g,
+                total: 0,
+                np: 0,
+                types: Vec::new(),
+                values: Vec::new(),
+                constructor_values: self.attempt.folding_for_motive.get(),
+                needs_proof: false,
+                why: None,
+            };
+            if proof.ty(&copy, ty, 0).is_none() {
+                let (t, s) = proof.why.unwrap_or(("?", "level-profile"));
+                decline!("instance_match", &ind.name, "identity-match-{t}/{s}");
+                return None;
+            }
+            Some(())
         };
-        if proof.ty(&copy, ty, 0).is_none() {
-            let (t, s) = proof.why.unwrap_or(("?", "level-profile"));
-            decline!("instance_match", &ind.name, "identity-match-{t}/{s}");
-            return None;
+        if needs_proof {
+            run_proof()?;
+        } else {
+            #[cfg(debug_assertions)]
+            if crate::readback::sampled() {
+                assert!(
+                    run_proof().is_some(),
+                    "single-pass instance_match accepted `{}` where step 2 declined",
+                    ind.name
+                );
+            }
         }
         // The arguments the reference will carry: a type argument goes
         // through `emit_ty_in` and `code_of` first (§4.1), so
@@ -3365,6 +3416,19 @@ impl GeneratedDefs<'_> {
         // spelling the subject wrote.
         let mut args: Vec<Rc<Term>> = Vec::with_capacity(codes.len() + values.len());
         for (c, level) in codes.iter().zip(&entry.param_levels) {
+            // Primitive/variable codes never respell under `respell_ty_deep_in`.
+            if matches!(
+                &**c,
+                Term::TmNat
+                    | Term::TmUnit { .. }
+                    | Term::TmEmpty { .. }
+                    | Term::TmSEmpty { .. }
+                    | Term::TmTy(_)
+                    | Term::Var(_)
+            ) {
+                args.push(Rc::clone(c));
+                continue;
+            }
             let t = crate::inductive::decode_code_deep(level, c);
             match self.respell_ty_deep_in(cx, &t, d, g) {
                 Some(emitted) => {
