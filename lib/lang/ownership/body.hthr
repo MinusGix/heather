@@ -72,8 +72,13 @@ inductive Mode { Reading, Writing }
 // zero and the dividend), and placement guards the divide so the machine's
 // never sees a zero divisor (`Prim::nodes`). The counts `ctz`, `clz` and
 // `popcount` read their first operand alone, as a shift does, and are total
-// as TZCNT, LZCNT and POPCNT are: zero has the width's zeros.
-inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat), PUDiv, PURem, PCtz, PClz, PPopcount }
+// as TZCNT, LZCNT and POPCNT are: zero has the width's zeros. A shift by a
+// variable amount (`PShlBy`, `PShrBy`) reads its count from its second
+// operand, a word of the first's width, and means `BitVec::shift_left` /
+// `shift_right` by that word's value: zero from the width up, as FunctionIR's
+// `ShlBy` and `ShrBy` do (x86's `SHL r, CL` masks the count; its row fixes
+// that up, `function_ir_operation_x86`).
+inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat), PUDiv, PURem, PCtz, PClz, PPopcount, PShlBy, PShrBy }
 
 // A world statement (docs/language/ownership-design.md §3.4): the bytes
 // level's `read`, `write` and `exit` (bytes_level's `SysCall` and `Exit`).
@@ -270,6 +275,7 @@ fn Nat::prim(op: Prim, x, y: Nat) → Nat {
         // A natural has no width to count within; the reflector refuses
         // the counts there, and these are only what a natural would read.
         PCtz => Nat::trailing_zeros_in(x, x), PClz => 0, PPopcount => Nat::count_ones_in(x, x),
+        PShlBy => x * 2.pow(y), PShrBy => x.div(2.pow(y)),
     }
 }
 
@@ -280,6 +286,7 @@ fn BitVec::prim({n: Nat}, op: Prim, x, y: BitVec(n)) → BitVec(n) {
         PShl(k) => x.shift_left(k), PShr(k) => x.shift_right(k), PRotr(k) => x.rotr(k),
         PUDiv => x.udiv(y), PURem => x.urem(y),
         PCtz => x.ctz(), PClz => x.clz(), PPopcount => x.popcount(),
+        PShlBy => x.shift_left(y.toNat()), PShrBy => x.shift_right(y.toNat()),
     }
 }
 
