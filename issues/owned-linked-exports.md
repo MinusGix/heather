@@ -5,7 +5,7 @@ labels: [ownership,native,linking,self-hosting]
 area: heather-in-heather
 milestone: [nh-ownership,nh-library]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 
 `heather compile-owned --asm foo.s` already emits linkable System V assembly
@@ -64,3 +64,4 @@ verified `owned fn` code cleanly without bootstrap circularity.
   export ([[owned-linked-closed-form-precondition]], closed). Not yet linked: a
   blackboard congruence-closure core or a native owned lexer (the next
   clients this enables).
+- 2026-12-06: The native data-structure bench (`scripts/bench-native --data-structures`) measures `uf_find`/`uf_union` against Rust over chain, balanced and mixed workloads; `sort_u64` is registered there but not linked yet: [[owned-sort-u64-linking-cost]].

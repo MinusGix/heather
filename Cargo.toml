@@ -88,3 +88,13 @@ opt-level = 3
 # keeping incremental CLI builds short.
 [profile.dev.package.heather-cli]
 opt-level = 2
+
+# `scripts/bench-native`'s opt-level 0 column (docs/native/native-benchmarking.md):
+# the dev profile with the bench's own crate unoptimized again, since the dev
+# profile now builds it at opt-level 3 (above). A profile of its own, so its
+# artifacts (`target/bench-o0`) never clobber the dev profile's.
+[profile.bench-o0]
+inherits = "dev"
+
+[profile.bench-o0.package.heather-linked]
+opt-level = 0

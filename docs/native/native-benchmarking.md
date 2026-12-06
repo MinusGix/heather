@@ -7,7 +7,9 @@ references for the same work, and what compiling it costs. The SHA-256 of
 `lib/native/crypto/` is the standard case, because it is a whole program
 with a proof of agreement with its specification
 (`lib/native/crypto/sha256_stream_agreement.hthr`) and a well-known best
-answer; the linked scanner rides along. Owning issue:
+answer; the linked scanner rides along. The compiled `owned fn` data
+structures (union-find today) are measured over several workloads each
+against Rust baselines ([Data structures](#data-structures)). Owning issue:
 `issues/linked-sha256-speed.md`.
 
 ## Running it
@@ -18,6 +20,8 @@ scripts/bench-native --check         # compare against the snapshot
 scripts/bench-native --save          # record a new snapshot
 scripts/bench-native --quick --no-compile   # iterate: shapes, a minute
 scripts/bench-native --no-count      # skip callgrind
+scripts/bench-native --data-structures      # only the data structures (a minute or two)
+scripts/bench-native --ds uf/mixed --quick  # one structure or workload: seconds
 ```
 
 Always through the script, never `cargo bench`: it builds the bench at both
@@ -25,7 +29,10 @@ profiles and the release compiler first, then runs everything under the
 caps (`ulimit -v`, `-t`, `-c 0`). The bench is
 `crates/linked/benches/native/` (`harness = false`); the script drives its
 three modes (`time`, `count`, `report`), and the binary's header says what
-each does. A full run is dominated by the cold compiles: each SHA-256
+each does. The opt-level 0 build is the `bench-o0` profile (root
+`Cargo.toml`): the dev profile with `heather-linked` unoptimized again, since
+the dev profile builds that crate at opt-level 3 for its tests, and a
+profile of its own so it never clobbers the dev profile's artifacts. A full run is dominated by the cold compiles: each SHA-256
 export is compiled from an empty image store, which takes minutes. `--quick`
 compiles only `sha256_compress`.
 
@@ -78,6 +85,83 @@ are the noisiest numbers here.
 each, counted as callgrind's total for cutting the corpus minus its total
 for only reading it.
 
+## Data structures
+
+`benches/native/data_structures.rs`: algorithms and data structures written
+as `owned fn`s, linked (`crates/linked/generated/OWNED.tsv`), and run
+against Rust baselines over workloads chosen to pull them apart. Each
+**structure** has workloads and implementations; a **workload** is a
+starting buffer of words and a stream of operation words, an
+**implementation** a `fn(&mut [u64], &[u64]) -> u64` that runs the stream
+over the buffer and answers a checksum. Before anything is timed or counted
+every implementation is held to the structure's first one on every
+workload: the same checksum and, for the same algorithm, the same buffer
+afterwards.
+
+| structure | workloads (each at n = 256 and 4096) | implementations |
+|---|---|---|
+| `uf`: union-find, path halving, smaller root under larger (`uf_find`, `uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`) | `chain`: n−1 unions building the path 0 → … → n−1, then a find of every element from the deepest (path compression's worst case); `balanced`: blocks merged pairwise (a tree of depth log n), then every element found in a shuffled order; `mixed`: 4n random unions and finds, even odds | `rust`: the same algorithm in Rust (the reference); `linked` |
+| `sort`: u64 in place (n = 256 and 4096) | `random`, `sorted`, `reversed`, `duplicates` (eight values) | `rust`: insertion sort, the source's algorithm (the reference); `std`: `slice::sort_unstable`. `sort_u64` (examples/owned-native/nested.hthr) is not linked yet: `issues/owned-sort-u64-linking-cost.md` |
+
+A case is `ds/<structure>/<workload>/<n>/<implementation>`. Per case the
+table shows, per operation (per element for sorting):
+
+- **ns O3 / ns O0**: the minimum time of a run, the buffer's reset from the
+  workload's start included (it is in every implementation's time alike),
+  at the release profile and at `bench-o0`. The linked row's code is the
+  same assembly in both; only its Rust glue changes.
+- **instr**: callgrind's count of one run inside `ds_measured` (the reset,
+  the stream's decoding and the calls included): comparable across rows,
+  release build.
+- **kernel** (linked rows): the count inside the linked symbols alone
+  (`--toggle-collect` on each): compiled Heather only, exact, independent
+  of the machine and of rustc. **This is the data structures' optimizer
+  counter**, as the compression's instructions per block is SHA-256's.
+- **× time, × instr**: the row against the structure's reference at
+  opt-level 3: the gap an optimizer round is closing.
+
+`--ds <filter>` takes the cases whose id contains the filter (`uf/`,
+`uf/chain`, `/4096/`), skipping SHA-256, the scanner and the compiles: the
+inner loop of a round on one structure is
+`scripts/bench-native --ds uf/ --quick --no-count` for times in seconds, or
+without `--quick` for the counters.
+
+### Adding a structure
+
+The workloads are written so the next verified structure (a sparse set, a
+SWAR hash table, an Eytzinger search) plugs in without touching the report:
+
+1. Link its `owned fn`s: one line each in `crates/linked/generated/OWNED.tsv`,
+   then `scripts/linked` (`crates/linked/CLAUDE.md`). The wrapper in
+   `generated/owned.rs` is safe where the module proves
+   `<function>_pres_total`.
+2. In `data_structures.rs`, write the workload generator (a buffer and an
+   operation stream, say triples `[tag, a, b]` as union-find's) and two
+   runners over it, the linked one calling `owned::<function>` and the Rust
+   baseline doing the same work idiomatically, both `fn(&mut [u64], &[u64])
+   -> u64` folding answers with `mix`.
+3. Add the entry to `structures()`:
+
+   ```rust
+   Structure {
+       key: "sparse", title: "Sparse set (insert, remove, contains)", unit: "op",
+       workloads: sparse_workloads,
+       impls: &[
+           Impl { name: "rust", what: "Rust, the same layout", run: sparse_rust, symbols: &[] },
+           Impl { name: "linked", what: "linked: ss_insert, ss_remove, ss_contains", run: sparse_linked,
+                  symbols: &["ss_insert", "ss_remove", "ss_contains"] },
+       ],
+       same_buffer: true,
+   },
+   ```
+
+   `same_buffer: false` where the baseline is a different algorithm (only
+   the answers are compared then). Name the linked row `linked` (what
+   `--check` holds to its time) and list in `symbols` every exported symbol
+   it calls; they must not call one another (a callgrind toggle is a flip).
+4. `scripts/bench-native --ds sparse/ --save` records its rows into the
+   snapshot, keeping the others.
+
 ## The mirror, and why it is written that way
 
 The question the table answers first is *code gap or compiler gap*: how
@@ -112,7 +196,12 @@ cpu, rustc, commit, date and the `sha2` backend; `measure` rows are
 `key value unit`, the key saying the profile and case
 (`time/release/sha256/block/linked`), the count
 (`count/sha256/block/instructions`) or the compile
-(`compile/sha256_compress/cold`). Only minimums (and best MB/s) are recorded.
+(`compile/sha256_compress/cold`), and for the data structures
+`time/<profile>/ds/…`, `count/ds/…` and `count/ds/…/linked/kernel`. Only
+minimums (and best MB/s) are recorded. A `--data-structures` or `--ds` run
+with `--save` replaces only the measures it took, and is refused on
+another cpu or rustc than the snapshot's (re-record the whole snapshot
+then).
 
 `--check`:
 
@@ -120,6 +209,8 @@ cpu, rustc, commit, date and the `sha2` backend; `measure` rows are
 |---|---|---|
 | the compression's count (`count/sha256/block/instructions`) | it rose at all | exact and deterministic over fixed input: a moved counter is a change in the emitted code, not noise |
 | the scanner's count (`count/scanner/…/per-byte`) | it rose by more than 1% | exact too, but its input is `lib/`, which every library round edits; the mix of tokens drifts by fractions of a percent |
+| a data structure's kernel count (`count/ds/…/linked/kernel`) | it rose at all | inside the compiled Heather alone over a fixed workload: exact, as the compression's is |
+| a data structure's whole-run count (`count/ds/…/<implementation>`) | never; printed | it includes Rust (the glue, or the baseline), which moves with rustc |
 | a linked time | ≥ 1.25× slower on the snapshot's cpu and rustc | the kernel suite's threshold and reasons (`docs/infrastructure/benchmarking.md`) |
 | a reference time, a compile time | never; printed | the references are Rust's, not ours, and compile times are the noisy wall clock |
 
