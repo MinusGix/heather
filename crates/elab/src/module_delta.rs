@@ -1303,7 +1303,10 @@ impl Elaborator {
         if dependencies != &delta.dependencies {
             return Err(ModuleReplayError::DependencyIdentity);
         }
-        if self.psi.bindings.iter().ne(delta.dependency_psi.bindings.iter()) {
+        if self.psi.bindings.len() != delta.dependency_psi.bindings.len()
+            || (self.psi.bindings.identity() != delta.dependency_psi.bindings.identity()
+                && self.psi.bindings.iter().ne(delta.dependency_psi.bindings.iter()))
+        {
             return Err(ModuleReplayError::DependencyKernelPrefix);
         }
         // The module computed with these dependency proofs; a dependency

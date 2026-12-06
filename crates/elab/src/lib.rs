@@ -2913,6 +2913,20 @@ impl Elaborator {
             .is_some_and(|key| self.provenance.is_axiom(key))
     }
 
+    /// Sorted Ψ positions of every declared assumption in this world. Empty
+    /// (and O(1) when provenance has no axioms) for axiom-free libraries.
+    pub fn assumption_indices(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self
+            .provenance
+            .axiom_keys()
+            .into_iter()
+            .filter_map(|key| self.names.global(key).map(|info| info.abs as usize))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Every non-axiom declaration whose proof or body reaches an axiom.
     /// Sorted by resolved declaration identity.
     pub fn axiom_violations(&self) -> Vec<AxiomReport> {
