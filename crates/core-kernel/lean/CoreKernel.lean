@@ -1,5 +1,6 @@
 import CoreKernel.Expr
 import CoreKernel.Subst
+import CoreKernel.Ctx
 import CoreKernel.Fuel
 import CoreKernel.Reduce
 import CoreKernel.Check
@@ -15,3 +16,4 @@ import CoreKernel.Spec.Inversion
 import CoreKernel.Spec.Fundamental
 import CoreKernel.Spec.Soundness
 import CoreKernel.Spec.SEqConservativity
+import CoreKernel.Spec.Consistency

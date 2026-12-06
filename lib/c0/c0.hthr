@@ -840,3 +840,87 @@ theorem sample_abs_diff_sound<M>(env: Env(), st: MachineState<M>,
        Preserved(st.gprs, execute_block_normal(compile_prog(sample_abs_diff()), st).gprs)))) {
     compile_prog_sound(sample_abs_diff(), env, st, rel)
 }
+
+inductive Hex { H0, H1, H2, H3, H4, H5, H6, H7, H8, H9, Ha, Hb, Hc, Hd, He, Hf }
+
+record HexByte { hi: Hex, lo: Hex }
+
+fn bx(hi, lo: Hex) → HexByte { HexByte(hi, lo) }
+
+fn hex_b0(h: Hex) → Bool {
+    match h {
+        H1 => True, H3 => True, H5 => True, H7 => True,
+        H9 => True, Hb => True, Hd => True, Hf => True,
+        _ => False,
+    }
+}
+
+fn hex_b1(h: Hex) → Bool {
+    match h {
+        H2 => True, H3 => True, H6 => True, H7 => True,
+        Ha => True, Hb => True, He => True, Hf => True,
+        _ => False,
+    }
+}
+
+fn hex_b2(h: Hex) → Bool {
+    match h {
+        H4 => True, H5 => True, H6 => True, H7 => True,
+        Hc => True, Hd => True, He => True, Hf => True,
+        _ => False,
+    }
+}
+
+fn hex_b3(h: Hex) → Bool {
+    match h {
+        H8 => True, H9 => True, Ha => True, Hb => True,
+        Hc => True, Hd => True, He => True, Hf => True,
+        _ => False,
+    }
+}
+
+fn c0_byte(b: HexByte) → BitVec(8) {
+    byte_from_fields(hex_b0(b.lo), hex_b1(b.lo), hex_b2(b.lo), hex_b3(b.lo),
+                     hex_b0(b.hi), hex_b1(b.hi), hex_b2(b.hi), hex_b3(b.hi))
+}
+
+fn c0_bytes(bs: List<HexByte>) → List<BitVec(8)> {
+    bs.map(c0_byte)
+}
+
+theorem c0_bytes_append(xs, ys: List<HexByte>):
+    c0_bytes(xs) ++ c0_bytes(ys) = c0_bytes(xs ++ ys) {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) =>
+            cong_fn<List<BitVec(8)>, List<BitVec(8)>>(
+                λ t => Cons(c0_byte(x), t),
+                c0_bytes_append(rest, ys)),
+    }
+}
+
+fn c0_bytes_of_nats(ns: List<Nat>) → List<BitVec(8)> {
+    ns.map(λ (n: Nat) => BitVec::ofNat(n, n := 8))
+}
+
+theorem c0_bytes_of_nats_append(xs, ys: List<Nat>):
+    c0_bytes_of_nats(xs) ++ c0_bytes_of_nats(ys) = c0_bytes_of_nats(xs ++ ys) {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) =>
+            cong_fn<List<BitVec(8)>, List<BitVec(8)>>(
+                λ t => Cons(BitVec::ofNat(x, n := 8), t),
+                c0_bytes_of_nats_append(rest, ys)),
+    }
+}
+
+// Certified concrete 46-byte x86-64 machine code for `sample_abs_diff`
+// (removes untrusted `heather eval` from byte extraction).
+theorem sample_abs_diff_bytes_eq():
+    compile_bytes(sample_abs_diff()) = c0_bytes_of_nats([
+        76, 137, 192, 76, 137, 201, 72, 41, 200, 73, 137, 194,
+        76, 137, 200, 76, 137, 193, 72, 41, 200, 73, 137, 195,
+        76, 137, 192, 76, 137, 201, 76, 137, 218, 77, 137, 212,
+        72, 57, 200, 76, 15, 66, 226, 76, 137, 224]) {
+    refl
+}

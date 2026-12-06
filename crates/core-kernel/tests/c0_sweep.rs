@@ -92,6 +92,7 @@ fn k0_verifies_c0_compiler_strictly() {
             "c0::compile_prog_sound",
             "c0::sample_abs_diff_sound",
             "c0::compile_bytes",
+            "c0::sample_abs_diff_bytes_eq",
         ],
     );
 }
@@ -104,9 +105,11 @@ fn k0_verifies_c0_asm_branching_and_loops_strictly() {
             "c0_asm::site_runs_c0_if_nz",
             "c0_asm::sample_branch_prog_runs",
             "c0_asm::sample_branch_bytes",
+            "c0_asm::sample_branch_bytes_eq",
             "c0_asm::site_runs_c0_while_nz",
             "c0_asm::sample_sum_prog_runs",
             "c0_asm::sample_sum_bytes",
+            "c0_asm::sample_sum_bytes_eq",
         ],
     );
 }
@@ -120,9 +123,11 @@ fn k0_verifies_c0_memory_load_store_strictly() {
             "c0_mem::site_moves_c0_store",
             "c0_mem::sample_mem_inc_runs",
             "c0_mem::sample_mem_inc_bytes",
+            "c0_mem::sample_mem_inc_bytes_eq",
             "c0_mem::site_moves_c0_while_nz",
             "c0_mem::sample_mem_sum_runs",
             "c0_mem::sample_mem_sum_bytes",
+            "c0_mem::sample_mem_sum_bytes_eq",
         ],
     );
 }
@@ -137,6 +142,7 @@ fn k0_verifies_c0_call_ret_strictly() {
             "c0_call::site_moves_c0_call",
             "c0_call::sample_call_prog_moves",
             "c0_call::sample_call_bytes",
+            "c0_call::sample_call_bytes_eq",
         ],
     );
 }
@@ -148,6 +154,22 @@ fn k0_verifies_k05_dag_acyclic_strictly() {
         &[
             "k0_5_dag::k05_dag_acyclic_runs",
             "k0_5_dag::k05_dag_acyclic_bytes",
+            "k0_5_dag::k05_dag_acyclic_bytes_eq",
+        ],
+    );
+}
+
+#[test]
+fn k0_verifies_c0_ir_structured_compiler_strictly() {
+    check_c0_module(
+        "lib/c0/c0_ir.hthr",
+        &[
+            "c0_ir::near_forward_any",
+            "c0_ir::near_back_any",
+            "c0_ir::compile_cmd_extends",
+            "c0_ir::compile_cmd_sound",
+            "c0_ir::sample_ir_prog_runs",
+            "c0_ir::sample_ir_bytes",
         ],
     );
 }

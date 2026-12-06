@@ -1,7 +1,7 @@
 import CoreKernel.Expr
 import CoreKernel.Subst
 import CoreKernel.Reduce
-import CoreKernel.Check
+import CoreKernel.Ctx
 import CoreKernel.Spec.Reduction
 import CoreKernel.Spec.NatLitConservativity
 

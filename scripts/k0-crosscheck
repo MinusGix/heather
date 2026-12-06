@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Cross-check one or more `.k0` certificates against BOTH independent `K0`
+# implementations:
+#   1. Rust `k0_check` (`crates/core-kernel`)
+#   2. Lean 4 `k0_lean` (`crates/core-kernel/lean`, proved sound with 0 axioms)
+#
+# Exits 0 iff every certificate passes BOTH checkers with identical verified
+# declaration lists (`diff = 0`).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUST_BIN="${K0_CHECK_BIN:-$ROOT/target/release/k0_check}"
+LEAN_BIN="${K0_LEAN_BIN:-$ROOT/crates/core-kernel/lean/.lake/build/bin/k0_lean}"
+
+RUST_FUEL=5000000
+LEAN_FUEL=10000000
+EXTRA_FLAGS=(--strict --print-verified)
+FILES=()
+
+usage() {
+  cat <<'EOF' >&2
+usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--lean-fuel N] [--allow-axioms] <file.k0> [more.k0 ...]
+
+Cross-checks each `.k0` certificate with both Rust `k0_check` and Lean 4 `k0_lean`
+and verifies exact declaration-by-declaration parity (`diff = 0`).
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fuel)
+      RUST_FUEL="$2"
+      LEAN_FUEL="$2"
+      shift 2
+      ;;
+    --rust-fuel)
+      RUST_FUEL="$2"
+      shift 2
+      ;;
+    --lean-fuel)
+      LEAN_FUEL="$2"
+      shift 2
+      ;;
+    --allow-axioms)
+      EXTRA_FLAGS+=(--allow-axioms)
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "k0-crosscheck: unknown option: $1" >&2
+      usage
+      exit 2
+      ;;
+    *)
+      FILES+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#FILES[@]} -eq 0 ]]; then
+  usage
+  exit 2
+fi
+
+if [[ ! -x "$RUST_BIN" ]]; then
+  echo "k0-crosscheck: missing Rust checker at $RUST_BIN (run: cargo build --release -p heather-core-kernel --bin k0_check)" >&2
+  exit 2
+fi
+
+if [[ ! -x "$LEAN_BIN" ]]; then
+  echo "k0-crosscheck: missing Lean checker at $LEAN_BIN (run: cd crates/core-kernel/lean && lake build k0_lean)" >&2
+  exit 2
+fi
+
+TMPDIR="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR"' EXIT
+
+FAILURES=0
+for cert in "${FILES[@]}"; do
+  base="$(basename "$cert")"
+  rust_raw="$TMPDIR/${base}.rust.raw"
+  lean_raw="$TMPDIR/${base}.lean.raw"
+  rust_ok="$TMPDIR/${base}.rust.ok"
+  lean_ok="$TMPDIR/${base}.lean.ok"
+
+  rust_rc=0
+  "$RUST_BIN" --fuel "$RUST_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$rust_raw" || rust_rc=$?
+  lean_rc=0
+  "$LEAN_BIN" --fuel "$LEAN_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$lean_raw" || lean_rc=$?
+
+  grep '^ok	' "$rust_raw" >"$rust_ok" || true
+  grep '^ok	' "$lean_raw" >"$lean_ok" || true
+  rust_count="$(wc -l <"$rust_ok")"
+  lean_count="$(wc -l <"$lean_ok")"
+  diff_lines="$(diff -u "$rust_ok" "$lean_ok" | wc -l)"
+
+  if [[ $rust_rc -eq 0 && $lean_rc -eq 0 && $diff_lines -eq 0 ]]; then
+    echo "PASS  $cert  (rust=$rust_count lean=$lean_count diff=0)"
+  else
+    echo "FAIL  $cert  (rust_rc=$rust_rc rust=$rust_count lean_rc=$lean_rc lean=$lean_count diff=$diff_lines)" >&2
+    diff -u "$rust_ok" "$lean_ok" | head -n 20 >&2 || true
+    FAILURES=$((FAILURES + 1))
+  fi
+done
+
+if [[ $FAILURES -ne 0 ]]; then
+  echo "k0-crosscheck: $FAILURES certificate(s) failed" >&2
+  exit 1
+fi

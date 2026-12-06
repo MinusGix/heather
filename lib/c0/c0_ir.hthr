@@ -1,0 +1,1586 @@
+// C0 Rung 2 structured compiler (`Cmd` IR → x86-64 `Prog` with automatic label
+// allocation, algebraic near-jump landing up to 2^31 bytes, shifts, memory
+// loads/stores, arbitrary nested `IfNz` and `WhileNz`, and ONE unified
+// recursive soundness theorem `compile_cmd_sound`).
+//
+// 100% layer-free Heather, designed to verify strictly under `K0` (Rust
+// `k0_check` and Lean 4 `k0_lean`, zero axioms).
+
+import c0;
+import c0_asm;
+import c0_mem;
+import c0_call;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_layout;
+import x86_64_stack;
+import x86_64_stack_runs;
+import bitvec;
+import bitvec_concat;
+import bitvec_signed;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. O(1) algebraic near-jump landing up to 2^31 bytes (zero 2^32 / 2^64 eval)
+
+theorem nat_mul_one_r(x: Nat): x * 1 = x {
+    trans(Nat::mul_comm(x, 1), Nat::mul_left_one(x))
+}
+
+theorem nat_mul_succ_l(a, b: Nat): (a + 1) * b = a * b + b {
+    trans(Nat::mul_succ_left(a, b), Nat::add_comm(b, a * b))
+}
+
+theorem nat_le_succ(n: Nat): n <= n + 1 {
+    Nat::le_succ_r(n, n, Nat::le_refl(n))
+}
+
+theorem nat_sub_add_cancel_both_r(a, c, b: Nat): (a + b) - (c + b) = a - c {
+    match b {
+        Zero => refl,
+        Succ(k) => nat_sub_add_cancel_both_r(a, c, k),
+    }
+}
+
+theorem nat_doubled_pow(x, n: Nat): x.doubled(n) = x * Nat::pow(2, n) {
+    match n {
+        Zero => sym(nat_mul_one_r(x)),
+        Succ(k) => {
+            let ih = nat_doubled_pow(x, k);
+            have lhs_eq: (x.doubled(k + 1) = x * Nat::pow(2, k) + x * Nat::pow(2, k)) =
+                trans(x.doubled_succ(k),
+                    trans(cong_fn<Nat, Nat>(λ a => a + x.doubled(k), ih),
+                        cong_fn<Nat, Nat>(λ b => x * Nat::pow(2, k) + b, ih)));
+            have pow_succ: (Nat::pow(2, k + 1) = 2 * Nat::pow(2, k)) =
+                trans(Nat::pow_add(2, k, 1), Nat::mul_comm(Nat::pow(2, k), 2));
+            have two_pow: (Nat::pow(2, k + 1) = Nat::pow(2, k) + Nat::pow(2, k)) =
+                trans(pow_succ,
+                    trans(nat_mul_succ_l(1, Nat::pow(2, k)),
+                        cong_fn<Nat, Nat>(λ a => a + Nat::pow(2, k), Nat::mul_left_one(Nat::pow(2, k)))));
+            have rhs_eq: (x * Nat::pow(2, k + 1) = x * Nat::pow(2, k) + x * Nat::pow(2, k)) =
+                trans(cong_fn<Nat, Nat>(λ p => x * p, two_pow),
+                    Nat::mul_add_distr(x, Nat::pow(2, k), Nat::pow(2, k)));
+            trans(lhs_eq, sym(rhs_eq))
+        },
+    }
+}
+
+theorem bitvec_all_ones_toNat_succ(n: Nat):
+    BitVec::all_ones(n := n).toNat() + 1 = Nat::pow(2, n) {
+    let h = BitVec::complement_toNat_add(n, BitVec::zero(n := n));
+    have h1: (BitVec::zero(n := n).complement().toNat() = BitVec::all_ones(n := n).toNat()) =
+        cong_fn<BitVec(n), Nat>(λ v => v.toNat(), BitVec::complement_zero(n));
+    have h2: (BitVec::zero(n := n).toNat() + 1 = 1) =
+        cong_fn<Nat, Nat>(λ k => k + 1, BitVec::zero_toNat(n));
+    trans(sym(trans(cong_fn<Nat, Nat>(λ a => a + (BitVec::zero(n := n).toNat() + 1), h1),
+        cong_fn<Nat, Nat>(λ b => BitVec::all_ones(n := n).toNat() + b, h2))), h)
+}
+
+theorem pow_32_times_32():
+    Nat::pow(2, 32) * Nat::pow(2, 32) = Nat::pow(2, 64) {
+    sym(Nat::pow_add(2, 32, 32))
+}
+
+theorem pow_31_plus_31():
+    Nat::pow(2, 31) + Nat::pow(2, 31) = Nat::pow(2, 32) {
+    have h1: (2 * Nat::pow(2, 31) = Nat::pow(2, 31) + Nat::pow(2, 31)) =
+        trans(nat_mul_succ_l(1, Nat::pow(2, 31)),
+            cong_fn<Nat, Nat>(λ a => a + Nat::pow(2, 31), Nat::mul_left_one(Nat::pow(2, 31))));
+    trans(sym(h1),
+        trans(Nat::mul_comm(2, Nat::pow(2, 31)),
+            sym(Nat::pow_add(2, 31, 1))))
+}
+
+theorem sign_extend_32_neg_add(x: BitVec(32), set_sign: x.sign_bit() = True):
+    (x.sign_extend(32)).toNat() + Nat::pow(2, 32) = x.toNat() + Nat::pow(2, 64) {
+    have ext_eq: (x.sign_extend(32) = x.concat(BitVec::all_ones(n := 32))) =
+        j(sym(set_sign), λ b _ => x.concat(BitVec::repeat_bit(b, n := 32)) = x.concat(BitVec::all_ones(n := 32)), refl);
+    let ones = BitVec::all_ones(n := 32).toNat();
+    have h_toNat: ((x.sign_extend(32)).toNat() = x.toNat() + ones * Nat::pow(2, 32)) =
+        trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), ext_eq),
+            trans(BitVec::toNat_concat(32, 32, x, BitVec::all_ones(n := 32)),
+                cong_fn<Nat, Nat>(λ t => x.toNat() + t, nat_doubled_pow(ones, 32))));
+    have h_step1: ((x.sign_extend(32)).toNat() + Nat::pow(2, 32) = x.toNat() + (ones * Nat::pow(2, 32) + Nat::pow(2, 32))) =
+        trans(cong_fn<Nat, Nat>(λ a => a + Nat::pow(2, 32), h_toNat),
+            Nat::add_assoc(x.toNat(), ones * Nat::pow(2, 32), Nat::pow(2, 32)));
+    have h_step2: (ones * Nat::pow(2, 32) + Nat::pow(2, 32) = Nat::pow(2, 64)) =
+        trans(sym(nat_mul_succ_l(ones, Nat::pow(2, 32))),
+            trans(cong_fn<Nat, Nat>(λ m => m * Nat::pow(2, 32), bitvec_all_ones_toNat_succ(32)),
+                pow_32_times_32()));
+    trans(h_step1, cong_fn<Nat, Nat>(λ t => x.toNat() + t, h_step2))
+}
+
+theorem nat_add_cancel_right(a, b, c: Nat, h: a + c = b + c): a = b {
+    Nat::add_left_cancel(c, a, b,
+        trans(Nat::add_comm(c, a), trans(h, Nat::add_comm(b, c))))
+}
+
+theorem nat_sub_add_shift_left(a, b, c: Nat): (a + b) - (b + c) = a - c {
+    trans(cong_fn<Nat, Nat>(λ x => (a + b) - x, Nat::add_comm(b, c)),
+        nat_sub_add_cancel_both_r(a, c, b))
+}
+
+theorem nat_add_sub_of_le(a, b: Nat, h: b <= a): (a - b) + b = a {
+    Nat::sub_add_cancel(b, a, h)
+}
+
+theorem near_forward_any(from, size, to: Nat,
+    le: from + size <= to,
+    bound: to < Nat::pow(2, 31)):
+    JumpsForward(from, size, near_rel(from + size, to), to) {
+    let end = from + size;
+    let d = to - end;
+    have eq_to: (end + d = to) = Nat::le_add(end, to, le);
+    let rel = near_rel(end, to);
+    let bv = BitVec::ofNat(d, n := 32);
+    have rel_eq: (rel = bv) = near_rel_forward(end, to, d, eq_to);
+    have d_le_to: (d <= to) = Nat::sub_le(to, end);
+    have lt31: (d < Nat::pow(2, 31)) = Nat::le_trans(d + 1, to + 1, Nat::pow(2, 31),
+        Nat::add_le_mono_r(1, d, to, d_le_to), bound);
+    have le32: (Nat::pow(2, 31) <= Nat::pow(2, 32)) = Nat::pow_le_pow_add(2, 31, trivial, 1);
+    have lt32: (d < Nat::pow(2, 32)) = Nat::le_trans(d + 1, Nat::pow(2, 31), Nat::pow(2, 32), lt31, le32);
+    have bv_toNat: (bv.toNat() = d) =
+        trans(BitVec::toNat_ofNat_mod(32, d), Nat::mod_of_lt(d, Nat::pow(2, 32), lt32));
+    have bv_lt31: (bv.toNat() < Nat::pow(2, 31)) = j(sym(bv_toNat), λ k _ => k < Nat::pow(2, 31), lt31);
+    have sign_clear: (bv.sign_bit() = False) = BitVec::sign_bit_small(31, bv, bv_lt31);
+    have ext_toNat: ((rel.sign_extend(32)).toNat() = d) =
+        trans(cong_fn<BitVec(32), Nat>(λ v => (v.sign_extend(32)).toNat(), rel_eq),
+            trans(BitVec::sign_extend_clear_toNat(31, 32, bv, sign_clear), bv_toNat));
+    trans(cong_fn<Nat, Nat>(λ k => end + k, ext_toNat), eq_to)
+}
+
+theorem near_back_any(from, size, to: Nat,
+    lt: to < from + size,
+    bound: from + size < Nat::pow(2, 31)):
+    JumpsBack(from, size, near_rel(from + size, to), to) {
+    let end = from + size;
+    let d = end - to;
+    have le_to_end: (to <= end) = Nat::le_trans(to, to + 1, end, nat_le_succ(to), lt);
+    have eq_end: (to + d = end) = Nat::le_add(to, end, le_to_end);
+    have d_pos: (1 <= d) = {
+        have h: (to + 1 <= to + d) = j(sym(eq_end), λ x _ => to + 1 <= x, lt);
+        Nat::le_of_add_le_add_l(to, 1, d, h)
+    };
+    have d_le_end: (d <= end) = Nat::sub_le(end, to);
+    have d_lt31: (d < Nat::pow(2, 31)) = Nat::le_trans(d + 1, end + 1, Nat::pow(2, 31),
+        Nat::add_le_mono_r(1, d, end, d_le_end), bound);
+    have d_le31: (d <= Nat::pow(2, 31)) = Nat::le_trans(d, d + 1, Nat::pow(2, 31), nat_le_succ(d), d_lt31);
+    have d_le32: (d <= Nat::pow(2, 32)) = Nat::le_trans(d, Nat::pow(2, 31), Nat::pow(2, 32), d_le31,
+        Nat::pow_le_pow_add(2, 31, trivial, 1));
+    let m = Nat::pow(2, 32) - d;
+    have m_plus_d: (m + d = Nat::pow(2, 32)) = nat_add_sub_of_le(Nat::pow(2, 32), d, d_le32);
+    have m_lt32: (m < Nat::pow(2, 32)) = {
+        have h: (m + 1 <= m + d) = Nat::add_le_mono_l(m, 1, d, d_pos);
+        j(m_plus_d, λ x _ => m + 1 <= x, h)
+    };
+    have m_ge31: (Nat::pow(2, 31) <= m) = {
+        have h1: (Nat::pow(2, 31) + d <= Nat::pow(2, 31) + Nat::pow(2, 31)) =
+            Nat::add_le_mono_l(Nat::pow(2, 31), d, Nat::pow(2, 31), d_le31);
+        have h2: (Nat::pow(2, 31) + d <= m + d) =
+            j(sym(m_plus_d), λ x _ => Nat::pow(2, 31) + d <= x,
+                j(pow_31_plus_31(), λ x _ => Nat::pow(2, 31) + d <= x, h1));
+        Nat::le_of_add_le_add_r(d, Nat::pow(2, 31), m, h2)
+    };
+    have arg_eq: ((Nat::pow(2, 32) + to) - end = m) =
+        trans(cong_fn<Nat, Nat>(λ x => (Nat::pow(2, 32) + to) - x, sym(eq_end)),
+            nat_sub_add_shift_left(Nat::pow(2, 32), to, d));
+    let rel = near_rel(end, to);
+    let bv = BitVec::ofNat(m, n := 32);
+    have rel_eq: (rel = bv) = cong_fn<Nat, BitVec(32)>(λ k => BitVec::ofNat(k, n := 32), arg_eq);
+    have bv_toNat: (bv.toNat() = m) =
+        trans(BitVec::toNat_ofNat_mod(32, m), Nat::mod_of_lt(m, Nat::pow(2, 32), m_lt32));
+    have bv_ge31: (Nat::pow(2, 31) <= bv.toNat()) = j(sym(bv_toNat), λ k _ => Nat::pow(2, 31) <= k, m_ge31);
+    have sign_set: (bv.sign_bit() = True) = BitVec::sign_bit_large(31, bv, bv_ge31);
+    have ext_add32: ((bv.sign_extend(32)).toNat() + Nat::pow(2, 32) = m + Nat::pow(2, 64)) =
+        trans(sign_extend_32_neg_add(bv, sign_set),
+            cong_fn<Nat, Nat>(λ k => k + Nat::pow(2, 64), bv_toNat));
+    have ext_plus_d_plus_m: (((bv.sign_extend(32)).toNat() + d) + m = Nat::pow(2, 64) + m) =
+        trans(Nat::add_assoc((bv.sign_extend(32)).toNat(), d, m),
+            trans(cong_fn<Nat, Nat>(λ k => (bv.sign_extend(32)).toNat() + k,
+                    trans(Nat::add_comm(d, m), m_plus_d)),
+                trans(ext_add32, Nat::add_comm(m, Nat::pow(2, 64)))));
+    have ext_plus_d: ((bv.sign_extend(32)).toNat() + d = Nat::pow(2, 64)) =
+        nat_add_cancel_right((bv.sign_extend(32)).toNat() + d, Nat::pow(2, 64), m, ext_plus_d_plus_m);
+    have d_plus_ext: (d + (rel.sign_extend(32)).toNat() = Nat::pow(2, 64)) =
+        trans(cong_fn<BitVec(32), Nat>(λ v => d + (v.sign_extend(32)).toNat(), rel_eq),
+            trans(Nat::add_comm(d, (bv.sign_extend(32)).toNat()), ext_plus_d));
+    trans(cong_fn<Nat, Nat>(λ x => x + (rel.sign_extend(32)).toNat(), sym(eq_end)),
+        trans(Nat::add_assoc(to, d, (rel.sign_extend(32)).toNat()),
+            cong_fn<Nat, Nat>(λ x => to + x, d_plus_ext)))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Interval label-disjointness & automatic `asm_back` / `asm_target` algebra
+
+// Every label `m` in the last `k` items of `p` lies outside `[lo, hi)`: `m < lo ∨ hi <= m`.
+fn Outside(k: Nat, p: Prog, lo, hi: Nat) → Type {
+    match k {
+        Zero => True,
+        Succ(j) => match p {
+            Start => True,
+            At(before, m, _) => ((m < lo) ∨ (hi <= m)) ∧ Outside(j, before, lo, hi),
+        },
+    }
+}
+
+// Every label `m` in the last `k` items of `p` is `0` or lies inside `[lo, hi)`.
+fn Inside(k: Nat, p: Prog, lo, hi: Nat) → Type {
+    match k {
+        Zero => True,
+        Succ(j) => match p {
+            Start => True,
+            At(before, m, _) => ((m = 0) ∨ ((lo <= m) ∧ (m < hi))) ∧ Inside(j, before, lo, hi),
+        },
+    }
+}
+
+theorem outside_narrow(k: Nat): (p: Prog) → (lo1, hi1, lo2, hi2: Nat) →
+    (lo1 <= lo2) → (hi2 <= hi1) → Outside(k, p, lo1, hi1) → Outside(k, p, lo2, hi2) {
+    match k {
+        Zero => λ _ _ _ _ _ _ _ _ => trivial,
+        Succ(j) => λ p lo1 hi1 lo2 hi2 lo_le hi_le h => match p {
+            Start => trivial,
+            At(before, m, _) =>
+                ⟨match h.left {
+                    Inl(lt) => Inl(Nat::le_trans(m + 1, lo1, lo2, lt, lo_le)),
+                    Inr(ge) => Inr(Nat::le_trans(hi2, hi1, m, hi_le, ge)),
+                },
+                outside_narrow(j, before, lo1, hi1, lo2, hi2, lo_le, hi_le, h.right)⟩,
+        },
+    }
+}
+
+theorem inside_widen(k: Nat): (p: Prog) → (lo1, hi1, lo2, hi2: Nat) →
+    (lo2 <= lo1) → (hi1 <= hi2) → Inside(k, p, lo1, hi1) → Inside(k, p, lo2, hi2) {
+    match k {
+        Zero => λ _ _ _ _ _ _ _ _ => trivial,
+        Succ(j) => λ p lo1 hi1 lo2 hi2 lo_le hi_le h => match p {
+            Start => trivial,
+            At(before, m, _) =>
+                ⟨match h.left {
+                    Inl(z) => Inl(z),
+                    Inr(bounds) => Inr(⟨Nat::le_trans(lo2, lo1, m, lo_le, bounds.left),
+                                        Nat::le_trans(m + 1, hi1, hi2, bounds.right, hi_le)⟩),
+                },
+                inside_widen(j, before, lo1, hi1, lo2, hi2, lo_le, hi_le, h.right)⟩,
+        },
+    }
+}
+
+theorem outside_of_inside_right(k: Nat): (p: Prog) → (lo1, hi1, lo2, hi2: Nat) →
+    (1 <= lo1) → (hi1 <= lo2) → Inside(k, p, lo2, hi2) → Outside(k, p, lo1, hi1) {
+    match k {
+        Zero => λ _ _ _ _ _ _ _ _ => trivial,
+        Succ(j) => λ p lo1 hi1 lo2 hi2 pos1 disj h => match p {
+            Start => trivial,
+            At(before, m, _) =>
+                ⟨match h.left {
+                    Inl(z) => Inl(j(sym(z), λ x _ => x + 1 <= lo1, pos1)),
+                    Inr(bounds) => Inr(Nat::le_trans(hi1, lo2, m, disj, bounds.left)),
+                },
+                outside_of_inside_right(j, before, lo1, hi1, lo2, hi2, pos1, disj, h.right)⟩,
+        },
+    }
+}
+
+theorem asm_back_add_r(k1: Nat): (k2: Nat) → (p: Prog) →
+    asm_back(asm_back(p, k1), k2) = asm_back(p, k2 + k1) {
+    match k1 {
+        Zero => λ _ _ => refl,
+        Succ(j) => λ k2 p => match p {
+            Start => match k2 { Zero => refl, Succ(_) => refl },
+            At(before, _, _) => asm_back_add_r(j, k2, before),
+        },
+    }
+}
+
+theorem asm_back_add(k1, k2: Nat, p: Prog):
+    asm_back(asm_back(p, k1), k2) = asm_back(p, k1 + k2) {
+    trans(asm_back_add_r(k1, k2, p),
+        cong_fn<Nat, Prog>(λ k => asm_back(p, k), Nat::add_comm(k2, k1)))
+}
+
+theorem outside_concat_r(k1: Nat): (k2: Nat) → (p: Prog) → (lo, hi: Nat) →
+    Outside(k1, p, lo, hi) → Outside(k2, asm_back(p, k1), lo, hi) → Outside(k2 + k1, p, lo, hi) {
+    match k1 {
+        Zero => λ _ _ _ _ _ h2 => h2,
+        Succ(j) => λ k2 p lo hi h1 h2 => match p {
+            Start => trivial,
+            At(before, _, _) => ⟨h1.left, outside_concat_r(j, k2, before, lo, hi, h1.right, h2)⟩,
+        },
+    }
+}
+
+theorem outside_concat(k1, k2: Nat, p: Prog, lo, hi: Nat,
+    h1: Outside(k1, p, lo, hi), h2: Outside(k2, asm_back(p, k1), lo, hi)):
+    Outside(k1 + k2, p, lo, hi) {
+    j(Nat::add_comm(k2, k1), λ k _ => Outside(k, p, lo, hi), outside_concat_r(k1, k2, p, lo, hi, h1, h2))
+}
+
+theorem inside_concat_r(k1: Nat): (k2: Nat) → (p: Prog) → (lo, hi: Nat) →
+    Inside(k1, p, lo, hi) → Inside(k2, asm_back(p, k1), lo, hi) → Inside(k2 + k1, p, lo, hi) {
+    match k1 {
+        Zero => λ _ _ _ _ _ h2 => h2,
+        Succ(j) => λ k2 p lo hi h1 h2 => match p {
+            Start => trivial,
+            At(before, _, _) => ⟨h1.left, inside_concat_r(j, k2, before, lo, hi, h1.right, h2)⟩,
+        },
+    }
+}
+
+theorem inside_concat(k1, k2: Nat, p: Prog, lo, hi: Nat,
+    h1: Inside(k1, p, lo, hi), h2: Inside(k2, asm_back(p, k1), lo, hi)):
+    Inside(k1 + k2, p, lo, hi) {
+    j(Nat::add_comm(k2, k1), λ k _ => Inside(k, p, lo, hi), inside_concat_r(k1, k2, p, lo, hi, h1, h2))
+}
+
+theorem bool_and_false_r(b: Bool): (b && False) = False {
+    match b { False => refl, True => refl }
+}
+
+theorem prog_len_back_le(k: Nat): (p: Prog) → prog_len(asm_back(p, k)) <= prog_len(p) {
+    match k {
+        Zero => λ p => Nat::le_refl(prog_len(p)),
+        Succ(j) => λ p => match p {
+            Start => Nat::le_refl(0),
+            At(before, _, item) =>
+                Nat::le_trans(prog_len(asm_back(before, j)), prog_len(before),
+                    prog_len(before) + asm_len(item),
+                    prog_len_back_le(j, before),
+                    Nat::le_add_l(prog_len(before), asm_len(item))),
+        },
+    }
+}
+
+theorem leb_false_of_lt(a, b: Nat, lt: b < a): a.leb(b) = False {
+    match h: a.leb(b) {
+        False => refl,
+        True => {
+            have le: (a <= b) = a.leb_sound(b, Bool::is_true_of_eq(h));
+            have bad: (b + 1 <= b) = Nat::le_trans(b + 1, a, b, lt, le);
+            false_elim(Nat::lt_irrefl(b)(bad))
+        },
+    }
+}
+
+theorem eq_label_false_of_outside(m, lbl, lo, hi: Nat,
+    in_lo: lo <= lbl, in_hi: lbl < hi,
+    out: (m < lo) ∨ (hi <= m)):
+    (m.leb(lbl) && lbl.leb(m)) = False {
+    match out {
+        Inl(lt_lo) => {
+            have lt_lbl: (m < lbl) = Nat::le_trans(m + 1, lo, lbl, lt_lo, in_lo);
+            have h: (lbl.leb(m) = False) = leb_false_of_lt(lbl, m, lt_lbl);
+            trans(cong_fn<Bool, Bool>(λ b => m.leb(lbl) && b, h), bool_and_false_r(m.leb(lbl)))
+        },
+        Inr(ge_hi) => {
+            have gt_lbl: (lbl < m) = Nat::le_trans(lbl + 1, hi, m, in_hi, ge_hi);
+            have h: (m.leb(lbl) = False) = leb_false_of_lt(m, lbl, gt_lbl);
+            cong_fn<Bool, Bool>(λ b => b && lbl.leb(m), h)
+        },
+    }
+}
+
+theorem asm_target_skip_outside(k: Nat): (p: Prog) → (lbl, lo, hi: Nat) →
+    (lo <= lbl) → (lbl < hi) → Outside(k, p, lo, hi) →
+    asm_target(p, lbl) = asm_target(asm_back(p, k), lbl) {
+    match k {
+        Zero => λ _ _ _ _ _ _ _ => refl,
+        Succ(j) => λ p lbl lo hi in_lo in_hi out => match p {
+            Start => refl,
+            At(before, m, _) => {
+                have mismatch: ((m.leb(lbl) && lbl.leb(m)) = False) =
+                    eq_label_false_of_outside(m, lbl, lo, hi, in_lo, in_hi, out.left);
+                trans(
+                    cong_fn<Bool, Nat>(λ b => match b { True => prog_len(before), False => asm_target(before, lbl) }, mismatch),
+                    asm_target_skip_outside(j, before, lbl, lo, hi, in_lo, in_hi, out.right))
+            },
+        },
+    }
+}
+
+theorem asm_target_at_self(before: Prog, lbl: Nat, item: Asm):
+    asm_target(At(before, lbl, item), lbl) = prog_len(before) {
+    have h: (lbl.leb(lbl) = True) = lbl.leb_refl();
+    have hb: ((lbl.leb(lbl) && lbl.leb(lbl)) = True) =
+        trans(cong_fn<Bool, Bool>(λ b => b && lbl.leb(lbl), h), h);
+    cong_fn<Bool, Nat>(λ b => match b { True => prog_len(before), False => asm_target(before, lbl) }, hb)
+}
+
+theorem asm_labels_of_outside(full, before: Prog, k, lbl, lo, hi: Nat, item: Asm,
+    in_lo: lo <= lbl, in_hi: lbl < hi,
+    at: asm_back(full, k) = At(before, lbl, item),
+    out: Outside(k, full, lo, hi)):
+    asm_labels(full)(lbl) = prog_len(before) {
+    trans(asm_target_skip_outside(k, full, lbl, lo, hi, in_lo, in_hi, out),
+        trans(cong_fn<Prog, Nat>(λ q => asm_target(q, lbl), at),
+            asm_target_at_self(before, lbl, item)))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Structured `Cmd` IR, weakest-precondition semantics, and automatic compiler
+
+inductive Cmd {
+    CNop,
+    CStmt(stmt: Stmt),
+    CShiftImm(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)),
+    CShift(dst: Slot, op: ShiftOp, lhs: Atom, rhs: Atom),
+    CLoad(dst: Slot, base: Slot),
+    CStore(base: Slot, src: Slot),
+    CSeq(first: Cmd, second: Cmd),
+    CIfNz(cond: Slot, then_cmd: Cmd, else_cmd: Cmd),
+    CWhileNz(cond: Slot, body: Cmd),
+}
+
+// Weakest-precondition semantics of `Cmd` with step fuel `fuel` and code-residency
+// invariant `resident` (instantiated to `site.Resident` in `compile_cmd_sound`).
+fn CmdStep<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Type,
+    fuel: Nat, cmd: Cmd, env: Env(), m: M, post: Env() → M → Type) → Type {
+    match fuel {
+        Zero => logic::False,
+        Succ(f) => match cmd {
+            CNop => post(env, m),
+            CStmt(s) => post(eval_stmt(s, env), m),
+            CShiftImm(dst, op, src, imm) =>
+                post(env_set(env, dst, op.by(eval_atom(src, env), shift_count(imm))), m),
+            CShift(dst, op, lhs, rhs) =>
+                post(env_set(env, dst, op.by(eval_atom(lhs, env), eval_atom(rhs, env).toNat().mod(64))), m),
+            CLoad(dst, base) =>
+                (env(base).toNat() + 8 <= Nat::pow(2, 47)) ∧
+                Exists<BitVec(64)>(λ word =>
+                    (read_word(data, m, env(base)) = Some(word)) ∧
+                    post(env_set(env, dst, word), m)),
+            CStore(base, src) =>
+                (store_base_plain(slot_gpr(base)) = True) ∧
+                (writes.writable(m, env(base), 8) ∧
+                 ((resident(m) → resident(writes.store(m, env(base), word_bytes(env(src))))) ∧
+                  post(env, writes.store(m, env(base), word_bytes(env(src)))))),
+            CSeq(c1, c2) =>
+                CmdStep(data, writes, resident, f, c1, env, m, λ env1 m1 =>
+                    CmdStep(data, writes, resident, f, c2, env1, m1, post)),
+            CIfNz(cond, c_nz, c_z) =>
+                match is_zero_bits(64, env(cond)) {
+                    False => CmdStep(data, writes, resident, f, c_nz, env, m, post),
+                    True => CmdStep(data, writes, resident, f, c_z, env, m, post),
+                },
+            CWhileNz(cond, body) =>
+                match is_zero_bits(64, env(cond)) {
+                    True => post(env, m),
+                    False => CmdStep(data, writes, resident, f, body, env, m, λ env1 m1 =>
+                        CmdStep(data, writes, resident, f, CWhileNz(cond, body), env1, m1, post)),
+                },
+        },
+    }
+}
+
+record Compiled {
+    prog: Prog,
+    next_lbl: Nat,
+}
+
+fn compile_shift_imm(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)) → List<Instruction> {
+    [compile_load(Rax, src), ShiftImm(op, Rax, imm), MovRR(slot_gpr(dst), Rax)]
+}
+
+fn compile_shift_cl(dst: Slot, op: ShiftOp, lhs: Atom, rhs: Atom) → List<Instruction> {
+    [compile_load(Rax, lhs), compile_load(Rcx, rhs), ShiftCl(op, Rax), MovRR(slot_gpr(dst), Rax)]
+}
+
+// Automatic recursive compiler from structured `Cmd` to x86-64 `Prog`
+// (32-bit near jumps + monotonic fresh label allocation).
+fn compile_cmd(start: Prog, next_lbl: Nat, cmd: Cmd) → Compiled {
+    match cmd {
+        CNop => Compiled(prog := start, next_lbl := next_lbl),
+        CStmt(s) => Compiled(prog := then(start, Block(compile_stmt(s))), next_lbl := next_lbl),
+        CShiftImm(dst, op, src, imm) =>
+            Compiled(prog := then(start, Block(compile_shift_imm(dst, op, src, imm))), next_lbl := next_lbl),
+        CShift(dst, op, lhs, rhs) =>
+            Compiled(prog := then(start, Block(compile_shift_cl(dst, op, lhs, rhs))), next_lbl := next_lbl),
+        CLoad(dst, base) =>
+            Compiled(prog := then(start, Load(c0_word_load(dst, base))), next_lbl := next_lbl),
+        CStore(base, src) =>
+            Compiled(prog := then(start, asm_word_store(c0_word_store(base, src))), next_lbl := next_lbl),
+        CSeq(c1, c2) => {
+            let r1 = compile_cmd(start, next_lbl, c1);
+            compile_cmd(r1.prog, r1.next_lbl, c2)
+        },
+        CIfNz(cond, c_nz, c_z) => {
+            let else_lbl = next_lbl;
+            let join_lbl = next_lbl + 1;
+            let branched = start.branch_label(slot_gpr(cond), else_lbl);
+            let r_nz = compile_cmd(branched, next_lbl + 2, c_nz);
+            let jumped = then(r_nz.prog, Jmp(join_lbl));
+            let else_mark = At(jumped, else_lbl, Block(Nil));
+            let r_z = compile_cmd(else_mark, r_nz.next_lbl, c_z);
+            let join_mark = At(r_z.prog, join_lbl, Block(Nil));
+            Compiled(prog := join_mark, next_lbl := r_z.next_lbl)
+        },
+        CWhileNz(cond, body) => {
+            let head_lbl = next_lbl;
+            let exit_lbl = next_lbl + 1;
+            let head_mark = At(start, head_lbl, Block(Nil));
+            let branched = head_mark.branch_label(slot_gpr(cond), exit_lbl);
+            let r_body = compile_cmd(branched, next_lbl + 2, body);
+            let back = then(r_body.prog, Jmp(head_lbl));
+            let exit_mark = At(back, exit_lbl, Block(Nil));
+            Compiled(prog := exit_mark, next_lbl := r_body.next_lbl)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Structural extension and label-range proof for `compile_cmd`
+
+record CmdExtends(start, finish: Prog, lo, hi: Nat) {
+    steps: Nat,
+    back_eq: asm_back(finish, steps) = start,
+    inside: Inside(steps, finish, lo, hi),
+    mono: lo <= hi,
+}
+
+theorem extends_seq(start, p1, p2: Prog, lo, n1, n2: Nat,
+    e1: CmdExtends(start, p1, lo, n1),
+    e2: CmdExtends(p1, p2, n1, n2)):
+    CmdExtends(start, p2, lo, n2) {
+    let in2: Inside(e2.steps, p2, lo, n2) =
+        inside_widen(e2.steps, p2, n1, n2, lo, n2, e1.mono, Nat::le_refl(n2), e2.inside);
+    let in1_w: Inside(e1.steps, p1, lo, n2) =
+        inside_widen(e1.steps, p1, lo, n1, lo, n2, Nat::le_refl(lo), e2.mono, e1.inside);
+    let in1_at: Inside(e1.steps, asm_back(p2, e2.steps), lo, n2) =
+        j(sym(e2.back_eq), λ q _ => Inside(e1.steps, q, lo, n2), in1_w);
+    CmdExtends(
+        steps := e2.steps + e1.steps,
+        back_eq := trans(sym(asm_back_add(e2.steps, e1.steps, p2)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e1.steps), e2.back_eq), e1.back_eq)),
+        inside := inside_concat(e2.steps, e1.steps, p2, lo, n2, in2, in1_at),
+        mono := Nat::le_trans(lo, n1, n2, e1.mono, e2.mono))
+}
+
+theorem extends_if(start: Prog, cond: Slot, lo: Nat,
+    p_nz: Prog, n_nz: Nat, p_z: Prog, n_z: Nat,
+    e_nz: CmdExtends(start.branch_label(slot_gpr(cond), lo), p_nz, lo + 2, n_nz),
+    e_z: CmdExtends(At(then(p_nz, Jmp(lo + 1)), lo, Block(Nil)), p_z, n_nz, n_z)):
+    CmdExtends(start, At(p_z, lo + 1, Block(Nil)), lo, n_z) {
+    let branched = start.branch_label(slot_gpr(cond), lo);
+    let else_mark = At(then(p_nz, Jmp(lo + 1)), lo, Block(Nil));
+    have lo_le_lo2: (lo <= lo + 2) = Nat::le_add_l(lo, 2);
+    have lo_le_rn: (lo <= n_nz) = Nat::le_trans(lo, lo + 2, n_nz, lo_le_lo2, e_nz.mono);
+    have lo2_le_rz: (lo + 2 <= n_z) = Nat::le_trans(lo + 2, n_nz, n_z, e_nz.mono, e_z.mono);
+    have else_lt_rz: (lo < n_z) = Nat::le_trans(lo + 1, lo + 2, n_z, nat_le_succ(lo + 1), lo2_le_rz);
+    let in_z: Inside(e_z.steps, p_z, lo, n_z) =
+        inside_widen(e_z.steps, p_z, n_nz, n_z, lo, n_z, lo_le_rn, Nat::le_refl(n_z), e_z.inside);
+    let in_nz: Inside(e_nz.steps, p_nz, lo, n_z) =
+        inside_widen(e_nz.steps, p_nz, lo + 2, n_nz, lo, n_z, lo_le_lo2, e_z.mono, e_nz.inside);
+    let tail_steps = 2 + e_nz.steps + 2;
+    have back_2nz: (asm_back(else_mark, 2 + e_nz.steps) = branched) =
+        trans(sym(asm_back_add(2, e_nz.steps, else_mark)), e_nz.back_eq);
+    have tail_back: (asm_back(else_mark, tail_steps) = start) =
+        trans(sym(asm_back_add(2 + e_nz.steps, 2, else_mark)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 2), back_2nz));
+    let in_head2: Inside(2, else_mark, lo, n_z) =
+        ⟨Inr(⟨Nat::le_refl(lo), else_lt_rz⟩), ⟨Inl(refl), trivial⟩⟩;
+    let in_2nz: Inside(2 + e_nz.steps, else_mark, lo, n_z) =
+        inside_concat(2, e_nz.steps, else_mark, lo, n_z, in_head2, in_nz);
+    let in_end2: Inside(2, asm_back(else_mark, 2 + e_nz.steps), lo, n_z) =
+        j(sym(back_2nz), λ q _ => Inside(2, q, lo, n_z), ⟨Inl(refl), ⟨Inl(refl), trivial⟩⟩);
+    let in_mid: Inside(tail_steps, else_mark, lo, n_z) =
+        inside_concat(2 + e_nz.steps, 2, else_mark, lo, n_z, in_2nz, in_end2);
+    let in_mid_at: Inside(tail_steps, asm_back(p_z, e_z.steps), lo, n_z) =
+        j(sym(e_z.back_eq), λ q _ => Inside(tail_steps, q, lo, n_z), in_mid);
+    let in_rz_all: Inside(e_z.steps + tail_steps, p_z, lo, n_z) =
+        inside_concat(e_z.steps, tail_steps, p_z, lo, n_z, in_z, in_mid_at);
+    have back_all: (asm_back(p_z, e_z.steps + tail_steps) = start) =
+        trans(sym(asm_back_add(e_z.steps, tail_steps, p_z)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, tail_steps), e_z.back_eq), tail_back));
+    CmdExtends(
+        steps := Succ(e_z.steps + tail_steps),
+        back_eq := back_all,
+        inside := ⟨Inr(⟨nat_le_succ(lo), lo2_le_rz⟩), in_rz_all⟩,
+        mono := Nat::le_trans(lo, n_nz, n_z, lo_le_rn, e_z.mono))
+}
+
+theorem extends_while(start: Prog, cond: Slot, lo: Nat,
+    p_b: Prog, n_b: Nat,
+    e_b: CmdExtends(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1), p_b, lo + 2, n_b)):
+    CmdExtends(start, At(then(p_b, Jmp(lo)), lo + 1, Block(Nil)), lo, n_b) {
+    have lo_le_lo2: (lo <= lo + 2) = Nat::le_add_l(lo, 2);
+    have head_lt_rb: (lo < n_b) = Nat::le_trans(lo + 1, lo + 2, n_b, nat_le_succ(lo + 1), e_b.mono);
+    let in_b: Inside(e_b.steps, p_b, lo, n_b) =
+        inside_widen(e_b.steps, p_b, lo + 2, n_b, lo, n_b, lo_le_lo2, Nat::le_refl(n_b), e_b.inside);
+    let in_end3: Inside(3, asm_back(p_b, e_b.steps), lo, n_b) =
+        j(sym(e_b.back_eq), λ q _ => Inside(3, q, lo, n_b),
+            ⟨Inl(refl), ⟨Inl(refl), ⟨Inr(⟨Nat::le_refl(lo), head_lt_rb⟩), trivial⟩⟩⟩);
+    let in_body_all: Inside(e_b.steps + 3, p_b, lo, n_b) =
+        inside_concat(e_b.steps, 3, p_b, lo, n_b, in_b, in_end3);
+    have back_body: (asm_back(p_b, e_b.steps + 3) = start) =
+        trans(sym(asm_back_add(e_b.steps, 3, p_b)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 3), e_b.back_eq));
+    CmdExtends(
+        steps := Succ(Succ(e_b.steps + 3)),
+        back_eq := back_body,
+        inside := ⟨Inr(⟨nat_le_succ(lo), e_b.mono⟩), ⟨Inl(refl), in_body_all⟩⟩,
+        mono := Nat::le_trans(lo, lo + 2, n_b, lo_le_lo2, e_b.mono))
+}
+
+theorem compile_cmd_extends(cmd: Cmd): (start: Prog) → (lo: Nat) →
+    CmdExtends(start, compile_cmd(start, lo, cmd).prog, lo, compile_cmd(start, lo, cmd).next_lbl) {
+    match cmd {
+        CNop => λ start lo => CmdExtends(steps := 0, back_eq := refl, inside := trivial, mono := Nat::le_refl(lo)),
+        CStmt(_) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CShiftImm(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CShift(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CLoad(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CStore(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CSeq(c1, c2) => λ start lo => {
+            let r1 = compile_cmd(start, lo, c1);
+            let r2 = compile_cmd(r1.prog, r1.next_lbl, c2);
+            extends_seq(start, r1.prog, r2.prog, lo, r1.next_lbl, r2.next_lbl,
+                compile_cmd_extends(c1, start, lo),
+                compile_cmd_extends(c2, r1.prog, r1.next_lbl))
+        },
+        CIfNz(cond, c_nz, c_z) => λ start lo => {
+            let branched = start.branch_label(slot_gpr(cond), lo);
+            let r_nz = compile_cmd(branched, lo + 2, c_nz);
+            let else_mark = At(then(r_nz.prog, Jmp(lo + 1)), lo, Block(Nil));
+            let r_z = compile_cmd(else_mark, r_nz.next_lbl, c_z);
+            extends_if(start, cond, lo, r_nz.prog, r_nz.next_lbl, r_z.prog, r_z.next_lbl,
+                compile_cmd_extends(c_nz, branched, lo + 2),
+                compile_cmd_extends(c_z, else_mark, r_nz.next_lbl))
+        },
+        CWhileNz(cond, body) => λ start lo => {
+            let branched = At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1);
+            let r_body = compile_cmd(branched, lo + 2, body);
+            extends_while(start, cond, lo, r_body.prog, r_body.next_lbl,
+                compile_cmd_extends(body, branched, lo + 2))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Straight-line soundness for shift blocks
+
+theorem compile_shift_imm_sound<M>(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8),
+    env: Env(), st: MachineState<M>, rel: StateRel(env, st.gprs)):
+    StateRel(env_set(env, dst, op.by(eval_atom(src, env), shift_count(imm))),
+        execute_block_normal(compile_shift_imm(dst, op, src, imm), st).gprs) ∧
+    Preserved(st.gprs, execute_block_normal(compile_shift_imm(dst, op, src, imm), st).gprs) {
+    let vs = eval_atom(src, env);
+    let res = op.by(vs, shift_count(imm));
+    let s1 = execute_normal(decoded_canonical(compile_load(Rax, src)), st);
+    let s2 = execute_normal(decoded_canonical(ShiftImm(op, Rax, imm)), s1);
+    let s3 = execute_normal(decoded_canonical(MovRR(slot_gpr(dst), Rax)), s2);
+    have eq1: (s1.gprs = write_gpr(Rax, vs, st.gprs)) =
+        step_compile_load_gprs(Rax, src, env, st, rel);
+    have rel1: StateRel(env, s1.gprs) =
+        j(sym(eq1), λ g _ => StateRel(env, g),
+            state_rel_write_scratch(Rax, vs, env, st.gprs, rel, rax_ne_slot));
+    have p1: Preserved(st.gprs, s1.gprs) =
+        j(sym(eq1), λ g _ => Preserved(st.gprs, g),
+            preserved_write(Rax, vs, st.gprs, refl, refl, refl, refl, refl));
+    have rax1: (read_gpr(Rax, s1.gprs) = vs) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq1),
+            read_gpr_self(Rax, vs, st.gprs));
+    have eq2: (s2.gprs = write_gpr(Rax, res, s1.gprs)) =
+        cong_fn<BitVec(64), Gprs>(λ x => write_gpr(Rax, op.by(x, shift_count(imm)), s1.gprs), rax1);
+    have rel2: StateRel(env, s2.gprs) =
+        j(sym(eq2), λ g _ => StateRel(env, g),
+            state_rel_write_scratch(Rax, res, env, s1.gprs, rel1, rax_ne_slot));
+    have p2: Preserved(s1.gprs, s2.gprs) =
+        j(sym(eq2), λ g _ => Preserved(s1.gprs, g),
+            preserved_write(Rax, res, s1.gprs, refl, refl, refl, refl, refl));
+    have rax2: (read_gpr(Rax, s2.gprs) = res) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq2),
+            read_gpr_self(Rax, res, s1.gprs));
+    have eq3: (s3.gprs = write_gpr(slot_gpr(dst), res, s2.gprs)) =
+        cong_fn<BitVec(64), Gprs>(λ v => write_gpr(slot_gpr(dst), v, s2.gprs), rax2);
+    have rel3: StateRel(env_set(env, dst, res), s3.gprs) =
+        j(sym(eq3), λ g _ => StateRel(env_set(env, dst, res), g),
+            state_rel_write_slot(dst, res, env, s2.gprs, rel2));
+    have p3: Preserved(s2.gprs, s3.gprs) =
+        j(sym(eq3), λ g _ => Preserved(s2.gprs, g),
+            preserved_write_slot(dst, res, s2.gprs));
+    ⟨rel3, preserved_trans(st.gprs, s2.gprs, s3.gprs, preserved_trans(st.gprs, s1.gprs, s2.gprs, p1, p2), p3)⟩
+}
+
+theorem compile_shift_cl_sound<M>(dst: Slot, op: ShiftOp, lhs, rhs: Atom,
+    env: Env(), st: MachineState<M>, rel: StateRel(env, st.gprs)):
+    StateRel(env_set(env, dst, op.by(eval_atom(lhs, env), eval_atom(rhs, env).toNat().mod(64))),
+        execute_block_normal(compile_shift_cl(dst, op, lhs, rhs), st).gprs) ∧
+    Preserved(st.gprs, execute_block_normal(compile_shift_cl(dst, op, lhs, rhs), st).gprs) {
+    let vl = eval_atom(lhs, env);
+    let vr = eval_atom(rhs, env);
+    let res = op.by(vl, vr.toNat().mod(64));
+    let s1 = execute_normal(decoded_canonical(compile_load(Rax, lhs)), st);
+    let s2 = execute_normal(decoded_canonical(compile_load(Rcx, rhs)), s1);
+    let s3 = execute_normal(decoded_canonical(ShiftCl(op, Rax)), s2);
+    let s4 = execute_normal(decoded_canonical(MovRR(slot_gpr(dst), Rax)), s3);
+    have eq1: (s1.gprs = write_gpr(Rax, vl, st.gprs)) =
+        step_compile_load_gprs(Rax, lhs, env, st, rel);
+    have rel1: StateRel(env, s1.gprs) =
+        j(sym(eq1), λ g _ => StateRel(env, g),
+            state_rel_write_scratch(Rax, vl, env, st.gprs, rel, rax_ne_slot));
+    have p1: Preserved(st.gprs, s1.gprs) =
+        j(sym(eq1), λ g _ => Preserved(st.gprs, g),
+            preserved_write(Rax, vl, st.gprs, refl, refl, refl, refl, refl));
+    have eq2: (s2.gprs = write_gpr(Rcx, vr, s1.gprs)) =
+        step_compile_load_gprs(Rcx, rhs, env, s1, rel1);
+    have rel2: StateRel(env, s2.gprs) =
+        j(sym(eq2), λ g _ => StateRel(env, g),
+            state_rel_write_scratch(Rcx, vr, env, s1.gprs, rel1, rcx_ne_slot));
+    have p2: Preserved(s1.gprs, s2.gprs) =
+        j(sym(eq2), λ g _ => Preserved(s1.gprs, g),
+            preserved_write(Rcx, vr, s1.gprs, refl, refl, refl, refl, refl));
+    have rax2: (read_gpr(Rax, s2.gprs) = vl) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq2),
+            trans(read_gpr_other(Rcx, Rax, vr, s1.gprs, refl),
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq1),
+                    read_gpr_self(Rax, vl, st.gprs))));
+    have rcx2: (read_gpr(Rcx, s2.gprs) = vr) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq2),
+            read_gpr_self(Rcx, vr, s1.gprs));
+    have eq3: (s3.gprs = write_gpr(Rax, res, s2.gprs)) =
+        trans(cong_fn<BitVec(64), Gprs>(λ x => write_gpr(Rax, op.by(x, cl_count(s2.gprs)), s2.gprs), rax2),
+            cong_fn<BitVec(64), Gprs>(λ y => write_gpr(Rax, op.by(vl, y.toNat().mod(64)), s2.gprs), rcx2));
+    have rel3: StateRel(env, s3.gprs) =
+        j(sym(eq3), λ g _ => StateRel(env, g),
+            state_rel_write_scratch(Rax, res, env, s2.gprs, rel2, rax_ne_slot));
+    have p3: Preserved(s2.gprs, s3.gprs) =
+        j(sym(eq3), λ g _ => Preserved(s2.gprs, g),
+            preserved_write(Rax, res, s2.gprs, refl, refl, refl, refl, refl));
+    have rax3: (read_gpr(Rax, s3.gprs) = res) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq3),
+            read_gpr_self(Rax, res, s2.gprs));
+    have eq4: (s4.gprs = write_gpr(slot_gpr(dst), res, s3.gprs)) =
+        cong_fn<BitVec(64), Gprs>(λ v => write_gpr(slot_gpr(dst), v, s3.gprs), rax3);
+    have rel4: StateRel(env_set(env, dst, res), s4.gprs) =
+        j(sym(eq4), λ g _ => StateRel(env_set(env, dst, res), g),
+            state_rel_write_slot(dst, res, env, s3.gprs, rel3));
+    have p4: Preserved(s3.gprs, s4.gprs) =
+        j(sym(eq4), λ g _ => Preserved(s3.gprs, g),
+            preserved_write_slot(dst, res, s3.gprs));
+    ⟨rel4, preserved_trans(st.gprs, s3.gprs, s4.gprs,
+        preserved_trans(st.gprs, s2.gprs, s3.gprs, preserved_trans(st.gprs, s1.gprs, s2.gprs, p1, p2), p3), p4)⟩
+}
+
+theorem compile_shift_imm_reads(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)):
+    block_reads(compile_shift_imm(dst, op, src, imm), DefinedFlags::none()) = True {
+    match src { Imm(_) => refl, Var(_) => refl }
+}
+
+theorem compile_shift_cl_reads(dst: Slot, op: ShiftOp, lhs, rhs: Atom):
+    block_reads(compile_shift_cl(dst, op, lhs, rhs), DefinedFlags::none()) = True {
+    match lhs {
+        Imm(_) => match rhs { Imm(_) => refl, Var(_) => refl },
+        Var(_) => match rhs { Imm(_) => refl, Var(_) => refl },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. ONE unified recursive soundness theorem `compile_cmd_sound`
+
+theorem site_moves_bind_env<M>(site: Site<M>, writes: ByteWrites<M>,
+    from, mid_pc, to: Nat, g0: Gprs,
+    pre: MachineState<M> → Type,
+    mid: Env() → M → Type,
+    post: MachineState<M> → Type,
+    first: site.Moves(writes, from, mid_pc, pre,
+        λ t => Exists<Env()>(λ env1 => (StateRel(env1, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ mid(env1, t.memory))),
+    second: (env1: Env()) → (m1: M) → mid(env1, m1) →
+        site.Moves(writes, mid_pc, to,
+            λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+            post)):
+    site.Moves(writes, from, to, pre, post) {
+    λ s here resident holds => {
+        let r1 = first(s, here, resident, holds);
+        let t1 = r1.witness;
+        let ex = r1.proof.right.right.right;
+        let r2 = second(ex.witness, t1.memory, ex.proof.right,
+            t1, r1.proof.right.left, r1.proof.right.right.left, ⟨ex.proof.left, refl⟩);
+        Exists(r2.witness, ⟨
+            machine_steps_trans(site.fetch, site.data, writes, s, t1, r2.witness,
+                r1.proof.left, r2.proof.left),
+            r2.proof.right⟩)
+    }
+}
+
+theorem prog_len_lt_of_back(full, sub: Prog, k: Nat,
+    at: asm_back(full, k) = sub,
+    bound: prog_len(full) < Nat::pow(2, 31)):
+    prog_len(sub) < Nat::pow(2, 31) {
+    have le: (prog_len(sub) <= prog_len(full)) =
+        j(at, λ q _ => prog_len(q) <= prog_len(full), prog_len_back_le(k, full));
+    Nat::le_trans(prog_len(sub) + 1, prog_len(full) + 1, Nat::pow(2, 31),
+        Nat::add_le_mono_r(1, prog_len(sub), prog_len(full), le), bound)
+}
+
+theorem prog_len_le_of_back(big, small: Prog, k: Nat, at: asm_back(big, k) = small):
+    prog_len(small) <= prog_len(big) {
+    j(at, λ q _ => prog_len(q) <= prog_len(big), prog_len_back_le(k, big))
+}
+
+theorem test_zero_eq_env(env: Env(), cond: Slot, g: Gprs, rel: StateRel(env, g)):
+    slot_gpr(cond).tests_zero(g) = is_zero_bits(64, env(cond)) {
+    trans(zero_bits_band_self(64, read_gpr(slot_gpr(cond), g)),
+        cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), rel(cond)))
+}
+
+theorem cond_false_absurd(b: Bool, h1: b = False, h2: b = True): logic::False {
+    j(trans(sym(h1), h2), λ x _ => match x as λ _ => Type { False => True, True => logic::False }, trivial)
+}
+
+// Modular combinators for `compile_cmd_sound` (parameterized by `Prog`/`Nat`
+// variables instead of `let`-inlined sub-compilations, keeping K0 AST & fuel tiny).
+
+theorem sound_seq<M>(site: Site<M>, writes: ByteWrites<M>, g0: Gprs,
+    start, p1, p2: Prog, lo, n1, n2: Nat, lo_pos: 1 <= lo,
+    e1: CmdExtends(start, p1, lo, n1),
+    e2: CmdExtends(p1, p2, n1, n2),
+    tail_k: Nat,
+    tail_at: asm_back(site.program, tail_k) = p2,
+    tail_out: Outside(tail_k, site.program, lo, n2),
+    env: Env(), m: M, mid, post: Env() → M → Type,
+    run1: (k1: Nat) → asm_back(site.program, k1) = p1 → Outside(k1, site.program, lo, n1) →
+        site.Moves(writes, prog_len(start), prog_len(p1),
+            λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ mid(env2, t.memory))),
+    run2: (r1_pos: 1 <= n1) → Outside(tail_k, site.program, n1, n2) →
+        (env1: Env()) → (m1: M) → mid(env1, m1) →
+        site.Moves(writes, prog_len(p1), prog_len(p2),
+            λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)))):
+    site.Moves(writes, prog_len(start), prog_len(p2),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    have r1_pos: (1 <= n1) = Nat::le_trans(1, lo, n1, lo_pos, e1.mono);
+    let tail_out_c2: Outside(tail_k, site.program, n1, n2) =
+        outside_narrow(tail_k, site.program, lo, n2, n1, n2, e1.mono, Nat::le_refl(n2), tail_out);
+    let tail_out_c1: Outside(tail_k, site.program, lo, n1) =
+        outside_narrow(tail_k, site.program, lo, n2, lo, n1, Nat::le_refl(lo), e2.mono, tail_out);
+    let e2_out_c1: Outside(e2.steps, asm_back(site.program, tail_k), lo, n1) =
+        j(sym(tail_at), λ q _ => Outside(e2.steps, q, lo, n1),
+            outside_of_inside_right(e2.steps, p2, lo, n1, n1, n2, lo_pos, Nat::le_refl(n1), e2.inside));
+    let k1 = tail_k + e2.steps;
+    have at1: (asm_back(site.program, k1) = p1) =
+        trans(sym(asm_back_add(tail_k, e2.steps, site.program)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e2.steps), tail_at), e2.back_eq));
+    let out1: Outside(k1, site.program, lo, n1) =
+        outside_concat(tail_k, e2.steps, site.program, lo, n1, tail_out_c1, e2_out_c1);
+    site_moves_bind_env(site, writes, prog_len(start), prog_len(p1), prog_len(p2), g0,
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        mid,
+        λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+        run1(k1, at1, out1),
+        run2(r1_pos, tail_out_c2))
+}
+
+theorem sound_if<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    g0: Gprs, start: Prog, cond: Slot, lo: Nat, lo_pos: 1 <= lo,
+    p_nz: Prog, n_nz: Nat, p_z: Prog, n_z: Nat,
+    e_nz: CmdExtends(start.branch_label(slot_gpr(cond), lo), p_nz, lo + 2, n_nz),
+    e_z: CmdExtends(At(then(p_nz, Jmp(lo + 1)), lo, Block(Nil)), p_z, n_nz, n_z),
+    tail_k: Nat,
+    tail_at: asm_back(site.program, tail_k) = At(p_z, lo + 1, Block(Nil)),
+    tail_out: Outside(tail_k, site.program, lo, n_z),
+    env: Env(), m: M, post: Env() → M → Type,
+    run_nz: (lo2_pos: 1 <= lo + 2) → (k_rnz: Nat) →
+        asm_back(site.program, k_rnz) = p_nz →
+        Outside(k_rnz, site.program, lo + 2, n_nz) →
+        (is_zero_bits(64, env(cond)) = False) →
+        site.Moves(writes, prog_len(start.branch_label(slot_gpr(cond), lo)), prog_len(p_nz),
+            λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))),
+    run_z: (rn_pos: 1 <= n_nz) → (k_rz: Nat) →
+        asm_back(site.program, k_rz) = p_z →
+        Outside(k_rz, site.program, n_nz, n_z) →
+        (is_zero_bits(64, env(cond)) = True) →
+        site.Moves(writes, prog_len(At(then(p_nz, Jmp(lo + 1)), lo, Block(Nil))), prog_len(p_z),
+            λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)))):
+    site.Moves(writes, prog_len(start), prog_len(At(p_z, lo + 1, Block(Nil))),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    let else_lbl = lo;
+    let join_lbl = lo + 1;
+    let tested = start.test_label(slot_gpr(cond));
+    let branched = start.branch_label(slot_gpr(cond), else_lbl);
+    let jumped = then(p_nz, Jmp(join_lbl));
+    let else_mark = At(jumped, else_lbl, Block(Nil));
+    have lo2_pos: (1 <= lo + 2) = Nat::le_trans(1, lo, lo + 2, lo_pos, Nat::le_add_l(lo, 2));
+    have rn_pos: (1 <= n_nz) = Nat::le_trans(1, lo + 2, n_nz, lo2_pos, e_nz.mono);
+    have lo_le_rn: (lo <= n_nz) = Nat::le_trans(lo, lo + 2, n_nz, Nat::le_add_l(lo, 2), e_nz.mono);
+    have lo2_le_rz: (lo + 2 <= n_z) = Nat::le_trans(lo + 2, n_nz, n_z, e_nz.mono, e_z.mono);
+    let k_rz = tail_k + 1;
+    have at_rz: (asm_back(site.program, k_rz) = p_z) =
+        trans(sym(asm_back_add(tail_k, 1, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), tail_at));
+    let k_else = k_rz + e_z.steps;
+    have at_else: (asm_back(site.program, k_else) = else_mark) =
+        trans(sym(asm_back_add(k_rz, e_z.steps, site.program)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e_z.steps), at_rz), e_z.back_eq));
+    let k_jmp = k_else + 1;
+    have at_jmp: (asm_back(site.program, k_jmp) = jumped) =
+        trans(sym(asm_back_add(k_else, 1, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_else));
+    let k_rnz = k_jmp + 1;
+    have at_rnz: (asm_back(site.program, k_rnz) = p_nz) =
+        trans(sym(asm_back_add(k_jmp, 1, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_jmp));
+    let k_branch = k_rnz + e_nz.steps;
+    have at_branch: (asm_back(site.program, k_branch) = branched) =
+        trans(sym(asm_back_add(k_rnz, e_nz.steps, site.program)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e_nz.steps), at_rnz), e_nz.back_eq));
+    let k_test = k_branch + 1;
+    have at_test: (asm_back(site.program, k_test) = tested) =
+        trans(sym(asm_back_add(k_branch, 1, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_branch));
+    have lbl_join_eq: (asm_labels(site.program)(join_lbl) = prog_len(p_z)) =
+        asm_labels_of_outside(site.program, p_z, tail_k, join_lbl, lo, n_z, Block(Nil),
+            nat_le_succ(lo), lo2_le_rz, tail_at, tail_out);
+    let out_tail_else: Outside(tail_k, site.program, lo, lo + 1) =
+        outside_narrow(tail_k, site.program, lo, n_z, lo, lo + 1,
+            Nat::le_refl(lo), Nat::le_trans(lo + 1, lo + 2, n_z, nat_le_succ(lo + 1), lo2_le_rz), tail_out);
+    let out_jm_else: Outside(1, asm_back(site.program, tail_k), lo, lo + 1) =
+        j(sym(tail_at), λ q _ => Outside(1, q, lo, lo + 1), ⟨Inr(Nat::le_refl(lo + 1)), trivial⟩);
+    let out_krz_else: Outside(k_rz, site.program, lo, lo + 1) =
+        outside_concat(tail_k, 1, site.program, lo, lo + 1, out_tail_else, out_jm_else);
+    let out_ez_else: Outside(e_z.steps, asm_back(site.program, k_rz), lo, lo + 1) =
+        j(sym(at_rz), λ q _ => Outside(e_z.steps, q, lo, lo + 1),
+            outside_of_inside_right(e_z.steps, p_z, lo, lo + 1, n_nz, n_z,
+                lo_pos, Nat::le_trans(lo + 1, lo + 2, n_nz, nat_le_succ(lo + 1), e_nz.mono), e_z.inside));
+    let out_else: Outside(k_else, site.program, lo, lo + 1) =
+        outside_concat(k_rz, e_z.steps, site.program, lo, lo + 1, out_krz_else, out_ez_else);
+    have lbl_else_eq: (asm_labels(site.program)(else_lbl) = prog_len(jumped)) =
+        asm_labels_of_outside(site.program, jumped, k_else, else_lbl, lo, lo + 1, Block(Nil),
+            Nat::le_refl(lo), Nat::le_refl(lo + 1), at_else, out_else);
+    let out_tail_cz: Outside(tail_k, site.program, n_nz, n_z) =
+        outside_narrow(tail_k, site.program, lo, n_z, n_nz, n_z, lo_le_rn, Nat::le_refl(n_z), tail_out);
+    let out_jm_cz: Outside(1, asm_back(site.program, tail_k), n_nz, n_z) =
+        j(sym(tail_at), λ q _ => Outside(1, q, n_nz, n_z), ⟨Inl(e_nz.mono), trivial⟩);
+    let out_cz: Outside(k_rz, site.program, n_nz, n_z) =
+        outside_concat(tail_k, 1, site.program, n_nz, n_z, out_tail_cz, out_jm_cz);
+    let out_tail_cnz: Outside(tail_k, site.program, lo + 2, n_nz) =
+        outside_narrow(tail_k, site.program, lo, n_z, lo + 2, n_nz, Nat::le_add_l(lo, 2), e_z.mono, tail_out);
+    let out_jm_cnz: Outside(1, asm_back(site.program, tail_k), lo + 2, n_nz) =
+        j(sym(tail_at), λ q _ => Outside(1, q, lo + 2, n_nz), ⟨Inl(Nat::le_refl(lo + 2)), trivial⟩);
+    let out_krz_cnz: Outside(k_rz, site.program, lo + 2, n_nz) =
+        outside_concat(tail_k, 1, site.program, lo + 2, n_nz, out_tail_cnz, out_jm_cnz);
+    let out_ez_cnz: Outside(e_z.steps, asm_back(site.program, k_rz), lo + 2, n_nz) =
+        j(sym(at_rz), λ q _ => Outside(e_z.steps, q, lo + 2, n_nz),
+            outside_of_inside_right(e_z.steps, p_z, lo + 2, n_nz, n_nz, n_z,
+                lo2_pos, Nat::le_refl(n_nz), e_z.inside));
+    let out_kelse_cnz: Outside(k_else, site.program, lo + 2, n_nz) =
+        outside_concat(k_rz, e_z.steps, site.program, lo + 2, n_nz, out_krz_cnz, out_ez_cnz);
+    let out_em_cnz: Outside(1, asm_back(site.program, k_else), lo + 2, n_nz) =
+        j(sym(at_else), λ q _ => Outside(1, q, lo + 2, n_nz), ⟨Inl(nat_le_succ(lo + 1)), trivial⟩);
+    let out_kjmp_cnz: Outside(k_jmp, site.program, lo + 2, n_nz) =
+        outside_concat(k_else, 1, site.program, lo + 2, n_nz, out_kelse_cnz, out_em_cnz);
+    let out_jmp_cnz: Outside(1, asm_back(site.program, k_jmp), lo + 2, n_nz) =
+        j(sym(at_jmp), λ q _ => Outside(1, q, lo + 2, n_nz), ⟨Inl(lo2_pos), trivial⟩);
+    let out_cnz: Outside(k_rnz, site.program, lo + 2, n_nz) =
+        outside_concat(k_jmp, 1, site.program, lo + 2, n_nz, out_kjmp_cnz, out_jmp_cnz);
+    have le_else: (prog_len(tested) + 6 <= prog_len(jumped)) =
+        Nat::le_trans(prog_len(branched), prog_len(p_nz), prog_len(p_nz) + 5,
+            prog_len_le_of_back(p_nz, branched, e_nz.steps, e_nz.back_eq),
+            Nat::le_add_l(prog_len(p_nz), 5));
+    have bound_jmp: (prog_len(jumped) < Nat::pow(2, 31)) =
+        prog_len_lt_of_back(site.program, jumped, k_jmp, at_jmp, bound);
+    have else_lands: JumpsForward(prog_len(tested), 6,
+        asm_jump_of(asm_labels(site.program), prog_len(tested), Jcc(E, else_lbl)), prog_len(jumped)) =
+        j(sym(lbl_else_eq), λ tgt _ => JumpsForward(prog_len(tested), 6, near_rel(prog_len(tested) + 6, tgt), prog_len(jumped)),
+            near_forward_any(prog_len(tested), 6, prog_len(jumped), le_else, bound_jmp));
+    have le_join: (prog_len(p_nz) + 5 <= prog_len(p_z)) =
+        prog_len_le_of_back(p_z, else_mark, e_z.steps, e_z.back_eq);
+    have bound_rz: (prog_len(p_z) < Nat::pow(2, 31)) =
+        prog_len_lt_of_back(site.program, p_z, k_rz, at_rz, bound);
+    have join_lands: NearLands(prog_len(p_nz),
+        asm_jump_of(asm_labels(site.program), prog_len(p_nz), Jmp(join_lbl)), prog_len(p_z)) =
+        Inl(j(sym(lbl_join_eq), λ tgt _ => JumpsForward(prog_len(p_nz), 5, near_rel(prog_len(p_nz) + 5, tgt), prog_len(p_z)),
+            near_forward_any(prog_len(p_nz), 5, prog_len(p_z), le_join, bound_rz)));
+    let pre_gm = λ (g: Gprs) (mem: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (mem = m);
+    let post_gm: Gprs → M → Type = λ g mem => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, g) ∧ Preserved(g0, g)) ∧ post(env2, mem));
+    match hz: is_zero_bits(64, env(cond)) {
+        False => {
+            let yes_branch = site.moves_weaken(writes, prog_len(branched), prog_len(p_nz),
+                λ s => pre_gm(s.gprs, s.memory),
+                λ t => post_gm(t.gprs, t.memory),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = False,
+                λ t => post_gm(t.gprs, t.memory),
+                run_nz(lo2_pos, k_rnz, at_rnz, out_cnz, hz), λ _ h => h.left, λ _ h => h);
+            let no_branch = site.moves_absurd(writes, prog_len(p_nz) + 5, prog_len(p_z),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = True,
+                λ t => post_gm(t.gprs, t.memory),
+                λ s h => cond_false_absurd(slot_gpr(cond).tests_zero(s.gprs),
+                    trans(test_zero_eq_env(env, cond, s.gprs, h.left.left.left), hz), h.right));
+            site.moves_branch(writes, fits, start, slot_gpr(cond), else_lbl, join_lbl, p_nz, p_z,
+                k_test, at_test, k_branch, at_branch, k_jmp, at_jmp, else_lands, join_lands,
+                pre_gm, post_gm, yes_branch, no_branch)
+        },
+        True => {
+            let yes_branch = site.moves_absurd(writes, prog_len(branched), prog_len(p_nz),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = False,
+                λ t => post_gm(t.gprs, t.memory),
+                λ s h => cond_false_absurd(slot_gpr(cond).tests_zero(s.gprs),
+                    h.right, trans(test_zero_eq_env(env, cond, s.gprs, h.left.left.left), hz)));
+            let no_branch = site.moves_weaken(writes, prog_len(p_nz) + 5, prog_len(p_z),
+                λ s => pre_gm(s.gprs, s.memory),
+                λ t => post_gm(t.gprs, t.memory),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = True,
+                λ t => post_gm(t.gprs, t.memory),
+                run_z(rn_pos, k_rz, at_rz, out_cz, hz), λ _ h => h.left, λ _ h => h);
+            site.moves_branch(writes, fits, start, slot_gpr(cond), else_lbl, join_lbl, p_nz, p_z,
+                k_test, at_test, k_branch, at_branch, k_jmp, at_jmp, else_lands, join_lands,
+                pre_gm, post_gm, yes_branch, no_branch)
+        },
+    }
+}
+
+record WhileLayout(full, start: Prog, cond: Slot, lo: Nat, p_b: Prog, n_b: Nat) {
+    k_back: Nat,
+    at_back: asm_back(full, k_back) = then(p_b, Jmp(lo)),
+    k_rb: Nat,
+    at_rb: asm_back(full, k_rb) = p_b,
+    k_branch: Nat,
+    at_branch: asm_back(full, k_branch) = At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1),
+    k_test: Nat,
+    at_test: asm_back(full, k_test) = At(start, lo, Block(Nil)).test_label(slot_gpr(cond)),
+    out_body: Outside(k_rb, full, lo + 2, n_b),
+    lbl_exit_eq: asm_labels(full)(lo + 1) = prog_len(then(p_b, Jmp(lo))),
+    lbl_head_eq: asm_labels(full)(lo) = prog_len(start),
+}
+
+theorem while_head_label_eq(full, start: Prog, cond: Slot, lo: Nat, p_b: Prog, n_b: Nat,
+    lo_pos: 1 <= lo,
+    e_b: CmdExtends(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1), p_b, lo + 2, n_b),
+    tail_k, k_back, k_rb, k_branch, k_test: Nat,
+    tail_at: asm_back(full, tail_k) = At(then(p_b, Jmp(lo)), lo + 1, Block(Nil)),
+    at_back: asm_back(full, k_back) = then(p_b, Jmp(lo)),
+    at_rb: asm_back(full, k_rb) = p_b,
+    at_branch: asm_back(full, k_branch) = At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1),
+    at_test: asm_back(full, k_test) = At(start, lo, Block(Nil)).test_label(slot_gpr(cond)),
+    hk_back: k_back = tail_k + 1,
+    hk_rb: k_rb = k_back + 1,
+    hk_branch: k_branch = k_rb + e_b.steps,
+    hk_test: k_test = k_branch + 1,
+    tail_out: Outside(tail_k, full, lo, n_b)):
+    asm_labels(full)(lo) = prog_len(start) {
+    let head_mark = At(start, lo, Block(Nil));
+    let k_head = k_test + 1;
+    have at_head: (asm_back(full, k_head) = head_mark) =
+        trans(sym(asm_back_add(k_test, 1, full)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_test));
+    let out_tail: Outside(tail_k, full, lo, lo + 1) =
+        outside_narrow(tail_k, full, lo, n_b, lo, lo + 1,
+            Nat::le_refl(lo), Nat::le_trans(lo + 1, lo + 2, n_b, nat_le_succ(lo + 1), e_b.mono), tail_out);
+    let out_ex: Outside(1, asm_back(full, tail_k), lo, lo + 1) =
+        j(sym(tail_at), λ q _ => Outside(1, q, lo, lo + 1), ⟨Inr(Nat::le_refl(lo + 1)), trivial⟩);
+    let out_kb: Outside(k_back, full, lo, lo + 1) =
+        j(sym(hk_back), λ k _ => Outside(k, full, lo, lo + 1),
+            outside_concat(tail_k, 1, full, lo, lo + 1, out_tail, out_ex));
+    let out_jmp: Outside(1, asm_back(full, k_back), lo, lo + 1) =
+        j(sym(at_back), λ q _ => Outside(1, q, lo, lo + 1), ⟨Inl(lo_pos), trivial⟩);
+    let out_krb: Outside(k_rb, full, lo, lo + 1) =
+        j(sym(hk_rb), λ k _ => Outside(k, full, lo, lo + 1),
+            outside_concat(k_back, 1, full, lo, lo + 1, out_kb, out_jmp));
+    let out_eb: Outside(e_b.steps, asm_back(full, k_rb), lo, lo + 1) =
+        j(sym(at_rb), λ q _ => Outside(e_b.steps, q, lo, lo + 1),
+            outside_of_inside_right(e_b.steps, p_b, lo, lo + 1, lo + 2, n_b,
+                lo_pos, nat_le_succ(lo + 1), e_b.inside));
+    let out_kbr: Outside(k_branch, full, lo, lo + 1) =
+        j(sym(hk_branch), λ k _ => Outside(k, full, lo, lo + 1),
+            outside_concat(k_rb, e_b.steps, full, lo, lo + 1, out_krb, out_eb));
+    let out_br: Outside(1, asm_back(full, k_branch), lo, lo + 1) =
+        j(sym(at_branch), λ q _ => Outside(1, q, lo, lo + 1), ⟨Inl(lo_pos), trivial⟩);
+    let out_kt: Outside(k_test, full, lo, lo + 1) =
+        j(sym(hk_test), λ k _ => Outside(k, full, lo, lo + 1),
+            outside_concat(k_branch, 1, full, lo, lo + 1, out_kbr, out_br));
+    let out_t: Outside(1, asm_back(full, k_test), lo, lo + 1) =
+        j(sym(at_test), λ q _ => Outside(1, q, lo, lo + 1), ⟨Inl(lo_pos), trivial⟩);
+    let out_head: Outside(k_head, full, lo, lo + 1) =
+        outside_concat(k_test, 1, full, lo, lo + 1, out_kt, out_t);
+    asm_labels_of_outside(full, start, k_head, lo, lo, lo + 1, Block(Nil),
+        Nat::le_refl(lo), Nat::le_refl(lo + 1), at_head, out_head)
+}
+
+theorem build_while_layout(full, start: Prog, cond: Slot, lo: Nat, p_b: Prog, n_b: Nat,
+    lo_pos: 1 <= lo,
+    e_b: CmdExtends(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1), p_b, lo + 2, n_b),
+    tail_k: Nat,
+    tail_at: asm_back(full, tail_k) = At(then(p_b, Jmp(lo)), lo + 1, Block(Nil)),
+    tail_out: Outside(tail_k, full, lo, n_b)):
+    WhileLayout(full, start, cond, lo, p_b, n_b) {
+    let head_mark = At(start, lo, Block(Nil));
+    let tested = head_mark.test_label(slot_gpr(cond));
+    let branched = head_mark.branch_label(slot_gpr(cond), lo + 1);
+    let back = then(p_b, Jmp(lo));
+    have lo2_pos: (1 <= lo + 2) = Nat::le_trans(1, lo, lo + 2, lo_pos, Nat::le_add_l(lo, 2));
+    let k_back = tail_k + 1;
+    have at_back: (asm_back(full, k_back) = back) =
+        trans(sym(asm_back_add(tail_k, 1, full)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), tail_at));
+    let k_rb = k_back + 1;
+    have at_rb: (asm_back(full, k_rb) = p_b) =
+        trans(sym(asm_back_add(k_back, 1, full)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_back));
+    let k_branch = k_rb + e_b.steps;
+    have at_branch: (asm_back(full, k_branch) = branched) =
+        trans(sym(asm_back_add(k_rb, e_b.steps, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e_b.steps), at_rb), e_b.back_eq));
+    let k_test = k_branch + 1;
+    have at_test: (asm_back(full, k_test) = tested) =
+        trans(sym(asm_back_add(k_branch, 1, full)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_branch));
+    have lbl_exit_eq: (asm_labels(full)(lo + 1) = prog_len(back)) =
+        asm_labels_of_outside(full, back, tail_k, lo + 1, lo, n_b, Block(Nil),
+            nat_le_succ(lo), e_b.mono, tail_at, tail_out);
+    let out_tail_body: Outside(tail_k, full, lo + 2, n_b) =
+        outside_narrow(tail_k, full, lo, n_b, lo + 2, n_b, Nat::le_add_l(lo, 2), Nat::le_refl(n_b), tail_out);
+    let out_ex_body: Outside(1, asm_back(full, tail_k), lo + 2, n_b) =
+        j(sym(tail_at), λ q _ => Outside(1, q, lo + 2, n_b), ⟨Inl(Nat::le_refl(lo + 2)), trivial⟩);
+    let out_kback_body: Outside(k_back, full, lo + 2, n_b) =
+        outside_concat(tail_k, 1, full, lo + 2, n_b, out_tail_body, out_ex_body);
+    let out_jmp_body: Outside(1, asm_back(full, k_back), lo + 2, n_b) =
+        j(sym(at_back), λ q _ => Outside(1, q, lo + 2, n_b), ⟨Inl(lo2_pos), trivial⟩);
+    let out_body: Outside(k_rb, full, lo + 2, n_b) =
+        outside_concat(k_back, 1, full, lo + 2, n_b, out_kback_body, out_jmp_body);
+    have lbl_head_eq: (asm_labels(full)(lo) = prog_len(start)) =
+        while_head_label_eq(full, start, cond, lo, p_b, n_b, lo_pos, e_b,
+            tail_k, k_back, k_rb, k_branch, k_test,
+            tail_at, at_back, at_rb, at_branch, at_test,
+            refl, refl, refl, refl, tail_out);
+    WhileLayout(
+        k_back := k_back, at_back := at_back,
+        k_rb := k_rb, at_rb := at_rb,
+        k_branch := k_branch, at_branch := at_branch,
+        k_test := k_test, at_test := at_test,
+        out_body := out_body,
+        lbl_exit_eq := lbl_exit_eq,
+        lbl_head_eq := lbl_head_eq)
+}
+
+theorem sound_while_with<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    g0: Gprs, start: Prog, cond: Slot, lo: Nat, lo_pos: 1 <= lo,
+    p_b: Prog, n_b: Nat,
+    e_b: CmdExtends(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1), p_b, lo + 2, n_b),
+    lay: WhileLayout(site.program, start, cond, lo, p_b, n_b),
+    env: Env(), m: M, mid, post: Env() → M → Type,
+    on_done: (is_zero_bits(64, env(cond)) = True) → post(env, m),
+    run_body: (lo2_pos: 1 <= lo + 2) → (k_rb: Nat) →
+        asm_back(site.program, k_rb) = p_b →
+        Outside(k_rb, site.program, lo + 2, n_b) →
+        (is_zero_bits(64, env(cond)) = False) →
+        site.Moves(writes, prog_len(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1)), prog_len(p_b),
+            λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ mid(env2, t.memory))),
+    run_rest: (env1: Env()) → (m1: M) → mid(env1, m1) →
+        site.Moves(writes, prog_len(start), prog_len(At(then(p_b, Jmp(lo)), lo + 1, Block(Nil))),
+            λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)))):
+    site.Moves(writes, prog_len(start), prog_len(At(then(p_b, Jmp(lo)), lo + 1, Block(Nil))),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    let head_mark = At(start, lo, Block(Nil));
+    let tested = head_mark.test_label(slot_gpr(cond));
+    let branched = head_mark.branch_label(slot_gpr(cond), lo + 1);
+    let back = then(p_b, Jmp(lo));
+    have lo2_pos: (1 <= lo + 2) = Nat::le_trans(1, lo, lo + 2, lo_pos, Nat::le_add_l(lo, 2));
+    have le_exit: (prog_len(tested) + 6 <= prog_len(back)) =
+        Nat::le_trans(prog_len(branched), prog_len(p_b), prog_len(p_b) + 5,
+            prog_len_le_of_back(p_b, branched, e_b.steps, e_b.back_eq),
+            Nat::le_add_l(prog_len(p_b), 5));
+    have bound_back: (prog_len(back) < Nat::pow(2, 31)) =
+        prog_len_lt_of_back(site.program, back, lay.k_back, lay.at_back, bound);
+    have exit_lands: JumpsForward(prog_len(tested), 6,
+        asm_jump_of(asm_labels(site.program), prog_len(tested), Jcc(E, lo + 1)), prog_len(back)) =
+        j(sym(lay.lbl_exit_eq), λ tgt _ => JumpsForward(prog_len(tested), 6, near_rel(prog_len(tested) + 6, tgt), prog_len(back)),
+            near_forward_any(prog_len(tested), 6, prog_len(back), le_exit, bound_back));
+    have lt_head_back: (prog_len(start) < prog_len(p_b) + 5) = {
+        have le_st_br: (prog_len(start) + 1 <= prog_len(branched)) =
+            Nat::add_le_mono_l(prog_len(start), 1, 9, trivial);
+        Nat::le_trans(prog_len(start) + 1, prog_len(branched), prog_len(p_b) + 5, le_st_br, le_exit)
+    };
+    have back_lands: NearLands(prog_len(p_b),
+        asm_jump_of(asm_labels(site.program), prog_len(p_b), Jmp(lo)), prog_len(start)) =
+        Inr(j(sym(lay.lbl_head_eq), λ tgt _ => JumpsBack(prog_len(p_b), 5, near_rel(prog_len(p_b) + 5, tgt), prog_len(start)),
+            near_back_any(prog_len(p_b), 5, prog_len(start), lt_head_back, bound_back)));
+    let pre_gm = λ (g: Gprs) (mem: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (mem = m);
+    let post_s: MachineState<M> → Type = λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory));
+    match hz: is_zero_bits(64, env(cond)) {
+        True => {
+            let yes_dead = site.moves_absurd(writes, prog_len(branched), prog_len(back),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = False,
+                post_s,
+                λ s h => cond_false_absurd(slot_gpr(cond).tests_zero(s.gprs),
+                    h.right, trans(test_zero_eq_env(env, cond, s.gprs, h.left.left.left), hz)));
+            let no_exit = site.moves_refl(writes, prog_len(back),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = True,
+                post_s,
+                λ s h => Exists(env, ⟨h.left.left, j(sym(h.left.right), λ mem _ => post(env, mem), on_done(hz))⟩));
+            site.moves_test(writes, fits, head_mark, slot_gpr(cond), lo + 1,
+                lay.k_test, lay.at_test, lay.k_branch, lay.at_branch, prog_len(back), exit_lands, prog_len(back),
+                pre_gm, post_s, yes_dead, no_exit)
+        },
+        False => {
+            let body_then_loop = site_moves_bind_env(site, writes, prog_len(branched), prog_len(p_b), prog_len(back), g0,
+                λ s => pre_gm(s.gprs, s.memory), mid, post_s,
+                run_body(lo2_pos, lay.k_rb, lay.at_rb, lay.out_body, hz),
+                λ env1 m1 hm => {
+                    let jmp_back = site.moves_jump(writes, fits, lay.k_back, p_b, 0, lo, lay.at_back,
+                        prog_len(start), back_lands,
+                        λ (g: Gprs) (mem: M) => (StateRel(env1, g) ∧ Preserved(g0, g)) ∧ (mem = m1));
+                    site.moves_trans(writes, prog_len(p_b), prog_len(start), prog_len(back),
+                        λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+                        λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+                        post_s, jmp_back, run_rest(env1, m1, hm))
+                });
+            let yes_enter = site.moves_weaken(writes, prog_len(branched), prog_len(back),
+                λ s => pre_gm(s.gprs, s.memory), post_s,
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = False, post_s,
+                body_then_loop, λ _ h => h.left, λ _ h => h);
+            let no_dead = site.moves_absurd(writes, prog_len(back), prog_len(back),
+                λ s => pre_gm(s.gprs, s.memory) ∧ slot_gpr(cond).tests_zero(s.gprs) = True,
+                post_s,
+                λ s h => cond_false_absurd(slot_gpr(cond).tests_zero(s.gprs),
+                    trans(test_zero_eq_env(env, cond, s.gprs, h.left.left.left), hz), h.right));
+            site.moves_test(writes, fits, head_mark, slot_gpr(cond), lo + 1,
+                lay.k_test, lay.at_test, lay.k_branch, lay.at_branch, prog_len(back), exit_lands, prog_len(back),
+                pre_gm, post_s, yes_enter, no_dead)
+        },
+    }
+}
+
+theorem sound_while<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    g0: Gprs, start: Prog, cond: Slot, lo: Nat, lo_pos: 1 <= lo,
+    p_b: Prog, n_b: Nat,
+    e_b: CmdExtends(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1), p_b, lo + 2, n_b),
+    tail_k: Nat,
+    tail_at: asm_back(site.program, tail_k) = At(then(p_b, Jmp(lo)), lo + 1, Block(Nil)),
+    tail_out: Outside(tail_k, site.program, lo, n_b),
+    env: Env(), m: M, mid, post: Env() → M → Type,
+    on_done: (is_zero_bits(64, env(cond)) = True) → post(env, m),
+    run_body: (lo2_pos: 1 <= lo + 2) → (k_rb: Nat) →
+        asm_back(site.program, k_rb) = p_b →
+        Outside(k_rb, site.program, lo + 2, n_b) →
+        (is_zero_bits(64, env(cond)) = False) →
+        site.Moves(writes, prog_len(At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1)), prog_len(p_b),
+            λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ mid(env2, t.memory))),
+    run_rest: (env1: Env()) → (m1: M) → mid(env1, m1) →
+        site.Moves(writes, prog_len(start), prog_len(At(then(p_b, Jmp(lo)), lo + 1, Block(Nil))),
+            λ s => (StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m1),
+            λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)))):
+    site.Moves(writes, prog_len(start), prog_len(At(then(p_b, Jmp(lo)), lo + 1, Block(Nil))),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    sound_while_with(site, writes, fits, bound, g0, start, cond, lo, lo_pos, p_b, n_b, e_b,
+        build_while_layout(site.program, start, cond, lo, p_b, n_b, lo_pos, e_b, tail_k, tail_at, tail_out),
+        env, m, mid, post, on_done, run_body, run_rest)
+}
+
+// Main Rung 2 theorem: ONE recursive soundness proof covering ALL 9 `Cmd` forms
+// with ZERO manual jump-landing lemmas and ZERO manual `asm_back` indices!
+theorem compile_cmd_sound<M>(site: Site<M>, writes: ByteWrites<M>,
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    g0: Gprs, fuel: Nat):
+    (cmd: Cmd) → (start: Prog) → (lo: Nat) → (1 <= lo) →
+    (tail_k: Nat) →
+    (tail_at: asm_back(site.program, tail_k) = compile_cmd(start, lo, cmd).prog) →
+    (tail_out: Outside(tail_k, site.program, lo, compile_cmd(start, lo, cmd).next_lbl)) →
+    (env: Env()) → (m: M) → (post: Env() → M → Type) →
+    CmdStep(site.data, writes, λ mem => site.Resident(mem), fuel, cmd, env, m, post) →
+    site.Moves(writes, prog_len(start), prog_len(compile_cmd(start, lo, cmd).prog),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    match fuel {
+        Zero => λ _ _ _ _ _ _ _ _ _ _ wp => false_elim(wp),
+        Succ(f) => λ cmd => match cmd {
+            CNop => λ start lo _ _ _ _ env m post wp =>
+                site.moves_refl(writes, prog_len(start),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    λ s h => Exists(env, ⟨h.left, j(sym(h.right), λ mem _ => post(env, mem), wp)⟩)),
+
+            CStmt(stmt) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let step = site_moves_c0_stmt(site, writes, fits, tail_k, start, 0, stmt, tail_at,
+                    env, g0, λ mem => mem = m);
+                site.moves_weaken(writes, prog_len(start), prog_len(then(start, Block(compile_stmt(stmt)))),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => (StateRel(eval_stmt(stmt, env), t.gprs) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    step,
+                    λ _ h => h,
+                    λ t h => Exists(eval_stmt(stmt, env), ⟨h.left, j(sym(h.right), λ mem _ => post(eval_stmt(stmt, env), mem), wp)⟩))
+            },
+
+            CShiftImm(dst, op, src, imm) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let code = compile_shift_imm(dst, op, src, imm);
+                let env1 = env_set(env, dst, op.by(eval_atom(src, env), shift_count(imm)));
+                let blk = site.moves_block(writes, fits, tail_k, start, 0, code, tail_at,
+                    compile_shift_imm_reads(dst, op, src, imm),
+                    λ (g: Gprs) (mem: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (mem = m),
+                    λ (g: Gprs) (mem: M) => (StateRel(env1, g) ∧ Preserved(g0, g)) ∧ (mem = m),
+                    λ st mem holds => {
+                        let ok = compile_shift_imm_sound(dst, op, src, imm, env, st, holds.left.left);
+                        ⟨⟨ok.left, preserved_trans(g0, st.gprs, execute_block_normal(code, st).gprs, holds.left.right, ok.right)⟩, holds.right⟩
+                    });
+                site.moves_weaken(writes, prog_len(start), prog_len(start) + block_length(code),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => (StateRel(env1, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    blk,
+                    λ _ h => h,
+                    λ t h => Exists(env1, ⟨h.left, j(sym(h.right), λ mem _ => post(env1, mem), wp)⟩))
+            },
+
+            CShift(dst, op, lhs, rhs) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let code = compile_shift_cl(dst, op, lhs, rhs);
+                let env1 = env_set(env, dst, op.by(eval_atom(lhs, env), eval_atom(rhs, env).toNat().mod(64)));
+                let blk = site.moves_block(writes, fits, tail_k, start, 0, code, tail_at,
+                    compile_shift_cl_reads(dst, op, lhs, rhs),
+                    λ (g: Gprs) (mem: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ (mem = m),
+                    λ (g: Gprs) (mem: M) => (StateRel(env1, g) ∧ Preserved(g0, g)) ∧ (mem = m),
+                    λ st mem holds => {
+                        let ok = compile_shift_cl_sound(dst, op, lhs, rhs, env, st, holds.left.left);
+                        ⟨⟨ok.left, preserved_trans(g0, st.gprs, execute_block_normal(code, st).gprs, holds.left.right, ok.right)⟩, holds.right⟩
+                    });
+                site.moves_weaken(writes, prog_len(start), prog_len(start) + block_length(code),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => (StateRel(env1, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    blk,
+                    λ _ h => h,
+                    λ t h => Exists(env1, ⟨h.left, j(sym(h.right), λ mem _ => post(env1, mem), wp)⟩))
+            },
+
+            CLoad(dst, base) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let w = wp.right.witness;
+                let step = site_moves_c0_load(site, writes, fits, tail_k, start, 0, dst, base, tail_at,
+                    env, g0, λ mem => mem = m, w,
+                    wp.left,
+                    λ mem eq_m => j(sym(eq_m), λ mm _ => read_word(site.data, mm, env(base)) = Some(w), wp.right.proof.left));
+                site.moves_weaken(writes, prog_len(start), prog_len(then(start, Load(c0_word_load(dst, base)))),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => (StateRel(env_set(env, dst, w), t.gprs) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    step,
+                    λ _ h => h,
+                    λ t h => Exists(env_set(env, dst, w), ⟨h.left, j(sym(h.right), λ mem _ => post(env_set(env, dst, w), mem), wp.right.proof.right)⟩))
+            },
+
+            CStore(base, src) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let m1 = writes.store(m, env(base), word_bytes(env(src)));
+                let step = site_moves_c0_store(site, writes, fits, tail_k, start, 0, base, src, tail_at,
+                    wp.left, env, g0,
+                    λ mem => mem = m,
+                    λ mem => mem = m1,
+                    λ mem eq_m res => {
+                        have res0: site.Resident(m) = j(eq_m, λ mm _ => site.Resident(mm), res);
+                        have wr: writes.writable(mem, env(base), 8) =
+                            j(sym(eq_m), λ mm _ => writes.writable(mm, env(base), 8), wp.right.left);
+                        have res1: site.Resident(writes.store(mem, env(base), word_bytes(env(src)))) =
+                            j(sym(eq_m), λ mm _ => site.Resident(writes.store(mm, env(base), word_bytes(env(src)))),
+                                wp.right.right.left(res0));
+                        have eq1: (writes.store(mem, env(base), word_bytes(env(src))) = m1) =
+                            cong_fn<M, M>(λ mm => writes.store(mm, env(base), word_bytes(env(src))), eq_m);
+                        ⟨wr, ⟨res1, eq1⟩⟩
+                    });
+                site.moves_weaken(writes, prog_len(start), prog_len(then(start, asm_word_store(c0_word_store(base, src)))),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => (StateRel(env, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m1),
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    step,
+                    λ _ h => h,
+                    λ t h => Exists(env, ⟨h.left, j(sym(h.right), λ mem _ => post(env, mem), wp.right.right.right)⟩))
+            },
+
+            CSeq(c1, c2) => λ start lo lo_pos tail_k tail_at tail_out env m post wp => {
+                let r1 = compile_cmd(start, lo, c1);
+                let r2 = compile_cmd(r1.prog, r1.next_lbl, c2);
+                sound_seq(site, writes, g0, start, r1.prog, r2.prog, lo, r1.next_lbl, r2.next_lbl, lo_pos,
+                    compile_cmd_extends(c1, start, lo),
+                    compile_cmd_extends(c2, r1.prog, r1.next_lbl),
+                    tail_k, tail_at, tail_out, env, m,
+                    λ env1 mem1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c2, env1, mem1, post),
+                    post,
+                    λ k1 at1 out1 => compile_cmd_sound(site, writes, fits, bound, g0, f, c1, start, lo, lo_pos,
+                        k1, at1, out1, env, m,
+                        λ env1 mem1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c2, env1, mem1, post), wp),
+                    λ r1_pos out2 env1 mem1 wp2 => compile_cmd_sound(site, writes, fits, bound, g0, f, c2, r1.prog, r1.next_lbl, r1_pos,
+                        tail_k, tail_at, out2, env1, mem1, post, wp2))
+            },
+
+            CIfNz(cond, c_nz, c_z) => λ start lo lo_pos tail_k tail_at tail_out env m post wp => {
+                let branched = start.branch_label(slot_gpr(cond), lo);
+                let r_nz = compile_cmd(branched, lo + 2, c_nz);
+                let else_mark = At(then(r_nz.prog, Jmp(lo + 1)), lo, Block(Nil));
+                let r_z = compile_cmd(else_mark, r_nz.next_lbl, c_z);
+                sound_if(site, writes, fits, bound, g0, start, cond, lo, lo_pos,
+                    r_nz.prog, r_nz.next_lbl, r_z.prog, r_z.next_lbl,
+                    compile_cmd_extends(c_nz, branched, lo + 2),
+                    compile_cmd_extends(c_z, else_mark, r_nz.next_lbl),
+                    tail_k, tail_at, tail_out, env, m, post,
+                    λ lo2_pos k_rnz at_rnz out_cnz hz => {
+                        have wp_nz: CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_nz, env, m, post) =
+                            j(hz, λ b _ => match b as λ _ => Type { False => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_nz, env, m, post), True => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_z, env, m, post) }, wp);
+                        compile_cmd_sound(site, writes, fits, bound, g0, f, c_nz, branched, lo + 2, lo2_pos,
+                            k_rnz, at_rnz, out_cnz, env, m, post, wp_nz)
+                    },
+                    λ rn_pos k_rz at_rz out_cz hz => {
+                        have wp_z: CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_z, env, m, post) =
+                            j(hz, λ b _ => match b as λ _ => Type { False => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_nz, env, m, post), True => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, c_z, env, m, post) }, wp);
+                        compile_cmd_sound(site, writes, fits, bound, g0, f, c_z, else_mark, r_nz.next_lbl, rn_pos,
+                            k_rz, at_rz, out_cz, env, m, post, wp_z)
+                    })
+            },
+
+            CWhileNz(cond, body) => λ start lo lo_pos tail_k tail_at tail_out env m post wp => {
+                let branched = At(start, lo, Block(Nil)).branch_label(slot_gpr(cond), lo + 1);
+                let r_body = compile_cmd(branched, lo + 2, body);
+                sound_while(site, writes, fits, bound, g0, start, cond, lo, lo_pos,
+                    r_body.prog, r_body.next_lbl,
+                    compile_cmd_extends(body, branched, lo + 2),
+                    tail_k, tail_at, tail_out, env, m,
+                    λ env1 m1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, CWhileNz(cond, body), env1, m1, post),
+                    post,
+                    λ hz => j(hz, λ b _ => match b as λ _ => Type { True => post(env, m), False => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, body, env, m, λ env1 m1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, CWhileNz(cond, body), env1, m1, post)) }, wp),
+                    λ lo2_pos k_rb at_rb out_body hz => {
+                        have wp_step: CmdStep(site.data, writes, λ mm => site.Resident(mm), f, body, env, m, λ env1 m1 =>
+                            CmdStep(site.data, writes, λ mm => site.Resident(mm), f, CWhileNz(cond, body), env1, m1, post)) =
+                            j(hz, λ b _ => match b as λ _ => Type { True => post(env, m), False => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, body, env, m, λ env1 m1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, CWhileNz(cond, body), env1, m1, post)) }, wp);
+                        compile_cmd_sound(site, writes, fits, bound, g0, f, body, branched, lo + 2, lo2_pos,
+                            k_rb, at_rb, out_body, env, m,
+                            λ env1 m1 => CmdStep(site.data, writes, λ mm => site.Resident(mm), f, CWhileNz(cond, body), env1, m1, post), wp_step)
+                    },
+                    λ env1 m1 wp_rest => compile_cmd_sound(site, writes, fits, bound, g0, f, CWhileNz(cond, body), start, lo, lo_pos,
+                        tail_k, tail_at, tail_out, env1, m1, post, wp_rest))
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Concrete Rung 2 demo: in-place conditional shift transform inside a loop!
+//    `S2 := 0;
+//     while S1 != 0 {
+//       S3 := *S0;
+//       S4 := S3 & 1;
+//       if S4 != 0 { S3 := (S3 << 1) | 1 } else { S3 := S3 >> 1 };
+//       *S0 := S3;
+//       S2 := S2 + S3;
+//       S0 := S0 + 8;
+//       S1 := S1 - 1;
+//     }; return S2`
+//
+// Compiled AUTOMATICALLY via `compile_cmd` with ZERO manual jump-landing lemmas,
+// ZERO manual `asm_back` indices, and ZERO manual `moves_trans` chains!
+
+fn sample_transform_word(x: BitVec(64)) → BitVec(64) {
+    match is_zero_bits(64, x.band(BitVec::ofNat(1))) {
+        False => (OpShl.by(x, shift_count(BitVec::ofNat(1)))).bor(BitVec::ofNat(1)),
+        True => OpShr.by(x, shift_count(BitVec::ofNat(1))),
+    }
+}
+
+fn sample_transform_sum(acc: BitVec(64), xs: List<BitVec(64)>) → BitVec(64) {
+    match xs {
+        Nil => acc,
+        Cons(x, rest) => sample_transform_sum(acc.add(sample_transform_word(x)), rest),
+    }
+}
+
+fn sample_ir_cmd() → Cmd {
+    CSeq(
+        CStmt(Assign(S2, Imm(BitVec::ofNat(0)))),
+        CWhileNz(S1,
+            CSeq(CLoad(S3, S0),
+            CSeq(CStmt(Bin(S4, And, Var(S3), Imm(BitVec::ofNat(1)))),
+            CSeq(CIfNz(S4,
+                    CSeq(CShiftImm(S3, OpShl, Var(S3), BitVec::ofNat(1)),
+                         CStmt(Bin(S3, Or, Var(S3), Imm(BitVec::ofNat(1))))),
+                    CShiftImm(S3, OpShr, Var(S3), BitVec::ofNat(1))),
+            CSeq(CStore(S0, S3),
+                 CStmt(Seq(Bin(S2, Add, Var(S2), Var(S3)),
+                       Seq(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8))),
+                           Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))))))))))
+}
+
+fn sample_ir_prog() → Prog {
+    let body = compile_cmd(Start, 1, sample_ir_cmd());
+    then(body.prog, Block([compile_load(Rax, Var(S2))]))
+}
+
+fn sample_ir_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_ir_prog(), Nil)
+}
+
+// One-line closed length bound for `sample_ir_prog()` (< 2^31 via `< 1024 <= 2^31`).
+theorem sample_ir_prog_bound(): prog_len(sample_ir_prog()) < Nat::pow(2, 31) {
+    have small: (prog_len(sample_ir_prog()) < Nat::pow(2, 10)) = trivial;
+    Nat::le_trans(prog_len(sample_ir_prog()) + 1, Nat::pow(2, 10), Nat::pow(2, 31),
+        small, Nat::pow_le_pow_add(2, 10, trivial, 21))
+}
+
+// Completely closed, zero-boilerplate end-to-end soundness of `sample_ir_prog`:
+// given ANY `CmdStep` witness, `sample_ir_prog` runs from 0 to `prog_len`
+// and delivers `env2(S2)` in `Rax` while preserving all callee-saved registers!
+theorem sample_ir_prog_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    origin: BitVec(64), env: Env(), g0: Gprs, m: M, fuel: Nat, post: Env() → M → Type,
+    wp: CmdStep(data, writes, λ mm => Site<M>(fetch, data, sample_ir_prog(), Nil, origin).Resident(mm), fuel, sample_ir_cmd(), env, m, post)):
+    Site<M>(fetch, data, sample_ir_prog(), Nil, origin).Moves(writes, 0, prog_len(sample_ir_prog()),
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        λ t => Exists<Env()>(λ env2 => ((read_gpr(Rax, t.gprs) = env2(S2)) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
+    let p = sample_ir_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let body = compile_cmd(Start, 1, sample_ir_cmd());
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let tail_out: Outside(1, p, 1, body.next_lbl) = ⟨Inl(Nat::le_refl(1)), trivial⟩;
+    let run_body = compile_cmd_sound(site, writes, fits, sample_ir_prog_bound(), g0, fuel,
+        sample_ir_cmd(), Start, 1, Nat::le_refl(1), 1, refl, tail_out, env, m, post, wp);
+    site_moves_bind_env(site, writes, 0, prog_len(body.prog), prog_len(p), g0,
+        λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+        post,
+        λ t => Exists<Env()>(λ env2 => ((read_gpr(Rax, t.gprs) = env2(S2)) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+        run_body,
+        λ env2 m2 hp => {
+            let ret_step = site.moves_block(writes, fits, 0, body.prog, 0, [compile_load(Rax, Var(S2))], refl, refl,
+                λ (g: Gprs) (mem: M) => (StateRel(env2, g) ∧ Preserved(g0, g)) ∧ (mem = m2),
+                λ (g: Gprs) (mem: M) => ((read_gpr(Rax, g) = env2(S2)) ∧ Preserved(g0, g)) ∧ (mem = m2),
+                λ st mem holds => {
+                    let after = execute_normal(decoded_canonical(compile_load(Rax, Var(S2))), st);
+                    have rax_eq: (read_gpr(Rax, after.gprs) = env2(S2)) =
+                        trans(read_gpr_self(Rax, read_gpr(slot_gpr(S2), st.gprs), st.gprs), holds.left.left(S2));
+                    have pres_step: Preserved(st.gprs, after.gprs) =
+                        preserved_write(Rax, read_gpr(slot_gpr(S2), st.gprs), st.gprs, refl, refl, refl, refl, refl);
+                    ⟨⟨rax_eq, preserved_trans(g0, st.gprs, after.gprs, holds.left.right, pres_step)⟩, holds.right⟩
+                });
+            site.moves_weaken(writes, prog_len(body.prog), prog_len(p),
+                λ s => (StateRel(env2, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m2),
+                λ t => ((read_gpr(Rax, t.gprs) = env2(S2)) ∧ Preserved(g0, t.gprs)) ∧ (t.memory = m2),
+                λ s => (StateRel(env2, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m2),
+                λ t => Exists<Env()>(λ e => ((read_gpr(Rax, t.gprs) = e(S2)) ∧ Preserved(g0, t.gprs)) ∧ post(e, t.memory)),
+                ret_step,
+                λ _ h => h,
+                λ t h => Exists(env2, ⟨h.left, j(sym(h.right), λ mem _ => post(env2, mem), hp)⟩))
+        })
+}

@@ -474,3 +474,99 @@ theorem sample_call_prog_moves<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>
         λ (s: MachineState<M>) => (read_gpr(Rax, s.gprs) = env4(S0)) ∧ Preserved(g0, s.gprs),
         c15, s6)
 }
+
+// O(1) algebraic byte-certification helpers for forward `CallTo` / `Jmp`
+// (avoid evaluating `Nat::pow(2, 32)` inside `near_rel`).
+theorem call_bytes_forward(labels: Nat → Nat, here, target, d: Nat,
+    eq_to: here + 5 + d = labels(target)):
+    asm_bytes(no_fills(), labels, here, CallTo(target)) =
+        CallNear(BitVec::ofNat(d, n := 32)).bytes() {
+    cong_fn<BitVec(32), List<BitVec(8)>>(λ rel => CallNear(rel).bytes(),
+        near_rel_forward(here + 5, labels(target), d, eq_to))
+}
+
+theorem jmp_bytes_forward(labels: Nat → Nat, here, target, d: Nat,
+    eq_to: here + 5 + d = labels(target)):
+    asm_bytes(no_fills(), labels, here, Jmp(target)) =
+        near_control_bytes(JumpNear(BitVec::ofNat(d, n := 32))) {
+    cong_fn<BitVec(32), List<BitVec(8)>>(λ rel => near_control_bytes(JumpNear(rel)),
+        near_rel_forward(here + 5, labels(target), d, eq_to))
+}
+
+// Certified concrete 62-byte multi-function x86-64 machine code for `sample_call_prog`.
+theorem sample_call_bytes_eq():
+    sample_call_bytes() = c0_bytes([
+        bx(He, H8), bx(H1, H9), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hd), bx(H8, H9), bx(Hc, H1),
+        bx(He, H8), bx(H1, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(He, Hb), bx(H2, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(Hc, H3)]) {
+    let labels = asm_labels(sample_call_prog());
+    let p1 = then(Start, CallTo(1));
+    let p2 = then(p1, Block(compile_stmt(sample_save_stmt())));
+    let p3 = then(p2, CallTo(1));
+    let p4 = then(p3, Block(compile_stmt(sample_combine_stmt())));
+    let p5 = then(p4, Block([compile_load(Rax, Var(S0))]));
+    let p6 = then(p5, JmpShort(2));
+    let p7 = At(p6, 1, Block(compile_stmt(sample_callee_body())));
+    let p8 = then(p7, Ret);
+    let s1: List<HexByte> = [bx(He, H8), bx(H1, H9), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s2: List<HexByte> = [bx(H4, Hd), bx(H8, H9), bx(Hc, H1)];
+    let s3: List<HexByte> = [bx(He, H8), bx(H1, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s4: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+                             bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let s5: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0)];
+    let s6: List<HexByte> = [bx(He, Hb), bx(H2, H0)];
+    let sc1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let sc2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let s8: List<HexByte> = [bx(Hc, H3)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, CallTo(1), s1,
+        trans(call_bytes_forward(labels, 0, 1, 25, refl), refl));
+    let c2 = asm_code_step_hex(no_fills(), labels, p1, 0, Block(compile_stmt(sample_save_stmt())), s1, s2, c1, refl);
+    let c3 = asm_code_step_hex(no_fills(), labels, p2, 0, CallTo(1), s1 ++ s2, s3, c2,
+        trans(call_bytes_forward(labels, prog_len(p2), 1, 17, refl), refl));
+    let c4 = asm_code_step_hex(no_fills(), labels, p3, 0, Block(compile_stmt(sample_combine_stmt())),
+        (s1 ++ s2) ++ s3, s4, c3, refl);
+    let c5 = asm_code_step_hex(no_fills(), labels, p4, 0, Block([compile_load(Rax, Var(S0))]),
+        ((s1 ++ s2) ++ s3) ++ s4, s5, c4, refl);
+    let c6 = asm_code_step_hex(no_fills(), labels, p5, 0, JmpShort(2),
+        (((s1 ++ s2) ++ s3) ++ s4) ++ s5, s6, c5,
+        trans(jmp_short_bytes_eval(labels, prog_len(p5), 2, 288, refl), refl));
+    let hb_callee = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S0, Add, Var(S0), Var(S0))),
+        compile_stmt(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(1)))),
+        sc1, sc2, refl, refl);
+    let c7 = asm_code_step_hex(no_fills(), labels, p6, 1, Block(compile_stmt(sample_callee_body())),
+        ((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6, sc1 ++ sc2, c6, hb_callee);
+    let c8 = asm_code_step_hex(no_fills(), labels, p7, 0, Ret,
+        (((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6) ++ (sc1 ++ sc2), s8, c7, refl);
+    let c9 = asm_code_step_hex(no_fills(), labels, p8, 2, Block(Nil),
+        ((((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6) ++ (sc1 ++ sc2)) ++ s8, Nil, c8, refl);
+    assemble_of_code_hex(sample_call_prog(),
+        (((((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6) ++ (sc1 ++ sc2)) ++ s8) ++ Nil,
+        [bx(He, H8), bx(H1, H9), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hd), bx(H8, H9), bx(Hc, H1),
+         bx(He, H8), bx(H1, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(He, Hb), bx(H2, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(Hc, H3)],
+        c9, refl)
+}

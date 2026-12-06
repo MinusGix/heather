@@ -260,18 +260,56 @@ dependencies, compiles to native `k0_lean` via `lake build`):
 - **`NatLit` width cap**: `K0` caps `NatLit` at `u64` to avoid pulling
   arbitrary-precision arithmetic into the TCB. Any layer-free module using
   literals > `u64::MAX` is safely refused at the bridge.
-- **No pointer-equality shortcut in Lean 4 `K0` yet**: `CoreKernel/Check.lean`
-  uses `sameLeaf` (O(1) leaf equality) rather than `withPtrEq`.
+- **No pointer-equality or cached `looseBvars` shortcut in Lean 4 `K0` yet**:
+  `CoreKernel/Check.lean` uses `sameLeaf` only (no `withPtrEq` and no cached
+  `looseBvars` bound on `Expr`), so `k0_lean` uses ~2–4× more wall time and
+  needed 10M fuel on `c0::compile_stmt_gprs_sound` vs 5M in Rust `k0_check`.
+- **Resolved (2026-12-06) — Bounded-universe logical consistency (`Empty`/`SEmpty` uninhabitedness)**:
+  Added `CoreKernel/Spec/Consistency.lean` (3,143 LOC, zero Mathlib, zero
+  `sorry`, zero custom axioms) building a self-contained Aczel `ZFSet.{4}`
+  well-founded set-theoretic model with 4 cumulative Grothendieck universes
+  (`U0 ∈' U1 ∈' U2 ∈' U3`) where `Empty` and `SEmpty` interpret literally to `∅`
+  (no $\bot$), proving `empty_uninhabited`, `sEmpty_uninhabited`,
+  `nat_zero_ne_succ`, and `sort_levels_distinct` for all bounded-level
+  derivations (`HasTypeLe`, embedding into `Declarative.HasType`).
+- **Resolved (2026-12-06) — Concrete x86-64 byte certification inside `K0`**:
+  All 7 `C0` / `K0.5` x86-64 machine-code outputs (46 B `sample_abs_diff`, 34 B
+  `sample_branch`, 51 B `sample_sum`, 21 B `sample_mem_inc`, 73 B
+  `sample_mem_sum`, 62 B `sample_call`, and 301 B `k05_dag_acyclic`) now have
+  closed `*_bytes_eq` proofs verified strictly by both Rust `k0_check` and Lean
+  4 `k0_lean` (using O(1) `HexByte` `byte_from_fields` + piecewise
+  `asm_code_step_hex`), removing untrusted `heather eval` from byte extraction.
+- **Resolved (2026-12-06) — Lean `Spec/` build coupling**:
+  Split `Ctx` / `Ctx.lookup` out of `CoreKernel/Check.lean` into
+  `CoreKernel/Ctx.lean`, decoupling `Declarative.lean` and `Metatheory.lean`
+  from `Check.lean` so edits to the executable checker only rebuild `Check` +
+  `Soundness` + `SEqConservativity`.
+- **Remaining TCB outside `checkEnv_sound`**:
+  `Declarative.lean` (1,074 LOC, human-audited), `Wire.lean` (225 LOC, `.k0`
+  parser) + `Main.lean` (CLI), and for `C0`/`K0.5` the x86-64 ISA spec in
+  `lib/std/arch/x86_64/`.
+- **Remaining `C0` scaling & ABI gaps before full `K0.5`** (structured `Cmd` IR
+  with shifts, loads/stores, nested `IfNz`/`WhileNz`, automatic labels, and
+  algebraic $2^{31}$-byte near jumps landed in `lib/c0/c0_ir.hthr`!):
+  1. Extend `Cmd` in `c0_ir.hthr` with `CIndexedLoad` (`[base + idx*8]`),
+     stack-frame locals (`CSpill`/`CReload`), structured `CCall`, and
+     SysV-ABI prologue/epilogue (`push/pop r12..r15`) for standalone C/Linux-
+     callable functions.
+  2. Real `K0.5` `.k0` nodes have up to 5 children (`ElimWf`/`Supf`/`ElimNat`/
+     `Case`/`J`), so `K0.5` will use a power-of-2 8-word (64-byte) node stride
+     (`[tag, aux, c0..c4, loose_bvars]`, `addr = base + (id << 6)`).
+  3. Verified static ELF64 wrapper (`sys_read`/`sys_write`/`sys_exit`) to run
+     `C0`/`K0.5` outputs as standalone Linux executables without a host shim.
 
-### 4.6 Mechanized `Spec`, Scott $D_\infty$ domain model, definitional inversion, and **unconditional** checker soundness (`CoreKernel/Spec/`)
+### 4.6 Mechanized `Spec`, Scott $D_\infty$ domain model, definitional inversion, **unconditional** checker soundness, and **logical consistency** (`CoreKernel/Spec/`)
 
-Added a **40,839-LOC** mechanized specification, domain model, definitional
-inversion, conservativity, metatheory, and **zero-hypothesis** checker
-soundness suite in `crates/core-kernel/lean/CoreKernel/Spec/` targeting the
-exact executable Lean 4 `K0` twin — **zero `sorry`, zero warnings, zero extra
-axioms** (59-job `lake build` green; audited via `#print axioms`: every
-headline theorem depends only on Lean's standard
-`[propext, Classical.choice, Quot.sound]`):
+Added a **43,982-LOC** mechanized specification, domain model, definitional
+inversion, conservativity, metatheory, **zero-hypothesis** checker soundness,
+and **Aczel `ZFSet.{4}` logical consistency** suite in
+`crates/core-kernel/lean/CoreKernel/Spec/` targeting the exact executable Lean 4
+`K0` twin — **zero `sorry`, zero warnings, zero extra axioms** (65-job
+`lake build` green; audited via `#print axioms`: every headline theorem depends
+only on Lean's standard `[propext, Classical.choice, Quot.sound]`):
 
 | Module | LOC | What it proves |
 |---|---:|---|
@@ -286,6 +324,7 @@ headline theorem depends only on Lean's standard
 | `CoreKernel/Spec/Fundamental.lean` | 10,187 | DAG-ordered well-typed environments `EnvWF`; 3-way mutual Fundamental Lemma (`fund_hasType`, `fund_defEqTy`, `fund_defEq`); discharges all 7 structural type-former injectivities under full typed `DefEqTy` (`defEqTy_pi_inj`, `defEqTy_sigma_inj`, `defEqTy_sum_inj`, `defEqTy_id_inj`, `defEqTy_squash_inj`, `defEqTy_w_inj`, `defEqTy_wf_inj`). |
 | `CoreKernel/Spec/Soundness.lean` | 5,097 | **Zero semantic metatheory axioms** (`SoundnessMeta` shrunk 27 → 14 → 13 → 1 field `envWF`, with `soundnessMeta_empty` witness); derives `validity`, `typeUniqueness`, `subjectReduction`, and all 10 checker-function soundness proofs (including upgraded `tryMeetLoop`). **Unconditional end-to-end `checkEnv` soundness with ZERO hypotheses**: `checkEnv_sound (decls : Array Decl) (cfg : CheckConfig := {}) : Fundamental.EnvWF (checkEnv decls cfg).env` and `checkEnv_wellTyped`. |
 | `CoreKernel/Spec/SEqConservativity.lean` | 726 | Unconditional syntactic conservativity of `SEq`/`SRefl`/`sEqIrr` into `Squash (Id ...)`, combined `NatLit`+`SEq` conservativity (`natLit_sEq_conservative`), and `checkDecl_pure_sound`. |
+| `CoreKernel/Spec/Consistency.lean` | 3,143 | Self-contained (zero Mathlib) Aczel `ZFSet.{4}` well-founded set-theoretic model with 4 Grothendieck universes (`U0 ∈' U1 ∈' U2 ∈' U3`, `Empty`/`SEmpty ↦ ∅`); proves `empty_uninhabited`, `sEmpty_uninhabited`, `nat_zero_ne_succ`, and `sort_levels_distinct` on bounded-universe derivations (`HasTypeLe`, embedding into `Declarative.HasType`). |
 
 **Subtle bugs and edge cases caught by the proofs:**
 1. Proving `hasType_mkVec` caught that `Wf(u64::MAX, ...)` synthesized
@@ -308,15 +347,16 @@ headline theorem depends only on Lean's standard
 
 Status: **implemented, strictly verified by BOTH Rust `k0_check` and Lean 4
 `k0_lean` (zero axioms), and executed on real x86-64 hardware (2026-12-05)**
-(`lib/c0/`, **3,101 LOC** of 100% layer-free Heather across 5 modules):
+(`lib/c0/`, **5,284 LOC** of 100% layer-free Heather across 6 modules):
 
 | Module | LOC | Role & verified x86-64 artifacts | Strict `K0` (Rust / Lean) |
 |---|---:|---|---|
-| `lib/c0/c0.hthr` | 842 | Straight-line 64-bit word IR (`S0..S7 ↦ R8..R15`, `Add`/`Sub`/`And`/`Or`/`Xor`/`Mul`, branchless `SelectEq`/`SelectLt`), `compile_prog_sound` against `ExecuteBlock` + `CanonicalBlockDecodes` + ABI preservation (`Rsp`/`Rbp`/`Rbx`/`Rsi`/`Rdi`), concrete `sample_abs_diff` (**46 B**). | **755/755** (0.28s / 0.47s) |
-| `lib/c0/c0_asm.hthr` | 627 | Structured short-branch `if_nz` and `while_nz` loops over `x86_64_asm::Prog` / `Site::Runs`, O(1) `sign_extend_nonneg_toNat` & `short_back_neg` (avoiding $2^{64}$ eval in `K0`); closed `sample_branch_prog` (**34 B**) & looping `sample_sum_prog` (**51 B**, `sum(1000)=500500` on CPU). | **1,244/1,244** (1.06s / 3.79s) |
-| `lib/c0/c0_mem.hthr` | 601 | Flat 64-bit word loads/stores (`MOV r64, [base]` / `MOV [base], r64`) + composable `Site::Moves` loop combinator (`site_moves_c0_while_nz`); closed `sample_mem_inc_prog` (**21 B**) & pointer-walking array-sum `sample_mem_sum_prog` (**73 B**, live CPU verified). | **1,387/1,387** (0.92s / 3.63s) |
-| `lib/c0/c0_call.hthr` | 476 | Near `CALL rel32`/`RET` subroutines over `Stack<M>` (`Site::Returns`, `Site::moves_call`), O(1) algebraic `near_forward_small` (zero $2^{32}$ eval) & `c0_pop_at`; closed two-call multi-function `sample_call_prog` (**62 B**, `6x + 4`, live CPU verified). | **1,336/1,336** (0.79s / 2.05s) |
-| `lib/c0/k0_5_dag.hthr` | 555 | **First verified `K0.5` x86-64 component**: `.k0` DAG acyclicity validator exercising all 4 `C0` layers together (`SelectEq`/`SelectLt` + `while` loop + 24-byte-stride memory loads + `CALL`/`RET` per-node validator), emitting **301 B** (`k05_dag_acyclic_bytes`). Validated its own **65,578-node** `k0_5_dag.k0` certificate on bare-metal x86-64 (`1` valid, `0` on injected cycle). | **1,456/1,456** (1.34s / 4.87s) |
+| `lib/c0/c0.hthr` | 926 | Straight-line 64-bit word IR (`S0..S7 ↦ R8..R15`, `Add`/`Sub`/`And`/`Or`/`Xor`/`Mul`, branchless `SelectEq`/`SelectLt`), `compile_prog_sound` against `ExecuteBlock` + `CanonicalBlockDecodes` + ABI preservation, O(1) `HexByte` certified byte codec, closed `sample_abs_diff` (**46 B**, `sample_abs_diff_bytes_eq`). | **758/758** (diff=0) |
+| `lib/c0/c0_asm.hthr` | 833 | Structured short-branch `if_nz` and `while_nz` loops over `x86_64_asm::Prog` / `Site::Runs`, O(1) `sign_extend_nonneg_toNat` & `short_back_neg`, piecewise `asm_code_step_hex`; closed `sample_branch_prog` (**34 B**, `sample_branch_bytes_eq`) & looping `sample_sum_prog` (**51 B**, `sample_sum_bytes_eq`). | **1,302/1,302** (diff=0) |
+| `lib/c0/c0_mem.hthr` | 687 | Flat 64-bit word loads/stores (`MOV r64, [base]` / `MOV [base], r64`) + composable `Site::Moves` loop combinator (`site_moves_c0_while_nz`); closed `sample_mem_inc_prog` (**21 B**, `sample_mem_inc_bytes_eq`) & pointer-walking array-sum `sample_mem_sum_prog` (**73 B**, `sample_mem_sum_bytes_eq`). | **1,445/1,445** (diff=0) |
+| `lib/c0/c0_call.hthr` | 572 | Near `CALL rel32`/`RET` subroutines over `Stack<M>` (`Site::Returns`, `Site::moves_call`), O(1) algebraic `near_forward_small` & `c0_pop_at`; closed two-call multi-function `sample_call_prog` (**62 B**, `sample_call_bytes_eq`). | **1,393/1,393** (diff=0) |
+| `lib/c0/k0_5_dag.hthr` | 680 | **First verified `K0.5` x86-64 component**: `.k0` DAG acyclicity validator exercising all 4 `C0` layers together, emitting **301 B** (`k05_dag_acyclic_bytes_eq` strictly certified in `K0`!). Validated its own **65,578-node** `k0_5_dag.k0` certificate on bare-metal x86-64 (`1` valid, `0` on injected cycle). | **1,518/1,518** (diff=0) |
+| `lib/c0/c0_ir.hthr` | 1,586 | **Rung 2 structured `Cmd` compiler**: 9-construct recursive IR (`CNop`/`CStmt`/`CShiftImm`/`CShift`/`CLoad`/`CStore`/`CSeq`/`CIfNz`/`CWhileNz`), O(1) algebraic 32-bit near jumps up to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic label allocation (`compile_cmd`), interval-disjointness algebra (`Outside`/`Inside`), ONE unified recursive WP soundness theorem (`compile_cmd_sound`), and closed in-place conditional-shift loop demo (`sample_ir_prog_runs`, **155 B**, live x86-64 CPU verified). | **1,486/1,486** (diff=0) |
 
 **Key `K0` conversion improvement unlocked by `C0`:**
 Checking `MachineState<M>` proofs (1,100-field `Sigma` records) exposed that
@@ -352,37 +392,43 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
 
 ## 7. Open questions and next steps
 
-### Immediate next steps (Rung 0)
+### High-leverage quick wins (Rung 0 → Rung 1 polish) — **DONE (2026-12-06)**
 
-1. **Pin down `K0`'s exact former set and wire format**:
-   - Measure what fraction of `lib/std/` and `lib/kernel_model/` checks under a
-     minimal layer-free former set (`Π`, `Σ`, `Unit`, `Empty`, `+`, `Nat`, `Id`,
-     `W`, `Vec`/`Fin`/`Wf`, `sEq`/`sEmpty`, `Ty`/`El`, δ) with fuel-skipping.
-   - Design the small binary/S-expr declaration format shared between Rust `K0`,
-     Lean `K0`, and future `K0.5`, emitted from Heather's Ψ (reusing `⌊·⌋` from
-     `crates/export` / `crates/kernel`).
-2. **Prototype Rust `K0`** (a small standalone crate, e.g. `crates/core-kernel`,
-   with zero dependency on `crates/kernel`'s evaluator/conversion/caches):
-   - Target ~1.5k–2.5k LOC, no `unsafe`, minimal dependencies.
-   - Run it across `lib/std/` and `lib/kernel_model/` with fuel-skipping and
-     measure pass rate, skipped-by-fuel declarations, and runtime.
-3. **Survey & prototype Lean side**:
-   - Check existing Lean formalizations of type checkers / metatheory
-     (Lean4Lean, etc.) for reusable idioms (representation of binders, fuel vs.
-     well-founded checking, conversion soundness).
-   - Write a Lean twin of `K0` reading the same wire format and/or start
-     formalizing `Spec` + conservativity lemmas for Heather's extra rules.
+1. **DONE — Split `Ctx` out of `CoreKernel/Check.lean`** into `CoreKernel/Ctx.lean`.
+2. **DONE — Certify concrete emitted x86-64 bytes inside `K0`**: all 7
+   `*_bytes_eq` theorems (46 B, 34 B, 51 B, 21 B, 73 B, 62 B, 301 B) verified
+   strictly by both Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`).
+3. **DONE — Bounded logical consistency in Lean (`CoreKernel/Spec/Consistency.lean`)**:
+   self-contained Aczel `ZFSet.{4}` set-theoretic model proving
+   `empty_uninhabited`, `sEmpty_uninhabited`, `nat_zero_ne_succ`, and
+   `sort_levels_distinct` with zero extra axioms.
+4. **DONE — Automated `scripts/k0-crosscheck`** (Rust `k0_check` ↔ Lean 4
+   `k0_lean` parity runner). Optional follow-up: Lean `looseBvars` caching.
 
-### Later milestones (tracked here until spun out)
+### Rung 1 → Rung 2 (`C0` upgrade & `K0.5` native binary)
 
-- **Rung 0b**: Declarative `Spec` of layer-free (then full DeLaM) Heather, plus
-  conservativity proofs for eliminable rules (`Vec`/`Fin`/`DVec`, `sEq`,
-  `sEmpty`, checked spellings, δ).
-- **Rung 1**: `C0` micro-compiler + 20-instruction x86-64 semantics + `K0.5`
-  checker in layer-free Heather, checked by Rust `K0` and Lean.
-- **Rung 2–3**: Native `K0.5` checking `lib/native/` and `K_full`; promotion of
-  `crates/kernel`'s remaining accelerations (`BitRun`, transducers, δ-lazy)
-  from nightly differential checks to proven theorems.
+1. **Structured `C0` `Cmd` compiler (`lib/c0/c0_ir.hthr`) — core DONE (2026-12-06)**:
+   - Landed: 9-construct recursive `Cmd` IR (`CNop`, `CStmt`, `CShiftImm`,
+     `CShift`, `CLoad`, `CStore`, `CSeq`, `CIfNz`, `CWhileNz`), algebraic
+     $2^{31}$-byte forward/backward near jumps, monotonic automatic label
+     allocation, ONE unified recursive `compile_cmd_sound` theorem, and live-CPU
+     verified 155 B demo (`1,486/1,486` Rust↔Lean `diff = 0`).
+   - Next extensions on `c0_ir.hthr`: indexed 64-bit word loads (`[base + idx*8]`),
+     stack-frame locals (`CSpill`/`CReload`), structured `CCall`, and SysV-ABI
+     prologue/epilogue (`push/pop r12..r15`).
+2. **Incremental `K0.5` in `C0` IR (strictly `K0`-verified per component)**:
+   - Upgrade `k0_5_dag.hthr` to the full 8-word (64-byte) `.k0` node format +
+     `MAX_WIRE_DEPTH = 2048` + `loose_bvars` table builder.
+   - Iterative `subst`/`lift` + `whnf` engine over a flat bump-allocated node
+     arena + explicit worklist stack.
+   - `is_def_eq` + `infer`/`check` + `check_env` loop proved sound w.r.t. a
+     layer-free Heather transcription of `Declarative.lean`.
+3. **Verified static ELF64 wrapper** (`sys_read`/`sys_write`/`sys_exit`) for a
+   standalone `./k0_5` Linux executable checked by both Rust `K0` and Lean
+   `k0_lean`.
+4. **Rung 2–3**: Native `K0.5` checking `lib/native/` and `K_full`; promotion of
+   `crates/kernel`'s remaining accelerations (`BitRun`, transducers, δ-lazy)
+   from nightly differential checks to proven theorems.
 
 ---
 
@@ -461,3 +507,30 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
     `k0_5_dag.k0` certificate on bare-metal x86-64). **100% `--strict
     --print-verified` parity** (diff = 0) between Rust `k0_check` and Lean 4
     `k0_lean` across all **12 strict certificates**.
+- **2026-12-06**: Completed all 4 Rung 0→1 quick wins AND landed the core
+  Rung 2 structured `Cmd` compiler (`lib/c0/c0_ir.hthr`):
+  - **Lean `Ctx` split (`CoreKernel/Ctx.lean`)**: decoupled `Declarative.lean` /
+    `Metatheory.lean` from `Check.lean`.
+  - **Bounded-universe logical consistency (`CoreKernel/Spec/Consistency.lean`,
+    3,143 LOC, zero Mathlib)**: self-contained Aczel `ZFSet.{4}` set-theoretic
+    model with 4 cumulative Grothendieck universes (`Empty`/`SEmpty ↦ ∅`, no
+    $\bot$) proving `empty_uninhabited`, `sEmpty_uninhabited`,
+    `nat_zero_ne_succ`, and `sort_levels_distinct` (65-job `lake build` green,
+    zero `sorry`/warnings, `#print axioms` clean).
+  - **Closed in-`K0` concrete byte certification for all 7 `C0`/`K0.5`
+    binaries**: added O(1) `HexByte` `byte_from_fields` + piecewise
+    `asm_code_step_hex` and verified `sample_abs_diff_bytes_eq` (46 B),
+    `sample_branch_bytes_eq` (34 B), `sample_sum_bytes_eq` (51 B),
+    `sample_mem_inc_bytes_eq` (21 B), `sample_mem_sum_bytes_eq` (73 B),
+    `sample_call_bytes_eq` (62 B), and `k05_dag_acyclic_bytes_eq` (301 B)
+    strictly in both Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`).
+  - **Automated parity CLI (`scripts/k0-crosscheck`)**.
+  - **Rung 2 structured `Cmd` compiler (`lib/c0/c0_ir.hthr`)**: 9-construct
+    recursive `Cmd` IR (`CNop`, `CStmt`, `CShiftImm`, `CShift`, `CLoad`,
+    `CStore`, `CSeq`, `CIfNz`, `CWhileNz`), O(1) algebraic 32-bit near jumps up
+    to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic
+    label allocation (`compile_cmd`), interval-disjointness algebra
+    (`Outside`/`Inside`), ONE unified recursive soundness theorem
+    (`compile_cmd_sound`), and a closed 155 B in-place conditional-shift loop
+    demo (`sample_ir_prog_runs`) verified strictly by Rust `k0_check` and Lean 4
+    `k0_lean` (1,486/1,486, `diff = 0`) and executed on live x86-64 hardware.

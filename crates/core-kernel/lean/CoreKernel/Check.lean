@@ -1,5 +1,6 @@
 import CoreKernel.Expr
 import CoreKernel.Subst
+import CoreKernel.Ctx
 import CoreKernel.Fuel
 import CoreKernel.Reduce
 
@@ -20,15 +21,6 @@ macro "bindF " pat:term ", " r:ident " ← " e:term "; " rest:term : term =>
   `(match ($e) with
     | .error err => .error err
     | .ok ($pat, ⟨$r, _⟩) => liftRes ($rest) (by omega))
-
-/-- Local typing context (innermost binder at the back of the array). -/
-abbrev Ctx := Array Expr
-
-def Ctx.lookup (ctx : Ctx) (i : Nat) : Option Expr :=
-  if h : i < ctx.size then
-    some (lift ctx[ctx.size - 1 - i] (i + 1) 0)
-  else
-    none
 
 /-- O(1) syntactic equality for atomic leaves (trivially reflexive). -/
 @[inline] def sameLeaf : Expr → Expr → Bool

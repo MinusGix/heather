@@ -553,3 +553,128 @@ theorem k05_dag_acyclic_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
         λ (st: MachineState<M>) => (read_gpr(Rax, st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
         c13, step_skip)
 }
+
+// Helper lemma: concrete 194-byte encoding of `k05_check_node_body` split across
+// its 8 statements so K0 verifies every piece well under 5M fuel.
+fn k05_check_node_hex() → List<HexByte> {
+    [bx(H4, Hc), bx(H8, H9), bx(He, H8), bx(H4, Hc), bx(H8, H9), bx(Hd, H1), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H9), bx(Hb, Hf), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha),
+     bx(H4, Hc), bx(H8, H9), bx(He, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, Hd), bx(H8, H9), bx(Hf, Hf), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H4), bx(Hf, Ha),
+     bx(H4, Hc), bx(H8, H9), bx(Hd, H8), bx(H4, Hc), bx(H8, H9), bx(Hf, H9), bx(H4, H8), bx(H2, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H3),
+     bx(H4, Hc), bx(H8, H9), bx(Hf, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H1), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H9), bx(Hb, Hf), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha),
+     bx(H4, Hc), bx(H8, H9), bx(He, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H2), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, Hd), bx(H8, H9), bx(Hf, Hf), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha),
+     bx(H4, Hc), bx(H8, H9), bx(Hd, H8), bx(H4, Hc), bx(H8, H9), bx(Hf, H9), bx(H4, H8), bx(H2, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H3),
+     bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+     bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1)]
+}
+
+theorem k05_check_node_bytes_eq():
+    canonical_block_bytes(compile_stmt(k05_check_node_body())) = c0_bytes(k05_check_node_hex()) {
+    let st0 = SelectLt(S7, Var(S5), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0)));
+    let st1 = SelectEq(S7, Var(S4), Imm(BitVec::ofNat(0)), Imm(BitVec::ofNat(1)), Var(S7));
+    let st2 = Bin(S3, And, Var(S3), Var(S7));
+    let st3 = SelectLt(S7, Var(S6), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0)));
+    let st4 = SelectLt(S7, Var(S4), Imm(BitVec::ofNat(2)), Imm(BitVec::ofNat(1)), Var(S7));
+    let st5 = Bin(S3, And, Var(S3), Var(S7));
+    let st6 = Bin(S2, Add, Var(S2), Imm(BitVec::ofNat(1)));
+    let st7 = Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1)));
+    let cb0: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(He, H8), bx(H4, Hc), bx(H8, H9), bx(Hd, H1), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H9), bx(Hb, Hf), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha)];
+    let cb1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(He, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, Hd), bx(H8, H9), bx(Hf, Hf), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H4), bx(Hf, Ha)];
+    let cb2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H8), bx(H4, Hc), bx(H8, H9), bx(Hf, H9), bx(H4, H8), bx(H2, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H3)];
+    let cb3: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hf, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H1), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H9), bx(Hb, Hf), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha)];
+    let cb4: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(He, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H2), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(Hb, Ha), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, Hd), bx(H8, H9), bx(Hf, Hf), bx(H4, H8), bx(H3, H9), bx(Hc, H8), bx(H4, Hc), bx(H0, Hf), bx(H4, H2), bx(Hf, Ha)];
+    let cb5: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H8), bx(H4, Hc), bx(H8, H9), bx(Hf, H9), bx(H4, H8), bx(H2, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H3)];
+    let cb6: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let cb7: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1)];
+    let h67 = c0_block_bytes_hex_append(compile_stmt(st6), compile_stmt(st7), cb6, cb7, refl, refl);
+    let h57 = c0_block_bytes_hex_append(compile_stmt(st5), compile_stmt(Seq(st6, st7)), cb5, cb6 ++ cb7, refl, h67);
+    let h47 = c0_block_bytes_hex_append(compile_stmt(st4), compile_stmt(Seq(st5, Seq(st6, st7))), cb4, cb5 ++ (cb6 ++ cb7), refl, h57);
+    let h37 = c0_block_bytes_hex_append(compile_stmt(st3), compile_stmt(Seq(st4, Seq(st5, Seq(st6, st7)))), cb3, cb4 ++ (cb5 ++ (cb6 ++ cb7)), refl, h47);
+    let h27 = c0_block_bytes_hex_append(compile_stmt(st2), compile_stmt(Seq(st3, Seq(st4, Seq(st5, Seq(st6, st7))))), cb2, cb3 ++ (cb4 ++ (cb5 ++ (cb6 ++ cb7))), refl, h37);
+    let h17 = c0_block_bytes_hex_append(compile_stmt(st1), compile_stmt(Seq(st2, Seq(st3, Seq(st4, Seq(st5, Seq(st6, st7)))))), cb1, cb2 ++ (cb3 ++ (cb4 ++ (cb5 ++ (cb6 ++ cb7)))), refl, h27);
+    let h07 = c0_block_bytes_hex_append(compile_stmt(st0), compile_stmt(Seq(st1, Seq(st2, Seq(st3, Seq(st4, Seq(st5, Seq(st6, st7))))))), cb0, cb1 ++ (cb2 ++ (cb3 ++ (cb4 ++ (cb5 ++ (cb6 ++ cb7))))), refl, h17);
+    trans(h07, cong_fn<List<HexByte>, List<BitVec(8)>>(c0_bytes, refl))
+}
+
+fn k05_dag_acyclic_hex() → List<HexByte> {
+    [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+     bx(H4, H9), bx(Hb, Hb), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+     bx(H4, Hd), bx(H8, H5), bx(Hc, H9),
+     bx(H7, H4), bx(H4, H9),
+     bx(H4, Hd), bx(H8, Hb), bx(H2, H0),
+     bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+     bx(H4, Hd), bx(H8, Hb), bx(H2, H8),
+     bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+     bx(H4, Hd), bx(H8, Hb), bx(H3, H0),
+     bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+     bx(He, H8), bx(H0, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+     bx(He, Hb), bx(Hb, H2),
+     bx(H4, Hc), bx(H8, H9), bx(Hd, H8),
+     bx(He, H9), bx(Hc, H3), bx(H0, H0), bx(H0, H0), bx(H0, H0)] ++
+    k05_check_node_hex() ++ [bx(Hc, H3)]
+}
+
+// Certified concrete 301-byte x86-64 machine code for `k05_dag_acyclic_prog`
+// (uses piecewise `asm_code_step_hex` + `call_bytes_forward`/`jmp_bytes_forward`,
+// removing untrusted `heather eval` from byte extraction).
+theorem k05_dag_acyclic_bytes_eq():
+    k05_dag_acyclic_bytes() = c0_bytes(k05_dag_acyclic_hex()) {
+    let labels = asm_labels(k05_dag_acyclic_prog());
+    let callee_body = At(k05_prog_skip_callee(), 3, Block(compile_stmt(k05_check_node_body())));
+    let callee_ret = then(callee_body, Ret);
+    let s_init0: List<HexByte> = [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s_init1: List<HexByte> = [bx(H4, H9), bx(Hb, Hb), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s_test: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H9)];
+    let s_jcc: List<HexByte> = [bx(H7, H4), bx(H4, H9)];
+    let s_l0: List<HexByte> = [bx(H4, Hd), bx(H8, Hb), bx(H2, H0)];
+    let s_step: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let s_l1: List<HexByte> = [bx(H4, Hd), bx(H8, Hb), bx(H2, H8)];
+    let s_l2: List<HexByte> = [bx(H4, Hd), bx(H8, Hb), bx(H3, H0)];
+    let s_call: List<HexByte> = [bx(He, H8), bx(H0, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s_jmp: List<HexByte> = [bx(He, Hb), bx(Hb, H2)];
+    let s_retv: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H8)];
+    let s_skip: List<HexByte> = [bx(He, H9), bx(Hc, H3), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s_ret: List<HexByte> = [bx(Hc, H3)];
+    let hb_init = c0_block_bytes_hex_append(
+        compile_stmt(Assign(S2, Imm(BitVec::ofNat(0)))),
+        compile_stmt(Assign(S3, Imm(BitVec::ofNat(1)))),
+        s_init0, s_init1, refl, refl);
+    let x1 = s_init0 ++ s_init1;
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block(compile_stmt(k05_init_stmt())), x1, hb_init);
+    let x2 = x1 ++ s_test;
+    let c2 = asm_code_step_hex(no_fills(), labels, k05_prog_init(), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]), x1, s_test, c1, refl);
+    let x3 = x2 ++ s_jcc;
+    let c3 = asm_code_step_hex(no_fills(), labels, k05_prog_tested(), 0, JccShort(E, 2), x2, s_jcc, c2,
+        trans(jcc_short_bytes_eval(labels, prog_len(k05_prog_tested()), E, 2, 329, refl), refl));
+    let x4 = x3 ++ s_l0;
+    let c4 = asm_code_step_hex(no_fills(), labels, k05_prog_branched(), 0, Load(c0_word_load(S4, S0)), x3, s_l0, c3, refl);
+    let x5 = x4 ++ s_step;
+    let c5 = asm_code_step_hex(no_fills(), labels, k05_prog_l0(), 0, Block(compile_stmt(k05_ptr_step_stmt())), x4, s_step, c4, refl);
+    let x6 = x5 ++ s_l1;
+    let c6 = asm_code_step_hex(no_fills(), labels, k05_prog_a0(), 0, Load(c0_word_load(S5, S0)), x5, s_l1, c5, refl);
+    let x7 = x6 ++ s_step;
+    let c7 = asm_code_step_hex(no_fills(), labels, k05_prog_l1(), 0, Block(compile_stmt(k05_ptr_step_stmt())), x6, s_step, c6, refl);
+    let x8 = x7 ++ s_l2;
+    let c8 = asm_code_step_hex(no_fills(), labels, k05_prog_a1(), 0, Load(c0_word_load(S6, S0)), x7, s_l2, c7, refl);
+    let x9 = x8 ++ s_step;
+    let c9 = asm_code_step_hex(no_fills(), labels, k05_prog_l2(), 0, Block(compile_stmt(k05_ptr_step_stmt())), x8, s_step, c8, refl);
+    let x10 = x9 ++ s_call;
+    let c10 = asm_code_step_hex(no_fills(), labels, k05_prog_a2(), 0, CallTo(3), x9, s_call, c9,
+        trans(call_bytes_forward(labels, prog_len(k05_prog_a2()), 3, 10,
+            trans(k05_call_d_eq(), sym(k05_lbl3_eq()))), refl));
+    let x11 = x10 ++ s_jmp;
+    let c11 = asm_code_step_hex(no_fills(), labels, k05_prog_called(), 0, JmpShort(1), x10, s_jmp, c10,
+        trans(jmp_short_bytes_eval(labels, prog_len(k05_prog_called()), 1, 178, refl), refl));
+    let x12 = x11 ++ s_retv;
+    let c12 = asm_code_step_hex(no_fills(), labels, k05_prog_looped(), 2, Block([compile_load(Rax, Var(S3))]), x11, s_retv, c11, refl);
+    let x13 = x12 ++ s_skip;
+    let c13 = asm_code_step_hex(no_fills(), labels, k05_prog_ret_val(), 0, Jmp(4), x12, s_skip, c12,
+        trans(jmp_bytes_forward(labels, prog_len(k05_prog_ret_val()), 4, 195,
+            trans(k05_skip_d_eq(), sym(k05_lbl4_eq()))), refl));
+    let x14 = x13 ++ k05_check_node_hex();
+    let c14 = asm_code_step_hex(no_fills(), labels, k05_prog_skip_callee(), 3, Block(compile_stmt(k05_check_node_body())), x13, k05_check_node_hex(), c13, k05_check_node_bytes_eq());
+    let x15 = x14 ++ s_ret;
+    let c15 = asm_code_step_hex(no_fills(), labels, callee_body, 0, Ret, x14, s_ret, c14, refl);
+    let x16 = x15 ++ Nil;
+    let c16 = asm_code_step_hex(no_fills(), labels, callee_ret, 4, Block(Nil), x15, Nil, c15, refl);
+    assemble_of_code_hex(k05_dag_acyclic_prog(), x16, k05_dag_acyclic_hex(), c16, refl)
+}

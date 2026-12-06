@@ -599,3 +599,89 @@ theorem sample_mem_sum_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
         λ (st: MachineState<M>) => ((read_gpr(Rax, st.gprs) = sum_words(BitVec::ofNat(0), xs)) ∧ Preserved(g0, st.gprs)) ∧ (st.memory = m0),
         s12, step_ret)
 }
+
+// Certified concrete 21-byte load-modify-store and 73-byte array-sum machine code.
+theorem sample_mem_inc_bytes_eq():
+    sample_mem_inc_bytes() = c0_bytes_of_nats([
+        77, 139, 8, 76, 137, 200, 76, 137, 209, 72, 1, 200,
+        73, 137, 193, 77, 137, 8, 76, 137, 200]) {
+    refl
+}
+
+theorem sample_mem_sum_bytes_eq():
+    sample_mem_sum_bytes() = c0_bytes([
+        bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H9),
+        bx(H7, H4), bx(H3, H7),
+        bx(H4, Hd), bx(H8, Hb), bx(H1, H8),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1),
+        bx(He, Hb), bx(Hc, H4),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_mem_sum_prog());
+    let init = then(Start, Block(compile_stmt(mem_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]));
+    let branched = then(tested, JccShort(E, 2));
+    let loaded = then(branched, Load(c0_word_load(S3, S0)));
+    let bodied = then(loaded, Block(compile_stmt(mem_sum_step_stmt())));
+    let looped = then(bodied, JmpShort(1));
+    let s1: List<HexByte> = [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s2: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H9)];
+    let s3: List<HexByte> = [bx(H7, H4), bx(H3, H7)];
+    let s4: List<HexByte> = [bx(H4, Hd), bx(H8, Hb), bx(H1, H8)];
+    let sb1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let sb2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let sb3: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1)];
+    let s6: List<HexByte> = [bx(He, Hb), bx(Hc, H4)];
+    let s7: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block(compile_stmt(mem_sum_init())), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, init, 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))]), s1, s2, c1, refl);
+    let c3 = asm_code_step_hex(no_fills(), labels, tested, 0, JccShort(E, 2), s1 ++ s2, s3,
+        c2, trans(jcc_short_bytes_eval(labels, prog_len(tested), E, 2, 311, refl), refl));
+    let c4 = asm_code_step_hex(no_fills(), labels, branched, 0, Load(c0_word_load(S3, S0)),
+        (s1 ++ s2) ++ s3, s4, c3, refl);
+    let hb_tail = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8)))),
+        compile_stmt(Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1)))),
+        sb2, sb3, refl, refl);
+    let hb_body = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S2, Add, Var(S2), Var(S3))),
+        compile_stmt(Seq(Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8))),
+                         Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))),
+        sb1, sb2 ++ sb3, refl, hb_tail);
+    let c5 = asm_code_step_hex(no_fills(), labels, loaded, 0, Block(compile_stmt(mem_sum_step_stmt())),
+        ((s1 ++ s2) ++ s3) ++ s4, sb1 ++ (sb2 ++ sb3), c4, hb_body);
+    let c6 = asm_code_step_hex(no_fills(), labels, bodied, 0, JmpShort(1),
+        (((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3)), s6,
+        c5, trans(jmp_short_bytes_eval(labels, prog_len(bodied), 1, 196, refl), refl));
+    let c7 = asm_code_step_hex(no_fills(), labels, looped, 2, Block([compile_load(Rax, Var(S2))]),
+        ((((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3))) ++ s6, s7, c6, refl);
+    assemble_of_code_hex(sample_mem_sum_prog(),
+        (((((s1 ++ s2) ++ s3) ++ s4) ++ (sb1 ++ (sb2 ++ sb3))) ++ s6) ++ s7,
+        [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hd), bx(H8, H5), bx(Hc, H9),
+         bx(H7, H4), bx(H3, H7),
+         bx(H4, Hd), bx(H8, Hb), bx(H1, H8),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hd, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H8), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H8),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H1),
+         bx(He, Hb), bx(Hc, H4),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c7, refl)
+}

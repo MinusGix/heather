@@ -625,3 +625,209 @@ theorem sample_sum_prog_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
         λ (g: Gprs) => (read_gpr(Rax, g) = env2(S2)) ∧ Preserved(g0, g),
         init_and_loop, run_ret)
 }
+
+// O(1) short-rel byte helper: evaluates `(256 + to) - end` ONCE at `Nat` instead
+// of 8 times across `BitVec(8)` bits under call-by-name `K0`.
+theorem short_rel_eval(end, to, d: Nat, h: (Nat::pow(2, 8) + to) - end = d):
+    short_rel(end, to) = BitVec::ofNat(d, n := 8) {
+    cong_fn<Nat, BitVec(8)>(λ n => BitVec::ofNat(n, n := 8), h)
+}
+
+theorem bytes_append_cong(a1, a2, b1, b2: List<BitVec(8)>, ha: a1 = a2, hb: b1 = b2):
+    a1 ++ b1 = a2 ++ b2 {
+    trans(cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ x => x ++ b1, ha),
+        cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ y => a2 ++ y, hb))
+}
+
+theorem asm_code_step(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    before: Prog, name: Nat, item: Asm,
+    a, b, ab: List<BitVec(8)>,
+    ha: asm_code(fills, labels, before) = a,
+    hb: asm_bytes(fills, labels, prog_len(before), item) = b,
+    hab: a ++ b = ab):
+    asm_code(fills, labels, At(before, name, item)) = ab {
+    trans(bytes_append_cong(asm_code(fills, labels, before), a,
+        asm_bytes(fills, labels, prog_len(before), item), b, ha, hb), hab)
+}
+
+theorem asm_code_start_hex(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    name: Nat, item: Asm, ys: List<HexByte>,
+    hb: asm_bytes(fills, labels, 0, item) = c0_bytes(ys)):
+    asm_code(fills, labels, At(Start, name, item)) = c0_bytes(ys) {
+    hb
+}
+
+theorem asm_code_step_hex(fills: Nat → List<BitVec(8)>, labels: Nat → Nat,
+    before: Prog, name: Nat, item: Asm,
+    xs, ys: List<HexByte>,
+    ha: asm_code(fills, labels, before) = c0_bytes(xs),
+    hb: asm_bytes(fills, labels, prog_len(before), item) = c0_bytes(ys)):
+    asm_code(fills, labels, At(before, name, item)) = c0_bytes(xs ++ ys) {
+    asm_code_step(fills, labels, before, name, item,
+        c0_bytes(xs), c0_bytes(ys), c0_bytes(xs ++ ys),
+        ha, hb, c0_bytes_append(xs, ys))
+}
+
+theorem canonical_block_bytes_append_eq(c1, c2: List<Instruction>):
+    canonical_block_bytes(c1 ++ c2) =
+        canonical_block_bytes(c1) ++ canonical_block_bytes(c2) {
+    match c1 {
+        Nil => refl,
+        Cons(inst, rest) =>
+            trans(
+                cong_fn<List<BitVec(8)>, List<BitVec(8)>>(
+                    λ t => canonical_bytes(inst) ++ t,
+                    canonical_block_bytes_append_eq(rest, c2)),
+                sym(List::append_assoc(canonical_bytes(inst),
+                    canonical_block_bytes(rest), canonical_block_bytes(c2)))),
+    }
+}
+
+theorem c0_block_bytes_hex_append(c1, c2: List<Instruction>, xs, ys: List<HexByte>,
+    h1: canonical_block_bytes(c1) = c0_bytes(xs),
+    h2: canonical_block_bytes(c2) = c0_bytes(ys)):
+    canonical_block_bytes(c1 ++ c2) = c0_bytes(xs ++ ys) {
+    trans(canonical_block_bytes_append_eq(c1, c2),
+        trans(bytes_append_cong(canonical_block_bytes(c1), c0_bytes(xs),
+                canonical_block_bytes(c2), c0_bytes(ys), h1, h2),
+            c0_bytes_append(xs, ys)))
+}
+
+theorem assemble_of_code(p: Prog, bs: List<BitVec(8)>,
+    h: asm_code(no_fills(), asm_labels(p), p) = bs):
+    assemble(no_fills(), p, Nil) = bs {
+    trans(cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ x => x ++ Nil, h), List::append_nil(bs))
+}
+
+theorem assemble_of_code_hex(p: Prog, xs, ys: List<HexByte>,
+    h: asm_code(no_fills(), asm_labels(p), p) = c0_bytes(xs),
+    eq_hex: xs = ys):
+    assemble(no_fills(), p, Nil) = c0_bytes(ys) {
+    trans(assemble_of_code(p, c0_bytes(xs), h),
+        cong_fn<List<HexByte>, List<BitVec(8)>>(c0_bytes, eq_hex))
+}
+
+theorem jcc_short_bytes_eval(labels: Nat → Nat, here: Nat, cc: ConditionCode, target, d: Nat,
+    h: (Nat::pow(2, 8) + labels(target)) - (here + 2) = d):
+    asm_bytes(no_fills(), labels, here, JccShort(cc, target)) =
+        short_control_bytes(JumpIf(cc, BitVec::ofNat(d, n := 8))) {
+    cong_fn<BitVec(8), List<BitVec(8)>>(λ r => short_control_bytes(JumpIf(cc, r)),
+        short_rel_eval(here + 2, labels(target), d, h))
+}
+
+theorem jmp_short_bytes_eval(labels: Nat → Nat, here, target, d: Nat,
+    h: (Nat::pow(2, 8) + labels(target)) - (here + 2) = d):
+    asm_bytes(no_fills(), labels, here, JmpShort(target)) =
+        short_control_bytes(Jump(BitVec::ofNat(d, n := 8))) {
+    cong_fn<BitVec(8), List<BitVec(8)>>(λ r => short_control_bytes(Jump(r)),
+        short_rel_eval(here + 2, labels(target), d, h))
+}
+
+// Certified concrete 34-byte branching and 51-byte looping x86-64 machine code.
+theorem sample_branch_bytes_eq():
+    sample_branch_bytes() = c0_bytes([
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+        bx(H7, H4), bx(H0, He),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(He, Hb), bx(H0, Hc),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_branch_prog());
+    let p1 = Start.test_label(slot_gpr(S0));
+    let p2 = Start.branch_label_by(slot_gpr(S0), 1, True);
+    let p3 = then(p2, Block(compile_stmt(sample_nz_stmt())));
+    let p4 = then(p3, JmpShort(2));
+    let p5 = At(p4, 1, Block(compile_stmt(sample_z_stmt())));
+    let s1: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H0)];
+    let s2: List<HexByte> = [bx(H7, H4), bx(H0, He)];
+    let s3: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+                             bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let s4: List<HexByte> = [bx(He, Hb), bx(H0, Hc)];
+    let s5: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+                             bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let s6: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, p1, 0, JccShort(E, 1),
+        s1, s2, c1,
+        trans(jcc_short_bytes_eval(labels, prog_len(p1), E, 1, 270, refl), refl));
+    let c3 = asm_code_step_hex(no_fills(), labels, p2, 0, Block(compile_stmt(sample_nz_stmt())),
+        s1 ++ s2, s3, c2, refl);
+    let c4 = asm_code_step_hex(no_fills(), labels, p3, 0, JmpShort(2),
+        (s1 ++ s2) ++ s3, s4, c3,
+        trans(jmp_short_bytes_eval(labels, prog_len(p3), 2, 268, refl), refl));
+    let c5 = asm_code_step_hex(no_fills(), labels, p4, 1, Block(compile_stmt(sample_z_stmt())),
+        ((s1 ++ s2) ++ s3) ++ s4, s5, c4, refl);
+    let c6 = asm_code_step_hex(no_fills(), labels, p5, 2, Block([compile_load(Rax, Var(S2))]),
+        (((s1 ++ s2) ++ s3) ++ s4) ++ s5, s6, c5, refl);
+    assemble_of_code_hex(sample_branch_prog(),
+        ((((s1 ++ s2) ++ s3) ++ s4) ++ s5) ++ s6,
+        [bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+         bx(H7, H4), bx(H0, He),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(He, Hb), bx(H0, Hc),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H8), bx(H4, Hc), bx(H8, H9), bx(Hc, H9),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c6, refl)
+}
+
+theorem sample_sum_bytes_eq():
+    sample_sum_bytes() = c0_bytes([
+        bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+        bx(H7, H4), bx(H2, H1),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+        bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+        bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+        bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+        bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+        bx(He, Hb), bx(Hd, Ha),
+        bx(H4, Hc), bx(H8, H9), bx(Hd, H0)]) {
+    let labels = asm_labels(sample_sum_prog());
+    let init = then(Start, Block(compile_stmt(sample_sum_init())));
+    let tested = At(init, 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]));
+    let branched = then(tested, JccShort(E, 2));
+    let bodied = then(branched, Block(compile_stmt(sample_sum_body())));
+    let looped = then(bodied, JmpShort(1));
+    let s1: List<HexByte> = [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0)];
+    let s2: List<HexByte> = [bx(H4, Hd), bx(H8, H5), bx(Hc, H0)];
+    let s3: List<HexByte> = [bx(H7, H4), bx(H2, H1)];
+    let sb1: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+                              bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2)];
+    let sb2: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+                              bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+                              bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0)];
+    let s5: List<HexByte> = [bx(He, Hb), bx(Hd, Ha)];
+    let s6: List<HexByte> = [bx(H4, Hc), bx(H8, H9), bx(Hd, H0)];
+    let c1 = asm_code_start_hex(no_fills(), labels, 0, Block(compile_stmt(sample_sum_init())), s1, refl);
+    let c2 = asm_code_step_hex(no_fills(), labels, init, 1, Block([TestRR(slot_gpr(S0), slot_gpr(S0))]), s1, s2, c1, refl);
+    let c3 = asm_code_step_hex(no_fills(), labels, tested, 0, JccShort(E, 2), s1 ++ s2, s3,
+        c2, trans(jcc_short_bytes_eval(labels, prog_len(tested), E, 2, 289, refl), refl));
+    let hb_body = c0_block_bytes_hex_append(
+        compile_stmt(Bin(S2, Add, Var(S2), Var(S0))),
+        compile_stmt(Bin(S0, Sub, Var(S0), Imm(BitVec::ofNat(1)))),
+        sb1, sb2, refl, refl);
+    let c4 = asm_code_step_hex(no_fills(), labels, branched, 0, Block(compile_stmt(sample_sum_body())),
+        (s1 ++ s2) ++ s3, sb1 ++ sb2, c3, hb_body);
+    let c5 = asm_code_step_hex(no_fills(), labels, bodied, 0, JmpShort(1),
+        ((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2), s5,
+        c4, trans(jmp_short_bytes_eval(labels, prog_len(bodied), 1, 218, refl), refl));
+    let c6 = asm_code_step_hex(no_fills(), labels, looped, 2, Block([compile_load(Rax, Var(S2))]),
+        (((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2)) ++ s5, s6, c5, refl);
+    assemble_of_code_hex(sample_sum_prog(),
+        ((((s1 ++ s2) ++ s3) ++ (sb1 ++ sb2)) ++ s5) ++ s6,
+        [bx(H4, H9), bx(Hb, Ha), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, Hd), bx(H8, H5), bx(Hc, H0),
+         bx(H7, H4), bx(H2, H1),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0), bx(H4, Hc), bx(H8, H9), bx(Hc, H1),
+         bx(H4, H8), bx(H0, H1), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H2),
+         bx(H4, Hc), bx(H8, H9), bx(Hc, H0),
+         bx(H4, H8), bx(Hb, H9), bx(H0, H1), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0), bx(H0, H0),
+         bx(H4, H8), bx(H2, H9), bx(Hc, H8), bx(H4, H9), bx(H8, H9), bx(Hc, H0),
+         bx(He, Hb), bx(Hd, Ha),
+         bx(H4, Hc), bx(H8, H9), bx(Hd, H0)],
+        c6, refl)
+}
