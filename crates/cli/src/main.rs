@@ -1168,6 +1168,8 @@ fn check_inspection_modules(
 ) -> Result<(), (usize, Vec<heather_elab::ElabError>)> {
     let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
         .with_freshness(opts.images);
+    let mod_refs: Vec<&loader::Module> = modules.iter().collect();
+    semantic.expect_modules(&mod_refs);
     for (i, m) in modules.iter().enumerate() {
         let outcome = semantic.check(elab, m, m.lint_profile());
         for notice in &outcome.notices {
@@ -1603,6 +1605,7 @@ fn build_worker(opts: &Opts) -> ExitCode {
                     }
                     eprintln!("{shown}: {} error{}", errors.len(), if errors.len() == 1 { "" } else { "s" });
                 }
+                semantic.trim_states(6, true);
             }
         }
         if let Err(e) = cache.save() {

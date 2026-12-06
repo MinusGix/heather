@@ -155,10 +155,14 @@ theorem Node::total_defined_eq(self node: Node, values: Valuation(), total: node
 
 fn computed(node: Node, c: Config) → Config { Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io) }
 
+theorem compute_step_at(node: Node, blocks: Blocks, c: Config, pure: node.pure() = True, defined: node.defined(c.locals.words) = True):
+    Instr::step(Compute(node), blocks, c) = Some(computed(node, c)) {
+    j(sym(Bool::and_cong(pure, defined)), λ v _ => (match v { False => None, True => Some(computed(node, c)) }) = Some(computed(node, c)), refl)
+}
+
 theorem compute_step(node: Node, blocks: Blocks, c: Config, pure: node.pure() = True, total: node.total() = True):
     Instr::step(Compute(node), blocks, c) = Some(computed(node, c)) {
-    j(sym(Bool::and_cong(pure, node.total_defined_eq(c.locals.words, total))), λ v _ => (match v { False => None, True => Some(computed(node, c)) }) = Some(computed(node, c)),
-        refl)
+    compute_step_at(node, blocks, c, pure, node.total_defined_eq(c.locals.words, total))
 }
 
 // A word at every width, as a resize of it gives it.
@@ -372,6 +376,180 @@ theorem fold_node_holds(node, node2: Node, facts: List<Node>, values: Valuation(
     fold_node_holds_at(node, node2, facts, values, values, held, refl, made)
 }
 
+// ---------------------------------------------------------------------------
+// A node the facts already computed
+
+// The node writing `out` instead: the same operation of the same operands.
+fn Node::with_output(self node: Node, out: Nat) → Node {
+    match node {
+        Const(w, _, v) => Const(w, out, v),
+        Move(w, _, s) => Move(w, out, s),
+        Add(w, _, l, r) => Add(w, out, l, r),
+        Sub(w, _, l, r) => Sub(w, out, l, r),
+        BitAnd(w, _, l, r) => BitAnd(w, out, l, r),
+        BitOr(w, _, l, r) => BitOr(w, out, l, r),
+        BitXor(w, _, l, r) => BitXor(w, out, l, r),
+        ShiftLeft(w, _, l, r) => ShiftLeft(w, out, l, r),
+        LogicalShiftRight(w, _, l, r) => LogicalShiftRight(w, out, l, r),
+        ArithmeticShiftRight(w, _, l, r) => ArithmeticShiftRight(w, out, l, r),
+        UnsignedLessThan(w, _, l, r) => UnsignedLessThan(w, out, l, r),
+        SignedLessThan(w, _, l, r) => SignedLessThan(w, out, l, r),
+        Equal(w, _, l, r) => Equal(w, out, l, r),
+        BufferLoad(_, b, i) => BufferLoad(out, b, i),
+        BufferStore(_, b, i, v) => BufferStore(out, b, i, v),
+        Resize(f, t, _, s) => Resize(f, t, out, s),
+        SignResize(f, t, _, s) => SignResize(f, t, out, s),
+        TableRead(w, _, n, i, es) => TableRead(w, out, n, i, es),
+        WideLoad(n, _, b, i) => WideLoad(n, out, b, i),
+        WideStore(n, _, b, i, v) => WideStore(n, out, b, i, v),
+        ByteSwap(w, _, s) => ByteSwap(w, out, s),
+        RotateRight(w, _, v, a) => RotateRight(w, out, v, a),
+        Apply(op, w, _, l, r) => Apply(op, w, out, l, r),
+    }
+}
+
+// What it computes, reads and needs are the node's; only its output moves.
+theorem Node::with_output_same(self node: Node, out: Nat, values: Valuation()):
+    (node.with_output(out).value(values) = node.value(values)) ∧ ((node_output(node.with_output(out)) = Port(out, node_output(node).width)) ∧
+        ((node.with_output(out).pure() = node.pure()) ∧ ((node.with_output(out).defined(values) = node.defined(values)) ∧
+            (node.with_output(out).reads() = node.reads())))) {
+    match node {
+        Const(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Move(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Add(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Sub(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        BitAnd(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        BitOr(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        BitXor(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        ShiftLeft(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        LogicalShiftRight(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        ArithmeticShiftRight(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        UnsignedLessThan(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        SignedLessThan(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Equal(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        BufferLoad(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        BufferStore(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Resize(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        SignResize(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        TableRead(_, _, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        WideLoad(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        WideStore(_, _, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        ByteSwap(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        RotateRight(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        Apply(_, _, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+    }
+}
+
+// A node whose equation holds meets its requirement: a divide's is part of
+// it.
+theorem Node::defined_of_holds(self node: Node, values: Valuation(), holds: NodeHolds(values, node)): node.defined(values) = True {
+    (match node as λ n => NodeHolds(values, n) → n.defined(values) = True {
+        Apply(op, w, _, l, r) => λ h => op.bit_of_requires(values(w, l), values(w, r), h.needs),
+        Const(_, _, _) => λ _ => refl,
+        Move(_, _, _) => λ _ => refl,
+        Add(_, _, _, _) => λ _ => refl,
+        Sub(_, _, _, _) => λ _ => refl,
+        BitAnd(_, _, _, _) => λ _ => refl,
+        BitOr(_, _, _, _) => λ _ => refl,
+        BitXor(_, _, _, _) => λ _ => refl,
+        ShiftLeft(_, _, _, _) => λ _ => refl,
+        LogicalShiftRight(_, _, _, _) => λ _ => refl,
+        ArithmeticShiftRight(_, _, _, _) => λ _ => refl,
+        UnsignedLessThan(_, _, _, _) => λ _ => refl,
+        SignedLessThan(_, _, _, _) => λ _ => refl,
+        Equal(_, _, _, _) => λ _ => refl,
+        BufferLoad(_, _, _) => λ _ => refl,
+        BufferStore(_, _, _, _) => λ _ => refl,
+        Resize(_, _, _, _) => λ _ => refl,
+        SignResize(_, _, _, _) => λ _ => refl,
+        TableRead(_, _, _, _, _) => λ _ => refl,
+        WideLoad(_, _, _, _) => λ _ => refl,
+        WideStore(_, _, _, _, _) => λ _ => refl,
+        ByteSwap(_, _, _) => λ _ => refl,
+        RotateRight(_, _, _, _) => λ _ => refl,
+    })(holds)
+}
+
+// The fact that computed what `node` computes, at another output.
+fn reuse_find(facts: List<Node>, node: Node) → Option<Nat> {
+    match facts {
+        Nil => None,
+        Cons(f, rest) => match f.same(node.with_output(node_output(f).id)) && !node_output(f).id.same(node_output(node).id) {
+            True => Some(node_output(f).id),
+            False => reuse_find(rest, node),
+        },
+    }
+}
+
+// The node at `node`'s output that reads what the fact `fact` computed:
+// its constant where the facts know one at the node's width, else a move.
+fn reuse_node(facts: List<Node>, node: Node, fact: Nat) → Option<Node> {
+    let w = node_output(node).width;
+    let out = node_output(node).id;
+    (!fact.same(out) && nodes_have(facts, node.with_output(fact))).then(Some(match const_of(facts, fact) {
+        None => Move(w, out, fact),
+        Some(c) => match c.width.same(w) { True => Const(w, out, c.value), False => Move(w, out, fact) },
+    }))
+}
+
+// Where the facts hold before the node, the fact's output holds what the
+// node computes, at the node's width.
+theorem reuse_value(facts: List<Node>, node: Node, fact: Nat, values: Valuation(), held: NodesHold(values, facts), pure: node.pure() = True,
+    has: nodes_have(facts, node.with_output(fact)) = True): values(node_output(node).width, fact) = node.value(values)(node_output(node).width) {
+    let g = node.with_output(fact);
+    let same = node.with_output_same(fact, values);
+    let holds: NodeHolds(values, g) = nodes_have_holds(values, g, facts, held, has);
+    let pure_g: (g.pure() = True) = trans(same.right.right.left, pure);
+    let at: (values(node_output(g).width, node_output(g).id) = g.value(values)(node_output(g).width)) = g.value_of_holds(values, pure_g, holds);
+    let port = same.right.left;
+    let at2: (values(node_output(node).width, fact) = g.value(values)(node_output(node).width)) =
+        j(port, λ p _ => values(p.width, p.id) = g.value(values)(p.width), at);
+    trans(at2, cong_fn(λ (f: (w: Nat) → BitVec(w)) => f(node_output(node).width), same.left))
+}
+
+theorem reuse_defined(facts: List<Node>, node: Node, fact: Nat, values: Valuation(), held: NodesHold(values, facts),
+    has: nodes_have(facts, node.with_output(fact)) = True): node.defined(values) = True {
+    let g = node.with_output(fact);
+    trans(sym((node.with_output_same(fact, values)).right.right.right.left), g.defined_of_holds(values, nodes_have_holds(values, g, facts, held, has)))
+}
+
+// The node `reuse_node` gives holds of the run after the old node.
+theorem reuse_holds(facts: List<Node>, node, node2: Node, fact: Nat, values: Valuation(), held: NodesHold(values, facts), pure: node.pure() = True,
+    made: reuse_node(facts, node, fact) = Some(node2)): NodeHolds(node.step(values), node2) {
+    let w = node_output(node).width;
+    let out = node_output(node).id;
+    let c = Bool::then_some(!fact.same(out) && nodes_have(facts, node.with_output(fact)), Some(match const_of(facts, fact) {
+        None => Move(w, out, fact),
+        Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+    }), node2, made);
+    let parts = Bool::and_true_parts(!fact.same(out), nodes_have(facts, node.with_output(fact)), c.left);
+    let ne: (fact ≠ out) = ne_of_same_false(fact, out, Bool::not_true_split(parts.left));
+    let value = reuse_value(facts, node, fact, values, held, pure, parts.right);
+    let after = node.step(values);
+    let here: (after(w, out) = node.value(values)(w)) = Valuation::set_here(values, out, node.value(values), w);
+    let there: (after(w, fact) = values(w, fact)) = Valuation::set_other(values, out, node.value(values), w, fact, ne);
+    let moved: NodeHolds(after, Move(w, out, fact)) = trans(here, trans(sym(value), sym(there)));
+    let goal = λ (n: Node) => NodeHolds(after, n);
+    j(Option::some_inj(match const_of(facts, fact) {
+            None => Move(w, out, fact),
+            Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+        }, node2, c.right), λ n _ => goal(n),
+        (match const_of(facts, fact) as λ o => const_of(facts, fact) = o → goal(match o {
+                None => Move(w, out, fact),
+                Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+            }) {
+            None => λ _ => moved,
+            Some(k) => λ found => (match k.width.same(w) as λ s => k.width.same(w) = s → goal(match s { True => Const(w, out, k.value), False => Move(w, out, fact) }) {
+                True => λ ew => {
+                    let known: (values(k.width, fact) = BitVec::ofNat(k.value)) = const_of_holds(values, fact, facts, held, k, found);
+                    let known2: (values(w, fact) = BitVec::ofNat(k.value)) = j(k.width.same_sound(w, ew), λ u _ => values(u, fact) = BitVec::ofNat(k.value, n := u), known);
+                    trans(here, trans(sym(value), known2))
+                },
+                False => λ _ => moved,
+            })(refl),
+        })(refl))
+}
+
 // Facts of a run hold however many are kept.
 theorem nodes_hold_take(values: Valuation(), facts: List<Node>): NodesHold(values, facts) → (n: Nat) → NodesHold(values, facts.take(n)) {
     match facts {
@@ -388,12 +566,39 @@ theorem nodes_hold_take(values: Valuation(), facts: List<Node>): NodesHold(value
 // as long as the leaf.
 fn facts_kept() → Nat { 16 }
 
+// The node a fact that computed what `node` computes gives it.
+fn reuse_known(facts: List<Node>, node: Node) → Option<Node> { reuse_find(facts, node).and_then(λ (g: Nat) => reuse_node(facts, node, g)) }
+
+fn Node::is_const(self node: Node) → Bool { match node { Const(_, _, _) => True, _ => False } }
+
 // A node just run holds, where it does not read what it writes: as the
-// constant it answers where its operands are known constants.
+// constant it answers where its operands are known constants, and beside
+// the constant a fact that computed it holds.
 fn learn_all(facts: List<Node>, node: Node) → List<Node> {
     match node.pure() && ids_avoid(node.reads(), node_output(node).id) {
-        True => match fold_node(facts, node) { Some(c) => Cons(c, facts), None => Cons(node, facts) },
+        True => match fold_node(facts, node) {
+            Some(c) => Cons(c, facts),
+            None => match reuse_known(facts, node) {
+                None => Cons(node, facts),
+                Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+            },
+        },
         False => facts,
+    }
+}
+
+// A node run again where it does not read what it writes leaves what it
+// left.
+theorem step_again(node: Node, values: Valuation(), pure: node.pure() = True, avoid: ids_avoid(node.reads(), node_output(node).id) = True):
+    (u, id: Nat) → node.step(node.step(values))(u, id) = node.step(values)(u, id) {
+    let out = node_output(node).id;
+    let after = node.step(values);
+    let again: ((w: Nat) → node.value(after)(w) = node.value(values)(w)) = λ w => node.value_reads(values, after, w, pure,
+        λ u x mem => Valuation::set_other(values, out, node.value(values), u, x, ids_avoid_mem(node.reads(), out, avoid, x, mem)));
+    λ u id => match id.eq_dec(out) as λ _ => node.step(after)(u, id) = after(u, id) {
+        Inl(e) => j(sym(e), λ x _ => node.step(after)(u, x) = after(u, x),
+            trans(Valuation::set_here(after, out, node.value(after), u), trans(again(u), sym(Valuation::set_here(values, out, node.value(values), u))))),
+        Inr(ne) => Valuation::set_other(after, out, node.value(after), u, id, ne),
     }
 }
 
@@ -402,14 +607,34 @@ fn learn(facts: List<Node>, node: Node) → List<Node> { learn_all(facts, node).
 theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held: NodesHold(node.step(values), facts), defined: node.defined(values) = True):
     NodesHold(node.step(values), learn_all(facts, node)) {
     (match node.pure() && ids_avoid(node.reads(), node_output(node).id) as λ v => (node.pure() && ids_avoid(node.reads(), node_output(node).id)) = v →
-            NodesHold(node.step(values), match v { True => match fold_node(facts, node) { Some(c) => Cons(c, facts), None => Cons(node, facts) }, False => facts }) {
+            NodesHold(node.step(values), match v {
+                True => match fold_node(facts, node) {
+                    Some(c) => Cons(c, facts),
+                    None => match reuse_known(facts, node) {
+                        None => Cons(node, facts),
+                        Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+                    },
+                },
+                False => facts,
+            }) {
         True => λ both => {
             let parts = Bool::and_true_parts(node.pure(), ids_avoid(node.reads(), node_output(node).id), both);
             let avoid = parts.right;
             let unread: ((u, x: Nat) → Mem(x, node.reads()) → node.step(values)(u, x) = values(u, x)) = λ u x mem =>
                 Valuation::set_other(values, node_output(node).id, node.value(values), u, x, ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem));
+            let itself: NodeHolds(node.step(values), node) = node.holds_of(values, node.step(values), Nil,
+                λ w => Valuation::set_here(values, node_output(node).id, node.value(values), w),
+                λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
+                    ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
+                Bool::is_true_of_eq(defined));
             (match fold_node(facts, node) as λ o => fold_node(facts, node) = o →
-                    NodesHold(node.step(values), match o { Some(c) => Cons(c, facts), None => Cons(node, facts) }) {
+                    NodesHold(node.step(values), match o {
+                        Some(c) => Cons(c, facts),
+                        None => match reuse_known(facts, node) {
+                            None => Cons(node, facts),
+                            Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+                        },
+                    }) {
                 Some(c) => λ made => {
                     // The node's value is the same from the run after it, which
                     // the facts are of: it does not read what it writes.
@@ -417,10 +642,22 @@ theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held:
                     let again: (node.value(node.step(values))(w) = node.value(values)(w)) = node.value_reads(values, node.step(values), w, parts.left, unread);
                     ⟨fold_node_holds_at(node, c, facts, values, node.step(values), held, again, made), held⟩
                 },
-                None => λ _ => ⟨node.holds_of(values, node.step(values), Nil, λ w => Valuation::set_here(values, node_output(node).id, node.value(values), w),
-                    λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
-                        ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
-                    Bool::is_true_of_eq(defined)), held⟩,
+                None => λ _ => (match reuse_known(facts, node) as λ o => reuse_known(facts, node) = o →
+                        NodesHold(node.step(values), match o {
+                            None => Cons(node, facts),
+                            Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+                        }) {
+                    None => λ _ => ⟨itself, held⟩,
+                    Some(n2) => λ found => {
+                        let x = Option::and_then_some(reuse_find(facts, node), λ (g: Nat) => reuse_node(facts, node, g), n2, found);
+                        let after = node.step(values);
+                        // The node's equation from the run after it is its
+                        // equation after it again: it left what it leaves.
+                        let twice: NodeHolds(node.step(after), n2) = reuse_holds(facts, node, n2, x.witness, after, held, parts.left, x.proof.right);
+                        let once: NodeHolds(after, n2) = n2.holds_agree(node.step(after), after, Nil, λ id _ w => sym(step_again(node, values, parts.left, avoid, w, id)), twice);
+                        match n2.is_const() { True => ⟨once, ⟨itself, held⟩⟩, False => ⟨itself, held⟩ }
+                    },
+                })(refl),
             })(refl)
         },
         False => λ _ => held,
@@ -544,8 +781,13 @@ fn Known::after(self k: Known, instr: Instr) → Known {
         Compute(node) => Known(learn(facts_without(k.facts, node_output(node).id), node), stored_past(k.stored, node_output(node).id)),
         Load(_, _, output, _) => Known(facts_without(k.facts, output), stored_past(k.stored, output)),
         Store(bytes, view, place, value) => Known(k.facts, stored_of_store(bytes, view, place, value)),
-        _ => Known::none(),
+        // The rest write no word: the facts stay.
+        _ => Known(k.facts, None),
     }
+}
+
+theorem facts_kept_holds(facts: List<Node>, c, a2: Config, held: NodesHold(c.locals.words, facts), e: Some(c) = Some(a2)): Known(facts, None).Holds(a2) {
+    ⟨j(Option::some_inj(c, a2, e), λ d _ => NodesHold(d.locals.words, facts), held), trivial⟩
 }
 
 theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: Config, held: k.Holds(a), step: instr.step(blocks, a) = Some(a2)):
@@ -589,11 +831,41 @@ theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: C
                     put.proof.left, a.io)⟩;
             j(Option::some_inj(c, a2, put.proof.right), λ d _ => k.after(Store(bytes, view, place, value)).Holds(d), here)
         },
-        LoadRef(_, _) => λ _ => Known::none_holds(a2),
-        StoreRef(_, _) => λ _ => Known::none_holds(a2),
-        Offset(_, _, _) => λ _ => Known::none_holds(a2),
-        Copy(_, _, _) => λ _ => Known::none_holds(a2),
-        Alloc(_, _, _) => λ _ => Known::none_holds(a2),
+        LoadRef(output, place) => λ ran => {
+            let got = Option::and_then_some(a.locals.refs(place), λ (loc: Loc) =>
+                a.memory.load_ref(loc).and_then(λ (target: Loc) => Some(Config(a.locals.set_ref(output, target), a.memory, a.io))), a2, ran);
+            let loaded = Option::and_then_some(a.memory.load_ref(got.witness), λ (target: Loc) =>
+                Some(Config(a.locals.set_ref(output, target), a.memory, a.io)), a2, got.proof.right);
+            facts_kept_holds(k.facts, Config(a.locals.set_ref(output, loaded.witness), a.memory, a.io), a2, held.left, loaded.proof.right)
+        },
+        StoreRef(place, value) => λ ran => {
+            let got = Option::and_then_some(a.locals.refs(place), λ (loc: Loc) => a.locals.refs(value).and_then(λ (target: Loc) =>
+                a.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ (m: Heap) => Some(Config(a.locals, m, a.io)))), a2, ran);
+            let target = Option::and_then_some(a.locals.refs(value), λ (t: Loc) =>
+                a.memory.put(blocks.written, got.witness, Piece::reference(t)).and_then(λ (m: Heap) => Some(Config(a.locals, m, a.io))), a2, got.proof.right);
+            let put = Option::and_then_some(a.memory.put(blocks.written, got.witness, Piece::reference(target.witness)),
+                λ (m: Heap) => Some(Config(a.locals, m, a.io)), a2, target.proof.right);
+            facts_kept_holds(k.facts, Config(a.locals, put.witness, a.io), a2, held.left, put.proof.right)
+        },
+        Offset(output, place, amount) => λ ran => {
+            let got = Option::and_then_some(a.locals.refs(place), λ (loc: Loc) =>
+                Some(Config(a.locals.set_ref(output, Loc(loc.block, loc.offset + a.locals.word(amount).toNat())), a.memory, a.io)), a2, ran);
+            facts_kept_holds(k.facts, Config(a.locals.set_ref(output, Loc(got.witness.block, got.witness.offset + a.locals.word(amount).toNat())), a.memory, a.io),
+                a2, held.left, got.proof.right)
+        },
+        Copy(target, source, length) => λ ran => {
+            let to = Option::and_then_some(a.locals.refs(target), λ (t: Loc) => a.locals.refs(source).and_then(λ (from: Loc) =>
+                a.memory.copy(blocks.written, t, from, a.locals.word(length).toNat()).and_then(λ (m: Heap) => Some(Config(a.locals, m, a.io)))), a2, ran);
+            let from = Option::and_then_some(a.locals.refs(source), λ (f: Loc) =>
+                a.memory.copy(blocks.written, to.witness, f, a.locals.word(length).toNat()).and_then(λ (m: Heap) => Some(Config(a.locals, m, a.io))), a2,
+                to.proof.right);
+            let copied = Option::and_then_some(a.memory.copy(blocks.written, to.witness, from.witness, a.locals.word(length).toNat()),
+                λ (m: Heap) => Some(Config(a.locals, m, a.io)), a2, from.proof.right);
+            facts_kept_holds(k.facts, Config(a.locals, copied.witness, a.io), a2, held.left, copied.proof.right)
+        },
+        Alloc(output, length, fill) => λ ran =>
+            facts_kept_holds(k.facts, Config(a.locals.set_ref(output, Loc(a.memory.blocks.len(), 0)), a.memory.alloc(alloc_bytes(a.locals, length, fill)), a.io),
+                a2, held.left, ran),
     })(step)
 }
 
@@ -693,7 +965,13 @@ inductive Edit { Keep, Drop, Rule(rule: Nat, args: List<Nat>), Forward,
     DropStore,
     // A word node whose operands are constants the facts know, as the
     // constant it answers (`fold_node`).
-    Fold }
+    Fold,
+    // A word node a fact already computed at `fact`: a move from there, or
+    // the constant the facts know there (`reuse_node`).
+    Reuse(fact: Nat),
+    // Not a node's edit: as a branch's edits, the arm its known bit takes
+    // replaces it (`replay_body`).
+    Prune }
 
 // What a node becomes: nothing, or a node.
 fn run_made(blocks: Blocks, made: Option<Instr>, c: Config) → Option<Config> { match made { None => Some(c), Some(i) => i.step(blocks, c) } }
@@ -708,11 +986,13 @@ theorem run_emit(blocks: Blocks, made: Option<Instr>, rest: List<Instr>, c: Conf
 // The node the rule gives, checked: both nodes run anywhere, the new one
 // writes the old one's output from views that are read, and that output is
 // read at its width only.
-fn rule_fits(live: Live, node, node2: Node) → Bool {
-    (node.pure() && node.total()) && ((node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
+fn new_fits(live: Live, node, node2: Node) → Bool {
+    (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
         (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
-            live.covers(node_demands(node2, node_output(node2).width))))))
+            live.covers(node_demands(node2, node_output(node2).width)))))
 }
+
+fn rule_fits(live: Live, node, node2: Node) → Bool { (node.pure() && node.total()) && new_fits(live, node, node2) }
 
 fn forward_fits(live: Live, stored: Option<Stored>, bytes, place: Nat) → Option<Nat> {
     match stored {
@@ -748,6 +1028,12 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
             Compute(node) => fold_node(known.facts, node).and_then(λ (node2: Node) => rule_fits(live, node, node2).then(Some(Some(Compute(node2))))),
             _ => None,
         },
+        Reuse(fact) => match instr {
+            Compute(node) => reuse_node(known.facts, node, fact).and_then(λ (node2: Node) =>
+                (node.pure() && new_fits(live, node, node2)).then(Some(Some(Compute(node2))))),
+            _ => None,
+        },
+        Prune => None,
     }
 }
 
@@ -776,16 +1062,15 @@ theorem drop_sim(live: Live, known: Known, node: Node, pure: node.pure() = True,
 
 // A word node replaced by one that holds of the old run after it, checked
 // by `rule_fits`: the one lemma the rule and the fold reduce to.
-theorem replace_sim(live: Live, known: Known, node, node2: Node,
-    holding: (blocks: Blocks) → (a: Config) → known.Holds(a) → NodeHolds(node.step(a.locals.words), node2), fits: rule_fits(live, node, node2) = True):
+// The same where the old node is defined wherever the facts hold (a divide
+// a fact already computed).
+theorem replace_sim_at(live: Live, known: Known, node, node2: Node, pure: node.pure() = True,
+    defined: (a: Config) → known.Holds(a) → node.defined(a.locals.words) = True,
+    holding: (blocks: Blocks) → (a: Config) → known.Holds(a) → NodeHolds(node.step(a.locals.words), node2), fits: new_fits(live, node, node2) = True):
     EditSim(live, known, Compute(node), Some(Compute(node2))) {
-    let p1 = Bool::and_true_parts(node.pure() && node.total(), (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
-        (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
-            live.covers(node_demands(node2, node_output(node2).width))))), fits);
-    let old = Bool::and_true_parts(node.pure(), node.total(), p1.left);
     let p2 = Bool::and_true_parts(node2.pure() && node2.total(), node_output(node2).id.same(node_output(node).id) &&
         (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
-            live.covers(node_demands(node2, node_output(node2).width)))), p1.right);
+            live.covers(node_demands(node2, node_output(node2).width)))), fits);
     let new = Bool::and_true_parts(node2.pure(), node2.total(), p2.left);
     let p3 = Bool::and_true_parts(node_output(node2).id.same(node_output(node).id), ids_avoid(node2.reads(), node_output(node).id) &&
         (live.only_at(node_output(node).id, node_output(node2).width) && live.covers(node_demands(node2, node_output(node2).width))), p2.right);
@@ -799,9 +1084,32 @@ theorem replace_sim(live: Live, known: Known, node, node2: Node,
             locals := LocalsAgree(words := rule_agrees(live, node, node2, a.locals.words, b.locals.words, new.left, same_out, p4.left, p5.left, p5.right,
                     agree.locals.words, holds), refs := agree.locals.refs),
             memory := agree.memory, io := agree.io);
-        j(sym(compute_step(node, blocks, a, old.left, old.right)), λ o _ => Related<Config>(config_agree(live), o, run_made(blocks, Some(Compute(node2)), b)),
+        j(sym(compute_step_at(node, blocks, a, pure, defined(a, held))), λ o _ => Related<Config>(config_agree(live), o, run_made(blocks, Some(Compute(node2)), b)),
             j(sym(compute_step(node2, blocks, b, new.left, new.right)), λ o _ => Related<Config>(config_agree(live), Some(computed(node, a)), o), here))
     }
+}
+
+theorem replace_sim(live: Live, known: Known, node, node2: Node,
+    holding: (blocks: Blocks) → (a: Config) → known.Holds(a) → NodeHolds(node.step(a.locals.words), node2), fits: rule_fits(live, node, node2) = True):
+    EditSim(live, known, Compute(node), Some(Compute(node2))) {
+    let p1 = Bool::and_true_parts(node.pure() && node.total(), new_fits(live, node, node2), fits);
+    let old = Bool::and_true_parts(node.pure(), node.total(), p1.left);
+    replace_sim_at(live, known, node, node2, old.left, λ a _ => node.total_defined_eq(a.locals.words, old.right), holding, p1.right)
+}
+
+// A node replaced by what a fact that computed it gives: a move from the
+// fact's output, or its constant.
+theorem reuse_sim(live: Live, known: Known, node, node2: Node, fact: Nat, pure: node.pure() = True, made: reuse_node(known.facts, node, fact) = Some(node2),
+    fits: new_fits(live, node, node2) = True): EditSim(live, known, Compute(node), Some(Compute(node2))) {
+    let w = node_output(node).width;
+    let out = node_output(node).id;
+    let c = Bool::then_some(!fact.same(out) && nodes_have(known.facts, node.with_output(fact)), Some(match const_of(known.facts, fact) {
+        None => Move(w, out, fact),
+        Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+    }), node2, made);
+    let has = (Bool::and_true_parts(!fact.same(out), nodes_have(known.facts, node.with_output(fact)), c.left)).right;
+    replace_sim_at(live, known, node, node2, pure, λ a held => reuse_defined(known.facts, node, fact, a.locals.words, held.left, has),
+        λ blocks a held => reuse_holds(known.facts, node, node2, fact, a.locals.words, held.left, pure, made), fits)
 }
 
 theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, rule: Nat, args: List<Nat>,
@@ -980,6 +1288,24 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
             Copy(_, _, _) => λ no => absurd(no),
             Alloc(_, _, _) => λ no => absurd(no),
         }),
+        Reuse(fact) => (match instr {
+            Compute(node) => λ h => {
+                let a = Option::and_then_some(reuse_node(known.facts, node, fact), λ (node2: Node) =>
+                    (node.pure() && new_fits(live, node, node2)).then(Some(Some(Compute(node2)))), made, h);
+                let c = Bool::then_some(node.pure() && new_fits(live, node, a.witness), Some(Some(Compute(a.witness))), made, a.proof.right);
+                let p = Bool::and_true_parts(node.pure(), new_fits(live, node, a.witness), c.left);
+                j(Option::some_inj(Some(Compute(a.witness)), made, c.right), λ m _ => EditSim(live, known, Compute(node), m),
+                    reuse_sim(live, known, node, a.witness, fact, p.left, a.proof.left, p.right))
+            },
+            Load(_, _, _, _) => λ no => absurd(no),
+            Store(_, _, _, _) => λ no => absurd(no),
+            LoadRef(_, _) => λ no => absurd(no),
+            StoreRef(_, _) => λ no => absurd(no),
+            Offset(_, _, _) => λ no => absurd(no),
+            Copy(_, _, _) => λ no => absurd(no),
+            Alloc(_, _, _) => λ no => absurd(no),
+        }),
+        Prune => λ no => absurd(no),
     })(h)
 }
 
@@ -1262,6 +1588,9 @@ fn replay_instrs(table: List<Rule>, live: Live, known: Known, instrs: List<Instr
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Fold => instr.edited(table, live, known, Fold).and_then(λ (made: Option<Instr>) =>
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Reuse(fact) => instr.edited(table, live, known, Reuse(fact)).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Prune => None,
                 DropStore => match instr {
                     Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
                         (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(
@@ -1314,6 +1643,9 @@ theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Fold => λ new h => edit_sound(table, live, known, instr, rest, Fold, later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Reuse(fact) => λ new h => edit_sound(table, live, known, instr, rest, Reuse(fact), later,
+                    λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Prune => λ new no => absurd(no),
                 DropStore => (match instr as λ i => (new: List<Instr>) → replay_instrs(table, live, known, Cons(i, rest), Cons(DropStore, later)) = Some(new) →
                         LeafSimFrom(live, known, Cons(i, rest), new) {
                     Store(bytes, view, place, value) => λ new h => {
@@ -1344,85 +1676,451 @@ theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (
 }
 
 // ---------------------------------------------------------------------------
+// Facts across regions
+
+// What is known after a leaf of the old run: each node's facts in turn.
+fn Known::through(self k: Known, instrs: List<Instr>) → Known {
+    match instrs { Nil => k, Cons(instr, rest) => k.after(instr).through(rest) }
+}
+
+theorem through_holds(blocks: Blocks, instrs: List<Instr>): (k: Known) → (a, a2: Config) → k.Holds(a) → run_instrs(blocks, instrs, a) = Some(a2) →
+    k.through(instrs).Holds(a2) {
+    match instrs {
+        Nil => λ k a a2 held h => j(Option::some_inj(a, a2, h), λ c _ => k.Holds(c), held),
+        Cons(instr, rest) => λ k a a2 held h => {
+            let x = Option::and_then_some(instr.step(blocks, a), λ (after: Config) => run_instrs(blocks, rest, after), a2, h);
+            through_holds(blocks, rest, k.after(instr), x.witness, a2, k.after_holds(instr, blocks, a, x.witness, held, x.proof.left), x.proof.right)
+        },
+    }
+}
+
+// In a branch's arm, its bit is known (FunctionIR's `bit_fact`).
+fn Known::when(self k: Known, condition: Nat, taken: Bool) → Known { Known(Cons(bit_fact(condition, taken), k.facts).take(facts_kept()), k.stored) }
+
+theorem Known::when_holds(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken):
+    k.when(condition, taken).Holds(c) {
+    ⟨nodes_hold_take(c.locals.words, Cons(bit_fact(condition, taken), k.facts), ⟨bit_fact_holds(c.locals.words, condition, taken, bit), held.left⟩, facts_kept()),
+     held.right⟩
+}
+
+// The bit the facts know a one-bit word has.
+fn Known::bit(self k: Known, condition: Nat) → Option<Bool> {
+    match nodes_have(k.facts, bit_fact(condition, True)) {
+        True => Some(True),
+        False => match nodes_have(k.facts, bit_fact(condition, False)) { True => Some(False), False => None },
+    }
+}
+
+theorem Known::bit_head(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), known: k.bit(condition) = Some(taken)):
+    c.locals.words(1, condition).head_bit() = taken {
+    let ws = c.locals.words;
+    (match nodes_have(k.facts, bit_fact(condition, True)) as λ v => nodes_have(k.facts, bit_fact(condition, True)) = v →
+            (match v { True => Some(True), False => match nodes_have(k.facts, bit_fact(condition, False)) { True => Some(False), False => None } }) = Some(taken) →
+            ws(1, condition).head_bit() = taken {
+        True => λ has e => j(Option::some_inj(True, taken, e), λ t _ => ws(1, condition).head_bit() = t,
+            bit_fact_head(ws, condition, True, nodes_have_holds(ws, bit_fact(condition, True), k.facts, held.left, has))),
+        False => λ _ => (match nodes_have(k.facts, bit_fact(condition, False)) as λ v => nodes_have(k.facts, bit_fact(condition, False)) = v →
+                (match v { True => Some(False), False => None }) = Some(taken) → ws(1, condition).head_bit() = taken {
+            True => λ has e => j(Option::some_inj(False, taken, e), λ t _ => ws(1, condition).head_bit() = t,
+                bit_fact_head(ws, condition, False, nodes_have_holds(ws, bit_fact(condition, False), k.facts, held.left, has))),
+            False => λ _ no => absurd(no),
+        })(refl),
+    })(refl, known)
+}
+
+// After a branch, what both arms know: the first arm's facts the second
+// has too, and the store both know.
+fn facts_in(facts, others: List<Node>) → List<Node> {
+    match facts { Nil => Nil, Cons(f, rest) => match nodes_have(others, f) { True => Cons(f, facts_in(rest, others)), False => facts_in(rest, others) } }
+}
+
+theorem facts_in_left(values: Valuation(), others: List<Node>, facts: List<Node>): NodesHold(values, facts) → NodesHold(values, facts_in(facts, others)) {
+    match facts {
+        Nil => λ _ => trivial,
+        Cons(f, rest) => λ held => (match nodes_have(others, f) as λ v =>
+                NodesHold(values, match v { True => Cons(f, facts_in(rest, others)), False => facts_in(rest, others) }) {
+            True => ⟨held.left, facts_in_left(values, others, rest, held.right)⟩,
+            False => facts_in_left(values, others, rest, held.right),
+        }),
+    }
+}
+
+theorem facts_in_right(values: Valuation(), others: List<Node>, held: NodesHold(values, others), facts: List<Node>): NodesHold(values, facts_in(facts, others)) {
+    match facts {
+        Nil => trivial,
+        Cons(f, rest) => (match nodes_have(others, f) as λ v => nodes_have(others, f) = v →
+                NodesHold(values, match v { True => Cons(f, facts_in(rest, others)), False => facts_in(rest, others) }) {
+            True => λ has => ⟨nodes_have_holds(values, f, others, held, has), facts_in_right(values, others, held, rest)⟩,
+            False => λ _ => facts_in_right(values, others, held, rest),
+        })(refl),
+    }
+}
+
+fn stored_meet(a, b: Option<Stored>) → Option<Stored> {
+    match a {
+        None => None,
+        Some(s) => match b { None => None, Some(t) => (s.place.same(t.place) && (s.value.same(t.value) && s.bytes.same(t.bytes))).then(Some(s)) },
+    }
+}
+
+theorem stored_meet_left(a, b: Option<Stored>, c: Config, held: StoredHolds(a, c)): StoredHolds(stored_meet(a, b), c) {
+    (match a as λ o => StoredHolds(o, c) → StoredHolds(stored_meet(o, b), c) {
+        None => λ _ => trivial,
+        Some(s) => λ h => match b as λ o2 => StoredHolds(stored_meet(Some(s), o2), c) {
+            None => trivial,
+            Some(t) => (match s.place.same(t.place) && (s.value.same(t.value) && s.bytes.same(t.bytes)) as λ v => StoredHolds(v.then(Some(s)), c) {
+                True => h,
+                False => trivial,
+            }),
+        },
+    })(held)
+}
+
+theorem stored_meet_right(a, b: Option<Stored>, c: Config, held: StoredHolds(b, c)): StoredHolds(stored_meet(a, b), c) {
+    match a as λ o => StoredHolds(stored_meet(o, b), c) {
+        None => trivial,
+        Some(s) => (match b as λ o2 => StoredHolds(o2, c) → StoredHolds(stored_meet(Some(s), o2), c) {
+            None => λ _ => trivial,
+            Some(t) => λ h => (match s.place.same(t.place) && (s.value.same(t.value) && s.bytes.same(t.bytes)) as λ v =>
+                    (s.place.same(t.place) && (s.value.same(t.value) && s.bytes.same(t.bytes))) = v → StoredHolds(v.then(Some(s)), c) {
+                True => λ all => {
+                    let p1 = Bool::and_true_parts(s.place.same(t.place), s.value.same(t.value) && s.bytes.same(t.bytes), all);
+                    let p2 = Bool::and_true_parts(s.value.same(t.value), s.bytes.same(t.bytes), p1.right);
+                    let ep: (s.place = t.place) = s.place.same_sound(t.place, p1.left);
+                    let ev: (s.value = t.value) = s.value.same_sound(t.value, p2.left);
+                    let eb: (s.bytes = t.bytes) = s.bytes.same_sound(t.bytes, p2.right);
+                    let h1: stored_at(c.locals.refs(s.place), c.memory, c.locals.words(8 * t.bytes, t.value).resize(64), t.bytes) =
+                        j(sym(ep), λ p _ => stored_at(c.locals.refs(p), c.memory, c.locals.words(8 * t.bytes, t.value).resize(64), t.bytes), h);
+                    let h2: stored_at(c.locals.refs(s.place), c.memory, c.locals.words(8 * t.bytes, s.value).resize(64), t.bytes) =
+                        j(sym(ev), λ v _ => stored_at(c.locals.refs(s.place), c.memory, c.locals.words(8 * t.bytes, v).resize(64), t.bytes), h1);
+                    j(sym(eb), λ n _ => stored_at(c.locals.refs(s.place), c.memory, c.locals.words(8 * n, s.value).resize(64), n), h2)
+                },
+                False => λ _ => trivial,
+            })(refl),
+        })(held),
+    }
+}
+
+fn Known::meet(self a: Known, b: Known) → Known { Known(facts_in(a.facts, b.facts), stored_meet(a.stored, b.stored)) }
+
+theorem Known::meet_left(self a: Known, b: Known, c: Config, held: a.Holds(c)): a.meet(b).Holds(c) {
+    ⟨facts_in_left(c.locals.words, b.facts, a.facts, held.left), stored_meet_left(a.stored, b.stored, c, held.right)⟩
+}
+
+theorem Known::meet_right(self a: Known, b: Known, c: Config, held: b.Holds(c)): a.meet(b).Holds(c) {
+    ⟨facts_in_right(c.locals.words, b.facts, held.left, a.facts), stored_meet_right(a.stored, b.stored, c, held.right)⟩
+}
+
+// ---------------------------------------------------------------------------
+// Regions replaced where facts are known
+
+// Runs that agree where read, the old one's facts known.
+fn agree_known(live: Live, k: Known) → Config → Config → Type { λ (a: Config) (b: Config) => ConfigAgree(live, a, b) ∧ k.Holds(a) }
+
+theorem ran_related_mono<T>(R, R2: T → T → Type, {a, b: Ran<T>}, rel: RanRelated<T>(R, a, b), f: (x, y: T) → R(x, y) → R2(x, y)): RanRelated<T>(R2, a, b) {
+    (match a as λ a0 => (b0: Ran<T>) → RanRelated<T>(R, a0, b0) → RanRelated<T>(R2, a0, b0) {
+        Done(x) => λ b0 => match b0 {
+            Done(y) => λ h => f(x, y, h),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(_) => λ never => false_elim(never),
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Exited(_, _) => λ b0 => match b0 {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ h => h,
+            Going(_) => λ never => false_elim(never),
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Going(_) => λ b0 => match b0 {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(_) => λ h => h,
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Stuck(_) => λ b0 => match b0 {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(_) => λ never => false_elim(never),
+            Stuck(_) => λ h => h,
+        },
+    })(b, rel)
+}
+
+// A leaf's runs related, and what the old run knows after it.
+theorem related_known(live: Live, k: Known, blocks: Blocks, instrs: List<Instr>, a: Config, o2: Option<Config>, held: k.Holds(a),
+    rel: Related<Config>(config_agree(live), run_instrs(blocks, instrs, a), o2)): Related<Config>(agree_known(live, k.through(instrs)), run_instrs(blocks, instrs, a), o2) {
+    (match run_instrs(blocks, instrs, a) as λ o => run_instrs(blocks, instrs, a) = o → Related<Config>(config_agree(live), o, o2) →
+            Related<Config>(agree_known(live, k.through(instrs)), o, o2) {
+        None => λ _ r => r,
+        Some(x) => λ e => match o2 as λ u => Related<Config>(config_agree(live), Some(x), u) → Related<Config>(agree_known(live, k.through(instrs)), Some(x), u) {
+            None => λ never => false_elim(never),
+            Some(_) => λ r => ⟨r, through_holds(blocks, instrs, k, a, x, held, e)⟩,
+        },
+    })(refl, rel)
+}
+
+// `new` is `old` with its leaves replaced by leaves that keep agreement
+// where `pre`, what is known of the old run where it starts, holds; a
+// branch whose bit the facts know may be replaced by the arm it takes.
+// `post` is what is known after it: a leaf's facts in turn, what both arms
+// of a branch know, and nothing after a call, a loop or a system call.
+fn Body::SimK(self old: Body, live: Live, pre: Known, new: Body, post: Known) → Type {
+    match old {
+        Leaf(instrs) => Exists<List<Instr>>(λ instrs2 => (new = Leaf(instrs2)) ∧ (LeafSimFrom(live, pre, instrs, instrs2) ∧ (post = pre.through(instrs)))),
+        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => Exists<Known>(λ mid => (new = Seq(first2, rest2)) ∧
+            (first.SimK(live, pre, first2, mid) ∧ rest.SimK(live, mid, rest2, post))))),
+        Branch(condition, yes, no) => Exists<Body>(λ yes2 => Exists<Body>(λ no2 => Exists<Known>(λ ky => Exists<Known>(λ kn =>
+                (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.SimK(live, pre.when(condition, True), yes2, ky) ∧
+                    (no.SimK(live, pre.when(condition, False), no2, kn) ∧ (post = ky.meet(kn))))))))) ∨
+            (((pre.bit(condition) = Some(True)) ∧ yes.SimK(live, pre, new, post)) ∨ ((pre.bit(condition) = Some(False)) ∧ no.SimK(live, pre, new, post))),
+        Call(callee, arguments, results) => ((new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True)) ∧ (post = Known::none()),
+        Loop(inputs, parameters, inner, exit, next, outputs) => Exists<Body>(λ inner2 => Exists<Known>(λ ki =>
+            (new = Loop(inputs, parameters, inner2, exit, next, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧ ((live.has(1, exit) = True) ∧
+                ((live.covers(word_views(next)) = True) ∧ (inner.SimK(live, Known::none(), inner2, ki) ∧ (post = Known::none()))))))),
+        Sys(call) => ((new = Sys(call)) ∧ (live.covers(call.demands()) = True)) ∧ (post = Known::none()),
+        Exit(status) => ((new = Exit(status)) ∧ (live.has(64, status) = True)) ∧ (post = Known::none()),
+    }
+}
+
+// Where the facts hold of the old run and the runs agree where read, the
+// regions run alike, and the facts after hold of the old run's end.
+theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2: Calls(), called: CallsAlike(calls, calls2)):
+    (pre: Known) → (new: Body) → (post: Known) → old.SimK(live, pre, new, post) → (fuel: Nat) → (a, b: Config) → pre.Holds(a) → ConfigAgree(live, a, b) →
+    RanRelated<Config>(agree_known(live, post), old.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) {
+    match old as λ o => (pre: Known) → (new: Body) → (post: Known) → o.SimK(live, pre, new, post) → (fuel: Nat) → (a, b: Config) → pre.Holds(a) →
+            ConfigAgree(live, a, b) → RanRelated<Config>(agree_known(live, post), o.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) {
+        Leaf(instrs) => λ pre new post s fuel a b held agree => {
+            let ⟨instrs2, e, leaf, ep⟩ = s;
+            let rel: Related<Config>(agree_known(live, pre.through(instrs)), run_instrs(blocks, instrs, a), run_instrs(blocks, instrs2, b)) =
+                related_known(live, pre, blocks, instrs, a, run_instrs(blocks, instrs2, b), held, leaf(blocks, a, b, held, agree));
+            j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Leaf(instrs), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Leaf(instrs), blocks, calls, fuel, a), Body::run(Leaf(instrs2), blocks, calls2, fuel, b)),
+                    ran_of_related(agree_known(live, pre.through(instrs)), agree.io, rel)))
+        },
+        Seq(first, rest) => λ pre new post s fuel a b held agree => {
+            let ⟨first2, rest2, mid, e, s1, s2⟩ = s;
+            j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ran_then(agree_known(live, mid), agree_known(live, post), first.run_simk(live, blocks, calls, calls2, called, pre, first2, mid, s1, fuel, a, b, held, agree),
+                    λ x y h => rest.run_simk(live, blocks, calls, calls2, called, mid, rest2, post, s2, fuel, x, y, h.right, h.left)))
+        },
+        Branch(condition, yes, no) => λ pre new post s fuel a b held agree => match s {
+            Inl(kept) => {
+                let ⟨yes2, no2, ky, kn, e, read, s1, s2, ep⟩ = kept;
+                let arms: RanRelated<Config>(agree_known(live, ky.meet(kn)),
+                        match a.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                        match a.locals.words(1, condition).head_bit() { True => yes2.run(blocks, calls2, fuel, b), False => no2.run(blocks, calls2, fuel, b) }) =
+                    (match a.locals.words(1, condition).head_bit() as λ t => a.locals.words(1, condition).head_bit() = t →
+                            RanRelated<Config>(agree_known(live, ky.meet(kn)), match t { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                                match t { True => yes2.run(blocks, calls2, fuel, b), False => no2.run(blocks, calls2, fuel, b) }) {
+                        True => λ bit => ran_related_mono(agree_known(live, ky), agree_known(live, ky.meet(kn)),
+                            yes.run_simk(live, blocks, calls, calls2, called, pre.when(condition, True), yes2, ky, s1, fuel, a, b,
+                                pre.when_holds(condition, True, a, held, bit), agree),
+                            λ x y h => ⟨h.left, ky.meet_left(kn, x, h.right)⟩),
+                        False => λ bit => ran_related_mono(agree_known(live, kn), agree_known(live, ky.meet(kn)),
+                            no.run_simk(live, blocks, calls, calls2, called, pre.when(condition, False), no2, kn, s2, fuel, a, b,
+                                pre.when_holds(condition, False, a, held, bit), agree),
+                            λ x y h => ⟨h.left, ky.meet_right(kn, x, h.right)⟩),
+                    })(refl);
+                let unfolded: RanRelated<Config>(agree_known(live, ky.meet(kn)),
+                        match a.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                        match b.locals.words(1, condition).head_bit() { True => yes2.run(blocks, calls2, fuel, b), False => no2.run(blocks, calls2, fuel, b) }) =
+                    rewrite(agree.locals.words(1, condition, read), arms);
+                j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Branch(condition, yes, no), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                    j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Branch(condition, yes, no), blocks, calls, fuel, a),
+                        Body::run(Branch(condition, yes2, no2), blocks, calls2, fuel, b)), unfolded))
+            },
+            Inr(pruned) => match pruned {
+                Inl(taken) => {
+                    let bit: (a.locals.words(1, condition).head_bit() = True) = pre.bit_head(condition, True, a, held, taken.left);
+                    let ran: RanRelated<Config>(agree_known(live, post), yes.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) =
+                        yes.run_simk(live, blocks, calls, calls2, called, pre, new, post, taken.right, fuel, a, b, held, agree);
+                    let goal: RanRelated<Config>(agree_known(live, post),
+                            match a.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                            new.run(blocks, calls2, fuel, b)) = rewrite(bit, ran);
+                    goal
+                },
+                Inr(taken) => {
+                    let bit: (a.locals.words(1, condition).head_bit() = False) = pre.bit_head(condition, False, a, held, taken.left);
+                    let ran: RanRelated<Config>(agree_known(live, post), no.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) =
+                        no.run_simk(live, blocks, calls, calls2, called, pre, new, post, taken.right, fuel, a, b, held, agree);
+                    let goal: RanRelated<Config>(agree_known(live, post),
+                            match a.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                            new.run(blocks, calls2, fuel, b)) = rewrite(bit, ran);
+                    goal
+                },
+            },
+        },
+        Call(callee, arguments, results) => λ pre new post s fuel a b held agree =>
+            j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Call(callee, arguments, results), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
+                ran_related_mono(config_agree(live), agree_known(live, Known::none()),
+                    Body::run_sim(Call(callee, arguments, results), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ pre new post s fuel a b held agree => {
+            let ⟨inner2, ki, e, inputs_read, exit_read, next_read, s1, ep⟩ = s;
+            let base: RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                    Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, b)) =
+                loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, exit, next, outputs,
+                    λ n x y h => ran_related_mono(agree_known(live, ki), config_agree(live),
+                        inner.run_simk(live, blocks, calls, calls2, called, Known::none(), inner2, ki, s1, n, x, y, Known::none_holds(x), h), λ x2 y2 h2 => h2.left),
+                    inputs_read, exit_read, next_read, fuel, a, b, agree);
+            j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                    n.run(blocks, calls2, fuel, b)),
+                j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                        Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, b)),
+                    ran_related_mono(config_agree(live), agree_known(live, Known::none()), base, λ x y h => ⟨h, Known::none_holds(x)⟩)))
+        },
+        Sys(call) => λ pre new post s fuel a b held agree =>
+            j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Sys(call), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
+                ran_related_mono(config_agree(live), agree_known(live, Known::none()),
+                    Body::run_sim(Sys(call), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
+        Exit(status) => λ pre new post s fuel a b held agree =>
+            j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Exit(status), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
+                ran_related_mono(config_agree(live), agree_known(live, Known::none()),
+                    Body::run_sim(Exit(status), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
+    }
+}
+
+// From the start of a routine, where nothing is known, the bodies run
+// alike.
+theorem Body::simk_runs_alike(self old: Body, live: Live, new: Body, post: Known, sim: old.SimK(live, Known::none(), new, post)): BodyRunsAlike(live, old, new) {
+    λ blocks calls calls2 called fuel a b agree => ran_related_mono(agree_known(live, post), config_agree(live),
+        old.run_simk(live, blocks, calls, calls2, called, Known::none(), new, post, sim, fuel, a, b, Known::none_holds(a), agree), λ x y h => h.left)
+}
+
+// ---------------------------------------------------------------------------
 // Regions, routines, programs
 
-// A body replayed, and the edits of the leaves after it.
-record Shaped { body: Body, leaves: List<List<Edit>> }
+// A body replayed, the edits of the leaves after it, and what is known of
+// the old run after it.
+record Shaped { body: Body, leaves: List<List<Edit>>, known: Known }
 
 fn next_edits(leaves: List<List<Edit>>) → List<Edit> { match leaves { Nil => Nil, Cons(edits, _) => edits } }
 
 fn rest_edits(leaves: List<List<Edit>>) → List<List<Edit>> { match leaves { Nil => Nil, Cons(_, rest) => rest } }
 
-// Each leaf, in order, takes the next edits (none past the plan's end); every
-// other part is kept, checked to read views that are read.
-fn replay_body(table: List<Rule>, live: Live, body: Body, leaves: List<List<Edit>>) → Option<Shaped> {
+// A branch's edits that ask for the arm its known bit takes.
+fn is_prune(edits: List<Edit>) → Bool { match edits { Nil => False, Cons(e, _) => match e { Prune => True, _ => False } } }
+
+// Each leaf, in order, takes the next edits (none past the plan's end),
+// knowing what is known of the old run where it starts; a branch takes
+// `[Prune]` first where it is replaced by the arm its known bit takes, and
+// that arm's edits then; every other part is kept, checked to read views
+// that are read.
+fn replay_body(table: List<Rule>, live: Live, known: Known, body: Body, leaves: List<List<Edit>>) → Option<Shaped> {
     match body {
-        Leaf(instrs) => replay_instrs(table, live, Known::none(), instrs, next_edits(leaves)).map(λ (new: List<Instr>) => Shaped(Leaf(new), rest_edits(leaves))),
-        Seq(first, rest) => replay_body(table, live, first, leaves).and_then(λ (s: Shaped) =>
-            replay_body(table, live, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves))),
-        Branch(condition, yes, no) => live.has(1, condition).then(replay_body(table, live, yes, leaves).and_then(λ (s: Shaped) =>
-            replay_body(table, live, no, s.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s.body, t.body), t.leaves)))),
-        Call(callee, arguments, results) => live.covers(word_views(arguments)).then(Some(Shaped(Call(callee, arguments, results), leaves))),
+        Leaf(instrs) => replay_instrs(table, live, known, instrs, next_edits(leaves)).map(λ (new: List<Instr>) =>
+            Shaped(Leaf(new), rest_edits(leaves), known.through(instrs))),
+        Seq(first, rest) => replay_body(table, live, known, first, leaves).and_then(λ (s: Shaped) =>
+            replay_body(table, live, s.known, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves, t.known))),
+        Branch(condition, yes, no) => match is_prune(next_edits(leaves)) {
+            True => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                False => replay_body(table, live, known, no, rest_edits(leaves)),
+            }),
+            False => live.has(1, condition).then(replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s: Shaped) =>
+                replay_body(table, live, known.when(condition, False), no, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Branch(condition, s.body, t.body), t.leaves, s.known.meet(t.known))))),
+        },
+        Call(callee, arguments, results) => live.covers(word_views(arguments)).then(Some(Shaped(Call(callee, arguments, results), leaves, Known::none()))),
         Loop(inputs, parameters, inner, exit, next, outputs) =>
-            (live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next)))).then(replay_body(table, live, inner, leaves).map(λ (s: Shaped) =>
-                Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves))),
-        Sys(call) => live.covers(call.demands()).then(Some(Shaped(Sys(call), leaves))),
-        Exit(status) => live.has(64, status).then(Some(Shaped(Exit(status), leaves))),
+            (live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next)))).then(
+                replay_body(table, live, Known::none(), inner, leaves).map(λ (s: Shaped) =>
+                    Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves, Known::none()))),
+        Sys(call) => live.covers(call.demands()).then(Some(Shaped(Sys(call), leaves, Known::none()))),
+        Exit(status) => live.has(64, status).then(Some(Shaped(Exit(status), leaves, Known::none()))),
     }
 }
 
 theorem shaped_body(x, s: Shaped, e: x = s): s.body = x.body { cong_fn(λ (y: Shaped) => y.body, sym(e)) }
 
-theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (leaves: List<List<Edit>>) → (s: Shaped) →
-    replay_body(table, live, body, leaves) = Some(s) → body.Sim(live, s.body) {
+theorem shaped_known(x, s: Shaped, e: x = s): s.known = x.known { cong_fn(λ (y: Shaped) => y.known, sym(e)) }
+
+theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Known) → (leaves: List<List<Edit>>) → (s: Shaped) →
+    replay_body(table, live, known, body, leaves) = Some(s) → body.SimK(live, known, s.body, s.known) {
     match body {
-        Leaf(instrs) => λ leaves s h => {
-            let x = map_some_parts(replay_instrs(table, live, Known::none(), instrs, next_edits(leaves)), λ (new: List<Instr>) => Shaped(Leaf(new), rest_edits(leaves)),
-                s, h);
-            let sim = replay_instrs_sound(table, live, next_edits(leaves), Known::none(), instrs, x.witness, x.proof.left);
-            Exists(x.witness, ⟨shaped_body(Shaped(Leaf(x.witness), rest_edits(leaves)), s, x.proof.right),
-                λ blocks a b agree => sim(blocks, a, b, Known::none_holds(a), agree)⟩)
+        Leaf(instrs) => λ known leaves s h => {
+            let x = map_some_parts(replay_instrs(table, live, known, instrs, next_edits(leaves)), λ (new: List<Instr>) =>
+                Shaped(Leaf(new), rest_edits(leaves), known.through(instrs)), s, h);
+            let sim = replay_instrs_sound(table, live, next_edits(leaves), known, instrs, x.witness, x.proof.left);
+            Exists(x.witness, ⟨shaped_body(Shaped(Leaf(x.witness), rest_edits(leaves), known.through(instrs)), s, x.proof.right),
+                ⟨sim, shaped_known(Shaped(Leaf(x.witness), rest_edits(leaves), known.through(instrs)), s, x.proof.right)⟩⟩)
         },
-        Seq(first, rest) => λ leaves s h => {
-            let x = Option::and_then_some(replay_body(table, live, first, leaves), λ (s1: Shaped) =>
-                replay_body(table, live, rest, s1.leaves).map(λ (t: Shaped) => Shaped(Seq(s1.body, t.body), t.leaves)), s, h);
-            let y = map_some_parts(replay_body(table, live, rest, x.witness.leaves), λ (t: Shaped) => Shaped(Seq(x.witness.body, t.body), t.leaves), s, x.proof.right);
-            Exists(x.witness.body, Exists(y.witness.body, ⟨Inl(shaped_body(Shaped(Seq(x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right)),
-                ⟨replay_body_sound(table, live, first, leaves, x.witness, x.proof.left),
-                 replay_body_sound(table, live, rest, x.witness.leaves, y.witness, y.proof.left)⟩⟩))
+        Seq(first, rest) => λ known leaves s h => {
+            let x = Option::and_then_some(replay_body(table, live, known, first, leaves), λ (s1: Shaped) =>
+                replay_body(table, live, s1.known, rest, s1.leaves).map(λ (t: Shaped) => Shaped(Seq(s1.body, t.body), t.leaves, t.known)), s, h);
+            let y = map_some_parts(replay_body(table, live, x.witness.known, rest, x.witness.leaves), λ (t: Shaped) =>
+                Shaped(Seq(x.witness.body, t.body), t.leaves, t.known), s, x.proof.right);
+            let whole = Shaped(Seq(x.witness.body, y.witness.body), y.witness.leaves, y.witness.known);
+            Exists(x.witness.body, Exists(y.witness.body, Exists(x.witness.known, ⟨shaped_body(whole, s, y.proof.right),
+                ⟨replay_body_sound(table, live, first, known, leaves, x.witness, x.proof.left),
+                 j(sym(shaped_known(whole, s, y.proof.right)), λ k _ => rest.SimK(live, x.witness.known, y.witness.body, k),
+                    replay_body_sound(table, live, rest, x.witness.known, x.witness.leaves, y.witness, y.proof.left))⟩⟩)))
         },
-        Branch(condition, yes, no) => λ leaves s h => {
-            let c = Bool::then_some(live.has(1, condition), replay_body(table, live, yes, leaves).and_then(λ (s1: Shaped) =>
-                replay_body(table, live, no, s1.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s1.body, t.body), t.leaves))), s, h);
-            let x = Option::and_then_some(replay_body(table, live, yes, leaves), λ (s1: Shaped) =>
-                replay_body(table, live, no, s1.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s1.body, t.body), t.leaves)), s, c.right);
-            let y = map_some_parts(replay_body(table, live, no, x.witness.leaves), λ (t: Shaped) => Shaped(Branch(condition, x.witness.body, t.body), t.leaves), s,
-                x.proof.right);
-            Exists(x.witness.body, Exists(y.witness.body, ⟨shaped_body(Shaped(Branch(condition, x.witness.body, y.witness.body), y.witness.leaves), s, y.proof.right),
-                ⟨c.left, ⟨replay_body_sound(table, live, yes, leaves, x.witness, x.proof.left),
-                    replay_body_sound(table, live, no, x.witness.leaves, y.witness, y.proof.left)⟩⟩⟩))
+        Branch(condition, yes, no) => λ known leaves s h => (match is_prune(next_edits(leaves)) as λ v => (match v {
+                True => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                    False => replay_body(table, live, known, no, rest_edits(leaves)),
+                }),
+                False => live.has(1, condition).then(replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s1: Shaped) =>
+                    replay_body(table, live, known.when(condition, False), no, s1.leaves).map(λ (t: Shaped) =>
+                        Shaped(Branch(condition, s1.body, t.body), t.leaves, s1.known.meet(t.known))))),
+            }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
+            True => λ h2 => {
+                let x = Option::and_then_some(known.bit(condition), λ (taken: Bool) => match taken {
+                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                    False => replay_body(table, live, known, no, rest_edits(leaves)),
+                }, s, h2);
+                (match x.witness as λ t => known.bit(condition) = Some(t) → (match t {
+                        True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                        False => replay_body(table, live, known, no, rest_edits(leaves)),
+                    }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
+                    True => λ bit r => Inr(Inl(⟨bit, replay_body_sound(table, live, yes, known, rest_edits(leaves), s, r)⟩)),
+                    False => λ bit r => Inr(Inr(⟨bit, replay_body_sound(table, live, no, known, rest_edits(leaves), s, r)⟩)),
+                })(x.proof.left, x.proof.right)
+            },
+            False => λ h2 => {
+                let c = Bool::then_some(live.has(1, condition), replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s1: Shaped) =>
+                    replay_body(table, live, known.when(condition, False), no, s1.leaves).map(λ (t: Shaped) =>
+                        Shaped(Branch(condition, s1.body, t.body), t.leaves, s1.known.meet(t.known)))), s, h2);
+                let x = Option::and_then_some(replay_body(table, live, known.when(condition, True), yes, leaves), λ (s1: Shaped) =>
+                    replay_body(table, live, known.when(condition, False), no, s1.leaves).map(λ (t: Shaped) =>
+                        Shaped(Branch(condition, s1.body, t.body), t.leaves, s1.known.meet(t.known))), s, c.right);
+                let y = map_some_parts(replay_body(table, live, known.when(condition, False), no, x.witness.leaves), λ (t: Shaped) =>
+                    Shaped(Branch(condition, x.witness.body, t.body), t.leaves, x.witness.known.meet(t.known)), s, x.proof.right);
+                let whole = Shaped(Branch(condition, x.witness.body, y.witness.body), y.witness.leaves, x.witness.known.meet(y.witness.known));
+                Inl(Exists(x.witness.body, Exists(y.witness.body, Exists(x.witness.known, Exists(y.witness.known, ⟨shaped_body(whole, s, y.proof.right),
+                    ⟨c.left, ⟨replay_body_sound(table, live, yes, known.when(condition, True), leaves, x.witness, x.proof.left),
+                        ⟨replay_body_sound(table, live, no, known.when(condition, False), x.witness.leaves, y.witness, y.proof.left),
+                         shaped_known(whole, s, y.proof.right)⟩⟩⟩⟩)))))
+            },
+        })(h),
+        Call(callee, arguments, results) => λ known leaves s h => {
+            let c = Bool::then_some(live.covers(word_views(arguments)), Some(Shaped(Call(callee, arguments, results), leaves, Known::none())), s, h);
+            let e = Option::some_inj(Shaped(Call(callee, arguments, results), leaves, Known::none()), s, c.right);
+            ⟨⟨shaped_body(Shaped(Call(callee, arguments, results), leaves, Known::none()), s, e), c.left⟩,
+             shaped_known(Shaped(Call(callee, arguments, results), leaves, Known::none()), s, e)⟩
         },
-        Call(callee, arguments, results) => λ leaves s h => {
-            let c = Bool::then_some(live.covers(word_views(arguments)), Some(Shaped(Call(callee, arguments, results), leaves)), s, h);
-            ⟨shaped_body(Shaped(Call(callee, arguments, results), leaves), s, Option::some_inj(Shaped(Call(callee, arguments, results), leaves), s, c.right)), c.left⟩
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ leaves s h => {
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ known leaves s h => {
             let c = Bool::then_some(live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next))),
-                replay_body(table, live, inner, leaves).map(λ (s1: Shaped) => Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves)), s, h);
+                replay_body(table, live, Known::none(), inner, leaves).map(λ (s1: Shaped) =>
+                    Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves, Known::none())), s, h);
             let p1 = Bool::and_true_parts(live.covers(word_views(inputs)), live.has(1, exit) && live.covers(word_views(next)), c.left);
             let p2 = Bool::and_true_parts(live.has(1, exit), live.covers(word_views(next)), p1.right);
-            let x = map_some_parts(replay_body(table, live, inner, leaves), λ (s1: Shaped) => Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves),
-                s, c.right);
-            Exists(x.witness.body, ⟨shaped_body(Shaped(Loop(inputs, parameters, x.witness.body, exit, next, outputs), x.witness.leaves), s, x.proof.right),
-                ⟨p1.left, ⟨p2.left, ⟨p2.right, replay_body_sound(table, live, inner, leaves, x.witness, x.proof.left)⟩⟩⟩⟩)
+            let x = map_some_parts(replay_body(table, live, Known::none(), inner, leaves), λ (s1: Shaped) =>
+                Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves, Known::none()), s, c.right);
+            let whole = Shaped(Loop(inputs, parameters, x.witness.body, exit, next, outputs), x.witness.leaves, Known::none());
+            Exists(x.witness.body, Exists(x.witness.known, ⟨shaped_body(whole, s, x.proof.right),
+                ⟨p1.left, ⟨p2.left, ⟨p2.right, ⟨replay_body_sound(table, live, inner, Known::none(), leaves, x.witness, x.proof.left),
+                    shaped_known(whole, s, x.proof.right)⟩⟩⟩⟩⟩))
         },
-        Sys(call) => λ leaves s h => {
-            let c = Bool::then_some(live.covers(call.demands()), Some(Shaped(Sys(call), leaves)), s, h);
-            ⟨shaped_body(Shaped(Sys(call), leaves), s, Option::some_inj(Shaped(Sys(call), leaves), s, c.right)), c.left⟩
+        Sys(call) => λ known leaves s h => {
+            let c = Bool::then_some(live.covers(call.demands()), Some(Shaped(Sys(call), leaves, Known::none())), s, h);
+            let e = Option::some_inj(Shaped(Sys(call), leaves, Known::none()), s, c.right);
+            ⟨⟨shaped_body(Shaped(Sys(call), leaves, Known::none()), s, e), c.left⟩, shaped_known(Shaped(Sys(call), leaves, Known::none()), s, e)⟩
         },
-        Exit(status) => λ leaves s h => {
-            let c = Bool::then_some(live.has(64, status), Some(Shaped(Exit(status), leaves)), s, h);
-            ⟨shaped_body(Shaped(Exit(status), leaves), s, Option::some_inj(Shaped(Exit(status), leaves), s, c.right)), c.left⟩
+        Exit(status) => λ known leaves s h => {
+            let c = Bool::then_some(live.has(64, status), Some(Shaped(Exit(status), leaves, Known::none())), s, h);
+            let e = Option::some_inj(Shaped(Exit(status), leaves, Known::none()), s, c.right);
+            ⟨⟨shaped_body(Shaped(Exit(status), leaves, Known::none()), s, e), c.left⟩, shaped_known(Shaped(Exit(status), leaves, Known::none()), s, e)⟩
         },
     }
 }
@@ -1431,14 +2129,17 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (leaves: L
 record RoutinePlan { live: Live, leaves: List<List<Edit>> }
 
 fn replay_routine(table: List<Rule>, r: Routine, plan: RoutinePlan) → Option<Routine> {
-    plan.live.covers(word_views(r.results)).then(replay_body(table, plan.live, r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)))
+    plan.live.covers(word_views(r.results)).then(replay_body(table, plan.live, Known::none(), r.body, plan.leaves).map(λ (s: Shaped) =>
+        Routine(r.parameters, s.body, r.results)))
 }
 
 theorem replay_routine_sound(table: List<Rule>, r: Routine, plan: RoutinePlan, new: Routine, h: replay_routine(table, r, plan) = Some(new)): r.Sim(new) {
     let c = Bool::then_some(plan.live.covers(word_views(r.results)),
-        replay_body(table, plan.live, r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)), new, h);
-    let x = map_some_parts(replay_body(table, plan.live, r.body, plan.leaves), λ (s: Shaped) => Routine(r.parameters, s.body, r.results), new, c.right);
-    Exists(plan.live, Exists(x.witness.body, ⟨sym(x.proof.right), ⟨c.left, replay_body_sound(table, plan.live, r.body, plan.leaves, x.witness, x.proof.left)⟩⟩))
+        replay_body(table, plan.live, Known::none(), r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)), new, h);
+    let x = map_some_parts(replay_body(table, plan.live, Known::none(), r.body, plan.leaves), λ (s: Shaped) => Routine(r.parameters, s.body, r.results), new, c.right);
+    Exists(plan.live, Exists(x.witness.body, ⟨sym(x.proof.right), ⟨c.left,
+        r.body.simk_runs_alike(plan.live, x.witness.body, x.witness.known,
+            replay_body_sound(table, plan.live, r.body, Known::none(), plan.leaves, x.witness, x.proof.left))⟩⟩))
 }
 
 // A plan per routine, in order.

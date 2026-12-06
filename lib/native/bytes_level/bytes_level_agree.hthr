@@ -948,13 +948,54 @@ theorem seq_merge_run(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: N
     }
 }
 
+// A sequence whose first part is a sequence, as the sequence of its parts
+// in turn, its last part's leaf run as one with a leaf after
+// (`seq_merge`): a placed body nests its sequences either way, and a leaf
+// that ends one and a leaf that starts the next are one leaf here.
+fn seq_join(first, rest: Body) → Body {
+    match first {
+        Leaf(_) => seq_merge(first, rest),
+        Seq(a, b) => Seq(a, seq_join(b, rest)),
+        Branch(_, _, _) => Seq(first, rest),
+        Call(_, _, _) => Seq(first, rest),
+        Loop(_, _, _, _, _, _) => Seq(first, rest),
+        Sys(_) => Seq(first, rest),
+        Exit(_) => Seq(first, rest),
+    }
+}
+
+theorem Ran::then_assoc<A, B, C>(r: Ran<A>, k: A → Ran<B>, k2: B → Ran<C>): r.then(k).then(k2) = r.then(λ (x: A) => k(x).then(k2)) {
+    match r { Done(_) => refl, Exited(_, _) => refl, Going(_) => refl, Stuck(_) => refl }
+}
+
+theorem Ran::then_cong<A, B>(r: Ran<A>, k, k2: A → Ran<B>, each: (x: A) → k(x) = k2(x)): r.then(k) = r.then(k2) {
+    match r { Done(x) => each(x), Exited(_, _) => refl, Going(_) => refl, Stuck(_) => refl }
+}
+
+theorem seq_join_run(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Nat): (c: Config) →
+    seq_join(first, rest).run(blocks, calls, fuel, c) = Body::run(Seq(first, rest), blocks, calls, fuel, c) {
+    match first {
+        Leaf(a) => λ c => seq_merge_run(Leaf(a), rest, blocks, calls, fuel, c),
+        Seq(a, b) => λ c => trans(Ran::then_cong(a.run(blocks, calls, fuel, c), λ (m: Config) => seq_join(b, rest).run(blocks, calls, fuel, m),
+                λ (m: Config) => b.run(blocks, calls, fuel, m).then(λ (n: Config) => rest.run(blocks, calls, fuel, n)),
+                λ m => seq_join_run(b, rest, blocks, calls, fuel, m)),
+            sym(Ran::then_assoc(a.run(blocks, calls, fuel, c), λ (m: Config) => b.run(blocks, calls, fuel, m), λ (n: Config) => rest.run(blocks, calls, fuel, n)))),
+        Branch(_, _, _) => λ c => refl,
+        Call(_, _, _) => λ c => refl,
+        Loop(_, _, _, _, _, _) => λ c => refl,
+        Sys(_) => λ c => refl,
+        Exit(_) => λ c => refl,
+    }
+}
+
 // `new` is `old` with its leaves replaced by leaves that keep agreement,
 // and every other part reads views that are read; a part in sequence may
-// have its leaf run as one with the leaf after it (`seq_merge`).
+// be joined to the part after it (`seq_join`: its sequences in turn, a
+// leaf run as one with the leaf after it).
 fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
     match old {
         Leaf(instrs) => Exists<List<Instr>>(λ instrs2 => (new = Leaf(instrs2)) ∧ LeafSim(live, instrs, instrs2)),
-        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => ((new = Seq(first2, rest2)) ∨ (new = seq_merge(first2, rest2))) ∧
+        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => ((new = Seq(first2, rest2)) ∨ (new = seq_join(first2, rest2))) ∧
             (first.Sim(live, first2) ∧ rest.Sim(live, rest2)))),
         Branch(condition, yes, no) => Exists<Body>(λ yes2 => Exists<Body>(λ no2 =>
             (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.Sim(live, yes2) ∧ no.Sim(live, no2))))),
@@ -970,6 +1011,26 @@ fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
 // Two tables of calls that answer alike.
 fn CallsAlike(calls, calls2: Calls()) → Type {
     (f: Nat) → (args: List<Value>) → (m: Heap) → (io: Io) → RanRelated<Answer>(answer_same(), calls(f, args, m, io), calls2(f, args, m, io))
+}
+
+// A loop whose passes run alike runs alike.
+theorem loop_alike(live: Live, blocks: Blocks, calls, calls2: Calls(), inputs, parameters: List<Typed>, inner, inner2: Body, exit: Nat, next, outputs: List<Typed>,
+    steps: StepsAgree(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass)),
+    inputs_read: live.covers(word_views(inputs)) = True, exit_read: live.has(1, exit) = True, next_read: live.covers(word_views(next)) = True,
+    fuel: Nat, a, b: Config, agree: ConfigAgree(live, a, b)):
+    RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+        Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, b)) {
+    ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+            Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, c)), agree,
+        ran_of_same_then(config_agree(live), read_values_agree(live, inputs, a.locals, b.locals, agree.locals, inputs_read), refl, λ state =>
+            ran_then(ended_same(), config_agree(live),
+                loop_run_agrees(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass),
+                    steps, parameters, exit, next, exit_read, next_read, fuel, state, a.memory, a.io),
+                λ end end2 (h: end2 = end) => j(sym(h), λ x _ => RanRelated<Config>(config_agree(live),
+                        Ran::of(bind_values(outputs, end.state, a.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))),
+                        Ran::of(bind_values(outputs, x.state, b.locals), x.io).then(λ (l: Locals) => Done(Config(l, x.memory, x.io)))),
+                    ran_of_then(locals_agree(live), config_agree(live), bind_values_agree(live, outputs, end.state, a.locals, b.locals, agree.locals), refl,
+                        λ l l2 hl => ConfigAgree(locals := hl, memory := refl, io := refl))))))
 }
 
 theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2: Calls(), called: CallsAlike(calls, calls2)):
@@ -991,7 +1052,7 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
                 Inl(e1) => j(sym(e1), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
                     both),
                 Inr(e2) => j(sym(e2), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
-                    j(sym(seq_merge_run(first2, rest2, blocks, calls2, fuel, b)), λ r _ => RanRelated<Config>(config_agree(live),
+                    j(sym(seq_join_run(first2, rest2, blocks, calls2, fuel, b)), λ r _ => RanRelated<Config>(config_agree(live),
                         Body::run(Seq(first, rest), blocks, calls, fuel, a), r), both)),
             }
         },
@@ -1021,18 +1082,8 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
             let ⟨inner2, e, inputs_read, exit_read, next_read, s1⟩ = s;
             j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
                     n.run(blocks, calls2, fuel, b)),
-                ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
-                        Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, c)), agree,
-                    ran_of_same_then(config_agree(live), read_values_agree(live, inputs, a.locals, b.locals, agree.locals, inputs_read), refl, λ state =>
-                        ran_then(ended_same(), config_agree(live),
-                            loop_run_agrees(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass),
-                                λ n x y h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h),
-                                parameters, exit, next, exit_read, next_read, fuel, state, a.memory, a.io),
-                            λ end end2 (h: end2 = end) => j(sym(h), λ x _ => RanRelated<Config>(config_agree(live),
-                                    Ran::of(bind_values(outputs, end.state, a.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))),
-                                    Ran::of(bind_values(outputs, x.state, b.locals), x.io).then(λ (l: Locals) => Done(Config(l, x.memory, x.io)))),
-                                ran_of_then(locals_agree(live), config_agree(live), bind_values_agree(live, outputs, end.state, a.locals, b.locals, agree.locals), refl,
-                                    λ l l2 hl => ConfigAgree(locals := hl, memory := refl, io := refl)))))))
+                loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, exit, next, outputs,
+                    λ n x y h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h), inputs_read, exit_read, next_read, fuel, a, b, agree))
         },
         Sys(call) => λ new s fuel a b agree =>
             j(sym(s.left), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Sys(call), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
@@ -1047,11 +1098,25 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
 // ---------------------------------------------------------------------------
 // Routines and programs
 
-// `new` is `old` with its body's leaves replaced, at views closed for it
-// that its results' words are among.
+// Two bodies that run alike from configurations that agree at `live`:
+// what a routine's body is asked (`Routine::Sim`). `Body::Sim` gives it
+// (`Body::runs_alike`); a move that reshapes a region (a branch whose bit
+// is known, a loop with state of its own) proves it directly
+// (bytes_level_replay).
+fn BodyRunsAlike(live: Live, old, new: Body) → Type {
+    (blocks: Blocks) → (calls, calls2: Calls()) → CallsAlike(calls, calls2) → (fuel: Nat) → (a, b: Config) → ConfigAgree(live, a, b) →
+        RanRelated<Config>(config_agree(live), old.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b))
+}
+
+theorem Body::runs_alike(self old: Body, live: Live, new: Body, sim: old.Sim(live, new)): BodyRunsAlike(live, old, new) {
+    λ blocks calls calls2 called fuel a b agree => old.run_sim(live, blocks, calls, calls2, called, new, sim, fuel, a, b, agree)
+}
+
+// `new` is `old` with a body that runs as its own does, at views closed for
+// it that its results' words are among.
 fn Routine::Sim(self old: Routine, new: Routine) → Type {
     Exists<Live>(λ live => Exists<Body>(λ body => (new = Routine(old.parameters, body, old.results)) ∧
-        ((live.covers(word_views(old.results)) = True) ∧ old.body.Sim(live, body))))
+        ((live.covers(word_views(old.results)) = True) ∧ BodyRunsAlike(live, old.body, body))))
 }
 
 fn routine_sim() → Routine → Routine → Type { λ (a: Routine) (b: Routine) => a.Sim(b) }
@@ -1086,7 +1151,7 @@ theorem Routine::call_sim(self old: Routine, new: Routine, sim: old.Sim(new), bl
     j(sym(e), λ n _ => RanRelated<Answer>(answer_same(), old.call(blocks, calls, fuel, args, heap, io), n.call(blocks, calls2, fuel, args, heap, io)),
         ran_of_same_then(answer_same(), refl, refl, λ l =>
             ran_then(config_agree(live), answer_same(),
-                old.body.run_sim(live, blocks, calls, calls2, called, body, s, fuel, Config(l, heap, io), Config(l, heap, io), ConfigAgree::same(live, Config(l, heap, io))),
+                s(blocks, calls, calls2, called, fuel, Config(l, heap, io), Config(l, heap, io), ConfigAgree::same(live, Config(l, heap, io))),
                 λ after after2 h => ran_of_same_then(answer_same(), read_values_agree(live, old.results, after.locals, after2.locals, h.locals, results_read), h.io,
                     λ words => rewrite(h.memory, h.io, refl)))))
 }
