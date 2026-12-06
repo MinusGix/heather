@@ -42,6 +42,7 @@ const MODULES: &[(&str, &str)] = &[
     // A wide load's word is its bytes read little-endian (`bitvec_bytes`).
     ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
     ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
+    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
     ("bitvec_bytes", include_str!("../../../lib/std/bitvec/bitvec_bytes.hthr")),
     ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
     // The operations a node applies (`function_ir_operation`), whose meanings include

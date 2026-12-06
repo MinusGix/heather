@@ -148,7 +148,8 @@ theorem Node::value_reads(self node: Node, a, b: Valuation(), w: Nat, pure: node
 // A node that requires nothing meets its requirement anywhere.
 theorem Node::total_defined_eq(self node: Node, values: Valuation(), total: node.total() = True): node.defined(values) = True {
     (match node as λ n => n.total() = True → n.defined(values) = True {
-        Apply(op, _, _, _, _) => match op { Mul => λ _ => refl, ShlBy => λ _ => refl, ShrBy => λ _ => refl, UDiv => λ no => absurd(no), URem => λ no => absurd(no) },
+        Apply(op, _, _, _, _) => match op { Mul => λ _ => refl, ShlBy => λ _ => refl, ShrBy => λ _ => refl, UDiv => λ no => absurd(no), URem => λ no => absurd(no),
+            Ctz => λ _ => refl, Clz => λ _ => refl, Popcount => λ _ => refl },
         _ => λ _ => refl,
     })(total)
 }

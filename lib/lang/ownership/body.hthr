@@ -46,6 +46,7 @@ import list;
 import bitvec;
 import bitvec_rotate;
 import bitvec_div;
+import bitvec_count;
 import span_set;
 import store;
 import atom;
@@ -69,8 +70,10 @@ inductive Mode { Reading, Writing }
 // the quotient is all ones and the remainder the dividend
 // (`BitVec::udiv_zero`, `BitVec::urem_zero`; at a natural, `Nat::div`'s
 // zero and the dividend), and placement guards the divide so the machine's
-// never sees a zero divisor (`Prim::nodes`).
-inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat), PUDiv, PURem }
+// never sees a zero divisor (`Prim::nodes`). The counts `ctz`, `clz` and
+// `popcount` read their first operand alone, as a shift does, and are total
+// as TZCNT, LZCNT and POPCNT are: zero has the width's zeros.
+inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat), PUDiv, PURem, PCtz, PClz, PPopcount }
 
 // A world statement (docs/language/ownership-design.md §3.4): the bytes
 // level's `read`, `write` and `exit` (bytes_level's `SysCall` and `Exit`).
@@ -264,6 +267,9 @@ fn Nat::prim(op: Prim, x, y: Nat) → Nat {
         // A natural has no width to rotate within.
         PRotr(k) => x.div(2.pow(k)),
         PUDiv => x.div(y), PURem => x.mod(y),
+        // A natural has no width to count within; the reflector refuses
+        // the counts there, and these are only what a natural would read.
+        PCtz => Nat::trailing_zeros_in(x, x), PClz => 0, PPopcount => Nat::count_ones_in(x, x),
     }
 }
 
@@ -273,6 +279,7 @@ fn BitVec::prim({n: Nat}, op: Prim, x, y: BitVec(n)) → BitVec(n) {
         PAnd => x.band(y), POr => x.bor(y), PXor => x.bxor(y),
         PShl(k) => x.shift_left(k), PShr(k) => x.shift_right(k), PRotr(k) => x.rotr(k),
         PUDiv => x.udiv(y), PURem => x.urem(y),
+        PCtz => x.ctz(), PClz => x.clz(), PPopcount => x.popcount(),
     }
 }
 

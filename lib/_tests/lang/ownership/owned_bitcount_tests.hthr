@@ -1,0 +1,105 @@
+// Bit counts in `owned fn`s: `x.ctz()`, `x.clz()` and `x.popcount()`
+// reflect to `PCtz`, `PClz` and `PPopcount`, placement computes them on
+// the 64-bit view (a marker bit for a narrow `ctz`, the extension's zeros
+// subtracted for a narrow `clz`) and settles, and the bytes level's run
+// answers Heather's counts, zero included (the width, the width, none).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_count;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+owned fn tz(a: u64) → u64 { a.ctz() }
+
+owned fn lz(a: u64) → u64 { a.clz() }
+
+owned fn ones(a: u64) → u64 { a.popcount() }
+
+// Narrow: held zero-extended, counted at 64 bits and settled.
+owned fn tz8(a: u8) → u8 { a.ctz() }
+
+owned fn lz16(a: u16) → u16 { a.clz() }
+
+owned fn tz32(a: u32) → u32 { a.ctz() }
+
+owned fn ones32(a: u32) → u32 { a.popcount() }
+
+// SWAR: the index of the first zero byte of a word, 8 where none is (the
+// lowest set bit of the zero-byte mask is in the first zero byte).
+owned fn first_zero_byte(x: u64) → u64 {
+    ((x - 0x0101010101010101) & x.complement() & 0x8080808080808080).ctz() >> 3
+}
+
+theorem tz_ir(): tz::ir.body = Do(Stmt::Op(PCtz, Arg(0), Arg(0)), Ret([Var::Loc(0)])) { refl }
+theorem lz_ir(): lz::ir.body = Do(Stmt::Op(PClz, Arg(0), Arg(0)), Ret([Var::Loc(0)])) { refl }
+theorem ones_ir(): ones::ir.body = Do(Stmt::Op(PPopcount, Arg(0), Arg(0)), Ret([Var::Loc(0)])) { refl }
+
+theorem tz_checked(): owned::check_ok(tz::schema, tz::ir) = True { tz::checked }
+theorem tz_placed(): owned::place_ok(tz::schema, tz::ir) = True { tz::placed }
+theorem lz_placed(): owned::place_ok(lz::schema, lz::ir) = True { lz::placed }
+theorem ones_placed(): owned::place_ok(ones::schema, ones::ir) = True { ones::placed }
+theorem tz8_placed(): owned::place_ok(tz8::schema, tz8::ir) = True { tz8::placed }
+theorem lz16_placed(): owned::place_ok(lz16::schema, lz16::ir) = True { lz16::placed }
+theorem tz32_placed(): owned::place_ok(tz32::schema, tz32::ir) = True { tz32::placed }
+theorem ones32_placed(): owned::place_ok(ones32::schema, ones32::ir) = True { ones32::placed }
+theorem first_zero_byte_placed(): owned::place_ok(first_zero_byte::schema, first_zero_byte::ir) = True { first_zero_byte::placed }
+
+// The bytes level's run.
+theorem tz_runs(): runs(tz::schema, [tz::ir], 8, [word(0x00ff000001000000)]) = answers(24) { refl }
+theorem tz_zero(): runs(tz::schema, [tz::ir], 8, [word(0)]) = answers(64) { refl }
+theorem lz_runs(): runs(lz::schema, [lz::ir], 8, [word(0x00000f0000000001)]) = answers(20) { refl }
+theorem lz_zero(): runs(lz::schema, [lz::ir], 8, [word(0)]) = answers(64) { refl }
+theorem ones_runs(): runs(ones::schema, [ones::ir], 8, [word(0x0123456789abcdef)]) = answers(32) { refl }
+theorem ones_all(): runs(ones::schema, [ones::ir], 8, [word(18446744073709551615)]) = answers(64) { refl }
+// At a narrow width the counts are the narrow word's: zero has 8 trailing
+// and 16 leading zeros, not 64.
+theorem tz8_zero(): runs(tz8::schema, [tz8::ir], 8, [word(0)]) = answers(8) { refl }
+theorem tz8_runs(): runs(tz8::schema, [tz8::ir], 8, [word(0x40)]) = answers(6) { refl }
+theorem lz16_zero(): runs(lz16::schema, [lz16::ir], 8, [word(0)]) = answers(16) { refl }
+theorem lz16_runs(): runs(lz16::schema, [lz16::ir], 8, [word(0x0100)]) = answers(7) { refl }
+theorem tz32_zero(): runs(tz32::schema, [tz32::ir], 8, [word(0)]) = answers(32) { refl }
+theorem ones32_runs(): runs(ones32::schema, [ones32::ir], 8, [word(0xf0f0f0f0)]) = answers(16) { refl }
+theorem first_zero_byte_runs(): runs(first_zero_byte::schema, [first_zero_byte::ir], 8, [word(0x6c6c6500_6f6c6c65)]) = answers(4) { refl }
+theorem first_zero_byte_none(): runs(first_zero_byte::schema, [first_zero_byte::ir], 8, [word(0x0101010101010101)]) = answers(8) { refl }
+
+// The meaning is Heather's own counts (by evaluation of the source).
+theorem tz8_meaning(): tz8(0) = BitVec::ofNat(8) { refl }
+theorem lz16_meaning(): lz16(1) = BitVec::ofNat(15) { refl }
+theorem first_zero_byte_meaning(): first_zero_byte(0xff00ffffffffffff) = BitVec::ofNat(6) { refl }
+
+theorem tz_lowers(): lowers(tz::schema, [tz::ir]) = True { refl }
+theorem lz_lowers(): lowers(lz::schema, [lz::ir]) = True { refl }
+theorem ones_lowers(): lowers(ones::schema, [ones::ir]) = True { refl }
+theorem tz8_lowers(): lowers(tz8::schema, [tz8::ir]) = True { refl }
+theorem lz16_lowers(): lowers(lz16::schema, [lz16::ir]) = True { refl }
+theorem first_zero_byte_lowers(): lowers(first_zero_byte::schema, [first_zero_byte::ir]) = True { refl }
