@@ -1710,8 +1710,8 @@ fn Circ::MulRest(n, k: Nat, ys: [Lit; k]) → Type {
 }
 
 theorem BitVec::zero_add_any(n: Nat, r: BitVec(n)): BitVec::zero().add(r) = r {
-    trans(cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), sym(BitVec::ofNat_zero(n)), sym(BitVec::ofNat_toNat(n)(r))),
-        trans(BitVec::ofNat_add(n, 0, r.toNat()), trans(BitVec::ofNat_cong(n, Nat::add_left_zero(r.toNat())), BitVec::ofNat_toNat(n)(r))))
+    trans(cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), sym(BitVec::ofNat_zero(n)), sym(BitVec::ofNat_toNat(n, r))),
+        trans(BitVec::ofNat_add(n, 0, r.toNat()), trans(BitVec::ofNat_cong(n, Nat::add_left_zero(r.toNat())), BitVec::ofNat_toNat(n, r))))
 }
 
 theorem Circ::mul_row_full_makes(n, k: Nat, c: Circ, good: c.Good(), xs: [Lit; n], ys: [Lit; Succ(k)], vx: word_valid(xs, c.size), vy: word_valid(ys, c.size), ih: Circ::MulRest(n, k, tail(ys))):
@@ -1813,7 +1813,7 @@ theorem Circ::mul_words_ok(n: Nat): Circ::Word2Ok(λ c xs ys => c.mul_words(xs, 
     λ c good xs ys vx vy => (match word_constant(xs) as λ t => c.MakesWord(match t { True => c.multiplier(ys, xs), False => c.multiplier(xs, ys) }, λ v => word_value(xs, v).mul(word_value(ys, v))) {
         True => Circ::makes_word_eq(n, c, c.multiplier(ys, xs), λ v => BitVec::mul_acc(word_value(ys, v), word_value(xs, v)), λ v => word_value(xs, v).mul(word_value(ys, v)),
             Circ::multiplier_makes(n, n, c, good, ys, xs, vy, vx), λ v z => sym(BitVec::mul_acc_comm(n, word_value(xs, v), word_value(ys, v)))),
-        False => Circ::mul_ok(n)(c, good, xs, ys, vx, vy),
+        False => Circ::mul_ok(n, c, good, xs, ys, vx, vy),
     })
 }
 
