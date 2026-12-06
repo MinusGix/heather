@@ -1,0 +1,98 @@
+// Shifts by a variable amount in `owned fn`s: `x << k.toNat()` and
+// `x >> k.toNat()`, `k` a word of `x`'s width, reflect to `PShlBy` and
+// `PShrBy`, placement computes them as FunctionIR's `ShlBy`/`ShrBy` on the
+// 64-bit view and settles, and the bytes level's run answers Heather's
+// shifts: zero from the width up, at every width (x86's count masking is
+// the lowering row's to fix, `function_ir_operation_x86`).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+owned fn shl(a, k: u64) → u64 { a << k.toNat() }
+
+owned fn shr(a, k: u64) → u64 { a >> k.toNat() }
+
+// Narrow: both words held zero-extended, shifted at 64 bits and settled.
+owned fn shl8(a, k: u8) → u8 { a << k.toNat() }
+
+owned fn shr16(a, k: u16) → u16 { a >> k.toNat() }
+
+// A SwissTable control byte update (lib/std/data/swiss_table.hthr's
+// `set_ctrl_byte`): one mask and one value shifted by the lane's offset.
+owned fn set_byte(w, lane, tag: u64) → u64 {
+    let sh: u64 = (lane & 7) << 3;
+    (w & ((0xff: u64) << sh.toNat()).complement()) | ((tag & 0xff) << sh.toNat())
+}
+
+theorem shl_ir(): shl::ir.body = Do(Stmt::Op(PShlBy, Arg(0), Arg(1)), Ret([Var::Loc(0)])) { refl }
+theorem shr_ir(): shr::ir.body = Do(Stmt::Op(PShrBy, Arg(0), Arg(1)), Ret([Var::Loc(0)])) { refl }
+
+theorem shl_checked(): owned::check_ok(shl::schema, shl::ir) = True { shl::checked }
+theorem shl_placed(): owned::place_ok(shl::schema, shl::ir) = True { shl::placed }
+theorem shr_placed(): owned::place_ok(shr::schema, shr::ir) = True { shr::placed }
+theorem shl8_placed(): owned::place_ok(shl8::schema, shl8::ir) = True { shl8::placed }
+theorem shr16_placed(): owned::place_ok(shr16::schema, shr16::ir) = True { shr16::placed }
+theorem set_byte_placed(): owned::place_ok(set_byte::schema, set_byte::ir) = True { set_byte::placed }
+
+// The bytes level's run: inside the width, at it, and past it.
+theorem shl_runs(): runs(shl::schema, [shl::ir], 8, [word(3), word(4)]) = answers(48) { refl }
+theorem shl_63(): runs(shl::schema, [shl::ir], 8, [word(1), word(63)]) = answers(0x8000000000000000) { refl }
+theorem shl_64(): runs(shl::schema, [shl::ir], 8, [word(1), word(64)]) = answers(0) { refl }
+theorem shl_past(): runs(shl::schema, [shl::ir], 8, [word(1), word(65)]) = answers(0) { refl }
+theorem shr_runs(): runs(shr::schema, [shr::ir], 8, [word(0xf0), word(4)]) = answers(0xf) { refl }
+theorem shr_64(): runs(shr::schema, [shr::ir], 8, [word(0xffffffffffffffff), word(64)]) = answers(0) { refl }
+// At a narrow width a count of the width or more leaves zero, as the
+// narrow `BitVec::shift_left` does, and the bits shifted past it are gone.
+theorem shl8_runs(): runs(shl8::schema, [shl8::ir], 8, [word(0x81), word(1)]) = answers(2) { refl }
+theorem shl8_past(): runs(shl8::schema, [shl8::ir], 8, [word(0xff), word(8)]) = answers(0) { refl }
+theorem shr16_runs(): runs(shr16::schema, [shr16::ir], 8, [word(0x8000), word(15)]) = answers(1) { refl }
+theorem shr16_past(): runs(shr16::schema, [shr16::ir], 8, [word(0xffff), word(200)]) = answers(0) { refl }
+theorem set_byte_runs(): runs(set_byte::schema, [set_byte::ir], 8, [word(0x1122334455667788), word(3), word(0xab)]) = answers(0x11223344ab667788) { refl }
+
+// The meaning is the source's (by evaluation).
+theorem shl8_meaning(): shl8(0xff, 8) = BitVec::ofNat(0) { refl }
+theorem set_byte_meaning(): set_byte(0, 7, 0x1ff) = BitVec::ofNat(0xff00000000000000) { refl }
+
+theorem shl_lowers(): lowers(shl::schema, [shl::ir]) = True { refl }
+theorem shr_lowers(): lowers(shr::schema, [shr::ir]) = True { refl }
+theorem shl8_lowers(): lowers(shl8::schema, [shl8::ir]) = True { refl }
+theorem set_byte_lowers(): lowers(set_byte::schema, [set_byte::ir]) = True { refl }
+
+// Refusals, each naming its reason.
+
+// expect-error: a word's `toNat` at the shifted word's width
+owned fn bad_width(a: u64, k: u8) → u64 { a << k.toNat() }
+
+// expect-error: only `<<` and `>>` shift by a variable amount
+owned fn bad_rotr(a, k: u64) → u64 { a.rotr(k.toNat()) }
