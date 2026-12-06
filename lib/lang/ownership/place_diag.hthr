@@ -124,7 +124,7 @@ fn inline_why(params: List<Typed>, body: bytes_level::Body, res, passed, rets: L
     match body {
         bytes_level::Seq(first, second) => match first {
             Leaf(zs) => match second {
-                bytes_level::Loop(ins, lps, inner, _, _, outs) => match zero_ids(zs) {
+                bytes_level::Loop(ins, lps, inner, outs) => match zero_ids(zs) {
                     None => 8,
                     Some(zn) => match inlines(params, zn, ins, outs, passed, rets, next) {
                         False => 9,
@@ -307,39 +307,26 @@ fn func_why(fuel: Nat, f: Func, tys: Nat → Type, strs: Strs(tys), d: DCx, me, 
                                 None => None,
                             };
                             let rcodes = match kept { Some(_) => Nil, None => f.sig.placed_codes() };
-                            match PSlot::fresh_all(tys, strs, rcodes, ps.snd) {
-                                None => frame6(me, 0, 9, 3, 0, 0),
-                                Some(zr) => match zeros(zr.ids) {
-                                    None => frame6(me, 0, 9, 4, 0, 0),
-                                    Some(_) => match PSlot::many(tys, strs, f.sig.params, zr.next) {
-                                        None => frame6(me, 0, 9, 5, 0, 0),
-                                        Some(qs) => match PSlot::fresh_all(tys, strs, rcodes, qs.snd) {
-                                            None => frame6(me, 0, 9, 6, 0, 0),
-                                            Some(qr) => match PSlot::fresh_all(tys, strs, f.sig.params.map(λ p => p.code) ++ rcodes, qr.next) {
-                                                None => frame6(me, 0, 9, 7, 0, 0),
-                                                Some(nx) => match PSlot::many(tys, strs, f.sig.params, nx.next + 3) {
-                                                    None => frame6(me, 0, 9, 8, 0, 0),
-                                                    Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
-                                                        None => frame6(me, 0, 9, 8, 0, 0),
-                                                        Some(orr) => {
-                                                            let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
-                                                            let tail = TLoop(PSlot::ids_of(qs.fst), qr.ids, nx.ids, nx.next);
-                                                            match answer {
-                                                                None => frame6(me, 0, 9, 9, 0, 0),
-                                                                Some(_) => match diag_go(walk, f.body, tys, strs, d, me, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next, 0) {
-                            DPlaced(_) => Nil,
-                            DRefused(w) => w,
-                            // The loop called there, its own walk next.
-                            DFollow(w, g, b, dd) => w ++ match func_why(fu, func_at(d.fs, g), tys, strs, DCx(d.fs, d.prim, dd), g, b) {
-                                Nil => frame6(g, 0, 0, 0, 0, 0),
-                                Cons(x, xs) => Cons(x, xs),
-                            },
-                        },
-                                                            }
-                                                        },
+                            match PSlot::many(tys, strs, f.sig.params, ps.snd) {
+                                None => frame6(me, 0, 9, 5, 0, 0),
+                                Some(qs) => match PSlot::many(tys, strs, f.sig.params, qs.snd) {
+                                    None => frame6(me, 0, 9, 8, 0, 0),
+                                    Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                                        None => frame6(me, 0, 9, 8, 0, 0),
+                                        Some(orr) => {
+                                            let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                                            match answer {
+                                                None => frame6(me, 0, 9, 9, 0, 0),
+                                                Some(_) => match diag_go(walk, f.body, tys, strs, d, me, f.sig, TLoop(kept.is_some()), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next, 0) {
+                                                    DPlaced(_) => Nil,
+                                                    DRefused(w) => w,
+                                                    // The loop called there, its own walk next.
+                                                    DFollow(w, g, b, dd) => w ++ match func_why(fu, func_at(d.fs, g), tys, strs, DCx(d.fs, d.prim, dd), g, b) {
+                                                        Nil => frame6(g, 0, 0, 0, 0, 0),
+                                                        Cons(x, xs) => Cons(x, xs),
                                                     },
                                                 },
-                                            },
+                                            }
                                         },
                                     },
                                 },

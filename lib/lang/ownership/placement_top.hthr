@@ -144,36 +144,53 @@ fn LaterExt(later: List<x86_64_call_contract::Value> → x86_64_memory_contract:
     (st: List<x86_64_call_contract::Value>) → (m: x86_64_memory_contract::Heap) → (io: Io) → RanExt(later(st, m, io), λ (e: Ended) => e.io, io.past)
 }
 
-theorem loop_pass_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat,
-    later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, le: LaterExt(later)):
-    LaterExt(bytes_level::loop_pass(step, params, exit, next, fuel, later))
+fn turn_later(later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, t: Turn, after: Config) →
+    List<x86_64_call_contract::Value> → x86_64_call_contract::Ran<Ended>
 {
-    λ st m io => ext_then(Ran::of(pass_locals(params, st), io), λ (_: Locals) => io, io.past, ext_of(pass_locals(params, st), io),
-        λ (l: Locals) => (step(fuel, Config(l, m, io))).then(λ (after: Config) => Ran::of(read_values(next, after.locals), after.io).then(λ (more: List<x86_64_call_contract::Value>) =>
-            match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
-                False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) })), λ (e: Ended) => e.io,
-        λ l => ext_then(step(fuel, Config(l, m, io)), λ (c2: Config) => c2.io, io.past, se(fuel, Config(l, m, io)),
-            λ (after: Config) => Ran::of(read_values(next, after.locals), after.io).then(λ (more: List<x86_64_call_contract::Value>) =>
-                match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
-                    False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }), λ (e: Ended) => e.io,
-            λ after => ext_then(Ran::of(read_values(next, after.locals), after.io), λ (_: List<x86_64_call_contract::Value>) => after.io, after.io.past,
-                ext_of(read_values(next, after.locals), after.io), λ (more: List<x86_64_call_contract::Value>) =>
-                    match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
-                        False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, λ (e: Ended) => e.io,
-                λ more => match after.locals.words(1, exit).head_bit() as λ b =>
-                        RanExt(match b as λ _ => x86_64_call_contract::Ran<Ended> {
-                            False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, λ (e: Ended) => e.io, after.io.past) {
-                    False => le(more, after.memory, after.io),
-                    True => extends_refl(after.io.past),
-                })))
+    λ more => match t.again { True => later(more, after.memory, after.io), False => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }
 }
 
-theorem loop_later_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
-    LaterExt(bytes_level::loop_later(step, params, exit, next, fuel))
+theorem turn_later_ext(later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, le: LaterExt(later), t: Turn, after: Config,
+    more: List<x86_64_call_contract::Value>): RanExt(turn_later(later, t, after)(more), λ (e: Ended) => e.io, after.io.past)
+{
+    match t.again as λ b => RanExt(match b as λ _ => x86_64_call_contract::Ran<Ended> {
+            True => later(more, after.memory, after.io), False => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, λ (e: Ended) => e.io, after.io.past) {
+        True => le(more, after.memory, after.io),
+        False => extends_refl(after.io.past),
+    }
+}
+
+fn after_pass(ends: Valuation() → Option<Turn>, later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, after: Config) →
+    x86_64_call_contract::Ran<Ended>
+{
+    Ran::of(ends(after.locals.words), after.io).then(λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(turn_later(later, t, after)))
+}
+
+theorem after_pass_ext(ends: Valuation() → Option<Turn>, later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, le: LaterExt(later),
+    after: Config): RanExt(after_pass(ends, later, after), λ (e: Ended) => e.io, after.io.past)
+{
+    ext_then(Ran::of(ends(after.locals.words), after.io), λ (_: Turn) => after.io, after.io.past, ext_of(ends(after.locals.words), after.io),
+        λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(turn_later(later, t, after)), λ (e: Ended) => e.io,
+        λ t => ext_then(Ran::of(read_values(t.ids, after.locals), after.io), λ (_: List<x86_64_call_contract::Value>) => after.io, after.io.past,
+            ext_of(read_values(t.ids, after.locals), after.io), turn_later(later, t, after), λ (e: Ended) => e.io, λ more => turn_later_ext(later, le, t, after, more)))
+}
+
+theorem loop_pass_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat,
+    later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, le: LaterExt(later)):
+    LaterExt(bytes_level::loop_pass(step, params, ends, fuel, later))
+{
+    λ st m io => ext_then(Ran::of(pass_locals(params, st), io), λ (_: Locals) => io, io.past, ext_of(pass_locals(params, st), io),
+        λ (l: Locals) => (step(fuel, Config(l, m, io))).then(λ (after: Config) => after_pass(ends, later, after)), λ (e: Ended) => e.io,
+        λ l => ext_then(step(fuel, Config(l, m, io)), λ (c2: Config) => c2.io, io.past, se(fuel, Config(l, m, io)),
+            λ (after: Config) => after_pass(ends, later, after), λ (e: Ended) => e.io, λ after => after_pass_ext(ends, later, le, after)))
+}
+
+theorem loop_later_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
+    LaterExt(bytes_level::loop_later(step, params, ends, fuel))
 {
     match fuel {
         Zero => λ st m io => extends_refl(io.past),
-        Succ(rest) => loop_pass_ext(step, se, params, exit, next, rest, bytes_level::loop_later(step, params, exit, next, rest), loop_later_ext(step, se, params, exit, next, rest)),
+        Succ(rest) => loop_pass_ext(step, se, params, ends, rest, bytes_level::loop_later(step, params, ends, rest), loop_later_ext(step, se, params, ends, rest)),
     }
 }
 
@@ -202,21 +219,23 @@ theorem body_ext(body: bytes_level::Body, blocks: Blocks, calls: Calls(), ce: Ca
                 λ answer => ext_then(Ran::of(bind_values(results, answer.words, c.locals), answer.io), λ (_: Locals) => answer.io, answer.io.past,
                     ext_of(bind_values(results, answer.words, c.locals), answer.io), λ (l: Locals) => x86_64_call_contract::Done(Config(l, answer.heap, answer.io)), λ (c2: Config) => c2.io,
                     λ l => extends_refl(answer.io.past)))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ fuel c => ext_then(Ran::of(read_values(inputs, c.locals), c.io), λ (_: List<x86_64_call_contract::Value>) => c.io, c.io.past,
+        Loop(inputs, parameters, inner, outputs) => λ fuel c => ext_then(Ran::of(read_values(inputs, c.locals), c.io), λ (_: List<x86_64_call_contract::Value>) => c.io, c.io.past,
             ext_of(read_values(inputs, c.locals), c.io), λ (state: List<x86_64_call_contract::Value>) =>
-                (bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel, state, c.memory, c.io)).then(λ (end: Ended) =>
+                (bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io)).then(λ (end: Ended) =>
                     Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io)))), λ (c2: Config) => c2.io,
-            λ state => ext_then(bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel, state, c.memory, c.io),
+            λ state => ext_then(bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io),
                 λ (e: Ended) => e.io, c.io.past,
-                loop_pass_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, exit, next, fuel,
-                    bytes_level::loop_later(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel),
-                    loop_later_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, exit, next, fuel),
+                loop_pass_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel,
+                    bytes_level::loop_later(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel),
+                    loop_later_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel),
                     state, c.memory, c.io),
                 λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io))), λ (c2: Config) => c2.io,
                 λ end => ext_then(Ran::of(bind_values(outputs, end.state, c.locals), end.io), λ (_: Locals) => end.io, end.io.past, ext_of(bind_values(outputs, end.state, c.locals), end.io),
                     λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io)), λ (c2: Config) => c2.io, λ l => extends_refl(end.io.past)))),
         Sys(call) => λ fuel c => sys_ext(call, blocks, c),
         Exit(_) => λ fuel c => extends_refl(c.io.past),
+        Again(_) => λ fuel c => extends_refl(c.io.past),
+        Leave(_) => λ fuel c => extends_refl(c.io.past),
     }
 }
 

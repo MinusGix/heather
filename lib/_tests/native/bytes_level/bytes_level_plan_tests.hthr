@@ -282,9 +282,8 @@ fn rotate() → Routine {
     Routine([word_id(0), word_id(1)],
         Seq(Leaf(rotate_inputs(9)),
             Seq(Loop(ids_from(0, 11), ids_from(30, 11),
-                    Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Add(64, 43, 31, 32)), Compute(Const(64, 44, 0)),
-                        Compute(Equal(64, 45, 42, 44))]),
-                    45, Cons(word_id(42), ids_from(32, 9) ++ [word_id(43)]), ids_from(60, 11)),
+            Seq(Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Add(64, 43, 31, 32)), Compute(Const(64, 44, 0)),
+                        Compute(Equal(64, 45, 42, 44))]), Branch(45, Leave(Cons(word_id(42), ids_from(32, 9) ++ [word_id(43)])), Again(Cons(word_id(42), ids_from(32, 9) ++ [word_id(43)])))), ids_from(60, 11)),
                 Leaf([Compute(Add(64, 71, 61, 70))]))),
         [word_id(71)])
 }
@@ -308,9 +307,8 @@ fn sum_calls() → Routine {
     Routine([word_id(0)],
         Seq(Leaf([Compute(Const(64, 1, 0))]),
             Seq(Loop([word_id(0), word_id(1)], [word_id(10), word_id(11)],
-                    Seq(Call(0, [word_id(10), word_id(11)], [word_id(12)]),
-                        Leaf([Compute(Const(64, 13, 1)), Compute(Sub(64, 14, 10, 13)), Compute(Const(64, 16, 0)), Compute(Equal(64, 17, 14, 16))])),
-                    17, [word_id(14), word_id(12)], [word_id(30), word_id(31)]),
+            Seq(Seq(Call(0, [word_id(10), word_id(11)], [word_id(12)]),
+                        Leaf([Compute(Const(64, 13, 1)), Compute(Sub(64, 14, 10, 13)), Compute(Const(64, 16, 0)), Compute(Equal(64, 17, 14, 16))])), Branch(17, Leave([word_id(14), word_id(12)]), Again([word_id(14), word_id(12)]))), [word_id(30), word_id(31)]),
                 Leaf([Compute(Add(64, 32, 31, 30))]))),
         [word_id(32)])
 }
@@ -563,8 +561,7 @@ theorem crossed_wide_runs(): match unsaved_places(12) { None => None, Some(ps) =
 fn swap() → Routine {
     Routine([word_id(0), word_id(1), word_id(2)],
         Seq(Loop([word_id(0), word_id(1), word_id(2)], [word_id(30), word_id(31), word_id(32)],
-                Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Const(64, 44, 0)), Compute(Equal(64, 45, 42, 44))]),
-                45, [word_id(42), word_id(32), word_id(31)], [word_id(60), word_id(61), word_id(62)]),
+            Seq(Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Const(64, 44, 0)), Compute(Equal(64, 45, 42, 44))]), Branch(45, Leave([word_id(42), word_id(32), word_id(31)]), Again([word_id(42), word_id(32), word_id(31)]))), [word_id(60), word_id(61), word_id(62)]),
             Leaf([Compute(Add(64, 63, 61, 61)), Compute(Add(64, 64, 63, 62))])),
         [word_id(64)])
 }
@@ -631,8 +628,7 @@ theorem arm_wide_far(): ran_spilled(arm_wide_program(), 0, [2, 5, 1]) = Some(155
 fn pass_wide() → Routine {
     Routine([word_id(200), word_id(201), word_id(202)],
         Loop([word_id(200), word_id(201), word_id(202)], [word_id(300), word_id(0), word_id(1)],
-            Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])),
-            304, [word_id(302), word_id(90), word_id(1)], [word_id(400), word_id(401), word_id(402)]),
+            Seq(Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])), Branch(304, Leave([word_id(302), word_id(90), word_id(1)]), Again([word_id(302), word_id(90), word_id(1)]))), [word_id(400), word_id(401), word_id(402)]),
         [word_id(401)])
 }
 
@@ -647,16 +643,16 @@ theorem pass_wide_unplanned(): pass_wide().plan_at(1, 6, True).is_none() = True 
 // The spill rung's placement, written out (the planner's walk over this
 // pass is past a `refl`'s budget; `heather eval` of
 // `spill_planned(pass_wide_program())` gives it): the state in RDI, RSI and
-// RDX, every callee-saved register, the count stored to slot 0 and a sum
-// to slot 1 as the sums run out of registers, each loaded back where it is
-// read.
+// RDX, the outputs too, every callee-saved register, the count stored to
+// slot 0 and a sum to slot 1 as the sums run out of registers, each loaded
+// back where it is read, and each leaf's `Folded` ending its moves.
 fn pass_wide_places() → List<Place> {
     [
-        Saving(6), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11),
-        Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rbp), Folded,
-        Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi),
-        Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded
+        Saving(6), CallSlots(2), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded,
+        Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded,
+        Into(R12), Folded, Into(R13), Folded, Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded,
+        Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
+        Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi), Folded, Slot(0, Rcx, True), Into(Rdi), Folded, Folded, Folded, Folded
     ]
 }
 
@@ -669,8 +665,7 @@ theorem pass_wide_twice(): ran(pass_wide_program().lower(pass_wide_places()), 0,
 fn pass_kept() → Routine {
     Routine([word_id(200), word_id(201), word_id(202), word_id(203)],
         Seq(Loop([word_id(200), word_id(201), word_id(202)], [word_id(300), word_id(0), word_id(1)],
-                Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])),
-                304, [word_id(302), word_id(90), word_id(1)], [word_id(400), word_id(401), word_id(402)]),
+            Seq(Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])), Branch(304, Leave([word_id(302), word_id(90), word_id(1)]), Again([word_id(302), word_id(90), word_id(1)]))), [word_id(400), word_id(401), word_id(402)]),
             Leaf([Compute(Add(64, 500, 401, 203))])),
         [word_id(500)])
 }
@@ -683,11 +678,12 @@ theorem pass_kept_means(): meant(pass_kept_program(), 0, [2, 2, 5, 7]) = Some(24
 // before the loop and loaded back after it.
 fn pass_kept_places() → List<Place> {
     [
-        Saving(6), Slot(2, Rcx, False), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10),
-        Folded, Into(R11), Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded,
-        Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rsi), Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded, Slot(2, Rcx, True), Into(Rax)
+        Saving(6), CallSlots(3), Slot(2, Rcx, False), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded,
+        Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx),
+        Folded, Into(R12), Folded, Into(R13), Folded, Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi),
+        Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
+        Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi), Folded, Slot(0, Rcx, True), Into(Rdi), Folded, Folded, Folded, Folded,
+        Slot(2, Rcx, True), Into(Rax)
     ]
 }
 
@@ -723,9 +719,8 @@ fn join_routine(arm: Body) → Routine {
     Routine([word_id(0), word_id(1)],
         Seq(Leaf(join_inputs()),
             Seq(Loop([word_id(0), word_id(1), word_id(4), word_id(5), word_id(3), word_id(7), word_id(2), word_id(8)], ids_from(10, 8),
-                    Seq(Leaf([Compute(Const(64, 20, 0)), Compute(Equal(64, 21, 17, 20))]),
-                        Seq(Branch(21, arm, join_no()), join_close())),
-                    43, [word_id(41), word_id(30), word_id(31), word_id(13), word_id(14), word_id(44), word_id(45), word_id(32)], ids_from(50, 8)),
+            Seq(Seq(Leaf([Compute(Const(64, 20, 0)), Compute(Equal(64, 21, 17, 20))]),
+                        Seq(Branch(21, arm, join_no()), join_close())), Branch(43, Leave([word_id(41), word_id(30), word_id(31), word_id(13), word_id(14), word_id(44), word_id(45), word_id(32)]), Again([word_id(41), word_id(30), word_id(31), word_id(13), word_id(14), word_id(44), word_id(45), word_id(32)]))), ids_from(50, 8)),
                 Leaf([Compute(Add(64, 60, 51, 52)), Compute(Add(64, 61, 60, 53)), Compute(Add(64, 62, 61, 54)), Compute(Add(64, 63, 62, 55)),
                     Compute(Add(64, 64, 63, 56)), Compute(Add(64, 65, 64, 57))]))),
         [word_id(65)])
@@ -749,10 +744,10 @@ theorem nested_pass_valid(): nested_pass_program().valid() = True { refl }
 // run.
 fn nested_pass_places() → List<Place> {
     [
-        Saving(3), Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx),
-        Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11),
-        Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi), Into(R14), Into(R10), Into(Rcx), Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx),
-        Into(Rcx), Into(Rax)
+        Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10),
+        Into(Rcx), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax),
+        Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi),
+        Into(Rsi), Into(R10), Into(Rcx), Folded, Folded, Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx), Into(Rcx), Into(Rax)
     ]
 }
 

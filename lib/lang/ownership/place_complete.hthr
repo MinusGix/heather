@@ -2293,44 +2293,19 @@ theorem pc_test(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv,
 
 fn pc_kw(k: ValueKind) → Bool { match k { WordKind => True, RefKind => False } }
 
-// What the routine's tail is built from: its result ids (or, for a loop,
-// its state's ids) of the kinds the codes lay out.
+// What the routine's tail is built from: its result ids of the kinds the
+// codes lay out (a loop's leaves name the values they carry).
 fn TailOk(tys: Nat → Type, strs: Strs(tys), sig: Sig, t: Leave) → Type {
     match t {
         TRet(res) => pc_ks(res) = pc_kc(tys, strs, sig.placed_codes()),
-        TLoop(ps, res, nx, _) => (pc_ks(ps) = pc_kc(tys, strs, sig.params.map(λ (p: Param) => p.code))) ∧
-            Exists<List<ValueKind>>(λ kr => (pc_ks(nx) = pc_kc(tys, strs, sig.params.map(λ (p: Param) => p.code)) ++ kr) ∧ (pc_ks(res) = kr) ∧ (kr.all_bit(λ k => pc_kw(k)) = True) ∧
-                ((kr = Nil) ∨ (kr = pc_kc(tys, strs, sig.placed_codes())))),
+        TLoop(_) => True,
     }
 }
 
 // A `Jump` leaves only a loop.
-fn LoopOk(t: Leave, b: body::Body) → Type { match t { TRet(_) => body_jumps(b) = False, TLoop(_, _, _, _) => True } }
+fn LoopOk(t: Leave, b: body::Body) → Type { match t { TRet(_) => body_jumps(b) = False, TLoop(_) => True } }
 
 theorem pc_len_ks(ts: List<Typed>): pc_ks(ts).len() = ts.len() { ts.len_map(λ (t: Typed) => t.kind) }
-
-theorem pc_zeros_k(ts: List<Typed>): pc_ks(ts).all_bit(λ k => pc_kw(k)) = True → Exists<List<Instr>>(λ is => placement::zeros(ts) = Some(is)) {
-    match ts {
-        Nil => λ _ => Exists(Nil, refl),
-        Cons(t, rest) => λ all => {
-            let parts = Bool::and_true_parts(pc_kw(t.kind), pc_ks(rest).all_bit(λ k => pc_kw(k)), all);
-            let ih = pc_zeros_k(rest, parts.right);
-            (match t.kind as λ k => pc_kw(k) = True → Exists<List<Instr>>(λ is => (match k as λ _ => Option<List<Instr>> { WordKind => placement::zeros(rest).map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None }) = Some(is)) {
-                WordKind => λ _ => Exists(Cons(Compute(Const(64, t.id, 0)), ih.witness), cong_fn(λ (o: Option<List<Instr>>) => o.map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), ih.proof)),
-                RefKind => λ never => absurd(never),
-            })(parts.left)
-        },
-    }
-}
-
-// The state's halves: the parameters' ids, then the results'.
-theorem pc_halves(tys: Nat → Type, strs: Strs(tys), kp, kr: List<ValueKind>, ps, nx: List<Typed>, hp: pc_ks(ps) = kp, hn: pc_ks(nx) = kp ++ kr):
-    (pc_ks(nx.take(ps.len())) = kp) ∧ (pc_ks(nx.drop(ps.len())) = kr)
-{
-    let lp: (ps.len() = kp.len()) = trans(sym(pc_len_ks(ps)), cong_fn(λ (l: List<ValueKind>) => l.len(), hp));
-    ⟨trans(pc_map_take(nx, λ (t: Typed) => t.kind, ps.len()), trans(cong_fn(λ (l: List<ValueKind>) => l.take(ps.len()), hn), trans(cong_fn(λ (n: Nat) => (kp ++ kr).take(n), lp), List::take_append_len(kp, kr)))),
-        trans(pc_map_drop(nx, λ (t: Typed) => t.kind, ps.len()), trans(cong_fn(λ (l: List<ValueKind>) => l.drop(ps.len()), hn), trans(cong_fn(λ (n: Nat) => (kp ++ kr).drop(n), lp), List::drop_append_len(kp, kr))))⟩
-}
 
 theorem pc_ret(tys: Nat → Type, strs: Strs(tys), sig: Sig, t: Leave, tok: TailOk(tys, strs, sig, t), vals, cur: List<Typed>, next: Nat,
     kv: pc_ks(vals) = pc_kc(tys, strs, sig.placed_codes()), kc: pc_ks(cur) = pc_kc(tys, strs, sig.params.map(λ (p: Param) => p.code))):
@@ -2341,27 +2316,7 @@ theorem pc_ret(tys: Nat → Type, strs: Strs(tys), sig: Sig, t: Leave, tok: Tail
             let cp = pc_copies(res, vals, next, trans(tk, sym(kv)));
             Exists(leaf(zero_for(res, next) ++ cp.witness), cong_fn(λ (o: Option<List<Instr>>) => o.map(λ is => leaf(zero_for(res, next) ++ is)), cp.proof))
         },
-        TLoop(ps, res, nx, fl) => λ tk => {
-            let kr = tk.right.witness;
-            let hv = pc_halves(tys, strs, pc_kc(tys, strs, sig.params.map(λ (p: Param) => p.code)), kr, ps, nx, tk.left, tk.right.proof.left);
-            let ct = pc_copies(nx.take(ps.len()), cur, next, trans(hv.left, sym(kc)));
-            let rest_ok: Exists<List<Instr>>(λ rs => (copies(nx.drop(ps.len()), (match res as λ _ => List<Typed> { Nil => Nil, Cons(_, _) => vals }), next) = Some(rs))) =
-                (match res as λ r2 => pc_ks(r2) = kr → Exists<List<Instr>>(λ rs => (copies(nx.drop(ps.len()), (match r2 as λ _ => List<Typed> { Nil => Nil, Cons(_, _) => vals }), next) = Some(rs))) {
-                    Nil => λ hk => pc_copies(nx.drop(ps.len()), Nil, next, trans(hv.right, sym(hk))),
-                    Cons(r0, rr) => λ hk => {
-                        let kr2: (kr = pc_kc(tys, strs, sig.placed_codes())) = match tk.right.proof.right.right.right {
-                            Inl(z) => false_elim(absurd(trans(hk, z))),
-                            Inr(p) => p,
-                        };
-                        pc_copies(nx.drop(ps.len()), vals, next, trans(hv.right, trans(kr2, sym(kv))))
-                    },
-                })(tk.right.proof.right.left);
-            Exists(leaf(zero_for(nx, next) ++ rest_ok.witness ++ ct.witness ++ [Compute(Const(64, fl, 1))]),
-                j(sym(rest_ok.proof), λ o _ => (match o as λ _ => Option<bytes_level::Body> { None => None,
-                        Some(rs) => copies(nx.take(ps.len()), cur, next).map(λ is => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, fl, 1))])) })
-                    = Some(leaf(zero_for(nx, next) ++ rest_ok.witness ++ ct.witness ++ [Compute(Const(64, fl, 1))])),
-                    cong_fn(λ (o: Option<List<Instr>>) => o.map(λ is => leaf(zero_for(nx, next) ++ rest_ok.witness ++ is ++ [Compute(Const(64, fl, 1))])), ct.proof)))
-        },
+        TLoop(kept) => λ _ => Exists(bytes_level::Leave(match kept { True => cur, False => vals }), refl),
     })(tok)
 }
 
@@ -2370,16 +2325,7 @@ theorem pc_jump(tys: Nat → Type, strs: Strs(tys), sig: Sig, t: Leave, tok: Tai
 {
     (match t as λ t2 => TailOk(tys, strs, sig, t2) → LoopOk(t2, Jump(Nil)) → Exists<bytes_level::Body>(λ c => t2.jump(vals, next) = Some(c)) {
         TRet(_) => λ _ never => absurd(never),
-        TLoop(ps, res, nx, fl) => λ tk _ => {
-            let kr = tk.right.witness;
-            let hv = pc_halves(tys, strs, pc_kc(tys, strs, sig.params.map(λ (p: Param) => p.code)), kr, ps, nx, tk.left, tk.right.proof.left);
-            let ct = pc_copies(nx.take(ps.len()), vals, next, trans(hv.left, sym(kv)));
-            let zs = pc_zeros_k(nx.drop(ps.len()), j(sym(hv.right), λ l _ => l.all_bit(λ k => pc_kw(k)) = True, tk.right.proof.right.right.left));
-            let w = leaf(zero_for(nx.take(ps.len()), next) ++ ct.witness ++ zs.witness ++ [Compute(Const(64, fl, 0))]);
-            Exists(w, j(sym(ct.proof), λ o _ => (match o as λ _ => Option<bytes_level::Body> { None => None,
-                    Some(is) => placement::zeros(nx.drop(ps.len())).map(λ zz => leaf(zero_for(nx.take(ps.len()), next) ++ is ++ zz ++ [Compute(Const(64, fl, 0))])) }) = Some(w),
-                cong_fn(λ (o: Option<List<Instr>>) => o.map(λ zz => leaf(zero_for(nx.take(ps.len()), next) ++ ct.witness ++ zz ++ [Compute(Const(64, fl, 0))])), zs.proof)))
-        },
+        TLoop(_) => λ _ _ => Exists(bytes_level::Again(vals), refl),
     })(tok, lp)
 }
 
@@ -2878,7 +2824,7 @@ theorem pc_loop_join(tail: Leave, t: Test, y, n, rest: body::Body, lp: LoopOk(ta
             let p2 = Bool::or_false_parts(body_jumps(y), body_jumps(n), p1.left);
             ⟨p2.left, ⟨p2.right, p1.right⟩⟩
         },
-        TLoop(_, _, _, _) => λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩,
+        TLoop(_) => λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩,
     })(lp)
 }
 
@@ -3564,37 +3510,21 @@ theorem pc_params_placed(tys: Nat → Type, strs: Strs(tys), ps: List<Param>, h:
 fn pc_loop2(tys: Nat → Type, cx: PCx(tys), f: Func, fuel: Nat, ps: Pair<List<PSlot>, Nat>, kept: Option<List<Nat>>, rcodes: List<Shape>) → Option<Routine> {
     let strs = cx.strs;
     let pids = PSlot::ids_of(ps.fst);
-    match PSlot::fresh_all(tys, strs, rcodes, ps.snd) {
+    match PSlot::many(tys, strs, f.sig.params, ps.snd) {
         None => None,
-        Some(zr) => match placement::zeros(zr.ids) {
+        Some(qs) => match PSlot::many(tys, strs, f.sig.params, qs.snd) {
             None => None,
-            Some(zs) => match PSlot::many(tys, strs, f.sig.params, zr.next) {
+            Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
                 None => None,
-                Some(qs) => match PSlot::fresh_all(tys, strs, rcodes, qs.snd) {
-                    None => None,
-                    Some(qr) => match PSlot::fresh_all(tys, strs, f.sig.params.map(λ (p: Param) => p.code) ++ rcodes, qr.next) {
+                Some(orr) => {
+                    let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                    let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                    let tail = TLoop(kept.is_some());
+                    match answer {
                         None => None,
-                        Some(nx) => match PSlot::many(tys, strs, f.sig.params, nx.next + 3) {
-                            None => None,
-                            Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
-                                None => None,
-                                Some(orr) => {
-                                    let qids = PSlot::ids_of(qs.fst);
-                                    let outs = PSlot::ids_of(op.fst) ++ orr.ids;
-                                    let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
-                                    let tail = TLoop(qids, qr.ids, nx.ids, nx.next);
-                                    let test = leaf([Compute(Const(64, nx.next + 1, 1)), Compute(Equal(64, nx.next + 2, nx.next, nx.next + 1))]);
-                                    match answer {
-                                        None => None,
-                                        Some(res) => place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
-                                            Routine(pids,
-                                                bytes_level::Seq(leaf(zs), bytes_level::Loop(pids ++ zr.ids, qids ++ qr.ids, bytes_level::Seq(o.code, test), nx.next + 2, nx.ids, outs)),
-                                                res)),
-                                    }
-                                },
-                            },
-                        },
-                    },
+                        Some(res) => place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                            Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                    }
                 },
             },
         },
@@ -3661,7 +3591,7 @@ theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
     sf: Sig::fragment(tys, strs, f.sig) = True,
     frag: fragment_go(body_size(f.body) + 1, f.body, tys, strs, sigs, prim, Nil, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = True,
     hc: cc_go(f.body, tys, strs, sigs, f.sig, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = Some(None),
-    rw: rcodes.all_bit(λ (c: Shape) => c.word_size().is_some()) = True, rk: (rcodes = Nil) ∨ (rcodes = f.sig.placed_codes()), kin: pc_kept_ok(kept, f.sig.params.len()) = True):
+    rw: rcodes.all_bit(λ (c: Shape) => c.word_size().is_some()) = True, kin: pc_kept_ok(kept, f.sig.params.len()) = True):
     Exists<Routine>(λ rt => pc_loop2(tys, PCx(strs, sigs, cp, how), f, body_size(f.body) * body_size(f.body) + 1, ps, kept, rcodes) = Some(rt))
 {
     let cx = PCx(strs, sigs, cp, how);
@@ -3670,83 +3600,52 @@ theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
     let ce0 = CEnv(f.sig.params.len(), pcodes);
     let sparts = Bool::and_true_parts(f.sig.params.all_bit(λ (p: Param) => Param::fragment(tys, strs, p)), f.sig.results.all_bit(λ (r: Result) => Result::fragment(tys, strs, r)), sf);
     let ppp = pc_param_placeable(tys, strs, f.sig.params, sparts.left);
-    let ppl = pc_param_codes_placeable(tys, strs, f.sig, sf);
     let rpl = pc_words_placeable(tys, strs, rcodes, rw);
     let pids = PSlot::ids_of(ps.fst);
-    match h1: PSlot::fresh_all(tys, strs, rcodes, ps.snd) {
-        None => false_elim(absurd(trans(sym(h1), (pc_fresh_all(tys, strs, rcodes, ps.snd, rpl)).proof.left))),
-        Some(zr) => {
-            let kz = pc_fresh_all_eq(tys, strs, rcodes, ps.snd, rpl, zr, h1);
-            let zz = pc_zeros(tys, strs, rcodes, zr.ids, rw, kz);
-            match h2: placement::zeros(zr.ids) {
-                None => false_elim(absurd(trans(sym(h2), zz.proof))),
-                Some(zs) => match h3: PSlot::many(tys, strs, f.sig.params, zr.next) {
-                    None => false_elim(absurd(trans(sym(h3), (pc_many(tys, strs, f.sig.params, zr.next, ppp)).proof.left))),
-                    Some(qs) => {
-                        let mq = pc_many_eq(tys, strs, f.sig.params, zr.next, ppp, qs, h3);
-                        match h4: PSlot::fresh_all(tys, strs, rcodes, qs.snd) {
-                            None => false_elim(absurd(trans(sym(h4), (pc_fresh_all(tys, strs, rcodes, qs.snd, rpl)).proof.left))),
-                            Some(qr) => {
-                                let kqr = pc_fresh_all_eq(tys, strs, rcodes, qs.snd, rpl, qr, h4);
-                                let apl = pc_all_bit_append(pcodes, rcodes, λ (c: Shape) => Shape::placeable(tys, strs, c), rpl, ppl);
-                                match h5: PSlot::fresh_all(tys, strs, pcodes ++ rcodes, qr.next) {
-                                    None => false_elim(absurd(trans(sym(h5), (pc_fresh_all(tys, strs, pcodes ++ rcodes, qr.next, apl)).proof.left))),
-                                    Some(nx) => {
-                                        let knx: (pc_ks(nx.ids) = pc_kc(tys, strs, pcodes) ++ pc_kc(tys, strs, rcodes)) =
-                                            trans(pc_fresh_all_eq(tys, strs, pcodes ++ rcodes, qr.next, apl, nx, h5), pc_kc_append(tys, strs, pcodes, rcodes));
-                                        match h6: PSlot::many(tys, strs, f.sig.params, nx.next + 3) {
-                                            None => false_elim(absurd(trans(sym(h6), (pc_many(tys, strs, f.sig.params, nx.next + 3, ppp)).proof.left))),
-                                            Some(op) => {
-                                                let mo = pc_many_eq(tys, strs, f.sig.params, nx.next + 3, ppp, op, h6);
-                                                match h7: PSlot::fresh_all(tys, strs, rcodes, op.snd) {
-                                                    None => false_elim(absurd(trans(sym(h7), (pc_fresh_all(tys, strs, rcodes, op.snd, rpl)).proof.left))),
-                                                    Some(orr) => {
-                                                        let qids = PSlot::ids_of(qs.fst);
-                                                        let outs = PSlot::ids_of(op.fst) ++ orr.ids;
-                                                        let tail = TLoop(qids, qr.ids, nx.ids, nx.next);
-                                                        let test = leaf([Compute(Const(64, nx.next + 1, 1)), Compute(Equal(64, nx.next + 2, nx.next, nx.next + 1))]);
-                                                        let kq: (pc_ks(qids) = pc_kc(tys, strs, pcodes)) = trans(pc_ids_kinds(tys, strs, qs.fst, mq.left), cong_fn(λ (l: List<Shape>) => pc_kc(tys, strs, l), mq.right));
-                                                        let disj: (pc_kc(tys, strs, rcodes) = Nil) ∨ (pc_kc(tys, strs, rcodes) = pc_kc(tys, strs, f.sig.placed_codes())) = match rk {
-                                                            Inl(z) => Inl(cong_fn(λ (l: List<Shape>) => pc_kc(tys, strs, l), z)),
-                                                            Inr(p) => Inr(cong_fn(λ (l: List<Shape>) => pc_kc(tys, strs, l), p)),
-                                                        };
-                                                        let tok: TailOk(tys, strs, f.sig, tail) = ⟨kq, Exists(pc_kc(tys, strs, rcodes), ⟨knx, ⟨kqr, ⟨pc_kc_words(tys, strs, rcodes, rw), disj⟩⟩⟩)⟩;
-                                                        let relq = pc_rel_start(tys, strs, f.sig, qs.fst, mq.left, mq.right);
-                                                        let pg = pc_go(tys, strs, sigs, prim, cp, how, hcp, f.sig, tail, tok, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), qs.fst), ce0,
-                                                            orr.next, None, pc_fuel(f.body), frag, relq, trivial, trivial, hc, trivial);
-                                                        let plen: (op.fst.len() = f.sig.params.len()) = trans(sym(pc_codes_len(op.fst)), trans(cong_fn(λ (l: List<Shape>) => l.len(), mo.right), f.sig.params.len_map(λ (p: Param) => p.code)));
-                                                        (match kept as λ k2 => pc_kept_ok(k2, f.sig.params.len()) = True →
-                                                                Exists<Routine>(λ rt => (match (match k2 as λ _ => Option<List<Typed>> { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) }) as λ _ => Option<Routine> {
-                                                                    None => None,
-                                                                    Some(res) => place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
-                                                                        Routine(pids, bytes_level::Seq(leaf(zs), bytes_level::Loop(pids ++ zr.ids, qids ++ qr.ids, bytes_level::Seq(o.code, test), nx.next + 2, nx.ids, outs)), res)),
-                                                                }) = Some(rt)) {
-                                                            None => λ _ => match h9: place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) {
-                                                                None => false_elim(absurd(trans(sym(h9), pg.proof.left))),
-                                                                Some(o) => Exists(Routine(pids, bytes_level::Seq(leaf(zs), bytes_level::Loop(pids ++ zr.ids, qids ++ qr.ids, bytes_level::Seq(o.code, test), nx.next + 2, nx.ids, outs)),
-                                                                    orr.ids), refl),
-                                                            },
-                                                            Some(ks) => λ kk => {
-                                                                let at = pc_at(op.fst, ks, j(sym(plen), λ n _ => ks.all_bit(λ (i: Nat) => (i + 1).leb(n)) = True, kk));
-                                                                match h8: PSlot::at(op.fst, ks) {
-                                                                    None => false_elim(absurd(trans(sym(h8), at.proof))),
-                                                                    Some(res) => match h9: place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) {
-                                                                        None => false_elim(absurd(trans(sym(h9), pg.proof.left))),
-                                                                        Some(o) => Exists(Routine(pids, bytes_level::Seq(leaf(zs), bytes_level::Loop(pids ++ zr.ids, qids ++ qr.ids, bytes_level::Seq(o.code, test), nx.next + 2, nx.ids, outs)),
-                                                                            res), refl),
-                                                                    },
-                                                                }
-                                                            },
-                                                        })(kin)
-                                                    },
-                                                }
-                                            },
-                                        }
-                                    },
-                                }
-                            },
-                        }
-                    },
+    match h3: PSlot::many(tys, strs, f.sig.params, ps.snd) {
+        None => false_elim(absurd(trans(sym(h3), (pc_many(tys, strs, f.sig.params, ps.snd, ppp)).proof.left))),
+        Some(qs) => {
+            let mq = pc_many_eq(tys, strs, f.sig.params, ps.snd, ppp, qs, h3);
+            let qids = PSlot::ids_of(qs.fst);
+            match h6: PSlot::many(tys, strs, f.sig.params, qs.snd) {
+                None => false_elim(absurd(trans(sym(h6), (pc_many(tys, strs, f.sig.params, qs.snd, ppp)).proof.left))),
+                Some(op) => {
+                    let mo = pc_many_eq(tys, strs, f.sig.params, qs.snd, ppp, op, h6);
+                    match h7: PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                        None => false_elim(absurd(trans(sym(h7), (pc_fresh_all(tys, strs, rcodes, op.snd, rpl)).proof.left))),
+                        Some(orr) => {
+                            let relq = pc_rel_start(tys, strs, f.sig, qs.fst, mq.left, mq.right);
+                            let plen: (op.fst.len() = f.sig.params.len()) = trans(sym(pc_codes_len(op.fst)), trans(cong_fn(λ (l: List<Shape>) => l.len(), mo.right), f.sig.params.len_map(λ (p: Param) => p.code)));
+                            (match kept as λ k2 => pc_kept_ok(k2, f.sig.params.len()) = True →
+                                    Exists<Routine>(λ rt => (match (match k2 as λ _ => Option<List<Typed>> { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) }) as λ _ => Option<Routine> {
+                                        None => None,
+                                        Some(res) => place_go(fuel, f.body, tys, cx, f.sig, TLoop(k2.is_some()), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                            Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, qids, o.code,
+                                                match k2 as λ _ => List<Typed> { Some(_) => PSlot::ids_of(op.fst), None => orr.ids })), res)),
+                                    }) = Some(rt)) {
+                                None => λ _ => {
+                                    let pg = pc_go(tys, strs, sigs, prim, cp, how, hcp, f.sig, TLoop(False), trivial, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), qs.fst), ce0,
+                                        orr.next, None, pc_fuel(f.body), frag, relq, trivial, trivial, hc, trivial);
+                                    match h9: place_go(fuel, f.body, tys, cx, f.sig, TLoop(False), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) {
+                                        None => false_elim(absurd(trans(sym(h9), pg.proof.left))),
+                                        Some(o) => Exists(Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, qids, o.code, orr.ids)), orr.ids), refl),
+                                    }
+                                },
+                                Some(ks) => λ kk => {
+                                    let pg = pc_go(tys, strs, sigs, prim, cp, how, hcp, f.sig, TLoop(True), trivial, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), qs.fst), ce0,
+                                        orr.next, None, pc_fuel(f.body), frag, relq, trivial, trivial, hc, trivial);
+                                    let at = pc_at(op.fst, ks, j(sym(plen), λ n _ => ks.all_bit(λ (i: Nat) => (i + 1).leb(n)) = True, kk));
+                                    match h8: PSlot::at(op.fst, ks) {
+                                        None => false_elim(absurd(trans(sym(h8), at.proof))),
+                                        Some(res) => match h9: place_go(fuel, f.body, tys, cx, f.sig, TLoop(True), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) {
+                                            None => false_elim(absurd(trans(sym(h9), pg.proof.left))),
+                                            Some(o) => Exists(Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, qids, o.code, PSlot::ids_of(op.fst))), res), refl),
+                                        },
+                                    }
+                                },
+                            })(kin)
+                        },
+                    }
                 },
             }
         },
@@ -3789,10 +3688,8 @@ theorem pc_func(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
                                 }
                             },
                             True => {
-                                let rk: (pc_rcodes(f, pc_kept(f)) = Nil) ∨ (pc_rcodes(f, pc_kept(f)) = f.sig.placed_codes()) =
-                                    (match pc_kept(f) as λ k => (pc_rcodes(f, k) = Nil) ∨ (pc_rcodes(f, k) = f.sig.placed_codes()) { Some(_) => Inl(refl), None => Inr(refl) });
                                 let ro = pc_rets_ok(tys, strs, sigs, f.sig, pc_ret_codes_placeable(tys, strs, f.sig, sf), f.body, ce0, Some(None), hc, refl);
-                                pc_loop2_some(tys, strs, sigs, prim, cp, how, hcp, f, ps, pc_kept(f), pc_rcodes(f, pc_kept(f)), sf, fp.right, hc, pc_rcodes_words(f, h4, fp2.right), rk,
+                                pc_loop2_some(tys, strs, sigs, prim, cp, how, hcp, f, ps, pc_kept(f), pc_rcodes(f, pc_kept(f)), sf, fp.right, hc, pc_rcodes_words(f, h4, fp2.right),
                                     pc_kept_in(f, f.sig.params.len(), ro))
                             },
                         }

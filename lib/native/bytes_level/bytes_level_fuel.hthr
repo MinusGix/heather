@@ -53,35 +53,35 @@ fn CallsBelow(calls, calls2: Calls()) → Type {
 
 // One pass with more fuel, what follows it with more.
 theorem loop_pass_below(step, step2: Nat → Config → Ran<Config>, steps: (n: Nat) → (c: Config) → step(n, c).Below(step2(n + 1, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat, later, later2: List<Value> → Heap → Io → Ran<Ended>,
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat, later, later2: List<Value> → Heap → Io → Ran<Ended>,
     each: (state: List<Value>) → (m: Heap) → (io: Io) → later(state, m, io).Below(later2(state, m, io))):
     (state: List<Value>) → (m: Heap) → (io: Io) →
-    loop_pass(step, parameters, exit, next, fuel, later, state, m, io).Below(loop_pass(step2, parameters, exit, next, fuel + 1, later2, state, m, io)) {
+    loop_pass(step, parameters, ends, fuel, later, state, m, io).Below(loop_pass(step2, parameters, ends, fuel + 1, later2, state, m, io)) {
     λ state m io => below_of_then(pass_locals(parameters, state), io, λ l =>
-        below_then(steps(fuel, Config(l, m, io)), λ after => below_of_then(read_values(next, after.locals), after.io, λ more =>
-            match after.locals.words(1, exit).head_bit() {
-                False => each(more, after.memory, after.io),
-                True => refl,
-            })))
+        below_then(steps(fuel, Config(l, m, io)), λ after => below_of_then(ends(after.locals.words), after.io, λ t =>
+            below_of_then(read_values(t.ids, after.locals), after.io, λ more => match t.again {
+                True => each(more, after.memory, after.io),
+                False => refl,
+            }))))
 }
 
 theorem loop_later_below(step, step2: Nat → Config → Ran<Config>, steps: (n: Nat) → (c: Config) → step(n, c).Below(step2(n + 1, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) →
-    loop_later(step, parameters, exit, next, fuel, state, m, io).Below(loop_later(step2, parameters, exit, next, fuel + 1, state, m, io)) {
+    loop_later(step, parameters, ends, fuel, state, m, io).Below(loop_later(step2, parameters, ends, fuel + 1, state, m, io)) {
     match fuel {
         Zero => λ state m io => trivial,
-        Succ(rest) => loop_pass_below(step, step2, steps, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest),
-            loop_later(step2, parameters, exit, next, rest + 1), loop_later_below(step, step2, steps, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass_below(step, step2, steps, parameters, ends, rest, loop_later(step, parameters, ends, rest),
+            loop_later(step2, parameters, ends, rest + 1), loop_later_below(step, step2, steps, parameters, ends, rest)),
     }
 }
 
 theorem loop_run_below(step, step2: Nat → Config → Ran<Config>, steps: (n: Nat) → (c: Config) → step(n, c).Below(step2(n + 1, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) →
-    loop_run(step, parameters, exit, next, fuel, state, m, io).Below(loop_run(step2, parameters, exit, next, fuel + 1, state, m, io)) {
-    loop_pass_below(step, step2, steps, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel),
-        loop_later(step2, parameters, exit, next, fuel + 1), loop_later_below(step, step2, steps, parameters, exit, next, fuel))
+    loop_run(step, parameters, ends, fuel, state, m, io).Below(loop_run(step2, parameters, ends, fuel + 1, state, m, io)) {
+    loop_pass_below(step, step2, steps, parameters, ends, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later(step2, parameters, ends, fuel + 1), loop_later_below(step, step2, steps, parameters, ends, fuel))
 }
 
 // A region with more fuel, its calls answered with more.
@@ -100,12 +100,14 @@ theorem Body::run_below(self body: Body, blocks: Blocks, calls, calls2: Calls(),
         Call(callee, arguments, results) => λ fuel c => below_of_then(read_values(arguments, c.locals), c.io, λ args =>
             below_then(below(callee, args, c.memory, c.io), λ answer => Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) =>
                 Done(Config(l, answer.heap, answer.io))).below_refl())),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ fuel c => below_of_then(read_values(inputs, c.locals), c.io, λ state =>
+        Loop(inputs, parameters, inner, outputs) => λ fuel c => below_of_then(read_values(inputs, c.locals), c.io, λ state =>
             below_then(loop_run_below(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner.run(blocks, calls2, n, pass),
-                    λ n pass => inner.run_below(blocks, calls, calls2, below, n, pass), parameters, exit, next, fuel, state, c.memory, c.io),
+                    λ n pass => inner.run_below(blocks, calls, calls2, below, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io),
                 λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))).below_refl())),
         Sys(call) => λ fuel c => call.run(blocks, c).below_refl(),
         Exit(_) => λ fuel c => refl,
+        Again(_) => λ fuel c => refl,
+        Leave(_) => λ fuel c => refl,
     }
 }
 

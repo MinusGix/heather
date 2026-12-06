@@ -49,31 +49,36 @@ import x86_64_call_contract;
 // Locals agreeing below an id
 
 theorem Locals::agree_trans(l, l2, l3: Locals, next: Nat, a: Locals::Agree(l, l2, next), b: Locals::Agree(l2, l3, next)): Locals::Agree(l, l3, next) {
-    λ t lt => trans(b(t, lt), a(t, lt))
+    ⟨λ t lt => trans(b.left(t, lt), a.left(t, lt)), λ i lt w => trans(b.right(i, lt, w), a.right(i, lt, w))⟩
 }
 
-theorem Locals::agree_refl(l: Locals, next: Nat): Locals::Agree(l, l, next) { λ t lt => refl }
+theorem Locals::agree_refl(l: Locals, next: Nat): Locals::Agree(l, l, next) { ⟨λ t lt => refl, λ i lt w => refl⟩ }
+
+// Agreeing below `next`, below any lower id too.
+theorem Locals::agree_lower(l, l2: Locals, next, lo: Nat, a: Locals::Agree(l, l2, next), le: lo <= next): Locals::Agree(l, l2, lo) {
+    ⟨λ t lt => a.left(t, { omega }), λ i lt w => a.right(i, { omega }, w)⟩
+}
 
 // A word set at an id at or past `next`.
 theorem Locals::agree_set(l: Locals, id: Nat, value: (w: Nat) → BitVec(w), next: Nat, ge: next <= id): Locals::Agree(l, Locals(Valuation::set(l.words, id, value), l.refs), next) {
-    λ t lt => (match t.kind as λ kd =>
+    ⟨λ t lt => (match t.kind as λ kd =>
             (match kd { WordKind => Some(x86_64_call_contract::Word(Valuation::set(l.words, id, value, 64, t.id))), RefKind => l.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) })
             = (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))), RefKind => l.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) }) {
         WordKind => cong_fn(λ (x: BitVec(64)) => Some(x86_64_call_contract::Word(x)), Valuation::set_other(l.words, id, value, 64, t.id, λ e2 => { omega })),
         RefKind => refl,
-    })
+    }), λ i lt w => Valuation::set_other(l.words, id, value, w, i, λ e2 => { omega })⟩
 }
 
 // A reference set at an id at or past `next`.
 theorem Locals::agree_set_ref(l: Locals, id: Nat, loc: x86_64_memory_contract::Loc, next: Nat, ge: next <= id): Locals::Agree(l, l.set_ref(id, loc), next) {
-    λ t lt => (match t.kind as λ kd =>
+    ⟨λ t lt => (match t.kind as λ kd =>
             (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))),
                 RefKind => (match t.id.same(id) { True => Some(loc), False => l.refs(t.id) }).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)) })
             = (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))), RefKind => l.refs(t.id).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)) }) {
         WordKind => refl,
         RefKind => cong_fn(λ (b: Bool) => (match b { True => Some(loc), False => l.refs(t.id) }).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)),
             Nat::same_false_of(t.id, id, λ e2 => { omega })),
-    })
+    }), λ i lt w => refl⟩
 }
 
 theorem read_values_agree(l, l2: Locals, next: Nat, a: Locals::Agree(l, l2, next), ids: List<Typed>): ((t: Typed) → Mem(t, ids) → t.id < next) → read_values(ids, l2) = read_values(ids, l) {
@@ -81,7 +86,7 @@ theorem read_values_agree(l, l2: Locals, next: Nat, a: Locals::Agree(l, l2, next
         Nil => λ _ => refl,
         Cons(v, rest) => λ b => eq2(λ (x: Option<x86_64_call_contract::Value>) (xs: Option<List<x86_64_call_contract::Value>>) =>
                 x.and_then(λ (y: x86_64_call_contract::Value) => xs.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys)))),
-            a(v, b(v, Inl(refl))), read_values_agree(l, l2, next, a, rest, λ t m2 => b(t, Inr(m2)))),
+            a.left(v, b(v, Inl(refl))), read_values_agree(l, l2, next, a, rest, λ t m2 => b(t, Inr(m2)))),
     }
 }
 

@@ -298,8 +298,14 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 - **M1 — End-to-end First Fragment (words, flat records, sequences of words; no allocation, no holes):**
   1. **Done (M1.1):** `check_sound` over the §3 local invariant, zero axioms (§3.1).
   2. **Done (M1.2):** `placement_sound` and `ownership_end_to_end`, zero axioms; `place_complete` (`PlaceComplete` on the narrowed fragment), zero axioms (§3.2).
-  3. **Done:** the out-of-room stop (§3.3). Next: the bytes level's loop exits
-     (`issues/bytes-level-loop-exits.md`).
+  3. **Done:** the out-of-room stop (§3.3).
+  4. **Done (2026-12-06):** the bytes level's loop exits: a pass ends per arm in
+     `Again(next)` (go on, fuel spent at the back edge) or `Leave(done)`, a
+     source `Jump` is an `Again` leaf and a `Ret` inside the loop a `Leave`
+     leaf, so no flag word and no shadow exit words; lowered as forward `Jcc`s
+     plus one back jump per continuing arm, re-proved zero-axiom
+     (`issues/bytes-level-loop-exits.md`). Next: the same leaf at a join
+     (`issues/bytes-level-join-leaves.md`).
 - **M2 — Usable Surface (§2) (in progress):**
   - **Done:** §27 parameter modes (`x: T` read, `move x: T`, `x: &mut T`, `mut x: T`), call-site `move` / `copy`, compositional slicing (`xs[lo..hi]`, `xs[lo..][..len]`), single returned views (`→ &{…} T`, `→ &T`) + `tactic::return_view`, and `owned fn` prefix generator ([owned.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/lang/ownership/owned.hthr)) with dynamic per-function `TypeDesc` schema synthesis (arbitrary `List<T>` and user `record`s), cross-function `Stmt::Call` + `&mut` write-backs, `Origin::OView`, and `decreases` tail-recursive loops (`Body::Jump`) + non-tail recursion (`Stmt::Call(0, ...)`). Three real §27 looping/recursive functions (`count_newlines_loop`, `copy_span` over `&mut List<u8>`, and `sum_down`) run end-to-end by `refl` through `owned fn` → `checker.hthr` → `placement.hthr` → live `bytes_level::run` execution → `Program::lower` to `x86_64_asm::Prog` ([surface_tests.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/_tests/lang/ownership/surface_tests.hthr)).
   - **IR/placement friction observed on real programs:** `placement.hthr` now lowers `PMul` (`*`) as FunctionIR's `Apply(Mul, …)` and the bytes level has an automatic register planner (`bytes_level_plan.hthr`, `Program::plan` / `lower_planned`); `List::nth`/`update` take `Nat` so byte-buffer loops unwrap `BitVec::toNat` to preserve `WBits(64)` indices.

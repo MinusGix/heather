@@ -88,10 +88,11 @@ fn Body::spelled(self body: Body) → List<Nat> {
         Seq(first, rest) => Cons(1, first.spelled() ++ rest.spelled()),
         Branch(condition, yes, no) => Cons(2, Cons(condition, yes.spelled() ++ no.spelled())),
         Call(callee, arguments, results) => Cons(3, Cons(callee, typed_spelled(arguments) ++ typed_spelled(results))),
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
-            Cons(4, typed_spelled(inputs) ++ (typed_spelled(parameters) ++ (inner.spelled() ++ Cons(exit, typed_spelled(next) ++ typed_spelled(outputs))))),
+        Loop(inputs, parameters, inner, outputs) => Cons(4, typed_spelled(inputs) ++ (typed_spelled(parameters) ++ (inner.spelled() ++ typed_spelled(outputs)))),
         Sys(call) => Cons(5, call.spelled()),
         Exit(status) => [6, status],
+        Again(next) => Cons(7, typed_spelled(next)),
+        Leave(done) => Cons(8, typed_spelled(done)),
     }
 }
 
@@ -159,10 +160,8 @@ theorem Body::emit_by_seq_of(first, rest: Body, g: CallGuards, saves, slots: Nat
 // A routine's emission, whatever its length, from statements about its
 // parts: each composite node's emission from its parts' (a sequence's first
 // part and the rest, a leaf's first instructions and the rest, a branch's
-// arms after the moves heading the branch, a loop's pass after the moves
-// heading the loop, below the lowest live slot). A record
-// a step makes on the way (a branch's `Tested`, a loop's registers and entry,
-// the frame's moves) is named by `Option::get` at the step's own call, so
+// arms after the moves heading the branch). A record a step makes on the
+// way (a branch's `Tested`, the frame's moves) is named by `Option::get` at the step's own call, so
 // only the states the parts leave are literals.
 
 theorem Option::get_some<A>(self o: Option<A>): (h: o.is_some().IsTrue()) → o = Some(o.get(h)) {
@@ -255,43 +254,6 @@ theorem Body::emit_by_branch_of(condition: Nat, yes, no: Body, g: CallGuards, sa
     by cs_grind()
 }
 
-// A loop: the moves heading it, its state's registers, its entry, its pass
-// below the lowest live slot from the empty map, its close; the frame map
-// the moves left.
-theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, g: CallGuards, saves, slots: Nat,
-    short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
-    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
-    taken: LoopTaken, took: state_registers(moved.placement, typed_ids(parameters).len()) = Some(taken),
-    entry: PlainEntry, entered: moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry),
-    pass: FEmitted, passed: inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names),
-        entry.head, [], taken.rest, names + 4) = Some(pass),
-    out: Option<Emitted>, closed: pass.emitted.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short) = out):
-    Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)
-        = framed_as(out, moved.frame) {
-    let pass_of = λ (m: Moved) (p: Prog) (f: File) (pl: List<Place>) =>
-        fe_emitted(inner.emit_by(g, saves, frame_room(m.frame, slots), short, bound, spare, p, f, [], pl, names + 4));
-    let closing = λ (t: LoopTaken) (o: Option<Emitted>) => match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(p) => p.plain_close(saves, t.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-    };
-    let emitting = λ (t: LoopTaken) (o: Option<PlainEntry>) => match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(e) => closing(t, pass_of(moved, plain_head(moved.prog, e.code, names), e.head, t.rest)),
-    };
-    let third = j(sym(passed), λ o _ => closing(taken, fe_emitted(o)) = out, closed);
-    let second = j(sym(entered), λ o _ => emitting(taken, o) = out, third);
-    let looped: (emit_loop_by(pass_of(moved), saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short)
-        = out) = j(sym(took), λ o _ => (match o as λ _ => Option<Emitted> {
-            None => None,
-            Some(t) => emitting(t, moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), t.registers)),
-        }) = out, second);
-    let framed = cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame), looped);
-    j(sym(moves), λ o _ => (match o as λ _ => Option<FEmitted> {
-        None => None,
-        Some(m) => framed_as(emit_loop_by(pass_of(m), saves, m.prog, m.file, inputs, parameters, exit, next, outputs, m.placement, names, short), m.frame),
-    }) = framed_as(out, moved.frame), framed)
-}
-
 // ---------------------------------------------------------------------------
 // The lowering from its parts
 
@@ -345,8 +307,8 @@ theorem Program::lower_started_of_lower(self p: Program, placement: List<Place>,
 // spells each part it would state on its own: a node of at most `limit`
 // instructions whole (0), a sequence by its two parts (1), a long leaf by
 // its first `limit` instructions and the rest (2), a long branch by its
-// arms and the state after (3), a long loop by its pass and the state after
-// (4). Each part's state after it is spelled with it, its frame map too, so
+// arms and the state after (3); a loop whole (its pass ends in its leaves'
+// jumps, `Body::emit_in`, which no lemma here splits yet). Each part's state after it is spelled with it, its frame map too, so
 // the tool writes it as a literal (after a 1; a 0 where the emission
 // fails), and a part the walk cannot take is spelled 9.
 
@@ -356,7 +318,7 @@ fn Body::size(self body: Body) → Nat {
         Leaf(instrs) => instrs.len(),
         Seq(first, rest) => first.size() + rest.size(),
         Branch(_, yes, no) => 1 + (yes.size() + no.size()),
-        Loop(_, _, inner, _, _, _) => 1 + inner.size(),
+        Loop(_, _, inner, _) => 1 + inner.size(),
         _ => 1,
     }
 }
@@ -444,18 +406,6 @@ fn Body::staged(self body: Body, g: CallGuards, saves, slots: Nat, short: List<N
                             ++ (no.staged(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
                                 moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, limit)
                             ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
-                    },
-                },
-            },
-            Loop(inputs, parameters, inner, _, _, _) => match frame_moves(saves, slots, prog, file, frame, placement) {
-                None => [9],
-                Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
-                    None => [9],
-                    Some(taken) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                        None => [9],
-                        Some(entry) => Cons(4, inner.staged(g, saves, frame_room(moved.frame, slots), short, bound, spare,
-                            plain_head(moved.prog, entry.code, names), entry.head, [], taken.rest, names + 4, limit)
-                            ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
                     },
                 },
             },

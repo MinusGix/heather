@@ -40,7 +40,7 @@ mod raw {
     }
 }
 
-/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 584 bytes.
+/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 424 bytes.
 pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -66,7 +66,7 @@ pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     unsafe { raw::uf_find(parent.as_mut_ptr(), parent.len() as u64, n, start) }
 }
 
-/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 880 bytes.
+/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 720 bytes.
 pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):

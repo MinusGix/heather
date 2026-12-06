@@ -5,9 +5,8 @@
 //   its source, a word moved and a reference offset by a zero word; the
 //   destinations distinct and apart from the sources and the zero word, so
 //   every destination reads its source as it was, and every other id is
-//   untouched (`lv_Frame`). A loop's pass is two runs of copies, the
-//   results' then the parameters', then the flag; a `Jump`'s the arguments,
-//   then zero words, then the flag.
+//   untouched (`lv_Frame`). A loop's pass ends in its leaf itself: a
+//   `Ret`'s leaves with its values, a `Jump`'s goes on with its arguments.
 // - **A test is a comparison of two word slots** (`PEnv::cmp`): each
 //   variable's slot holds its value zero-extended to 64 bits (`SlotIs`), so
 //   the 64-bit unsigned comparison of the slots is level 2's at the width
@@ -452,22 +451,15 @@ fn lv_RetGoal(blocks: Blocks, tail: Leave, vals, cur: List<Typed>, c: Config, co
     match code as λ _ => Type {
         Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
             TRet(res) => read_values(res, c2.locals) = read_values(vals, c.locals),
-            TLoop(ps, res, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(cur, c.locals)) ∧
-                (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), c2.locals) = read_values(vals, c.locals) })),
+            TLoop(_) => False,
         })))),
+        bytes_level::Leave(done) => match tail as λ _ => Type { TRet(_) => False, TLoop(kept) => done = (match kept { True => cur, False => vals }) },
         _ => False,
     }
 }
 
 fn lv_JumpGoal(blocks: Blocks, tail: Leave, vals: List<Typed>, c: Config, code: bytes_level::Body) → Type {
-    match code as λ _ => Type {
-        Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
-            TRet(_) => False,
-            TLoop(ps, _, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(vals, c.locals)) ∧
-                (read_values(nx.drop(ps.len()), c2.locals) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
-        })))),
-        _ => False,
-    }
+    match code as λ _ => Type { Again(next_ids) => match tail as λ _ => Type { TRet(_) => False, TLoop(_) => next_ids = vals }, _ => False }
 }
 
 // `TRet`: the zero word, then the results' copies.
@@ -492,219 +484,34 @@ theorem lv_ret_tret(blocks: Blocks, res, vals, cur: List<Typed>, e: PEnv, next: 
         Exists(r.c2, ⟨lv_run_then(blocks, zero_for(res, next), is, c, z.c0, r.c2, z.ran, r.ran), ⟨trans(r.memory, z.memory), ⟨trans(r.io, z.io), trans(r.reads, same)⟩⟩⟩))
 }
 
-// A loop's ids split: the state's, the parameters' part then the rest.
-record lv_Split(nx: List<Typed>, k, flag: Nat) {
-    take_distinct: Nat::distinct(lv_ids(nx.take(k))) = True,
-    drop_distinct: Nat::distinct(lv_ids(nx.drop(k))) = True,
-    apart: (x: Nat) → Mem(x, lv_ids(nx.take(k))) → ¬Mem(x, lv_ids(nx.drop(k))),
-    in_take: (x: Nat) → Mem(x, lv_ids(nx.take(k))) → Mem(x, lv_ids(nx) ++ [flag]),
-    in_drop: (x: Nat) → Mem(x, lv_ids(nx.drop(k))) → Mem(x, lv_ids(nx) ++ [flag]),
-    flag_take: (t: Typed) → Mem(t, nx.take(k)) → ¬Mem(t.id, [flag]),
-    flag_drop: (t: Typed) → Mem(t, nx.drop(k)) → ¬Mem(t.id, [flag]),
-}
-
-theorem lv_split(nx: List<Typed>, k, flag: Nat, dist: Nat::distinct(lv_ids(nx) ++ [flag]) = True): lv_Split(nx, k, flag) {
-    let da = lv_distinct_append(lv_ids(nx), [flag], dist);
-    let sp: (lv_ids(nx) = lv_ids(nx.take(k)) ++ lv_ids(nx.drop(k))) =
-        trans(cong_fn(λ (l: List<Typed>) => lv_ids(l), sym(nx.take_append_drop(k))), nx.take(k).map_append(nx.drop(k), λ (x: Typed) => x.id));
-    let dtd = lv_distinct_append(lv_ids(nx.take(k)), lv_ids(nx.drop(k)), j(sp, λ l _ => Nat::distinct(l) = True, da.left));
-    let in_t: ((x: Nat) → Mem(x, lv_ids(nx.take(k))) → Mem(x, lv_ids(nx))) = λ x m => j(sym(sp), λ l _ => Mem(x, l), lv_ids(nx.take(k)).mem_append_l(lv_ids(nx.drop(k)), x, m));
-    let in_d: ((x: Nat) → Mem(x, lv_ids(nx.drop(k))) → Mem(x, lv_ids(nx))) = λ x m => j(sym(sp), λ l _ => Mem(x, l), lv_ids(nx.take(k)).mem_append_r(lv_ids(nx.drop(k)), x, m));
-    lv_Split(
-        take_distinct := dtd.left,
-        drop_distinct := dtd.right.left,
-        apart := dtd.right.right,
-        in_take := λ x m => lv_ids(nx).mem_append_l([flag], x, in_t(x, m)),
-        in_drop := λ x m => lv_ids(nx).mem_append_l([flag], x, in_d(x, m)),
-        flag_take := λ t m => da.right.right(t.id, in_t(t.id, lv_mem_ids(nx.take(k), t, m))),
-        flag_drop := λ t m => da.right.right(t.id, in_d(t.id, lv_mem_ids(nx.drop(k), t, m))),
-    )
-}
-
-fn lv_flag_at(l: Locals, flag, v: Nat) → Locals { Locals(Valuation::set(l.words, flag, λ (w: Nat) => BitVec::ofNat(v)), l.refs) }
-
-// A loop's pass at a `Ret`: the zero word, the results' copies, the
-// parameters', the flag one.
-record lv_LoopRan(blocks: Blocks, is: List<Instr>, c: Config, flag: Nat, take, drop: List<Typed>, from_take, from_drop: List<Typed>) {
-    c3: Config,
-    ran: run_instrs(blocks, is, c) = Some(c3),
-    memory: c3.memory = c.memory,
-    io: c3.io = c.io,
-    flagged: c3.locals.word(flag) = BitVec::ofNat(1),
-    took: read_values(take, c3.locals) = read_values(from_take, c.locals),
-    dropped: read_values(drop, c3.locals) = read_values(from_drop, c.locals),
-}
-
-theorem lv_ret_loop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, cur, rvs: List<Typed>, e: PEnv, next: Nat, rs, is: List<Instr>,
-    h1: copies(nx.drop(ps.len()), rvs, next) = Some(rs), h2: copies(nx.take(ps.len()), cur, next) = Some(is), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next),
-    hin_r: lv_InSlots(e, next, rvs), hin_c: lv_InSlots(e, next, cur), c: Config, rr: (read_values(rvs, c.locals)).is_some() = True, rc: (read_values(cur, c.locals)).is_some() = True):
-    lv_LoopRan(blocks, zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))], c, flag, nx.take(ps.len()), nx.drop(ps.len()), cur, rvs)
-{
-    let k = ps.len();
-    let sp = lv_split(nx, k, flag, ok.distinct);
-    let lv = TLoop(ps, res, nx, flag);
-    let ap_r = lv_apart_src(lv, e, next, ok, rvs, hin_r);
-    let ap_c = lv_apart_src(lv, e, next, ok, cur, hin_c);
-    let p = λ (t: Typed) => !t.kind.same(WordKind);
-    let z = lv_zero_for(blocks, nx, next, c);
-    let c0 = z.c0;
-    have r_same: (read_values(rvs, c0.locals) = read_values(rvs, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, rvs, hin_r);
-    have c_same0: (read_values(cur, c0.locals) = read_values(cur, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, cur, hin_c);
-    have nz_d: ¬Mem(next, lv_ids(nx.drop(k))) = λ m => lv_lt_irrefl(next, ok.below(next, sp.in_drop(next, m)));
-    have nz_t: ¬Mem(next, lv_ids(nx.take(k))) = λ m => lv_lt_irrefl(next, ok.below(next, sp.in_take(next, m)));
-    let pre1: lv_Pre(next, nx.drop(k), rvs, c0) = lv_Pre(
-        distinct := sp.drop_distinct,
-        apart := λ s m n => ap_r(s, m, sp.in_drop(s.id, n)),
-        nz := nz_d,
-        zeroed := λ h => z.zeroed(lv_any_sub(p, nx, nx.drop(k), λ a m => nx.mem_drop(a, k, m), h)),
-        readable := j(sym(r_same), λ o _ => o.is_some() = True, rr),
-    );
-    let r1 = lv_copies(blocks, next, nx.drop(k), rvs, rs, h1, c0, pre1);
-    let c1 = r1.c2;
-    have c_same: (read_values(cur, c1.locals) = read_values(cur, c.locals)) =
-        trans(lv_read_values_frame(c0.locals, c1.locals, lv_ids(nx.drop(k)), r1.frame, cur, λ t m n => ap_c(t, m, sp.in_drop(t.id, n))), c_same0);
-    let pre2: lv_Pre(next, nx.take(k), cur, c1) = lv_Pre(
-        distinct := sp.take_distinct,
-        apart := λ s m n => ap_c(s, m, sp.in_take(s.id, n)),
-        nz := nz_t,
-        zeroed := λ h => trans(cong_fn(λ (x: BitVec(64)) => x.toNat(), lv_word_of(c0.locals, c1.locals, next, r1.frame(word_id(next), nz_d))),
-            z.zeroed(lv_any_sub(p, nx, nx.take(k), λ a m => nx.mem_take(a, k, m), h))),
-        readable := j(sym(c_same), λ o _ => o.is_some() = True, rc),
-    );
-    let r2 = lv_copies(blocks, next, nx.take(k), cur, is, h2, c1, pre2);
-    let c2 = r2.c2;
-    let c3 = Config(lv_flag_at(c2.locals, flag, 1), c2.memory, c2.io);
-    let ff = lv_frame_set(c2.locals, flag, λ (w: Nat) => BitVec::ofNat(1));
-    lv_LoopRan(
-        c3 := c3,
-        ran := lv_run_then(blocks, zero_for(nx, next), rs ++ is ++ [Compute(Const(64, flag, 1))], c, c0, c3, z.ran,
-            lv_run_then(blocks, rs, is ++ [Compute(Const(64, flag, 1))], c0, c1, c3, r1.ran, lv_run_then(blocks, is, [Compute(Const(64, flag, 1))], c1, c2, c3, r2.ran, refl))),
-        memory := trans(r2.memory, trans(r1.memory, z.memory)),
-        io := trans(r2.io, trans(r1.io, z.io)),
-        flagged := Valuation::set_here(c2.locals.words, flag, λ (w: Nat) => BitVec::ofNat(1), 64),
-        took := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.take(k), sp.flag_take), trans(r2.reads, c_same)),
-        dropped := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.drop(k), sp.flag_drop),
-            trans(lv_read_values_frame(c1.locals, c2.locals, lv_ids(nx.take(k)), r2.frame, nx.drop(k), λ t m n => sp.apart(t.id, n, lv_mem_ids(nx.drop(k), t, m))),
-                trans(r1.reads, r_same))),
-    )
-}
-
-// A loop's pass at a `Jump`: the zero word, the arguments' copies, zero
-// words for the results' part, the flag zero.
-record lv_JumpRan(blocks: Blocks, is: List<Instr>, c: Config, flag: Nat, take, drop, vals: List<Typed>) {
-    c3: Config,
-    ran: run_instrs(blocks, is, c) = Some(c3),
-    memory: c3.memory = c.memory,
-    io: c3.io = c.io,
-    flagged: c3.locals.word(flag) = BitVec::ofNat(0),
-    took: read_values(take, c3.locals) = read_values(vals, c.locals),
-    dropped: read_values(drop, c3.locals) = Some(drop.map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))),
-}
-
-theorem lv_jump_loop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals: List<Typed>, e: PEnv, next: Nat, is, zs: List<Instr>,
-    h1: copies(nx.take(ps.len()), vals, next) = Some(is), h2: placement::zeros(nx.drop(ps.len())) = Some(zs), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next),
-    hin: lv_InSlots(e, next, vals), c: Config, rv: (read_values(vals, c.locals)).is_some() = True):
-    lv_JumpRan(blocks, zero_for(nx.take(ps.len()), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))], c, flag, nx.take(ps.len()), nx.drop(ps.len()), vals)
-{
-    let k = ps.len();
-    let sp = lv_split(nx, k, flag, ok.distinct);
-    let ap = lv_apart_src(TLoop(ps, res, nx, flag), e, next, ok, vals, hin);
-    let z = lv_zero_for(blocks, nx.take(k), next, c);
-    let c0 = z.c0;
-    have v_same: (read_values(vals, c0.locals) = read_values(vals, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, vals, hin);
-    let pre1: lv_Pre(next, nx.take(k), vals, c0) = lv_Pre(
-        distinct := sp.take_distinct,
-        apart := λ s m n => ap(s, m, sp.in_take(s.id, n)),
-        nz := λ m => lv_lt_irrefl(next, ok.below(next, sp.in_take(next, m))),
-        zeroed := z.zeroed,
-        readable := j(sym(v_same), λ o _ => o.is_some() = True, rv),
-    );
-    let r1 = lv_copies(blocks, next, nx.take(k), vals, is, h1, c0, pre1);
-    let c1 = r1.c2;
-    let r2 = lv_zeros(blocks, nx.drop(k), zs, h2, c1, sp.drop_distinct);
-    let c2 = r2.c2;
-    let c3 = Config(lv_flag_at(c2.locals, flag, 0), c2.memory, c2.io);
-    let ff = lv_frame_set(c2.locals, flag, λ (w: Nat) => BitVec::ofNat(0));
-    lv_JumpRan(
-        c3 := c3,
-        ran := lv_run_then(blocks, zero_for(nx.take(k), next), is ++ zs ++ [Compute(Const(64, flag, 0))], c, c0, c3, z.ran,
-            lv_run_then(blocks, is, zs ++ [Compute(Const(64, flag, 0))], c0, c1, c3, r1.ran, lv_run_then(blocks, zs, [Compute(Const(64, flag, 0))], c1, c2, c3, r2.ran, refl))),
-        memory := trans(r2.memory, trans(r1.memory, z.memory)),
-        io := trans(r2.io, trans(r1.io, z.io)),
-        flagged := Valuation::set_here(c2.locals.words, flag, λ (w: Nat) => BitVec::ofNat(0), 64),
-        took := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.take(k), sp.flag_take),
-            trans(lv_read_values_frame(c1.locals, c2.locals, lv_ids(nx.drop(k)), r2.frame, nx.take(k), λ t m n => sp.apart(t.id, lv_mem_ids(nx.take(k), t, m), n)),
-                trans(r1.reads, v_same))),
-        dropped := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.drop(k), sp.flag_drop), r2.reads),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // `StageRet` and `StageJump`
 
-// The results' part's sources: none where the routine has no results.
-fn lv_rvs(res, vals: List<Typed>) → List<Typed> { match res { Nil => Nil, Cons(_, _) => vals } }
-
-theorem lv_rvs_in(res, vals: List<Typed>, e: PEnv, next: Nat, h: lv_InSlots(e, next, vals)): lv_InSlots(e, next, lv_rvs(res, vals)) {
-    match res { Nil => λ x m => false_elim(m), Cons(_, _) => h }
-}
-
-theorem lv_rvs_read(res, vals: List<Typed>, l: Locals, h: (read_values(vals, l)).is_some() = True): (read_values(lv_rvs(res, vals), l)).is_some() = True {
-    match res { Nil => refl, Cons(_, _) => h }
-}
-
-theorem lv_rvs_goal(res, vals, drop: List<Typed>, l, l2: Locals, h: read_values(drop, l2) = read_values(lv_rvs(res, vals), l)):
-    match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(drop, l2) = read_values(vals, l) }
+// A loop's pass's leaf is the leave itself.
+theorem lv_ret_tloop(blocks: Blocks, kept: Bool, vals, cur: List<Typed>, next: Nat, code: bytes_level::Body,
+    hcode: (TLoop(kept)).ret(vals, cur, next) = Some(code), c: Config): lv_RetGoal(blocks, TLoop(kept), vals, cur, c, code)
 {
-    (match res as λ r => read_values(drop, l2) = read_values(lv_rvs(r, vals), l) → (match r as λ _ => Type { Nil => True, Cons(_, _) => read_values(drop, l2) = read_values(vals, l) }) {
-        Nil => λ _ => trivial,
-        Cons(_, _) => λ q => q,
-    })(h)
-}
-
-theorem lv_ret_tloop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals, cur: List<Typed>, e: PEnv, next: Nat, code: bytes_level::Body,
-    hcode: (TLoop(ps, res, nx, flag)).ret(vals, cur, next) = Some(code), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next), hin: lv_InSlots(e, next, vals ++ cur), c: Config,
-    rv: (read_values(vals, c.locals)).is_some() = True, rc: (read_values(cur, c.locals)).is_some() = True): lv_RetGoal(blocks, TLoop(ps, res, nx, flag), vals, cur, c, code)
-{
-    let k = ps.len();
-    let rvs = lv_rvs(res, vals);
-    let b1 = lv_bind_some(copies(nx.drop(k), rvs, next), λ (rs: List<Instr>) => copies(nx.take(k), cur, next).map(λ (is: List<Instr>) =>
-        leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))])), code, hcode);
-    let rs = b1.witness;
-    let b2 = lv_map_some(copies(nx.take(k), cur, next), λ (is: List<Instr>) => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))]), code, b1.proof.right);
-    let is = b2.witness;
-    let r = lv_ret_loop(blocks, ps, res, nx, flag, cur, rvs, e, next, rs, is, b1.proof.left, b2.proof.left, ok,
-        lv_rvs_in(res, vals, e, next, lv_in_left(e, next, vals, cur, hin)), lv_in_right(e, next, vals, cur, hin), c, lv_rvs_read(res, vals, c.locals, rv), rc);
-    j(b2.proof.right, λ cd _ => lv_RetGoal(blocks, TLoop(ps, res, nx, flag), vals, cur, c, cd),
-        Exists(r.c3, ⟨r.ran, ⟨r.memory, ⟨r.io, ⟨r.flagged, ⟨r.took, lv_rvs_goal(res, vals, nx.drop(k), c.locals, r.c3.locals, r.dropped)⟩⟩⟩⟩⟩))
+    let x = match kept { True => cur, False => vals };
+    j(Option::some_inj(bytes_level::Leave(x), code, hcode), λ cd _ => lv_RetGoal(blocks, TLoop(kept), vals, cur, c, cd), refl)
 }
 
 theorem stage_ret(blocks: Blocks): StageRet(blocks) {
     λ tail vals cur e next code hcode ok hin c rv rc => (match tail as λ t2 => t2.ret(vals, cur, next) = Some(code) → LeaveOk(t2, e, next) → lv_RetGoal(blocks, t2, vals, cur, c, code) {
         TRet(res) => λ h o => lv_ret_tret(blocks, res, vals, cur, e, next, code, h, o, hin, c, rv),
-        TLoop(ps, res, nx, flag) => λ h o => lv_ret_tloop(blocks, ps, res, nx, flag, vals, cur, e, next, code, h, o, hin, c, rv, rc),
+        TLoop(kept) => λ h o => lv_ret_tloop(blocks, kept, vals, cur, next, code, h, c),
     })(hcode, ok)
 }
 
-theorem lv_jump_tloop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals: List<Typed>, e: PEnv, next: Nat, code: bytes_level::Body,
-    hcode: (TLoop(ps, res, nx, flag)).jump(vals, next) = Some(code), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next), hin: lv_InSlots(e, next, vals), c: Config,
-    rv: (read_values(vals, c.locals)).is_some() = True): lv_JumpGoal(blocks, TLoop(ps, res, nx, flag), vals, c, code)
+theorem lv_jump_tloop(blocks: Blocks, kept: Bool, vals: List<Typed>, next: Nat, code: bytes_level::Body, hcode: (TLoop(kept)).jump(vals, next) = Some(code), c: Config):
+    lv_JumpGoal(blocks, TLoop(kept), vals, c, code)
 {
-    let k = ps.len();
-    let b1 = lv_bind_some(copies(nx.take(k), vals, next), λ (is: List<Instr>) => placement::zeros(nx.drop(k)).map(λ (zs: List<Instr>) =>
-        leaf(zero_for(nx.take(k), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))])), code, hcode);
-    let is = b1.witness;
-    let b2 = lv_map_some(placement::zeros(nx.drop(k)), λ (zs: List<Instr>) => leaf(zero_for(nx.take(k), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))]), code, b1.proof.right);
-    let zs = b2.witness;
-    let r = lv_jump_loop(blocks, ps, res, nx, flag, vals, e, next, is, zs, b1.proof.left, b2.proof.left, ok, hin, c, rv);
-    j(b2.proof.right, λ cd _ => lv_JumpGoal(blocks, TLoop(ps, res, nx, flag), vals, c, cd),
-        Exists(r.c3, ⟨r.ran, ⟨r.memory, ⟨r.io, ⟨r.flagged, ⟨r.took, r.dropped⟩⟩⟩⟩⟩))
+    j(Option::some_inj(bytes_level::Again(vals), code, hcode), λ cd _ => lv_JumpGoal(blocks, TLoop(kept), vals, c, cd), refl)
 }
 
 theorem stage_jump(blocks: Blocks): StageJump(blocks) {
     λ tail vals e next code hcode ok hin c rv => (match tail as λ t2 => t2.jump(vals, next) = Some(code) → LeaveOk(t2, e, next) → lv_JumpGoal(blocks, t2, vals, c, code) {
         TRet(_) => λ h o => absurd(h),
-        TLoop(ps, res, nx, flag) => λ h o => lv_jump_tloop(blocks, ps, res, nx, flag, vals, e, next, code, h, o, hin, c, rv),
+        TLoop(kept) => λ h o => lv_jump_tloop(blocks, kept, vals, next, code, h, c),
     })(hcode, ok)
 }
 

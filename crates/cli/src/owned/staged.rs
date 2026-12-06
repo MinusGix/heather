@@ -43,8 +43,8 @@ pub(super) enum Bd {
     Leaf(Vec<String>),
     Seq(Box<Bd>, Box<Bd>),
     Branch(u64, Box<Bd>, Box<Bd>),
-    Loop { inputs: String, parameters: String, inner: Box<Bd>, exit: u64, next: String, outputs: String },
-    /// A call, a system call or an exit: its literal.
+    Loop { inputs: String, parameters: String, inner: Box<Bd>, outputs: String },
+    /// A call, a system call, an exit or a pass's leaf: its literal.
     Other(String),
 }
 
@@ -54,8 +54,7 @@ impl Bd {
             Bd::Leaf(is) => format!("bytes_level::Leaf([{}])", is.join(", ")),
             Bd::Seq(a, b) => format!("bytes_level::Seq({}, {})", a.literal(), b.literal()),
             Bd::Branch(c, a, b) => format!("bytes_level::Branch({c}, {}, {})", a.literal(), b.literal()),
-            Bd::Loop { inputs, parameters, inner, exit, next, outputs } =>
-                format!("bytes_level::Loop({inputs}, {parameters}, {}, {exit}, {next}, {outputs})", inner.literal()),
+            Bd::Loop { inputs, parameters, inner, outputs } => format!("bytes_level::Loop({inputs}, {parameters}, {}, {outputs})", inner.literal()),
             Bd::Other(text) => text.clone(),
         }
     }
@@ -77,9 +76,6 @@ pub(super) enum Stage {
     Chunk(St, String, Box<Stage>),
     /// A branch's arms, then the state after the join and its frame.
     Branch(Box<Stage>, Box<Stage>, St, String),
-    /// A loop's pass, then the state after the close and its frame (the
-    /// frame the moves heading the loop left).
-    Loop(Box<Stage>, St, String),
 }
 
 /// A long routine's parts: its saves, slots, spare id and short labels, its
@@ -173,9 +169,7 @@ fn body(r: &mut Reader<'_>) -> Result<Bd, String> {
             let inputs = typed(r)?;
             let parameters = typed(r)?;
             let inner = Box::new(body(r)?);
-            let exit = r.next()?;
-            let next = typed(r)?;
-            Bd::Loop { inputs, parameters, inner, exit, next, outputs: typed(r)? }
+            Bd::Loop { inputs, parameters, inner, outputs: typed(r)? }
         }
         5 => {
             let call = match r.next()? { 0 => "Read", 1 => "Write", _ => return Err(bad("routines")) };
@@ -183,6 +177,8 @@ fn body(r: &mut Reader<'_>) -> Result<Bd, String> {
             Bd::Other(format!("bytes_level::Sys(bytes_level::{call}({}))", join(&fields)))
         }
         6 => Bd::Other(format!("bytes_level::Exit({})", r.next()?)),
+        7 => Bd::Other(format!("bytes_level::Again({})", typed(r)?)),
+        8 => Bd::Other(format!("bytes_level::Leave({})", typed(r)?)),
         _ => return Err(bad("routines")),
     })
 }
@@ -338,7 +334,6 @@ fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
             let (s, f) = state_of(r)?;
             Stage::Branch(Box::new(y), Box::new(n), s, f)
         }
-        (4, Bd::Loop { inner, .. }) => { let i = stage(r, inner)?; let (s, f) = state_of(r)?; Stage::Loop(Box::new(i), s, f) }
         (9, _) => return Err(bad("parts (a part's emission failed)")),
         _ => return Err(bad("parts")),
     })
@@ -613,8 +608,7 @@ impl Gen<'_> {
         let literal = match b {
             Bd::Seq(a, c) => format!("bytes_level::Seq({}(), {}())", self.node(a), self.node(c)),
             Bd::Branch(cond, y, n) => format!("bytes_level::Branch({cond}, {}(), {}())", self.node(y), self.node(n)),
-            Bd::Loop { inputs, parameters, inner, exit, next, outputs } =>
-                format!("bytes_level::Loop({inputs}, {parameters}, {}(), {exit}, {next}, {outputs})", self.node(inner)),
+            Bd::Loop { inputs, parameters, inner, outputs } => format!("bytes_level::Loop({inputs}, {parameters}, {}(), {outputs})", self.node(inner)),
             Bd::Leaf(is) if is.len() > PART => format!("bytes_level::Leaf({}())", self.list(is)),
             _ => b.literal(),
         };
@@ -704,26 +698,6 @@ impl Gen<'_> {
                     args(x));
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
             }
-            (Stage::Loop(si, s, f), Bd::Loop { inputs, parameters, inner, exit, next, outputs }) => {
-                let ni = only_child(&self.defs, name)?;
-                let taken = format!("state_registers({m}.placement, typed_ids({parameters}).len())");
-                let t = format!("{taken}.get(trivial)");
-                let entry = format!("({m}.file).plain_entry({}, typed_ids({inputs}), typed_ids({parameters}), {t}.registers)", self.saves);
-                let e = format!("{entry}.get(trivial)");
-                // The pass runs below the lowest live slot of the map the
-                // moves left, the loop's frame after (`f`).
-                let room = format!("frame_room({f}, {slots})");
-                let xi = In { prog: format!("plain_head({m}.prog, {e}.code, {})", x.names), file: format!("{e}.head"), frame: "[]".to_string(),
-                    placement: format!("{t}.rest"), names: x.names + 4 };
-                let (ti, pass, _) = self.framed(&ni, inner, si, &xi, &room, None)?;
-                let done = self.emitted(s);
-                let closed = self.theorem(format!("({pass}).emitted.plain_close({}, {t}.registers, {exit}, typed_ids({next}), typed_ids({outputs}), {}, {}) = Some({done})",
-                    self.saves, x.names, self.short), "refl".into());
-                let out = format!("FEmitted({done}, {f})");
-                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), {t}, {taken}.get_some(trivial), {e}, {entry}.get_some(trivial), {pass}, {ti}(), Some({done}), {closed}())",
-                    args(x));
-                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
-            }
             _ => return Err(bad("parts (the walk and the body disagree)")),
         })
     }
@@ -736,7 +710,6 @@ fn stage_states<'s>(stage: &'s Stage, out: &mut Vec<&'s St>) {
         Stage::Seq(a, b) => { stage_states(a, out); stage_states(b, out); }
         Stage::Chunk(s, _, rest) => { out.push(s); stage_states(rest, out); }
         Stage::Branch(y, n, s, _) => { stage_states(y, out); stage_states(n, out); out.push(s); }
-        Stage::Loop(i, s, _) => { stage_states(i, out); out.push(s); }
     }
 }
 
@@ -918,11 +891,11 @@ impl Scoper<'_> {
                 let (tn, an) = self.node(&nn, no, before)?;
                 format!("Body::fresh_branch_of({condition}, {ny}(), {nn}(), {before}(), {ay}(), {an}(), {ty}(), {tn}(), Some({after}()), refl)")
             }
-            Bd::Loop { inputs, parameters, inner, exit, next, outputs } => {
+            Bd::Loop { inputs, parameters, inner, outputs } => {
                 let start = self.list()?;
                 let ni = only_child(self.defs, name)?;
                 let (ti, inside) = self.node(&ni, inner, &start)?;
-                format!("Body::fresh_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {before}(), {start}(), {inside}(), refl, {ti}(), \
+                format!("Body::fresh_loop_of({inputs}, {parameters}, {ni}(), {outputs}, {before}(), {start}(), {inside}(), refl, {ti}(), \
                     Some({after}()), refl)")
             }
             _ => "refl".to_string(),
