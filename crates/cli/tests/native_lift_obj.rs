@@ -36,6 +36,10 @@
 //!   to return the D0 `owned fn memchr8`'s answer over x86_64_loop_runs's
 //!   leaf layer (crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr, no
 //!   axioms); the inverted compare is refused at the item that differs.
+//! - A third loop (`strlen`, rotated by GCC, a pointer walk) is proved to
+//!   return `memchr8`'s answer at the byte zero with `x86_64_walk`'s
+//!   tactics, which find each item by its offset (no program positions in
+//!   the proof); the newline-terminated loop is refused at its compare.
 //! - `heather audit-obj` (stage D5) over a multi-function GCC object: proved
 //!   only where a declared proof checks, lifted reported as bytes only, the
 //!   gray functions' blockers censused, the model's boundary stated.
@@ -649,5 +653,95 @@ fn audit_obj_separates_lifted_from_proved_and_names_the_gray() {
         .output().unwrap();
     let said = text(&out);
     assert!(out.status.success() && !said.contains("PROVED DROP-IN") && !said.contains("LIFTED (bytes only)") && said.contains("DECODED (not checked)"), "{said}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A third loop, `strlen` (stage D3-loops, the walk tactic): GCC rotates it,
+/// with one exit for the empty string and a pointer walk, and its proof
+/// (crates/cli/tests/fixtures/lift_obj/c_strlen_mode1.hthr) names no
+/// program position: `x86_64_walk`'s tactics find each item by its offset.
+/// The buggy control stops at `'\n'`, not at the zero (two bytes differ: the
+/// immediates of both CMPs). The fallbacks are GCC 13's bytes.
+const STRLEN_C: &str = "#include <stddef.h>\n\
+    size_t k_strlen(const char *s) { const char *p = s; while (*p) p++; return p - s; }\n";
+const STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\nk_strlen:\n    endbr64\n    cmpb $0, (%rdi)\n    je .L4\n\
+    movq %rdi, %rax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n    addq $1, %rax\n    cmpb $0, (%rax)\n    jne .L3\n\
+    subq %rdi, %rax\n    ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size k_strlen, .-k_strlen\n";
+const BUGGY_STRLEN_C: &str = "#include <stddef.h>\n\
+    size_t k_strlen(const char *s) { const char *p = s; while (*p != '\\n') p++; return p - s; }\n";
+const BUGGY_STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\nk_strlen:\n    endbr64\n    cmpb $10, (%rdi)\n    je .L4\n\
+    movq %rdi, %rax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n    addq $1, %rax\n    cmpb $10, (%rax)\n    jne .L3\n\
+    subq %rdi, %rax\n    ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size k_strlen, .-k_strlen\n";
+
+/// `object`'s `k_strlen` lifted as the module `c_strlen` into `dir`, and the
+/// loop's proof beside it.
+fn strlen_modules(dir: &Path, object: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let lifted = dir.join("c_strlen.hthr");
+    let out = heather(&["lift-obj", object.to_str().unwrap(), "k_strlen", "--name", "c_strlen", "-o", lifted.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proof = dir.join("c_strlen_mode1.hthr");
+    std::fs::copy(root().join("crates/cli/tests/fixtures/lift_obj/c_strlen_mode1.hthr"), &proof).unwrap();
+    proof
+}
+
+/// GCC's `strlen` returns the D0 `owned fn memchr8`'s answer at the byte
+/// zero (`c_strlen_refines`, no axioms), proved with the walk tactic; the
+/// newline-terminated loop is refused at the compare that differs.
+#[test]
+fn lift_obj_mode1_third_loop_strlen_by_the_walk_tactic() {
+    let dir = scratch("strlen");
+    let object = gcc13_or_as(&dir, "strlen", STRLEN_C, STRLEN_S);
+    let good = dir.join("good");
+    let proof = strlen_modules(&good, &object);
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], good.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // The negative control: it lifts and its encoder check holds, but the
+    // walk's CMP step is refused (the flags are of `y - 10`, not `y - 0`),
+    // so the contract is never stated.
+    let buggy = gcc13_or_as(&dir, "strlen_buggy", BUGGY_STRLEN_C, BUGGY_STRLEN_S);
+    let bad = dir.join("buggy");
+    let proof = strlen_modules(&bad, &buggy);
+    let out = check(&[&bad.join("c_strlen.hthr")]);
+    assert!(out.status.success(), "{}", text(&out));
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], bad.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains("rejected `c_strlen_step`") && said.contains("CompareByteImm(AtBase(PRax), ofNat(10))")
+        && said.contains("unbound name `c_strlen_returns`") && !said.contains("c_strlen_lifted"), "{said}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The D2c census (docs/native/verified-drop-in-equivalence-design.md
+/// §6.1): `heather audit-obj --proofs` over 39 Linux-lib/-and-zlib-shaped
+/// leaf routines from crates/cli/tests/fixtures/lift_obj/census.c (GCC 13's
+/// code, census_gcc13.s, where GCC 13 is not installed), and the buggy
+/// strlen beside it. Pins the census so a change in what lifts is seen.
+#[test]
+fn audit_obj_census_of_gcc_leaf_routines() {
+    let dir = scratch("census");
+    let fixtures = root().join("crates/cli/tests/fixtures/lift_obj");
+    let source = std::fs::read_to_string(fixtures.join("census.c")).unwrap();
+    let fallback = std::fs::read_to_string(fixtures.join("census_gcc13.s")).unwrap();
+    let objects = dir.join("objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    gcc13_or_as(&objects, "census", &source, &fallback);
+    gcc13_or_as(&objects, "strlen_buggy", BUGGY_STRLEN_C, BUGGY_STRLEN_S);
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root()).arg("audit-obj").arg(&objects).arg("--proofs").arg(&fixtures)
+        .args(heather_cli::showcase::native_image_args()).output().unwrap();
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    let row = |object: &str, symbol: &str| -> String {
+        let section = said.split("\n\n").find(|s| s.contains(&format!("{object} (sha256"))).unwrap_or_else(|| panic!("{object}:\n{said}"));
+        section.lines().find(|l| l.split_whitespace().next() == Some(symbol)).unwrap_or_else(|| panic!("{symbol}:\n{said}")).to_string()
+    };
+    // The real strlen is proved; the newline one lifts and its proof is refused.
+    let r = row("census.o", "k_strlen");
+    assert!(r.contains("PROVED DROP-IN") && r.contains("c_strlen_refines"), "{r}");
+    let r = row("strlen_buggy.o", "k_strlen");
+    assert!(r.contains("LIFTED (bytes only)") && r.contains("proof `c_strlen_refines` refused by the kernel") && !r.contains("PROVED"), "{r}");
+    // CENSUS-PIN
     std::fs::remove_dir_all(dir).unwrap();
 }
