@@ -3603,7 +3603,94 @@ theorem emit_loop_by_ext(pass_a, pass_b: Prog → File → List<Place> → PassE
     prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
     emit_loop_by(pass_a, saves, prog, file, inputs, parameters, outputs, placement, names, short) =
         emit_loop_by(pass_b, saves, prog, file, inputs, parameters, outputs, placement, names, short) {
-    loop_exits_stub() // STUB(loop-exits)
+    match state_registers(placement, typed_ids(parameters).len()) as λ o => (match o as λ _ => Option<Emitted> {
+            None => None,
+            Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                None => None,
+                Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => None,
+                Some(entry) => match pass_a(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                    None => None,
+                    Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                        None => None,
+                        Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                    },
+                },
+            },
+            },
+        }) = (match o as λ _ => Option<Emitted> {
+            None => None,
+            Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                None => None,
+                Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => None,
+                Some(entry) => match pass_b(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                    None => None,
+                    Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                        None => None,
+                        Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                    },
+                },
+            },
+            },
+        }) {
+        None => refl,
+        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) as λ o2 => (match o2 as λ _ => Option<Emitted> {
+                None => None,
+                Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => None,
+                Some(entry) => match pass_a(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                    None => None,
+                    Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                        None => None,
+                        Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                    },
+                },
+            },
+            }) = (match o2 as λ _ => Option<Emitted> {
+                None => None,
+                Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => None,
+                Some(entry) => match pass_b(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                    None => None,
+                    Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                        None => None,
+                        Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                    },
+                },
+            },
+            }) {
+            None => refl,
+            Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ o3 => (match o3 as λ _ => Option<Emitted> {
+                    None => None,
+                    Some(entry) => match pass_a(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                        None => None,
+                        Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                        },
+                    },
+                }) = (match o3 as λ _ => Option<Emitted> {
+                    None => None,
+                    Some(entry) => match pass_b(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)) {
+                        None => None,
+                        Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                        },
+                    },
+                }) {
+                None => refl,
+                Some(entry) => cong_fn<Option<Emitted>, Option<Emitted>>(λ o4 => match o4 {
+                        None => None,
+                        Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                        },
+                    }, same(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))),
+            },
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
