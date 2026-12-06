@@ -1,58 +1,148 @@
 # scripts/bench-native --save: the linked code's speed and the Rust references'.
 # docs/native/native-benchmarking.md says how to read it and when to re-record.
-env	cpu	Intel(R) Xeon(R) Processor @ 2.10GHz
+env	cpu	Intel(R) Xeon(R) Processor @ 2.30GHz
 env	rustc	rustc 1.97.0 (2d8144b78 2026-07-07)
-env	commit	3c080353e479
-env	date	2026-11-15
+env	commit	4ca7ba0b60ed
+env	date	2026-12-06
 env	sha2-backend	x86 SHA extensions
-measure	compile/sha256_compress/cold	284.57	s
-measure	compile/sha256_compress/warm	78.78	s
-measure	compile/sha256_finish/cold	306.24	s
-measure	compile/sha256_finish/warm	89.13	s
-measure	compile/sha256_init/cold	209.71	s
-measure	compile/sha256_init/warm	19.76	s
-measure	compile/sha256_next/cold	95.73	s
-measure	compile/sha256_next/warm	2.33	s
-measure	compile/sha256_t1/cold	94.40	s
-measure	compile/sha256_t1/warm	2.58	s
-measure	compile/sha256_t2/cold	95.85	s
-measure	compile/sha256_t2/warm	2.89	s
-measure	compile/sha256_update/cold	312.69	s
-measure	compile/sha256_update/warm	92.41	s
-measure	count/scanner/lexer/per-byte	98.01	instructions/byte
-measure	count/scanner/linked/per-byte	286.15	instructions/byte
+measure	compile/sha256_compress/cold	224.14	s
+measure	compile/sha256_compress/warm	0.08	s
+measure	compile/sha256_finish/cold	226.75	s
+measure	compile/sha256_finish/warm	0.10	s
+measure	compile/sha256_init/cold	206.87	s
+measure	compile/sha256_init/warm	0.07	s
+measure	compile/sha256_next/cold	137.30	s
+measure	compile/sha256_next/warm	0.06	s
+measure	compile/sha256_t1/cold	145.13	s
+measure	compile/sha256_t1/warm	0.07	s
+measure	compile/sha256_t2/cold	137.45	s
+measure	compile/sha256_t2/warm	0.06	s
+measure	compile/sha256_update/cold	262.58	s
+measure	compile/sha256_update/warm	0.07	s
+measure	count/ds/sort/duplicates/256/rust	329.61	instructions/elem
+measure	count/ds/sort/duplicates/256/std	62.66	instructions/elem
+measure	count/ds/sort/duplicates/4096/rust	5384.91	instructions/elem
+measure	count/ds/sort/duplicates/4096/std	47.93	instructions/elem
+measure	count/ds/sort/random/256/rust	418.68	instructions/elem
+measure	count/ds/sort/random/256/std	77.19	instructions/elem
+measure	count/ds/sort/random/4096/rust	6069.64	instructions/elem
+measure	count/ds/sort/random/4096/std	121.42	instructions/elem
+measure	count/ds/sort/reversed/256/rust	778.75	instructions/elem
+measure	count/ds/sort/reversed/256/std	12.91	instructions/elem
+measure	count/ds/sort/reversed/4096/rust	12305.76	instructions/elem
+measure	count/ds/sort/reversed/4096/std	19.77	instructions/elem
+measure	count/ds/sort/sorted/256/rust	15.75	instructions/elem
+measure	count/ds/sort/sorted/256/std	10.84	instructions/elem
+measure	count/ds/sort/sorted/4096/rust	22.76	instructions/elem
+measure	count/ds/sort/sorted/4096/std	17.76	instructions/elem
+measure	count/ds/uf/balanced/256/linked	124.37	instructions/op
+measure	count/ds/uf/balanced/256/linked/kernel	108.83	instructions/op
+measure	count/ds/uf/balanced/256/rust	36.31	instructions/op
+measure	count/ds/uf/balanced/4096/linked	130.16	instructions/op
+measure	count/ds/uf/balanced/4096/linked/kernel	111.15	instructions/op
+measure	count/ds/uf/balanced/4096/rust	40.37	instructions/op
+measure	count/ds/uf/chain/256/linked	127.50	instructions/op
+measure	count/ds/uf/chain/256/linked/kernel	111.95	instructions/op
+measure	count/ds/uf/chain/256/rust	37.07	instructions/op
+measure	count/ds/uf/chain/4096/linked	132.11	instructions/op
+measure	count/ds/uf/chain/4096/linked/kernel	113.11	instructions/op
+measure	count/ds/uf/chain/4096/rust	40.85	instructions/op
+measure	count/ds/uf/mixed/256/linked	121.02	instructions/op
+measure	count/ds/uf/mixed/256/linked/kernel	105.75	instructions/op
+measure	count/ds/uf/mixed/256/rust	34.05	instructions/op
+measure	count/ds/uf/mixed/4096/linked	124.55	instructions/op
+measure	count/ds/uf/mixed/4096/linked/kernel	107.55	instructions/op
+measure	count/ds/uf/mixed/4096/rust	36.24	instructions/op
+measure	count/scanner/lexer/per-byte	102.48	instructions/byte
+measure	count/scanner/linked/per-byte	231.09	instructions/byte
 measure	count/sha256/block/calls	613	calls/block
-measure	count/sha256/block/instructions	73343	instructions/block
+measure	count/sha256/block/instructions	49497	instructions/block
 measure	count/sha256/block/kind/64-bit immediates	146	instructions/block
-measure	count/sha256/block/kind/adds	11624	instructions/block
-measure	count/sha256/block/kind/byte loads/stores	5216	instructions/block
-measure	count/sha256/block/kind/call/ret/frame	2455	instructions/block
+measure	count/sha256/block/kind/adds	8640	instructions/block
+measure	count/sha256/block/kind/byte loads/stores	480	instructions/block
+measure	count/sha256/block/kind/call/ret/frame	2135	instructions/block
 measure	count/sha256/block/kind/compares	4595	instructions/block
-measure	count/sha256/block/kind/frame loads/stores	6322	instructions/block
+measure	count/sha256/block/kind/frame loads/stores	2246	instructions/block
 measure	count/sha256/block/kind/jumps	5508	instructions/block
 measure	count/sha256/block/kind/logic	2387	instructions/block
-measure	count/sha256/block/kind/other	3321	instructions/block
-measure	count/sha256/block/kind/other memory	920	instructions/block
-measure	count/sha256/block/kind/register moves	14493	instructions/block
-measure	count/sha256/block/kind/shifts	14032	instructions/block
-measure	count/sha256/block/kind/small immediates	2324	instructions/block
-measure	time/debug/scanner/lib/lexer	93.66	MB/s
-measure	time/debug/scanner/lib/linked	40.56	MB/s
-measure	time/debug/sha256/block/linked	3877	ns/block
-measure	time/debug/sha256/block/mirror	33169	ns/block
-measure	time/debug/sha256/block/sha2	1362	ns/block
-measure	time/debug/sha256/block/textbook	2410	ns/block
-measure	time/debug/sha256/stream/linked	15.49	MB/s
-measure	time/debug/sha256/stream/mirror	2.00	MB/s
-measure	time/debug/sha256/stream/sha2	54.21	MB/s
-measure	time/debug/sha256/stream/textbook	27.01	MB/s
-measure	time/release/scanner/lib/lexer	113.56	MB/s
-measure	time/release/scanner/lib/linked	45.51	MB/s
-measure	time/release/sha256/block/linked	3975	ns/block
-measure	time/release/sha256/block/mirror	3582	ns/block
-measure	time/release/sha256/block/sha2	43	ns/block
-measure	time/release/sha256/block/textbook	248	ns/block
-measure	time/release/sha256/stream/linked	16.20	MB/s
-measure	time/release/sha256/stream/mirror	16.78	MB/s
-measure	time/release/sha256/stream/sha2	1572.47	MB/s
-measure	time/release/sha256/stream/textbook	247.55	MB/s
+measure	count/sha256/block/kind/other	4497	instructions/block
+measure	count/sha256/block/kind/other memory	1512	instructions/block
+measure	count/sha256/block/kind/register moves	12419	instructions/block
+measure	count/sha256/block/kind/shifts	2992	instructions/block
+measure	count/sha256/block/kind/small immediates	1940	instructions/block
+measure	time/debug/ds/sort/duplicates/256/rust	131.11	ns/elem
+measure	time/debug/ds/sort/duplicates/256/std	125.47	ns/elem
+measure	time/debug/ds/sort/duplicates/4096/rust	1901.15	ns/elem
+measure	time/debug/ds/sort/duplicates/4096/std	82.75	ns/elem
+measure	time/debug/ds/sort/random/256/rust	163.08	ns/elem
+measure	time/debug/ds/sort/random/256/std	158.06	ns/elem
+measure	time/debug/ds/sort/random/4096/rust	2140.05	ns/elem
+measure	time/debug/ds/sort/random/4096/std	240.59	ns/elem
+measure	time/debug/ds/sort/reversed/256/rust	284.84	ns/elem
+measure	time/debug/ds/sort/reversed/256/std	5.81	ns/elem
+measure	time/debug/ds/sort/reversed/4096/rust	4335.27	ns/elem
+measure	time/debug/ds/sort/reversed/4096/std	5.69	ns/elem
+measure	time/debug/ds/sort/sorted/256/rust	7.67	ns/elem
+measure	time/debug/ds/sort/sorted/256/std	4.83	ns/elem
+measure	time/debug/ds/sort/sorted/4096/rust	7.57	ns/elem
+measure	time/debug/ds/sort/sorted/4096/std	4.83	ns/elem
+measure	time/debug/ds/uf/balanced/256/linked	23.88	ns/op
+measure	time/debug/ds/uf/balanced/256/rust	19.55	ns/op
+measure	time/debug/ds/uf/balanced/4096/linked	24.41	ns/op
+measure	time/debug/ds/uf/balanced/4096/rust	20.92	ns/op
+measure	time/debug/ds/uf/chain/256/linked	23.39	ns/op
+measure	time/debug/ds/uf/chain/256/rust	20.28	ns/op
+measure	time/debug/ds/uf/chain/4096/linked	29.49	ns/op
+measure	time/debug/ds/uf/chain/4096/rust	20.35	ns/op
+measure	time/debug/ds/uf/mixed/256/linked	27.75	ns/op
+measure	time/debug/ds/uf/mixed/256/rust	21.98	ns/op
+measure	time/debug/ds/uf/mixed/4096/linked	30.95	ns/op
+measure	time/debug/ds/uf/mixed/4096/rust	26.52	ns/op
+measure	time/debug/scanner/lib/lexer	109.31	MB/s
+measure	time/debug/scanner/lib/linked	52.12	MB/s
+measure	time/debug/sha256/block/linked	2125	ns/block
+measure	time/debug/sha256/block/mirror	21361	ns/block
+measure	time/debug/sha256/block/sha2	1115	ns/block
+measure	time/debug/sha256/block/textbook	2030	ns/block
+measure	time/debug/sha256/stream/linked	29.24	MB/s
+measure	time/debug/sha256/stream/mirror	2.95	MB/s
+measure	time/debug/sha256/stream/sha2	64.04	MB/s
+measure	time/debug/sha256/stream/textbook	31.33	MB/s
+measure	time/release/ds/sort/duplicates/256/rust	27.70	ns/elem
+measure	time/release/ds/sort/duplicates/256/std	4.80	ns/elem
+measure	time/release/ds/sort/duplicates/4096/rust	340.60	ns/elem
+measure	time/release/ds/sort/duplicates/4096/std	3.38	ns/elem
+measure	time/release/ds/sort/random/256/rust	33.57	ns/elem
+measure	time/release/ds/sort/random/256/std	6.12	ns/elem
+measure	time/release/ds/sort/random/4096/rust	401.17	ns/elem
+measure	time/release/ds/sort/random/4096/std	8.79	ns/elem
+measure	time/release/ds/sort/reversed/256/rust	63.52	ns/elem
+measure	time/release/ds/sort/reversed/256/std	1.81	ns/elem
+measure	time/release/ds/sort/reversed/4096/rust	754.89	ns/elem
+measure	time/release/ds/sort/reversed/4096/std	1.56	ns/elem
+measure	time/release/ds/sort/sorted/256/rust	1.49	ns/elem
+measure	time/release/ds/sort/sorted/256/std	1.56	ns/elem
+measure	time/release/ds/sort/sorted/4096/rust	1.60	ns/elem
+measure	time/release/ds/sort/sorted/4096/std	1.45	ns/elem
+measure	time/release/ds/uf/balanced/256/linked	9.52	ns/op
+measure	time/release/ds/uf/balanced/256/rust	1.78	ns/op
+measure	time/release/ds/uf/balanced/4096/linked	10.12	ns/op
+measure	time/release/ds/uf/balanced/4096/rust	1.96	ns/op
+measure	time/release/ds/uf/chain/256/linked	9.23	ns/op
+measure	time/release/ds/uf/chain/256/rust	3.03	ns/op
+measure	time/release/ds/uf/chain/4096/linked	10.02	ns/op
+measure	time/release/ds/uf/chain/4096/rust	3.02	ns/op
+measure	time/release/ds/uf/mixed/256/linked	10.05	ns/op
+measure	time/release/ds/uf/mixed/256/rust	1.94	ns/op
+measure	time/release/ds/uf/mixed/4096/linked	15.62	ns/op
+measure	time/release/ds/uf/mixed/4096/rust	7.22	ns/op
+measure	time/release/scanner/lib/lexer	120.95	MB/s
+measure	time/release/scanner/lib/linked	65.16	MB/s
+measure	time/release/sha256/block/linked	2089	ns/block
+measure	time/release/sha256/block/mirror	2826	ns/block
+measure	time/release/sha256/block/sha2	37	ns/block
+measure	time/release/sha256/block/textbook	227	ns/block
+measure	time/release/sha256/stream/linked	30.01	MB/s
+measure	time/release/sha256/stream/mirror	22.38	MB/s
+measure	time/release/sha256/stream/sha2	1861.01	MB/s
+measure	time/release/sha256/stream/textbook	278.16	MB/s
