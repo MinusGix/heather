@@ -392,10 +392,14 @@ instance<V> Lookup<NatMap<V>, Nat, V> {
     at := NatMap::at,
 }
 
-instance<V> HasEmpty<NatMap<V>, Nat> {
-    Has := NatMap::Has,
+instance<V> Emptiness<NatMap<V>> {
+    IsEmpty := λ m => (k: Nat) → ¬m.Has(k),
+}
+
+instance<V> HasEmpty<NatMap<V>> {
+    IsEmpty := λ m => (k: Nat) → ¬m.Has(k),
     empty := NatMap::empty<V>(),
-    not_has_empty := λ k => Option::not_is_some_of_eq_none(NatMap::empty<V>().get(k), nat_map_get_empty<V>(k)),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none(NatMap::empty<V>().get(k), nat_map_get_empty<V>(k)),
 }
 
 instance<V> MapSet<NatMap<V>, Nat, V> {

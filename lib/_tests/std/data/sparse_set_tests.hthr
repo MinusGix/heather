@@ -12,7 +12,7 @@ import omega;
 import list;
 import bitvec;
 import owned;
-import collection_api::{HasKey, Len, Cap, Clear, SetRemove, SeqRead, seq_get};
+import collection_api::{Member, Emptiness, Len, Cap, Clear, SetRemove, SeqRead, seq_get};
 import sparse_set;
 import tactics for tactics;
 
@@ -80,17 +80,17 @@ theorem clear_drops_3(): sample_set().clear().has(3) = False { refl }
 // ---------------------------------------------------------------------------
 // 2. Generic `collection_api` usage instantiated at `SparseSet` (zero function-passing!)
 
-theorem generic_clear_absent<C, K>(c: C, k: K, Cl: Clear<C, K> := infer): ¬Cl.Has(Cl.clear(c), k) {
-    Cl.not_has_clear(c, k)
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(Cl.clear(c)) {
+    Cl.clear_is_empty(c)
 }
 
-theorem sparse_generic_clear(s: SparseSet, k: u64): ¬s.clear().Has(k) {
-    generic_clear_absent(s, k)
+theorem sparse_generic_clear(s: SparseSet): s.clear().len() = 0 {
+    generic_clear_empty(s)
 }
 
-theorem generic_remove_other<C, K>(c: C, x, k: K, ne: k ≠ x, R: SetRemove<C, K> := infer):
-    R.Has(R.remove(c, x), k) ↔ R.Has(c, k) {
-    R.has_remove_other(c, x, k, ne)
+theorem generic_remove_other<C, E>(c: C, x, e: E, ne: e ≠ x, R: SetRemove<C, E> := infer):
+    R.Mem(R.remove(c, x), e) ↔ R.Mem(c, e) {
+    R.mem_remove_other(c, x, e, ne)
 }
 
 theorem sparse_generic_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):

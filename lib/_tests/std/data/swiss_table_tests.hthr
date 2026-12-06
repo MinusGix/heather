@@ -16,7 +16,7 @@ import bitvec;
 import bitvec_bounds;
 import when;
 import owned;
-import collection_api::{HasKey, Lookup, Len, Cap, Clear, MapRemove, lookup_or};
+import collection_api::{HasKey, Lookup, Emptiness, Len, Cap, Clear, MapRemove, lookup_or};
 import swiss_swar;
 import swiss_table;
 import tactics for tactics;
@@ -138,12 +138,13 @@ theorem crowded_remove_reclaims(): crowded_table().remove(4).empties() = 2 { ref
 // ---------------------------------------------------------------------------
 // 3. Generic `collection_api` usage instantiated at `SwissTable`
 
-theorem generic_clear_absent<C, K>(c: C, k: K, Cl: Clear<C, K> := infer): ¬Cl.Has(Cl.clear(c), k) {
-    Cl.not_has_clear(c, k)
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(Cl.clear(c)) {
+    Cl.clear_is_empty(c)
 }
 
 theorem swiss_generic_clear(t: SwissTable, k: u64): ¬t.clear().Has(k) {
-    generic_clear_absent(t, k)
+    let h = generic_clear_empty(t);
+    h(k)
 }
 
 theorem generic_remove_other<C, K, V>(c: C, k, k2: K, ne: k2 ≠ k, R: MapRemove<C, K, V> := infer):
