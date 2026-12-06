@@ -257,7 +257,16 @@ The entry follows the bytes level's convention:
   a word index under `if i < xs.len_u64()` / `while i < xs.len_u64()`
   (`list_words`: `xs.at(i.toNat())` and the proven write `put_at`, refused
   with the bound named where no test gives it;
-  issues/owned-u64-indexing-auto-bounds.md). The checker still owes each plain read
+  issues/owned-u64-indexing-auto-bounds.md). A bound can also be a
+  parameter: `h: ∥i.toNat() < xs.len()∥` or a plain `h: i.toNat() < xs.len()`
+  (any proposition: `∥…∥`, a comparison, an equation, `∧`, `¬`) has no
+  layout and is erased, so the compiled function takes no register for it
+  and its callers pass none; each bound it states (through `∥…∥` and `∧`)
+  is known at entry, as a test's is, so the reads and writes it bounds are
+  plain (examples/owned-native/erased.hthr,
+  issues/owned-erased-proof-params.md). The native entry does not check
+  it: the caller owes it, and the `.s` header says so (`precondition:
+  open`). The checker still owes each plain read
   its bound, and the guard is what pays it. A guard is a join, and many in
   a row cost the planner and the certificate more than their size
   (issues/owned-wide-guarded-reads-cost.md).

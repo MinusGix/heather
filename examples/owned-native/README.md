@@ -58,6 +58,18 @@ a lexer writing each token's kind and bounds from two inner scanning loops
 (`lex_tokens`), and a loop under an `invariant` (`count_up`), the fact
 erased from its code.
 
+`erased.hthr` takes preconditions as erased proof parameters: a bound
+`h: ∥i.toNat() < xs.len()∥` (or a plain `i.toNat() < xs.len()`) has no
+layout, so the compiled function takes no register for it, and the read or
+write it bounds is a plain load or store with no length compare
+(`get_unchecked`, a Briggs–Torczon sparse set's `sparse_member`, `swap_at`
+over two buffers). The caller owes the bound, as C's callers of an
+unchecked accessor do.
+
+```sh
+heather compile-owned examples/owned-native/erased.hthr get_unchecked --run --arg 10,20,30 --arg 2
+```
+
 `arith.hthr` divides: `/` and `%` on words are Heather's total
 `BitVec::udiv` and `urem` (by zero, all ones and the dividend), compiled to
 the machine's `DIV` behind a branch-free guard so it never meets a zero
