@@ -67,3 +67,31 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
 
     Narrow forwarding and dead reloads find nothing in these six: their loads follow branch or loop edges, not a store in the same leaf.
   - Not yet: facts across `Branch`/`Loop` edges (branch facts, which the six need next); hoisting out of loops; the list of old FunctionIR passes not carried over.
+- 2026-12-06: Facts across branch edges, dead branches, CSE (round 2). Every certificate stays zero-axiom; `search_sound` and `search_accepted` stay proved.
+  - Replay (`bytes_level_replay.hthr`): `replay_body` threads what is known of the old run through a body, not per leaf. Across `Seq` the next part starts from `Known::through` of the leaf before. Into a `Branch` arm the branch's bit joins the facts (`Known::when`, FunctionIR's `bit_fact`). After it the arms' facts meet (`Known::meet`: the facts both keep, the store both know). After a `Call`, `Loop`, `Sys` or `Exit` nothing is known, and a loop body starts from nothing (it runs with fresh locals). The statement is `Body::SimK(live, pre, new, post)`, proved by `Body::run_simk` and turned into the old `BodyRunsAlike` by `simk_runs_alike`.
+  - Facts survive `Offset`, `Alloc`, `LoadRef`, `StoreRef` and `Copy`, which write no word (`facts_kept_holds`); only the known store is forgotten. Before this every pointer step reset them.
+  - `Prune`: a plan entry `[Prune]` before a branch replaces it by the arm its bit takes, where the facts know the bit (`Known::bit`). Refused where they do not.
+  - `Reuse(g)`: a word node a fact already computed at `g` (same operation, same operands) becomes a move from `g`, or its constant where the facts know `g`'s (`reuse_node`, `reuse_holds`). `learn_all` adds that constant as a fact too, so a test repeated inside the arm of the same test knows its bit, and the inner branch is pruned. A node is reused only where its own operands' definedness follows from the fact (`Node::defined_of_holds`, so a divide is reused too).
+  - Leaves: `Body::Sim` re-associates left-nested sequences while merging (`seq_join`), so placement's nested `Seq`s merge into one leaf.
+  - Search (`bytes_level_search.hthr`): `Body::planned` walks a body as `replay_body` does, carrying the known facts; it emits `[Prune]` where the bit is known, and `Reuse` after `Fold`. A comparison is reused only where that gives its constant: a compare beside its branch fuses (`cmp; jae`), and a move then a test does not, which measured worse. A branch first among a kept branch's entries is not pruned, since the replayer reads that entry as the outer branch's.
+  - Plans as numbers (`owned_plans.hthr`, `crates/cli/src/owned.rs`): `Prune` is 6, `Reuse(g)` is `7, g`.
+  - Probes and controls in `bytes_level_replay_tests.hthr`: a repeated test pruned and run on both sides, kept where the second test reads another word, and a `[Prune]` plan refused there; a sum reused after a branch; a fold past an allocation and an offset; a sum folded across two leaves without merging; a left-nested sequence merged.
+  - Measured, master optimized → this round, bytes of code / instructions (`--no-optimize` unchanged):
+
+    | function | `--no-optimize` | master | this round |
+    |---|---|---|---|
+    | `lex_toks` (records) | 1277 / 290 | 1231 / 277 | 1211 / 273 |
+    | `wc_c` (filters) | 1025 / 240 | 969 / 223 | 969 / 223 |
+    | `uf_union` | 451 / 110 | 439 / 106 | 439 / 106 |
+    | `uf_find` | 224 / 55 | 224 / 55 | 224 / 55 |
+    | `sort_u64` (nested) | 461 / 108 | 461 / 108 | 461 / 108 |
+    | `memchr8` (dropin) | 134 / 31 | 134 / 31 | 134 / 31 |
+    | `crc32` (crc) | 1086 / 284 | 1086 / 284 | 1086 / 284 |
+
+    `lex_toks`'s gain is a bounds test repeated in the arm of the same test, pruned. `uf_find`/`uf_union` do not change, so `crates/linked/generated` is not regenerated.
+  - Not yet, and why:
+    - LICM, and facts into loop bodies: a loop body runs with fresh locals bound from its state, so a fact from before the loop needs a relation on the loop's state kept by every iteration (a generic `Loop` invariant lemma beside `loop_alike`). The packed-count divide in `empty_words`/`score` (`op3_64(count, 3)`) is computed in each iteration from an invariant parameter and needs exactly that.
+    - Reuse modulo constants: placement gives each constant its own id, so `op3_64(v10, v32)` and `op3_64(v10, v71)` with `v32` and `v71` both 3 are not matched. Matching operands the facts know equal needs `reuse_holds` over equal operands, not equal ids.
+    - The facts cap (16, `facts_kept`) drops a fact across a long arm; the meet after it then loses it.
+    - Rewriting a branch's condition to an equal earlier bit (so the second compare goes dead) has no edit: a branch is not a node.
+
