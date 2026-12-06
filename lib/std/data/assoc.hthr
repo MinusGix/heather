@@ -276,16 +276,20 @@ instance<K: DecEq, V> Lookup<AssocMap<K, V>, K, V> {
     at := AssocMap::at,
 }
 
-instance<K: DecEq, V> HasEmpty<AssocMap<K, V>, K> {
-    Has := AssocMap::Has,
-    empty := AssocMap::empty<K, V>(),
-    not_has_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+instance<K: DecEq, V> Emptiness<AssocMap<K, V>> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
 }
 
-instance<K: DecEq, V> Clear<AssocMap<K, V>, K> {
-    Has := AssocMap::Has,
+instance<K: DecEq, V> HasEmpty<AssocMap<K, V>> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
+    empty := AssocMap::empty<K, V>(),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+}
+
+instance<K: DecEq, V> Clear<AssocMap<K, V>> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
     clear := AssocMap::clear,
-    not_has_clear := λ _m k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+    clear_is_empty := λ _m k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
 }
 
 instance<K: DecEq, V> MapSet<AssocMap<K, V>, K, V> {
@@ -319,8 +323,9 @@ instance<K: DecEq, V> Map<AssocMap<K, V>, K, V> {
     not_has_remove_same := AssocMap::not_has_remove_same,
     has_remove_other := AssocMap::has_remove_other,
     get_remove_other := AssocMap::at_remove_other,
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
     empty := AssocMap::empty<K, V>(),
-    not_has_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none(AssocMap::empty<K, V>().get(k), List::assoc_get_empty<K, V>(k)),
 }
 
 register def assoc_map_set_rules: GrindRule = grind_rule(name_of(AssocMap::set), Rewrite, [

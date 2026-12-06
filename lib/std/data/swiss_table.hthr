@@ -30,7 +30,7 @@ import when;
 import world;
 import solver_laws;
 import swiss_swar;
-import collection_api::{HasKey, Lookup, Len, Cap, Clear, MapRemove};
+import collection_api::{HasKey, Lookup, Emptiness, Len, Cap, Clear, MapRemove};
 
 // Packed 16-byte flat key/value slot (key and val sit adjacent in one cache line).
 record SwissEntry {
@@ -3861,10 +3861,14 @@ instance Cap<SwissTable> {
     len_le_cap := SwissTable::len_le_cap,
 }
 
-instance Clear<SwissTable, u64> {
-    Has := SwissTable::Has,
+instance Emptiness<SwissTable> {
+    IsEmpty := λ t => (k: u64) → ¬t.Has(k),
+}
+
+instance Clear<SwissTable> {
+    IsEmpty := λ t => (k: u64) → ¬t.Has(k),
     clear := SwissTable::clear,
-    not_has_clear := SwissTable::not_has_clear,
+    clear_is_empty := SwissTable::not_has_clear,
 }
 
 instance MapRemove<SwissTable, u64, u64> {
