@@ -1,0 +1,568 @@
+// Bounded circular FIFO ring buffer (`RingBuffer<V>`):
+// - O(1) `push_back` (gated on `∥r.len() < r.cap()∥`)
+// - O(1) `pop_front` (gated on `∥0 < r.len()∥`, physical buffer untouched!)
+// - O(1) wrap-around `at` / `put` (gated on `∥i < r.len()∥`)
+// - O(1) `clear` (resets `head` and `count`, physical buffer untouched)
+//
+// Instantiated on `collection_api.hthr`:
+//   `Len`, `Cap`, `SeqRead`, `SeqPushBounded`, `SeqPut`, `QueuePop`
+// plus registered `GrindRule`s.
+//
+// Property contrast with `SparseSet` and `SwissTable`:
+//   - Physical elements never relocate on `push_back` or `pop_front`, while
+//     *logical* indices shift by 1 on `pop_front` (`at_pop_front`).
+//   - `pop_front` *strictly* frees room (`len_pop_lt_cap`), so `pop_front`
+//     followed by `push_back` always succeeds even when full (unlike
+//     tombstone `SwissTable::remove`).
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import when;
+import world;
+import solver_laws;
+import collection_api;
+
+// ---------------------------------------------------------------------------
+// Wrap-around index arithmetic (avoids `Nat` modulo; lowers to ADD + CMOV)
+
+fn wrap_add(head, offset, cap: Nat) → Nat {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(_) => head + offset,
+        Inr(_) => (head + offset) - cap,
+    }
+}
+
+theorem wrap_add_lt_eq(head, offset, cap: Nat, lt: head + offset < cap):
+    wrap_add(head, offset, cap) = head + offset {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(_) => refl,
+        Inr(nlt) => false_elim(nlt(lt)),
+    }
+}
+
+theorem wrap_add_ge_eq(head, offset, cap: Nat, ge: cap <= head + offset):
+    wrap_add(head, offset, cap) = (head + offset) - cap {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(lt) => { let _ = lt; let ff: False = omega; false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+theorem wrap_add_lt(head, offset, cap: Nat, hh: head < cap, ho: offset < cap):
+    wrap_add(head, offset, cap) < cap {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(lt) => { let e = wrap_add_lt_eq(head, offset, cap, lt); omega },
+        Inr(nlt) => { let e = wrap_add_ge_eq(head, offset, cap, { let _ = nlt; omega }); omega },
+    }
+}
+
+theorem wrap_add_inj(head, i, j_idx, cap: Nat, hh: head < cap, hi: i < cap, hj: j_idx < cap,
+    eq: wrap_add(head, i, cap) = wrap_add(head, j_idx, cap)): i = j_idx {
+    match (head + i + 1).le_dec(cap) {
+        Inl(li) => {
+            let ei = wrap_add_lt_eq(head, i, cap, li);
+            match (head + j_idx + 1).le_dec(cap) {
+                Inl(lj) => { let ej = wrap_add_lt_eq(head, j_idx, cap, lj); omega },
+                Inr(nlj) => { let ej = wrap_add_ge_eq(head, j_idx, cap, { let _ = nlj; omega }); omega },
+            }
+        },
+        Inr(nli) => {
+            let ei = wrap_add_ge_eq(head, i, cap, { let _ = nli; omega });
+            match (head + j_idx + 1).le_dec(cap) {
+                Inl(lj) => { let ej = wrap_add_lt_eq(head, j_idx, cap, lj); omega },
+                Inr(nlj) => { let ej = wrap_add_ge_eq(head, j_idx, cap, { let _ = nlj; omega }); omega },
+            }
+        },
+    }
+}
+
+theorem wrap_add_ne(head, i, j_idx, cap: Nat, hh: head < cap, hi: i < cap, hj: j_idx < cap, ne: i ≠ j_idx):
+    wrap_add(head, i, cap) ≠ wrap_add(head, j_idx, cap) {
+    λ eq => ne(wrap_add_inj(head, i, j_idx, cap, hh, hi, hj, eq))
+}
+
+theorem wrap_add_step(head, i, cap: Nat, hh: head < cap, hi: i + 1 < cap):
+    wrap_add(wrap_add(head, 1, cap), i, cap) = wrap_add(head, i + 1, cap) {
+    let h1 = wrap_add(head, 1, cap);
+    match (head + 1 + 1).le_dec(cap) as λ _ => wrap_add(h1, i, cap) = wrap_add(head, i + 1, cap) {
+        Inl(l1) => {
+            let eh1: (h1 = head + 1) = wrap_add_lt_eq(head, 1, cap, l1);
+            match (h1 + i + 1).le_dec(cap) as λ _ => wrap_add(h1, i, cap) = wrap_add(head, i + 1, cap) {
+                Inl(l2) => {
+                    let e2: (wrap_add(h1, i, cap) = h1 + i) = wrap_add_lt_eq(h1, i, cap, l2);
+                    let e3: (wrap_add(head, i + 1, cap) = head + (i + 1)) = wrap_add_lt_eq(head, i + 1, cap, { omega });
+                    let mid2: (head + 1 + i = head + (i + 1)) = { omega };
+                    let mid: (h1 + i = head + (i + 1)) = trans(cong_fn(λ x => x + i, eh1), mid2);
+                    trans(e2, trans(mid, sym(e3)))
+                },
+                Inr(nl2) => {
+                    let e2: (wrap_add(h1, i, cap) = (h1 + i) - cap) = wrap_add_ge_eq(h1, i, cap, { let _ = nl2; omega });
+                    let e3: (wrap_add(head, i + 1, cap) = (head + (i + 1)) - cap) = wrap_add_ge_eq(head, i + 1, cap, { let _ = nl2; omega });
+                    let mid2: ((head + 1 + i) - cap = (head + (i + 1)) - cap) = { omega };
+                    let mid: ((h1 + i) - cap = (head + (i + 1)) - cap) = trans(cong_fn(λ x => (x + i) - cap, eh1), mid2);
+                    trans(e2, trans(mid, sym(e3)))
+                },
+            }
+        },
+        Inr(nl1) => {
+            let eh1: (h1 = (head + 1) - cap) = wrap_add_ge_eq(head, 1, cap, { let _ = nl1; omega });
+            let e2: (wrap_add(h1, i, cap) = h1 + i) = wrap_add_lt_eq(h1, i, cap, { omega });
+            let e3: (wrap_add(head, i + 1, cap) = (head + (i + 1)) - cap) = wrap_add_ge_eq(head, i + 1, cap, { let _ = nl1; omega });
+            let mid2: (((head + 1) - cap) + i = (head + (i + 1)) - cap) = { let _ = nl1; omega };
+            let mid: (h1 + i = (head + (i + 1)) - cap) = trans(cong_fn(λ x => x + i, eh1), mid2);
+            trans(e2, trans(mid, sym(e3)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `List::at_squashed` + `List::update` bridge lemmas
+
+theorem list_at_squashed_of_nth<V>(xs: List<V>, i: Nat, h: ∥i < xs.len()∥, v: V,
+    eq: xs.nth(i) = Some(v)):
+    List::at_squashed(xs, i, h) = v {
+    match xs {
+        Nil => false_elim(unsquash_empty(squash_map(h, λ (lt: i < 0) => lt))),
+        Cons(hd, tl) => match i {
+            Zero => Option::some_inj(hd, v, eq),
+            Succ(k) => list_at_squashed_of_nth(tl, k, squash_map(h, λ lt => lt), v, eq),
+        },
+    }
+}
+
+theorem list_nth_of_at_squashed<V>(xs: List<V>, i: Nat, h: ∥i < xs.len()∥):
+    xs.nth(i) = Some(List::at_squashed(xs, i, h)) {
+    match xs {
+        Nil => false_elim(unsquash_empty(squash_map(h, λ (lt: i < 0) => lt))),
+        Cons(_, tl) => match i {
+            Zero => refl,
+            Succ(k) => list_nth_of_at_squashed(tl, k, squash_map(h, λ lt => lt)),
+        },
+    }
+}
+
+theorem list_at_squashed_irrel<V>(xs: List<V>, i, j_idx: Nat, eq: i = j_idx,
+    h1: ∥i < xs.len()∥, h2: ∥j_idx < xs.len()∥):
+    List::at_squashed(xs, i, h1) = List::at_squashed(xs, j_idx, h2) {
+    (j(eq, λ k _ => (hk: ∥k < xs.len()∥) → List::at_squashed(xs, i, h1) = List::at_squashed(xs, k, hk),
+        λ _ => refl))(h2)
+}
+
+theorem list_at_squashed_update_same<V>(xs: List<V>, i: Nat, v: V,
+    h1: ∥i < xs.update(i, λ _ => v).len()∥, h0: ∥i < xs.len()∥):
+    List::at_squashed(xs.update(i, λ _ => v), i, h1) = v {
+    let old = List::at_squashed(xs, i, h0);
+    let nth_old = list_nth_of_at_squashed(xs, i, h0);
+    let nth_new = xs.nth_update_here(i, λ _ => v, old, nth_old);
+    list_at_squashed_of_nth(xs.update(i, λ _ => v), i, h1, v, nth_new)
+}
+
+theorem list_at_squashed_update_other<V>(xs: List<V>, i, k: Nat, v: V, ne: k ≠ i,
+    h1: ∥k < xs.update(i, λ _ => v).len()∥, h0: ∥k < xs.len()∥):
+    List::at_squashed(xs.update(i, λ _ => v), k, h1) = List::at_squashed(xs, k, h0) {
+    let old = List::at_squashed(xs, k, h0);
+    let nth_old = list_nth_of_at_squashed(xs, k, h0);
+    let nth_new = trans(xs.nth_update_other(i, λ _ => v, k, ne), nth_old);
+    list_at_squashed_of_nth(xs.update(i, λ _ => v), k, h1, old, nth_new)
+}
+
+// ---------------------------------------------------------------------------
+// `RingBuffer<V>` representation & operations
+
+fn RingValid(cap, head, count: Nat) → Type {
+    (0 < cap → head < cap) ∧ (cap = 0 → head = 0) ∧ count <= cap
+}
+
+record RingBuffer<V> {
+    buf: List<V>,
+    head: Nat,
+    count: Nat,
+    valid: ∥RingValid(buf.len(), head, count)∥,
+}
+
+fn RingBuffer::new<V>(fill: V, cap: Nat) → RingBuffer<V> {
+    let b = List::replicate(fill, cap);
+    let bl: (b.len() = cap) = List::len_replicate(fill, cap);
+    RingBuffer<V>(
+        buf := b,
+        head := 0,
+        count := 0,
+        valid := squash(And(λ pos => pos, And(λ _ => refl, { omega }))),
+    )
+}
+
+fn RingBuffer::len<V>(self r: RingBuffer<V>) → Nat { r.count }
+
+fn RingBuffer::cap<V>(self r: RingBuffer<V>) → Nat { r.buf.len() }
+
+theorem RingBuffer::len_le_cap<V>(self r: RingBuffer<V>): r.len() <= r.cap() {
+    let h: ∥r.len() <= r.cap()∥ = squash_map(r.valid, λ v => v.right.right);
+    omega
+}
+
+fn RingBuffer::at<V>(self r: RingBuffer<V>, i: Nat, inside: ∥i < r.len()∥ := known) → V {
+    let p: ∥wrap_add(r.head, i, r.buf.len()) < r.buf.len()∥ = within Squash {
+        let v <- r.valid;
+        let lt <- inside;
+        let lt_c: (i < r.count) = lt;
+        let cap_pos: (0 < r.buf.len()) = { let _ = v.right.right; omega };
+        let hh: (r.head < r.buf.len()) = v.left(cap_pos);
+        let hi: (i < r.buf.len()) = { let _ = v.right.right; omega };
+        wrap_add_lt(r.head, i, r.buf.len(), hh, hi)
+    };
+    List::at_squashed(r.buf, wrap_add(r.head, i, r.buf.len()), p)
+}
+
+fn RingBuffer::push_back<V>(self r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥ := known) → RingBuffer<V> {
+    let slot = wrap_add(r.head, r.count, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let nv: ∥RingValid(nb.len(), r.head, r.count + 1)∥ = within Squash {
+        let rv <- r.valid;
+        let rm <- room;
+        let rm_c: (r.count < r.buf.len()) = rm;
+        let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+        And(
+            λ pos => { let _ = rv.left({ omega }); omega },
+            And(
+                λ z => rv.right.left({ omega }),
+                { omega },
+            ),
+        )
+    };
+    RingBuffer<V>(buf := nb, head := r.head, count := r.count + 1, valid := nv)
+}
+
+fn RingBuffer::pop_front<V>(self r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known) → RingBuffer<V> {
+    let nh = wrap_add(r.head, 1, r.buf.len());
+    let nv: ∥RingValid(r.buf.len(), nh, r.count - 1)∥ = within Squash {
+        let rv <- r.valid;
+        let pos <- ne;
+        let pos_c: (0 < r.count) = pos;
+        let cap_pos: (0 < r.buf.len()) = { let _ = rv.right.right; omega };
+        let hh: (r.head < r.buf.len()) = rv.left(cap_pos);
+        let nh_lt: (nh < r.buf.len()) = match Nat::eq_dec(r.buf.len(), 1) {
+            Inl(eq1) => {
+                let _ = eq1;
+                let h0: (r.head = 0) = { omega };
+                let e_nh = wrap_add_ge_eq(r.head, 1, r.buf.len(), { omega });
+                omega
+            },
+            Inr(ne1) => wrap_add_lt(r.head, 1, r.buf.len(), hh, { let _ = ne1; omega }),
+        };
+        And(λ _ => nh_lt, And(λ z => { omega }, { let _ = rv.right.right; omega }))
+    };
+    RingBuffer<V>(buf := r.buf, head := nh, count := r.count - 1, valid := nv)
+}
+
+fn RingBuffer::put<V>(self r: RingBuffer<V>, i: Nat, v: V, inside: ∥i < r.len()∥ := known) → RingBuffer<V> {
+    let slot = wrap_add(r.head, i, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let nv: ∥RingValid(nb.len(), r.head, r.count)∥ = within Squash {
+        let rv <- r.valid;
+        let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+        And(
+            λ pos => { let _ = rv.left({ omega }); omega },
+            And(
+                λ z => rv.right.left({ omega }),
+                { let _ = rv.right.right; omega },
+            ),
+        )
+    };
+    RingBuffer<V>(buf := nb, head := r.head, count := r.count, valid := nv)
+}
+
+fn RingBuffer::clear<V>(self r: RingBuffer<V>) → RingBuffer<V> {
+    RingBuffer<V>(
+        buf := r.buf,
+        head := 0,
+        count := 0,
+        valid := squash(And(λ pos => pos, And(λ _ => refl, { omega }))),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Algebraic laws
+
+theorem RingBuffer::len_new<V>(fill: V, cap: Nat): RingBuffer::new(fill, cap).len() = 0 { refl }
+
+theorem RingBuffer::cap_new<V>(fill: V, cap: Nat): RingBuffer::new(fill, cap).cap() = cap {
+    List::len_replicate(fill, cap)
+}
+
+theorem RingBuffer::len_clear<V>(r: RingBuffer<V>): r.clear().len() = 0 { refl }
+
+theorem RingBuffer::cap_clear<V>(r: RingBuffer<V>): r.clear().cap() = r.cap() { refl }
+
+theorem RingBuffer::len_push_back<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥ := known):
+    r.push_back(v, room := room).len() = r.len() + 1 { refl }
+
+theorem RingBuffer::cap_push_back<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥ := known):
+    r.push_back(v, room := room).cap() = r.cap() {
+    r.buf.len_update(wrap_add(r.head, r.count, r.buf.len()), λ _ => v)
+}
+
+theorem RingBuffer::at_push_back_last<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥ := known,
+    h: ∥r.len() < r.push_back(v, room := room).len()∥ := known):
+    r.push_back(v, room := room).at(r.len(), inside := h) = v {
+    let slot = wrap_add(r.head, r.count, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+    let slot_eq: (wrap_add(r.head, r.count, nb.len()) = slot) =
+        cong_fn(λ c => wrap_add(r.head, r.count, c), bl);
+    let h0: ∥slot < r.buf.len()∥ = within Squash {
+        let rv <- r.valid;
+        let rm <- room;
+        let rm_c: (r.count < r.buf.len()) = rm;
+        wrap_add_lt(r.head, r.count, r.buf.len(), rv.left({ omega }), rm_c)
+    };
+    let h1: ∥slot < nb.len()∥ = squash_map(h0, λ lt => j(sym(bl), λ c _ => slot < c, lt));
+    let h_nb: ∥wrap_add(r.head, r.count, nb.len()) < nb.len()∥ =
+        j(sym(slot_eq), λ s _ => ∥s < nb.len()∥, h1);
+    trans(
+        list_at_squashed_irrel(nb, wrap_add(r.head, r.count, nb.len()), slot, slot_eq, h_nb, h1),
+        list_at_squashed_update_same(r.buf, slot, v, h1, h0),
+    )
+}
+
+theorem RingBuffer::at_push_back_prior<V>(r: RingBuffer<V>, v: V, i: Nat,
+    room: ∥r.len() < r.cap()∥ := known,
+    h1: ∥i < r.push_back(v, room := room).len()∥ := known, h2: ∥i < r.len()∥ := known):
+    r.push_back(v, room := room).at(i, inside := h1) = r.at(i, inside := h2) {
+    let slot = wrap_add(r.head, r.count, r.buf.len());
+    let idx = wrap_add(r.head, i, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+    let idx_eq: (wrap_add(r.head, i, nb.len()) = idx) =
+        cong_fn(λ c => wrap_add(r.head, i, c), bl);
+    let ne_slot: (idx ≠ slot) = λ eq => {
+        let ff: ∥False∥ = within Squash {
+            let rv <- r.valid;
+            let rm <- room;
+            let rm_c: (r.count < r.buf.len()) = rm;
+            let hi <- h2;
+            let hi_c: (i < r.count) = hi;
+            wrap_add_ne(r.head, i, r.count, r.buf.len(), rv.left({ omega }), { omega }, rm_c, { omega }, eq)
+        };
+        unsquash_empty(ff)
+    };
+    let h0: ∥idx < r.buf.len()∥ = within Squash {
+        let rv <- r.valid;
+        let rm <- room;
+        let rm_c: (r.count < r.buf.len()) = rm;
+        let hi <- h2;
+        let hi_c: (i < r.count) = hi;
+        wrap_add_lt(r.head, i, r.buf.len(), rv.left({ omega }), { omega })
+    };
+    let h_idx: ∥idx < nb.len()∥ = squash_map(h0, λ lt => j(sym(bl), λ c _ => idx < c, lt));
+    let h_nb: ∥wrap_add(r.head, i, nb.len()) < nb.len()∥ =
+        j(sym(idx_eq), λ s _ => ∥s < nb.len()∥, h_idx);
+    trans(
+        list_at_squashed_irrel(nb, wrap_add(r.head, i, nb.len()), idx, idx_eq, h_nb, h_idx),
+        list_at_squashed_update_other(r.buf, slot, idx, v, ne_slot, h_idx, h0),
+    )
+}
+
+theorem RingBuffer::len_pop_front<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known):
+    r.pop_front(ne := ne).len() + 1 = r.len() {
+    let pos: ∥0 < r.count∥ = ne;
+    let e1: (r.pop_front(ne := ne).len() = r.count - 1) = refl;
+    let e2: (r.len() = r.count) = refl;
+    omega
+}
+
+theorem RingBuffer::cap_pop_front<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known):
+    r.pop_front(ne := ne).cap() = r.cap() { refl }
+
+// Key contrast with tombstone tables: popping from ANY non-empty RingBuffer
+// (even a completely full one!) strictly frees room for a push_back.
+theorem RingBuffer::len_pop_lt_cap<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known):
+    r.pop_front(ne := ne).len() < r.pop_front(ne := ne).cap() {
+    let le: (r.len() <= r.cap()) = r.len_le_cap();
+    let e_len = RingBuffer::len_pop_front(r, ne := ne);
+    let e_cap = RingBuffer::cap_pop_front(r, ne := ne);
+    omega
+}
+
+theorem RingBuffer::at_pop_front<V>(r: RingBuffer<V>, i: Nat, ne: ∥0 < r.len()∥ := known,
+    h1: ∥i < r.pop_front(ne := ne).len()∥ := known, h2: ∥i + 1 < r.len()∥ := known):
+    r.pop_front(ne := ne).at(i, inside := h1) = r.at(i + 1, inside := h2) {
+    let cap = r.buf.len();
+    let idx1 = wrap_add(wrap_add(r.head, 1, cap), i, cap);
+    let idx2 = wrap_add(r.head, i + 1, cap);
+    let eq_idx: (idx1 = idx2) = {
+        let eq_sq: ∥(idx1 = idx2)∥ = within Squash {
+            let rv <- r.valid;
+            let hi <- h2;
+            let hi_c: (i + 1 < r.count) = hi;
+            let cap_pos: (0 < cap) = { let _ = rv.right.right; omega };
+            let hh: (r.head < cap) = rv.left(cap_pos);
+            let i1_lt: (i + 1 < cap) = { let _ = rv.right.right; omega };
+            wrap_add_step(r.head, i, cap, hh, i1_lt)
+        };
+        match Nat::eq_dec(idx1, idx2) {
+            Inl(e) => e,
+            Inr(ne_i) => false_elim(unsquash_empty(squash_map(eq_sq, ne_i))),
+        }
+    };
+    let p1: ∥idx1 < cap∥ = within Squash {
+        let rv <- r.valid;
+        let hi <- h2;
+        let hi_c: (i + 1 < r.count) = hi;
+        let cap_pos: (0 < cap) = { let _ = rv.right.right; omega };
+        let hh: (r.head < cap) = rv.left(cap_pos);
+        let i1_lt: (i + 1 < cap) = { let _ = rv.right.right; omega };
+        j(sym(eq_idx), λ s _ => s < cap, wrap_add_lt(r.head, i + 1, cap, hh, i1_lt))
+    };
+    let p2: ∥idx2 < cap∥ = j(eq_idx, λ s _ => ∥s < cap∥, p1);
+    list_at_squashed_irrel(r.buf, idx1, idx2, eq_idx, p1, p2)
+}
+
+theorem RingBuffer::len_put<V>(r: RingBuffer<V>, i: Nat, v: V, inside: ∥i < r.len()∥ := known):
+    r.put(i, v, inside := inside).len() = r.len() { refl }
+
+theorem RingBuffer::cap_put<V>(r: RingBuffer<V>, i: Nat, v: V, inside: ∥i < r.len()∥ := known):
+    r.put(i, v, inside := inside).cap() = r.cap() {
+    r.buf.len_update(wrap_add(r.head, i, r.buf.len()), λ _ => v)
+}
+
+theorem RingBuffer::at_put_same<V>(r: RingBuffer<V>, i: Nat, v: V, inside: ∥i < r.len()∥ := known,
+    h: ∥i < r.put(i, v, inside := inside).len()∥ := known):
+    r.put(i, v, inside := inside).at(i, inside := h) = v {
+    let slot = wrap_add(r.head, i, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+    let slot_eq: (wrap_add(r.head, i, nb.len()) = slot) =
+        cong_fn(λ c => wrap_add(r.head, i, c), bl);
+    let h0: ∥slot < r.buf.len()∥ = within Squash {
+        let rv <- r.valid;
+        let hi <- inside;
+        let hi_c: (i < r.count) = hi;
+        wrap_add_lt(r.head, i, r.buf.len(), rv.left({ let _ = rv.right.right; omega }), { let _ = rv.right.right; omega })
+    };
+    let h1: ∥slot < nb.len()∥ = squash_map(h0, λ lt => j(sym(bl), λ c _ => slot < c, lt));
+    let h_nb: ∥wrap_add(r.head, i, nb.len()) < nb.len()∥ =
+        j(sym(slot_eq), λ s _ => ∥s < nb.len()∥, h1);
+    trans(
+        list_at_squashed_irrel(nb, wrap_add(r.head, i, nb.len()), slot, slot_eq, h_nb, h1),
+        list_at_squashed_update_same(r.buf, slot, v, h1, h0),
+    )
+}
+
+theorem RingBuffer::at_put_other<V>(r: RingBuffer<V>, i, j_idx: Nat, v: V, ne: j_idx ≠ i,
+    inside: ∥i < r.len()∥ := known,
+    h1: ∥j_idx < r.put(i, v, inside := inside).len()∥ := known, h2: ∥j_idx < r.len()∥ := known):
+    r.put(i, v, inside := inside).at(j_idx, inside := h1) = r.at(j_idx, inside := h2) {
+    let slot = wrap_add(r.head, i, r.buf.len());
+    let idx = wrap_add(r.head, j_idx, r.buf.len());
+    let nb = r.buf.update(slot, λ _ => v);
+    let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
+    let idx_eq: (wrap_add(r.head, j_idx, nb.len()) = idx) =
+        cong_fn(λ c => wrap_add(r.head, j_idx, c), bl);
+    let ne_slot: (idx ≠ slot) = λ eq => {
+        let ff: ∥False∥ = within Squash {
+            let rv <- r.valid;
+            let hi <- inside;
+            let hi_c: (i < r.count) = hi;
+            let hj <- h2;
+            let hj_c: (j_idx < r.count) = hj;
+            let cap_pos: (0 < r.buf.len()) = { let _ = rv.right.right; omega };
+            wrap_add_ne(r.head, j_idx, i, r.buf.len(), rv.left(cap_pos),
+                { let _ = rv.right.right; omega }, { let _ = rv.right.right; omega }, ne, eq)
+        };
+        unsquash_empty(ff)
+    };
+    let h0: ∥idx < r.buf.len()∥ = within Squash {
+        let rv <- r.valid;
+        let hj <- h2;
+        let hj_c: (j_idx < r.count) = hj;
+        wrap_add_lt(r.head, j_idx, r.buf.len(), rv.left({ let _ = rv.right.right; omega }), { let _ = rv.right.right; omega })
+    };
+    let h_idx: ∥idx < nb.len()∥ = squash_map(h0, λ lt => j(sym(bl), λ c _ => idx < c, lt));
+    let h_nb: ∥wrap_add(r.head, j_idx, nb.len()) < nb.len()∥ =
+        j(sym(idx_eq), λ s _ => ∥s < nb.len()∥, h_idx);
+    trans(
+        list_at_squashed_irrel(nb, wrap_add(r.head, j_idx, nb.len()), idx, idx_eq, h_nb, h_idx),
+        list_at_squashed_update_other(r.buf, slot, idx, v, ne_slot, h_idx, h0),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances & `GrindRule`s
+
+instance<V> Len<RingBuffer<V>> {
+    len := RingBuffer::len,
+}
+
+instance<V> Cap<RingBuffer<V>> {
+    len := RingBuffer::len,
+    cap := RingBuffer::cap,
+    len_le_cap := RingBuffer::len_le_cap,
+}
+
+instance<V> SeqRead<RingBuffer<V>, V> {
+    len := RingBuffer::len,
+    seq_at := λ r i h => r.at(i, inside := h),
+}
+
+instance<V> SeqPushBounded<RingBuffer<V>, V> {
+    len := RingBuffer::len,
+    cap := RingBuffer::cap,
+    len_le_cap := RingBuffer::len_le_cap,
+    seq_at := λ r i h => r.at(i, inside := h),
+    push := λ r v rm => r.push_back(v, room := rm),
+    len_push := λ r v rm => RingBuffer::len_push_back(r, v, room := rm),
+    cap_push := λ r v rm => RingBuffer::cap_push_back(r, v, room := rm),
+    at_push_last := λ r v rm h => RingBuffer::at_push_back_last(r, v, room := rm, h := h),
+    at_push_prior := λ r v rm i h1 h2 => RingBuffer::at_push_back_prior(r, v, i, room := rm, h1 := h1, h2 := h2),
+}
+
+instance<V> SeqPut<RingBuffer<V>, V> {
+    len := RingBuffer::len,
+    seq_at := λ r i h => r.at(i, inside := h),
+    put := λ r i v h => r.put(i, v, inside := h),
+    len_put := λ r i v h => RingBuffer::len_put(r, i, v, inside := h),
+    at_put_same := λ r i v h1 h2 => RingBuffer::at_put_same(r, i, v, inside := h1, h := h2),
+    at_put_other := λ r i j v h1 ne h2 h3 => RingBuffer::at_put_other(r, i, j, v, ne, inside := h1, h1 := h2, h2 := h3),
+}
+
+instance<V> QueuePop<RingBuffer<V>, V> {
+    len := RingBuffer::len,
+    seq_at := λ r i h => r.at(i, inside := h),
+    pop_front := λ r ne => r.pop_front(ne := ne),
+    len_pop_front := λ r ne => RingBuffer::len_pop_front(r, ne := ne),
+    at_pop_front := λ r ne i h1 h2 => RingBuffer::at_pop_front(r, i, ne := ne, h1 := h1, h2 := h2),
+}
+
+register def ring_buffer_new_rules: GrindRule = grind_rule(name_of(RingBuffer::new), Rewrite, [
+    name_of(RingBuffer::len_new),
+    name_of(RingBuffer::cap_new),
+]);
+
+register def ring_buffer_push_rules: GrindRule = grind_rule(name_of(RingBuffer::push_back), Rewrite, [
+    name_of(RingBuffer::len_push_back),
+    name_of(RingBuffer::cap_push_back),
+    name_of(RingBuffer::at_push_back_last),
+    name_of(RingBuffer::at_push_back_prior),
+]);
+
+register def ring_buffer_pop_rules: GrindRule = grind_rule(name_of(RingBuffer::pop_front), Rewrite, [
+    name_of(RingBuffer::len_pop_front),
+    name_of(RingBuffer::cap_pop_front),
+    name_of(RingBuffer::len_pop_lt_cap),
+    name_of(RingBuffer::at_pop_front),
+]);
+
+register def ring_buffer_put_rules: GrindRule = grind_rule(name_of(RingBuffer::put), Rewrite, [
+    name_of(RingBuffer::len_put),
+    name_of(RingBuffer::cap_put),
+    name_of(RingBuffer::at_put_same),
+    name_of(RingBuffer::at_put_other),
+]);
+
+register def ring_buffer_clear_rules: GrindRule = grind_rule(name_of(RingBuffer::clear), Rewrite, [
+    name_of(RingBuffer::len_clear),
+    name_of(RingBuffer::cap_clear),
+]);

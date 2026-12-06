@@ -1,0 +1,159 @@
+// End-to-end tests for the three high-contrast baseline structures:
+//   - `RingBuffer<V>` (`ring_buffer.hthr`): FIFO wrap-around, `QueuePop`, `SeqPushBounded`, `SeqPut`, `len_pop_lt_cap`, `cs_grind`
+//   - `SlotMap<V>` (`slot_map.hthr`): `HandleAlloc` (`HandleStable`), free-list slot reuse, generational ABA-safety (`Stale`), `MapRemove`, `cs_grind`
+//   - `BitSet` (`bitset.hthr`): multi-word `> 64` bit ops, `DecSet` + `by sets()` Boolean set algebra (De Morgan, distributivity, absorption), `collection_api`, `cs_grind`
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import bitvec;
+import when;
+import tactic;
+import dec_set;
+import set_solve;
+import set_ops;
+import set_tactic;
+import solver_laws;
+import collection_api;
+import ring_buffer;
+import slot_map;
+import bitset;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. RingBuffer: wrap-around FIFO, pop-frees-space when full, generic QueuePop
+
+def rb_demo: RingBuffer<Nat> = {
+    let r0 = RingBuffer::new(0, 3);
+    let r1 = r0.push_back(10, room := squash(trivial));
+    let r2 = r1.push_back(20, room := squash(trivial));
+    let r3 = r2.push_back(30, room := squash(trivial)); // now FULL (len = 3, cap = 3)
+    let r4 = r3.pop_front(ne := squash(trivial));       // head = 1, len = 2 (frees room!)
+    let r5 = r4.push_back(40, room := squash(trivial)); // wraps around to slot 0!
+    let r6 = r5.pop_front(ne := squash(trivial));       // head = 2, len = 2 ([30, 40])
+    r6
+};
+
+theorem rb_demo_len(): rb_demo.len() = 2 { refl }
+theorem rb_demo_cap(): rb_demo.cap() = 3 { refl }
+theorem rb_demo_at0(): rb_demo.at(0, inside := squash(trivial)) = 30 { refl }
+theorem rb_demo_at1(): rb_demo.at(1, inside := squash(trivial)) = 40 { refl }
+
+// Generic `QueuePop` + `SeqPushBounded` proof: push on empty, pop shifts index 0 to old index 1.
+theorem rb_generic_pop_shift(r: RingBuffer<Nat>, a, b: Nat,
+    h0: ∥r.len() < r.cap()∥,
+    h1: ∥r.push_back(a, room := h0).len() < r.push_back(a, room := h0).cap()∥,
+    ne: ∥0 < r.push_back(a, room := h0).push_back(b, room := h1).len()∥):
+    r.push_back(a, room := h0).push_back(b, room := h1).pop_front(ne := ne).len() = r.len() + 1 {
+    by cs_grind()
+}
+
+// Contrast with SwissTable: on a FULL RingBuffer, `pop_front` followed by `push_back`
+// always succeeds with zero extra preconditions!
+fn rb_pop_then_push<V>(r: RingBuffer<V>, v: V, ne: ∥0 < r.len()∥ := known) → RingBuffer<V> {
+    let r1 = r.pop_front(ne := ne);
+    r1.push_back(v, room := squash(RingBuffer::len_pop_lt_cap(r, ne := ne)))
+}
+
+theorem rb_pop_then_push_len<V>(r: RingBuffer<V>, v: V, ne: ∥0 < r.len()∥):
+    rb_pop_then_push(r, v, ne := ne).len() = r.len() {
+    RingBuffer::len_pop_front(r, ne := ne)
+}
+
+// `cs_grind` discharges RingBuffer length & cap chains via registered `GrindRule`s.
+theorem rb_grind_len_push(r: RingBuffer<Nat>, x: Nat, rm: ∥r.len() < r.cap()∥):
+    r.push_back(x, room := rm).len() = r.len() + 1 {
+    by cs_grind()
+}
+
+theorem rb_grind_clear_cap(r: RingBuffer<Nat>): r.clear().cap() = r.cap() {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 2. SlotMap: HandleAlloc (`HandleStable`), slot reuse, generational ABA-safety
+
+def sm_reuse_demo: Pair<SlotMap<Nat>, Pair<SlotKey, SlotKey>> = {
+    let s0 = SlotMap::empty<Nat>();
+    let p1 = s0.alloc(100);          // SlotKey(0, 0) -> 100
+    let s1 = p1.fst;
+    let k1 = p1.snd;
+    let s2 = s1.remove(k1);          // slot 0 -> Vacant(1), free = [0]
+    let p2 = s2.alloc(200);          // reuses slot 0 with gen 1! SlotKey(0, 1) -> 200
+    Pair(p2.fst, Pair(k1, p2.snd))
+};
+
+// Concrete verification: same slot index 0, bumped generation 0 -> 1, old handle absent!
+theorem sm_reuse_same_idx(): sm_reuse_demo.snd.fst.idx = sm_reuse_demo.snd.snd.idx { refl }
+theorem sm_reuse_gen_bumped(): sm_reuse_demo.snd.fst.gen = 0 ∧ sm_reuse_demo.snd.snd.gen = 1 { And(refl, refl) }
+theorem sm_reuse_len(): sm_reuse_demo.fst.len() = 1 { refl }
+theorem sm_reuse_new_val(): sm_reuse_demo.fst.at(sm_reuse_demo.snd.snd).unwrap_or(0) = 200 { refl }
+theorem sm_reuse_old_absent(): sm_reuse_demo.fst.at(sm_reuse_demo.snd.fst).unwrap_or(999) = 999 { refl }
+
+// Generic `HandleAlloc` theorems work directly on `SlotMap` via typeclass inference!
+theorem sm_generic_two_distinct(s: SlotMap<Nat>, a, b: Nat):
+    s.alloc(a).snd ≠ s.alloc(a).fst.alloc(b).snd {
+    HandleAlloc::alloc_two_distinct(s, a, b)
+}
+
+theorem sm_generic_two_first(s: SlotMap<Nat>, a, b: Nat,
+    ok: ∥s.alloc(a).fst.alloc(b).fst.Has(s.alloc(a).snd)∥):
+    s.alloc(a).fst.alloc(b).fst.at(s.alloc(a).snd).val(holds := ok) = a {
+    HandleAlloc::alloc_two_first<SlotMap<Nat>, SlotKey, Nat>(s, a, b, ok := ok)
+}
+
+// Generational ABA-safety proof: removing `k`, allocating twice, removing another key,
+// and clearing still leaves `k` provably absent!
+theorem sm_aba_safe(s: SlotMap<Nat>, k, k_other: SlotKey, v1, v2: Nat, has: s.Has(k)):
+    ¬s.remove(k).alloc(v1).fst.alloc(v2).fst.remove(k_other).Has(k) {
+    let st1 = SlotMap::remove_makes_stale(s, k, has);
+    let st2 = SlotMap::stale_preserved_alloc(s.remove(k), v1, k, st1);
+    let st3 = SlotMap::stale_preserved_alloc(s.remove(k).alloc(v1).fst, v2, k, st2);
+    let st4 = SlotMap::stale_preserved_remove(s.remove(k).alloc(v1).fst.alloc(v2).fst, k_other, k, st3);
+    SlotMap::stale_not_has(s.remove(k).alloc(v1).fst.alloc(v2).fst.remove(k_other), k, st4)
+}
+
+// `cs_grind` on SlotMap via registered `GrindRule`s.
+theorem sm_grind_len_alloc(s: SlotMap<Nat>, v: Nat): s.alloc(v).fst.len() = s.len() + 1 {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. BitSet: multi-word `> 64` evaluation + `by sets()` Boolean set algebra
+
+def bs_a: BitSet = BitSet::empty().insert(3).insert(70).insert(130);
+def bs_b: BitSet = BitSet::empty().insert(70).insert(195);
+
+theorem bs_has_70(): bs_a.has(70) = True { refl }
+theorem bs_has_130(): bs_a.has(130) = True { refl }
+theorem bs_not_has_195(): bs_a.has(195) = False { refl }
+theorem bs_union_195(): bs_a.union(bs_b).has(195) = True { refl }
+theorem bs_inter_70(): bs_a.inter(bs_b).has(70) = True { refl }
+theorem bs_inter_130(): bs_a.inter(bs_b).has(130) = False { refl }
+theorem bs_minus_130(): bs_a.minus(bs_b).has(130) = True { refl }
+theorem bs_minus_70(): bs_a.minus(bs_b).has(70) = False { refl }
+theorem bs_remove_70(): bs_a.remove(70).has(70) = False { refl }
+theorem bs_remove_keeps_130(): bs_a.remove(70).has(130) = True { refl }
+
+// Heather's `sets` tactic automatically proves arbitrary Boolean set algebra on `BitSet`!
+theorem bs_sets_union_comm(x: Nat, a, b: BitSet, h: BitSet::Mem(x, a.union(b))):
+    BitSet::Mem(x, b.union(a)) { by sets() }
+
+theorem bs_sets_distrib(x: Nat, a, b, c: BitSet, h: BitSet::Mem(x, a.inter(b.union(c)))):
+    BitSet::Mem(x, a.inter(b).union(a.inter(c))) { by sets() }
+
+theorem bs_sets_demorgan_minus(x: Nat, a, b, c: BitSet, h: BitSet::Mem(x, a.minus(b.union(c)))):
+    BitSet::Mem(x, a.minus(b).inter(a.minus(c))) { by sets() }
+
+theorem bs_sets_adjoin_elim(x, y: Nat, a: BitSet, h: BitSet::Mem(x, BitSet::adjoin(y, a)), ne: ¬(x = y)):
+    BitSet::Mem(x, a) { by sets() }
+
+// `cs_grind` on BitSet via registered `GrindRule`s.
+theorem bs_grind_insert_same(s: BitSet, x: Nat): s.insert(x).has(x) = True {
+    by cs_grind()
+}

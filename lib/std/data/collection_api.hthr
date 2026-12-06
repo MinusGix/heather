@@ -31,6 +31,7 @@ import logic;
 import bool;
 import nat;
 import option;
+import pair;
 import list;
 import when;
 import solver_laws;
@@ -176,6 +177,53 @@ class SeqPut<C, V> extends SeqRead<C, V> {
         seq_at(put(c, i, v, inside), j, h1) = seq_at(c, j, h2),
 }
 
+// FIFO front-popping sequence (RingBuffer, List, Deque):
+// captures logical index shift `at(pop_front(c), i) = at(c, i + 1)`.
+class QueuePop<C, V> extends SeqRead<C, V> {
+    pop_front: (c: C) → ∥0 < len(c)∥ → C,
+    len_pop_front: (c: C) → (ne: ∥0 < len(c)∥) → len(pop_front(c, ne)) + 1 = len(c),
+    at_pop_front: (c: C) → (ne: ∥0 < len(c)∥) → (i: Nat) →
+        (h1: ∥i < len(pop_front(c, ne))∥) → (h2: ∥i + 1 < len(c)∥) →
+        seq_at(pop_front(c, ne), i, h1) = seq_at(c, i + 1, h2),
+}
+
+// Generic front peek over any `SeqRead`.
+fn queue_front<C, V>(c: C, R: SeqRead<C, V> := infer, ne: ∥0 < R.len(c)∥ := known) → V {
+    R.seq_at(c, 0, ne)
+}
+
+// Container-minted stable handles (SlotMap, Slab, Arena, EGraph):
+// `alloc` mints a fresh handle `h` not previously present and preserves every
+// previously valid handle and its stored value (`HandleStable`).
+class HandleAlloc<C, H, V> extends Lookup<C, H, V> {
+    alloc: C → V → Pair<C, H>,
+    has_alloc_fresh: (c: C) → (v: V) → Has(alloc(c, v).fst, alloc(c, v).snd),
+    not_has_alloc_before: (c: C) → (v: V) → ¬Has(c, alloc(c, v).snd),
+    has_alloc_other: (c: C) → (v: V) → (h: H) → h ≠ alloc(c, v).snd →
+        (Has(alloc(c, v).fst, h) ↔ Has(c, h)),
+    get_alloc_fresh: (c: C) → (v: V) → (ok: ∥Has(alloc(c, v).fst, alloc(c, v).snd)∥) →
+        at(alloc(c, v).fst, alloc(c, v).snd).val(holds := ok) = v,
+    get_alloc_other: (c: C) → (v: V) → (h: H) → (ne: h ≠ alloc(c, v).snd) →
+        (h1: ∥Has(alloc(c, v).fst, h)∥) → (h2: ∥Has(c, h)∥) →
+        at(alloc(c, v).fst, h).val(holds := h1) = at(c, h).val(holds := h2),
+}
+
+theorem HandleAlloc::alloc_two_distinct<C, H, V>(c: C, v1, v2: V, A: HandleAlloc<C, H, V> := infer):
+    A.alloc(c, v1).snd ≠ A.alloc(A.alloc(c, v1).fst, v2).snd {
+    let p1 = A.alloc(c, v1);
+    let p2 = A.alloc(p1.fst, v2);
+    λ eq => A.not_has_alloc_before(p1.fst, v2, j(eq, λ h _ => A.Has(p1.fst, h), A.has_alloc_fresh(c, v1)))
+}
+
+theorem HandleAlloc::alloc_two_first<C, H, V>(c: C, v1, v2: V, A: HandleAlloc<C, H, V> := infer,
+    ok: ∥A.Has(A.alloc(A.alloc(c, v1).fst, v2).fst, A.alloc(c, v1).snd)∥):
+    A.at(A.alloc(A.alloc(c, v1).fst, v2).fst, A.alloc(c, v1).snd).val(holds := ok) = v1 {
+    let p1 = A.alloc(c, v1);
+    let ne: (p1.snd ≠ A.alloc(p1.fst, v2).snd) = HandleAlloc::alloc_two_distinct(c, v1, v2, A := A);
+    let h1: ∥A.Has(p1.fst, p1.snd)∥ = squash(A.has_alloc_fresh(c, v1));
+    trans(A.get_alloc_other(p1.fst, v2, p1.snd, ne, ok, h1), A.get_alloc_fresh(c, v1, h1))
+}
+
 // ---------------------------------------------------------------------------
 // Derived generic operations & theorems over ANY implementing structure
 
@@ -229,4 +277,36 @@ instance<V> SeqPush<List<V>, V> {
     len_push := λ xs v => xs.len_append([v]),
     at_push_last := λ xs v h => List::at_squashed_snoc_last(xs, v, h),
     at_push_prior := λ xs v i h1 h2 => List::at_squashed_append_left(xs, [v], i, h1, h2),
+}
+
+fn List::pop_front_squashed<V>(xs: List<V>, ne: ∥0 < xs.len()∥) → List<V> {
+    match xs {
+        Nil => false_elim(unsquash_empty(ne)),
+        Cons(_, t) => t,
+    }
+}
+
+theorem List::len_pop_front_squashed<V>(xs: List<V>, ne: ∥0 < xs.len()∥):
+    List::pop_front_squashed(xs, ne).len() + 1 = xs.len() {
+    match xs {
+        Nil => false_elim(unsquash_empty(ne)),
+        Cons(_, _) => refl,
+    }
+}
+
+theorem List::at_pop_front_squashed<V>(xs: List<V>, ne: ∥0 < xs.len()∥, i: Nat,
+    h1: ∥i < List::pop_front_squashed(xs, ne).len()∥, h2: ∥i + 1 < xs.len()∥):
+    List::at_squashed(List::pop_front_squashed(xs, ne), i, h1) = List::at_squashed(xs, i + 1, h2) {
+    match xs {
+        Nil => false_elim(unsquash_empty(ne)),
+        Cons(_, _) => refl,
+    }
+}
+
+instance<V> QueuePop<List<V>, V> {
+    len := List::len,
+    seq_at := List::at_squashed,
+    pop_front := List::pop_front_squashed,
+    len_pop_front := List::len_pop_front_squashed,
+    at_pop_front := List::at_pop_front_squashed,
 }

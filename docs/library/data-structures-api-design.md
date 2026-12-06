@@ -112,6 +112,46 @@ Boundedness is kept out of the caller's way by two orthogonal mechanisms:
 1. **Erased squashed proof parameters (`∥...∥ := known`)** — discharged silently when context proves them, zero runtime overhead, definitionally proof-irrelevant.
 2. **Scope-level goal merging** ([`docs/tactics/goal-merging-design.md`](../tactics/goal-merging-design.md)) — collapses sequences of `push`/`at` bounds in one scope into a single minimal guard or proof obligation.
 
+### 2.3.1 Capacity, Preconditions, Allocation, and Stability Are Four Separate Axes
+
+Experience with `BoundedList`, `SparseSet`, and `SwissTable` showed that `Vec`
+misleadingly collapses four orthogonal properties onto a single predicate
+(`len < cap`). Across real data structures these properties diverge sharply:
+
+| Structure | Insert precondition (no fail / no alloc) | Elements stay in place? | Pointers / slots stay valid? | Indices / handles stay valid? |
+|---|---|---|---|---|
+| `Vec` / `BoundedList` | `len < cap` | Yes (iff `len < cap`) | Yes (iff `len < cap`) | Yes on `push`; `swap_remove` moves only `len - 1` |
+| `SwissTable` (fixed) | `Has(k) ∨ 1 < empties` (tombstones consume `empties`!) | Yes (iff no rehash) | Yes (iff no rehash) | Keys always; raw slots iff no rehash |
+| Robin Hood hash table | `Has(k) ∨ len < cap` | **No** (shifts neighbors without alloc) | **No** | Keys always; raw slots no |
+| `ChunkedVec` / `Slab` / `Arena` | Always (allocates chunk) or `free > 0` | **Yes — even across allocation** | **Yes — even across allocation** | **Yes** across inserts (and generational handles across remove) |
+| `SparseSet` / `BitSet` | **`x < cap`** (key-domain bound, not cardinality!) | `SparseSet`: append; `remove` swaps last | Dense pointers: `insert` yes, `remove` moves last | Membership always; dense index `len - 1` moves on `remove` |
+| `SortedVec` / `BTree` | `len < cap` / `free_nodes >= depth` | **No** (shifts suffix/node without alloc) | **No** | Keys always; positional indices no |
+| `RingBuffer` | `len < cap` | Yes (in-place ring slots) | Yes | Logical indices shift on `pop_front` |
+
+Two further axes sit alongside these:
+- **Algorithmic / structural preconditions unrelated to memory:** `SwissTable`'s
+  `1 < empties` is required for probe *termination*, `SparseSet`/`BitSet`'s
+  `x < cap` constrains the *key value*, and static structures (Eytzinger,
+  frozen tries) have no mutation phase at all.
+- **Zero-allocation / real-time guarantees (`NoAllocWhen`):** at the `owned fn`
+  + `Fresh` arena layer, proving an operation does not touch the allocator is
+  stronger than "operation succeeds" for growable structures and weaker than
+  "elements do not relocate" for Robin Hood / `SortedVec`.
+
+**Design rule for `collection_api.hthr`:** Do **not** conflate these into
+`Cap` (or prematurely hardcode `len < cap` vs `growth_left`). Keep `Cap` as
+the minimal static structural bound (`len <= cap`), and add tiny orthogonal
+mixins only as concrete structures exercise them:
+- Abstract insert precondition (`CanInsert(c, k): Type`) + optional scalar
+  batch budget (`HasReserve` / `reserve(c): Nat` with `reserve(insert) + 1 >= reserve`,
+  feeding accumulative goal-merging) only for structures with a scalar budget.
+- Stability mixins (`IndexStablePush`, `HandleStable`, `NoRelocWhen`) separated
+  from allocation/capacity classes.
+- Role-specific algebraic APIs (`Queue`/`Deque`, `HandleAlloc`/`Slab`,
+  `Ordered`/`LowerBound`, `PriorityQueue`, `JoinSemilattice`/`DecSet`) driven
+  by simpler baseline structures first so the full property space is clear
+  before freezing Layer 1–2 classes.
+
 ### 2.4 Layer 2 — Algebraic and Ordered Structure
 
 - **`DecSet` / `SetUnion` / `SetInter` / `SetMinus` / `SetInsert`:** existing classes in [`dec_set.hthr`](../../lib/std/data/set/dec_set.hthr) powering the `sets` tactic. Any `HasKey` with decidable membership plugs straight in via `SetReflects`.
