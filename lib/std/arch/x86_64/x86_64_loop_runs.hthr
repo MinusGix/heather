@@ -355,6 +355,13 @@ theorem word_counts_differ(m, n: Nat, below_m: m < Nat::pow(2, 64), below_n: n <
     }
 }
 
+// A pointer walked `n` bytes past its base, less the base, is the count:
+// SUB RAX, RDI after a pointer scan (strlen's `p - s`).
+theorem word_offset_sub(p: BitVec(64), n: Nat, below: n < Nat::pow(2, 64)): next_rip(p, n).sub(p) = BitVec::ofNat(n) {
+    let moved: (next_rip(p, n) = BitVec::ofNat(n, n := 64).add(p)) = trans(sym(word_index_address(p, n, below)), BitVec::add_comm(64, p, BitVec::ofNat(n)));
+    trans(cong_fn<BitVec(64), BitVec(64)>(λ v => v.sub(p), moved), BitVec::add_sub_cancel(64, BitVec::ofNat(n), p))
+}
+
 // GCC's zeroing idiom, XOR r32, r32: the register cleared.
 theorem xor32_self_zero(v: BitVec(64)): widen32(low32(v).bxor(low32(v))) = BitVec::ofNat(0) {
     j(sym(BitVec::xor_self(32, low32(v))), λ y _ => widen32(y) = BitVec::ofNat(0), refl)
@@ -374,4 +381,152 @@ theorem word_count_nonzero(n: Nat, pos: 0 < n, below: n < Nat::pow(2, 64)): is_z
             false_elim(omega(nats, value, at_zero, pos))
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// Walking a program by offset (stage D3-loops, the third loop): the leaf
+// layer's lemmas name an item by its position from the back of the program
+// (`asm_back(program, k)`), which a proof over lifted bytes had to count by
+// hand. Here the item is the one at an offset, found by evaluation
+// (`item_at`, closed by `refl`), and the offset a step finishes at is
+// computed from the item, so a proof names neither. Each lemma takes the
+// arguments a reader supplies (the predicate after the item, the step's
+// proof) last, after everything `walk` (x86_64_walk.hthr) fills in.
+//
+// - `item_at` / `item_at_found`: the item starting at an offset, and that
+//   it is a label's item there.
+// - `Site::walk_block` / `Site::walk_memory`: a block or byte memory
+//   operand at `from`, then what finishes where it ends.
+// - `Site::walk_jcc_taken` / `Site::walk_jcc_falls`: a short JCC at `from`
+//   whose condition the state decides, its target the label's offset.
+// - `Site::walk_leaf_ret`: a leaf's RET at `from`, from any state that is
+//   the frame with the answer in RAX.
+
+// The item that starts at offset `off`: the last such one, so a zero-length
+// item there is passed over for the one after it.
+fn item_at_pick(here: Bool, item: Asm, earlier: Option<Asm>) → Option<Asm> { match here { True => Some(item), False => earlier } }
+fn item_at(p: Prog, off: Nat) → Option<Asm> {
+    match p { Start => None, At(before, _, item) => item_at_pick(asm_same(prog_len(before), off), item, item_at(before, off)) }
+}
+
+// A label's item at that offset.
+fn LocatedAt(p: Prog, off: Nat, item: Asm) → Type {
+    Exists<Nat>(λ k => Exists<Prog>(λ before => Exists<Nat>(λ name => (asm_back(p, k) = At(before, name, item)) ∧ (prog_len(before) = off))))
+}
+
+theorem item_at_found(off: Nat, item: Asm, p: Prog): item_at(p, off) = Some(item) → LocatedAt(p, off, item) {
+    match p {
+        Start => λ found => absurd(found),
+        At(before, name, here) => λ found => {
+            let earlier_found = item_at_found(off, item, before);
+            let later = λ (earlier: LocatedAt(before, off, item)) => {
+                let ⟨k, rest⟩ = earlier;
+                let shifted: LocatedAt(At(before, name, here), off, item) = Exists(k + 1, rest);
+                shifted
+            };
+            let pick: ((b: Bool) → item_at_pick(b, here, item_at(before, off)) = Some(item) → (b = asm_same(prog_len(before), off)) →
+                LocatedAt(At(before, name, here), off, item)) = λ b => match b {
+                True => λ picked same => Exists(0, Exists(before, Exists(name,
+                    ⟨cong_fn<Asm, Prog>(λ x => At(before, name, x), Option::some_inj(here, item, picked)), asm_same_eq(prog_len(before), off, sym(same))⟩))),
+                False => λ picked _ => later(earlier_found(picked)),
+            };
+            pick(asm_same(prog_len(before), off), found, refl)
+        },
+    }
+}
+
+// A short jump item at `here` lands at `to`, ahead or behind, by evaluation.
+fn short_lands_either(labels: Nat → Nat, here: Nat, item: Asm, to: Nat) → Bool {
+    asm_short_lands(labels, here, item, to) || asm_short_lands_back(labels, here, item, to)
+}
+
+theorem short_lands_of(labels: Nat → Nat, here: Nat, item: Asm, to: Nat, lands: short_lands_either(labels, here, item, to) = True):
+    ShortLands(here, asm_short_of(labels, here, item), to) {
+    let decide: ((b: Bool) → (b = asm_short_lands(labels, here, item, to)) → ShortLands(here, asm_short_of(labels, here, item), to)) = λ b => match b {
+        True => λ ahead => Inl(short_lands_forward(here, asm_short_of(labels, here, item), to, sym(ahead))),
+        False => λ ahead => Inr(short_lands_back(here, asm_short_of(labels, here, item), to,
+            j(sym(ahead), λ a _ => (a || asm_short_lands_back(labels, here, item, to)) = True, lands))),
+    };
+    decide(asm_short_lands(labels, here, item, to), refl)
+}
+
+// A pure block at `from`, then what finishes where it ends.
+theorem Site::walk_block<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), from: Nat,
+    instructions: List<Instruction>, found: item_at(site.program, from) = Some(Block(instructions)),
+    reads: block_reads(instructions, DefinedFlags::none()) = True,
+    pre, post, goal: MachineState<M> → Type,
+    rest: site.Finishes(writes, from + block_length(instructions), post, goal),
+    step: (s: MachineState<M>) → pre(s) → post(execute_block_normal(instructions, s))):
+    site.Finishes(writes, from, pre, goal) {
+    let ⟨k, before, name, at, len⟩ = item_at_found(from, Block(instructions), site.program, found);
+    j(len, λ o _ => site.Finishes(writes, o, pre, goal),
+        site.finishes_block(writes, fits, k, before, name, instructions, at, reads, pre, post, goal, step,
+            j(sym(len), λ o _ => site.Finishes(writes, o + block_length(instructions), post, goal), rest)))
+}
+
+// A byte memory operand at `from`, then what finishes after it.
+theorem Site::walk_memory<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), from: Nat,
+    form: MemoryForm, found: item_at(site.program, from) = Some(asm_memory(form)),
+    pre, post, goal: MachineState<M> → Type,
+    rest: site.Finishes(writes, from + form.bytes().len(), post, goal),
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(8)>(λ byte =>
+        (form.address().value(s.gprs).toNat() + 1 <= Nat::pow(2, 47)) ∧
+        ((site.data.read(s.memory, form.address().value(s.gprs)) = Some(byte)) ∧ post(memory_after(form, byte, s))))):
+    site.Finishes(writes, from, pre, goal) {
+    let ⟨k, before, name, at, len⟩ = item_at_found(from, asm_memory(form), site.program, found);
+    j(len, λ o _ => site.Finishes(writes, o, pre, goal),
+        site.finishes_memory(writes, fits, k, before, name, form, at, pre, post, goal, step,
+            j(sym(len), λ o _ => site.Finishes(writes, o + form.bytes().len(), post, goal), rest)))
+}
+
+// A short JCC at `from` the state decides taken: only its target, the
+// label's offset `to` (evaluated: `to_is` by `refl`), is proved.
+theorem Site::walk_jcc_taken<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), from: Nat,
+    cc: ConditionCode, target: Nat, found: item_at(site.program, from) = Some(JccShort(cc, target)),
+    to: Nat, to_is: asm_target(site.program, target) = to,
+    lands: short_lands_either(asm_labels(site.program), from, JccShort(cc, target), to) = True,
+    pre: Gprs → Flags → M → Type, goal: MachineState<M> → Type,
+    taken: site.Finishes(writes, to, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal),
+    reads: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_defined(cc, f.defined) = True,
+    holds: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_holds(cc, f) = True):
+    site.Finishes(writes, from, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal) {
+    let ⟨k, before, name, at, len⟩ = item_at_found(from, JccShort(cc, target), site.program, found);
+    let landed = short_lands_of(asm_labels(site.program), from, JccShort(cc, target), to, lands);
+    j(len, λ o _ => site.Finishes(writes, o, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal),
+        site.finishes_jcc_taken(writes, fits, k, before, name, cc, target, at, to,
+            j(sym(len), λ o _ => ShortLands(o, asm_short_of(asm_labels(site.program), o, JccShort(cc, target)), to), landed),
+            pre, goal, reads, holds, taken))
+}
+
+// A short JCC at `from` the state decides not taken: only the item after it.
+theorem Site::walk_jcc_falls<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), from: Nat,
+    cc: ConditionCode, target: Nat, found: item_at(site.program, from) = Some(JccShort(cc, target)),
+    lands: short_lands_either(asm_labels(site.program), from, JccShort(cc, target), asm_target(site.program, target)) = True,
+    pre: Gprs → Flags → M → Type, goal: MachineState<M> → Type,
+    falls: site.Finishes(writes, from + 2, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal),
+    reads: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_defined(cc, f.defined) = True,
+    fails: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_holds(cc, f) = False):
+    site.Finishes(writes, from, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal) {
+    let ⟨k, before, name, at, len⟩ = item_at_found(from, JccShort(cc, target), site.program, found);
+    let to = asm_target(site.program, target);
+    let landed = short_lands_of(asm_labels(site.program), from, JccShort(cc, target), to, lands);
+    j(len, λ o _ => site.Finishes(writes, o, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal),
+        site.finishes_jcc_falls(writes, fits, k, before, name, cc, target, at, to,
+            j(sym(len), λ o _ => ShortLands(o, asm_short_of(asm_labels(site.program), o, JccShort(cc, target)), to), landed),
+            pre, goal, reads, fails, j(sym(len), λ o _ => site.Finishes(writes, o + 2, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal), falls)))
+}
+
+// A leaf's RET at `from`, from any state that is the frame with the answer
+// in RAX.
+theorem Site::walk_leaf_ret<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()), from: Nat,
+    found: item_at(site.program, from) = Some(Ret), i: Nat, ret: BitVec(64), s0: MachineState<M>, answer: BitVec(64), pre: MachineState<M> → Type,
+    room: i + 8 <= stack.size, saved: read_word(site.data, s0.memory, stack.at(i)) = Some(ret),
+    frame: (t: MachineState<M>) → pre(t) → LeafFrame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = answer)):
+    site.Finishes(stack.writes, from, pre, λ (t: MachineState<M>) => site.LeafGoal(stack.at(i + 8), ret, s0, answer, t)) {
+    let ⟨k, before, name, at, len⟩ = item_at_found(from, Ret, site.program, found);
+    j(len, λ o _ => site.Finishes(stack.writes, o, pre, λ (t: MachineState<M>) => site.LeafGoal(stack.at(i + 8), ret, s0, answer, t)),
+        site.finishes_weaken(stack.writes, prog_len(before),
+            λ (t: MachineState<M>) => LeafFrame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = answer), pre,
+            λ (t: MachineState<M>) => site.LeafGoal(stack.at(i + 8), ret, s0, answer, t),
+            site.finishes_leaf_ret(stack, fits, k, before, name, at, i, room, ret, s0, saved, answer), frame))
 }

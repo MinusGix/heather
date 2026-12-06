@@ -1,0 +1,310 @@
+// Walking a lifted program in a proof (stage D3-loops, the third loop of
+// docs/native/verified-drop-in-equivalence-design.md §6.1): tactics that
+// prove a `Site::Finishes` goal item by item without the proof naming an
+// item's position, its offset, its instructions or the offset it finishes
+// at.
+//
+// A goal `site.Finishes(writes, from, pre, goal)` names the program (the
+// site's) and an offset. Each tactic reads the item that starts at `from`
+// off the program's term (the `Prog` a lifter wrote, read one `At` at a
+// time from the back, each label's offset computed by `Numeral`), picks the
+// `Site::walk_*` lemma for its kind (x86_64_loop_runs.hthr), and fills in
+// what evaluation decides: the site, the offset, the item's instructions,
+// operand or condition and target, `FillsFit` by `trivial`, the item found
+// there and a jump's landing by `refl`. What the proof is about stays the
+// reader's: the predicate after a block, each step's proof, the predicate a
+// JCC reads and why the state decides it, and the frame at a RET. The rest
+// of the walk is a tactic again, run at the goal the lemma leaves, which is
+// how a proof follows the program without counting it.
+//
+// - `walk_block(post, step, rest)`: a block or a byte memory operand.
+// - `walk_taken(pre, reads, holds, rest)` / `walk_falls(pre, reads, fails,
+//   rest)`: a short JCC whose condition the state decides.
+// - `walk_ret(room, saved, frame)`: a leaf's RET.
+// - `walk_by(e)`: the rest is the term `e` (an induction hypothesis, a
+//   lemma, a `match`), checked at the goal the walk reached.
+//
+// The tactic is untrusted like every tactic: the term it builds is checked
+// at the goal, so a wrong item, offset or lemma is a refusal at the `by`.
+import tactic;
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+
+// One argument of a lemma: given, or proved by a tactic at the parameter's
+// type once the arguments before it are in place.
+inductive WalkArg { Given(e: Expr), Prove(t: Tac<Expr>) }
+
+fn walk_str_same(a, b: String) → Bool { match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False } }
+
+// `f` applied to `args` in order. A `Prove` argument's type is read off the
+// application so far, so every `Given` before it must have a type of its
+// own; a reader's unannotated `λ` goes last.
+fn walk_apply(f: Expr, args: List<WalkArg>, locals: List<LocalInfo>, what: String) → Tac<Expr> {
+    match args {
+        Nil => pure(f),
+        Cons(a, rest) => match a {
+            Given(e) => walk_apply(App(f, e), rest, locals, what),
+            Prove(t) => infer(f).or_fail("walk: " ++ what ++ ": ").bind(λ ty => open(ty, "_").or_fail("walk: " ++ what ++ ": ").bind(λ o =>
+                focus(GoalInfo(o.local.ty, locals), t).bind(λ p => walk_apply(App(f, p), rest, locals, what)))),
+        },
+    }
+}
+
+fn walk_global(name: String) → Tac<Expr> { lookup(name).or_fail("walk: ").bind(λ g => pure(Global(g))) }
+
+fn walk_trivial() → Tac<Expr> { resolve("trivial").or_fail("walk: ").bind(λ t => pure(Hd(t))) }
+
+// The memory model a site is over: left to the checker, which reads it off
+// the site (`Site<M>`'s parameter is not shown by `View`).
+fn walk_model(site: Handle, what: String) → Tac<Expr> { pure(Blank) }
+
+// What a goal `site.Finishes(writes, from, pre, goal)` holds, `M` first.
+record WalkGoal { m: Expr, site: Handle, writes: Handle, from: Handle, pre: Expr, goal: Expr, offset: Nat, locals: List<LocalInfo> }
+
+fn walk_not_goal<A>(what: String, h: Handle) → Tac<A> {
+    fail("walk: " ++ what ++ ": the goal is not `site.Finishes(writes, from, pre, goal)`", [At(Hd(h), Tried("the goal", "not a walk"))])
+}
+
+fn walk_made(what: String, site, writes, from: Handle, pre, post: Expr, locals: List<LocalInfo>) → Tac<WalkGoal> {
+    walk_model(site, what).bind(λ m => numeral(Hd(from)).or_fail("walk: " ++ what ++ ": the offset is no numeral: ").bind(λ n =>
+        pure(WalkGoal(m, site, writes, from, pre, post, n, locals))))
+}
+
+// The record a field read `r.name` reads, by either spelling.
+fn walk_read_of(v: Head) → Option<Handle> {
+    match v {
+        HField(of, _, Nil) => Some(of),
+        HGlobal(_, _, args) => match args { Cons(r, Nil) => Some(r), _ => None },
+        _ => None,
+    }
+}
+
+// The goal as `Finishes` unfolds it: `(s) → s.rip = next_rip(site.origin,
+// from) → site.Resident(s.memory) → pre(s) → ∃ t, MachineSteps(site.fetch,
+// site.data, writes, s, t) ∧ goal(t)`. The predicates come back as `λ`s over
+// the locals the walk opened.
+fn walk_unfolded(what: String, target: Handle, locals: List<LocalInfo>) → Tac<WalkGoal> {
+    let no = walk_not_goal<WalkGoal>(what, target);
+    open(target, "s").bind(λ c => match c {
+        Refused(_) => walk_not_goal<WalkGoal>(what ++ " #1", target),
+        Accepted(o) => view(o.body).bind(λ v1 => match v1 {
+            HPi(at) => view(at).bind(λ v2 => match v2 {
+                HEq(_, rip) => view(rip).bind(λ v3 => match v3 {
+                    HGlobal(_, _, rargs) => match rargs {
+                        Cons(origin, Cons(from, Nil)) => view(origin).bind(λ v4 => match walk_read_of(v4) {
+                            None => walk_not_goal<WalkGoal>(what ++ " #2", target),
+                            Some(site) => open(o.body, "here").bind(λ c2 => match c2 {
+                                Refused(_) => walk_not_goal<WalkGoal>(what ++ " #3", target),
+                                Accepted(o2) => open(o2.body, "resident").bind(λ c3 => match c3 {
+                                    Refused(_) => walk_not_goal<WalkGoal>(what ++ " #4", target),
+                                    Accepted(o3) => view(o3.body).bind(λ v5 => match v5 {
+                                        HPi(pre) => open(o3.body, "holds").bind(λ c4 => match c4 {
+                                            Refused(_) => walk_not_goal<WalkGoal>(what ++ " #5", target),
+                                            Accepted(o4) => view(o4.body).bind(λ v6 => match v6 {
+                                                HGlobal(_, _, eargs) => match eargs {
+                                                    Cons(lam, Nil) => open(lam, "t").bind(λ c5 => match c5 {
+                                                        Refused(_) => walk_not_goal<WalkGoal>(what ++ " #6", target),
+                                                        Accepted(o5) => view(o5.body).bind(λ v7 => match v7 {
+                                                            HGlobal(_, _, aargs) => match aargs {
+                                                                Cons(steps, Cons(post, Nil)) => view(steps).bind(λ v8 => match v8 {
+                                                                    HGlobal(_, _, sargs) => match sargs {
+                                                                        Cons(_, Cons(_, Cons(writes, _))) =>
+                                                                            walk_made(what, site, writes, from, Lam(o.local.ref, Hd(pre)), Lam(o5.local.ref, Hd(post)), locals),
+                                                                        _ => walk_not_goal<WalkGoal>(what ++ " #7", target),
+                                                                    },
+                                                                    _ => walk_not_goal<WalkGoal>(what ++ " #8", target),
+                                                                }),
+                                                                _ => walk_not_goal<WalkGoal>(what ++ " #9", target),
+                                                            },
+                                                            _ => walk_not_goal<WalkGoal>(what ++ " #10", target),
+                                                        }),
+                                                    }),
+                                                    _ => walk_not_goal<WalkGoal>(what ++ " #11", target),
+                                                },
+                                                _ => walk_not_goal<WalkGoal>(what ++ " #12", target),
+                                            }),
+                                        }),
+                                        _ => walk_not_goal<WalkGoal>(what ++ " #13", target),
+                                    }),
+                                }),
+                            }),
+                        }),
+                        _ => walk_not_goal<WalkGoal>(what ++ " #14", target),
+                    },
+                    _ => walk_not_goal<WalkGoal>(what ++ " #15", target),
+                }),
+                _ => walk_not_goal<WalkGoal>(what ++ " #16", target),
+            }),
+            _ => walk_not_goal<WalkGoal>(what ++ " #17", target),
+        }),
+    })
+}
+
+fn walk_goal(what: String) → Tac<WalkGoal> {
+    goal().bind(λ g => view(g.target).bind(λ head => lookup("Site::Finishes").or_fail("walk: ").bind(λ finishes => match head {
+        HGlobal(r, _, args) => match r.id.same(finishes.id) {
+            False => walk_not_goal(what, g.target),
+            True => match args {
+                Cons(site, Cons(writes, Cons(from, Cons(pre, Cons(post, Nil))))) => walk_made(what, site, writes, from, Hd(pre), Hd(post), g.locals),
+                _ => walk_not_goal(what, g.target),
+            },
+        },
+        HPi(_) => walk_unfolded(what, g.target, g.locals),
+        _ => walk_not_goal(what, g.target),
+    })))
+}
+
+// The item starting at `offset`, read off the program's term from the back
+// with each label's offset evaluated; the last that starts there, as
+// `item_at` picks it.
+fn walk_find(p: Handle, offset: Nat, what: String, fuel: Nat) → Tac<Handle> {
+    match fuel {
+        Zero => fail("walk: " ++ what ++ ": the program is longer than the walk reads", []),
+        Succ(more) => whnf(p).or_fail("walk: " ++ what ++ ": ").bind(λ w => view(w).bind(λ v => match v {
+            HCtor(_, _, name, fields) => match fields {
+                Cons(before, Cons(_, Cons(item, Nil))) => walk_global("prog_len").bind(λ len => numeral(App(len, Hd(before))).or_fail("walk: ").bind(λ at =>
+                    match at.same(offset) {
+                        True => pure(item),
+                        False => walk_find(before, offset, what, more),
+                    })),
+                _ => fail("walk: " ++ what ++ ": no item starts at the goal's offset", [At(Hd(w), Tried(name, "the program ends here"))]),
+            },
+            _ => fail("walk: " ++ what ++ ": the program does not reduce to its items", [At(Hd(w), Tried("the program", "no `At`"))]),
+        })),
+    }
+}
+
+// The kind of an item, with what its lemma needs.
+inductive WalkItem { WBlock(instructions: Handle), WMemory(form: Handle), WJcc(cc: Handle, target: Handle, program: Handle), WRet, WOther(name: String) }
+
+fn walk_item_reduced(item, program: Handle) → Tac<WalkItem> {
+    whnf_or(item).bind(λ w => view(w).bind(λ v => match v {
+        HCtor(_, _, name, fields) => match walk_str_same(name, "Block") {
+            True => match fields { Cons(xs, Nil) => pure(WBlock(xs)), _ => pure(WOther(name)) },
+            False => match walk_str_same(name, "JccShort") {
+                True => match fields { Cons(cc, Cons(target, Nil)) => pure(WJcc(cc, target, program)), _ => pure(WOther(name)) },
+                False => match walk_str_same(name, "Ret") { True => pure(WRet), False => pure(WOther(name)) },
+            },
+        },
+        _ => pure(WOther("an item that is no constructor")),
+    }))
+}
+
+
+// The site's program as the site's constructor holds it (a closed term for
+// a lifted module's site, which `Numeral` evaluates over).
+fn walk_program(site: Handle, what: String) → Tac<Handle> {
+    whnf(site).or_fail("walk: " ++ what ++ ": the site: ").bind(λ w => view(w).bind(λ v => match v {
+        HCtor(_, _, _, fields) => match fields {
+            Cons(_, Cons(_, Cons(program, _))) => pure(program),
+            _ => fail("walk: " ++ what ++ ": the site has no program", [At(Hd(w), Tried("the site", "not `Site(fetch, data, program, last, origin)`"))]),
+        },
+        _ => fail("walk: " ++ what ++ ": the site does not reduce to its fields", [At(Hd(w), Tried("the site", "no constructor"))]),
+    }))
+}
+
+fn walk_item(wg: WalkGoal, what: String) → Tac<WalkItem> {
+    walk_program(wg.site, what).bind(λ program => walk_find(program, wg.offset, what, 4096).bind(λ item => view(item).bind(λ raw => match raw {
+        HGlobal(_, name, args) => match walk_str_same(name, "asm_memory") {
+            True => match args { Cons(form, Nil) => pure(WMemory(form)), _ => pure(WOther(name)) },
+            False => walk_item_reduced(item, program),
+        },
+        _ => walk_item_reduced(item, program),
+    })))
+}
+
+fn walk_offset_note(wg: WalkGoal) → Note { At(Hd(wg.from), Tried("the item at this offset", "")) }
+
+// `walk_block(post, step, rest)`: the block or byte memory operand at the
+// goal's offset runs from `pre` to `post` (`step`), and `rest` proves what
+// finishes where it ends.
+fn walk_block(post: Expr, step: Expr, rest: Tac<Expr>) → Tac<Expr> {
+    walk_goal("walk_block").bind(λ wg => walk_item(wg, "walk_block").bind(λ item => match item {
+        WBlock(xs) => walk_global("Site::walk_block").bind(λ f => walk_apply(f,
+            [Given(wg.m), Given(Hd(wg.site)), Given(Hd(wg.writes)), Prove(walk_trivial()), Given(Hd(wg.from)), Given(Hd(xs)),
+             Prove(reflexivity()), Prove(reflexivity()), Given(wg.pre), Given(post), Given(wg.goal), Prove(rest), Given(step)],
+            wg.locals, "walk_block")),
+        WMemory(form) => walk_global("Site::walk_memory").bind(λ f => walk_apply(f,
+            [Given(wg.m), Given(Hd(wg.site)), Given(Hd(wg.writes)), Prove(walk_trivial()), Given(Hd(wg.from)), Given(Hd(form)),
+             Prove(reflexivity()), Given(wg.pre), Given(post), Given(wg.goal), Prove(rest), Given(step)],
+            wg.locals, "walk_block")),
+        WJcc(_, _, _) => fail("walk_block: the item at the goal's offset is a JCC: walk it with `walk_taken` or `walk_falls`", [walk_offset_note(wg)]),
+        WRet => fail("walk_block: the item at the goal's offset is a RET: walk it with `walk_ret`", [walk_offset_note(wg)]),
+        WOther(name) => fail("walk_block: the item at the goal's offset is `" ++ name ++ "`, which the walk does not step", [walk_offset_note(wg)]),
+    }))
+}
+
+fn walk_jcc(lemma: String, taken: Bool, what: String, pre: Expr, reads: Expr, decides: Expr, rest: Tac<Expr>) → Tac<Expr> {
+    walk_goal(what).bind(λ wg => walk_item(wg, what).bind(λ item => match item {
+        WJcc(cc, target, program) => walk_global(lemma).bind(λ f => match taken {
+            False => walk_apply(f,
+                [Given(wg.m), Given(Hd(wg.site)), Given(Hd(wg.writes)), Prove(walk_trivial()), Given(Hd(wg.from)), Given(Hd(cc)), Given(Hd(target)),
+                 Prove(reflexivity()), Prove(reflexivity()), Given(pre), Given(wg.goal), Prove(rest), Given(reads), Given(decides)],
+                wg.locals, what),
+            // The target's offset, evaluated over the program's closed term.
+            True => walk_global("asm_target").bind(λ at => numeral(App(App(at, Hd(program)), Hd(target))).or_fail(what ++ ": the target's offset: ").bind(λ to =>
+                walk_apply(f,
+                    [Given(wg.m), Given(Hd(wg.site)), Given(Hd(wg.writes)), Prove(walk_trivial()), Given(Hd(wg.from)), Given(Hd(cc)), Given(Hd(target)),
+                     Prove(reflexivity()), Given(NatLit(to)), Prove(reflexivity()), Prove(reflexivity()), Given(pre), Given(wg.goal), Prove(rest),
+                     Given(reads), Given(decides)],
+                    wg.locals, what))),
+        }),
+        WOther(name) => fail(what ++ ": the item at the goal's offset is `" ++ name ++ "`, not a short JCC", [walk_offset_note(wg)]),
+        _ => fail(what ++ ": the item at the goal's offset is not a short JCC", [walk_offset_note(wg)]),
+    }))
+}
+
+// `walk_taken(pre, reads, holds, rest)`: the short JCC at the goal's offset,
+// its flags defined (`reads`) and its condition holding (`holds`) wherever
+// `pre(g, f, m)` does, jumps; `rest` proves what finishes at its target.
+fn walk_taken(pre: Expr, reads: Expr, holds: Expr, rest: Tac<Expr>) → Tac<Expr> {
+    walk_jcc("Site::walk_jcc_taken", True, "walk_taken", pre, reads, holds, rest)
+}
+
+// `walk_falls(pre, reads, fails, rest)`: the same where the condition fails;
+// `rest` proves what finishes after the JCC.
+fn walk_falls(pre: Expr, reads: Expr, fails: Expr, rest: Tac<Expr>) → Tac<Expr> {
+    walk_jcc("Site::walk_jcc_falls", False, "walk_falls", pre, reads, fails, rest)
+}
+
+// `f` applied to one argument per slot of a match of its conclusion against
+// the goal: a slot the match determined is that value, and the others take
+// `args` in order.
+fn walk_apply_matched(f: Expr, slots: List<Option<Handle>>, args: List<WalkArg>, locals: List<LocalInfo>, what: String) → Tac<Expr> {
+    match slots {
+        Nil => walk_apply(f, args, locals, what),
+        Cons(slot, rest) => match slot {
+            Some(h) => walk_apply_matched(App(f, Hd(h)), rest, args, locals, what),
+            None => match args {
+                Nil => fail("walk: " ++ what ++ ": the lemma takes more arguments than the walk has", []),
+                Cons(a, more) => match a {
+                    Given(e) => walk_apply_matched(App(f, e), rest, more, locals, what),
+                    Prove(t) => infer(f).or_fail("walk: " ++ what ++ ": ").bind(λ ty => open(ty, "_").or_fail("walk: " ++ what ++ ": ").bind(λ o =>
+                        focus(GoalInfo(o.local.ty, locals), t).bind(λ p => walk_apply_matched(App(f, p), rest, more, locals, what)))),
+                },
+            },
+        },
+    }
+}
+
+// `walk_ret(room, saved, frame)`: the leaf's RET at the goal's offset, the
+// return address at the stack offset `room` bounds and `saved` reads, from a
+// state that is the frame with the answer in RAX (`frame`). The stack, the
+// offset, the return address, the entry state and the answer are the
+// goal's: its conclusion is matched against the goal for them.
+fn walk_ret(room: Expr, saved: Expr, frame: Expr) → Tac<Expr> {
+    walk_goal("walk_ret").bind(λ wg => walk_item(wg, "walk_ret").bind(λ item => match item {
+        WRet => goal().bind(λ g => lookup("Site::walk_leaf_ret").or_fail("walk: ").bind(λ lemma => infer(Global(lemma)).or_fail("walk_ret: ").bind(λ ty =>
+            match_conclusion(ty, g.target).or_fail("walk_ret: the goal is not a leaf's return: ").bind(λ slots =>
+                walk_apply_matched(Global(lemma), slots, [Prove(walk_trivial()), Prove(reflexivity()), Given(room), Given(saved), Given(frame)], wg.locals, "walk_ret"))))),
+        WOther(name) => fail("walk_ret: the item at the goal's offset is `" ++ name ++ "`, not a RET", [walk_offset_note(wg)]),
+        _ => fail("walk_ret: the item at the goal's offset is not a RET", [walk_offset_note(wg)]),
+    }))
+}
+
+// `walk_by(e)`: the walk ends in the term `e`, checked at the goal reached.
+fn walk_by(e: Expr) → Tac<Expr> { pure(e) }
