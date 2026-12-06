@@ -2357,6 +2357,23 @@ impl DeclarationsMut<'_> {
             .iter()
             .cloned()
             .collect();
+        let mut surface = surface;
+        if matches!(surface.kind, DeclKind::Theorem | DeclKind::Axiom) {
+            // A theorem's or axiom's proof block is never read downstream
+            // (`module_image::put_decl` already omits it from interfaces).
+            // Stripping it here avoids retaining and persisting tens of
+            // megabytes of dead proof ASTs in `CommittedWorld` and `.hmi` images.
+            let zero = Span { start: 0, end: 0 };
+            surface.body = heather_syntax::Block {
+                stmts: Vec::new(),
+                result: Box::new(heather_syntax::Expr {
+                    kind: heather_syntax::ExprKind::Hole(None),
+                    span: zero,
+                }),
+                ons: Vec::new(),
+                span: zero,
+            };
+        }
         Ok(PendingDecl {
             aux,
             binding,

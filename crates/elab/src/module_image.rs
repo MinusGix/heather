@@ -2409,7 +2409,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         Ok(implicit)
     }
 
-    fn decl(&mut self) -> Result<(String, bool, bool), ModuleImageDecodeError> {
+    fn decl(&mut self) -> Result<(String, bool, bool, Option<(usize, usize, u64)>), ModuleImageDecodeError> {
         let kind_tag = self.r.byte()?;
         let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
             0 => (false, false, false),
@@ -2448,6 +2448,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         self.opt(Self::expr)?;
         self.opt(Self::expr)?;
         self.r.skip_vec(Reader::skip_string)?;
+        let mut strip_body = None;
         if is_theorem_or_axiom && self.out.is_some() {
             self.flush();
             let mut skip = DeclWalker { r: self.r, out: None, copied_to: 0 };
@@ -2456,13 +2457,41 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
                 w.byte(0xff);
             }
             self.copied_to = self.r.at;
+        } else if is_theorem_or_axiom {
+            let body_start = self.r.at;
+            let body_budget = self.r.nodes_left;
+            self.block()?;
+            let body_end = self.r.at;
+            let body_nodes = body_budget - self.r.nodes_left;
+            let (empty, _) = empty_proof_block_bytes();
+            if &self.r.bytes[body_start..body_end] != empty {
+                strip_body = Some((body_start, body_end, body_nodes));
+            }
         } else {
             self.block()?;
         }
         self.span()?;
         self.flush();
-        Ok((name, value && all_implicit, is_theorem))
+        Ok((name, value && all_implicit, is_theorem, strip_body))
     }
+}
+
+fn empty_proof_block_bytes() -> (&'static [u8], u64) {
+    static BYTES: OnceLock<(Vec<u8>, u64)> = OnceLock::new();
+    let (bytes, nodes) = BYTES.get_or_init(|| {
+        let mut w = Writer::default();
+        put_block(
+            &mut w,
+            &Block {
+                stmts: Vec::new(),
+                result: Box::new(Expr { kind: ExprKind::Hole(None), span: Span { start: 0, end: 0 } }),
+                ons: Vec::new(),
+                span: Span { start: 0, end: 0 },
+            },
+        );
+        (w.bytes, w.nodes)
+    });
+    (bytes.as_slice(), *nodes)
 }
 
 fn put_lazy_decl(w: &mut Writer, decl: &LazyDecl) {
@@ -2486,11 +2515,21 @@ fn get_lazy_decl(r: &mut Reader<'_>) -> Result<LazyDecl, ModuleImageDecodeError>
     }
     let (start, budget) = (r.at, r.nodes_left);
     let mut walker = DeclWalker { r, out: None, copied_to: 0 };
-    let (name, is_value_def, is_theorem) = walker.decl()?;
+    let (name, is_value_def, is_theorem, strip_body) = walker.decl()?;
     let end = walker.r.at;
-    let nodes = budget - walker.r.nodes_left;
+    let total_nodes = budget - walker.r.nodes_left;
     let limits = walker.r.limits;
-    let bytes: Box<[u8]> = walker.r.bytes[start..end].into();
+    let (bytes, nodes): (Box<[u8]>, u64) = match strip_body {
+        Some((body_start, body_end, body_nodes)) => {
+            let (empty, empty_nodes) = empty_proof_block_bytes();
+            let mut out = Vec::with_capacity((body_start - start) + empty.len() + (end - body_end));
+            out.extend_from_slice(&walker.r.bytes[start..body_start]);
+            out.extend_from_slice(empty);
+            out.extend_from_slice(&walker.r.bytes[body_end..end]);
+            (out.into_boxed_slice(), total_nodes - body_nodes + empty_nodes)
+        }
+        None => (walker.r.bytes[start..end].into(), total_nodes),
+    };
     Ok(LazyDecl {
         name,
         is_value_def,
