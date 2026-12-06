@@ -1,10 +1,11 @@
-//! Rung 2 `C0` SysV AMD64 ABI + `K0.5` arena validator, iterative `whnf`, and
-//! standalone static Linux ELF64 strict `K0` verification test.
+//! Rung 2 + Rung 2b `C0` ABI + complete `K0.5` native x86-64 type checker
+//! (`k0_5_arena`, `k0_5_core`, `k0_5_conv`, `k0_5_check`, and standalone static
+//! Linux ELF64 `k0_5_elf`) strict `K0` verification test.
 //!
-//! Elaborates the full Rung 2 closure (`lib/c0/k0_5_elf.hthr`, importing
-//! `c0_ir`, `c0_func`, `k0_5_arena`, and `k0_5_whnf`) once, translates Ψ→`K0`
-//! once, and verifies each Rung 2 root cone strictly (`allow_axioms = false`)
-//! after a `.k0` wire encode/decode round-trip.
+//! Elaborates the full Rung 2b closure (`lib/c0/k0_5_elf.hthr`, importing
+//! `c0_ir`, `c0_func`, `k0_5_arena`, `k0_5_core`, `k0_5_conv`, and `k0_5_check`)
+//! once, translates Ψ→`K0`, and verifies each root cone strictly
+//! (`allow_axioms = false`) after a `.k0` wire encode/decode round-trip.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
+fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let root = repo_root();
     let modules = loader::load(
         &root.join("lib/c0/k0_5_elf.hthr"),
@@ -38,6 +39,10 @@ fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
         e.elab_module_source(&m.name, &m.src)
             .unwrap_or_else(|err| panic!("{}: {err}", m.name));
     }
+    let whnf_src = std::fs::read_to_string(root.join("lib/c0/k0_5_whnf.hthr"))
+        .expect("read lib/c0/k0_5_whnf.hthr");
+    e.elab_module_source("k0_5_whnf", &whnf_src)
+        .unwrap_or_else(|err| panic!("k0_5_whnf: {err}"));
     e.set_gate(Arc::new(heather_elab::gate::NoGate));
 
     let targets: &[(&str, &[&str])] = &[
@@ -47,6 +52,8 @@ fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
                 "c0_func::compile_fcmd_sound",
                 "c0_func::compile_sysv_entry_returns",
                 "c0_func::prog_len_compile_sysv_fn_at_imm",
+                "c0_func::compile_c0_fn_fits",
+                "c0_func::prog_len_compile_c0_fn_step",
                 "c0_func::sample_sysv_prog_bound",
                 "c0_func::sample_sysv_returns",
             ],
@@ -56,6 +63,27 @@ fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
             &[
                 "k0_5_arena::k0_5_arena_prog_bound",
                 "k0_5_arena::k0_5_arena_returns",
+            ],
+        ),
+        (
+            "lib/c0/k0_5_core.hthr",
+            &[
+                "k0_5_core::compile_k0_5_core_fits",
+                "k0_5_core::prog_len_compile_k0_5_core",
+            ],
+        ),
+        (
+            "lib/c0/k0_5_conv.hthr",
+            &[
+                "k0_5_conv::compile_k0_5_conv_fits",
+                "k0_5_conv::prog_len_compile_k0_5_conv",
+            ],
+        ),
+        (
+            "lib/c0/k0_5_check.hthr",
+            &[
+                "k0_5_check::compile_k0_5_check_fits",
+                "k0_5_check::prog_len_compile_k0_5_check",
             ],
         ),
         (
@@ -71,7 +99,7 @@ fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
                 "k0_5_elf::k0_5_elf_header_len",
                 "k0_5_elf::k0_5_elf_entry_bytes",
                 "k0_5_elf::k0_5_elf_fits",
-                "k0_5_elf::k0_5_elf_file_fits_64k",
+                "k0_5_elf::k0_5_elf_file_fits_1m",
                 "k0_5_elf::k0_5_elf_exit_contract",
             ],
         ),
@@ -93,7 +121,7 @@ fn k0_verifies_rung2_c0_func_arena_whnf_elf_strictly() {
             },
         );
         eprintln!(
-            "K0 Rung 2 sweep ({label}): {} decls, {} verified, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
+            "K0 Rung 2b sweep ({label}): {} decls, {} verified, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
             decoded.len(),
             report.verified_count(),
             report.skipped_fuel_count(),

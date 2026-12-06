@@ -198,10 +198,13 @@ certificates**, 5M fuel on stdlib / 20M fuel on `C0`/`K0.5` in Lean):
 | `c0_call.k0` | `lib/c0/c0_call.hthr` (`CallTo`/`Ret`, O(1) `near_forward_small`/`c0_pop_at`, `sample_call_prog_moves` 62 B) | 1,336 | 1.03 MB | **1,336/1,336** (0.79s) | **1,336/1,336** (2.05s) |
 | `k0_5_dag.k0` | `lib/c0/k0_5_dag.hthr` (K0.5 `.k0` DAG acyclicity validator: arithmetic + `Select` + `while` + loads + `CALL`/`RET`, 301 B) | 1,456 | 1.23 MB | **1,456/1,456** (1.34s) | **1,456/1,456** (4.87s) |
 | `c0_ir.k0` | `lib/c0/c0_ir.hthr` (structured 10-construct `Cmd` IR + `CIndexedLoad` + $2^{31}$ B near jumps + `compile_cmd_sound`, 155 B demo) | 1,497 | 1.37 MB | **1,497/1,497** | **1,497/1,497** (`diff=0`, 18.6s) |
-| `c0_func.k0` | `lib/c0/c0_func.hthr` (`FCmd` locals/calls + full SysV AMD64 ABI `compile_sysv_entry_returns` + compositional `prog_len`, 200 B demo) | 1,646 | 1.87 MB | **1,646/1,646** | **1,646/1,646** (`diff=0`, 16.8s) |
+| `c0_func.k0` | `lib/c0/c0_func.hthr` (`FCmd` locals/calls + SysV AMD64 ABI + 27 B internal `C0` ABI `compile_c0_fn` + compositional `prog_len`) | 1,652 | 1.88 MB | **1,652/1,652** | **1,652/1,652** (`diff=0`, 12.7s) |
 | `k0_5_arena.k0` | `lib/c0/k0_5_arena.hthr` (64-byte `.k0` 40-tag arena validator + `MAX_WIRE_DEPTH` + exact `loose_bvars`, 2,846 B native SysV fn) | 1,654 | 1.90 MB | **1,654/1,654** | **1,654/1,654** (`diff=0`, 21.4s) |
-| `k0_5_whnf.k0` | `lib/c0/k0_5_whnf.hthr` (iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` over 64-byte arena, 23,730 B native SysV fn) | 1,721 | 2.00 MB | **1,721/1,721** | **1,721/1,721** (`diff=0`, 23.3s) |
-| `k0_5_elf.k0` | `lib/c0/k0_5_elf.hthr` (standalone static Linux x86-64 ELF64 `./k0_5`: 232 B 3-PHDR header + 689 B `_start` + `arena` + `whnf` = 27,497 B) | 869 | 570 KB | **869/869** | **869/869** (`diff=0`, 5.5s) |
+| `k0_5_whnf.k0` | `lib/c0/k0_5_whnf.hthr` (standalone SysV iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf`, 23,730 B) | 1,721 | 2.00 MB | **1,721/1,721** | **1,721/1,721** (`diff=0`, 23.3s) |
+| `k0_5_core.k0` | `lib/c0/k0_5_core.hthr` (11 `FCall`-able core fns: full 11-redex `whnf`, `subst_lift`/`subst2`/`subst3`, `mk_vec`/`mk_fin`/`mk_nth`, `lctx_lookup`, 21,923 B) | 645 | 323 KB | **645/645** | **645/645** (`diff=0`, 1.5s) |
+| `k0_5_conv.k0` | `lib/c0/k0_5_conv.hthr` (8 `FCall`-able conversion fns: `is_def_eq_ty`, `is_def_eq` with `Unit`/`SEq`/`SEmpty`/`Squash` irrel + `Pi`/`Sigma` η + iterative `Nat`, `eq_neutral`, 37,284 B) | 659 | 385 KB | **659/659** | **659/659** (`diff=0`) |
+| `k0_5_check.k0` | `lib/c0/k0_5_check.hthr` (6 `FCall`-able checker fns: `infer_sort`, `check`, 40-tag `infer`/`infer_hi`, O(1)-epoch DAG `check_deps`, sound fuel-skipping `check_env`, 28,094 B) | 643 | 344 KB | **643/643** | **643/643** (`diff=0`) |
+| `k0_5_elf.k0` | `lib/c0/k0_5_elf.hthr` (complete self-checking static Linux x86-64 ELF64 `./k0_5`: 232 B 3-PHDR header + 1,727 B `_start` + `arena` + `core` + `conv` + `check` = **92,106 B**) | 1,052 | 1.03 MB | **1,052/1,052** | **1,052/1,052** (`diff=0`) |
 | `std_itree` (unpruned, 500k fuel) | Full `itree.hthr` closure | 3,415 | 3.0 MB | 3,361 ok, 0 rej (18.3s) | 3,356 ok, 0 rej (8.2s) |
 | `std_creal` (unpruned, 200k fuel) | Full `creal.hthr` real-number tower (`SEmpty`, `Squash`, `Rat`, `CReal`) | 6,449 | 5.9 MB | **5,600 ok**, 0 rej (10.9s) | **5,600 ok**, 0 rej (77.4s) |
 
@@ -359,12 +362,14 @@ only on Lean's standard `[propext, Classical.choice, Quot.sound]`):
 
 ---
 
-## 5. Rung 1–2 `C0` micro-compiler and native `K0.5` engine (`lib/c0/`)
+## 5. Rung 1–2b `C0` micro-compiler and complete self-checking native `K0.5` engine (`lib/c0/`)
 
 Status: **implemented, strictly verified by BOTH Rust `k0_check` and Lean 4
-`k0_lean` (zero axioms, `diff = 0`), and executed natively on Linux x86-64
-hardware (2026-12-06)** (`lib/c0/`, **9,061 LOC** of 100% layer-free Heather
-across 10 modules):
+`k0_lean` (zero axioms, `diff = 0`), AND executed natively on bare-metal Linux
+x86-64 hardware to type-check 17 real `.k0` proof certificates (`15,743/15,743`
+declarations) including self-type-checking its own `1,052`-declaration
+`k0_5_elf.k0` certificate (2026-12-06)** (`lib/c0/`, **13,335 LOC** of 100%
+layer-free Heather across 13 modules):
 
 | Module | LOC | Role & verified x86-64 artifacts | Strict `K0` (Rust / Lean) |
 |---|---:|---|---|
@@ -374,10 +379,13 @@ across 10 modules):
 | `lib/c0/c0_call.hthr` | 572 | Near `CALL rel32`/`RET` subroutines over `Stack<M>` (`Site::Returns`, `Site::moves_call`), O(1) algebraic `near_forward_small` & `c0_pop_at`; closed two-call multi-function `sample_call_prog` (**62 B**, `sample_call_bytes_eq`). | **1,393/1,393** (diff=0) |
 | `lib/c0/k0_5_dag.hthr` | 680 | **First verified `K0.5` x86-64 component**: `.k0` DAG acyclicity validator exercising all 4 `C0` layers together, emitting **301 B** (`k05_dag_acyclic_bytes_eq` strictly certified in `K0`!). Validated its own **65,578-node** `k0_5_dag.k0` certificate on bare-metal x86-64 (`1` valid, `0` on injected cycle). | **1,518/1,518** (diff=0) |
 | `lib/c0/c0_ir.hthr` | 1,666 | **Rung 2 structured `Cmd` compiler**: 10-construct recursive IR (`CNop`/`CStmt`/`CShiftImm`/`CShift`/`CLoad`/`CIndexedLoad`/`CStore`/`CSeq`/`CIfNz`/`CWhileNz`), O(1) algebraic 32-bit near jumps up to $2^{31}$ B (`near_forward_any` / `near_back_any`), monotonic automatic label allocation (`compile_cmd`), interval-disjointness algebra (`Outside`/`Inside`), ONE unified recursive WP soundness theorem (`compile_cmd_sound`), and closed in-place conditional-shift loop demo (`sample_ir_prog_runs`, **155 B**, live x86-64 CPU verified). | **1,497/1,497** (diff=0) |
-| `lib/c0/c0_func.hthr` | 2,106 | **Rung 2 `FCmd` + System V AMD64 ABI compiler**: compact 5-byte stack locals (`FSpill`/`FReload`, up to 12 locals + saved `R12..R15`), structured `FCall`, full SysV ABI wrapper (`compile_sysv_fn` / `compile_sysv_entry_returns`), compositional `prog_len_compile_sysv_fn_at_imm`, fast `c0_fast_nats_slice` byte extractor, and live `ctypes`-verified **200 B** `sample_sysv_prog`. | **1,646/1,646** (diff=0) |
+| `lib/c0/c0_func.hthr` | 2,167 | **Rung 2/2b `FCmd` + SysV AMD64 & Internal `C0` ABI compiler**: compact 5-byte stack locals (`FSpill`/`FReload`), structured `FCall`, full SysV ABI wrapper (`compile_sysv_fn` / `compile_sysv_entry_returns`), lightweight 27 B internal ABI (`compile_c0_fn`, `prog_len_compile_c0_fn_step`), fast `c0_fast_nats_slice` byte extractor, and live `ctypes`-verified **200 B** `sample_sysv_prog`. | **1,652/1,652** (diff=0) |
 | `lib/c0/k0_5_arena.hthr` | 294 | **Rung 2 `K0.5` 64-byte `.k0` arena validator**: validates all 40 `K0` constructors (`[tag, aux, c0..c3, depth, loose_bvars]`), `MAX_WIRE_DEPTH`, and exact `loose_bvars` table; **2,846 B** SysV native function (`k0_5_arena_returns`). Self-validated its own 99,413-node `.k0` certificate in **2.62 ms** (~38M nodes/s) on live x86-64 hardware. | **1,654/1,654** (diff=0) |
-| `lib/c0/k0_5_whnf.hthr` | 1,022 | **Rung 2 `K0.5` iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` engine**: double-ended work stack, O(1) `loose_bvars` short-circuit, tail-replaced on-demand `lift`, structural sharing, compositional per-helper `fcmd_len` proofs; **23,730 B** SysV native function (`k0_5_whnf_returns`), live x86-64 tested across β/δ/Σ/Sum/Id/`ElimNat`+`subst2`/`OutOfFuel`. | **1,721/1,721** (diff=0) |
-| `lib/c0/k0_5_elf.hthr` | 275 | **Rung 2 standalone static Linux x86-64 ELF64 binary `./k0_5`**: 232 B 3-PHDR header (RX + RW stack + 16 MiB RW BSS) + 689 B `_start` `SYSCALL` driver + embedded `k0_5_arena_validate` + `k0_5_whnf` = **27,497 B** (`k0_5_elf_file_fits_64k`, `k0_5_elf_exit_contract`). Executed directly on Linux: 101,605-node self-validation in **34.0 ms**, live β & `ElimNat`+`subst2` over stdin/stdout. | **869/869** (diff=0) |
+| `lib/c0/k0_5_whnf.hthr` | 1,022 | **Rung 2 standalone SysV `K0.5` `whnf` engine**: iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` (**23,730 B**, `k0_5_whnf_returns`), live x86-64 tested across β/δ/Σ/Sum/Id/`ElimNat`+`subst2`/`OutOfFuel`. | **1,721/1,721** (diff=0) |
+| `lib/c0/k0_5_core.hthr` | 1,233 | **Rung 2b shared native `K0.5` core runtime**: 20-word `ctx` layout + 11 `FCall`-able internal C0 functions (**21,923 B**): `load_arena`, `alloc_node` (exact 40-tag `loose_bvars`), metered `subst_lift`/`subst2`/`subst3`, `mk_vec`/`mk_fin`/`mk_nth`, full 11-redex `whnf` (incl. `ElimSquash`/`UnsquashEmpty`/`ElimW`/`ElimWf`), and `lctx_lookup`. | **645/645** (diff=0) |
+| `lib/c0/k0_5_conv.hthr` | 1,624 | **Rung 2b type-directed conversion engine**: 8 `FCall`-able functions (**37,284 B**) mirroring `conv.rs` 1-to-1: `same_leaf`, `delta_head`, `unfold_once`, unified `reduce_eq`, `is_def_eq_ty`, `is_def_eq` (`Unit`/`SEq`/`SEmpty`/`Squash` irrelevance, `Pi`/`Sigma` η, iterative `Nat` peel), and full `eq_neutral`/`eq_neutral_hi`. | **659/659** (diff=0) |
+| `lib/c0/k0_5_check.hthr` | 1,237 | **Rung 2b 40-tag type checker & `check_env`**: 6 `FCall`-able functions (**28,094 B**) mirroring `check.rs` 1-to-1: `infer_sort`, `check`, `infer`/`infer_hi` (all 40 tags, `u64::MAX` guards, iterative `Succ`), O(1)-epoch DAG `check_deps`, and sound fuel-skipping + poison-propagating `check_env` with per-decl scratch arena reset. | **643/643** (diff=0) |
+| `lib/c0/k0_5_elf.hthr` | 394 | **Rung 2b complete self-checking static Linux x86-64 ELF64 binary `./k0_5`**: 232 B 3-PHDR header (up to 1 MiB RX + RW stack + 512 MiB demand-paged zero BSS) + 1,727 B `_start` `SYSCALL` driver + `arena` + `core` + `conv` + `check` = **92,106 B** (`k0_5_elf_file_fits_1m`, `k0_5_elf_exit_contract`). Executed directly on bare-metal Linux: verified **17/17 real `.k0` certificates (`15,743/15,743` decls, 0 axioms)** including **self-type-checking its own 45,410-node, 1,052-decl `k0_5_elf.k0` certificate in 1.84s**! | **1,052/1,052** (diff=0) |
 
 **Key `K0` conversion improvement unlocked by `C0`:**
 Checking `MachineState<M>` proofs (1,100-field `Sigma` records) exposed that
@@ -432,10 +440,11 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
    - `CIndexedLoad` (`[base + idx*8]`), compact 5-byte stack locals (`FSpill`/`FReload`), structured `FCall`, full System V AMD64 ABI wrapper (`compile_sysv_fn` / `compile_sysv_entry_returns`), and compositional O(N) `prog_len` theorems (`1,497/1,497` & `1,646/1,646` Rust↔Lean `diff = 0`).
 2. **DONE (2026-12-06) — `K0.5` 64-byte arena validator + iterative `lift`/`subst_at`/`subst2` + β/ι/δ `whnf` engine (`lib/c0/k0_5_arena.hthr`, `lib/c0/k0_5_whnf.hthr`)**:
    - All 40 `K0` constructors, `MAX_WIRE_DEPTH`, exact `loose_bvars` table (`2,846 B`, `1,654/1,654` `diff = 0`), and iterative double-ended-stack `subst`/`lift`/`whnf` (`23,730 B`, `1,721/1,721` `diff = 0`).
-3. **DONE (2026-12-06) — Verified static Linux x86-64 ELF64 executable `./k0_5` (`lib/c0/k0_5_elf.hthr`)**:
-   - 27,497-byte standalone static ELF64 binary (`869/869` `diff = 0` in 5.5s), executed directly on Linux with zero libc/shim (101,605-node self-validation + live native `whnf` β and `ElimNat`+`subst2`).
-4. **Next (Rung 2b → Rung 3)**:
-   - Native `is_def_eq` + `infer`/`check` + `check_env` loop over the 64-byte arena, proved sound w.r.t. a layer-free Heather transcription of `Declarative.lean`.
+3. **DONE (2026-12-06) — Rung 2b complete self-checking static Linux x86-64 ELF64 executable `./k0_5` (`lib/c0/k0_5_core.hthr`, `lib/c0/k0_5_conv.hthr`, `lib/c0/k0_5_check.hthr`, `lib/c0/k0_5_elf.hthr`)**:
+   - **92,106-byte** standalone zero-libc static Linux ELF64 binary (`1,052/1,052` Rust↔Lean `diff = 0`, zero axioms), with 232 B 3-PHDR header (up to 1 MiB RX + 512 MiB demand-paged zero BSS), 1,727 B `_start` driver (modes: strict `check_env`, validate-only, WHNF-only, permissive `check_env`), and all 26 verified native functions (`k0_5_arena_validate` + 11 `core` + 8 `conv` + 6 `check`).
+   - Executed directly on bare-metal Linux: strictly type-checked **17/17 real `.k0` proof certificates (`15,743/15,743` decls, 0 axioms)** — including **self-type-checking its own `45,410`-node, `1,052`-declaration `k0_5_elf.k0` certificate in `1.84s`** — plus all 4 negative soundness controls (ill-typed decl rejected, bodyless axiom refused/allowed, `OutOfFuel` + `SkippedDependsOn` poison propagation, `Sort(u64::MAX)` overflow rejected).
+4. **Next (Rung 3)**:
+   - Prove `K0.5`'s functional soundness w.r.t. a layer-free Heather transcription of `Declarative.lean` (closing the semantic gap between `K0.5`'s verified x86-64 execution and `K0`'s declarative typing judgment).
    - Native `K0.5` checking `lib/native/` and `K_full`; promotion of `crates/kernel`'s remaining accelerations (`BitRun`, transducers, δ-lazy) from nightly differential checks to proven theorems.
 
 ---
@@ -559,9 +568,11 @@ neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
     double-ended work stack with compositional per-helper `fcmd_len` proofs
     (**23,730 B**, **1,721/1,721** Rust↔Lean `diff = 0`; live x86-64 tested
     across β/δ/Σ/Sum/Id/`ElimNat`+`subst2`/`OutOfFuel`).
-  - **`lib/c0/k0_5_elf.hthr` (275 LOC)**: standalone **27,497 B** static Linux
-    x86-64 ELF64 binary `./k0_5` (232 B 3-PHDR header + 689 B `_start` `SYSCALL`
-    driver + embedded `k0_5_arena_validate` + `k0_5_whnf`, **869/869**
-    Rust↔Lean `diff = 0` in 5.5s). Executed directly on Linux: 101,605-node
-    self-validation in 34.0 ms, negative exit codes `1`/`2`/`3`, live β and
-    `ElimNat`+`subst2` reduction over stdin/stdout, and `OutOfFuel` exit `11`.
+  - **`lib/c0/k0_5_elf.hthr` (275 LOC → upgraded to 394 LOC in Rung 2b)**: initially a 27,497 B Rung 2 validate+`whnf` static ELF64 binary (**869/869** `diff = 0`).
+- **2026-12-06**: Completed **Rung 2b** — the complete, self-checking standalone static Linux x86-64 ELF64 `K0.5` type checker `./k0_5`:
+  - **`lib/c0/c0_func.hthr` (+61 LOC)**: added lightweight 27 B internal C0 function calling convention (`compile_c0_fn`, `compile_c0_fn_fits`, `prog_len_compile_c0_fn_step`; **1,652/1,652** Rust↔Lean `diff = 0` in 12.7s), cutting code size and proof time by ~5× via `FCall` sharing.
+  - **`lib/c0/k0_5_core.hthr` (1,233 LOC, 21,923 B)**: 20-word `ctx` runtime + 11 `FCall`-able internal functions covering all 11 `K0` redexes (`ElimSquash`, `UnsquashEmpty`, `ElimW`, `ElimWf`, `mk_vec`/`mk_fin`/`mk_nth`, metered `subst_lift`/`subst2`/`subst3`, `lctx_lookup`; **645/645** Rust↔Lean `diff = 0` in 1.5s).
+  - **`lib/c0/k0_5_conv.hthr` (1,624 LOC, 37,284 B)**: 8 `FCall`-able type-directed conversion functions mirroring `conv.rs` 1-to-1 (**659/659** Rust↔Lean `diff = 0`).
+  - **`lib/c0/k0_5_check.hthr` (1,237 LOC, 28,094 B)**: 6 `FCall`-able type-checking & environment-verification functions mirroring `check.rs` 1-to-1, with O(1)-epoch DAG dependency checking, sound fuel-skipping + poison propagation, and per-decl scratch arena reset (**643/643** Rust↔Lean `diff = 0`).
+  - **`lib/c0/k0_5_elf.hthr` (394 LOC, 92,106 B ELF64)**: 232 B 3-PHDR header (up to 1 MiB RX at `0x400000`, 512 MiB demand-paged zero BSS at `0x500000..0x20500000`) + 1,727 B `_start` driver + all 26 verified native functions (**1,052/1,052** Rust↔Lean `diff = 0`).
+  - **Bare-metal Linux self-verification milestone**: executed the extracted 92,106 B zero-libc static ELF64 `./k0_5` directly on Linux across **17 real `.k0` proof certificates (`15,743/15,743` decls verified, 0 axioms, 0 skipped, 0 rejected)** — including `std_world.k0` (18/18, 0.4 ms), `std_semiring.k0` (37/37, 235 ms), `std_utf8.k0` (155/155, 29 ms), `std_list.k0` (870/870, 238 ms), `kernel_model.k0` (242/242, 248 ms), `c0.k0` (758/758, 941 ms), `c0_ir.k0` (1,497/1,497, 3.05s), `c0_func.k0` (1,652/1,652, 4.73s), `k0_5_arena.k0` (1,654/1,654, 4.69s), `k0_5_whnf.k0` (1,721/1,721, 5.07s), `k0_5_core.k0` (645/645, 337 ms), `k0_5_conv.k0` (659/659, 738 ms), `k0_5_check.k0` (643/643, 381 ms), and **self-type-checking its own `45,410`-node, `1,052`-declaration `k0_5_elf.k0` proof certificate in `1.84s` (`1,052/1,052`, exit 0)** — plus all 4 negative soundness controls.

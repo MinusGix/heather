@@ -1894,6 +1894,67 @@ theorem compile_sysv_bound_of_len(locals: Nat, body: FCmd, ret_slot: Slot,
 }
 
 // ---------------------------------------------------------------------------
+// 5c. Lightweight internal C0 function ABI (`compile_c0_fn`, 27-byte overhead)
+//
+// Internal subroutines called via 5-byte `FCall(fn_lbl)` pass arguments and
+// return values directly in `S0..S7` (`R8..R15`) and keep live state in their
+// own `[rsp + 8*k]` stack frame (`locals <= 16`). Prologue is `sub rsp, 8*locals`
+// (13 B), epilogue is `add rsp, 8*locals; ret` (14 B) -> 27 bytes total!
+
+fn compile_c0_fn_imm(start: Prog, fn_lbl, next_lbl, locals: Nat, imm: BitVec(64), body: FCmd) → Compiled {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(imm)));
+    let r_body = compile_fcmd(p_alloc, next_lbl, body);
+    let p_free = then(r_body.prog, Block(sysv_free_block_imm(imm)));
+    Compiled(prog := then(p_free, Ret), next_lbl := r_body.next_lbl)
+}
+
+fn compile_c0_fn(start: Prog, fn_lbl, next_lbl, locals: Nat, body: FCmd) → Compiled {
+    compile_c0_fn_imm(start, fn_lbl, next_lbl, locals, BitVec::ofNat(8 * locals), body)
+}
+
+theorem compile_c0_fn_imm_fits(start: Prog, fn_lbl, next_lbl, locals: Nat, imm: BitVec(64), body: FCmd,
+    h: FillsFit(start, no_fills())):
+    FillsFit(compile_c0_fn_imm(start, fn_lbl, next_lbl, locals, imm, body).prog, no_fills()) {
+    compile_fcmd_fits(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(imm))), next_lbl, h)
+}
+
+theorem compile_c0_fn_fits(start: Prog, fn_lbl, next_lbl, locals: Nat, body: FCmd,
+    h: FillsFit(start, no_fills())):
+    FillsFit(compile_c0_fn(start, fn_lbl, next_lbl, locals, body).prog, no_fills()) {
+    compile_c0_fn_imm_fits(start, fn_lbl, next_lbl, locals, BitVec::ofNat(8 * locals), body, h)
+}
+
+theorem prog_len_compile_c0_fn_at_imm(start: Prog, fn_lbl, next_lbl, locals: Nat, imm: BitVec(64), body: FCmd):
+    prog_len(compile_c0_fn_imm(start, fn_lbl, next_lbl, locals, imm, body).prog) =
+    prog_len(start) + (27 + fcmd_len(body)) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(imm)));
+    let s = prog_len(start);
+    let fb = fcmd_len(body);
+    have h_body: (prog_len(compile_fcmd(p_alloc, next_lbl, body).prog) = (s + 13) + fb) =
+        prog_len_compile_fcmd(body, p_alloc, next_lbl);
+    have h_epi: ((((s + 13) + fb) + 13) + 1 = s + (27 + fb)) =
+        trans(Nat::add_assoc((s + 13) + fb, 13, 1),
+            trans(Nat::add_assoc(s + 13, fb, 14),
+                trans(cong_fn<Nat, Nat>(λ x => (s + 13) + x, Nat::add_comm(fb, 14)),
+                    trans(sym(Nat::add_assoc(s + 13, 14, fb)),
+                        trans(cong_fn<Nat, Nat>(λ x => x + fb, Nat::add_assoc(s, 13, 14)),
+                            Nat::add_assoc(s, 27, fb))))));
+    trans(cong_fn<Nat, Nat>(λ n => (n + 13) + 1, h_body), h_epi)
+}
+
+// Chaining helper: advances a known prefix length `prev` by `27 + blen` in O(1)!
+theorem prog_len_compile_c0_fn_step(start: Prog, fn_lbl, next_lbl, locals, prev, blen, total: Nat,
+    body: FCmd, h_prev: prog_len(start) = prev, h_body: fcmd_len(body) = blen,
+    h_sum: prev + (27 + blen) = total):
+    prog_len(compile_c0_fn(start, fn_lbl, next_lbl, locals, body).prog) = total {
+    have h1 = prog_len_compile_c0_fn_at_imm(start, fn_lbl, next_lbl, locals, BitVec::ofNat(8 * locals), body);
+    have h2: (prog_len(start) + (27 + fcmd_len(body)) = prev + (27 + blen)) =
+        trans(cong_fn<Nat, Nat>(λ x => x + (27 + fcmd_len(body)), h_prev),
+            cong_fn<Nat, Nat>(λ y => prev + (27 + y), h_body));
+    trans(h1, trans(h2, h_sum))
+}
+
+// ---------------------------------------------------------------------------
 // 6. Concrete standalone SysV AMD64 ABI demo:
 //    `uint64_t weighted_sum(const uint64_t *arr, uint64_t len)`
 //    Uses:
