@@ -923,44 +923,92 @@ theorem emit_leaf_by_quiet(g: CallGuards, quiet: g.arena = None, saves, slots: N
 
 // A region's code at its frame of `slots` words, the map `frame` before
 // (the section's head says where the moves go); `short` names the labels
-// whose jumps take their short form.
-fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → Option<FEmitted> {
+// whose jumps take their short form. `ends` is where a loop's pass ends,
+// for the region that ends one (`Body::turn`): a sequence's rest, a
+// branch's arms, a leaf's moves and jump. A branch there has no join: its
+// test jumps forward to the second arm and each arm ends in its leaves'
+// jumps. Outside a pass's end a leaf is refused, as is any node but an
+// exit at its end.
+fn Body::emit_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>) → Option<FEmitted> {
     match body {
-        Leaf(instrs) => emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names),
-        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
+        Leaf(instrs) => match ends {
+            None => emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names),
+            Some(_) => None,
+        },
+        Seq(first, rest) => match first.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None) {
             None => None,
-            Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
-                done.emitted.names),
+            Some(done) => rest.emit_in(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                done.emitted.names, ends),
         },
         Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
             None => None,
-            Some(moved) => emit_branch_by(
-                λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
-                λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
-                moved.prog, moved.file, condition, moved.placement, names, short),
+            Some(moved) => match ends {
+                None => emit_branch_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
+                    moved.prog, moved.file, condition, moved.placement, names, short),
+                Some(e) => match moved.file.branch_test(condition) {
+                    None => None,
+                    Some(tested) => match yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())) {
+                        None => None,
+                        Some(left) => no.emit_in(g, saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])),
+                            moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, Some(e)),
+                    },
+                },
+            },
         },
-        Call(callee, arguments, results) => match frame_moves(saves, slots, prog, file, frame, placement) {
-            None => None,
-            Some(moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
-                moved.placement, names, bound), moved.frame),
+        Call(callee, arguments, results) => match ends {
+            Some(_) => None,
+            None => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
+                    moved.placement, names, bound), moved.frame),
+            },
         },
-        Loop(inputs, parameters, inner, exit, next, outputs) => match frame_moves(saves, slots, prog, file, frame, placement) {
-            None => None,
-            Some(moved) => framed_as(emit_loop_by(
-                λ (p: Prog) (f: File) (pl: List<Place>) =>
-                    fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
+        Loop(inputs, parameters, inner, outputs) => match ends {
+            Some(_) => None,
+            None => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => framed_as(emit_loop_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                    saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+            },
         },
-        Sys(call) => match frame_moves(saves, slots, prog, file, frame, placement) {
-            None => None,
-            Some(moved) => framed_as(emit_sys(saves, moved.prog, moved.file, call, moved.placement, names), moved.frame),
+        Sys(call) => match ends {
+            Some(_) => None,
+            None => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => framed_as(emit_sys(saves, moved.prog, moved.file, call, moved.placement, names), moved.frame),
+            },
         },
         Exit(status) => match frame_moves(saves, slots, prog, file, frame, placement) {
             None => None,
             Some(moved) => framed_as(emit_exit(moved.prog, moved.file, status, moved.placement, names), moved.frame),
         },
+        Again(next) => match ends {
+            None => None,
+            Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, moved.placement, names, short), moved.frame),
+            },
+        },
+        Leave(done) => match ends {
+            None => None,
+            Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, moved.placement, names, short), moved.frame),
+            },
+        },
     }
+}
+
+// A region's code outside a pass's end.
+fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → Option<FEmitted> {
+    body.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None)
 }
 
 // A routine body's code: from an empty frame map.
@@ -1459,30 +1507,10 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
                             s, kept),
                         λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, carries, callee,
                         arguments, results, shallow, deeply, values, moved.prog, moved.file, moved.placement, names, before, after))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file frame placement names before after =>
-            may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
-                Body::Loop(inputs, parameters, inner, exit, next, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                λ (moved: Moved) => framed_as(emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
-                λ moved => {
-                    may_emit_lifted<M>(saves, site, stack, top, spans, loan, c, values, d, slots, s0, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), moved.prog, moved.file,
-                        Body::Loop(inputs, parameters, inner, exit, next, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                        moved.frame, emit_loop_by((λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4))), saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short),
-                        λ s kept => loop_by_emits<M>(saves, site, laid, stack, spans, c, blocks, answers, grows, values, spare, d + 8 * frame_room(moved.frame, slots), s, short, (λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4))),
-                            inputs, parameters, inner, exit, next, outputs, moved.prog, moved.file, moved.placement, names, before, after,
-                            λ start head rest v from to => framed_emits_now<M>(saves, site, stack, spans, c, v, d, frame_room(moved.frame, slots), s, start, head,
-                                inner.Holds(spans, blocks, v, answers, spare, from, to), from, to,
-                                inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, start, head, [], rest, names + 4),
-                                Body::emit_emits<M>(inner, g, saves, frame_room(moved.frame, slots), site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                                    answers, grows, floored, spends, callees, c, spare, d, s,
-                                    stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, frame_room(moved.frame, slots), frame_room_le(slots, moved.frame), s, kept),
-                                    λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, carries, arena,
-                                    short, shallow, deeply, v, start, head, [], rest, names + 4, from, to))))
-                }),
+        Loop(inputs, parameters, inner, outputs) => λ shallow deeply values prog file frame placement names before after =>
+            loop_exits_stub(), // STUB(loop-exits)
+        Again(_) => λ shallow deeply values prog file frame placement names before after => trivial,
+        Leave(_) => λ shallow deeply values prog file frame placement names before after => trivial,
         Sys(call) => λ shallow deeply values prog file frame placement names before after =>
             may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
                 call.Lands(spans, blocks, values, before, after), before, after,
@@ -1611,44 +1639,10 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
                             s, kept),
                         λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent_stop, carries,
                         callee, arguments, results, shallow, deeply, values, moved.prog, moved.file, moved.placement, names, fuel, capped, before))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file frame placement names fuel capped before =>
-            may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
-                Body::Loop(inputs, parameters, inner, exit, next, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before,
-                x.least(fuel),
-                λ (moved: Moved) => framed_as(emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
-                λ moved => {
-                    let room_x = frame_room(moved.frame, slots);
-                    let below: (room_x <= slots) = frame_room_le(slots, moved.frame);
-                    let pass_of = λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, room_x, short, bound, spare, p, f, [], pl, names + 4));
-                    may_stop_lifted<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, moved.prog, moved.file,
-                        Body::Loop(inputs, parameters, inner, exit, next, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before,
-                        moved.frame, x.least(fuel),
-                        emit_loop_by(pass_of, saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short),
-                        λ s kept => {
-                            let inner_frame = stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, room_x, below, s, kept);
-                            let inner_floor = λ (fl: floored.IsTrue()) (gp: Gprs) (k: Kept(body_kept(saves), s.gprs, gp)) =>
-                                floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k));
-                            loop_by_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, answers, grows, goes, going, values, spare, d + 8 * room_x, s, short,
-                                pass_of, inputs, parameters, inner, exit, next, outputs, moved.prog, moved.file, moved.placement, names, before, cap, fuel, capped,
-                                λ start head rest v from to => framed_emits_now<M>(saves, site, stack, spans, c, v, d, room_x, s, start, head,
-                                    inner.Holds(spans, blocks, v, answers, spare, from, to), from, to,
-                                    inner.emit_by(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4),
-                                    Body::emit_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
-                                        deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
-                                        spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, from, to)),
-                                λ start head rest v k le from => framed_stops_heap<M>(x, esc, saves, site, stack, spans, v, d, room_x, s, start, head,
-                                    inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from, x.least(k),
-                                    inner.emit_by(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4),
-                                    Body::emit_stops<M>(inner, x, esc, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
-                                        deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s,
-                                        inner_frame, inner_floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow, deeply, v, start, head, [], rest,
-                                        names + 4, k, le, from)))
-                        })
-                }),
+        Loop(inputs, parameters, inner, outputs) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            loop_exits_stub(), // STUB(loop-exits)
+        Again(_) => λ shallow deeply values prog file frame placement names fuel capped before => trivial,
+        Leave(_) => λ shallow deeply values prog file frame placement names fuel capped before => trivial,
         Sys(call) => λ shallow deeply values prog file frame placement names fuel capped before =>
             may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement, False,
                 before, x.least(fuel),

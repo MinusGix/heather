@@ -644,9 +644,11 @@ theorem join_leaf_leaf(instrs: List<Instr>, rest: Body, all: List<Instr>, e: joi
         Seq(_, _) => λ no => absurd(no),
         Branch(_, _, _) => λ no => absurd(no),
         Call(_, _, _) => λ no => absurd(no),
-        Loop(_, _, _, _, _, _) => λ no => absurd(no),
+        Loop(_, _, _, _) => λ no => absurd(no),
         Sys(_) => λ no => absurd(no),
         Exit(_) => λ no => absurd(no),
+        Again(_) => λ no => absurd(no),
+        Leave(_) => λ no => absurd(no),
     })(e)
 }
 
@@ -691,9 +693,11 @@ theorem guarded_not_leaf(test, index, length, output: Nat, instrs: List<Instr>, 
         Seq(_, _) => λ no => absurd(no),
         Branch(_, _, _) => λ no => absurd(no),
         Call(_, _, _) => λ no => absurd(no),
-        Loop(_, _, _, _, _, _) => λ no => absurd(no),
+        Loop(_, _, _, _) => λ no => absurd(no),
         Sys(_) => λ no => absurd(no),
         Exit(_) => λ no => absurd(no),
+        Again(_) => λ no => absurd(no),
+        Leave(_) => λ no => absurd(no),
     })
 }
 
@@ -820,9 +824,11 @@ theorem nonleaf_done(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Na
         Seq(a, b) => λ h => seq_done(first, Seq(a, b), blocks, calls, fuel, c, after, h),
         Branch(a, b, d) => λ h => seq_done(first, Branch(a, b, d), blocks, calls, fuel, c, after, h),
         Call(a, b, d) => λ h => seq_done(first, Call(a, b, d), blocks, calls, fuel, c, after, h),
-        Loop(a, b, d, e, f, g) => λ h => seq_done(first, Loop(a, b, d, e, f, g), blocks, calls, fuel, c, after, h),
+        Loop(a, b, d, e) => λ h => seq_done(first, Loop(a, b, d, e), blocks, calls, fuel, c, after, h),
         Sys(a) => λ h => seq_done(first, Sys(a), blocks, calls, fuel, c, after, h),
         Exit(a) => λ h => seq_done(first, Exit(a), blocks, calls, fuel, c, after, h),
+        Again(a) => λ h => seq_done(first, Again(a), blocks, calls, fuel, c, after, h),
+        Leave(a) => λ h => seq_done(first, Leave(a), blocks, calls, fuel, c, after, h),
     })(ran)
 }
 
@@ -833,9 +839,11 @@ theorem join_leaf_done(xs: List<Instr>, rest: Body, blocks: Blocks, calls: Calls
         Seq(a, b) => λ h => seq_done(Leaf(xs), Seq(a, b), blocks, calls, fuel, c, after, h),
         Branch(a, b, d) => λ h => seq_done(Leaf(xs), Branch(a, b, d), blocks, calls, fuel, c, after, h),
         Call(a, b, d) => λ h => seq_done(Leaf(xs), Call(a, b, d), blocks, calls, fuel, c, after, h),
-        Loop(a, b, d, e, f, g) => λ h => seq_done(Leaf(xs), Loop(a, b, d, e, f, g), blocks, calls, fuel, c, after, h),
+        Loop(a, b, d, e) => λ h => seq_done(Leaf(xs), Loop(a, b, d, e), blocks, calls, fuel, c, after, h),
         Sys(a) => λ h => seq_done(Leaf(xs), Sys(a), blocks, calls, fuel, c, after, h),
         Exit(a) => λ h => seq_done(Leaf(xs), Exit(a), blocks, calls, fuel, c, after, h),
+        Again(a) => λ h => seq_done(Leaf(xs), Again(a), blocks, calls, fuel, c, after, h),
+        Leave(a) => λ h => seq_done(Leaf(xs), Leave(a), blocks, calls, fuel, c, after, h),
     })(ran)
 }
 
@@ -846,9 +854,11 @@ theorem seq_bodies_done(first, rest: Body, blocks: Blocks, calls: Calls(), fuel:
         Seq(a, b) => λ h => nonleaf_done(Seq(a, b), rest, blocks, calls, fuel, c, after, h),
         Branch(a, b, d) => λ h => nonleaf_done(Branch(a, b, d), rest, blocks, calls, fuel, c, after, h),
         Call(a, b, d) => λ h => nonleaf_done(Call(a, b, d), rest, blocks, calls, fuel, c, after, h),
-        Loop(a, b, d, e, f, g) => λ h => nonleaf_done(Loop(a, b, d, e, f, g), rest, blocks, calls, fuel, c, after, h),
+        Loop(a, b, d, e) => λ h => nonleaf_done(Loop(a, b, d, e), rest, blocks, calls, fuel, c, after, h),
         Sys(a) => λ h => nonleaf_done(Sys(a), rest, blocks, calls, fuel, c, after, h),
         Exit(a) => λ h => nonleaf_done(Exit(a), rest, blocks, calls, fuel, c, after, h),
+        Again(a) => λ h => nonleaf_done(Again(a), rest, blocks, calls, fuel, c, after, h),
+        Leave(a) => λ h => nonleaf_done(Leave(a), rest, blocks, calls, fuel, c, after, h),
     })(ran)
 }
 

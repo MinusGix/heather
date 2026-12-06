@@ -368,53 +368,44 @@ theorem pass_locals_renames(r: Renaming, parameters: List<Typed>, state: List<Va
 // One pass, a renamed step, from a renamed state, what follows it alike.
 theorem loop_pass_renames(r: Renaming, step, step2: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c, renamed: Config) → ConfigRenamed(r, c, renamed) → RanRelated<Config>(config_renamed(r), step(n, c), step2(n, renamed)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat, later, later2: List<Value> → Heap → Io → Ran<Ended>,
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat, later, later2: List<Value> → Heap → Io → Ran<Ended>,
     each: (state: List<Value>) → (m, renamed: Heap) → (io, io2: Io) → HeapRenamed(r, m, renamed) → io2 = io →
         RanRelated<Ended>(ended_renamed(r), later(state, m, io), later2(rename_values(r, state), renamed, io2))):
     (state: List<Value>) → (m, renamed: Heap) → (io, io2: Io) → HeapRenamed(r, m, renamed) → io2 = io →
-    RanRelated<Ended>(ended_renamed(r), loop_pass(step, parameters, exit, next, fuel, later, state, m, io),
-        loop_pass(step2, parameters, exit, next, fuel, later2, rename_values(r, state), renamed, io2)) {
+    RanRelated<Ended>(ended_renamed(r), loop_pass(step, parameters, ends, fuel, later, state, m, io),
+        loop_pass(step2, parameters, ends, fuel, later2, rename_values(r, state), renamed, io2)) {
     λ state m renamed io io2 rel same => ran_of_then(locals_renamed(r), ended_renamed(r), pass_locals_renames(r, parameters, state), same,
         λ l l2 hl => ran_then(config_renamed(r), ended_renamed(r), steps(fuel, Config(l, m, io), Config(l2, renamed, io2), ConfigRenamed(locals := hl, memory := rel, io := same)),
-            λ after after2 h => ran_of_map_then(ended_renamed(r), λ (xs: List<Value>) => rename_values(r, xs),
-                read_values_renames(r, next, after.locals, after2.locals, h.locals), h.io, λ more =>
-                    j(sym(h.locals.words), λ ws _ => RanRelated<Ended>(ended_renamed(r),
-                            match after.locals.words(1, exit).head_bit() {
-                                False => later(more, after.memory, after.io),
-                                True => Done(Ended(more, after.memory, after.io)),
-                            },
-                            match ws(1, exit).head_bit() {
-                                False => later2(rename_values(r, more), after2.memory, after2.io),
-                                True => Done(Ended(rename_values(r, more), after2.memory, after2.io)),
-                            }),
-                        match after.locals.words(1, exit).head_bit() {
-                            False => each(more, after.memory, after2.memory, after.io, after2.io, h.memory, h.io),
-                            True => EndedRenamed(state := refl, memory := h.memory, io := h.io),
-                        }))))
+            λ after after2 h => ran_of_same_then(ended_renamed(r), cong_fn<Valuation(), Option<Turn>>(λ ws => ends(ws), h.locals.words), h.io, λ t =>
+                ran_of_map_then(ended_renamed(r), λ (xs: List<Value>) => rename_values(r, xs),
+                    read_values_renames(r, t.ids, after.locals, after2.locals, h.locals), h.io, λ more => match t.again {
+                        True => each(more, after.memory, after2.memory, after.io, after2.io, h.memory, h.io),
+                        False => EndedRenamed(state := refl, memory := h.memory, io := h.io),
+                    }))))
 }
 
 theorem loop_later_renames(r: Renaming, step, step2: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c, renamed: Config) → ConfigRenamed(r, c, renamed) → RanRelated<Config>(config_renamed(r), step(n, c), step2(n, renamed)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m, renamed: Heap) → (io, io2: Io) → HeapRenamed(r, m, renamed) → io2 = io →
-    RanRelated<Ended>(ended_renamed(r), loop_later(step, parameters, exit, next, fuel, state, m, io),
-        loop_later(step2, parameters, exit, next, fuel, rename_values(r, state), renamed, io2)) {
+    RanRelated<Ended>(ended_renamed(r), loop_later(step, parameters, ends, fuel, state, m, io),
+        loop_later(step2, parameters, ends, fuel, rename_values(r, state), renamed, io2)) {
     match fuel {
         Zero => λ state m renamed io io2 rel same => same,
-        Succ(rest) => loop_pass_renames(r, step, step2, steps, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest),
-            loop_later(step2, parameters, exit, next, rest), loop_later_renames(r, step, step2, steps, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass_renames(r, step, step2, steps, parameters, ends, rest, loop_later(step, parameters, ends, rest),
+            loop_later(step2, parameters, ends, rest), loop_later_renames(r, step, step2, steps, parameters, ends, rest)),
     }
 }
 
 // The loop's passes, each a renamed step, from a renamed state.
 theorem loop_run_renames(r: Renaming, step, step2: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c, renamed: Config) → ConfigRenamed(r, c, renamed) → RanRelated<Config>(config_renamed(r), step(n, c), step2(n, renamed)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m, renamed: Heap) → (io, io2: Io) → HeapRenamed(r, m, renamed) → io2 = io →
-    RanRelated<Ended>(ended_renamed(r), loop_run(step, parameters, exit, next, fuel, state, m, io),
-        loop_run(step2, parameters, exit, next, fuel, rename_values(r, state), renamed, io2)) {
-    loop_pass_renames(r, step, step2, steps, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel),
-        loop_later(step2, parameters, exit, next, fuel), loop_later_renames(r, step, step2, steps, parameters, exit, next, fuel))
+    RanRelated<Ended>(ended_renamed(r), loop_run(step, parameters, ends, fuel, state, m, io),
+        loop_run(step2, parameters, ends, fuel, rename_values(r, state), renamed, io2)) {
+    loop_pass_renames(r, step, step2, steps, parameters, ends, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later(step2, parameters, ends, fuel), loop_later_renames(r, step, step2, steps, parameters, ends, fuel))
 }
 
 // ---------------------------------------------------------------------------
@@ -449,17 +440,19 @@ theorem Body::run_renames(self body: Body, r: Renaming, blocks, blocks2: Blocks,
                     λ a b h => rewrite(h.words, ran_of_then(locals_renamed(r), config_renamed(r),
                         bind_values_renames(r, results, a.words, c.locals, renamed.locals, rel.locals), h.io,
                         λ l l2 hl => ConfigRenamed(locals := hl, memory := h.heap, io := h.io))))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ fuel c renamed rel =>
+        Loop(inputs, parameters, inner, outputs) => λ fuel c renamed rel =>
             ran_of_map_then(config_renamed(r), λ (xs: List<Value>) => rename_values(r, xs), read_values_renames(r, inputs, c.locals, renamed.locals, rel.locals), rel.io,
                 λ state => ran_then(ended_renamed(r), config_renamed(r),
                     loop_run_renames(r, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner.run(blocks2, calls2, n, pass),
                         λ n a b h => inner.run_renames(r, blocks, blocks2, written, calls, calls2, called, still, n, a, b, h),
-                        parameters, exit, next, fuel, state, c.memory, renamed.memory, c.io, renamed.io, rel.memory, rel.io),
+                        parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, renamed.memory, c.io, renamed.io, rel.memory, rel.io),
                     λ end end2 h => rewrite(h.state, ran_of_then(locals_renamed(r), config_renamed(r),
                         bind_values_renames(r, outputs, end.state, c.locals, renamed.locals, rel.locals), h.io,
                         λ l l2 hl => ConfigRenamed(locals := hl, memory := h.memory, io := h.io))))),
         Sys(call) => λ fuel c renamed rel => call.run_alike(r, blocks, blocks2, written, c, renamed, rel),
         Exit(status) => λ fuel c renamed rel => ⟨cong_fn<Valuation(), BitVec(64)>(λ ws => ws(64, status), rel.locals.words), rel.io⟩,
+        Again(_) => λ fuel c renamed rel => rel,
+        Leave(_) => λ fuel c renamed rel => rel,
     }
 }
 

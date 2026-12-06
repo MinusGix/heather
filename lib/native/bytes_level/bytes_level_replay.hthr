@@ -1873,14 +1873,79 @@ fn Body::SimK(self old: Body, live: Live, pre: Known, new: Body, post: Known) �
         Branch(condition, yes, no) => Exists<Body>(λ yes2 => Exists<Body>(λ no2 => Exists<Known>(λ ky => Exists<Known>(λ kn =>
                 (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.SimK(live, pre.when(condition, True), yes2, ky) ∧
                     (no.SimK(live, pre.when(condition, False), no2, kn) ∧ (post = ky.meet(kn))))))))) ∨
-            (((pre.bit(condition) = Some(True)) ∧ yes.SimK(live, pre, new, post)) ∨ ((pre.bit(condition) = Some(False)) ∧ no.SimK(live, pre, new, post))),
+            (((yes.has_turns() || no.has_turns()) = False) ∧
+                (((pre.bit(condition) = Some(True)) ∧ yes.SimK(live, pre, new, post)) ∨ ((pre.bit(condition) = Some(False)) ∧ no.SimK(live, pre, new, post)))),
         Call(callee, arguments, results) => ((new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True)) ∧ (post = Known::none()),
-        Loop(inputs, parameters, inner, exit, next, outputs) => Exists<Body>(λ inner2 => Exists<Known>(λ ki =>
-            (new = Loop(inputs, parameters, inner2, exit, next, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧ ((live.has(1, exit) = True) ∧
-                ((live.covers(word_views(next)) = True) ∧ (inner.SimK(live, Known::none(), inner2, ki) ∧ (post = Known::none()))))))),
+        Loop(inputs, parameters, inner, outputs) => Exists<Body>(λ inner2 => Exists<Known>(λ ki =>
+            (new = Loop(inputs, parameters, inner2, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧
+                ((live.covers(inner.turn_views()) = True) ∧ (inner.SimK(live, Known::none(), inner2, ki) ∧ (post = Known::none())))))),
         Sys(call) => ((new = Sys(call)) ∧ (live.covers(call.demands()) = True)) ∧ (post = Known::none()),
         Exit(status) => ((new = Exit(status)) ∧ (live.has(64, status) = True)) ∧ (post = Known::none()),
+        Again(next) => (new = Again(next)) ∧ (post = Known::none()),
+        Leave(done) => (new = Leave(done)) ∧ (post = Known::none()),
     }
+}
+
+// Where no arm ends in a pass's leaf, the region ends in none.
+theorem Body::turnless(self body: Body, w: Valuation()): body.has_turns() = False → body.turn(w) = None {
+    match body {
+        Leaf(_) => λ _ => refl,
+        Seq(_, rest) => λ h => rest.turnless(w, h),
+        Branch(condition, yes, no) => λ h => {
+            let parts = Bool::or_false_parts(yes.has_turns(), no.has_turns(), h);
+            match w(1, condition).head_bit() { True => yes.turnless(w, parts.left), False => no.turnless(w, parts.right) }
+        },
+        Call(_, _, _) => λ _ => refl,
+        Loop(_, _, _, _) => λ _ => refl,
+        Sys(_) => λ _ => refl,
+        Exit(_) => λ _ => refl,
+        Again(_) => λ never => absurd(never),
+        Leave(_) => λ never => absurd(never),
+    }
+}
+
+// A region replayed ends in the same leaf: a branch is replaced by an arm
+// only where neither arm ends in one.
+theorem Body::simk_turn(self old: Body, live: Live, w: Valuation()): (pre: Known) → (new: Body) → (post: Known) → old.SimK(live, pre, new, post) →
+    new.turn(w) = old.turn(w) {
+    match old as λ o => (pre: Known) → (new: Body) → (post: Known) → o.SimK(live, pre, new, post) → new.turn(w) = o.turn(w) {
+        Leaf(instrs) => λ pre new post s => j(sym(s.proof.left), λ n _ => n.turn(w) = Body::turn(Leaf(instrs), w), refl),
+        Seq(first, rest) => λ pre new post s => {
+            let ⟨first2, rest2, mid, e, s1, s2⟩ = s;
+            j(sym(e), λ n _ => n.turn(w) = Body::turn(Seq(first, rest), w), rest.simk_turn(live, w, mid, rest2, post, s2))
+        },
+        Branch(condition, yes, no) => λ pre new post s => match s {
+            Inl(kept) => {
+                let ⟨yes2, no2, ky, kn, e, read, s1, s2, ep⟩ = kept;
+                j(sym(e), λ n _ => n.turn(w) = Body::turn(Branch(condition, yes, no), w), match w(1, condition).head_bit() {
+                    True => yes.simk_turn(live, w, pre.when(condition, True), yes2, ky, s1),
+                    False => no.simk_turn(live, w, pre.when(condition, False), no2, kn, s2),
+                })
+            },
+            Inr(pruned) => {
+                let none: (Body::turn(Branch(condition, yes, no), w) = None) = Body::turnless(Branch(condition, yes, no), w, pruned.left);
+                let parts = Bool::or_false_parts(yes.has_turns(), no.has_turns(), pruned.left);
+                match pruned.right {
+                    Inl(taken) => trans(trans(yes.simk_turn(live, w, pre, new, post, taken.right), yes.turnless(w, parts.left)), sym(none)),
+                    Inr(taken) => trans(trans(no.simk_turn(live, w, pre, new, post, taken.right), no.turnless(w, parts.right)), sym(none)),
+                }
+            },
+        },
+        Call(callee, arguments, results) => λ pre new post s => j(sym(s.left.left), λ n _ => n.turn(w) = Body::turn(Call(callee, arguments, results), w), refl),
+        Loop(inputs, parameters, inner, outputs) => λ pre new post s => j(sym(s.proof.proof.left), λ n _ =>
+            n.turn(w) = Body::turn(Loop(inputs, parameters, inner, outputs), w), refl),
+        Sys(call) => λ pre new post s => j(sym(s.left.left), λ n _ => n.turn(w) = Body::turn(Sys(call), w), refl),
+        Exit(status) => λ pre new post s => j(sym(s.left.left), λ n _ => n.turn(w) = Body::turn(Exit(status), w), refl),
+        Again(next) => λ pre new post s => j(sym(s.left), λ n _ => n.turn(w) = Body::turn(Again(next), w), refl),
+        Leave(done) => λ pre new post s => j(sym(s.left), λ n _ => n.turn(w) = Body::turn(Leave(done), w), refl),
+    }
+}
+
+// A replayed pass, its leaves read, ends as the old one.
+theorem Body::simk_ends(self old: Body, live: Live, pre: Known, new: Body, post: Known, s: old.SimK(live, pre, new, post),
+    covered: live.covers(old.turn_views()) = True): EndsAlike(live, λ (w: Valuation()) => old.turn(w), λ (w: Valuation()) => new.turn(w)) {
+    EndsAlike(same := λ a b agree => trans(old.simk_turn(live, b.words, pre, new, post, s), old.turn_agrees(live, a, b, agree, covered)),
+        reads := λ w t e => old.turn_covered(live, w, t, e, covered))
 }
 
 // Where the facts hold of the old run and the runs agree where read, the
@@ -1930,7 +1995,7 @@ theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2
                     j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Branch(condition, yes, no), blocks, calls, fuel, a),
                         Body::run(Branch(condition, yes2, no2), blocks, calls2, fuel, b)), unfolded))
             },
-            Inr(pruned) => match pruned {
+            Inr(pruned) => match pruned.right {
                 Inl(taken) => {
                     let bit: (a.locals.words(1, condition).head_bit() = True) = pre.bit_head(condition, True, a, held, taken.left);
                     let ran: RanRelated<Config>(agree_known(live, post), yes.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) =
@@ -1955,18 +2020,18 @@ theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2
             j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Call(callee, arguments, results), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
                 ran_related_mono(config_agree(live), agree_known(live, Known::none()),
                     Body::run_sim(Call(callee, arguments, results), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ pre new post s fuel a b held agree => {
-            let ⟨inner2, ki, e, inputs_read, exit_read, next_read, s1, ep⟩ = s;
-            let base: RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
-                    Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, b)) =
-                loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, exit, next, outputs,
+        Loop(inputs, parameters, inner, outputs) => λ pre new post s fuel a b held agree => {
+            let ⟨inner2, ki, e, inputs_read, turn_read, s1, ep⟩ = s;
+            let base: RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
+                    Body::run(Loop(inputs, parameters, inner2, outputs), blocks, calls2, fuel, b)) =
+                loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, outputs,
                     λ n x y h => ran_related_mono(agree_known(live, ki), config_agree(live),
                         inner.run_simk(live, blocks, calls, calls2, called, Known::none(), inner2, ki, s1, n, x, y, Known::none_holds(x), h), λ x2 y2 h2 => h2.left),
-                    inputs_read, exit_read, next_read, fuel, a, b, agree);
-            j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                    inner.simk_ends(live, Known::none(), inner2, ki, s1, turn_read), inputs_read, fuel, a, b, agree);
+            j(sym(e), λ n _ => RanRelated<Config>(agree_known(live, post), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
                     n.run(blocks, calls2, fuel, b)),
-                j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
-                        Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, b)),
+                j(sym(ep), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
+                        Body::run(Loop(inputs, parameters, inner2, outputs), blocks, calls2, fuel, b)),
                     ran_related_mono(config_agree(live), agree_known(live, Known::none()), base, λ x y h => ⟨h, Known::none_holds(x)⟩)))
         },
         Sys(call) => λ pre new post s fuel a b held agree =>
@@ -1977,6 +2042,14 @@ theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2
             j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Exit(status), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
                 ran_related_mono(config_agree(live), agree_known(live, Known::none()),
                     Body::run_sim(Exit(status), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
+        Again(next) => λ pre new post s fuel a b held agree =>
+            j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Again(next), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
+                ran_related_mono(config_agree(live), agree_known(live, Known::none()),
+                    Body::run_sim(Again(next), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
+        Leave(done) => λ pre new post s fuel a b held agree =>
+            j(sym(s.right), λ k _ => RanRelated<Config>(agree_known(live, k), Body::run(Leave(done), blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)),
+                ran_related_mono(config_agree(live), agree_known(live, Known::none()),
+                    Body::run_sim(Leave(done), live, blocks, calls, calls2, called, new, s.left, fuel, a, b, agree), λ x y h => ⟨h, Known::none_holds(x)⟩)),
     }
 }
 
@@ -2013,21 +2086,26 @@ fn replay_body(table: List<Rule>, live: Live, known: Known, body: Body, leaves: 
         Seq(first, rest) => replay_body(table, live, known, first, leaves).and_then(λ (s: Shaped) =>
             replay_body(table, live, s.known, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves, t.known))),
         Branch(condition, yes, no) => match is_prune(next_edits(leaves)) {
-            True => known.bit(condition).and_then(λ (taken: Bool) => match taken {
-                True => replay_body(table, live, known, yes, rest_edits(leaves)),
-                False => replay_body(table, live, known, no, rest_edits(leaves)),
-            }),
+            True => match yes.has_turns() || no.has_turns() {
+                True => None,
+                False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                    False => replay_body(table, live, known, no, rest_edits(leaves)),
+                }),
+            },
             False => live.has(1, condition).then(replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s: Shaped) =>
                 replay_body(table, live, known.when(condition, False), no, s.leaves).map(λ (t: Shaped) =>
                     Shaped(Branch(condition, s.body, t.body), t.leaves, s.known.meet(t.known))))),
         },
         Call(callee, arguments, results) => live.covers(word_views(arguments)).then(Some(Shaped(Call(callee, arguments, results), leaves, Known::none()))),
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
-            (live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next)))).then(
+        Loop(inputs, parameters, inner, outputs) =>
+            (live.covers(word_views(inputs)) && live.covers(inner.turn_views())).then(
                 replay_body(table, live, Known::none(), inner, leaves).map(λ (s: Shaped) =>
-                    Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves, Known::none()))),
+                    Shaped(Loop(inputs, parameters, s.body, outputs), s.leaves, Known::none()))),
         Sys(call) => live.covers(call.demands()).then(Some(Shaped(Sys(call), leaves, Known::none()))),
         Exit(status) => live.has(64, status).then(Some(Shaped(Exit(status), leaves, Known::none()))),
+        Again(next) => Some(Shaped(Again(next), leaves, Known::none())),
+        Leave(done) => Some(Shaped(Leave(done), leaves, Known::none())),
     }
 }
 
@@ -2057,27 +2135,39 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Kn
                     replay_body_sound(table, live, rest, x.witness.known, x.witness.leaves, y.witness, y.proof.left))⟩⟩)))
         },
         Branch(condition, yes, no) => λ known leaves s h => (match is_prune(next_edits(leaves)) as λ v => (match v {
-                True => known.bit(condition).and_then(λ (taken: Bool) => match taken {
-                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
-                    False => replay_body(table, live, known, no, rest_edits(leaves)),
-                }),
+                True => match yes.has_turns() || no.has_turns() {
+                    True => None,
+                    False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                        True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                        False => replay_body(table, live, known, no, rest_edits(leaves)),
+                    }),
+                },
                 False => live.has(1, condition).then(replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s1: Shaped) =>
                     replay_body(table, live, known.when(condition, False), no, s1.leaves).map(λ (t: Shaped) =>
                         Shaped(Branch(condition, s1.body, t.body), t.leaves, s1.known.meet(t.known))))),
             }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
-            True => λ h2 => {
-                let x = Option::and_then_some(known.bit(condition), λ (taken: Bool) => match taken {
-                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
-                    False => replay_body(table, live, known, no, rest_edits(leaves)),
-                }, s, h2);
-                (match x.witness as λ t => known.bit(condition) = Some(t) → (match t {
+            True => (match yes.has_turns() || no.has_turns() as λ u => (yes.has_turns() || no.has_turns()) = u → (match u {
+                    True => None,
+                    False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
                         True => replay_body(table, live, known, yes, rest_edits(leaves)),
                         False => replay_body(table, live, known, no, rest_edits(leaves)),
-                    }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
-                    True => λ bit r => Inr(Inl(⟨bit, replay_body_sound(table, live, yes, known, rest_edits(leaves), s, r)⟩)),
-                    False => λ bit r => Inr(Inr(⟨bit, replay_body_sound(table, live, no, known, rest_edits(leaves), s, r)⟩)),
-                })(x.proof.left, x.proof.right)
-            },
+                    }),
+                }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
+                True => λ _ never => absurd(never),
+                False => λ plain h2 => {
+                    let x = Option::and_then_some(known.bit(condition), λ (taken: Bool) => match taken {
+                        True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                        False => replay_body(table, live, known, no, rest_edits(leaves)),
+                    }, s, h2);
+                    (match x.witness as λ t => known.bit(condition) = Some(t) → (match t {
+                            True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                            False => replay_body(table, live, known, no, rest_edits(leaves)),
+                        }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
+                        True => λ bit r => Inr(⟨plain, Inl(⟨bit, replay_body_sound(table, live, yes, known, rest_edits(leaves), s, r)⟩)⟩),
+                        False => λ bit r => Inr(⟨plain, Inr(⟨bit, replay_body_sound(table, live, no, known, rest_edits(leaves), s, r)⟩)⟩),
+                    })(x.proof.left, x.proof.right)
+                },
+            })(refl),
             False => λ h2 => {
                 let c = Bool::then_some(live.has(1, condition), replay_body(table, live, known.when(condition, True), yes, leaves).and_then(λ (s1: Shaped) =>
                     replay_body(table, live, known.when(condition, False), no, s1.leaves).map(λ (t: Shaped) =>
@@ -2100,18 +2190,17 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Kn
             ⟨⟨shaped_body(Shaped(Call(callee, arguments, results), leaves, Known::none()), s, e), c.left⟩,
              shaped_known(Shaped(Call(callee, arguments, results), leaves, Known::none()), s, e)⟩
         },
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ known leaves s h => {
-            let c = Bool::then_some(live.covers(word_views(inputs)) && (live.has(1, exit) && live.covers(word_views(next))),
+        Loop(inputs, parameters, inner, outputs) => λ known leaves s h => {
+            let c = Bool::then_some(live.covers(word_views(inputs)) && live.covers(inner.turn_views()),
                 replay_body(table, live, Known::none(), inner, leaves).map(λ (s1: Shaped) =>
-                    Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves, Known::none())), s, h);
-            let p1 = Bool::and_true_parts(live.covers(word_views(inputs)), live.has(1, exit) && live.covers(word_views(next)), c.left);
-            let p2 = Bool::and_true_parts(live.has(1, exit), live.covers(word_views(next)), p1.right);
+                    Shaped(Loop(inputs, parameters, s1.body, outputs), s1.leaves, Known::none())), s, h);
+            let p1 = Bool::and_true_parts(live.covers(word_views(inputs)), live.covers(inner.turn_views()), c.left);
             let x = map_some_parts(replay_body(table, live, Known::none(), inner, leaves), λ (s1: Shaped) =>
-                Shaped(Loop(inputs, parameters, s1.body, exit, next, outputs), s1.leaves, Known::none()), s, c.right);
-            let whole = Shaped(Loop(inputs, parameters, x.witness.body, exit, next, outputs), x.witness.leaves, Known::none());
+                Shaped(Loop(inputs, parameters, s1.body, outputs), s1.leaves, Known::none()), s, c.right);
+            let whole = Shaped(Loop(inputs, parameters, x.witness.body, outputs), x.witness.leaves, Known::none());
             Exists(x.witness.body, Exists(x.witness.known, ⟨shaped_body(whole, s, x.proof.right),
-                ⟨p1.left, ⟨p2.left, ⟨p2.right, ⟨replay_body_sound(table, live, inner, Known::none(), leaves, x.witness, x.proof.left),
-                    shaped_known(whole, s, x.proof.right)⟩⟩⟩⟩⟩))
+                ⟨p1.left, ⟨p1.right, ⟨replay_body_sound(table, live, inner, Known::none(), leaves, x.witness, x.proof.left),
+                    shaped_known(whole, s, x.proof.right)⟩⟩⟩⟩))
         },
         Sys(call) => λ known leaves s h => {
             let c = Bool::then_some(live.covers(call.demands()), Some(Shaped(Sys(call), leaves, Known::none())), s, h);
@@ -2122,6 +2211,14 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Kn
             let c = Bool::then_some(live.has(64, status), Some(Shaped(Exit(status), leaves, Known::none())), s, h);
             let e = Option::some_inj(Shaped(Exit(status), leaves, Known::none()), s, c.right);
             ⟨⟨shaped_body(Shaped(Exit(status), leaves, Known::none()), s, e), c.left⟩, shaped_known(Shaped(Exit(status), leaves, Known::none()), s, e)⟩
+        },
+        Again(next) => λ known leaves s h => {
+            let e = Option::some_inj(Shaped(Again(next), leaves, Known::none()), s, h);
+            ⟨shaped_body(Shaped(Again(next), leaves, Known::none()), s, e), shaped_known(Shaped(Again(next), leaves, Known::none()), s, e)⟩
+        },
+        Leave(done) => λ known leaves s h => {
+            let e = Option::some_inj(Shaped(Leave(done), leaves, Known::none()), s, h);
+            ⟨shaped_body(Shaped(Leave(done), leaves, Known::none()), s, e), shaped_known(Shaped(Leave(done), leaves, Known::none()), s, e)⟩
         },
     }
 }

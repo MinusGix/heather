@@ -379,25 +379,27 @@ fn translate_nodes(s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) →
 //   z = 0; zb = (bound = 0)   (where the path knows the bound is a
 //                              nonzero constant, none of this: a pass runs)
 //   zb set:   the outputs are the inputs, exhausted = 1   (no pass runs)
-//   zb clear: the plain loop over the state, the counter and a flag:
+//   zb clear: the loop over the state and the counter, its outputs the
+//             outputs and a flag:
 //               the pass's body, then on its exit bit
-//                 set:   the counter 0, the flag 0
+//                 set:   leave with the next values and a flag of 0
 //                 clear: the counter count + (2^64 - 1), that is count - 1
-//                        as the old step adds it, the flag 1;
-//               then stop = (counter = 0);
-//             the loop ends where `stop` is set, its flag out;
+//                        as the old step adds it, stop = (counter = 0);
+//                        on stop
+//                          set:   leave with the next values and a flag of 1
+//                          clear: go on with the next values and the counter;
 //   exhausted = (flag = 1), the flag a word, 1 where no pass ran.
 //
-// A pass that exits ends the loop with the flag clear, and one that does
-// not ends it only where it was the last the bound allows, with the flag
-// set: the old bit. The counter and the flag are the state's last two
-// elements, so the loop's registers are the old placement's (the state's,
-// the counter's, the flag's), and `exhausted` is a comparison a branch on
-// it can fold, as the old one branches on its flag. The first pass's flag is the bound's word,
-// never read. The exit bit is only branched on, never read as a word,
+// A pass that exits leaves with the flag clear, and one that does not
+// leaves only where it was the last the bound allows, with the flag set:
+// the old bit. The counter is the state's last element and the flag the
+// outputs', so the loop's registers are the old placement's (the state's
+// and the counter's; the outputs' and the flag's), and `exhausted` is a
+// comparison a branch on it can fold, as the old one branches on its
+// flag. The flag is a word only the leaves that leave write: no pass
+// carries it. The exit bit is only branched on, never read as a word,
 // since the old lowering may have folded its comparison into the test,
-// and `stop` is a comparison with a constant the loop's test can fold:
-// the tail needs no register past the counter's and the flag's.
+// and `stop` is a comparison with a constant the tail's test can fold.
 
 // The copies of the inputs to the outputs, word by word; a reference by an
 // offset of zero.
@@ -411,12 +413,14 @@ fn copies(s: Scope, inputs, outputs: List<Nat>, zero: Nat) → List<Instr> {
     }
 }
 
-// What a pass adds after the body (ids `t + 2` to `t + 6`): the counter
-// next at `t + 4`, the flag at `t + 3`, `stop` at `t + 2`.
-fn pass_tail(count, exit, t: Nat) → Body {
-    Seq(Branch(exit, Leaf([Compute(Const(64, t + 4, 0)), Compute(Const(64, t + 3, 0))]),
-            Leaf([Compute(Const(64, t + 5, 18446744073709551615)), Compute(Add(64, t + 4, count, t + 5)), Compute(Const(64, t + 3, 1))])),
-        Leaf([Compute(Const(64, t + 6, 0)), Compute(Equal(64, t + 2, t + 4, t + 6))]))
+// What a pass adds after the body (ids `t + 2` to `t + 7`): the leaving
+// flag 0 at `t + 3`, the counter next at `t + 4`, `stop` at `t + 2`, the
+// leaving flag 1 at `t + 7`.
+fn pass_tail(count, exit: Nat, next: List<Typed>, t: Nat) → Body {
+    Branch(exit, Seq(Leaf([Compute(Const(64, t + 3, 0))]), Leave(next ++ [word_id(t + 3)])),
+        Seq(Leaf([Compute(Const(64, t + 5, 18446744073709551615)), Compute(Add(64, t + 4, count, t + 5)), Compute(Const(64, t + 6, 0)),
+            Compute(Equal(64, t + 2, t + 4, t + 6))]),
+            Branch(t + 2, Seq(Leaf([Compute(Const(64, t + 7, 1))]), Leave(next ++ [word_id(t + 7)])), Again(next ++ [word_id(t + 4)]))))
 }
 
 // The ids a loop's translation takes past `t`.
@@ -442,9 +446,8 @@ fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, 
     exhausted, t: Nat) → Body {
     let pass_scope = Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []);
     let out_scope = s.with_refs(ref_ids_of(s, inputs, outputs));
-    let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound), word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count), word_id(t + 8)],
-        seq_bodies(pass, pass_tail(count, exit, t)), t + 2, pass_scope.typed_all(next) ++ [word_id(t + 4), word_id(t + 3)],
-        out_scope.typed_all(outputs) ++ [word_id(t + 7), word_id(t + 9)]);
+    let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count)],
+        seq_bodies(pass, pass_tail(count, exit, pass_scope.typed_all(next), t)), out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
     let after = Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))]);
     match s.runs_once(bound) {
         True => Seq(plain, after),

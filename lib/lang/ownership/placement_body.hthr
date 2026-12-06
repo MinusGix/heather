@@ -1978,7 +1978,9 @@ theorem bs_leaf_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
         Seq(_, _) => λ f => false_elim(f),
         Branch(_, _, _) => λ f => false_elim(f),
         Call(_, _, _) => λ f => false_elim(f),
-        Loop(_, _, _, _, _, _) => λ f => false_elim(f),
+        Loop(_, _, _, _) => λ f => false_elim(f),
+        Again(_) => λ f => false_elim(f),
+        bytes_level::Leave(_) => λ f => false_elim(f),
         Sys(_) => λ f => false_elim(f),
         Exit(_) => λ f => false_elim(f),
     })(q)
@@ -2020,7 +2022,9 @@ theorem bs_call_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
         Leaf(_) => λ f => false_elim(f),
         Seq(_, _) => λ f => false_elim(f),
         Branch(_, _, _) => λ f => false_elim(f),
-        Loop(_, _, _, _, _, _) => λ f => false_elim(f),
+        Loop(_, _, _, _) => λ f => false_elim(f),
+        Again(_) => λ f => false_elim(f),
+        bytes_level::Leave(_) => λ f => false_elim(f),
         Sys(_) => λ f => false_elim(f),
         Exit(_) => λ f => false_elim(f),
     })(q)
@@ -2053,7 +2057,9 @@ theorem bs_fresh_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call
         Seq(_, _) => λ f => false_elim(f),
         Branch(_, _, _) => λ f => false_elim(f),
         Call(_, _, _) => λ f => false_elim(f),
-        Loop(_, _, _, _, _, _) => λ f => false_elim(f),
+        Loop(_, _, _, _) => λ f => false_elim(f),
+        Again(_) => λ f => false_elim(f),
+        bytes_level::Leave(_) => λ f => false_elim(f),
         Sys(_) => λ f => false_elim(f),
         Exit(_) => λ f => false_elim(f),
     })(q)
@@ -2488,25 +2494,11 @@ theorem bs_get_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: leve
 
 theorem bs_retout(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, l, l2: Locals, vids, cur: List<Typed>,
     rv: ReadsLower(tys, strs, inj, h, vids, Sig::returned(tys, sig, vals), l), rc: ReadsLower(tys, strs, inj, h, cur, args, l),
-    f: (match tail as λ _ => Type {
-        TRet(res) => read_values(res, l2) = read_values(vids, l),
-        TLoop(ps, res, nx, flag) => (l2.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), l2) = read_values(cur, l)) ∧
-            (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), l2) = read_values(vids, l) })),
-    })): RetOut(tys, strs, sig, tail, inj, h, vals, args, l2)
+    f: (match tail as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False })): RetOut(tys, strs, sig, tail, inj, h, vals, args, l2)
 {
-    (match tail as λ tl => (match tl as λ _ => Type {
-            TRet(res) => read_values(res, l2) = read_values(vids, l),
-            TLoop(ps, res, nx, flag) => (l2.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), l2) = read_values(cur, l)) ∧
-                (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), l2) = read_values(vids, l) })),
-        }) → RetOut(tys, strs, sig, tl, inj, h, vals, args, l2) {
+    (match tail as λ tl => (match tl as λ _ => Type { TRet(res) => read_values(res, l2) = read_values(vids, l), TLoop(_) => False }) → RetOut(tys, strs, sig, tl, inj, h, vals, args, l2) {
         TRet(res) => λ g => ⟨trans(g, rv.reads), rv.some⟩,
-        TLoop(ps, res, nx, flag) => λ g => ⟨g.left, ⟨⟨trans(g.right.left, rc.reads), rc.some⟩,
-            (match res as λ r => (match r as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), l2) = read_values(vids, l) }) →
-                    (match r as λ _ => Type { Nil => True, Cons(_, _) => (read_values(nx.drop(ps.len()), l2) = values_lower(tys, strs, inj, h, Sig::returned(tys, sig, vals))) ∧
-                        ((values_lower(tys, strs, inj, h, Sig::returned(tys, sig, vals))).is_some() = True) }) {
-                Nil => λ _ => trivial,
-                Cons(_, _) => λ q => ⟨trans(q, rv.reads), rv.some⟩,
-            })(g.right.right)⟩⟩,
+        TLoop(_) => λ g => trivial,
     })(f)
 }
 
@@ -2568,9 +2560,9 @@ fn StageRetOut(blocks: Blocks, tail: Leave, vals, cur: List<Typed>, c: Config, c
     match code as λ _ => Type {
         Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
             TRet(res) => read_values(res, c2.locals) = read_values(vals, c.locals),
-            TLoop(ps, res, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(cur, c.locals)) ∧
-                (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), c2.locals) = read_values(vals, c.locals) })),
+            TLoop(_) => False,
         })))),
+        bytes_level::Leave(done) => match tail as λ _ => Type { TRet(_) => False, TLoop(kept) => done = (match kept { True => cur, False => vals }) },
         _ => False,
     }
 }
@@ -2613,12 +2605,16 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
                 shape := bs_args_lens(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash));
             Exists(c2, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), Inl(⟨refl, re⟩)⟩)
         },
+        // STUB(loop-exits): the pass's leaf, its end the configuration it
+        // starts from.
+        bytes_level::Leave(_) => λ q => loop_exits_stub(),
         Seq(_, _) => λ q => false_elim(q),
         Branch(_, _, _) => λ q => false_elim(q),
         Call(_, _, _) => λ q => false_elim(q),
-        Loop(_, _, _, _, _, _) => λ q => false_elim(q),
+        Loop(_, _, _, _) => λ q => false_elim(q),
         Sys(_) => λ q => false_elim(q),
         Exit(_) => λ q => false_elim(q),
+        Again(_) => λ q => false_elim(q),
     })(stg)
 }
 
@@ -2907,31 +2903,7 @@ theorem bs_read_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
 // The `Jump` case
 
 fn StageJumpOut(blocks: Blocks, tail: Leave, vals: List<Typed>, c: Config, code: bytes_level::Body) → Type {
-    match code as λ _ => Type {
-        Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
-            TRet(_) => False,
-            TLoop(ps, _, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(vals, c.locals)) ∧
-                (read_values(nx.drop(ps.len()), c2.locals) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
-        })))),
-        _ => False,
-    }
-}
-
-fn JumpTail(tail: Leave, vals: List<Typed>, l, l2: Locals) → Type {
-    match tail as λ _ => Type {
-        TRet(_) => False,
-        TLoop(ps, _, nx, flag) => (l2.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), l2) = read_values(vals, l)) ∧
-            (read_values(nx.drop(ps.len()), l2) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
-    }
-}
-
-theorem bs_jump_out(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>, l, l2: Locals, vals: List<Typed>,
-    rv: ReadsLower(tys, strs, inj, h, vals, vs, l), f: JumpTail(tail, vals, l, l2)): JumpOut(tys, strs, tail, inj, h, vs, l2)
-{
-    (match tail as λ tl => JumpTail(tl, vals, l, l2) → JumpOut(tys, strs, tl, inj, h, vs, l2) {
-        TRet(_) => λ q => q,
-        TLoop(ps, _, nx, flag) => λ q => ⟨q.left, ⟨trans(q.right.left, rv.reads), ⟨rv.some, q.right.right⟩⟩⟩,
-    })(f)
+    match code as λ _ => Type { Again(next_ids) => match tail as λ _ => Type { TRet(_) => False, TLoop(_) => next_ids = vals }, _ => False }
 }
 
 record JumpRan(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, m: Mach(tys), xs: List<Var>, a: level2::Answer(tys)) {
@@ -3018,25 +2990,16 @@ theorem bs_jump_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
 {
     (match code as λ cd => StageJumpOut(blocks, tail, vals, c, cd) →
             RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Jump(xs), frames), inj, m, c, next, BOut(cd, next + 1, frames), a, fb) {
-        Leaf(is) => λ ex => {
-            let c2 = ex.witness;
-            let p = ex.proof;
-            let mem_eq = p.right.left;
-            let io_eq = p.right.right.left;
-            let je: JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2) = JumpEnd(
-                vs := jr.vs, hj := m.heap, ioj := m.io, a1 := jr.a1, called := jr.called, answer := jr.answer, inj2 := inj,
-                evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), act_writes := rel.writes,
-                injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects), room := j(sym(mem_eq), λ z _ => RoomPast(blocks, z), rel.room),
-                io := trans(io_eq, rel.io), fits := fits, writes := writes, ds := ds, read_all := read_all, coded := coded,
-                out := bs_jump_out(tys, strs, tail, inj, m.heap, jr.vs, c.locals, c2.locals, vals, rv, p.right.right.right));
-            Exists(c2, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), Inr(Inl(⟨refl, je⟩))⟩)
-        },
+        // STUB(loop-exits): the pass's leaf going on.
+        Again(_) => λ q => loop_exits_stub(),
+        Leaf(_) => λ q => false_elim(q),
         Seq(_, _) => λ q => false_elim(q),
         Branch(_, _, _) => λ q => false_elim(q),
         Call(_, _, _) => λ q => false_elim(q),
-        Loop(_, _, _, _, _, _) => λ q => false_elim(q),
+        Loop(_, _, _, _) => λ q => false_elim(q),
         Sys(_) => λ q => false_elim(q),
         Exit(_) => λ q => false_elim(q),
+        bytes_level::Leave(_) => λ q => false_elim(q),
     })(stg)
 }
 

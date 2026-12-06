@@ -114,9 +114,11 @@ fn Body::width(self b: Body) → Nat {
         Seq(first, rest) => first.width() + rest.width(),
         Branch(_, yes, no) => yes.width() + no.width(),
         Call(_, _, results) => results.len(),
-        Loop(_, parameters, body, _, _, outputs) => (parameters.len() + outputs.len()) + body.width(),
+        Loop(_, parameters, body, outputs) => (parameters.len() + outputs.len()) + body.width(),
         Sys(_) => 1,
         Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
     }
 }
 
@@ -204,9 +206,11 @@ theorem Body::fits_more(self body: Body, rooms: Nat → Nat, bound, avail, more:
         Seq(first, rest) => λ f => ⟨first.fits_more(rooms, bound, avail, more, le, f.left), rest.fits_more(rooms, bound, avail, more, le, f.right)⟩,
         Branch(_, yes, no) => λ f => ⟨yes.fits_more(rooms, bound, avail, more, le, f.left), no.fits_more(rooms, bound, avail, more, le, f.right)⟩,
         Call(callee, _, _) => λ f below => { let fit = f(below); omega },
-        Loop(_, _, inner, _, _, _) => λ f => inner.fits_more(rooms, bound, avail, more, le, f),
+        Loop(_, _, inner, _) => λ f => inner.fits_more(rooms, bound, avail, more, le, f),
         Sys(_) => λ f => f,
         Exit(_) => λ f => f,
+        Again(_) => λ f => f,
+        Leave(_) => λ f => f,
     }
 }
 
@@ -242,9 +246,11 @@ theorem Body::fits_by_more(self body: Body, guards: List<Nat>, rooms: Nat → Na
             True => λ f => f,
             False => λ f => { let fit: (rooms(callee) + 24 <= avail) = f; omega },
         },
-        Loop(_, _, inner, _, _, _) => λ f => inner.fits_by_more(guards, rooms, bound, avail, more, le, f),
+        Loop(_, _, inner, _) => λ f => inner.fits_by_more(guards, rooms, bound, avail, more, le, f),
         Sys(_) => λ f => f,
         Exit(_) => λ f => f,
+        Again(_) => λ f => f,
+        Leave(_) => λ f => f,
     }
 }
 
@@ -290,9 +296,11 @@ theorem Body::callee_fits(self body: Body, rooms: Nat → Nat, bound: Nat): body
             no.fits_more(rooms, bound, no.callee_room(rooms), yes.callee_room(rooms).max(no.callee_room(rooms)),
                 yes.callee_room(rooms).le_max_r(no.callee_room(rooms)), no.callee_fits(rooms, bound))⟩,
         Call(callee, _, _) => λ _ => (rooms(callee) + 24).le_refl(),
-        Loop(_, _, inner, _, _, _) => inner.callee_fits(rooms, bound),
+        Loop(_, _, inner, _) => inner.callee_fits(rooms, bound),
         Sys(_) => trivial,
         Exit(_) => trivial,
+        Again(_) => trivial,
+        Leave(_) => trivial,
     }
 }
 
@@ -315,9 +323,11 @@ theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls
                 no.callee_room_calls(rooms, later), yes.callee_room(rooms).le_max_r(no.callee_room(rooms))),
         })(refl, c),
         Call(callee, _, _) => λ _ => { let x = rooms(callee); let enough: (24 <= x + 24) = { omega }; enough },
-        Loop(_, _, inner, _, _, _) => λ c => inner.callee_room_calls(rooms, c),
+        Loop(_, _, inner, _) => λ c => inner.callee_room_calls(rooms, c),
         Sys(_) => λ never => false_elim(never),
         Exit(_) => λ never => false_elim(never),
+        Again(_) => λ never => false_elim(never),
+        Leave(_) => λ never => false_elim(never),
     }
 }
 
@@ -355,9 +365,11 @@ fn Body::callees(self body: Body) → List<Nat> {
         Seq(first, rest) => first.callees() ++ rest.callees(),
         Branch(_, yes, no) => yes.callees() ++ no.callees(),
         Call(callee, _, _) => [callee],
-        Loop(_, _, inner, _, _, _) => inner.callees(),
+        Loop(_, _, inner, _) => inner.callees(),
         Sys(_) => [],
         Exit(_) => [],
+        Again(_) => [],
+        Leave(_) => [],
     }
 }
 
@@ -410,9 +422,11 @@ fn Body::stop_room(self body: Body, guards: List<Nat>, rooms: Nat → Nat) → N
         Seq(first, rest) => first.stop_room(guards, rooms).max(rest.stop_room(guards, rooms)),
         Branch(_, yes, no) => yes.stop_room(guards, rooms).max(no.stop_room(guards, rooms)),
         Call(callee, _, _) => match among(guards, callee) { True => 0, False => rooms(callee) + 24 },
-        Loop(_, _, inner, _, _, _) => inner.stop_room(guards, rooms),
+        Loop(_, _, inner, _) => inner.stop_room(guards, rooms),
         Sys(_) => 0,
         Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
     }
 }
 
@@ -1401,28 +1415,11 @@ theorem emit_call_by_grows(g: CallGuards, slots: Nat, prog: Prog, file: File, ca
     }
 }
 
-theorem emit_loop_by_grows(pass_of: Prog → File → List<Place> → Option<Emitted>,
-    pass_grows: (start: Prog) → (head: File) → (rest: List<Place>) → Grows(start, pass_of(start, head, rest)), saves: Nat, prog: Prog, file: File,
-    inputs, parameters: List<Typed>, exit: Nat, next, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
-    Grows(prog, emit_loop_by(pass_of, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short)) {
-    match state_registers(placement, typed_ids(parameters).len()) {
-        None => trivial,
-        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-            None => trivial,
-            Some(entry) => (match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) as
-                λ e => Grows(plain_head(prog, entry.code, names), e) → Grows(prog, match e {
-                    None => None,
-                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                }) {
-                None => λ _ => trivial,
-                Some(pass) => λ grown => {
-                    let into_head: prog.Within(plain_head(prog, entry.code, names)) = Exists(2, refl);
-                    plain_close_grows(pass, saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short, prog,
-                        Prog::within_trans(into_head, grown))
-                },
-            })(pass_grows(plain_head(prog, entry.code, names), entry.head, taken.rest)),
-        },
-    }
+theorem emit_loop_by_grows(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>,
+    pass_grows: (start: Prog) → (head: File) → (rest: List<Place>) → (e: PassEnds) → Grows(start, pass_of(start, head, rest, e)), saves: Nat, prog: Prog,
+    file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
+    Grows(prog, emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short)) {
+    loop_exits_stub() // STUB(loop-exits)
 }
 
 theorem emit_branch_by_grows(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
@@ -1563,22 +1560,9 @@ theorem Body::emit_by_grows(self body: Body, g: CallGuards, saves, slots: Nat, s
                     spare, moved.placement, names, bound), moved.frame,
                     emit_call_by_grows(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names,
                         bound))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ prog file frame placement names =>
-            after_moves_grows(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
-                λ moved => framed_as_grows(moved.prog, emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame,
-                    emit_loop_by_grows(
-                        λ (p: Prog) (f: File) (pl: List<Place>) =>
-                            fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                        λ p f pl => fe_emitted_grows(p, inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4),
-                            inner.emit_by_grows(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                        saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short))),
+        Loop(inputs, parameters, inner, outputs) => λ prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
+        Again(_) => λ prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
+        Leave(_) => λ prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
         Sys(call) => λ prog file frame placement names =>
             after_moves_grows(saves, slots, prog, file, frame, placement,
                 λ (moved: Moved) => framed_as(emit_sys(saves, moved.prog, moved.file, call, moved.placement, names), moved.frame),
@@ -1787,25 +1771,9 @@ theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = [], qu
                 λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
                     emit_call_by_plain(g, plain, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement,
                         names, bound))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ saves slots short bound spare prog file frame placement names =>
-            after_moves_ext(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
-                λ (moved: Moved) => framed_as(emit_loop_by(
-                    λ (p: Prog) (f: File) (pl: List<Place>) =>
-                        fe_emitted(inner.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
-                λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
-                    emit_loop_by_ext(
-                        λ (p: Prog) (f: File) (pl: List<Place>) =>
-                            fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                        λ (p: Prog) (f: File) (pl: List<Place>) =>
-                            fe_emitted(inner.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                        λ p f pl => cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
-                            inner.emit_by_plain(g, plain, quiet, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
-                        saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short))),
+        Loop(inputs, parameters, inner, outputs) => λ saves slots short bound spare prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
+        Again(_) => λ saves slots short bound spare prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
+        Leave(_) => λ saves slots short bound spare prog file frame placement names => loop_exits_stub(), // STUB(loop-exits)
         Sys(_) => λ saves slots short bound spare prog file frame placement names => refl,
         Exit(_) => λ saves slots short bound spare prog file frame placement names => refl,
     }
@@ -2575,9 +2543,11 @@ theorem Body::stop_fits(self body: Body, guards: List<Nat>, rooms: Nat → Nat, 
             True => trivial,
             False => (rooms(callee) + 24).le_refl(),
         },
-        Loop(_, _, inner, _, _, _) => inner.stop_fits(guards, rooms, bound),
+        Loop(_, _, inner, _) => inner.stop_fits(guards, rooms, bound),
         Sys(_) => trivial,
         Exit(_) => trivial,
+        Again(_) => trivial,
+        Leave(_) => trivial,
     }
 }
 

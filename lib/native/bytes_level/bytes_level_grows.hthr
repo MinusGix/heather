@@ -145,37 +145,37 @@ theorem SysCall::run_grows(self call: SysCall, blocks: Blocks, h0: Heap, c: Conf
 
 theorem loop_pass_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
     each: (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) → RanAll<Ended>(grown_ended(h0), later(state, m, io))):
     (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
-    RanAll<Ended>(grown_ended(h0), loop_pass(step, parameters, exit, next, fuel, later, state, m, io)) {
+    RanAll<Ended>(grown_ended(h0), loop_pass(step, parameters, ends, fuel, later, state, m, io)) {
     λ state m io grown => ran_all_of_any(grown_ended(h0), λ l =>
         ran_all_then(grown_config(h0), grown_ended(h0), steps(fuel, Config(l, m, io), grown), λ after h =>
-            ran_all_of_any(grown_ended(h0), λ more => match after.locals.words(1, exit).head_bit() {
-                False => each(more, after.memory, after.io, h),
-                True => h,
-            })))
+            ran_all_of_any(grown_ended(h0), λ t => ran_all_of_any(grown_ended(h0), λ more => match t.again {
+                True => each(more, after.memory, after.io, h),
+                False => h,
+            }))))
 }
 
 theorem loop_later_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
-    RanAll<Ended>(grown_ended(h0), loop_later(step, parameters, exit, next, fuel, state, m, io)) {
+    RanAll<Ended>(grown_ended(h0), loop_later(step, parameters, ends, fuel, state, m, io)) {
     match fuel {
         Zero => λ state m io grown => trivial,
-        Succ(rest) => loop_pass_grows_heap(h0, step, steps, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest),
-            loop_later_grows_heap(h0, step, steps, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass_grows_heap(h0, step, steps, parameters, ends, rest, loop_later(step, parameters, ends, rest),
+            loop_later_grows_heap(h0, step, steps, parameters, ends, rest)),
     }
 }
 
 theorem loop_run_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
-    RanAll<Ended>(grown_ended(h0), loop_run(step, parameters, exit, next, fuel, state, m, io)) {
-    loop_pass_grows_heap(h0, step, steps, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel),
-        loop_later_grows_heap(h0, step, steps, parameters, exit, next, fuel))
+    RanAll<Ended>(grown_ended(h0), loop_run(step, parameters, ends, fuel, state, m, io)) {
+    loop_pass_grows_heap(h0, step, steps, parameters, ends, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later_grows_heap(h0, step, steps, parameters, ends, fuel))
 }
 
 theorem Body::run_grows_heap(self body: Body, blocks: Blocks, calls: Calls(), keeps: KeepsGrowing(calls), h0: Heap):
@@ -191,13 +191,15 @@ theorem Body::run_grows_heap(self body: Body, blocks: Blocks, calls: Calls(), ke
         Call(callee, _, _) => λ fuel c grown => ran_all_of_any(grown_config(h0), λ args =>
             ran_all_then(grown_answer(h0), grown_config(h0), keeps(h0, callee, args, c.memory, c.io, grown),
                 λ answer h => ran_all_of_any(grown_config(h0), λ l => h))),
-        Loop(_, parameters, inner, exit, next, _) => λ fuel c grown =>
+        Loop(_, parameters, inner, _) => λ fuel c grown =>
             ran_all_of_any(grown_config(h0), λ state => ran_all_then(grown_ended(h0), grown_config(h0),
                 loop_run_grows_heap(h0, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass),
-                    λ n pass h => inner.run_grows_heap(blocks, calls, keeps, h0, n, pass, h), parameters, exit, next, fuel, state, c.memory, c.io, grown),
+                    λ n pass h => inner.run_grows_heap(blocks, calls, keeps, h0, n, pass, h), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io, grown),
                 λ end h => ran_all_of_any(grown_config(h0), λ l => h))),
         Sys(call) => λ fuel c grown => call.run_grows(blocks, h0, c, grown),
         Exit(_) => λ fuel c grown => trivial,
+        Again(_) => λ fuel c grown => grown,
+        Leave(_) => λ fuel c grown => grown,
     }
 }
 

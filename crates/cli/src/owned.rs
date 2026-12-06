@@ -1117,7 +1117,7 @@ fn oc_fresh(b: bytes_level::Body, used: List<Nat>) → List<Nat> {
         Some(after) => Cons(after.len(), after) ++ (match b {
             bytes_level::Seq(first, rest) => oc_fresh(first, used) ++ oc_fresh(rest, first.fresh(used).unwrap_or(Nil)),
             bytes_level::Branch(_, yes, no) => oc_fresh(yes, used) ++ oc_fresh(no, used),
-            bytes_level::Loop(_, ps, inner, _, _, _) => match fresh_ids([], typed_ids(ps)) {
+            bytes_level::Loop(_, ps, inner, _) => match fresh_ids([], typed_ids(ps)) {
                 None => Nil,
                 Some(start) => Cons(start.len(), start) ++ oc_fresh(inner, start),
             },

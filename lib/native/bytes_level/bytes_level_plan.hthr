@@ -177,9 +177,11 @@ fn plan_reads(b: Body) → List<Nat> {
         Seq(first, rest) => plan_reads(first) ++ plan_reads(rest),
         Branch(condition, yes, no) => Cons(condition, plan_reads(yes) ++ plan_reads(no)),
         Call(_, arguments, _) => typed_ids(arguments),
-        Loop(inputs, _, inner, exit, next, _) => typed_ids(inputs) ++ plan_reads(inner) ++ Cons(exit, typed_ids(next)),
+        Loop(inputs, _, inner, _) => typed_ids(inputs) ++ plan_reads(inner),
         Sys(call) => call.words(),
         Exit(status) => [status],
+        Again(next) => typed_ids(next),
+        Leave(done) => typed_ids(done),
     }
 }
 
@@ -242,9 +244,11 @@ fn plan_hard(b: Body) → List<Nat> {
         Seq(first, rest) => plan_hard(first) ++ plan_hard(rest),
         Branch(condition, yes, no) => Cons(condition, plan_hard(yes) ++ plan_hard(no)),
         Call(_, _, _) => Nil,
-        Loop(_, _, inner, exit, _, _) => Cons(exit, plan_hard(inner)),
+        Loop(_, _, inner, _) => plan_hard(inner),
         Sys(_) => Nil,
         Exit(status) => [status],
+        Again(_) => Nil,
+        Leave(_) => Nil,
     }
 }
 
@@ -255,9 +259,11 @@ fn Body::loops_in(self b: Body) → Bool {
         Seq(first, rest) => first.loops_in() || rest.loops_in(),
         Branch(_, yes, no) => yes.loops_in() || no.loops_in(),
         Call(_, _, _) => False,
-        Loop(_, _, _, _, _, _) => True,
+        Loop(_, _, _, _) => True,
         Sys(_) => False,
         Exit(_) => False,
+        Again(_) => False,
+        Leave(_) => False,
     }
 }
 
@@ -271,9 +277,11 @@ fn plan_loop_crossed(b: Body) → List<Nat> {
         Seq(first, rest) => plan_loop_crossed(first) ++ plan_loop_crossed(rest) ++ (match first.loops_in() { True => plan_reads(rest), False => Nil }),
         Branch(_, yes, no) => plan_loop_crossed(yes) ++ plan_loop_crossed(no),
         Call(_, _, _) => Nil,
-        Loop(_, _, inner, _, _, _) => plan_loop_crossed(inner),
+        Loop(_, _, inner, _) => plan_loop_crossed(inner),
         Sys(_) => Nil,
         Exit(_) => Nil,
+        Again(_) => Nil,
+        Leave(_) => Nil,
     }
 }
 
@@ -285,9 +293,11 @@ fn plan_plain_reads(b: Body) → List<Nat> {
         Seq(first, rest) => plan_plain_reads(first) ++ plan_plain_reads(rest),
         Branch(_, yes, no) => plan_plain_reads(yes) ++ plan_plain_reads(no),
         Call(_, arguments, _) => typed_ids(arguments),
-        Loop(inputs, _, inner, _, next, _) => typed_ids(inputs) ++ plan_plain_reads(inner) ++ typed_ids(next),
+        Loop(inputs, _, inner, _) => typed_ids(inputs) ++ plan_plain_reads(inner),
         Sys(call) => call.words(),
         Exit(status) => [status],
+        Again(next) => typed_ids(next),
+        Leave(done) => typed_ids(done),
     }
 }
 
@@ -299,9 +309,11 @@ fn Body::stops(self b: Body, sys: Bool) → Bool {
         Seq(first, rest) => first.stops(sys) || rest.stops(sys),
         Branch(_, yes, no) => yes.stops(sys) || no.stops(sys),
         Call(_, _, _) => !sys,
-        Loop(_, _, inner, _, _, _) => inner.stops(sys),
+        Loop(_, _, inner, _) => inner.stops(sys),
         Sys(_) => sys,
         Exit(_) => False,
+        Again(_) => False,
+        Leave(_) => False,
     }
 }
 
@@ -312,9 +324,11 @@ fn plan_past(b: Body, sys: Bool) → List<Nat> {
         Seq(first, rest) => plan_past(first, sys) ++ plan_past(rest, sys) ++ (match first.stops(sys) { True => plan_reads(rest), False => Nil }),
         Branch(_, yes, no) => plan_past(yes, sys) ++ plan_past(no, sys),
         Call(_, _, _) => Nil,
-        Loop(_, _, inner, exit, next, _) => plan_past(inner, sys) ++ (match inner.stops(sys) { True => Cons(exit, typed_ids(next)), False => Nil }),
+        Loop(_, _, inner, _) => plan_past(inner, sys),
         Sys(_) => Nil,
         Exit(_) => Nil,
+        Again(_) => Nil,
+        Leave(_) => Nil,
     }
 }
 
@@ -338,29 +352,39 @@ fn cross_before(cross, k: Reads(), rest: Body, sys: Bool) → Reads() {
 record PlanCx {
     hints: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, bound: Nat, spare: Nat, saves: Nat,
     calls: Reads(), sys: Reads(), escape: Reads(), sure: Bool, fold: Bool,
-    hard: Reads(), plain: Reads(), pinned: List<Nat>,
+    hard: Reads(), plain: Reads(), pinned: List<Nat>, turns: Option<Turns>,
 }
 
+// Inside a loop's pass, at its end: the state's registers a leaf going on
+// moves its words into, and the outputs' registers one leaving does.
+record Turns { state: List<Gpr>, outs: List<Gpr> }
+
 fn PlanCx::hinted(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>) → PlanCx {
-    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned)
+    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
 }
 
 fn PlanCx::crossing(self cx: PlanCx, calls, sys: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
 }
 
 // Inside a branch arm, `k` read after the branch.
 fn PlanCx::arm(self cx: PlanCx, k: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.plain, cx.pinned)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
+}
+
+// Before a pass's end: no leaf.
+fn PlanCx::plain_part(self cx: PlanCx) → PlanCx {
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, None)
 }
 
 // Inside a loop's pass: its own hints and registers to avoid, nothing
-// from outside it read after (a pass sees its parameters only), and its
-// exit bit and next words (`pinned`) never stored to a slot: its close
-// reads them after its last node, where no reload can go.
-fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>) → PlanCx {
-    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain, pinned)
+// from outside it read after (a pass sees its parameters only), the bits
+// and words its end reads (`pinned`) never stored to a slot, and where its
+// leaves move their words.
+fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>, turns: Turns) → PlanCx {
+    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain, pinned, Some(turns))
 }
+
 
 // Words moved one after another into `rs` (`File::move_outputs`: a loop's
 // next words into its state's registers, a routine's answer into the
@@ -580,6 +604,53 @@ fn plan_state(cx: PlanCx, file: File, all, ins, ps: List<Nat>, past, sys_past: R
     }
 }
 
+// A pass's end: each leaf's words wanted in the registers it moves them
+// into, kept out of those its moves write first; what the end reads.
+fn turn_hints(b: Body, t: Turns) → List<Pair<Nat, Gpr>> {
+    match b {
+        Seq(_, rest) => turn_hints(rest, t),
+        Branch(_, yes, no) => turn_hints(yes, t) ++ turn_hints(no, t),
+        Again(next) => hints_zip(typed_ids(next), t.state),
+        Leave(done) => hints_zip(typed_ids(done), t.outs),
+        _ => Nil,
+    }
+}
+
+fn turn_avoid(b: Body, t: Turns) → List<Pair<Nat, List<Gpr>>> {
+    match b {
+        Seq(_, rest) => turn_avoid(rest, t),
+        Branch(_, yes, no) => turn_avoid(yes, t) ++ turn_avoid(no, t),
+        Again(next) => moves_avoid(typed_ids(next), t.state, Nil),
+        Leave(done) => moves_avoid(typed_ids(done), t.outs, Nil),
+        _ => Nil,
+    }
+}
+
+fn turn_reads(b: Body) → List<Nat> {
+    match b {
+        Seq(_, rest) => turn_reads(rest),
+        Branch(condition, yes, no) => Cons(condition, turn_reads(yes) ++ turn_reads(no)),
+        Again(next) => typed_ids(next),
+        Leave(done) => typed_ids(done),
+        _ => Nil,
+    }
+}
+
+// The outputs' registers: the first of the state's, one each; past the
+// state's, the pool's others in order (a leaf that leaves writes them as
+// it jumps out, so nothing in the pass is lost).
+fn loop_outs(rs, pool: List<Gpr>, outputs: List<Typed>) → Option<List<Gpr>> {
+    match outputs.len().leb(rs.len()) {
+        True => Some(rs.take(outputs.len())),
+        False => shared<List<Gpr>, Option<List<Gpr>>>(pool.filter(λ (r: Gpr) => !r.listed(rs)), λ (more: List<Gpr>) =>
+            match (outputs.len() - rs.len()).leb(more.len()) { True => Some(rs ++ more.take(outputs.len() - rs.len())), False => None }),
+    }
+}
+
+fn PlanCx::passing(self cx: PlanCx, inner: Body, t: Turns) → PlanCx {
+    cx.pass(turn_hints(inner, t), turn_avoid(inner, t), turn_reads(inner), t)
+}
+
 // ---------------------------------------------------------------------------
 // Branches
 
@@ -617,63 +688,91 @@ fn arms_choose(forward: Arms, backward: True → Arms) → Option<Plan> {
 // ---------------------------------------------------------------------------
 // Bodies
 
+// A call: the caller-saved registers holding a word read after it saved.
+fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed>, k: Reads()) → Option<Plan> {
+    let also = call_also(results);
+    let mask = call_mask(saved_registers(), file, k, answer_registers().take(also.len()));
+    file.emit_call(8, Start, callee, typed_ids(arguments), call_result(results, cx.spare), also, [Spilling(mask)], 0, cx.bound, [], [])
+        .map(λ (out: Emitted) => Plan([Spilling(mask)], out.file))
+}
+
 // A body's places from `file`, `k` read after it, in `Body::emit`'s order.
 fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
     match b {
         Leaf(is) => plan_instrs(cx, file, is, k),
-        Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), file, first,
-                plan_after(k, plan_reads(rest))) {
+        Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), file,
+                first, plan_after(k, plan_reads(rest))) {
             None => None,
             Some(p) => plan_then(p, plan_body(cx, p.file, rest, k)),
         },
         Branch(condition, yes, no) => match file.branch_test(condition) {
             None => None,
-            // `yes` then `no` meeting it where `yes` left what is read
-            // after; where that join loses a value read after, `no` then
-            // `yes` meeting it.
-            Some(_) => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
-                match plan_body(acx, file.know(Truth(condition)), yes, k) {
-                    None => Arms(None, False),
-                    Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
-                        None => Arms(None, False),
-                        Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
-                    },
+            // At a pass's end: no join, each arm ending in its leaves.
+            Some(_) => match cx.turns {
+                Some(_) => match plan_body(cx.arm(k), file.know(Truth(condition)), yes, k) {
+                    None => None,
+                    Some(py) => plan_body(cx.arm(k), file.know(Falsity(condition)), no, k).map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
                 },
-                λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
-                    None => Arms(None, False),
-                    Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
-                        None => Arms(None, False),
-                        Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
-                    },
-                })),
+                // `yes` then `no` meeting it where `yes` left what is read
+                // after; where that join loses a value read after, `no`
+                // then `yes` meeting it.
+                None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
+                        match plan_body(acx, file.know(Truth(condition)), yes, k) {
+                            None => Arms(None, False),
+                            Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
+                                None => Arms(None, False),
+                                Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                            },
+                        },
+                        λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
+                            None => Arms(None, False),
+                            Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
+                                None => Arms(None, False),
+                                Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                            },
+                        })),
+            },
         },
-        Call(callee, arguments, results) => {
-            let also = call_also(results);
-            let mask = call_mask(saved_registers(), file, k, answer_registers().take(also.len()));
-            file.emit_call(8, Start, callee, typed_ids(arguments), call_result(results, cx.spare), also, [Spilling(mask)], 0, cx.bound, [], [])
-                .map(λ (out: Emitted) => Plan([Spilling(mask)], out.file))
+        Call(callee, arguments, results) => match cx.turns {
+            Some(_) => None,
+            None => plan_call(cx, file, callee, arguments, results, k),
         },
-        // The next words wanted in the state's registers.
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
-            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)),
+        // The state's registers, then the outputs'; the pass's leaves
+        // moving into them.
+        Loop(inputs, parameters, inner, outputs) => match cx.turns {
+            Some(_) => None,
+            None => match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)),
                     reads_from(plan_past(inner, True)), Nil) {
                 None => None,
-                Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
+                Some(rs) => match loop_outs(rs, full_pool(cx.saves), outputs) {
                     None => None,
-                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)),
-                            Cons(exit, typed_ids(next))),
-                            entry.head, inner,
-                            plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
+                    Some(os) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
                         None => None,
-                        Some(pass) => (Emitted(Start, pass.file, Nil, 0)).plain_close(cx.saves, rs, exit, typed_ids(next), typed_ids(outputs), 0, Nil)
-                            .map(λ (out: Emitted) => Plan(into_all(rs) ++ pass.places, out.file)),
+                        Some(entry) => match plan_body(cx.passing(inner, Turns(rs, os)), entry.head, inner, NatMap::empty()) {
+                            None => None,
+                            Some(pass) => input_file(word_ports(typed_ids(outputs)), os).map(λ (out: File) =>
+                                Plan(into_all(rs) ++ into_all(os) ++ pass.places, out)),
+                        },
                     },
                 },
             },
-        Sys(call) => emit_sys(cx.saves, Start, file, call, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        },
+        Sys(call) => match cx.turns {
+            Some(_) => None,
+            None => emit_sys(cx.saves, Start, file, call, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        },
         Exit(status) => emit_exit(Start, file, status, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        Again(next) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, next, t.state, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        },
+        Leave(done) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, done, t.outs, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        },
     }
 }
+
 
 // ---------------------------------------------------------------------------
 // Frame slots (bytes_level_frame)
@@ -958,7 +1057,7 @@ fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
         None => None,
         Some(ready) => match (match b {
                 Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k),
-                Loop(_, _, _, _, _, _) => ready.save_clobbered(cx.saves, full_pool(cx.saves), k),
+                Loop(_, _, _, _) => ready.save_clobbered(cx.saves, full_pool(cx.saves), k),
                 Sys(_) => ready.save_clobbered(cx.saves, sys_registers() ++ [Rax, Rcx, R11], k),
                 _ => Some(ready),
             }) {
@@ -1141,7 +1240,7 @@ fn flatten_slots(ps: List<Place>) → List<Place> {
         }))
 }
 
-fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>,
+fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     k: Reads()) → Option<Top> {
     shared<List<Nat>, Option<Top>>(typed_ids(inputs), λ (ins: List<Nat>) => match st.reload_all(cx, ins, ins, plan_after(k, ins), Nil) {
         None => None,
@@ -1150,13 +1249,15 @@ fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, p
             Some(saved) => match plan_state(cx, saved.file, ins, ins, typed_ids(parameters), reads_from(plan_past(inner, False)),
                     reads_from(plan_past(inner, True)), Nil) {
                 None => None,
-                Some(rs) => match saved.file.plain_entry(cx.saves, ins, typed_ids(parameters), rs) {
+                Some(rs) => match loop_outs(rs, full_pool(cx.saves), outputs) {
                     None => None,
-                    Some(entry) => match walk(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)),
-                            Cons(exit, typed_ids(next))), Top(Nil, entry.head, Nil)) {
+                    Some(os) => match saved.file.plain_entry(cx.saves, ins, typed_ids(parameters), rs) {
                         None => None,
-                        Some(pass) => (Emitted(Start, pass.file, Nil, 0)).plain_close(cx.saves, rs, exit, typed_ids(next), typed_ids(outputs), 0, Nil)
-                            .map(λ (out: Emitted) => Top(saved.places ++ into_all(rs) ++ mark_slots(pass.places), out.file, saved.frame)),
+                        Some(entry) => match walk(cx.passing(inner, Turns(rs, os)), Top(Nil, entry.head, Nil)) {
+                            None => None,
+                            Some(pass) => input_file(word_ports(typed_ids(outputs)), os).map(λ (out: File) =>
+                                Top(saved.places ++ into_all(rs) ++ into_all(os) ++ mark_slots(pass.places), out, saved.frame)),
+                        },
                     },
                 },
             },
@@ -1168,7 +1269,7 @@ fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, p
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
         Leaf(is) => top_instrs(cx, st, is, leaf_afters(is, k)),
-        Seq(first, rest) => match plan_top(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), st, first,
+        Seq(first, rest) => match plan_top(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), st, first,
                 plan_after(k, plan_reads(rest))) {
             None => None,
             Some(done) => plan_top(cx, done, rest, k),
@@ -1179,13 +1280,14 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
             None => top_whole(cx, st, b, k),
         },
         Call(_, _, _) => top_whole(cx, st, b, k),
-        Loop(inputs, parameters, inner, exit, next, outputs) => match top_whole(cx, st, b, k) {
+        Loop(inputs, parameters, inner, outputs) => match top_whole(cx, st, b, k) {
             Some(done) => Some(done),
-            None => top_loop(cx, λ (pcx: PlanCx) (t: Top) => plan_top(pcx, t, inner, plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))), st, inputs,
-                parameters, inner, exit, next, outputs, k),
+            None => top_loop(cx, λ (pcx: PlanCx) (t: Top) => plan_top(pcx, t, inner, NatMap::empty()), st, inputs, parameters, inner, outputs, k),
         },
         Sys(_) => top_whole(cx, st, b, k),
         Exit(_) => top_whole(cx, st, b, k),
+        Again(_) => top_whole(cx, st, b, k),
+        Leave(_) => top_whole(cx, st, b, k),
     }
 }
 
@@ -1255,7 +1357,7 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil);
+                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil, None);
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),
@@ -1284,9 +1386,11 @@ fn Body::loops(self body: Body) → Bool {
         Seq(first, rest) => first.loops() || rest.loops(),
         Branch(_, yes, no) => yes.loops() || no.loops(),
         Call(_, _, _) => False,
-        Loop(_, _, _, _, _, _) => True,
+        Loop(_, _, _, _) => True,
         Sys(_) => False,
         Exit(_) => False,
+        Again(_) => False,
+        Leave(_) => False,
     }
 }
 

@@ -150,37 +150,37 @@ theorem SysCall::run_canonical(self call: SysCall, blocks: Blocks, c: Config, ca
 
 theorem loop_pass_canonical(step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → c.memory.Canonical() → RanAll<Config>(canonical_config, step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
     each: (state: List<Value>) → (m: Heap) → (io: Io) → m.Canonical() → RanAll<Ended>(canonical_ended, later(state, m, io))):
     (state: List<Value>) → (m: Heap) → (io: Io) → m.Canonical() →
-    RanAll<Ended>(canonical_ended, loop_pass(step, parameters, exit, next, fuel, later, state, m, io)) {
+    RanAll<Ended>(canonical_ended, loop_pass(step, parameters, ends, fuel, later, state, m, io)) {
     λ state m io canonical => ran_all_of_any(canonical_ended, λ l =>
         ran_all_then(canonical_config, canonical_ended, steps(fuel, Config(l, m, io), canonical), λ after h =>
-            ran_all_of_any(canonical_ended, λ more => match after.locals.words(1, exit).head_bit() {
-                False => each(more, after.memory, after.io, h),
-                True => h,
-            })))
+            ran_all_of_any(canonical_ended, λ t => ran_all_of_any(canonical_ended, λ more => match t.again {
+                True => each(more, after.memory, after.io, h),
+                False => h,
+            }))))
 }
 
 theorem loop_later_canonical(step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → c.memory.Canonical() → RanAll<Config>(canonical_config, step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) → m.Canonical() →
-    RanAll<Ended>(canonical_ended, loop_later(step, parameters, exit, next, fuel, state, m, io)) {
+    RanAll<Ended>(canonical_ended, loop_later(step, parameters, ends, fuel, state, m, io)) {
     match fuel {
         Zero => λ state m io canonical => trivial,
-        Succ(rest) => loop_pass_canonical(step, steps, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest),
-            loop_later_canonical(step, steps, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass_canonical(step, steps, parameters, ends, rest, loop_later(step, parameters, ends, rest),
+            loop_later_canonical(step, steps, parameters, ends, rest)),
     }
 }
 
 theorem loop_run_canonical(step: Nat → Config → Ran<Config>,
     steps: (n: Nat) → (c: Config) → c.memory.Canonical() → RanAll<Config>(canonical_config, step(n, c)),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat):
     (state: List<Value>) → (m: Heap) → (io: Io) → m.Canonical() →
-    RanAll<Ended>(canonical_ended, loop_run(step, parameters, exit, next, fuel, state, m, io)) {
-    loop_pass_canonical(step, steps, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel),
-        loop_later_canonical(step, steps, parameters, exit, next, fuel))
+    RanAll<Ended>(canonical_ended, loop_run(step, parameters, ends, fuel, state, m, io)) {
+    loop_pass_canonical(step, steps, parameters, ends, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later_canonical(step, steps, parameters, ends, fuel))
 }
 
 theorem Body::run_canonical(self body: Body, blocks: Blocks, calls: Calls(), keeps: KeepsCanonical(calls)):
@@ -196,13 +196,15 @@ theorem Body::run_canonical(self body: Body, blocks: Blocks, calls: Calls(), kee
         Call(callee, _, _) => λ fuel c canonical => ran_all_of_any(canonical_config, λ args =>
             ran_all_then(canonical_answer, canonical_config, keeps(callee, args, c.memory, c.io, canonical),
                 λ answer h => ran_all_of_any(canonical_config, λ l => h))),
-        Loop(_, parameters, inner, exit, next, _) => λ fuel c canonical =>
+        Loop(_, parameters, inner, _) => λ fuel c canonical =>
             ran_all_of_any(canonical_config, λ state => ran_all_then(canonical_ended, canonical_config,
                 loop_run_canonical(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ n pass h => inner.run_canonical(blocks, calls, keeps, n, pass, h),
-                    parameters, exit, next, fuel, state, c.memory, c.io, canonical),
+                    parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io, canonical),
                 λ end h => ran_all_of_any(canonical_config, λ l => h))),
         Sys(call) => λ fuel c canonical => call.run_canonical(blocks, c, canonical),
         Exit(_) => λ fuel c canonical => trivial,
+        Again(_) => λ fuel c canonical => canonical,
+        Leave(_) => λ fuel c canonical => canonical,
     }
 }
 

@@ -142,15 +142,14 @@ theorem after_arms_refused(): Seq(Branch(0, Leaf([Compute(Const(64, 1, 1))]), Le
 fn countdown() → Routine {
     Routine([word_id(0)],
         Loop([word_id(0)], [word_id(1)],
-            Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), 5, [word_id(3)],
-            [word_id(6)]),
+            Seq(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), Branch(5, Leave([word_id(3)]), Again([word_id(3)]))), [word_id(6)]),
         [word_id(6)])
 }
 
 fn countdown_program() → Program { Program([countdown()]) }
 
-// The state in RCX, then the pass's nodes.
-fn countdown_places() → List<Place> { into([Rcx, Rax, Rdx, Rax, Rsi]) }
+// The state in RCX, the output too, then the pass's nodes.
+fn countdown_places() → List<Place> { into([Rcx, Rcx, Rax, Rdx, Rax, Rsi]) }
 
 theorem countdown_lowers(): lowers(countdown_program(), countdown_places()) = True { refl }
 
@@ -167,7 +166,7 @@ theorem countdown_meets_done<M>(program: Prog, lowered: countdown_program().lowe
 // The same loop with the next state placed in the state's register, so the
 // pass's end moves nothing (every export's loop): the exit bit's test and a
 // jump forward out where it is set, else the one jump back to the head.
-fn countdown_straight_places() → List<Place> { into([Rcx, Rax, Rcx, Rax, Rsi]) }
+fn countdown_straight_places() → List<Place> { into([Rcx, Rcx, Rax, Rcx, Rax, Rsi]) }
 
 theorem countdown_straight_lowers(): lowers(countdown_program(), countdown_straight_places()) = True { refl }
 
@@ -186,8 +185,7 @@ theorem countdown_straight_meets_done<M>(program: Prog, lowered: countdown_progr
 fn countdown_reusing() → Routine {
     Routine([word_id(0)],
         Loop([word_id(0)], [word_id(1)],
-            Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), 5, [word_id(3)],
-            [word_id(3)]),
+            Seq(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), Branch(5, Leave([word_id(3)]), Again([word_id(3)]))), [word_id(3)]),
         [word_id(3)])
 }
 
@@ -488,9 +486,8 @@ theorem rtl_meets<M>(program: Prog, lowered: rtl_program().lower(rtl_places()) =
 fn writer() → Routine {
     Routine([ref_id(0)],
         Loop([ref_id(0)], [ref_id(10)],
-            Seq(Leaf([Compute(Const(64, 11, 1)), Compute(Const(64, 12, 1))]),
-                Seq(Sys(Write(11, 10, 12, 13)), Leaf([Compute(Const(64, 14, 0)), Compute(Const(64, 15, 1)), Compute(Equal(64, 16, 14, 15))]))),
-            16, [ref_id(10)], [ref_id(20)]),
+            Seq(Seq(Leaf([Compute(Const(64, 11, 1)), Compute(Const(64, 12, 1))]),
+                Seq(Sys(Write(11, 10, 12, 13)), Leaf([Compute(Const(64, 14, 0)), Compute(Const(64, 15, 1)), Compute(Equal(64, 16, 14, 15))]))), Branch(16, Leave([ref_id(10)]), Again([ref_id(10)]))), [ref_id(20)]),
         [])
 }
 

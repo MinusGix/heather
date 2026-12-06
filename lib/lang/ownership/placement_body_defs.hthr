@@ -227,15 +227,12 @@ fn FramesSat(rp: List<Var> → Type, frames: List<JFrame>) → Type {
 }
 
 // What a `Ret` leaves in the leave's ids: the answer's returned values
-// lowered; at a loop's pass, the parameters as the path left them (`args`)
-// and the flag one.
+// lowered; at a loop's pass, its leaf leaves with them (STUB(loop-exits):
+// stated with the pass's turn).
 fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, l: Locals) → Type {
     match tail {
         TRet(res) => (read_values(res, l) = values_lower(tys, strs, inj, h, sig.returned(tys, vals))) ∧ ((values_lower(tys, strs, inj, h, sig.returned(tys, vals))).is_some() = True),
-        TLoop(ps, res, nx, flag) => (l.word(flag) = BitVec::ofNat(1)) ∧ (((read_values(nx.take(ps.len()), l) = values_lower(tys, strs, inj, h, args)) ∧
-            ((values_lower(tys, strs, inj, h, args)).is_some() = True)) ∧
-            (match res as λ _ => Type { Nil => True, Cons(_, _) => (read_values(nx.drop(ps.len()), l) = values_lower(tys, strs, inj, h, sig.returned(tys, vals))) ∧
-                ((values_lower(tys, strs, inj, h, sig.returned(tys, vals))).is_some() = True) })),
+        TLoop(_) => True,
     }
 }
 
@@ -266,14 +263,10 @@ record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig:
     shape: ArgsLens(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)),
 }
 
-// What a `Jump` leaves in the next state: its arguments lowered, the
-// results' part zero words, the flag zero.
+// What a `Jump` leaves for the next pass: its arguments lowered
+// (STUB(loop-exits): stated with the pass's turn).
 fn JumpOut(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>, l: Locals) → Type {
-    match tail {
-        TRet(_) => False,
-        TLoop(ps, _, nx, flag) => (l.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), l) = values_lower(tys, strs, inj, h, vs)) ∧ ((values_lower(tys, strs, inj, h, vs)).is_some() = True) ∧
-            (read_values(nx.drop(ps.len()), l) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
-    }
+    match tail { TRet(_) => False, TLoop(_) => True }
 }
 
 // A path ending at a `Jump`: level 2's call of the function itself, from

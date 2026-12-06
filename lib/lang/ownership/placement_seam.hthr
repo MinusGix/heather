@@ -934,10 +934,10 @@ fn StageTest(tys: Nat → Type, strs: Strs(tys), blocks: Blocks) → Type {
             (StageRel(tys, strs, inj, blocks, act, e, m, c2, next + 1) ∧ Locals::Agree(c.locals, c2.locals, next))))
 }
 
-// The ids a path's end writes: the results', or the next state's and the
-// flag.
+// The ids a path's end writes: the results'; a loop's pass's leaf binds
+// none (it goes on or leaves with the ids it names).
 fn Leave::ids(self t: Leave) → List<Nat> {
-    match t { TRet(res) => res.map(λ (x: Typed) => x.id), TLoop(_, _, nx, flag) => nx.map(λ (x: Typed) => x.id) ++ [flag] }
+    match t { TRet(res) => res.map(λ (x: Typed) => x.id), TLoop(_) => Nil }
 }
 
 // No slot of the environment is among them.
@@ -954,8 +954,8 @@ record LeaveOk(t: Leave, e: PEnv, next: Nat) {
 }
 
 // A `Ret`'s leaf: the results' ids read the values its slots read; a loop's
-// pass reads, at the next state, the parameters as the path leaves them,
-// then the results where the state carries them, and the flag is one.
+// pass leaves with the parameters as the path leaves them where it keeps
+// them, else with the values.
 fn StageRet(blocks: Blocks) → Type {
     (tail: Leave) → (vals, cur: List<Typed>) → (e: PEnv) → (next: Nat) → (code: bytes_level::Body) → tail.ret(vals, cur, next) = Some(code) →
         LeaveOk(tail, e, next) → ((x: Typed) → Mem(x, vals ++ cur) → (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids)))) →
@@ -963,25 +963,17 @@ fn StageRet(blocks: Blocks) → Type {
         (match code as λ _ => Type {
             Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
                 TRet(res) => read_values(res, c2.locals) = read_values(vals, c.locals),
-                TLoop(ps, res, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(cur, c.locals)) ∧
-                    (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), c2.locals) = read_values(vals, c.locals) })),
+                TLoop(_) => False,
             })))),
+            bytes_level::Leave(done) => match tail as λ _ => Type { TRet(_) => False, TLoop(kept) => done = (match kept { True => cur, False => vals }) },
             _ => False,
         })
 }
 
-// A `Jump`'s leaf: the next state is its arguments, the results' part zero
-// words, the flag zero.
+// A `Jump`'s leaf: the pass goes on with its arguments.
 fn StageJump(blocks: Blocks) → Type {
     (tail: Leave) → (vals: List<Typed>) → (e: PEnv) → (next: Nat) → (code: bytes_level::Body) → tail.jump(vals, next) = Some(code) →
         LeaveOk(tail, e, next) → ((x: Typed) → Mem(x, vals) → (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids)))) →
         (c: Config) → (read_values(vals, c.locals)).is_some() = True →
-        (match code as λ _ => Type {
-            Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
-                TRet(_) => False,
-                TLoop(ps, _, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(vals, c.locals)) ∧
-                    (read_values(nx.drop(ps.len()), c2.locals) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
-            })))),
-            _ => False,
-        })
+        (match code as λ _ => Type { Again(next_ids) => match tail as λ _ => Type { TRet(_) => False, TLoop(_) => next_ids = vals }, _ => False })
 }

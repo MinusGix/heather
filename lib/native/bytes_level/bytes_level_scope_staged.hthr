@@ -30,9 +30,9 @@ theorem Body::fresh_branch_of(condition: Nat, yes, no: Body, used, after_yes, af
     by cs_grind()
 }
 
-theorem Body::fresh_loop_of(inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, used, start, inside: List<Nat>,
+theorem Body::fresh_loop_of(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, used, start, inside: List<Nat>,
     opened: fresh_ids([], typed_ids(parameters)) = Some(start), pass: inner.fresh(start) = Some(inside), out: Option<List<Nat>>,
-    closed: fresh_ids(inside ++ used, typed_ids(outputs)) = out): Body::Loop(inputs, parameters, inner, exit, next, outputs).fresh(used) = out {
+    closed: fresh_ids(inside ++ used, typed_ids(outputs)) = out): Body::Loop(inputs, parameters, inner, outputs).fresh(used) = out {
     by cs_grind()
 }
 
