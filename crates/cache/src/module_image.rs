@@ -453,12 +453,18 @@ impl From<std::io::Error> for ModuleCacheError {
 /// growing without bound on a filesystem that has filled before
 /// (issues/showcase-harness.md). The budget is what that history costs.
 pub const DEFAULT_RETAIN_BYTES: u64 = 4 << 30;
+/// Minimum wall-clock interval between directory-wide retention sweeps on a
+/// default-budget store. Avoids scanning tens of thousands of `.hmi`/`.latest`
+/// files on every single module publish while keeping disk growth bounded.
+const DEFAULT_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+const SWEEP_STAMP: &str = ".sweep-stamp";
 
 #[derive(Clone)]
 pub struct ModuleImageCache {
     dir: PathBuf,
     limits: ModuleImageLimits,
     retain_bytes: u64,
+    sweep_interval: std::time::Duration,
 }
 
 impl ModuleImageCache {
@@ -467,6 +473,7 @@ impl ModuleImageCache {
             dir: cache_dir.join("modules-v1"),
             limits: ModuleImageLimits::default(),
             retain_bytes: DEFAULT_RETAIN_BYTES,
+            sweep_interval: DEFAULT_SWEEP_INTERVAL,
         }
     }
 
@@ -475,13 +482,16 @@ impl ModuleImageCache {
             dir: cache_dir.join("modules-v1"),
             limits,
             retain_bytes: DEFAULT_RETAIN_BYTES,
+            sweep_interval: DEFAULT_SWEEP_INTERVAL,
         }
     }
 
     /// The retention budget, for a caller that wants a smaller store (or a
     /// test that wants to see eviction happen without writing 4 GiB).
+    /// Disables the sweep throttle so eviction runs on every publish.
     pub fn with_retention(mut self, retain_bytes: u64) -> Self {
         self.retain_bytes = retain_bytes;
+        self.sweep_interval = std::time::Duration::ZERO;
         self
     }
 
@@ -506,34 +516,51 @@ impl ModuleImageCache {
     /// reading an image renews it, a run's own images go only once the store
     /// has taken in a whole budget's worth of newer ones while it ran.
     fn sweep(&self) {
+        if !self.sweep_interval.is_zero() {
+            let stamp = self.dir.join(SWEEP_STAMP);
+            let now = std::time::SystemTime::now();
+            if let Ok(meta) = std::fs::metadata(&stamp)
+                && let Ok(mtime) = meta.modified()
+                && now.duration_since(mtime).is_ok_and(|age| age < self.sweep_interval)
+            {
+                return;
+            }
+            // Touch the stamp before scanning so concurrent module publishers
+            // do not stampede into parallel full-directory sweeps.
+            let _ = std::fs::write(&stamp, b"");
+        }
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
-        let mut pinned: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut latest_paths: Vec<PathBuf> = Vec::new();
         let mut images: Vec<(std::time::SystemTime, u64, PathBuf, String)> = Vec::new();
+        let mut total: u64 = 0;
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
-                continue;
-            };
             match path.extension().and_then(|e| e.to_str()) {
-                Some("latest") => {
-                    if let Ok(bytes) = std::fs::read(&path) {
-                        if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
-                            pinned.insert(hex(&key));
-                        }
-                    }
-                }
+                Some("latest") => latest_paths.push(path),
                 Some("hmi") => {
-                    if let Ok(meta) = entry.metadata() {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string)
+                        && let Ok(meta) = entry.metadata()
+                    {
+                        let len = meta.len();
+                        total = total.saturating_add(len);
                         let when = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                        images.push((when, meta.len(), path, stem));
+                        images.push((when, len, path, stem));
                     }
                 }
                 _ => {}
             }
         }
-        let mut total: u64 = images.iter().map(|(_, len, _, _)| *len).sum();
         if total <= self.retain_bytes {
             return;
+        }
+        // Only read `.latest` pointers when eviction is actually needed.
+        let mut pinned: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(latest_paths.len());
+        for path in latest_paths {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
+                    pinned.insert(hex(&key));
+                }
+            }
         }
         // Oldest first; a pinned image is skipped rather than counted out, so
         // a store whose pointers alone exceed the budget shrinks to them and
@@ -757,11 +784,14 @@ impl ModuleImageCache {
         // Renew it for the sweep, which evicts the least recently used
         // first. Best-effort: a store this process cannot retime still
         // reads, and is swept by publication time as before.
+        let file_len = file.metadata().ok().map(|m| m.len());
         let _ = file.set_modified(std::time::SystemTime::now());
         let max_file = self.limits.max_bytes.saturating_add(HEADER + CHECKSUM);
         // A metadata preflight alone has a TOCTOU hole: the file can grow
         // before the read. Cap the read itself and reject the sentinel byte.
-        let mut bytes = Vec::new();
+        let init_cap = file_len
+            .map_or(0, |n| (n as usize).min(max_file).saturating_add(1));
+        let mut bytes = Vec::with_capacity(init_cap);
         file.take(max_file.saturating_add(1) as u64)
             .read_to_end(&mut bytes)?;
         if bytes.len() > max_file {

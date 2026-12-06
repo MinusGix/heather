@@ -19,7 +19,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use heather_cache::merkle::{self, Hash};
+use heather_cache::merkle::{self, DigestMemo, Hash, PrefixSlot};
 use heather_cache::module_image::{
     ImageFreshness, ImageRefusal, LoadedModule, ModuleCacheKey, ModuleImageCache, SemanticsIdentity, SourceKey,
     WorldRecord, WorldReference,
@@ -162,19 +162,112 @@ enum Relocation {
     Moved { delta: ModuleDelta, warnings: Vec<Warning>, lookups: Vec<String> },
 }
 
-struct MerkleHasher<'a>(&'a [Option<Hash>]);
+/// Lazily-materialized Merkle hashes over one world's Ψ: avoids hashing all
+/// tens of thousands of bindings across every replayed module up front,
+/// computing only the bindings actually referenced by non-inert registries,
+/// looked-up names, or direct dependency references.
+struct WorldMerkle {
+    psi: GlobalCtx,
+    /// Sorted Ψ positions of declared assumptions (empty for axiom-free worlds).
+    assumptions: Vec<usize>,
+    slots: Vec<PrefixSlot>,
+    digests: DigestMemo,
+}
+
+impl WorldMerkle {
+    #[inline]
+    fn is_assumption_in(assumptions: &[usize], idx: usize) -> bool {
+        !assumptions.is_empty() && assumptions.binary_search(&idx).is_ok()
+    }
+
+    fn ensure(&mut self, at: usize) -> Option<Hash> {
+        let assumptions = &self.assumptions;
+        let is_a = |idx: usize| Self::is_assumption_in(assumptions, idx);
+        merkle::ensure_index_lazy(&self.psi, &mut self.slots, at, &mut self.digests, &is_a)
+    }
+
+    fn ensure_range(&mut self, range: Range<usize>) {
+        let seeds: Vec<usize> = range
+            .filter(|&i| i < self.slots.len() && self.slots[i] == PrefixSlot::Uncomputed)
+            .collect();
+        if !seeds.is_empty() {
+            let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+            let assumptions = &self.assumptions;
+            let is_a = |idx: usize| Self::is_assumption_in(assumptions, idx);
+            merkle::materialize_slots(&self.psi, &mut self.slots, seeds, &mut self.digests, &is_a);
+        }
+    }
+}
+
+struct MerkleHasher<'a>(&'a mut WorldMerkle);
 
 impl WorldHasher for MerkleHasher<'_> {
     fn binding(&mut self, abs: usize) -> Option<[u8; 32]> {
-        *self.0.get(abs)?
+        self.0.ensure(abs)
     }
 
     fn ty(&mut self, scope: usize, t: &Type) -> Option<[u8; 32]> {
-        merkle::type_hash(self.0, u32::try_from(scope).ok()?, t)
+        let len = u32::try_from(scope).ok()?;
+        let assumptions = &self.0.assumptions;
+        let is_a = |idx: usize| WorldMerkle::is_assumption_in(assumptions, idx);
+        merkle::type_hash_lazy(&self.0.psi, &mut self.0.slots, len, t, &mut self.0.digests, &is_a)
     }
 
     fn tm(&mut self, scope: usize, t: &Term) -> Option<[u8; 32]> {
-        merkle::term_hash(self.0, u32::try_from(scope).ok()?, t)
+        let len = u32::try_from(scope).ok()?;
+        let assumptions = &self.0.assumptions;
+        let is_a = |idx: usize| WorldMerkle::is_assumption_in(assumptions, idx);
+        merkle::term_hash_lazy(&self.0.psi, &mut self.0.slots, len, t, &mut self.0.digests, &is_a)
+    }
+}
+
+/// [`WorldHasher`] for an off-spine module whose registry payloads address
+/// bindings in the module's own canonical order (`own_to_canon` maps each own
+/// position to its position in `merkle`).
+struct MappedMerkleHasher<'a> {
+    merkle: &'a mut WorldMerkle,
+    own_to_canon: &'a [usize],
+    own_slots: Vec<PrefixSlot>,
+}
+
+impl<'a> MappedMerkleHasher<'a> {
+    fn new(merkle: &'a mut WorldMerkle, own_to_canon: &'a [usize]) -> Self {
+        let own_slots = own_to_canon
+            .iter()
+            .map(|&c| merkle.slots.get(c).copied().unwrap_or(PrefixSlot::Poison))
+            .collect();
+        Self { merkle, own_to_canon, own_slots }
+    }
+}
+
+impl WorldHasher for MappedMerkleHasher<'_> {
+    fn binding(&mut self, abs: usize) -> Option<[u8; 32]> {
+        let &canon_abs = self.own_to_canon.get(abs)?;
+        let h = self.merkle.ensure(canon_abs);
+        if let Some(slot) = self.own_slots.get_mut(abs) {
+            *slot = PrefixSlot::from_option(h);
+        }
+        h
+    }
+
+    fn ty(&mut self, scope: usize, t: &Type) -> Option<[u8; 32]> {
+        let len = u32::try_from(scope).ok()?;
+        let own_to_canon = self.own_to_canon;
+        let merkle = &mut *self.merkle;
+        merkle::type_hash_mapped(&mut self.own_slots, len, t, &mut |own_idx| {
+            let &canon_abs = own_to_canon.get(own_idx)?;
+            merkle.ensure(canon_abs)
+        })
+    }
+
+    fn tm(&mut self, scope: usize, t: &Term) -> Option<[u8; 32]> {
+        let len = u32::try_from(scope).ok()?;
+        let own_to_canon = self.own_to_canon;
+        let merkle = &mut *self.merkle;
+        merkle::term_hash_mapped(&mut self.own_slots, len, t, &mut |own_idx| {
+            let &canon_abs = own_to_canon.get(own_idx)?;
+            merkle.ensure(canon_abs)
+        })
     }
 }
 
@@ -220,8 +313,8 @@ struct Finished {
     /// The digest of [`Self::registry`]'s projection, position-independent,
     /// once taken.
     digest: OnceLock<Option<Hash>>,
-    /// Content hash per binding, once taken; position-independent.
-    hashes: Option<Arc<Vec<Option<Hash>>>>,
+    /// Lazily-materialized content hash per binding, position-independent.
+    hashes: Option<Arc<Vec<PrefixSlot>>>,
     /// Its delta over its canonical world, when held; otherwise the store
     /// has it under [`Self::key`].
     delta: Option<Arc<ModuleDelta>>,
@@ -544,7 +637,7 @@ struct HotModule {
     hmi_stamp: Option<(PathBuf, Option<(std::time::SystemTime, u64)>)>,
     registry: Option<Arc<RegistryPart>>,
     digest: Option<Option<Hash>>,
-    hashes: Option<Arc<Vec<Option<Hash>>>>,
+    hashes: Option<Arc<Vec<PrefixSlot>>>,
     delta: Option<Arc<ModuleDelta>>,
     state: Option<Arc<SemanticImage>>,
     world_record: Option<Arc<WorldRecord>>,
@@ -824,6 +917,10 @@ pub struct SemanticSession {
     /// ([`Self::expect_load`]): what each module still to be checked will
     /// need of the finished ones (`docs/infrastructure/module-dag-design.md` §8).
     load: Option<Load>,
+    /// Pre-scanned `(src_len, written_and_path_imports, tactic_imports)` from
+    /// [`Self::expect_modules`] so `check_module` / `prepare_parallel` avoid
+    /// re-running `written_paths` and `leading_imports` over every module source.
+    scanned_imports: HashMap<String, (usize, Vec<String>, Vec<String>)>,
 }
 
 /// What the modules still to be checked need of the finished ones. A
@@ -918,6 +1015,7 @@ impl SemanticSession {
             hit: None,
             last_world_record: None,
             load: None,
+            scanned_imports: HashMap::new(),
         }
     }
 
@@ -1264,15 +1362,22 @@ impl SemanticSession {
         let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
         let mut seen: HashSet<&str> = HashSet::with_capacity(modules.len());
         let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
+        self.scanned_imports.reserve(modules.len());
         for (i, m) in modules.iter().enumerate() {
-            let mut imps = module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i));
-            for t in tactic_imports(&m.src) {
-                if !imps.contains(&t) {
-                    imps.push(t);
+            let (base_imps, tactics) = scan_module_imports(&m.name, &m.src);
+            let mut imps = base_imps.clone();
+            let common = heather_elab::COMMON_MODULE;
+            if common_at.is_some_and(|c| c < i) && m.name != common && !imps.iter().any(|x| x == common) {
+                imps.push(common.to_string());
+            }
+            for t in &tactics {
+                if !imps.contains(t) {
+                    imps.push(t.clone());
                 }
             }
             imps.retain(|d| seen.contains(d.as_str()));
             imports.push(imps);
+            self.scanned_imports.insert(m.name.clone(), (m.src.len(), base_imps, tactics));
             seen.insert(m.name.as_str());
         }
         self.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
@@ -1593,14 +1698,32 @@ impl SemanticSession {
         if self.base.is_none() {
             self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
-        let mut imports: Vec<String> = match known_imports {
-            Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
-            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
-                .into_iter()
-                .filter(|m| self.done.contains_key(m))
-                .collect(),
+        let cached_scan = self
+            .scanned_imports
+            .remove(&module.name)
+            .filter(|(len, _, _)| *len == module.src.len());
+        let (mut imports, cached_tactics): (Vec<String>, Option<Vec<String>>) = match known_imports {
+            Some(imps) => (
+                imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+                cached_scan.map(|(_, _, t)| t),
+            ),
+            None => {
+                let (mut base_imps, tactics) = match cached_scan {
+                    Some((_, imps, t)) => (imps, t),
+                    None => scan_module_imports(&module.name, &module.src),
+                };
+                let common = heather_elab::COMMON_MODULE;
+                if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
+                    base_imps.push(common.to_string());
+                }
+                base_imps.retain(|m| self.done.contains_key(m));
+                (base_imps, Some(tactics))
+            }
         };
-        let tactics = self.split_tactics(module, &mut imports);
+        let tactics = match cached_tactics {
+            Some(t) => self.split_tactics_from(t, &mut imports),
+            None => self.split_tactics(module, &mut imports),
+        };
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
@@ -1785,11 +1908,15 @@ impl SemanticSession {
         hot: Option<&mut HotCache>,
         worker_kernel_workers: usize,
     ) -> ParallelPlan {
+        let has_tactics = match self.scanned_imports.get(&module.name) {
+            Some((len, _, t)) if *len == module.src.len() => !t.is_empty(),
+            _ => !tactic_imports(&module.src).is_empty(),
+        };
         if self.process_world
             || !self.only.is_empty()
             // A module with tactic-only imports is elaborated over a world
             // wider than its own and moved back (`check_over_tactic_world`).
-            || !tactic_imports(&module.src).is_empty()
+            || has_tactics
             || (self.images_usable
                 && (self.freshness != ImageFreshness::Exact
                     || self.audit.is_some()
@@ -1801,12 +1928,24 @@ impl SemanticSession {
         if self.base.is_none() {
             self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
+        let cached_scan = self
+            .scanned_imports
+            .remove(&module.name)
+            .filter(|(len, _, _)| *len == module.src.len());
         let mut imports: Vec<String> = match known_imports {
             Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
-            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
-                .into_iter()
-                .filter(|m| self.done.contains_key(m))
-                .collect(),
+            None => {
+                let mut base_imps = match cached_scan {
+                    Some((_, imps, _)) => imps,
+                    None => scan_module_imports(&module.name, &module.src).0,
+                };
+                let common = heather_elab::COMMON_MODULE;
+                if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
+                    base_imps.push(common.to_string());
+                }
+                base_imps.retain(|m| self.done.contains_key(m));
+                base_imps
+            }
         };
         imports.sort();
         imports.dedup();
@@ -1999,7 +2138,10 @@ impl SemanticSession {
     /// session has finished, sorted. A tactic-only import is no edge of the
     /// import graph its importers' worlds are built from.
     fn split_tactics(&self, module: &Module, imports: &mut Vec<String>) -> Vec<String> {
-        let tactics = tactic_imports(&module.src);
+        self.split_tactics_from(tactic_imports(&module.src), imports)
+    }
+
+    fn split_tactics_from(&self, tactics: Vec<String>, imports: &mut Vec<String>) -> Vec<String> {
         if tactics.is_empty() {
             return tactics;
         }
@@ -3164,8 +3306,8 @@ impl SemanticSession {
         // image of the same source here (the stale lane) or auditing that
         // move against the elaboration (the exact lane), and for the world
         // record the publication below carries either way.
-        let (world, merkle) = stats::timed(stats::Timer::ImageRelocate, || self.world_view(elab, canon));
-        let view = stats::timed(stats::Timer::ImageRelocate, || observe_world(&world, &merkle, elab, module));
+        let (world, mut merkle) = stats::timed(stats::Timer::ImageRelocate, || self.world_view(elab, canon));
+        let view = stats::timed(stats::Timer::ImageRelocate, || observe_world(&world, &mut merkle, elab, module));
         if view.is_none() && std::env::var_os("HEATHER_RELOCATION_DEBUG").is_some() {
             eprintln!("relocation-debug {}: no world view", module.name);
         }
@@ -3174,7 +3316,7 @@ impl SemanticSession {
             match self.freshness {
                 ImageFreshness::AcceptStale => {
                     match stats::timed(stats::Timer::ImageRelocate, || {
-                        self.relocation(&world, &merkle, elab, module, source, &dependencies, view, false)
+                        self.relocation(&world, &mut merkle, elab, module, source, &dependencies, view, false)
                     }) {
                         Relocation::Moved { delta, warnings, lookups } => match stats::timed(stats::Timer::ImageRecheck, || {
                             elab.replay_module_delta(&delta, &dependencies)
@@ -3187,7 +3329,8 @@ impl SemanticSession {
                                     kind: CacheNoticeKind::Relocated,
                                     error: "registries and the names it wrote unchanged".into(),
                                 });
-                                let record = world_record(&world, &merkle, start, &delta, view, lookups);
+                                let record = world_record(&world, &mut merkle, start, &delta, view, lookups);
+                                save_world_hashes(&mut self.done, &world, &merkle.slots);
                                 let images = self.images.as_ref().expect("usable images have a cache");
                                 if let Err(error) = stats::timed(stats::Timer::ImagePublish, || {
                                     images.publish_world(
@@ -3236,7 +3379,7 @@ impl SemanticSession {
                     }
                 }
                 ImageFreshness::Exact if self.audit.is_some() => {
-                    audited = Some(self.relocation(&world, &merkle, elab, module, source, &dependencies, view, false));
+                    audited = Some(self.relocation(&world, &mut merkle, elab, module, source, &dependencies, view, false));
                 }
                 ImageFreshness::Exact => {}
             }
@@ -3266,9 +3409,10 @@ impl SemanticSession {
                         let warnings = entry.warnings;
                         let record = view.zip(entry.lookups).and_then(|(view, lookups)| {
                             stats::timed(stats::Timer::ImageRelocate, || {
-                                world_record(&world, &merkle, start, &delta, &view, lookups)
+                                world_record(&world, &mut merkle, start, &delta, &view, lookups)
                             })
                         });
+                        save_world_hashes(&mut self.done, &world, &merkle.slots);
                         match stats::timed(stats::Timer::ImagePublish, || {
                             images.publish_world_with_content(
                                 key,
@@ -3331,9 +3475,10 @@ impl SemanticSession {
                         });
                         let record = view.zip(lookups).and_then(|(view, lookups)| {
                             stats::timed(stats::Timer::ImageRelocate, || {
-                                world_record(&world, &merkle, start, &delta, &view, lookups)
+                                world_record(&world, &mut merkle, start, &delta, &view, lookups)
                             })
                         });
+                        save_world_hashes(&mut self.done, &world, &merkle.slots);
                         match stats::timed(stats::Timer::ImagePublish, || {
                             images.publish_world_with_content(
                                 key,
@@ -3479,8 +3624,9 @@ impl SemanticSession {
             self.audit(&module.name, audited, &delta);
         }
         let record = view.zip(lookups).and_then(|(view, lookups)| {
-            stats::timed(stats::Timer::ImageRelocate, || world_record(&world, &merkle, start, &delta, &view, lookups))
+            stats::timed(stats::Timer::ImageRelocate, || world_record(&world, &mut merkle, start, &delta, &view, lookups))
         });
+        save_world_hashes(&mut self.done, &world, &merkle.slots);
         let images = self.images.as_ref().expect("usable images have a cache");
         match stats::timed(stats::Timer::ImagePublish, || {
             images.publish_world_with_content(
@@ -3543,8 +3689,8 @@ impl SemanticSession {
         mut notices: Vec<CacheNotice>,
     ) -> (ModuleOutcome, Option<ModuleDelta>) {
         let start = elab.psi().bindings.len();
-        let (world, merkle) = stats::timed(stats::Timer::ImageRelocate, || self.world_view(elab, canon));
-        let view = stats::timed(stats::Timer::ImageRelocate, || observe_world(&world, &merkle, elab, module));
+        let (world, mut merkle) = stats::timed(stats::Timer::ImageRelocate, || self.world_view(elab, canon));
+        let view = stats::timed(stats::Timer::ImageRelocate, || observe_world(&world, &mut merkle, elab, module));
         let debug = std::env::var_os("HEATHER_RELOCATION_DEBUG").is_some();
         if view.is_none() && debug {
             eprintln!("relocation-debug {}: no world view", module.name);
@@ -3553,7 +3699,7 @@ impl SemanticSession {
         let mut moved = None;
         if let (Some(view), ImageFreshness::AcceptStale) = (&view, self.freshness) {
             match stats::timed(stats::Timer::ImageRelocate, || {
-                self.relocation(&world, &merkle, elab, module, source, &dependencies, view, true)
+                self.relocation(&world, &mut merkle, elab, module, source, &dependencies, view, true)
             }) {
                 Relocation::Moved { delta, warnings, lookups } => match delta.with_warnings(warnings) {
                     Ok(delta) => moved = Some((delta, lookups)),
@@ -3644,8 +3790,9 @@ impl SemanticSession {
         let identifiers = source_identifiers(&module.src);
         let lookups: Vec<String> = lookups.into_iter().filter(|l| !identifiers.contains(l)).collect();
         let record = view.and_then(|view| {
-            stats::timed(stats::Timer::ImageRelocate, || world_record(&world, &merkle, start, &delta, &view, lookups))
+            stats::timed(stats::Timer::ImageRelocate, || world_record(&world, &mut merkle, start, &delta, &view, lookups))
         });
+        save_world_hashes(&mut self.done, &world, &merkle.slots);
         // An image holding moved declarations is not this build's
         // elaboration of them, and says so: the exact lane does not replay it.
         let semantics = if replayed_items > 0 { SemanticsIdentity::relocated() } else { SemanticsIdentity::current() };
@@ -3673,10 +3820,11 @@ impl SemanticSession {
     }
 
     /// The world under a module whose world is `canon`, as the early cutoff
-    /// reads it: its modules with their registry contributions, and a
-    /// content hash per binding. Hashes and digests are position-independent,
-    /// so each module's are taken once and reused in every world.
-    fn world_view(&mut self, elab: &Elaborator, canon: &Canon) -> (Vec<WorldModule>, Vec<Option<Hash>>) {
+    /// reads it: its modules with their registry contributions, and a lazily-
+    /// materialized content hash per binding. Hashes and digests are
+    /// position-independent, so each module's are computed on demand and reused
+    /// in every world.
+    fn world_view(&mut self, elab: &Elaborator, canon: &Canon) -> (Vec<WorldModule>, WorldMerkle) {
         let psi = elab.psi();
         let base = self.base.as_mut().expect("base");
         let base_len = base.len;
@@ -3690,14 +3838,15 @@ impl SemanticSession {
                 h
             }
         };
-        let mut merkle: Vec<Option<Hash>> = Vec::with_capacity(psi.bindings.len());
-        merkle.extend(base_hashes.iter().copied());
+        let mut slots: Vec<PrefixSlot> = Vec::with_capacity(psi.bindings.len());
+        slots.extend(base_hashes.iter().copied().map(PrefixSlot::from_option));
         let mut world = Vec::with_capacity(canon.order.len() + 1);
+        let mut module_ranges: HashMap<&str, Range<usize>> = HashMap::with_capacity(canon.order.len());
         if base_len > 0 {
             world.push(WorldModule::new(BASE_MODULE.into(), 0..base_len, None));
         }
         for m in canon.order.iter() {
-            let at = merkle.len();
+            let at = slots.len();
             if self.done[m].registry.is_none()
                 && let Ok((delta, _)) = self.canonical_delta(elab, m)
             {
@@ -3706,17 +3855,16 @@ impl SemanticSession {
                     f.registry = Some(reg);
                 }
             }
-            let f = self.done.get_mut(m).expect("finished");
+            let f = self.done.get(m).expect("finished");
             match &f.hashes {
-                Some(h) => merkle.extend(h.iter().copied()),
-                None => {
-                    hash_bindings(elab, psi, at..at + f.len, &mut merkle);
-                    f.hashes = Some(Arc::new(merkle[at..].to_vec()));
-                }
+                Some(h) => slots.extend(h.iter().copied()),
+                None => slots.resize(at + f.len, PrefixSlot::Uncomputed),
             }
+            let range = at..at + f.len;
+            module_ranges.insert(m.as_str(), range.clone());
             let wm = WorldModule::new(
                 m.clone(),
-                at..at + f.len,
+                range,
                 f.registry.clone().or_else(|| Some(Arc::new(RegistryPart::unknown()))),
             );
             if let Some(d) = f.digest.get() {
@@ -3724,15 +3872,17 @@ impl SemanticSession {
             }
             world.push(wm);
         }
+        let mut merkle = WorldMerkle {
+            psi: psi.clone(),
+            assumptions: elab.assumption_indices(),
+            slots,
+            digests: DigestMemo::default(),
+        };
         // Digests taken here are kept for the next world. A registry part
         // names bindings by where they sit in its module's own canonical
         // world, so its digest is taken over that world's hashes: this
         // world's when the module's world is a prefix of it, and otherwise
-        // the same per-module hashes laid out in the module's order. Taken
-        // over this world's positions regardless, the digest would depend on
-        // which world first asked for it, and a process that met the module
-        // in another world would refuse every move over it
-        // (`issues/registry-digest-taken-in-observer-coordinates.md`).
+        // mapped from the module's canonical order into `merkle` on demand.
         let lead = usize::from(base_len > 0);
         for (i, wm) in world.iter().enumerate() {
             if let Some(f) = self.done.get(&wm.name)
@@ -3741,22 +3891,30 @@ impl SemanticSession {
             {
                 let own = &f.canon.order;
                 let digest = if i == own.len() + lead && own.iter().eq(canon.order[..own.len()].iter()) {
-                    wm.registry_digest(&merkle)
+                    wm.registry_digest(&mut merkle)
                 } else {
-                    let mut canonical: Vec<Option<Hash>> = base_hashes.iter().copied().collect();
+                    let mut own_to_canon: Vec<usize> = (0..base_len).collect();
                     let mut known = true;
                     for m in own.iter().chain(std::iter::once(&wm.name)) {
-                        match self.done.get(m).and_then(|f| f.hashes.as_ref()) {
-                            Some(h) => canonical.extend(h.iter().copied()),
-                            None => known = false,
+                        match module_ranges.get(m.as_str()) {
+                            Some(r) => own_to_canon.extend(r.clone()),
+                            None => {
+                                known = false;
+                                break;
+                            }
                         }
                     }
-                    if known { wm.registry_digest(&canonical) } else { None }
+                    if known {
+                        wm.registry_digest_mapped(&mut merkle, &own_to_canon)
+                    } else {
+                        None
+                    }
                 };
                 let _ = wm.digest.set(digest);
                 let _ = f.digest.set(digest);
             }
         }
+        save_world_hashes(&mut self.done, &world, &merkle.slots);
         (world, merkle)
     }
 
@@ -3770,7 +3928,7 @@ impl SemanticSession {
     fn relocation(
         &self,
         world: &[WorldModule],
-        merkle: &[Option<Hash>],
+        merkle: &mut WorldMerkle,
         elab: &Elaborator,
         module: &Module,
         source: SourceKey,
@@ -4044,7 +4202,7 @@ pub struct PreparedModule {
     start: usize,
     image: SemanticImage,
     images: Option<ModuleImageCache>,
-    world_view: Option<(Vec<WorldModule>, Vec<Option<Hash>>)>,
+    world_view: Option<(Vec<WorldModule>, WorldMerkle)>,
     hot_previous: Option<HotPrevious>,
     shared_deltas: Option<Arc<SharedDeltaCache>>,
 }
@@ -4112,7 +4270,7 @@ fn replay_key_for_deps(
 
 impl PreparedModule {
     /// Execute this module check on the current (worker) thread.
-    pub fn execute(self, collect_timings: bool) -> CompletedModule {
+    pub fn execute(mut self, collect_timings: bool) -> CompletedModule {
         let mark = stats::collect_worker_start(collect_timings);
         let (outcome, delta, state, hit, world_record, was_hit, replayed_items) = {
             let _module = stats::scope(stats::ScopeKind::Module, &self.module.name, "");
@@ -4219,7 +4377,7 @@ impl PreparedModule {
                 if let Some(res) = replayed_result {
                     res
                 } else {
-                    let view = self.world_view.as_ref().and_then(|(w, m)| {
+                    let view = self.world_view.as_mut().and_then(|(w, m)| {
                         stats::timed(stats::Timer::ImageRelocate, || observe_world(w, m, &elab, &self.module))
                     });
                     let shared_key = SharedDeltaKey {
@@ -4242,7 +4400,7 @@ impl PreparedModule {
                                     elab.take_warnings();
                                     let warnings = entry.warnings;
                                     let state = Some(elab.semantic_image());
-                                    let record = self.world_view.as_ref().zip(view.as_ref().zip(entry.lookups)).and_then(
+                                    let record = self.world_view.as_mut().zip(view.as_ref().zip(entry.lookups)).and_then(
                                         |((w, m), (view, lookups))| {
                                             stats::timed(stats::Timer::ImageRelocate, || {
                                                 world_record(w, m, self.start, &delta, view, lookups)
@@ -4320,7 +4478,7 @@ impl PreparedModule {
                                         lookups: lookups.clone(),
                                     });
                                     let state = Some(elab.semantic_image());
-                                    let record = self.world_view.as_ref().zip(view.as_ref().zip(lookups)).and_then(
+                                    let record = self.world_view.as_mut().zip(view.as_ref().zip(lookups)).and_then(
                                         |((w, m), (view, lookups))| {
                                             stats::timed(stats::Timer::ImageRelocate, || {
                                                 world_record(w, m, self.start, &delta, view, lookups)
@@ -4458,7 +4616,7 @@ impl PreparedModule {
                                 });
                             }
                             let state = Some(elab.semantic_image());
-                            let record = self.world_view.as_ref().zip(view.zip(lookups)).and_then(|((w, m), (view, lookups))| {
+                            let record = self.world_view.as_mut().zip(view.zip(lookups)).and_then(|((w, m), (view, lookups))| {
                                 stats::timed(stats::Timer::ImageRelocate, || {
                                     world_record(w, m, self.start, &delta, &view, lookups)
                                 })
@@ -4711,23 +4869,33 @@ impl PreparedModule {
     }
 }
 
+/// Single-pass scan returning `(written_and_path_imports, tactic_imports)`
+/// without running `leading_imports` twice.
+fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
+    let mut imports = Vec::new();
+    let mut tactics = Vec::new();
+    for imp in heather_syntax::leading_imports(src) {
+        if imp.tactic {
+            tactics.push(imp.module);
+        } else if imp.module != heather_elab::PRELUDE_MODULE {
+            imports.push(imp.module);
+        }
+    }
+    for path in heather_syntax::written_paths(src) {
+        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
+            imports.push(path);
+        }
+    }
+    (imports, tactics)
+}
+
 /// The modules module `name` imports: [`written_imports`], plus the common
 /// prelude when `common_earlier` — when the run's order has the common prelude
 /// before this module, which the loader arranges for every module outside
 /// its closure, and the elaborator reads the same way
 /// (issues/std-prelude-facade.md).
 pub fn module_imports(name: &str, src: &str, common_earlier: bool) -> Vec<String> {
-    let mut imports = written_imports(src);
-    let tactics = tactic_imports(src);
-    // The modules its paths name, loaded without an import (§3.8 of
-    // docs/language/modules-design.md). The caller keeps those the run holds
-    // ahead of this module: a path the loader did not load for it (no such
-    // module, or one that imports this one) names none of them.
-    for path in heather_syntax::written_paths(src) {
-        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
-            imports.push(path);
-        }
-    }
+    let (mut imports, _) = scan_module_imports(name, src);
     let common = heather_elab::COMMON_MODULE;
     if common_earlier && name != common && !imports.iter().any(|m| m == common) {
         imports.push(common.to_string());
@@ -4825,6 +4993,29 @@ fn internal_failure(module: &str, why: String) -> ModuleOutcome {
     }
 }
 
+/// Persist any newly-materialized Merkle slots back onto `done[m].hashes`
+/// so later modules in the same session inherit them without re-hashing.
+fn save_world_hashes(done: &mut HashMap<String, Finished>, world: &[WorldModule], slots: &[PrefixSlot]) {
+    for wm in world {
+        if wm.name == BASE_MODULE {
+            continue;
+        }
+        let Some(f) = done.get_mut(&wm.name) else { continue };
+        let slice = &slots[wm.range.clone()];
+        let new_count = slice.iter().filter(|&&s| s != PrefixSlot::Uncomputed).count();
+        if new_count == 0 {
+            continue;
+        }
+        let old_count = f
+            .hashes
+            .as_ref()
+            .map_or(0, |h| h.iter().filter(|&&s| s != PrefixSlot::Uncomputed).count());
+        if new_count > old_count {
+            f.hashes = Some(Arc::new(slice.to_vec()));
+        }
+    }
+}
+
 /// Content hashes for `range` of `psi`, appended to `merkle`, which holds
 /// the hashes of everything before it.
 /// An assumption hashes in its own domain, as in the verdict store: a
@@ -4844,15 +5035,16 @@ fn hash_bindings(elab: &Elaborator, psi: &GlobalCtx, range: Range<usize>, merkle
 /// The registry digest and name digest of the world under `module`
 /// (`docs/infrastructure/module-interface-cutoff-design.md` §2); `None` when some part
 /// of it cannot be hashed, which only ever costs a relocation.
-fn observe_world(world: &[WorldModule], merkle: &[Option<Hash>], elab: &Elaborator, module: &Module) -> Option<WorldView> {
+fn observe_world(world: &[WorldModule], merkle: &mut WorldMerkle, elab: &Elaborator, module: &Module) -> Option<WorldView> {
     let mut registry = Sha256::new();
     registry.update(b"heather/world-registry/1\0");
     for m in world {
         match &m.registry {
             None => {
                 put_str(&mut registry, &m.name);
+                merkle.ensure_range(m.range.clone());
                 for at in m.range.clone() {
-                    registry.update(&merkle[at]?);
+                    registry.update(&merkle.slots[at].to_option()?);
                 }
             }
             Some(part) if part.is_inert() => {}
@@ -4872,7 +5064,7 @@ fn observe_world(world: &[WorldModule], merkle: &[Option<Hash>], elab: &Elaborat
 /// The digest of what the identifiers of `view` and `lookups` resolve to
 /// in its names: every declaration whose last segment is one of them,
 /// with its content hash, and every module named by one.
-fn names_digest(world: &[WorldModule], merkle: &[Option<Hash>], view: &WorldView, lookups: &[String]) -> Option<Hash> {
+fn names_digest(world: &[WorldModule], merkle: &mut WorldMerkle, view: &WorldView, lookups: &[String]) -> Option<Hash> {
     let lookups: BTreeSet<&str> = lookups.iter().map(String::as_str).collect();
     let wanted = |name: &str| view.identifiers.contains(name) || lookups.contains(name);
     let observed = view.names.observations(&wanted);
@@ -4881,7 +5073,7 @@ fn names_digest(world: &[WorldModule], merkle: &[Option<Hash>], view: &WorldView
     names.update(&(observed.bytes.len() as u64).to_le_bytes());
     names.update(&observed.bytes);
     for at in observed.globals {
-        names.update(&(*merkle.get(at)?)?);
+        names.update(&merkle.ensure(at)?);
     }
     // A module name it wrote or looked up is a qualifier it may have
     // resolved.
@@ -4897,7 +5089,7 @@ fn names_digest(world: &[WorldModule], merkle: &[Option<Hash>], view: &WorldView
 /// dependency references by content, and the digests of `view`.
 fn world_record(
     world: &[WorldModule],
-    merkle: &[Option<Hash>],
+    merkle: &mut WorldMerkle,
     base: usize,
     delta: &ModuleDelta,
     view: &WorldView,
@@ -4916,7 +5108,7 @@ fn world_record(
     for at in refs {
         let module = world.partition_point(|m| m.range.end <= at);
         let m = world.get(module).filter(|m| m.range.contains(&at))?;
-        let hash = (*merkle.get(at)?)?;
+        let hash = merkle.ensure(at)?;
         let same = m.index(merkle).get(&hash)?;
         references.push(WorldReference {
             abs: at as u64,
@@ -4941,19 +5133,28 @@ impl WorldModule {
         Self { name, range, registry, digest: OnceLock::new(), index: OnceLock::new() }
     }
 
-    fn registry_digest(&self, merkle: &[Option<Hash>]) -> Option<Hash> {
+    fn registry_digest(&self, merkle: &mut WorldMerkle) -> Option<Hash> {
         *self.digest.get_or_init(|| {
             let projection = self.registry.as_ref()?.projection(&mut MerkleHasher(merkle))?;
             Some(heather_cache::sha256::sha256(&projection))
         })
     }
 
-    fn index(&self, merkle: &[Option<Hash>]) -> &HashMap<Hash, Vec<usize>> {
+    fn registry_digest_mapped(&self, merkle: &mut WorldMerkle, own_to_canon: &[usize]) -> Option<Hash> {
+        *self.digest.get_or_init(|| {
+            let mut hasher = MappedMerkleHasher::new(merkle, own_to_canon);
+            let projection = self.registry.as_ref()?.projection(&mut hasher)?;
+            Some(heather_cache::sha256::sha256(&projection))
+        })
+    }
+
+    fn index(&self, merkle: &mut WorldMerkle) -> &HashMap<Hash, Vec<usize>> {
         self.index.get_or_init(|| {
+            merkle.ensure_range(self.range.clone());
             let mut index: HashMap<Hash, Vec<usize>> = HashMap::new();
             for at in self.range.clone() {
-                if let Some(Some(hash)) = merkle.get(at) {
-                    index.entry(*hash).or_default().push(at);
+                if let Some(hash) = merkle.slots.get(at).copied().and_then(PrefixSlot::to_option) {
+                    index.entry(hash).or_default().push(at);
                 }
             }
             index
@@ -5015,13 +5216,16 @@ impl BuildPlan {
         let common_at = at.get(heather_elab::COMMON_MODULE).copied();
         for (i, m) in modules.iter().enumerate() {
             let common_earlier = common_at.is_some_and(|c| c < i);
-            let mut written: Vec<String> =
-                module_imports(&m.name, &m.src, common_earlier).into_iter().filter(|d| at.get(d).is_some_and(|&j| j < i)).collect();
+            let (mut written, mut tactics) = scan_module_imports(&m.name, &m.src);
+            let common = heather_elab::COMMON_MODULE;
+            if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
+                written.push(common.to_string());
+            }
+            written.retain(|d| at.get(d).is_some_and(|&j| j < i));
             written.sort();
             written.dedup();
             let c = canon_over(&written, &|d| &canon[at[d]].order, &|d| &imports[at[d]]);
-            let mut tactics: Vec<String> =
-                tactic_imports(&m.src).into_iter().filter(|d| at.get(d).is_some_and(|&j| j < i)).collect();
+            tactics.retain(|d| at.get(d).is_some_and(|&j| j < i));
             tactics.sort();
             tactics.dedup();
             let w = (!tactics.is_empty()).then(|| {

@@ -19,7 +19,7 @@
 //! kernel checks before anything is written: that the function places to a
 //! program `q`, that `q.lower_started(ps, 0, budget)` is the program and
 //! start code whose assembly is the literal bytes written (`ps` the plan
-//! `q.plan()` the untrusted evaluator read, written out: the planner is not
+//! `q.plan_short()` the untrusted evaluator read, written out: the planner is not
 //! re-run in the kernel, and the lowering checks every place), and, at
 //! them, the lowering's theorems: `lower_started_runs` (the whole process
 //! from the start code meets the program's meaning or stops spent,
@@ -886,7 +886,14 @@ fn oc_budget() → Nat {{ {budget} }}\n\
 {plans}\
 fn oc_q_opt() → Option<bytes_level::Program> {{ owned_plans::placed_replayed(owned::place_program(oc_ds(), oc_fs()), oc_merge(), oc_plans()) }}\n\
 fn oc_q() → bytes_level::Program {{ oc_q_opt().unwrap_or(bytes_level::Program(Nil)) }}\n\
-fn oc_ps_opt() → Option<List<function_ir_lower::Place>> {{ match oc_q_opt() {{ None => None, Some(q) => q.plan() }} }}\n\
+// Short jumps where every jump to a label reaches it (`Program::plan_short`: laid\n\
+// out twice); an allocating program, lowered at the arena, plans near ones.\n\
+fn oc_ps_opt() → Option<List<function_ir_lower::Place>> {{\n\
+    match oc_q_opt() {{\n\
+        None => None,\n\
+        Some(q) => match q.allocates() {{ True => q.plan(), False => match q.plan_short() {{ None => q.plan(), Some(ps) => Some(ps) }} }},\n\
+    }}\n\
+}}\n\
 fn oc_ps() → List<function_ir_lower::Place> {{ oc_ps_opt().unwrap_or(Nil) }}\n\
 // An allocating program is lowered at the arena (`Program::lower_arena`).\n\
 fn oc_lower(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Prog> {{\n\
