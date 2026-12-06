@@ -894,6 +894,211 @@ theorem loop_ran(blocks: Blocks, calls: Calls(), fuel: Nat, inputs, parameters: 
         lands := sym(Ran::done_inj<Config>(Config(three.witness, end.memory, end.io), after, three.proof.right)))
 }
 
+// A loop's checks, taken apart.
+record LoopChecked(sigs: Nat → Option<Signature>, kinds, bound: List<Typed>, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>) {
+    inputs_had: has_kinds(kinds, inputs) = True,
+    fit: inner.turns_fit(kinds_of(parameters), kinds_of(outputs)) = True,
+    start: List<Typed>,
+    params: bind_kinds([], parameters) = Some(start),
+    end: List<Typed>,
+    body: inner.check(sigs, start) = Some(end),
+    outs: bind_kinds(kinds, outputs) = Some(bound),
+}
+
+theorem loop_checked(sigs: Nat → Option<Signature>, kinds, bound: List<Typed>, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    checked: Body::Loop(inputs, parameters, inner, outputs).check(sigs, kinds) = Some(bound)): LoopChecked(sigs, kinds, bound, inputs, parameters, inner, outputs) {
+    let ok = has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) && inner.turns_fit(kinds_of(parameters), kinds_of(outputs)));
+    let rest: Option<List<Typed>> = match bind_kinds([], parameters) {
+        None => None,
+        Some(start) => match inner.check(sigs, start) { None => None, Some(_) => bind_kinds(kinds, outputs) },
+    };
+    let oks = true_of_some<List<Typed>>(ok, rest, bound, checked);
+    let p1 = Bool::and_true_parts(has_kinds(kinds, inputs), same_kinds(kinds_of(inputs), kinds_of(parameters)) && inner.turns_fit(kinds_of(parameters), kinds_of(outputs)),
+        oks);
+    let p2 = Bool::and_true_parts(same_kinds(kinds_of(inputs), kinds_of(parameters)), inner.turns_fit(kinds_of(parameters), kinds_of(outputs)), p1.right);
+    let first = Option::and_then_some(bind_kinds([], parameters), λ (start: List<Typed>) => match inner.check(sigs, start) {
+            None => None,
+            Some(_) => bind_kinds(kinds, outputs),
+        }, bound, true_some<List<Typed>>(ok, rest, bound, checked));
+    let second = Option::and_then_some(inner.check(sigs, first.witness), λ (_: List<Typed>) => bind_kinds(kinds, outputs), bound, first.proof.right);
+    LoopChecked(inputs_had := p1.left, fit := p2.right, start := first.witness, params := first.proof.left, end := second.witness, body := second.proof.left,
+        outs := second.proof.right)
+}
+
+// A loop's scopes, taken apart.
+record LoopFresh(used, used2: List<Nat>, parameters: List<Typed>, inner: Body, outputs: List<Typed>) {
+    start: List<Nat>,
+    params: fresh_ids([], typed_ids(parameters)) = Some(start),
+    inside: List<Nat>,
+    body: inner.fresh(start) = Some(inside),
+    outs: fresh_ids(inside ++ used, typed_ids(outputs)) = Some(used2),
+}
+
+theorem loop_fresh(used, used2: List<Nat>, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    fresh: Body::Loop(inputs, parameters, inner, outputs).fresh(used) = Some(used2)): LoopFresh(used, used2, parameters, inner, outputs) {
+    let first = Option::and_then_some(fresh_ids([], typed_ids(parameters)), λ (start: List<Nat>) =>
+        inner.fresh(start).and_then(λ (inside: List<Nat>) => fresh_ids(inside ++ used, typed_ids(outputs))), used2, fresh);
+    let second = Option::and_then_some(inner.fresh(first.witness), λ (inside: List<Nat>) => fresh_ids(inside ++ used, typed_ids(outputs)), used2,
+        first.proof.right);
+    LoopFresh(start := first.witness, params := first.proof.left, inside := second.witness, body := second.proof.left, outs := second.proof.right)
+}
+
+// The loop binds its outputs in the scope it is in; its passes' ids are
+// counted bound there too, so no id after it is one a pass bound.
+theorem loop_scopes(c, after: Config, used, used2: List<Nat>, kinds, bound: List<Typed>, outputs: List<Typed>, inside: List<Nat>, words: List<Value>,
+    l: Locals, bind: bind_values(outputs, words, c.locals) = Some(l), fresh: fresh_ids(inside ++ used, typed_ids(outputs)) = Some(used2),
+    checked: bind_kinds(kinds, outputs) = Some(bound), scoped: Scoped(c.locals, used, kinds), lands: after.locals = l):
+    (Scopes(c.locals, after.locals, used, used2, bound) ∧ (read_values(outputs, after.locals) = Some(words))) ∧
+        ((id: Nat) → Mem(id, inside) → Mem(id, used2)) {
+    let grow = λ (id: Nat) (m: Mem(id, used)) => inside.mem_append_r(used, id, m);
+    let wide: Scoped(c.locals, inside ++ used, kinds) = ⟨c.locals.kinded_widen(used, inside ++ used, grow, kinds, scoped.left),
+        c.locals.fresh_widen(used, inside ++ used, grow, scoped.right)⟩;
+    let bs = bind_values_scopes(outputs, words, c.locals, l, inside ++ used, used2, kinds, bound, bind, fresh, checked, wide);
+    ⟨j(sym(lands), λ x _ => Scopes(c.locals, x, used, used2, bound) ∧ (read_values(outputs, x) = Some(words)),
+        ⟨⟨bs.left.left, ⟨λ id back => bs.left.right.left(id, λ m => grow(id, back(m))), λ id m => bs.left.right.right(id, grow(id, m))⟩⟩, bs.right⟩),
+     λ id m => bs.left.right.right(id, inside.mem_append_l(used, id, m))⟩
+}
+
+// What follows a pass: its turn read off the words it ended at, the ids
+// the turn names read, then the passes after it or the end.
+fn pass_after(ends: Valuation() → Option<Turn>, later: List<Value> → Heap → Io → Ran<Ended>, after: Config) → Ran<Ended> {
+    Ran::of(ends(after.locals.words), after.io).then(λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+        match t.again { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }))
+}
+
+// What follows a pass, done: its turn and the words it names; going on,
+// the passes after it done; leaving, the end those words.
+fn AfterDone(later: List<Value> → Heap → Io → Ran<Ended>, after: Config, end: Ended, t: Turn, more: List<Value>) → Type {
+    match t.again { True => later(more, after.memory, after.io) = Done(end), False => end = Ended(more, after.memory, after.io) }
+}
+
+record PassAfter(ends: Valuation() → Option<Turn>, later: List<Value> → Heap → Io → Ran<Ended>, after: Config, end: Ended) {
+    turn: Turn,
+    ended: ends(after.locals.words) = Some(turn),
+    more: List<Value>,
+    read: read_values(turn.ids, after.locals) = Some(more),
+    done: AfterDone(later, after, end, turn, more),
+}
+
+theorem pass_after_done(ends: Valuation() → Option<Turn>, later: List<Value> → Heap → Io → Ran<Ended>, after: Config, end: Ended,
+    e: pass_after(ends, later, after) = Done(end)): PassAfter(ends, later, after, end) {
+    let k = λ (t: Turn) (more: List<Value>) => match t.again { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) };
+    let one = Ran::then_done<Turn, Ended>(Ran::of(ends(after.locals.words), after.io), λ (t: Turn) =>
+        Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) => k(t, more)), end, e);
+    let t = one.witness;
+    let two = Ran::then_done<List<Value>, Ended>(Ran::of(read_values(t.ids, after.locals), after.io), λ (more: List<Value>) => k(t, more), end, one.proof.right);
+    let more = two.witness;
+    PassAfter(turn := t, ended := Ran::of_done<Turn>(ends(after.locals.words), after.io, t, one.proof.left), more := more,
+        read := Ran::of_done<List<Value>>(read_values(t.ids, after.locals), after.io, more, two.proof.left),
+        done := (match t.again as λ b => (match b { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }) = Done(end) →
+                (match b as λ _ => Type { True => later(more, after.memory, after.io) = Done(end), False => end = Ended(more, after.memory, after.io) }) {
+            True => λ h => h,
+            False => λ h => sym(Ran::done_inj<Ended>(Ended(more, after.memory, after.io), end, h)),
+        })(two.proof.right))
+}
+
+// What follows a pass, stopped: it went on, and the passes after it
+// stopped.
+theorem pass_after_stopped(ends: Valuation() → Option<Turn>, later: List<Value> → Heap → Io → Ran<Ended>, after: Config, x: Stop,
+    e: pass_after(ends, later, after).stopped() = Some(x)):
+    Exists<List<Value>>(λ more => later(more, after.memory, after.io).stopped() = Some(x)) {
+    let k = λ (t: Turn) (more: List<Value>) => match t.again { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) };
+    match Ran::then_stopped<Turn, Ended>(Ran::of(ends(after.locals.words), after.io), λ (t: Turn) =>
+        Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) => k(t, more)), x, e) {
+        Inl(bad) => false_elim(Ran::of_stopped<Turn>(ends(after.locals.words), after.io, x, bad)),
+        Inr(one) => {
+            let t = one.witness;
+            match Ran::then_stopped<List<Value>, Ended>(Ran::of(read_values(t.ids, after.locals), after.io), λ (more: List<Value>) => k(t, more), x,
+                one.proof.right) {
+                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(t.ids, after.locals), after.io, x, bad)),
+                Inr(two) => Exists(two.witness, (match t.again as λ b =>
+                        (match b { True => later(two.witness, after.memory, after.io), False => Done(Ended(two.witness, after.memory, after.io)) }).stopped() =
+                            Some(x) → later(two.witness, after.memory, after.io).stopped() = Some(x) {
+                    True => λ h => h,
+                    False => λ never => absurd(never),
+                })(two.proof.right)),
+            }
+        },
+    }
+}
+
+// A relation of a run's world before to its world after that each pass
+// keeps and that composes keeps over a loop's passes.
+theorem loop_pass_rel(step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
+    rrefl: (io: Io) → R(io, io), rtrans: (a, b, c: Io) → R(a, b) → R(b, c) → R(a, c),
+    passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io), fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    each: (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → later(state, m, io) = Done(end) → R(io, end.io)):
+    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → loop_pass(step, parameters, ends, fuel, later, state, m, io) = Done(end) → R(io, end.io) {
+    λ state m io end ran => {
+        let one = Ran::then_done<Locals, Ended>(Ran::of(pass_locals(parameters, state), io), λ (l: Locals) =>
+            step(fuel, Config(l, m, io)).then(λ (after: Config) => pass_after(ends, later, after)), end, ran);
+        let l = one.witness;
+        let two = Ran::then_done<Config, Ended>(step(fuel, Config(l, m, io)), λ (after: Config) => pass_after(ends, later, after), end, one.proof.right);
+        let after = two.witness;
+        let pa = pass_after_done(ends, later, after, end, two.proof.right);
+        rtrans(io, after.io, end.io, passes(fuel, Config(l, m, io), after, two.proof.left),
+            (match pa.turn.again as λ b => (match b as λ _ => Type { True => later(pa.more, after.memory, after.io) = Done(end),
+                    False => end = Ended(pa.more, after.memory, after.io) }) → R(after.io, end.io) {
+                True => λ h => each(pa.more, after.memory, after.io, end, h),
+                False => λ h => j(sym(h), λ y _ => R(after.io, y.io), rrefl(after.io)),
+            })(pa.done))
+    }
+}
+
+theorem loop_later_rel(step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
+    rrefl: (io: Io) → R(io, io), rtrans: (a, b, c: Io) → R(a, b) → R(b, c) → R(a, c),
+    passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io), fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → loop_later(step, parameters, ends, fuel, state, m, io) = Done(end) → R(io, end.io) {
+    match fuel {
+        Zero => λ state m io end never => absurd(never),
+        Succ(rest) => loop_pass_rel(step, parameters, ends, R, rrefl, rtrans, passes, rest, loop_later(step, parameters, ends, rest),
+            loop_later_rel(step, parameters, ends, R, rrefl, rtrans, passes, rest)),
+    }
+}
+
+theorem loop_run_rel(step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
+    rrefl: (io: Io) → R(io, io), rtrans: (a, b, c: Io) → R(a, b) → R(b, c) → R(a, c),
+    passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io), fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → loop_run(step, parameters, ends, fuel, state, m, io) = Done(end) → R(io, end.io) {
+    loop_pass_rel(step, parameters, ends, R, rrefl, rtrans, passes, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later_rel(step, parameters, ends, R, rrefl, rtrans, passes, fuel))
+}
+
+// A loop's run stopped: a pass stopped, or one went on from a world the
+// stop is reached from.
+theorem loop_pass_stops_rel(x: Stop, step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
+    Q: Io → Type, back: (a, b: Io) → R(a, b) → Q(b) → Q(a), passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io),
+    goes: (n: Nat) → (c: Config) → step(n, c).stopped() = Some(x) → Q(c.io), fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    each: (state: List<Value>) → (m: Heap) → (io: Io) → later(state, m, io).stopped() = Some(x) → Q(io)):
+    (state: List<Value>) → (m: Heap) → (io: Io) → loop_pass(step, parameters, ends, fuel, later, state, m, io).stopped() = Some(x) → Q(io) {
+    λ state m io ran => match Ran::then_stopped<Locals, Ended>(Ran::of(pass_locals(parameters, state), io), λ (l: Locals) =>
+            step(fuel, Config(l, m, io)).then(λ (after: Config) => pass_after(ends, later, after)), x, ran) {
+        Inl(bad) => false_elim(Ran::of_stopped<Locals>(pass_locals(parameters, state), io, x, bad)),
+        Inr(one) => {
+            let l = one.witness;
+            match Ran::then_stopped<Config, Ended>(step(fuel, Config(l, m, io)), λ (after: Config) => pass_after(ends, later, after), x, one.proof.right) {
+                Inl(going) => goes(fuel, Config(l, m, io), going),
+                Inr(two) => {
+                    let after = two.witness;
+                    let st = pass_after_stopped(ends, later, after, x, two.proof.right);
+                    back(io, after.io, passes(fuel, Config(l, m, io), after, two.proof.left), each(st.witness, after.memory, after.io, st.proof))
+                },
+            }
+        },
+    }
+}
+
+theorem loop_later_stops_rel(x: Stop, step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
+    Q: Io → Type, back: (a, b: Io) → R(a, b) → Q(b) → Q(a), passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io),
+    goes: (n: Nat) → (c: Config) → step(n, c).stopped() = Some(x) → Q(c.io), zero: (io: Io) → Some(StopGoing(io)) = Some(x) → Q(io), fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) → loop_later(step, parameters, ends, fuel, state, m, io).stopped() = Some(x) → Q(io) {
+    match fuel {
+        Zero => λ state m io e => zero(io, e),
+        Succ(rest) => loop_pass_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, rest, loop_later(step, parameters, ends, rest),
+            loop_later_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, zero, rest)),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // System calls: what a run done through one says (§17.7)
 
@@ -1175,6 +1380,16 @@ theorem SysCall::stopped_none(self call: SysCall, blocks: Blocks, c: Config): ca
     }
 }
 
+// A pass's leaf runs as nothing: its scope is the one it is reached in.
+theorem leaf_turn_scopes(kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: Config, ok: Bool, checked: when_ok(ok, kinds) = Some(bound),
+    fresh: Some(used) = Some(used2), ran: Done<Config>(c) = Done(after), scoped: Scoped(c.locals, used, kinds)): Scopes(c.locals, after.locals, used, used2, bound) {
+    let k: (bound = kinds) = when_ok_some(ok, kinds, bound, checked);
+    let u: (used = used2) = Option::some_inj(used, used2, fresh);
+    let a: (c = after) = Ran::done_inj<Config>(c, after, ran);
+    j(a, λ y _ => Scopes(c.locals, y.locals, used, used2, bound), j(u, λ y _ => Scopes(c.locals, c.locals, used, y, bound),
+        j(sym(k), λ y _ => Scopes(c.locals, c.locals, used, used, y), ⟨scoped, frames_refl(c.locals, used)⟩)))
+}
+
 // A checked region's run keeps the scope's invariant and frames the rest.
 theorem Body::scopes(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>): (kinds, bound: List<Typed>) →
     (used, used2: List<Nat>) → (c, after: Config) → body.check(sigs, kinds) = Some(bound) → body.fresh(used) = Some(used2) →
@@ -1229,13 +1444,125 @@ theorem Body::scopes(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat,
             j(sym(cong_fn<Config, Locals>(λ y => y.locals, r.lands)), λ l _ => Scopes(c.locals, l, used, used2, bound),
                 (bind_values_scopes(results, r.answer.words, c.locals, r.locals, used, used2, kinds, bound, r.bound, fresh, binds, scoped)).left)
         },
-        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c after checked fresh ran scoped => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ kinds bound used used2 c after checked fresh ran scoped => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ kinds bound used used2 c after checked fresh ran scoped => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c after checked fresh ran scoped => {
+            let r = loop_ran(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after, ran);
+            let ck = loop_checked(sigs, kinds, bound, inputs, parameters, inner, outputs, checked);
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            (loop_scopes(c, after, used, used2, kinds, bound, outputs, fr.inside, r.end.state, r.locals, r.bound, fr.outs, ck.outs, scoped,
+                cong_fn<Config, Locals>(λ y => y.locals, r.lands))).left.left
+        },
+        Again(next) => λ kinds bound used used2 c after checked fresh ran scoped => leaf_turn_scopes(kinds, bound, used, used2, c, after, has_kinds(kinds, next),
+            checked, fresh, ran, scoped),
+        Leave(done) => λ kinds bound used used2 c after checked fresh ran scoped => leaf_turn_scopes(kinds, bound, used, used2, c, after, has_kinds(kinds, done),
+            checked, fresh, ran, scoped),
         Sys(call) => λ kinds bound used used2 c after checked fresh ran scoped =>
             bind_scopes(Some(word_id(call.result())), c.locals, after.locals, used, used2, kinds, bound, scoped, fresh,
                 call.ran_binds(blocks, c, after, ran), call.checked_bind(kinds, bound, checked)),
         Exit(_) => λ kinds bound used used2 c after checked fresh never => absurd(never),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A region's turn, at its end (a loop's pass)
+
+// The ids a turn names: of kinds the locals hold, bound in the scope.
+fn TurnKinded(t: Turn, l: Locals, used: List<Nat>) → Type { Exists<List<Typed>>(λ k => (has_kinds(k, t.ids) = True) ∧ l.Kinded(used, k)) }
+
+// A region's turn at its end: the locals lowered pick it as the locals'
+// words do, and the ids it names are held at their kinds.
+fn TurnHeld(body: Body, l: Locals, used: List<Nat>, spans: Spans) → Type {
+    (body.turn(l.lower(spans)) = body.turn(l.words)) ∧ ((t: Turn) → body.turn(l.words) = Some(t) → TurnKinded(t, l, used))
+}
+
+theorem turn_kinded_widen(t: Turn, l: Locals, a, b: List<Nat>, grow: (id: Nat) → Mem(id, a) → Mem(id, b), tk: TurnKinded(t, l, a)): TurnKinded(t, l, b) {
+    Exists(tk.witness, ⟨tk.proof.left, l.kinded_widen(a, b, grow, tk.witness, tk.proof.right)⟩)
+}
+
+theorem leaf_turn_held(ty: Turn, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: Config,
+    checked: when_ok(has_kinds(kinds, ty.ids), kinds) = Some(bound), fresh: Some(used) = Some(used2), ran: Done<Config>(c) = Done(after),
+    scoped: Scoped(c.locals, used, kinds)): (t: Turn) → Some(ty) = Some(t) → TurnKinded(t, after.locals, used2) {
+    λ t e => {
+        let has = true_of_some<List<Typed>>(has_kinds(kinds, ty.ids), Some(kinds), bound, checked);
+        let u: (used = used2) = Option::some_inj(used, used2, fresh);
+        let a: (c = after) = Ran::done_inj<Config>(c, after, ran);
+        j(Option::some_inj(ty, t, e), λ y _ => TurnKinded(y, after.locals, used2), j(a, λ z _ => TurnKinded(ty, z.locals, used2),
+            j(u, λ z _ => TurnKinded(ty, c.locals, z), Exists(kinds, ⟨has, scoped.left⟩))))
+    }
+}
+
+theorem Body::turn_held(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans): (kinds, bound: List<Typed>) →
+    (used, used2: List<Nat>) → (c, after: Config) → body.check(sigs, kinds) = Some(bound) → body.fresh(used) = Some(used2) →
+    body.run(blocks, calls, fuel, c) = Done(after) → Scoped(c.locals, used, kinds) → TurnHeld(body, after.locals, used2, spans) {
+    match body {
+        Leaf(_) => λ kinds bound used used2 c after checked fresh ran scoped => ⟨refl, λ t never => absurd(never)⟩,
+        Seq(first, rest) => λ kinds bound used used2 c after checked fresh ran scoped => {
+            let checked_first = Option::and_then_some(first.check(sigs, kinds), λ (k: List<Typed>) => rest.check(sigs, k), bound, checked);
+            let fresh_first = Option::and_then_some(first.fresh(used), λ (u: List<Nat>) => rest.fresh(u), used2, fresh);
+            let ran_first = Ran::then_done<Config, Config>(first.run(blocks, calls, fuel, c), λ (mid: Config) => rest.run(blocks, calls, fuel, mid), after, ran);
+            let mid = ran_first.witness;
+            let one = first.scopes(blocks, calls, fuel, sigs, kinds, checked_first.witness, used, fresh_first.witness, c, mid, checked_first.proof.left,
+                fresh_first.proof.left, ran_first.proof.left, scoped);
+            rest.turn_held(blocks, calls, fuel, sigs, spans, checked_first.witness, bound, fresh_first.witness, used2, mid, after, checked_first.proof.right,
+                fresh_first.proof.right, ran_first.proof.right, one.left)
+        },
+        Branch(condition, yes, no) => λ kinds bound used used2 c after checked fresh ran scoped => {
+            let both: Option<List<Typed>> = match yes.check(sigs, kinds) {
+                None => None,
+                Some(after_yes) => match no.check(sigs, kinds) { None => None, Some(after_no) => Some(meet_kinds(after_yes, after_no)) },
+            };
+            let has = true_of_some<List<Typed>>(has_kind(kinds, condition, WordKind), both, bound, checked);
+            let checks = true_some<List<Typed>>(has_kind(kinds, condition, WordKind), both, bound, checked);
+            let checked_yes = Option::and_then_some(yes.check(sigs, kinds), λ (ay: List<Typed>) =>
+                no.check(sigs, kinds).and_then(λ (an: List<Typed>) => Some(meet_kinds(ay, an))), bound, checks);
+            let checked_no = Option::and_then_some(no.check(sigs, kinds), λ (an: List<Typed>) => Some(meet_kinds(checked_yes.witness, an)), bound,
+                checked_yes.proof.right);
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
+                used2, fresh);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
+            let uy = fresh_yes.witness;
+            let un = fresh_no.witness;
+            let u: (join_ids(uy, un, used) = used2) = Option::some_inj(join_ids(uy, un, used), used2, fresh_no.proof.right);
+            let held = c.locals.kinded_has(used, condition, WordKind, kinds, has, scoped.left);
+            let whole = Body::Branch(condition, yes, no).scopes(blocks, calls, fuel, sigs, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped);
+            let same = whole.right.left(condition, λ _ => held.left);
+            let none: (after.locals.refs(condition) = None) = trans(sym(same.right), held.right);
+            let low = after.locals.lower(spans);
+            let lowbit: (low(1, condition) = after.locals.words(1, condition)) = j(sym(none), λ o _ => (match o {
+                    Some(loc) => word_value(loc.address(spans), 1),
+                    None => after.locals.words(1, condition),
+                }) = after.locals.words(1, condition), refl);
+            let G = λ (x: BitVec(1)) => ((match x.head_bit() { True => yes.turn(low), False => no.turn(low) }) =
+                    (match after.locals.words(1, condition).head_bit() { True => yes.turn(after.locals.words), False => no.turn(after.locals.words) })) ∧
+                ((t: Turn) → (match after.locals.words(1, condition).head_bit() { True => yes.turn(after.locals.words), False => no.turn(after.locals.words) }) =
+                    Some(t) → TurnKinded(t, after.locals, used2));
+            let ran2 = j(same.left(1), λ x _ => (match x.head_bit() { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after),
+                ran);
+            j(sym(lowbit), λ x _ => G(x), (match after.locals.words(1, condition).head_bit() as λ b =>
+                (match b { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after) →
+                ((match b { True => yes.turn(low), False => no.turn(low) }) = (match b { True => yes.turn(after.locals.words), False => no.turn(after.locals.words) })) ∧
+                    ((t: Turn) → (match b { True => yes.turn(after.locals.words), False => no.turn(after.locals.words) }) = Some(t) → TurnKinded(t, after.locals, used2)) {
+                True => λ r => {
+                    let ih = yes.turn_held(blocks, calls, fuel, sigs, spans, kinds, checked_yes.witness, used, uy, c, after, checked_yes.proof.left, fresh_yes.proof.left,
+                        r, scoped);
+                    ⟨ih.left, λ t e => turn_kinded_widen(t, after.locals, uy, used2, λ id m => j(u, λ x _ => Mem(id, x), join_ids_l(uy, un, used, id, m)),
+                        ih.right(t, e))⟩
+                },
+                False => λ r => {
+                    let ih = no.turn_held(blocks, calls, fuel, sigs, spans, kinds, checked_no.witness, used, un, c, after, checked_no.proof.left, fresh_no.proof.left,
+                        r, scoped);
+                    ⟨ih.left, λ t e => turn_kinded_widen(t, after.locals, un, used2, λ id m => j(u, λ x _ => Mem(id, x),
+                        join_ids_r(uy, un, used, yes.fresh_grows(used, uy, fresh_yes.proof.left), id, m)), ih.right(t, e))⟩
+                },
+            })(ran2))
+        },
+        Call(_, _, _) => λ kinds bound used used2 c after checked fresh ran scoped => ⟨refl, λ t never => absurd(never)⟩,
+        Loop(_, _, _, _) => λ kinds bound used used2 c after checked fresh ran scoped => ⟨refl, λ t never => absurd(never)⟩,
+        Sys(_) => λ kinds bound used used2 c after checked fresh ran scoped => ⟨refl, λ t never => absurd(never)⟩,
+        Exit(_) => λ kinds bound used used2 c after checked fresh never => absurd(never),
+        Again(next) => λ kinds bound used used2 c after checked fresh ran scoped =>
+            ⟨refl, leaf_turn_held(Turn(True, next), kinds, bound, used, used2, c, after, checked, fresh, ran, scoped)⟩,
+        Leave(done) => λ kinds bound used used2 c after checked fresh ran scoped =>
+            ⟨refl, leaf_turn_held(Turn(False, done), kinds, bound, used, used2, c, after, checked, fresh, ran, scoped)⟩,
     }
 }
 
@@ -1353,9 +1680,17 @@ theorem Body::run_grows(self body: Body, blocks: Blocks, calls: Calls(), grows: 
             Nat::le_trans(c.io.past.len(), r.answer.io.past.len(), after.io.past.len(), grows(callee, r.args, c.memory, c.io, r.answer, r.answered),
                 io_len_same(r.answer.io, after.io, cong_fn<Config, Io>(λ y => y.io, r.lands)))
         },
-        Loop(inputs, parameters, inner, outputs) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ used used2 c after fresh ran => {
+            let r = loop_ran(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after, ran);
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            Nat::le_trans(c.io.past.len(), r.end.io.past.len(), after.io.past.len(),
+                loop_run_rel(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w),
+                    λ (a: Io) (b: Io) => a.past.len() <= b.past.len(), λ io => io.past.len().le_refl(), λ a b d ab bd => Nat::le_trans(a.past.len(), b.past.len(), d.past.len(), ab, bd),
+                    λ n p aft rn => inner.run_grows(blocks, calls, grows, n, fr.start, fr.inside, p, aft, fr.body, rn), fuel, r.state, c.memory, c.io, r.end, r.looped),
+                io_len_same(r.end.io, after.io, cong_fn<Config, Io>(λ y => y.io, r.lands)))
+        },
+        Again(_) => λ used used2 c after fresh ran => io_len_same(c.io, after.io, cong_fn<Config, Io>(λ y => y.io, sym(Ran::done_inj<Config>(c, after, ran)))),
+        Leave(_) => λ used used2 c after fresh ran => io_len_same(c.io, after.io, cong_fn<Config, Io>(λ y => y.io, sym(Ran::done_inj<Config>(c, after, ran)))),
         Sys(call) => λ used used2 c after fresh ran => { let e = call.ran_io(blocks, c, after, ran).left; { omega } },
         Exit(_) => λ used used2 c after fresh never => absurd(never),
     }
@@ -1418,9 +1753,17 @@ theorem Body::run_extends(self body: Body, blocks: Blocks, calls: Calls(), exten
             extends_trans(after.io.past, r.answer.io.past, c.io.past, io_extends_same(r.answer.io, after.io, cong_fn<Config, Io>(λ y => y.io, r.lands)),
                 extends(callee, r.args, c.memory, c.io, r.answer, r.answered))
         },
-        Loop(inputs, parameters, inner, outputs) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ used used2 c after fresh ran => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ used used2 c after fresh ran => {
+            let r = loop_ran(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after, ran);
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            extends_trans(after.io.past, r.end.io.past, c.io.past, io_extends_same(r.end.io, after.io, cong_fn<Config, Io>(λ y => y.io, r.lands)),
+                loop_run_rel(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w),
+                    λ (a: Io) (b: Io) => Extends(b.past, a.past), λ io => extends_refl(io.past), λ a b d ab bd => extends_trans(d.past, b.past, a.past, bd, ab),
+                    λ n p aft rn => inner.run_extends(blocks, calls, extends, n, fr.start, fr.inside, p, aft, fr.body, rn), fuel, r.state, c.memory, c.io, r.end,
+                    r.looped))
+        },
+        Again(_) => λ used used2 c after fresh ran => io_extends_same(c.io, after.io, cong_fn<Config, Io>(λ y => y.io, sym(Ran::done_inj<Config>(c, after, ran)))),
+        Leave(_) => λ used used2 c after fresh ran => io_extends_same(c.io, after.io, cong_fn<Config, Io>(λ y => y.io, sym(Ran::done_inj<Config>(c, after, ran)))),
         Sys(call) => λ used used2 c after fresh ran => call.ran_extends(blocks, c, after, ran),
         Exit(_) => λ used used2 c after fresh never => absurd(never),
     }
@@ -1477,9 +1820,36 @@ theorem Body::stop_extends(self body: Body, blocks: Blocks, calls: Calls(), exte
                 },
             }
         },
-        Loop(inputs, parameters, inner, outputs) => λ used used2 c x fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ used used2 c x fresh ran => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ used used2 c x fresh ran => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ used used2 c x fresh ran => {
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            let step = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
+            let ends = λ (w: Valuation()) => inner.turn(w);
+            let rest_k = λ (state: List<Value>) => loop_run(step, parameters, ends, fuel, state, c.memory, c.io)
+                .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))));
+            match Ran::then_stopped<List<Value>, Config>(Ran::of(read_values(inputs, c.locals), c.io), rest_k, x, ran) {
+                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(inputs, c.locals), c.io, x, bad)),
+                Inr(one) => match Ran::then_stopped<Ended, Config>(loop_run(step, parameters, ends, fuel, one.witness, c.memory, c.io),
+                    λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))), x,
+                    one.proof.right) {
+                    Inl(going) => {
+                        let R = λ (a: Io) (b: Io) => Extends(b.past, a.past);
+                        let Q = λ (a: Io) => Extends(x.world().past, a.past);
+                        let back = λ (a: Io) (b: Io) (ab: Extends(b.past, a.past)) (qb: Extends(x.world().past, b.past)) => extends_trans(x.world().past, b.past, a.past, qb, ab);
+                        let passes = λ (n: Nat) (p: Config) (aft: Config) (rn: inner.run(blocks, calls, n, p) = Done(aft)) =>
+                            inner.run_extends(blocks, calls, extends, n, fr.start, fr.inside, p, aft, fr.body, rn);
+                        let goes = λ (n: Nat) (p: Config) (rn: inner.run(blocks, calls, n, p).stopped() = Some(x)) =>
+                            inner.stop_extends(blocks, calls, extends, stops, n, fr.start, fr.inside, p, x, fr.body, rn);
+                        loop_pass_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, fuel, loop_later(step, parameters, ends, fuel),
+                            loop_later_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, λ io e => going_extends(io, x, e), fuel),
+                            one.witness, c.memory, c.io, going)
+                    },
+                    Inr(two) => false_elim(Ran::done_not_stopped<Locals, Config>(bind_values(outputs, two.witness.state, c.locals), two.witness.io,
+                        λ (l: Locals) => Config(l, two.witness.memory, two.witness.io), x, two.proof.right)),
+                },
+            }
+        },
+        Again(_) => λ used used2 c x fresh never => absurd(never),
+        Leave(_) => λ used used2 c x fresh never => absurd(never),
         Sys(call) => λ used used2 c x fresh ran => false_elim(absurd(trans(sym(ran), call.stopped_none(blocks, c)))),
         Exit(status) => λ used used2 c x fresh ran => j(Option::some_inj(StopExited(c.locals.word(status), c.io), x, ran), λ y _ => Extends(y.world().past, c.io.past),
             extends_refl(c.io.past)),
@@ -1613,6 +1983,374 @@ theorem call_holds_of(blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → O
           sym(cong_fn<Config, Heap>(λ y => y.memory, r.lands))⟩⟩, sym(cong_fn<Config, Io>(λ y => y.io, r.lands))⟩⟩))
 }
 
+// ---------------------------------------------------------------------------
+// A loop's run is its facts
+
+// What a pass that ran gives: its valuation (its final locals lowered), at
+// which its parameters are the state's words, its body's facts hold, it
+// ends in the turn `t`, and the words `t` names are the ones it goes on or
+// leaves with.
+fn PassFacts(Pass: Valuation() → Now → Now → Type, spans: Spans, parameters: List<Typed>, ends: Valuation() → Option<Turn>, state: List<Value>, from: Now,
+    after: Config, t: Turn, later: List<Value>) → Type {
+    Exists<Valuation()>(λ v => ((words_of(v, typed_ids(parameters)) = lower_values(spans, state)) ∧ Pass(v, from, Now(after.memory, after.io))) ∧
+        ((ends(v) = Some(t)) ∧ (words_of(v, typed_ids(t.ids)) = lower_values(spans, later))))
+}
+
+// One pass and what follows it: `n` passes left after it. What follows
+// is within its bound where it runs (`peaked`).
+theorem loop_holds_step(spans: Spans, Pass: Valuation() → Now → Now → Type, parameters: List<Typed>, ends: Valuation() → Option<Turn>, n: Nat,
+    later: List<Value> → Heap → Io → Ran<Ended>, later_peak: List<Value> → Heap → Io → Nat, cap: Nat, state: List<Value>, m: Heap, io: Io, end: Ended,
+    after: Config, t: Turn, more: List<Value>, v: Valuation(), params: words_of(v, typed_ids(parameters)) = lower_values(spans, state),
+    passed: Pass(v, Now(m, io), Now(after.memory, after.io)), turned: ends(v) = Some(t), nexts: words_of(v, typed_ids(t.ids)) = lower_values(spans, more),
+    ih: (state: List<Value>) → (m: Heap) → (io: Io) → later_peak(state, m, io) <= cap → later(state, m, io) = Done(end) →
+        PassesHold(Pass, parameters, ends, n, lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io)),
+    peaked: (match t.again { True => later_peak(more, after.memory, after.io), False => 0 }) <= cap, last: AfterDone(later, after, end, t, more)):
+    PassesHold(Pass, parameters, ends, Succ(n), lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io)) {
+    Exists(v, ⟨params, Exists(Now(after.memory, after.io), ⟨passed, Exists(t, ⟨turned,
+        (match t.again as λ b => (match b { True => later_peak(more, after.memory, after.io), False => 0 }) <= cap →
+            (match b as λ _ => Type { True => later(more, after.memory, after.io) = Done(end), False => end = Ended(more, after.memory, after.io) }) →
+            (match b as λ _ => Type {
+                True => PassesHold(Pass, parameters, ends, n, words_of(v, typed_ids(t.ids)), Now(after.memory, after.io), lower_values(spans, end.state),
+                    Now(end.memory, end.io)),
+                False => (lower_values(spans, end.state) = words_of(v, typed_ids(t.ids))) ∧ (Now(end.memory, end.io) = Now(after.memory, after.io)),
+            }) {
+            True => λ low e => j(sym(nexts), λ x _ => PassesHold(Pass, parameters, ends, n, x, Now(after.memory, after.io), lower_values(spans, end.state),
+                Now(end.memory, end.io)), ih(more, after.memory, after.io, low, e)),
+            False => λ _ e => ⟨trans(cong_fn<Ended, List<BitVec(64)>>(λ x => lower_values(spans, x.state), e), sym(nexts)),
+                cong_fn<Ended, Now>(λ x => Now(x.memory, x.io), e)⟩,
+        })(peaked, last)⟩)⟩)⟩)
+}
+
+// Each pass's facts, at whatever fuel it ran, its chain of calls within
+// `cap`.
+fn PassesFacts(blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type, parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool) → Type {
+    (rest: Nat) → (state: List<Value>) → (m: Heap) → (io: Io) → (l: Locals) → (after: Config) → (t: Turn) → (more: List<Value>) →
+        pass_locals(parameters, state) = Some(l) → peak(rest, Config(l, m, io)) <= cap → inner.run(blocks, calls, rest, Config(l, m, io)) = Done(after) →
+        ends(after.locals.words) = Some(t) → read_values(t.ids, after.locals) = Some(more) → (alloc = True → ArenaConsistent(spans, spans.arena, after.memory)) →
+        PassFacts(Pass, spans, parameters, ends, state, Now(m, io), after, t, more)
+}
+
+// A pass that ran, then `later` with `n` passes left.
+theorem loop_pass_holds(blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type, parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc), fuel, n: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    later_peak: List<Value> → Heap → Io → Nat,
+    later_grows: (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → later(state, m, io) = Done(end) → m.Grows(end.memory),
+    ih: (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → later_peak(state, m, io) <= cap → later(state, m, io) = Done(end) →
+        (alloc = True → ArenaConsistent(spans, spans.arena, end.memory)) →
+        PassesHold(Pass, parameters, ends, n, lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io))):
+    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) →
+    loop_pass_peak(λ (k: Nat) (pass: Config) => inner.run(blocks, calls, k, pass), peak, parameters, ends, fuel, later_peak, state, m, io) <= cap →
+    loop_pass(λ (k: Nat) (pass: Config) => inner.run(blocks, calls, k, pass), parameters, ends, fuel, later, state, m, io) = Done(end) →
+    (alloc = True → ArenaConsistent(spans, spans.arena, end.memory)) →
+    PassesHold(Pass, parameters, ends, Succ(n), lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io)) {
+    λ state m io end peaked ran con => {
+        let after_peak = λ (after: Config) => match ends(after.locals.words) {
+            None => 0,
+            Some(t) => match read_values(t.ids, after.locals) {
+                None => 0,
+                Some(more) => match t.again { True => later_peak(more, after.memory, after.io), False => 0 },
+            },
+        };
+        let one = Ran::then_done<Locals, Ended>(Ran::of(pass_locals(parameters, state), io), λ (l: Locals) =>
+            inner.run(blocks, calls, fuel, Config(l, m, io)).then(λ (after: Config) => pass_after(ends, later, after)), end, ran);
+        let l = one.witness;
+        let bound_l = Ran::of_done<Locals>(pass_locals(parameters, state), io, l, one.proof.left);
+        let two = Ran::then_done<Config, Ended>(inner.run(blocks, calls, fuel, Config(l, m, io)), λ (after: Config) => pass_after(ends, later, after), end,
+            one.proof.right);
+        let after = two.witness;
+        let pa = pass_after_done(ends, later, after, end, two.proof.right);
+        let run_l = inner.run(blocks, calls, fuel, Config(l, m, io));
+        let at_l: (peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)) <= cap) =
+            j(bound_l, λ o _ => (match o {
+                None => 0,
+                Some(l2) => peak(fuel, Config(l2, m, io)).max(inner.run(blocks, calls, fuel, Config(l2, m, io)).deeper(after_peak)),
+            }) <= cap, peaked);
+        let pass_peak: (peak(fuel, Config(l, m, io)) <= cap) = Nat::le_trans(peak(fuel, Config(l, m, io)), peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)),
+            cap, peak(fuel, Config(l, m, io)).le_max_l(run_l.deeper(after_peak)), at_l);
+        let rest_peak: (run_l.deeper(after_peak) <= cap) = Nat::le_trans(run_l.deeper(after_peak), peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)),
+            cap, peak(fuel, Config(l, m, io)).le_max_r(run_l.deeper(after_peak)), at_l);
+        let after_peaked: (after_peak(after) <= cap) = j(two.proof.left, λ x _ => x.deeper(after_peak) <= cap, rest_peak);
+        let p1 = j(pa.ended, λ o _ => (match o {
+                None => 0,
+                Some(t) => match read_values(t.ids, after.locals) {
+                    None => 0,
+                    Some(more) => match t.again { True => later_peak(more, after.memory, after.io), False => 0 },
+                },
+            }) <= cap, after_peaked);
+        let later_peaked = j(pa.read, λ o _ => (match o {
+                None => 0,
+                Some(more) => match pa.turn.again { True => later_peak(more, after.memory, after.io), False => 0 },
+            }) <= cap, p1);
+        // The pass's heap grows into the loop's last.
+        let grown: after.memory.Grows(end.memory) = (match pa.turn.again as λ b =>
+                (match b as λ _ => Type { True => later(pa.more, after.memory, after.io) = Done(end), False => end = Ended(pa.more, after.memory, after.io) }) →
+                after.memory.Grows(end.memory) {
+            True => λ e => later_grows(pa.more, after.memory, after.io, end, e),
+            False => λ e => j(sym(cong_fn<Ended, Heap>(λ x => x.memory, e)), λ h _ => after.memory.Grows(h), after.memory.grows_refl()),
+        })(pa.done);
+        let facts = passes(fuel, state, m, io, l, after, pa.turn, pa.more, bound_l, pass_peak, two.proof.left, pa.ended, pa.read,
+            λ a => arena_consistent_grows(spans, spans.arena, after.memory, end.memory, grown, con(a)));
+        loop_holds_step(spans, Pass, parameters, ends, n, later, later_peak, cap, state, m, io, end, after, pa.turn, pa.more, facts.witness,
+            facts.proof.left.left, facts.proof.left.right, facts.proof.right.left, facts.proof.right.right,
+            λ s2 m2 io2 low e => ih(s2, m2, io2, end, low, e, con), later_peaked, pa.done)
+    }
+}
+
+// The passes after one grow its heap into the loop's last.
+theorem loop_later_grown(blocks: Blocks, calls: Calls(), inner: Body,
+    steps: (n: Nat) → (c: Config) → (h0: Heap) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), inner.run(blocks, calls, n, c)),
+    parameters: List<Typed>, ends: Valuation() → Option<Turn>, fuel: Nat): (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) →
+    loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel, state, m, io) = Done(end) → m.Grows(end.memory) {
+    λ state m io end ran => j(ran, λ o _ => RanAll<Ended>(grown_ended(m), o),
+        loop_later_grows_heap(m, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ n pass h => steps(n, pass, m, h), parameters, ends,
+            fuel, state, m, io, m.grows_refl()))
+}
+
+// The passes after the first, by induction on the fuel: at most `fuel`.
+theorem loop_later_holds(blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type, parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc),
+    steps: (n: Nat) → (c: Config) → (h0: Heap) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), inner.run(blocks, calls, n, c)),
+    fuel: Nat): (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) →
+    loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel, state, m, io) <= cap →
+    loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel, state, m, io) = Done(end) →
+    (alloc = True → ArenaConsistent(spans, spans.arena, end.memory)) →
+    PassesHold(Pass, parameters, ends, fuel, lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io)) {
+    match fuel {
+        Zero => λ state m io end _ never => absurd(never),
+        Succ(rest) => loop_pass_holds(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc, passes, rest, rest,
+            loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, rest),
+            loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, rest),
+            loop_later_grown(blocks, calls, inner, steps, parameters, ends, rest),
+            loop_later_holds(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc, passes, steps, rest)),
+    }
+}
+
+// The passes: each pass's facts give the loop's, at most one more pass
+// than the fuel.
+theorem loop_holds_of(blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type, parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc),
+    steps: (n: Nat) → (c: Config) → (h0: Heap) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), inner.run(blocks, calls, n, c)),
+    fuel: Nat): (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) →
+    loop_run_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel, state, m, io) <= cap →
+    loop_run(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel, state, m, io) = Done(end) →
+    (alloc = True → ArenaConsistent(spans, spans.arena, end.memory)) →
+    PassesHold(Pass, parameters, ends, Succ(fuel), lower_values(spans, state), Now(m, io), lower_values(spans, end.state), Now(end.memory, end.io)) {
+    loop_pass_holds(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc, passes, fuel, fuel,
+        loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel),
+        loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel),
+        loop_later_grown(blocks, calls, inner, steps, parameters, ends, fuel),
+        loop_later_holds(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc, passes, steps, fuel))
+}
+
+// A pass that ran: its facts at its final locals lowered, which pick its
+// turn as its words do and show the ids that turn names.
+theorem pass_close(blocks: Blocks, calls: Calls(), answers: RoutineAnswers(), spans: Spans, spare: Nat, parameters: List<Typed>, inner: Body,
+    start: List<Typed>, params: bind_kinds([], parameters) = Some(start), p0, inside: List<Nat>, state: List<Value>, m: Now, l: Locals, after: Config,
+    t: Turn, later: List<Value>, entered: Scopes(Locals::empty(), l, [], p0, start) ∧ (read_values(parameters, l) = Some(state)),
+    frames: Frames(l, after.locals, p0, inside), th: TurnHeld(inner, after.locals, inside, spans), turned: inner.turn(after.locals.words) = Some(t),
+    held: inner.Holds(spans, blocks, after.locals.lower(spans), answers, spare, m, Now(after.memory, after.io)),
+    read: read_values(t.ids, after.locals) = Some(later)):
+    PassFacts(λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to), spans, parameters,
+        λ (w: Valuation()) => inner.turn(w), state, m, after, t, later) {
+    let v = after.locals.lower(spans);
+    let shows = λ (id: Nat) (_: Mem(id, inside)) => after.locals.lower_shows(spans, id);
+    let start_agrees = l.agrees_of(spans, v, p0, shows_back(l, after.locals, spans, v, p0, inside, frames, shows), start, entered.left.left.left);
+    let tk = th.right(t, turned);
+    let t_agrees = after.locals.agrees_of(spans, v, inside, shows, tk.witness, tk.proof.right);
+    Exists(v, ⟨⟨sym(read_values_lower(spans, v, l, start, start_agrees, parameters, bind_kinds_has(parameters, [], start, params), state, entered.right)),
+            held⟩,
+        ⟨trans(th.left, turned), sym(read_values_lower(spans, v, after.locals, tk.witness, t_agrees, t.ids, tk.proof.left, later, read))⟩⟩)
+}
+
+// A loop's run is its facts: the passes', by induction on the fuel, and
+// its inputs and outputs the valuation's words.
+theorem loop_holds_close(blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans, values: Valuation(), spare: Nat,
+    peaks: Peaks(), cap: Nat, keeps: KeepsGrowing(calls), alloc: Bool, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    kinds, bound: List<Typed>, c, after: Config, r: LoopRan(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after),
+    ck: LoopChecked(sigs, kinds, bound, inputs, parameters, inner, outputs),
+    agrees: c.locals.Agrees(spans, values, kinds), after_agrees: after.locals.Agrees(spans, values, bound),
+    outs_read: read_values(outputs, after.locals) = Some(r.end.state),
+    peaked: loop_run_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass),
+        parameters, λ (w: Valuation()) => inner.turn(w), fuel, r.state, c.memory, c.io) <= cap,
+    passes: PassesFacts(blocks, calls, inner, spans, λ (v: Valuation()) (from: Now) (to: Now) =>
+            inner.Holds(spans, blocks, v, peak_answers(spans, alloc, calls, peaks, cap), spare, from, to), parameters, λ (w: Valuation()) => inner.turn(w),
+        λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass), cap, alloc),
+    con: alloc = True → ArenaConsistent(spans, spans.arena, after.memory)):
+    Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, peak_answers(spans, alloc, calls, peaks, cap), spare, Now(c.memory, c.io),
+        Now(after.memory, after.io)) {
+    let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, peak_answers(spans, alloc, calls, peaks, cap), spare, from, to);
+    let ends = λ (w: Valuation()) => inner.turn(w);
+    let held = loop_holds_of(blocks, calls, inner, spans, Pass, parameters, ends, λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass), cap,
+        alloc, passes, λ n pass h0 g => inner.run_grows_heap(blocks, calls, keeps, h0, n, pass, g), fuel, r.state, c.memory, c.io, r.end, peaked, r.looped,
+        λ a => j(cong_fn<Config, Heap>(λ y => y.memory, r.lands), λ h _ => ArenaConsistent(spans, spans.arena, h), con(a)));
+    let ins = read_values_lower(spans, values, c.locals, kinds, agrees, inputs, ck.inputs_had, r.state, r.read);
+    let outs = read_values_lower(spans, values, after.locals, bound, after_agrees, outputs, bind_kinds_has(outputs, kinds, bound, ck.outs), r.end.state,
+        outs_read);
+    let heap: (Now(r.end.memory, r.end.io) = Now(after.memory, after.io)) = sym(cong_fn<Config, Now>(λ y => Now(y.memory, y.io), r.lands));
+    Exists(Succ(fuel), j(heap, λ h _ => PassesHold(Pass, parameters, ends, Succ(fuel), words_of(values, typed_ids(inputs)), Now(c.memory, c.io),
+            words_of(values, typed_ids(outputs)), h),
+        j(outs, λ ws _ => PassesHold(Pass, parameters, ends, Succ(fuel), words_of(values, typed_ids(inputs)), Now(c.memory, c.io), ws,
+            Now(r.end.memory, r.end.io)),
+            j(ins, λ ws _ => PassesHold(Pass, parameters, ends, Succ(fuel), ws, Now(c.memory, c.io), lower_values(spans, r.end.state),
+                Now(r.end.memory, r.end.io)), held))))
+}
+
+// What follows a pass, stopped: it went on, to the ids its turn names, and
+// the passes after it stopped.
+theorem pass_after_goes(ends: Valuation() → Option<Turn>, later: List<Value> → Heap → Io → Ran<Ended>, after: Config, x: Stop,
+    e: pass_after(ends, later, after).stopped() = Some(x)):
+    Exists<List<Typed>>(λ next => (ends(after.locals.words) = Some(Turn(True, next))) ∧ Exists<List<Value>>(λ more =>
+        (read_values(next, after.locals) = Some(more)) ∧ (later(more, after.memory, after.io).stopped() = Some(x)))) {
+    let k = λ (t: Turn) (more: List<Value>) => match t.again { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) };
+    match Ran::then_stopped<Turn, Ended>(Ran::of(ends(after.locals.words), after.io), λ (t: Turn) =>
+        Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) => k(t, more)), x, e) {
+        Inl(bad) => false_elim(Ran::of_stopped<Turn>(ends(after.locals.words), after.io, x, bad)),
+        Inr(one) => {
+            let t = one.witness;
+            let ended = Ran::of_done<Turn>(ends(after.locals.words), after.io, t, one.proof.left);
+            match Ran::then_stopped<List<Value>, Ended>(Ran::of(read_values(t.ids, after.locals), after.io), λ (more: List<Value>) => k(t, more), x,
+                one.proof.right) {
+                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(t.ids, after.locals), after.io, x, bad)),
+                Inr(two) => {
+                    let more = two.witness;
+                    let read = Ran::of_done<List<Value>>(read_values(t.ids, after.locals), after.io, more, two.proof.left);
+                    (match t.again as λ b => (t.again = b) →
+                            (match b { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }).stopped() = Some(x) →
+                            Exists<List<Typed>>(λ next => (ends(after.locals.words) = Some(Turn(True, next))) ∧ Exists<List<Value>>(λ more2 =>
+                                (read_values(next, after.locals) = Some(more2)) ∧ (later(more2, after.memory, after.io).stopped() = Some(x)))) {
+                        True => λ h st => Exists(t.ids, ⟨j(h, λ b _ => ends(after.locals.words) = Some(Turn(b, t.ids)), ended), Exists(more, ⟨read, st⟩)⟩),
+                        False => λ _ never => absurd(never),
+                    })(refl, two.proof.right)
+                },
+            }
+        },
+    }
+}
+
+fn PassStopFacts(PassStops: Valuation() → Nat → Now → Type, spans: Spans, parameters: List<Typed>, state: List<Value>, fuel: Nat, from: Now) → Type {
+    Exists<Valuation()>(λ v => (words_of(v, typed_ids(parameters)) = lower_values(spans, state)) ∧ PassStops(v, fuel, from))
+}
+
+fn PassesStopFacts(x: Stop, blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>,
+    peak: Nat → Config → Nat, cap: Nat) → Type {
+    (rest: Nat) → (state: List<Value>) → (m: Heap) → (io: Io) → (l: Locals) →
+        pass_locals(parameters, state) = Some(l) → peak(rest, Config(l, m, io)) <= cap → inner.run(blocks, calls, rest, Config(l, m, io)).stopped() = Some(x) →
+        PassStopFacts(PassStops, spans, parameters, state, rest, Now(m, io))
+}
+
+// A pass, then `later`, stopped: the pass itself, or done, going on, and
+// `later`.
+theorem loop_pass_stops(x: Stop, blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type,
+    PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc),
+    goes: PassesStopFacts(x, blocks, calls, inner, spans, PassStops, parameters, peak, cap),
+    alloc_every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    later_peak: List<Value> → Heap → Io → Nat, Later: List<BitVec(64)> → Now → Type,
+    ih: (state: List<Value>) → (m: Heap) → (io: Io) → later_peak(state, m, io) <= cap → later(state, m, io).stopped() = Some(x) →
+        Later(lower_values(spans, state), Now(m, io))):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    loop_pass_peak(λ (k: Nat) (pass: Config) => inner.run(blocks, calls, k, pass), peak, parameters, ends, fuel, later_peak, state, m, io) <= cap →
+    loop_pass(λ (k: Nat) (pass: Config) => inner.run(blocks, calls, k, pass), parameters, ends, fuel, later, state, m, io).stopped() = Some(x) →
+    PassStop(Pass, PassStops, parameters, ends, fuel, Later, lower_values(spans, state), Now(m, io)) {
+    λ state m io peaked ran => {
+        let after_peak = λ (after: Config) => match ends(after.locals.words) {
+            None => 0,
+            Some(t) => match read_values(t.ids, after.locals) {
+                None => 0,
+                Some(more) => match t.again { True => later_peak(more, after.memory, after.io), False => 0 },
+            },
+        };
+        match Ran::then_stopped<Locals, Ended>(Ran::of(pass_locals(parameters, state), io), λ (l: Locals) =>
+            inner.run(blocks, calls, fuel, Config(l, m, io)).then(λ (after: Config) => pass_after(ends, later, after)), x, ran) {
+            Inl(bad) => false_elim(Ran::of_stopped<Locals>(pass_locals(parameters, state), io, x, bad)),
+            Inr(one) => {
+                let l = one.witness;
+                let bound_l = Ran::of_done<Locals>(pass_locals(parameters, state), io, l, one.proof.left);
+                let run_l = inner.run(blocks, calls, fuel, Config(l, m, io));
+                let at_l: (peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)) <= cap) =
+                    j(bound_l, λ o _ => (match o {
+                        None => 0,
+                        Some(l2) => peak(fuel, Config(l2, m, io)).max(inner.run(blocks, calls, fuel, Config(l2, m, io)).deeper(after_peak)),
+                    }) <= cap, peaked);
+                let pass_peak: (peak(fuel, Config(l, m, io)) <= cap) = Nat::le_trans(peak(fuel, Config(l, m, io)),
+                    peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)), cap, peak(fuel, Config(l, m, io)).le_max_l(run_l.deeper(after_peak)), at_l);
+                match Ran::then_stopped<Config, Ended>(run_l, λ (after: Config) => pass_after(ends, later, after), x, one.proof.right) {
+                    Inl(going) => {
+                        let facts = goes(fuel, state, m, io, l, bound_l, pass_peak, going);
+                        Exists(facts.witness, ⟨facts.proof.left, Inl(facts.proof.right)⟩)
+                    },
+                    Inr(two) => {
+                        let after = two.witness;
+                        let rest_peak: (run_l.deeper(after_peak) <= cap) = Nat::le_trans(run_l.deeper(after_peak),
+                            peak(fuel, Config(l, m, io)).max(run_l.deeper(after_peak)), cap, peak(fuel, Config(l, m, io)).le_max_r(run_l.deeper(after_peak)),
+                            at_l);
+                        let after_peaked: (after_peak(after) <= cap) = j(two.proof.left, λ o _ => o.deeper(after_peak) <= cap, rest_peak);
+                        let g = pass_after_goes(ends, later, after, x, two.proof.right);
+                        let next = g.witness;
+                        let more = g.proof.right.witness;
+                        let p1 = j(g.proof.left, λ o _ => (match o {
+                                None => 0,
+                                Some(t) => match read_values(t.ids, after.locals) {
+                                    None => 0,
+                                    Some(more2) => match t.again { True => later_peak(more2, after.memory, after.io), False => 0 },
+                                },
+                            }) <= cap, after_peaked);
+                        let later_peaked: (later_peak(more, after.memory, after.io) <= cap) = j(g.proof.right.proof.left, λ o _ => (match o {
+                                None => 0,
+                                Some(more2) => later_peak(more2, after.memory, after.io),
+                            }) <= cap, p1);
+                        let facts = passes(fuel, state, m, io, l, after, Turn(True, next), more, bound_l, pass_peak, two.proof.left, g.proof.left,
+                            g.proof.right.proof.left, λ a => alloc_every(a, after.memory));
+                        let v = facts.witness;
+                        Exists(v, ⟨facts.proof.left.left, Inr(Exists(Now(after.memory, after.io), ⟨facts.proof.left.right, Exists(next, ⟨facts.proof.right.left,
+                            j(sym(facts.proof.right.right), λ ws _ => Later(ws, Now(after.memory, after.io)),
+                                ih(more, after.memory, after.io, later_peaked, g.proof.right.proof.right))⟩)⟩))⟩)
+                    },
+                }
+            },
+        }
+    }
+}
+
+theorem loop_later_stops(x: Stop, blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type,
+    PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc),
+    goes: PassesStopFacts(x, blocks, calls, inner, spans, PassStops, parameters, peak, cap),
+    alloc_every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel, state, m, io) <= cap →
+    loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel, state, m, io).stopped() = Some(x) →
+    LaterStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, lower_values(spans, state), Now(m, io)) {
+    match fuel {
+        Zero => λ state m io _ e => x.zero_of(io, e),
+        Succ(rest) => loop_pass_stops(x, blocks, calls, inner, spans, Pass, PassStops, parameters, ends, peak, cap, alloc, passes, goes, alloc_every, rest,
+            loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, rest),
+            loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, rest),
+            LaterStop(Pass, PassStops, parameters, ends, x.ZeroAt(), rest),
+            loop_later_stops(x, blocks, calls, inner, spans, Pass, PassStops, parameters, ends, peak, cap, alloc, passes, goes, alloc_every, rest)),
+    }
+}
+
+theorem loop_run_stops(x: Stop, blocks: Blocks, calls: Calls(), inner: Body, spans: Spans, Pass: Valuation() → Now → Now → Type,
+    PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, ends: Valuation() → Option<Turn>, peak: Nat → Config → Nat, cap: Nat, alloc: Bool,
+    passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc),
+    goes: PassesStopFacts(x, blocks, calls, inner, spans, PassStops, parameters, peak, cap),
+    alloc_every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    loop_run_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel, state, m, io) <= cap →
+    loop_run(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel, state, m, io).stopped() = Some(x) →
+    PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, lower_values(spans, state), Now(m, io)) {
+    loop_pass_stops(x, blocks, calls, inner, spans, Pass, PassStops, parameters, ends, peak, cap, alloc, passes, goes, alloc_every, fuel,
+        loop_later(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, ends, fuel),
+        loop_later_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), peak, parameters, ends, fuel),
+        LaterStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel),
+        loop_later_stops(x, blocks, calls, inner, spans, Pass, PassStops, parameters, ends, peak, cap, alloc, passes, goes, alloc_every, fuel))
+}
+
 // A pass's facts: its valuation is its final locals lowered.
 theorem Body::holds_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans, values: Valuation(),
     spare: Nat, zero: values(64, spare) = BitVec::zero(), peaks: Peaks(), cap: Nat, grows: HistoryGrows(calls), keeps: KeepsGrowing(calls), alloc: Bool):
@@ -1704,9 +2442,45 @@ theorem Body::holds_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                 c.locals.agrees_of(spans, values, used, shows_back(c.locals, after.locals, spans, values, used, used2, whole.right, shows), kinds, scoped.left),
                 scoped, shows, peaked, con)
         },
-        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con => {
+            let r = loop_ran(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after, ran);
+            let ck = loop_checked(sigs, kinds, bound, inputs, parameters, inner, outputs, checked);
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            let landed = loop_scopes(c, after, used, used2, kinds, bound, outputs, fr.inside, r.end.state, r.locals, r.bound, fr.outs, ck.outs, scoped,
+                cong_fn<Config, Locals>(λ y => y.locals, r.lands));
+            let absent_inside = λ (m: Mem(spare, fr.inside)) => absent(landed.right(spare, m));
+            loop_holds_close(blocks, calls, fuel, sigs, spans, values, spare, peaks, cap, keeps, alloc, inputs, parameters, inner, outputs, kinds, bound, c, after,
+                r, ck,
+                c.locals.agrees_of(spans, values, used, shows_back(c.locals, after.locals, spans, values, used, used2, landed.left.left.right, shows), kinds,
+                    scoped.left),
+                after.locals.agrees_of(spans, values, used2, shows, bound, landed.left.left.left.left), landed.left.right,
+                j(r.read, λ o _ => (match o {
+                    None => 0,
+                    Some(state) => loop_run_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass),
+                        λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state,
+                        c.memory, c.io),
+                }) <= cap, peaked),
+                λ rest st m io l aft t later bound_l peaked_inner ran_inner turned read_next con_pass => {
+                    let entered = bind_values_scopes(parameters, st, Locals::empty(), l, [], fr.start, [], ck.start, bound_l, fr.params, ck.params,
+                        empty_scoped());
+                    let c0 = Config(l, m, io);
+                    let inside = inner.scopes(blocks, calls, rest, sigs, ck.start, ck.end, fr.start, fr.inside, c0, aft, ck.body, fr.body, ran_inner,
+                        entered.left.left);
+                    let th = inner.turn_held(blocks, calls, rest, sigs, spans, ck.start, ck.end, fr.start, fr.inside, c0, aft, ck.body, fr.body, ran_inner,
+                        entered.left.left);
+                    let zero = spare_zero(l, aft.locals, spans, fr.start, fr.inside, spare, absent_inside, entered.left.right, inside.right);
+                    pass_close(blocks, calls, peak_answers(spans, alloc, calls, peaks, cap), spans, spare, parameters, inner, ck.start, ck.params, fr.start,
+                        fr.inside, st, Now(m, io), l, aft, t, later, entered, inside.right, th, turned,
+                        inner.holds_of(blocks, calls, rest, sigs, spans, aft.locals.lower(spans), spare, zero, peaks, cap, grows, keeps, alloc, ck.start, ck.end,
+                            fr.start, fr.inside, c0, aft, ck.body, fr.body, ran_inner, peaked_inner, entered.left.left, λ id _ => aft.locals.lower_shows(spans, id),
+                            absent_inside, sub, con_pass),
+                        read_next)
+                }, con)
+        },
+        Again(_) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con =>
+            cong_fn<Config, Now>(λ y => Now(y.memory, y.io), sym(Ran::done_inj<Config>(c, after, ran))),
+        Leave(_) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con =>
+            cong_fn<Config, Now>(λ y => Now(y.memory, y.io), sym(Ran::done_inj<Config>(c, after, ran))),
         Sys(call) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent sub con => {
             let whole = Body::Sys(call).scopes(blocks, calls, fuel, sigs, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped);
             call.lands_of(blocks, spans, values, kinds, bound, c, after, checked, ran,
@@ -1881,9 +2655,80 @@ theorem Body::stops_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                 },
             }
         },
-        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => loop_exits_stub(), // STUB(loop-exits)
-        Again(_) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => loop_exits_stub(), // STUB(loop-exits)
-        Leave(_) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => loop_exits_stub(), // STUB(loop-exits)
+        Loop(inputs, parameters, inner, outputs) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => {
+            let ck = loop_checked(sigs, kinds, bound, inputs, parameters, inner, outputs, checked);
+            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
+            let step = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
+            let peak = λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass);
+            let ends = λ (w: Valuation()) => inner.turn(w);
+            let absent_inside = λ (m: Mem(spare, fr.inside)) => absent(fresh_ids_grows(typed_ids(outputs), fr.inside ++ used, used2, fr.outs, spare,
+                fr.inside.mem_append_l(used, spare, m)));
+            let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, peak_answers(spans, alloc, calls, peaks, cap), spare, from, to);
+            let PassStops = λ (v: Valuation()) (k: Nat) (from: Now) =>
+                inner.Stops(spans, blocks, v, peak_answers(spans, alloc, calls, peaks, cap), peak_stops(x, calls, peaks, cap), x, spare, k, from);
+            let out_k = λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)));
+            match Ran::then_stopped<List<Value>, Config>(Ran::of(read_values(inputs, c.locals), c.io), λ (state: List<Value>) =>
+                loop_run(step, parameters, ends, fuel, state, c.memory, c.io).then(out_k), x, ran) {
+                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(inputs, c.locals), c.io, x, bad)),
+                Inr(one) => {
+                    let state = one.witness;
+                    let read = Ran::of_done<List<Value>>(read_values(inputs, c.locals), c.io, state, one.proof.left);
+                    match Ran::then_stopped<Ended, Config>(loop_run(step, parameters, ends, fuel, state, c.memory, c.io), out_k, x, one.proof.right) {
+                        Inl(looping) => {
+                            let here = here_valuation(c, spans, used, used2, spare, blank,
+                                Body::Loop(inputs, parameters, inner, outputs).fresh_grows(used, used2, fresh), absent);
+                            let v = c.locals.lower(spans);
+                            let agrees = c.locals.agrees_of(spans, v, used, here.left, kinds, scoped.left);
+                            let peaked_loop: (loop_run_peak(step, peak, parameters, ends, fuel, state, c.memory, c.io) <= cap) =
+                                j(read, λ o _ => (match o {
+                                    None => 0,
+                                    Some(st) => loop_run_peak(step, peak, parameters, ends, fuel, st, c.memory, c.io),
+                                }) <= cap, peaked);
+                            let passes: PassesFacts(blocks, calls, inner, spans, Pass, parameters, ends, peak, cap, alloc) =
+                                λ rest st m io l aft t later bound_l peaked_inner ran_inner turned read_next con_pass => {
+                                    let entered = bind_values_scopes(parameters, st, Locals::empty(), l, [], fr.start, [], ck.start, bound_l, fr.params, ck.params,
+                                        empty_scoped());
+                                    let c0 = Config(l, m, io);
+                                    let inside = inner.scopes(blocks, calls, rest, sigs, ck.start, ck.end, fr.start, fr.inside, c0, aft, ck.body, fr.body,
+                                        ran_inner, entered.left.left);
+                                    let th = inner.turn_held(blocks, calls, rest, sigs, spans, ck.start, ck.end, fr.start, fr.inside, c0, aft, ck.body, fr.body,
+                                        ran_inner, entered.left.left);
+                                    let zero = spare_zero(l, aft.locals, spans, fr.start, fr.inside, spare, absent_inside, entered.left.right, inside.right);
+                                    pass_close(blocks, calls, peak_answers(spans, alloc, calls, peaks, cap), spans, spare, parameters, inner, ck.start, ck.params,
+                                        fr.start, fr.inside, st, Now(m, io), l, aft, t, later, entered, inside.right, th, turned,
+                                        inner.holds_of(blocks, calls, rest, sigs, spans, aft.locals.lower(spans), spare, zero, peaks, cap, grows, keeps, alloc, ck.start,
+                                            ck.end, fr.start, fr.inside, c0, aft, ck.body, fr.body, ran_inner, peaked_inner, entered.left.left,
+                                            λ id _ => aft.locals.lower_shows(spans, id), absent_inside, sub, con_pass),
+                                        read_next)
+                                };
+                            let goes: PassesStopFacts(x, blocks, calls, inner, spans, PassStops, parameters, peak, cap) =
+                                λ rest st m io l bound_l peaked_inner going_inner => {
+                                    let entered = bind_values_scopes(parameters, st, Locals::empty(), l, [], fr.start, [], ck.start, bound_l, fr.params, ck.params,
+                                        empty_scoped());
+                                    let got = inner.stops_of(blocks, calls, rest, sigs, spans, spare, peaks, cap, grows, keeps, alloc, alloc_every, ck.start, ck.end,
+                                        fr.start, fr.inside, Config(l, m, io), x, ck.body, fr.body, going_inner, peaked_inner, entered.left.left, entered.left.right,
+                                        absent_inside, sub);
+                                    let v2 = got.witness;
+                                    let agrees2 = l.agrees_of(spans, v2, fr.start, got.proof.left, ck.start, entered.left.left.left);
+                                    Exists(v2, ⟨sym(read_values_lower(spans, v2, l, ck.start, agrees2, parameters, bind_kinds_has(parameters, [], ck.start, ck.params),
+                                        st, entered.right)), got.proof.right.right⟩)
+                                };
+                            let pg = loop_run_stops(x, blocks, calls, inner, spans, Pass, PassStops, parameters, ends, peak, cap, alloc, passes, goes, alloc_every,
+                                fuel, state, c.memory, c.io, peaked_loop, looping);
+                            Exists(v, ⟨here.left, ⟨here.right, j(read_values_lower(spans, v, c.locals, kinds, agrees, inputs, ck.inputs_had, state, read),
+                                λ ws _ => PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, ws, Now(c.memory, c.io)), pg)⟩⟩)
+                        },
+                        Inr(two) => match Ran::then_stopped<Locals, Config>(Ran::of(bind_values(outputs, two.witness.state, c.locals), two.witness.io),
+                            λ (l: Locals) => Done(Config(l, two.witness.memory, two.witness.io)), x, two.proof.right) {
+                            Inl(bad) => false_elim(Ran::of_stopped<Locals>(bind_values(outputs, two.witness.state, c.locals), two.witness.io, x, bad)),
+                            Inr(three) => absurd(three.proof.right),
+                        },
+                    }
+                },
+            }
+        },
+        Again(_) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => absurd(ran),
+        Leave(_) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => absurd(ran),
         Sys(call) => λ kinds bound used used2 c x checked fresh stopped => absurd(trans(sym(call.stopped_none(blocks, c)), stopped)),
         Exit(status) => λ kinds bound used used2 c x checked fresh ran peaked scoped blank absent sub => {
             let here = here_valuation(c, spans, used, used2, spare, blank, Body::Exit(status).fresh_grows(used, used2, fresh), absent);
