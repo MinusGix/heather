@@ -701,13 +701,11 @@ fn is_code_former(t: &Term) -> bool {
             | Term::TmDVec { .. }
             | Term::TmIWf { .. }
             | Term::TmSEq { .. }
-            | Term::TmSEmpty { .. }
-            | Term::TmSquash { .. }
     )
 }
 
 /// One head decode step for `Type::El { tm, .. }`, matching `reduce.rs`'s
-/// `step_type_frame` for the 18 canonical code formers directly without
+/// `step_type_frame` for the 16 canonical code formers directly without
 /// constructing `LocalCtx`/`Frames` or looping (every output is non-`El`).
 fn decode_one_step(tm: &Term) -> Option<Type> {
     Some(match tm {
@@ -766,19 +764,6 @@ fn decode_one_step(tm: &Term) -> Option<Type> {
         },
         Term::TmEmpty { level } => Type::Empty {
             level: level.clone(),
-        },
-        Term::TmSEmpty { level } => Type::SEmpty {
-            level: level.clone(),
-        },
-        // `∥A∥`: without this arm a record with a squashed field never
-        // matched its own code function at a quoted occurrence, so a type
-        // argument kept the inline Σ instead of the reference.
-        Term::TmSquash { level, ty } => Type::Squash {
-            level: level.clone(),
-            ty: Rc::new(Type::El {
-                level: level.clone(),
-                tm: Rc::clone(ty),
-            }),
         },
         Term::TmSEq {
             level: l,
@@ -1024,13 +1009,6 @@ fn decode_code_term(
         },
         Term::TmEmpty { level } => Type::Empty {
             level: level.clone(),
-        },
-        Term::TmSEmpty { level } => Type::SEmpty {
-            level: level.clone(),
-        },
-        Term::TmSquash { level, ty } => Type::Squash {
-            level: level.clone(),
-            ty: decode_code_child(level, ty, memo, code_memo),
         },
         Term::TmFin { len } => Type::Fin {
             len: Rc::clone(len),
