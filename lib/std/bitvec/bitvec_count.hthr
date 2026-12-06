@@ -1,0 +1,512 @@
+// Bit counts: trailing zeros, leading zeros and set bits — the scalar
+// bit-scan and population count of x86-64's TZCNT, LZCNT and POPCNT
+// (lib/std/arch/x86_64/x86_64.hthr, `BitCount`;
+// docs/surveys/verified-high-perf-data-structures-survey.md §7).
+//
+// All three are total, as the instructions are: the trailing and the
+// leading zeros of the zero word are its width, and its set bits none. (BSF
+// and BSR, which leave the destination undefined at zero, are not these.)
+//
+// - Counts as naturals, by the word's own recursion (least significant bit
+//   first): `x.trailing_zeros()`, `x.bit_length()` (one past the highest set
+//   bit, zero for zero), `x.leading_zeros()` (the width less that) and
+//   `x.count_ones()`.
+// - The same counts as words of the word's width, which is what a machine
+//   leaves in a register: `x.ctz()`, `x.clz()`, `x.popcount()`. A count is
+//   at most the width, which fits it (`BitVec::ctz_toNat` …).
+// - Each count is its value's: a fueled twin over the natural
+//   (`Nat::trailing_zeros_in(n, x.toNat())` …), which more fuel past the
+//   value's bits does not change. That is what a narrow word held
+//   zero-extended in a wider register costs per count (the `*_resize`
+//   laws): the set bits and, under a marker bit at the narrow width, the
+//   trailing zeros are the narrow word's; the leading zeros are over by the
+//   difference of the widths.
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import bool;
+import logic;
+import nat;
+import omega;
+import list;
+
+// ---------------------------------------------------------------------------
+// The counts
+
+fn BitVec::trailing_zeros({n: Nat}, self x: BitVec(n)) → Nat {
+    match n {
+        Zero => 0,
+        Succ(_, ih) => match x.head_bit() { True => 0, False => ih(x.tail_bits()) + 1 },
+    }
+}
+
+fn BitVec::bit_length({n: Nat}, self x: BitVec(n)) → Nat {
+    match n {
+        Zero => 0,
+        Succ(_, ih) => match ih(x.tail_bits()) { Zero => Nat::of_bit(x.head_bit()), Succ(j) => j + 1 + 1 },
+    }
+}
+
+fn BitVec::leading_zeros({n: Nat}, self x: BitVec(n)) → Nat { n - x.bit_length() }
+
+fn BitVec::count_ones({n: Nat}, self x: BitVec(n)) → Nat {
+    match n {
+        Zero => 0,
+        Succ(_, ih) => ih(x.tail_bits()) + Nat::of_bit(x.head_bit()),
+    }
+}
+
+// TZCNT, LZCNT and POPCNT: the counts at the word's width.
+fn BitVec::ctz({n: Nat}, self x: BitVec(n)) → BitVec(n) { BitVec::ofNat(x.trailing_zeros()) }
+
+fn BitVec::clz({n: Nat}, self x: BitVec(n)) → BitVec(n) { BitVec::ofNat(x.leading_zeros()) }
+
+fn BitVec::popcount({n: Nat}, self x: BitVec(n)) → BitVec(n) { BitVec::ofNat(x.count_ones()) }
+
+// ---------------------------------------------------------------------------
+// One bit's step of each count, as equations a proof can cite once the head
+// bit is known.
+
+theorem BitVec::trailing_zeros_set(k: Nat, x: BitVec(k + 1), h: x.head_bit() = True): x.trailing_zeros() = 0 {
+    j(sym(h), λ b _ => (match b { True => 0, False => (x.tail_bits()).trailing_zeros() + 1 }) = 0, refl)
+}
+
+theorem BitVec::trailing_zeros_clear(k: Nat, x: BitVec(k + 1), h: x.head_bit() = False):
+    x.trailing_zeros() = (x.tail_bits()).trailing_zeros() + 1
+{
+    j(sym(h), λ b _ => (match b { True => 0, False => (x.tail_bits()).trailing_zeros() + 1 }) = (x.tail_bits()).trailing_zeros() + 1, refl)
+}
+
+theorem BitVec::bit_length_low(k: Nat, x: BitVec(k + 1), t: (x.tail_bits()).bit_length() = 0): x.bit_length() = Nat::of_bit(x.head_bit()) {
+    j(sym(t), λ l _ => (match l { Zero => Nat::of_bit(x.head_bit()), Succ(j) => j + 1 + 1 }) = Nat::of_bit(x.head_bit()), refl)
+}
+
+theorem BitVec::bit_length_high(k: Nat, x: BitVec(k + 1), i: Nat, t: (x.tail_bits()).bit_length() = i + 1): x.bit_length() = i + 1 + 1 {
+    j(sym(t), λ l _ => (match l { Zero => Nat::of_bit(x.head_bit()), Succ(j) => j + 1 + 1 }) = i + 1 + 1, refl)
+}
+
+theorem BitVec::of_bit_le_one(b: Bool): Nat::of_bit(b) <= 1 { match b { True => trivial, False => trivial } }
+
+// ---------------------------------------------------------------------------
+// Ranges
+
+theorem BitVec::trailing_zeros_le(n: Nat): (x: BitVec(n)) → x.trailing_zeros() <= n {
+    match n {
+        Zero => λ x => Nat::le_refl(0),
+        Succ(k, ih) => λ x => (match x.head_bit() as λ b => x.head_bit() = b → x.trailing_zeros() <= k + 1 {
+            True => λ h => { let e = BitVec::trailing_zeros_set(k, x, h); let r: (x.trailing_zeros() <= k + 1) = omega(e); r },
+            False => λ h => {
+                let e = BitVec::trailing_zeros_clear(k, x, h);
+                let t: ((x.tail_bits()).trailing_zeros() <= k) = ih(x.tail_bits());
+                let r: (x.trailing_zeros() <= k + 1) = omega(e, t);
+                r
+            },
+        })(refl),
+    }
+}
+
+theorem BitVec::bit_length_le(n: Nat): (x: BitVec(n)) → x.bit_length() <= n {
+    match n {
+        Zero => λ x => Nat::le_refl(0),
+        Succ(k, ih) => λ x => {
+            let t: ((x.tail_bits()).bit_length() <= k) = ih(x.tail_bits());
+            (match (x.tail_bits()).bit_length() as λ q => (x.tail_bits()).bit_length() = q → x.bit_length() <= k + 1 {
+                Zero => λ l => {
+                    let e = BitVec::bit_length_low(k, x, l);
+                    let o = BitVec::of_bit_le_one(x.head_bit());
+                    let r: (x.bit_length() <= k + 1) = omega(e, o);
+                    r
+                },
+                Succ(i) => λ l => { let e = BitVec::bit_length_high(k, x, i, l); let r: (x.bit_length() <= k + 1) = omega(e, t, l); r },
+            })(refl)
+        },
+    }
+}
+
+theorem BitVec::leading_zeros_le({n: Nat}, x: BitVec(n)): x.leading_zeros() <= n { Nat::sub_le(n, x.bit_length()) }
+
+theorem BitVec::count_ones_le(n: Nat): (x: BitVec(n)) → x.count_ones() <= n {
+    match n {
+        Zero => λ x => Nat::le_refl(0),
+        Succ(_, ih) => λ x => {
+            let t = ih(x.tail_bits());
+            let o = BitVec::of_bit_le_one(x.head_bit());
+            let e: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+            omega(t, o, e)
+        },
+    }
+}
+
+// A count fits its width: a word of `n` bits holds every number to `n`.
+theorem BitVec::count_fits(n, c: Nat, le: c <= n): BitVec::ofNat(c, n := n).toNat() = c {
+    let lt = n.lt_two_pow();
+    BitVec::toNat_ofNat(n, c, { omega(le, lt) })
+}
+
+theorem BitVec::ctz_toNat({n: Nat}, x: BitVec(n)): x.ctz().toNat() = x.trailing_zeros() {
+    BitVec::count_fits(n, x.trailing_zeros(), BitVec::trailing_zeros_le(n, x))
+}
+
+theorem BitVec::clz_toNat({n: Nat}, x: BitVec(n)): x.clz().toNat() = x.leading_zeros() {
+    BitVec::count_fits(n, x.leading_zeros(), BitVec::leading_zeros_le(x))
+}
+
+theorem BitVec::popcount_toNat({n: Nat}, x: BitVec(n)): x.popcount().toNat() = x.count_ones() {
+    BitVec::count_fits(n, x.count_ones(), BitVec::count_ones_le(n, x))
+}
+
+// ---------------------------------------------------------------------------
+// Zero: the width, the width, none; and only zero has the width's zeros.
+
+theorem BitVec::trailing_zeros_zero(n: Nat): (BitVec::zero(n := n)).trailing_zeros() = n {
+    match n { Zero => refl, Succ(_, ih) => cong_fn(λ (t: Nat) => t + 1, ih) }
+}
+
+theorem BitVec::bit_length_zero(n: Nat): (BitVec::zero(n := n)).bit_length() = 0 {
+    match n {
+        Zero => refl,
+        Succ(_, ih) => j(sym(ih), λ l _ => (match l { Zero => 0, Succ(j) => j + 1 + 1 }) = 0, refl),
+    }
+}
+
+theorem BitVec::leading_zeros_zero(n: Nat): (BitVec::zero(n := n)).leading_zeros() = n {
+    trans(cong_fn(λ (l: Nat) => n - l, BitVec::bit_length_zero(n)), Nat::sub_zero(n))
+}
+
+theorem BitVec::count_ones_zero(n: Nat): (BitVec::zero(n := n)).count_ones() = 0 {
+    match n { Zero => refl, Succ(_, ih) => ih }
+}
+
+theorem BitVec::eq_zero_of_trailing_zeros(n: Nat): (x: BitVec(n)) → x.trailing_zeros() = n → x = BitVec::zero() {
+    match n {
+        Zero => λ x _ => BitVec::extensionality(0, x, BitVec::zero(), λ i => match i { }),
+        Succ(k, ih) => λ x all => {
+            let a: (x.trailing_zeros() = k + 1) = all;
+            (match x.head_bit() as λ b => x.head_bit() = b → x = BitVec::zero() {
+                True => λ h => { let e = BitVec::trailing_zeros_set(k, x, h); let f: False = omega(e, a); false_elim(f) },
+                False => λ h => {
+                    let e = BitVec::trailing_zeros_clear(k, x, h);
+                    let tz: ((x.tail_bits()).trailing_zeros() = k) = omega(e, a);
+                    trans(sym(BitVec::cons_head_tail(k, x)), BitVec::cons_bit_cong(k, h, ih(x.tail_bits(), tz)))
+                },
+            })(refl)
+        },
+    }
+}
+
+theorem BitVec::eq_zero_of_bit_length(n: Nat): (x: BitVec(n)) → x.bit_length() = 0 → x = BitVec::zero() {
+    match n {
+        Zero => λ x _ => BitVec::extensionality(0, x, BitVec::zero(), λ i => match i { }),
+        Succ(k, ih) => λ x none => {
+            let z: (x.bit_length() = 0) = none;
+            (match (x.tail_bits()).bit_length() as λ q => (x.tail_bits()).bit_length() = q → x = BitVec::zero() {
+                Zero => λ l => {
+                    let e = BitVec::bit_length_low(k, x, l);
+                    let head: (x.head_bit() = False) = (match x.head_bit() as λ b => x.head_bit() = b → x.head_bit() = False {
+                        True => λ h => {
+                            let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ (c: Bool) => Nat::of_bit(c), h);
+                            let f: False = omega(e, z, one);
+                            false_elim(f)
+                        },
+                        False => λ h => h,
+                    })(refl);
+                    trans(sym(BitVec::cons_head_tail(k, x)), BitVec::cons_bit_cong(k, head, ih(x.tail_bits(), l)))
+                },
+                Succ(i) => λ l => { let e = BitVec::bit_length_high(k, x, i, l); let f: False = omega(e, z); false_elim(f) },
+            })(refl)
+        },
+    }
+}
+
+theorem BitVec::eq_zero_of_leading_zeros({n: Nat}, x: BitVec(n), all: x.leading_zeros() = n): x = BitVec::zero() {
+    let le = BitVec::bit_length_le(n, x);
+    let lz: (x.leading_zeros() = n - x.bit_length()) = refl;
+    BitVec::eq_zero_of_bit_length(n, x, { omega(all, le, lz) })
+}
+
+// The lowest set bit is at the trailing zeros, and every bit under it is
+// clear.
+theorem BitVec::bit_at_trailing_zeros(n: Nat): (x: BitVec(n)) → x.trailing_zeros() < n → x.bit_at(x.trailing_zeros()) = True {
+    match n {
+        Zero => λ x no => { let f: False = omega(no); false_elim(f) },
+        Succ(k, ih) => λ x lt => {
+            let below: (x.trailing_zeros() < k + 1) = lt;
+            (match x.head_bit() as λ b => x.head_bit() = b → x.bit_at(x.trailing_zeros()) = True {
+                True => λ h => j(sym(BitVec::trailing_zeros_set(k, x, h)), λ t _ => x.bit_at(t) = True, h),
+                False => λ h => {
+                    let e = BitVec::trailing_zeros_clear(k, x, h);
+                    let inner: ((x.tail_bits()).trailing_zeros() < k) = omega(e, below);
+                    j(sym(e), λ t _ => x.bit_at(t) = True, ih(x.tail_bits(), inner))
+                },
+            })(refl)
+        },
+    }
+}
+
+theorem BitVec::bit_at_under_trailing_zeros(n: Nat): (x: BitVec(n)) → (i: Nat) → i < x.trailing_zeros() → x.bit_at(i) = False {
+    match n {
+        Zero => λ x i _ => refl,
+        Succ(k, ih) => λ x i lt => {
+            let under: (i < x.trailing_zeros()) = lt;
+            (match x.head_bit() as λ b => x.head_bit() = b → x.bit_at(i) = False {
+                True => λ h => { let e = BitVec::trailing_zeros_set(k, x, h); let f: False = omega(e, under); false_elim(f) },
+                False => λ h => {
+                    let e = BitVec::trailing_zeros_clear(k, x, h);
+                    (match i as λ q => q < x.trailing_zeros() → x.bit_at(q) = False {
+                        Zero => λ _ => h,
+                        Succ(p) => λ u => { let inner: (p < (x.tail_bits()).trailing_zeros()) = omega(e, u); ih(x.tail_bits(), p, inner) },
+                    })(under)
+                },
+            })(refl)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The counts of a value: fueled twins over the natural, one bit of fuel a
+// digit (`odd_bit`, `half`).
+
+fn Nat::trailing_zeros_in(fuel, v: Nat) → Nat {
+    match fuel {
+        Zero => 0,
+        Succ(k) => match BitVec::odd_bit(v) { True => 0, False => Nat::trailing_zeros_in(k, v.half()) + 1 },
+    }
+}
+
+fn Nat::bit_length_in(fuel, v: Nat) → Nat {
+    match fuel {
+        Zero => 0,
+        Succ(k) => match Nat::bit_length_in(k, v.half()) { Zero => Nat::of_bit(BitVec::odd_bit(v)), Succ(j) => j + 1 + 1 },
+    }
+}
+
+fn Nat::count_ones_in(fuel, v: Nat) → Nat {
+    match fuel {
+        Zero => 0,
+        Succ(k) => Nat::count_ones_in(k, v.half()) + Nat::of_bit(BitVec::odd_bit(v)),
+    }
+}
+
+// One digit's step of each.
+theorem Nat::trailing_zeros_in_digit(k: Nat, b: Bool, m: Nat):
+    Nat::trailing_zeros_in(k + 1, Nat::of_bit(b) + Nat::twice(m)) = (match b { True => 0, False => Nat::trailing_zeros_in(k, m) + 1 })
+{
+    j(sym(BitVec::odd_bit_digit(b, m)),
+        λ o _ => (match o { True => 0, False => Nat::trailing_zeros_in(k, Nat::half(Nat::of_bit(b) + Nat::twice(m))) + 1 }) =
+            (match b { True => 0, False => Nat::trailing_zeros_in(k, m) + 1 }),
+        cong_fn(λ (y: Nat) => match b { True => 0, False => Nat::trailing_zeros_in(k, y) + 1 }, BitVec::half_digit(b, m)))
+}
+
+theorem Nat::bit_length_in_digit(k: Nat, b: Bool, m: Nat):
+    Nat::bit_length_in(k + 1, Nat::of_bit(b) + Nat::twice(m)) = (match Nat::bit_length_in(k, m) { Zero => Nat::of_bit(b), Succ(j) => j + 1 + 1 })
+{
+    j(sym(BitVec::odd_bit_digit(b, m)),
+        λ o _ => (match Nat::bit_length_in(k, Nat::half(Nat::of_bit(b) + Nat::twice(m))) { Zero => Nat::of_bit(o), Succ(j) => j + 1 + 1 }) =
+            (match Nat::bit_length_in(k, m) { Zero => Nat::of_bit(b), Succ(j) => j + 1 + 1 }),
+        cong_fn(λ (y: Nat) => match Nat::bit_length_in(k, y) { Zero => Nat::of_bit(b), Succ(j) => j + 1 + 1 }, BitVec::half_digit(b, m)))
+}
+
+theorem Nat::count_ones_in_digit(k: Nat, b: Bool, m: Nat):
+    Nat::count_ones_in(k + 1, Nat::of_bit(b) + Nat::twice(m)) = Nat::count_ones_in(k, m) + Nat::of_bit(b)
+{
+    j(sym(BitVec::odd_bit_digit(b, m)),
+        λ o _ => Nat::count_ones_in(k, Nat::half(Nat::of_bit(b) + Nat::twice(m))) + Nat::of_bit(o) = Nat::count_ones_in(k, m) + Nat::of_bit(b),
+        cong_fn(λ (y: Nat) => Nat::count_ones_in(k, y) + Nat::of_bit(b), BitVec::half_digit(b, m)))
+}
+
+// A word's count is its value's.
+theorem BitVec::trailing_zeros_toNat(n: Nat): (x: BitVec(n)) → x.trailing_zeros() = Nat::trailing_zeros_in(n, x.toNat()) {
+    match n {
+        Zero => λ x => refl,
+        Succ(k, ih) => λ x => trans(
+            cong_fn(λ (t: Nat) => match x.head_bit() { True => 0, False => t + 1 }, ih(x.tail_bits())),
+            sym(Nat::trailing_zeros_in_digit(k, x.head_bit(), (x.tail_bits()).toNat()))),
+    }
+}
+
+theorem BitVec::bit_length_toNat(n: Nat): (x: BitVec(n)) → x.bit_length() = Nat::bit_length_in(n, x.toNat()) {
+    match n {
+        Zero => λ x => refl,
+        Succ(k, ih) => λ x => trans(
+            cong_fn(λ (t: Nat) => match t { Zero => Nat::of_bit(x.head_bit()), Succ(j) => j + 1 + 1 }, ih(x.tail_bits())),
+            sym(Nat::bit_length_in_digit(k, x.head_bit(), (x.tail_bits()).toNat()))),
+    }
+}
+
+theorem BitVec::count_ones_toNat(n: Nat): (x: BitVec(n)) → x.count_ones() = Nat::count_ones_in(n, x.toNat()) {
+    match n {
+        Zero => λ x => refl,
+        Succ(k, ih) => λ x => trans(
+            cong_fn(λ (t: Nat) => t + Nat::of_bit(x.head_bit()), ih(x.tail_bits())),
+            sym(Nat::count_ones_in_digit(k, x.head_bit(), (x.tail_bits()).toNat()))),
+    }
+}
+
+// More fuel than the value has bits changes nothing: a zero has no length
+// and no set bits, whatever the fuel.
+theorem Nat::bit_length_in_zero(fuel: Nat): Nat::bit_length_in(fuel, 0) = 0 {
+    match fuel {
+        Zero => refl,
+        Succ(_, ih) => j(sym(ih), λ l _ => (match l { Zero => 0, Succ(j) => j + 1 + 1 }) = 0, refl),
+    }
+}
+
+theorem Nat::count_ones_in_zero(fuel: Nat): Nat::count_ones_in(fuel, 0) = 0 {
+    match fuel { Zero => refl, Succ(_, ih) => ih }
+}
+
+// A value below `2^b` is one digit and its half below `2^(b-1)`: the step
+// every extension law below takes.
+theorem Nat::digit_below(k, v: Nat, below: v < Nat::pow(2, k + 1)):
+    Nat::half(v) < Nat::pow(2, k) ∧ Nat::of_bit(BitVec::odd_bit(v)) + Nat::twice(Nat::half(v)) = v
+{
+    let parts = BitVec::odd_bit_add_twice_half(v);
+    let tw = Nat::twice_add_self(Nat::half(v));
+    let p: (Nat::pow(2, k + 1) = Nat::pow(2, k) * 2) = refl;
+    ⟨{ omega(below, parts, tw, p) }, parts⟩
+}
+
+theorem Nat::bit_length_in_wider(e, b: Nat): (v: Nat) → v < Nat::pow(2, b) → Nat::bit_length_in(e + b, v) = Nat::bit_length_in(b, v) {
+    match b {
+        Zero => λ v below => {
+            let z: (v = 0) = { omega(below) };
+            j(sym(z), λ y _ => Nat::bit_length_in(e, y) = Nat::bit_length_in(0, y), Nat::bit_length_in_zero(e))
+        },
+        Succ(k, ih) => λ v below => {
+            let d = Nat::digit_below(k, v, below);
+            let h = BitVec::odd_bit(v);
+            let m = Nat::half(v);
+            let deeper: (Nat::bit_length_in(e + k, m) = Nat::bit_length_in(k, m)) = ih(m, d.left);
+            j(d.right, λ y _ => Nat::bit_length_in(e + k + 1, y) = Nat::bit_length_in(k + 1, y),
+                trans(Nat::bit_length_in_digit(e + k, h, m),
+                    trans(cong_fn(λ (t: Nat) => match t { Zero => Nat::of_bit(h), Succ(j) => j + 1 + 1 }, deeper),
+                        sym(Nat::bit_length_in_digit(k, h, m)))))
+        },
+    }
+}
+
+theorem Nat::count_ones_in_wider(e, b: Nat): (v: Nat) → v < Nat::pow(2, b) → Nat::count_ones_in(e + b, v) = Nat::count_ones_in(b, v) {
+    match b {
+        Zero => λ v below => {
+            let z: (v = 0) = { omega(below) };
+            j(sym(z), λ y _ => Nat::count_ones_in(e, y) = Nat::count_ones_in(0, y), Nat::count_ones_in_zero(e))
+        },
+        Succ(k, ih) => λ v below => {
+            let d = Nat::digit_below(k, v, below);
+            let h = BitVec::odd_bit(v);
+            let m = Nat::half(v);
+            let deeper: (Nat::count_ones_in(e + k, m) = Nat::count_ones_in(k, m)) = ih(m, d.left);
+            j(d.right, λ y _ => Nat::count_ones_in(e + k + 1, y) = Nat::count_ones_in(k + 1, y),
+                trans(Nat::count_ones_in_digit(e + k, h, m),
+                    trans(cong_fn(λ (t: Nat) => t + Nat::of_bit(h), deeper), sym(Nat::count_ones_in_digit(k, h, m)))))
+        },
+    }
+}
+
+// A value below `2^b` with the marker bit `2^b` set: its trailing zeros
+// under the marker, whatever fuel is past it, and `b` where it is zero.
+theorem Nat::trailing_zeros_in_marked(e, b: Nat): (v: Nat) → v < Nat::pow(2, b) →
+    Nat::trailing_zeros_in(e + b, v + Nat::pow(2, b)) = Nat::trailing_zeros_in(b, v)
+{
+    match b {
+        Zero => λ v below => {
+            let z: (v = 0) = { omega(below) };
+            j(sym(z), λ y _ => Nat::trailing_zeros_in(e, y + 1) = Nat::trailing_zeros_in(0, y),
+                match e { Zero => refl, Succ(_) => refl })
+        },
+        Succ(k, ih) => λ v below => {
+            let d = Nat::digit_below(k, v, below);
+            let h = BitVec::odd_bit(v);
+            let m = Nat::half(v);
+            let tw = Nat::twice_add_self(m);
+            let tw2 = Nat::twice_add_self(m + Nat::pow(2, k));
+            let p: (Nat::pow(2, k + 1) = Nat::pow(2, k) * 2) = refl;
+            let marked: (v + Nat::pow(2, k + 1) = Nat::of_bit(h) + Nat::twice(m + Nat::pow(2, k))) = { omega(d.right, tw, tw2, p) };
+            let deeper: (Nat::trailing_zeros_in(e + k, m + Nat::pow(2, k)) = Nat::trailing_zeros_in(k, m)) = ih(m, d.left);
+            trans(cong_fn(λ (y: Nat) => Nat::trailing_zeros_in(e + k + 1, y), marked),
+                trans(Nat::trailing_zeros_in_digit(e + k, h, m + Nat::pow(2, k)),
+                    trans(cong_fn(λ (t: Nat) => match h { True => 0, False => t + 1 }, deeper),
+                        trans(sym(Nat::trailing_zeros_in_digit(k, h, m)),
+                            cong_fn(λ (y: Nat) => Nat::trailing_zeros_in(k + 1, y), d.right)))))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A narrow word held zero-extended in a wider one (bitvec_resize): what its
+// count is there, read back at its width.
+
+// A word read narrower is the number read at the narrower width.
+theorem BitVec::resize_ofNat_narrow(b, m, c: Nat, fits: b <= m): (BitVec::ofNat(c, n := m)).resize(b) = BitVec::ofNat(c, n := b) {
+    let w: (b + (m - b) = m) = { omega(fits) };
+    j(w, λ v _ => (BitVec::ofNat(c, n := v)).resize(b) = BitVec::ofNat(c, n := b), BitVec::ofNat_narrowed(b, m - b, c))
+}
+
+// The value is kept by the zero extension.
+theorem BitVec::resize_toNat_wide(b, m: Nat, fits: b <= m, x: BitVec(b)): (x.resize(m)).toNat() = x.toNat() {
+    let lt = BitVec::toNat_lt_pow(b, x);
+    let le = Nat::pow_le_pow_r(2, b, m, { omega }, fits);
+    BitVec::toNat_ofNat(m, x.toNat(), { omega(lt, le) })
+}
+
+// A width is the narrow width and what is past it.
+theorem BitVec::wider_width(b, m: Nat, fits: b <= m): (m - b) + b = m { omega(fits) }
+
+theorem BitVec::popcount_resize(b, m: Nat, fits: b <= m, x: BitVec(b)): ((x.resize(m)).popcount()).resize(b) = x.popcount() {
+    let ones: ((x.resize(m)).count_ones() = x.count_ones()) =
+        trans(BitVec::count_ones_toNat(m, x.resize(m)),
+            trans(cong_fn(λ (t: Nat) => Nat::count_ones_in(m, t), BitVec::resize_toNat_wide(b, m, fits, x)),
+                trans(j(BitVec::wider_width(b, m, fits), λ w _ => Nat::count_ones_in(w, x.toNat()) = Nat::count_ones_in(b, x.toNat()),
+                        Nat::count_ones_in_wider(m - b, b, x.toNat(), BitVec::toNat_lt_pow(b, x))),
+                    sym(BitVec::count_ones_toNat(b, x)))));
+    trans(BitVec::resize_ofNat_narrow(b, m, (x.resize(m)).count_ones(), fits),
+        cong_fn(λ (c: Nat) => BitVec::ofNat(c, n := b), ones))
+}
+
+// The trailing zeros under a marker bit at the narrow width: the narrow
+// word's, the width included where it is zero.
+theorem BitVec::ctz_resize_marked(b, m: Nat, lt: b < m, x: BitVec(b)):
+    (((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))).ctz()).resize(b) = x.ctz()
+{
+    let fits: (b <= m) = Nat::le_of_lt(b, m, lt);
+    let t = x.toNat();
+    let below: (t < Nat::pow(2, b)) = BitVec::toNat_lt_pow(b, x);
+    let p1: (Nat::pow(2, b + 1) <= Nat::pow(2, m)) = Nat::pow_le_pow_r(2, b + 1, m, { omega }, { omega(lt) });
+    let pb: (Nat::pow(2, b + 1) = Nat::pow(2, b) * 2) = refl;
+    let marker: ((BitVec::ofNat(Nat::pow(2, b), n := m)).toNat() = Nat::pow(2, b)) = BitVec::toNat_ofNat(m, Nat::pow(2, b), { omega(p1, pb) });
+    let held: ((x.resize(m)).toNat() = t) = BitVec::resize_toNat_wide(b, m, fits, x);
+    let sum: (((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))).toNat() = t + Nat::pow(2, b)) =
+        trans(BitVec::toNat_add_of_lt(m, x.resize(m), BitVec::ofNat(Nat::pow(2, b)), { omega(held, marker, below, p1, pb) }),
+            { let q: ((x.resize(m)).toNat() + (BitVec::ofNat(Nat::pow(2, b), n := m)).toNat() = t + Nat::pow(2, b)) = omega(held, marker); q });
+    let zeros: ((((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))).trailing_zeros()) = x.trailing_zeros()) =
+        trans(BitVec::trailing_zeros_toNat(m, (x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))),
+            trans(cong_fn(λ (s: Nat) => Nat::trailing_zeros_in(m, s), sum),
+                trans(j(BitVec::wider_width(b, m, fits), λ w _ => Nat::trailing_zeros_in(w, t + Nat::pow(2, b)) = Nat::trailing_zeros_in(b, t),
+                        Nat::trailing_zeros_in_marked(m - b, b, t, below)),
+                    sym(BitVec::trailing_zeros_toNat(b, x)))));
+    trans(BitVec::resize_ofNat_narrow(b, m, ((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))).trailing_zeros(), fits),
+        cong_fn(λ (c: Nat) => BitVec::ofNat(c, n := b), zeros))
+}
+
+// The leading zeros of the zero extension, less the zeros it added.
+theorem BitVec::clz_resize(b, m: Nat, fits: b <= m, x: BitVec(b)):
+    (((x.resize(m)).clz()).sub(BitVec::ofNat(m - b))).resize(b) = x.clz()
+{
+    let t = x.toNat();
+    let length: ((x.resize(m)).bit_length() = x.bit_length()) =
+        trans(BitVec::bit_length_toNat(m, x.resize(m)),
+            trans(cong_fn(λ (s: Nat) => Nat::bit_length_in(m, s), BitVec::resize_toNat_wide(b, m, fits, x)),
+                trans(j(BitVec::wider_width(b, m, fits), λ w _ => Nat::bit_length_in(w, t) = Nat::bit_length_in(b, t),
+                        Nat::bit_length_in_wider(m - b, b, t, BitVec::toNat_lt_pow(b, x))),
+                    sym(BitVec::bit_length_toNat(b, x)))));
+    let l = x.bit_length();
+    let le: (l <= b) = BitVec::bit_length_le(b, x);
+    let lz: ((x.resize(m)).leading_zeros() = m - l) = cong_fn(λ (s: Nat) => m - s, length);
+    let diff: ((BitVec::ofNat(m - l, n := m)).sub(BitVec::ofNat(m - b)) = BitVec::ofNat((m - l) - (m - b))) =
+        BitVec::ofNat_sub(m, m - l, m - b, { omega(le, fits) });
+    let same: ((m - l) - (m - b) = b - l) = { omega(le, fits) };
+    trans(cong_fn(λ (s: Nat) => ((BitVec::ofNat(s, n := m)).sub(BitVec::ofNat(m - b))).resize(b), lz),
+        trans(cong_fn(λ (y: BitVec(m)) => y.resize(b), diff),
+            trans(BitVec::resize_ofNat_narrow(b, m, (m - l) - (m - b), fits),
+                cong_fn(λ (c: Nat) => BitVec::ofNat(c, n := b), same))))
+}

@@ -1,0 +1,47 @@
+// Probes of `lib/std/bitvec/bitvec_count.hthr`: the counts at closed
+// words, as TZCNT, LZCNT and POPCNT leave them (zero included: the width,
+// the width, none), and the narrow-in-wide readings placement relies on.
+// The `False` verdicts are why the zero-extended counts need the marker bit
+// (`ctz_resize_marked`) and the width correction (`clz_resize`).
+// Tests, not library (docs/test-value-audit.md §4.5).
+import bool; import logic; import nat; import list; import bitvec; import bitvec_resize; import bitvec_count;
+
+fn b(k: u8) → u8 { k }
+fn w(k: u64) → u64 { k }
+
+// The machine's totals at zero.
+theorem ctz_of_zero(): w(0).ctz() = w(64) { refl }
+theorem clz_of_zero(): w(0).clz() = w(64) { refl }
+theorem popcount_of_zero(): w(0).popcount() = w(0) { refl }
+
+theorem ctz_of_one(): w(1).ctz() = w(0) { refl }
+theorem ctz_of_top(): w(0x8000000000000000).ctz() = w(63) { refl }
+theorem ctz_of_mixed(): w(0x00ff_0000_0100_0000).ctz() = w(24) { refl }
+theorem clz_of_one(): w(1).clz() = w(63) { refl }
+theorem clz_of_top(): w(0x8000000000000000).clz() = w(0) { refl }
+theorem clz_of_mixed(): w(0x0000_0f00_0000_0001).clz() = w(20) { refl }
+theorem popcount_of_ones(): w(0xffffffffffffffff).popcount() = w(64) { refl }
+theorem popcount_of_mixed(): w(0x0123_4567_89ab_cdef).popcount() = w(32) { refl }
+
+// At a byte the width is eight.
+theorem byte_ctz_zero(): b(0).ctz() = b(8) { refl }
+theorem byte_clz_one(): b(1).clz() = b(7) { refl }
+
+// The Eytzinger recovery `i >> (ctz(!i) + 1)`: node 11 (0b1011) drops its
+// two trailing right turns and the left turn before them, back to node 1.
+theorem eytzinger_up(): w(11).shift_right(w(11).complement().ctz().toNat() + 1) = w(1) { refl }
+
+// A byte zero-extended into a word: its zeros to the top are not its own,
+// and with the marker bit at eight they are.
+theorem widened_ctz_overshoots(): decide_bit<b(0).resize(64).ctz().resize(8) = b(0).ctz()>() = False { refl }
+theorem widened_ctz_marked(): b(0).resize(64).add(BitVec::ofNat(256)).ctz().resize(8) = b(8) { refl }
+theorem widened_clz_over(): b(1).resize(64).clz() = w(63) { refl }
+theorem widened_clz_corrected(): b(1).resize(64).clz().sub(BitVec::ofNat(56)).resize(8) = b(7) { refl }
+theorem widened_popcount(): b(0xa5).resize(64).popcount().resize(8) = b(4) { refl }
+
+// The laws at open words.
+theorem ctz_bound(x: u64): x.ctz().toNat() <= 64 {
+    j(sym(BitVec::ctz_toNat(x)), λ c _ => c <= 64, BitVec::trailing_zeros_le(64, x))
+}
+theorem ctz_full_is_zero(x: u64, all: x.trailing_zeros() = 64): x = BitVec::zero() { BitVec::eq_zero_of_trailing_zeros(64, x, all) }
+theorem lowest_bit_set(x: u64, some: x.trailing_zeros() < 64): x.bit_at(x.trailing_zeros()) = True { BitVec::bit_at_trailing_zeros(64, x, some) }
