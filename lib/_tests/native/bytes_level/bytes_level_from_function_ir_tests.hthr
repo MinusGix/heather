@@ -18,6 +18,7 @@ import bytes_level_from_function_ir;
 import bytes_level_compare;
 import bytes_level_from_function_ir_sound;
 import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_shift;
 import sha512_round;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -299,3 +300,13 @@ theorem calls_under_branch_new(): answer_word(run(translated(calls_under_branch(
 // issue's log). (A refused program passes it vacuously: the theorem is
 // about the translation's `Done`s, and a refused program has none.)
 theorem loop_unfit(): program_fits(summing(), program_counts(summing())) = False { refl }
+
+// The groundwork for loops: summing's pass, read at the offset its
+// translation gives it (the loop at 0 from id 8: `e` = 8 + 11), runs as the
+// pass on the valuation moved by it.
+fn summing_pass() → StructuredRegion { leaf([Add(64, 4, 2, 3), Const(1, 5, 0)]) }
+
+theorem summing_pass_shifts(old: Writers(), big, small: Valuation(), shifted: Shifted(big, small, 19), buffers: Buffers()):
+    RunsShifted(shift_region(summing_pass(), 19).run(old, big, buffers), summing_pass().run(old, small, buffers), 19) {
+    shift_run(old, 19, summing_pass(), refl, big, small, shifted, buffers)
+}
