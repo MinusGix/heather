@@ -525,11 +525,11 @@ impl<'v, 'g> Readback<'v, 'g> {
                 let mut out = match &n.head {
                     Head::Var(level) if level.0 < self.len => Term::Var(LocalVar(self.len - 1 - level.0)),
                     Head::Global { var, subst } => {
-                        let mut terms = Vec::with_capacity(subst.terms.len());
-                        for t in &subst.terms {
+                        let mut terms = Vec::with_capacity(subst.terms().len());
+                        for t in subst.terms() {
                             terms.push(Rc::new(self.val(t)?));
                         }
-                        let tail = match subst.tail {
+                        let tail = match subst.tail() {
                             VTail::Empty => SubstTail::Empty,
                             VTail::Wk(ctx_var) => SubstTail::Wk { len: self.len, ctx_var },
                         };
@@ -578,22 +578,22 @@ impl<'v, 'g> Readback<'v, 'g> {
                 snd_ty: self.ty(a.snd_ty, 1)?,
                 pair: head,
             },
-            Elim::ElimNat { level, motive, base, step } => Term::ElimNat {
-                level: level.clone(),
-                motive: self.ty(motive, 1)?,
-                base: self.tm(base, 0)?,
-                step: self.tm(step, 2)?,
+            Elim::ElimNat(en) => Term::ElimNat {
+                level: en.level.clone(),
+                motive: self.ty(en.motive, 1)?,
+                base: self.tm(en.base, 0)?,
+                step: self.tm(en.step, 2)?,
                 scrut: head,
             },
-            Elim::Case { lhs_level, rhs_level, motive_level, lhs, rhs, motive, case_l, case_r } => Term::Case {
-                lhs_level: lhs_level.clone(),
-                rhs_level: rhs_level.clone(),
-                motive_level: motive_level.clone(),
-                lhs: self.ty(lhs, 0)?,
-                rhs: self.ty(rhs, 0)?,
-                motive: self.ty(motive, 1)?,
-                case_l: self.tm(case_l, 1)?,
-                case_r: self.tm(case_r, 1)?,
+            Elim::Case(c) => Term::Case {
+                lhs_level: c.lhs_level.clone(),
+                rhs_level: c.rhs_level.clone(),
+                motive_level: c.motive_level.clone(),
+                lhs: self.ty(c.lhs, 0)?,
+                rhs: self.ty(c.rhs, 0)?,
+                motive: self.ty(c.motive, 1)?,
+                case_l: self.tm(c.case_l, 1)?,
+                case_r: self.tm(c.case_r, 1)?,
                 scrut: head,
             },
             _ => return None,
@@ -605,13 +605,15 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// (`reduce.rs`, `elim_W (sup(…; a; f))`), `λ y. elim_W(…; f y)`, built
     /// here the same way from the eliminator's and the scrutinee's syntax.
     fn w_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimW { shape_level, pos_level, motive_level, shape, pos, motive, step, .. } = e else {
+        let Elim::ElimW(ew) = e else {
             return None;
         };
-        let shape = self.ty(shape, 0)?;
-        let pos = self.ty(pos, 1)?;
-        let motive = self.ty(motive, 1)?;
-        let step = self.tm(step, 3)?;
+        let (shape_level, pos_level, motive_level) =
+            (&ew.shape_level, &ew.pos_level, &ew.motive_level);
+        let shape = self.ty(ew.shape, 0)?;
+        let pos = self.ty(ew.pos, 1)?;
+        let motive = self.ty(ew.motive, 1)?;
+        let step = self.tm(ew.step, 3)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         let pos_at = pos.apply_local(&LocalSubst::id(self.gamma).extended(label));
@@ -667,18 +669,19 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// call (`reduce.rs`, `elim_Wf (sup_f(…; a; cs))`), built here the same
     /// way from the eliminator's and the scrutinee's syntax.
     fn wf_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimWf { level, motive_level, shape, arity, motive, step, .. } = e else {
+        let Elim::ElimWf(ewf) = e else {
             return None;
         };
-        let shape = self.ty(shape, 0)?;
-        let arity = self.tm(arity, 1)?;
-        let motive = self.ty(motive, 1)?;
+        let (level, motive_level) = (&ewf.level, &ewf.motive_level);
+        let shape = self.ty(ewf.shape, 0)?;
+        let arity = self.tm(ewf.arity, 1)?;
+        let motive = self.ty(ewf.motive, 1)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         if let Some(ih) = self.refolded_ih(e, &shape, &arity, &motive, &label, &children) {
             return Some(ih);
         }
-        let step = self.tm(step, 3)?;
+        let step = self.tm(ewf.step, 3)?;
         let arity_at = arity.apply_local(&LocalSubst::id(self.gamma).extended(label));
         let wf = Type::Wf { level: level.clone(), shape: Rc::clone(&shape), arity: Rc::clone(&arity) };
         let template = Term::ElimWf {
@@ -738,9 +741,10 @@ impl<'v, 'g> Readback<'v, 'g> {
         children: &Rc<Term>,
     ) -> Option<Term> {
         let world = self.world?;
-        let Elim::ElimWf { level, motive_level, step: step_clo, .. } = e else {
+        let Elim::ElimWf(ewf) = e else {
             return None;
         };
+        let (level, motive_level, step_clo) = (&ewf.level, &ewf.motive_level, ewf.step);
         let TmClo::Syn { env, body: step, .. } = step_clo else {
             return None;
         };
@@ -785,9 +789,10 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// call, from the kernel's one schema ([`iwf_ih`]) over the eliminator's
     /// and the scrutinee's syntax.
     fn iwf_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimIWf { sig, motive_level, motive, step, .. } = e else {
+        let Elim::ElimIWf(eiwf) = e else {
             return None;
         };
+        let (sig, motive_level) = (&eiwf.sig, &eiwf.motive_level);
         let sig = Rc::new(IWfSig {
             level: sig.level.clone(),
             idx_level: sig.idx_level.clone(),
@@ -797,8 +802,8 @@ impl<'v, 'g> Readback<'v, 'g> {
             out: self.tm(&sig.out, 1)?,
             child: self.tm(&sig.child, 2)?,
         });
-        let motive = self.ty(motive, 2)?;
-        let step = self.tm(step, 3)?;
+        let motive = self.ty(eiwf.motive, 2)?;
+        let step = self.tm(eiwf.step, 3)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         Some(iwf_ih(&sig, motive_level, &motive, &step, &label, &children))
