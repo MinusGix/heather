@@ -134,11 +134,138 @@ struct Writer {
     /// reader would refuse the image (`ModuleImageLimits::max_nodes`).
     nodes: u64,
     share: Share,
+    /// Reusable sharing table for `put_sealed` so encoding thousands of
+    /// sealed theorem proofs allocates no per-proof maps or arenas.
+    sealed_share: Share,
 }
 
 impl Default for Writer {
     fn default() -> Self {
-        Self { bytes: Vec::new(), interface: false, nodes: 0, share: Share::default() }
+        Self {
+            bytes: Vec::new(),
+            interface: false,
+            nodes: 0,
+            share: Share::default(),
+            sealed_share: Share::default(),
+        }
+    }
+}
+
+/// Open-addressed flat byte-arena interner mapping canonical shallow node keys
+/// to their post-order reader indices (`0..entries.len()`). Eliminates per-node
+/// `Box<[u8]>` allocations and drops during image encoding.
+#[derive(Default)]
+struct KeyTable {
+    arena: Vec<u8>,
+    /// `(hash, offset_in_arena, len_in_arena)` indexed by reader id.
+    entries: Vec<(u64, u32, u32)>,
+    /// Power-of-two linear-probing table holding reader id or `u32::MAX`.
+    slots: Vec<u32>,
+}
+
+const KEY_EMPTY: u32 = u32::MAX;
+
+#[inline]
+fn hash_key_bytes(bytes: &[u8]) -> u64 {
+    let mut h = (bytes.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let v = u64::from_le_bytes(chunk.try_into().unwrap());
+        h = (h.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut last = [0u8; 8];
+        last[..rem.len()].copy_from_slice(rem);
+        let v = u64::from_le_bytes(last);
+        h = (h.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    h ^ (h >> 32)
+}
+
+impl KeyTable {
+    fn clear(&mut self) {
+        self.entries.clear();
+        if self.arena.capacity() > (1 << 20) {
+            self.arena = Vec::new();
+        } else {
+            self.arena.clear();
+        }
+        if self.slots.len() > 2048 {
+            self.slots.clear();
+        } else {
+            self.slots.fill(KEY_EMPTY);
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(64);
+        let mask = new_cap - 1;
+        let mut slots = vec![KEY_EMPTY; new_cap];
+        for (id, &(eh, _, _)) in self.entries.iter().enumerate() {
+            let mut idx = (eh as usize) & mask;
+            while slots[idx] != KEY_EMPTY {
+                idx = (idx + 1) & mask;
+            }
+            slots[idx] = id as u32;
+        }
+        self.slots = slots;
+    }
+
+    #[inline]
+    fn get_or_insert(&mut self, key: &[u8]) -> (u32, bool) {
+        let h = hash_key_bytes(key);
+        let mut empty_idx = 0usize;
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
+            let mut idx = (h as usize) & mask;
+            loop {
+                let id = self.slots[idx];
+                if id == KEY_EMPTY {
+                    empty_idx = idx;
+                    break;
+                }
+                let (eh, off, len) = self.entries[id as usize];
+                if eh == h
+                    && (len as usize) == key.len()
+                    && &self.arena[off as usize..(off + len) as usize] == key
+                {
+                    return (id, true);
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+        let off = self.arena.len() as u32;
+        self.arena.extend_from_slice(key);
+        let id = self.entries.len() as u32;
+        self.entries.push((h, off, key.len() as u32));
+        if self.entries.len() * 4 >= self.slots.len() * 3 {
+            self.grow();
+        } else {
+            self.slots[empty_idx] = id;
+        }
+        (id, false)
+    }
+
+    /// Insert a key that is guaranteed to be new (at least one child was newly
+    /// emitted) and whose canonical bytes were already appended at `key_start..`.
+    #[inline]
+    fn insert_at_tail(&mut self, key_start: usize) -> u32 {
+        let len = self.arena.len() - key_start;
+        let h = hash_key_bytes(&self.arena[key_start..]);
+        let id = self.entries.len() as u32;
+        self.entries.push((h, key_start as u32, len as u32));
+        if self.entries.len() * 4 >= self.slots.len() * 3 {
+            self.grow();
+        } else {
+            let mask = self.slots.len() - 1;
+            let mut idx = (h as usize) & mask;
+            while self.slots[idx] != KEY_EMPTY {
+                idx = (idx + 1) & mask;
+            }
+            self.slots[idx] = id;
+        }
+        id
     }
 }
 
@@ -151,32 +278,45 @@ impl Default for Writer {
 /// tactic modules' images were a hundred megabytes and took seconds and
 /// gigabytes to decode in every process that replayed them.
 ///
-/// Equal means structurally equal, not the same allocation: each node gets
-/// a canonical number from its shallow encoding with its children as their
-/// numbers ([`Writer::canonical_term`]), so the bytes are a function of the
-/// terms alone. An interface hash or `same_proof` compares encodings made by
-/// different processes, whose terms share differently in memory, and must
-/// still see equal terms as equal bytes. Allocations are only a memo: a
-/// shared child is numbered once per encoding, which keeps the walk linear
-/// in the DAG. The memo holds each `Arc` it keys by, so an address is never
-/// reused for another node while the encoding runs.
+/// Equal means structurally equal, not the same allocation: encoding runs in
+/// one pass, keying each node by its shallow encoding with every child
+/// replaced by `[tag::SHARED, child_reader_id]`, so the bytes are a function
+/// of the terms alone. An interface hash or `same_proof` compares encodings
+/// made by different processes, whose terms share differently in memory, and
+/// must still see equal terms as equal bytes. Pointer memos (`term_at`,
+/// `type_at`) cache only shared `Rc` allocations (`strong_count > 1`) whose
+/// owners stay borrowed for the entire encoding, keeping the walk linear in
+/// the DAG with zero `Rc` refcount churn.
 #[derive(Default)]
 struct Share {
-    /// Inside [`Writer::canonical_term`]: children are written as their
-    /// canonical numbers, the key of the node being numbered.
-    keying: bool,
-    term_at: KeyMap<*const Term, (Rc<Term>, u32)>,
-    type_at: KeyMap<*const Type, (Rc<Type>, u32)>,
-    term_keys: KeyMap<Box<[u8]>, u32>,
-    type_keys: KeyMap<Box<[u8]>, u32>,
-    /// Emptied key buffers, so numbering a node allocates only for a key
-    /// not seen before.
-    spare: Vec<Vec<u8>>,
-    /// By canonical number: the reader's index of the node once written.
-    term_written: Vec<Option<u32>>,
-    type_written: Vec<Option<u32>>,
-    terms: u32,
-    types: u32,
+    /// Nesting depth of open `put_term` / `put_type` frames.
+    depth: u32,
+    term_at: KeyMap<usize, u32>,
+    type_at: KeyMap<usize, u32>,
+    term_keys: KeyTable,
+    type_keys: KeyTable,
+    /// Byte spans `(start, end, child_reader_id)` inside `Writer::bytes` of
+    /// direct children that were newly emitted (misses) under open parent nodes.
+    child_spans: Vec<(usize, usize, u32)>,
+}
+
+impl Share {
+    fn clear(&mut self) {
+        self.depth = 0;
+        self.child_spans.clear();
+        self.term_keys.clear();
+        self.type_keys.clear();
+        if self.term_at.capacity() > 4096 {
+            self.term_at = KeyMap::default();
+        } else {
+            self.term_at.clear();
+        }
+        if self.type_at.capacity() > 4096 {
+            self.type_at = KeyMap::default();
+        } else {
+            self.type_at.clear();
+        }
+    }
 }
 
 /// The writer's own allocations and its own shallow encodings are the keys,
@@ -278,63 +418,6 @@ impl Writer {
         for value in values {
             put(self, value);
         }
-    }
-
-    /// The canonical number of a term: its node written shallowly, children
-    /// as their own numbers, looked up among the keys seen so far.
-    fn canonical_term(&mut self, site: &(impl Site<Term> + ?Sized)) -> u32 {
-        if let Some(rc) = site.shared() {
-            if let Some((_, n)) = self.share.term_at.get(&Rc::as_ptr(rc)) {
-                return *n;
-            }
-        }
-        let key = self.key(|w| put_term_node(w, site.node()));
-        let n = Self::number(&mut self.share.term_keys, &mut self.share.spare, key);
-        if let Some(rc) = site.shared() {
-            self.share.term_at.insert(Rc::as_ptr(rc), (rc.clone(), n));
-        }
-        n
-    }
-
-    /// [`Writer::canonical_term`] for a type.
-    fn canonical_type(&mut self, site: &(impl Site<Type> + ?Sized)) -> u32 {
-        if let Some(rc) = site.shared() {
-            if let Some((_, n)) = self.share.type_at.get(&Rc::as_ptr(rc)) {
-                return *n;
-            }
-        }
-        let key = self.key(|w| put_type_node(w, site.node()));
-        let n = Self::number(&mut self.share.type_keys, &mut self.share.spare, key);
-        if let Some(rc) = site.shared() {
-            self.share.type_at.insert(Rc::as_ptr(rc), (rc.clone(), n));
-        }
-        n
-    }
-
-    /// What `put` writes in keying mode, leaving the image and its node
-    /// count as they were.
-    fn key(&mut self, put: impl FnOnce(&mut Self)) -> Vec<u8> {
-        let bytes = std::mem::replace(&mut self.bytes, self.share.spare.pop().unwrap_or_default());
-        let (nodes, keying) = (self.nodes, std::mem::replace(&mut self.share.keying, true));
-        put(self);
-        self.nodes = nodes;
-        self.share.keying = keying;
-        std::mem::replace(&mut self.bytes, bytes)
-    }
-
-    /// The number of `key` among `keys`, a new one if it is new.
-    fn number(keys: &mut KeyMap<Box<[u8]>, u32>, spare: &mut Vec<Vec<u8>>, mut key: Vec<u8>) -> u32 {
-        let n = match keys.get(key.as_slice()) {
-            Some(&n) => n,
-            None => {
-                let n = keys.len() as u32;
-                keys.insert(key.as_slice().into(), n);
-                n
-            }
-        };
-        key.clear();
-        spare.push(key);
-        n
     }
 }
 
@@ -688,21 +771,49 @@ fn get_subst(r: &mut Reader<'_>) -> Result<LocalSubst, ModuleImageDecodeError> {
 // every exhaustive match remains a compile-time schema tripwire.
 
 fn put_type(w: &mut Writer, site: &(impl Site<Type> + ?Sized)) {
-    let n = w.canonical_type(site);
-    if w.share.keying {
-        return w.u32(n);
+    let shared_ptr = site.shared().and_then(|rc| {
+        (Rc::strong_count(rc) > 1).then_some(Rc::as_ptr(rc) as usize)
+    });
+    if let Some(ptr) = shared_ptr {
+        if let Some(&at) = w.share.type_at.get(&ptr) {
+            w.nodes += 1;
+            w.byte(tag::SHARED);
+            w.u32(at);
+            return;
+        }
     }
-    if let Some(&Some(at)) = w.share.type_written.get(n as usize) {
-        w.nodes += 1;
-        w.byte(tag::SHARED);
-        return w.u32(at);
-    }
+    let b_start = w.bytes.len();
+    let saved_nodes = w.nodes;
+    let span_base = w.share.child_spans.len();
+    w.share.depth += 1;
     put_type_node(w, site.node());
-    if w.share.type_written.len() <= n as usize {
-        w.share.type_written.resize(n as usize + 1, None);
+    w.share.depth -= 1;
+    let (at, hit) = if w.share.child_spans.len() == span_base {
+        w.share.type_keys.get_or_insert(&w.bytes[b_start..])
+    } else {
+        let key_start = w.share.type_keys.arena.len();
+        let mut cursor = b_start;
+        for &(cs, ce, child_at) in &w.share.child_spans[span_base..] {
+            w.share.type_keys.arena.extend_from_slice(&w.bytes[cursor..cs]);
+            w.share.type_keys.arena.push(tag::SHARED);
+            w.share.type_keys.arena.extend_from_slice(&child_at.to_le_bytes());
+            cursor = ce;
+        }
+        w.share.type_keys.arena.extend_from_slice(&w.bytes[cursor..]);
+        w.share.child_spans.truncate(span_base);
+        (w.share.type_keys.insert_at_tail(key_start), false)
+    };
+    if let Some(ptr) = shared_ptr {
+        w.share.type_at.insert(ptr, at);
     }
-    w.share.type_written[n as usize] = Some(w.share.types);
-    w.share.types += 1;
+    if hit {
+        w.bytes.truncate(b_start);
+        w.nodes = saved_nodes + 1;
+        w.byte(tag::SHARED);
+        w.u32(at);
+    } else if w.share.depth > 0 {
+        w.share.child_spans.push((b_start, w.bytes.len(), at));
+    }
 }
 
 fn put_type_node(w: &mut Writer, ty: &Type) {
@@ -922,21 +1033,49 @@ fn get_type_node(r: &mut Reader<'_>) -> Result<Type, ModuleImageDecodeError> {
 }
 
 fn put_term(w: &mut Writer, site: &(impl Site<Term> + ?Sized)) {
-    let n = w.canonical_term(site);
-    if w.share.keying {
-        return w.u32(n);
+    let shared_ptr = site.shared().and_then(|rc| {
+        (Rc::strong_count(rc) > 1).then_some(Rc::as_ptr(rc) as usize)
+    });
+    if let Some(ptr) = shared_ptr {
+        if let Some(&at) = w.share.term_at.get(&ptr) {
+            w.nodes += 1;
+            w.byte(tag::SHARED);
+            w.u32(at);
+            return;
+        }
     }
-    if let Some(&Some(at)) = w.share.term_written.get(n as usize) {
-        w.nodes += 1;
-        w.byte(tag::SHARED);
-        return w.u32(at);
-    }
+    let b_start = w.bytes.len();
+    let saved_nodes = w.nodes;
+    let span_base = w.share.child_spans.len();
+    w.share.depth += 1;
     put_term_node(w, site.node());
-    if w.share.term_written.len() <= n as usize {
-        w.share.term_written.resize(n as usize + 1, None);
+    w.share.depth -= 1;
+    let (at, hit) = if w.share.child_spans.len() == span_base {
+        w.share.term_keys.get_or_insert(&w.bytes[b_start..])
+    } else {
+        let key_start = w.share.term_keys.arena.len();
+        let mut cursor = b_start;
+        for &(cs, ce, child_at) in &w.share.child_spans[span_base..] {
+            w.share.term_keys.arena.extend_from_slice(&w.bytes[cursor..cs]);
+            w.share.term_keys.arena.push(tag::SHARED);
+            w.share.term_keys.arena.extend_from_slice(&child_at.to_le_bytes());
+            cursor = ce;
+        }
+        w.share.term_keys.arena.extend_from_slice(&w.bytes[cursor..]);
+        w.share.child_spans.truncate(span_base);
+        (w.share.term_keys.insert_at_tail(key_start), false)
+    };
+    if let Some(ptr) = shared_ptr {
+        w.share.term_at.insert(ptr, at);
     }
-    w.share.term_written[n as usize] = Some(w.share.terms);
-    w.share.terms += 1;
+    if hit {
+        w.bytes.truncate(b_start);
+        w.nodes = saved_nodes + 1;
+        w.byte(tag::SHARED);
+        w.u32(at);
+    } else if w.share.depth > 0 {
+        w.share.child_spans.push((b_start, w.bytes.len(), at));
+    }
 }
 
 fn put_term_node(w: &mut Writer, term: &Term) {
@@ -3113,9 +3252,10 @@ fn put_sealed(w: &mut Writer, (at, proof): &(usize, Rc<SealedProof>)) {
         // Its own sharing scope: the bytes are kept and decoded apart from
         // the image ([`ImageProof::load`]), so they may not refer outside.
         None => {
-            let outer = std::mem::take(&mut w.share);
+            std::mem::swap(&mut w.share, &mut w.sealed_share);
+            w.share.clear();
             put_term(w, proof.term());
-            w.share = outer;
+            std::mem::swap(&mut w.share, &mut w.sealed_share);
         }
     }
 }

@@ -957,18 +957,16 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
         write_new(&unchecked, text.as_bytes())?;
-        let (elab, session) = world.ensure(err)?;
+        let (elab, _session) = world.ensure(err)?;
         let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
-        let checked = check_file_to(
+        let checked = super::check_certificate_direct(
             elab,
-            session,
             &loader::Module {
                 name: cert_module.clone(),
                 path: unchecked.clone(),
                 src: text.clone(),
             },
             LintProfile::Default,
-            err,
         );
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(elab, &cert_module, &unchecked));

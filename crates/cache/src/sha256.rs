@@ -361,18 +361,32 @@ pub fn hex_into(bytes: &[u8; 32], out: &mut [u8; 64]) {
 /// Parse the output of [`hex`]. `None` for anything that is not exactly 64
 /// lowercase hex digits — the shape check a corrupted cache line fails.
 pub fn unhex(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
+    const LUT: [u8; 256] = {
+        let mut t = [0xFFu8; 256];
+        let mut i = 0u8;
+        while i < 10 {
+            t[(b'0' + i) as usize] = i;
+            i += 1;
+        }
+        let mut j = 0u8;
+        while j < 6 {
+            t[(b'a' + j) as usize] = 10 + j;
+            j += 1;
+        }
+        t
+    };
+    let b = s.as_bytes();
+    if b.len() != 64 {
         return None;
     }
     let mut out = [0u8; 32];
-    let b = s.as_bytes();
     for i in 0..32 {
-        let hi = (b[i * 2] as char).to_digit(16)?;
-        let lo = (b[i * 2 + 1] as char).to_digit(16)?;
-        if b[i * 2].is_ascii_uppercase() || b[i * 2 + 1].is_ascii_uppercase() {
+        let hi = LUT[b[i * 2] as usize];
+        let lo = LUT[b[i * 2 + 1] as usize];
+        if (hi | lo) & 0xF0 != 0 {
             return None;
         }
-        out[i] = (hi * 16 + lo) as u8;
+        out[i] = (hi << 4) | lo;
     }
     Some(out)
 }

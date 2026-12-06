@@ -1202,29 +1202,23 @@ fn compile_in(
         let _ = writeln!(err, "certificate `{certificate_module}` vouched from store");
     } else {
         let _ = writeln!(err, "checking the lowering, source agreement, bytes and return certificate in {}", unchecked.display());
-        // The certificate is a module like any other, and goes through the
-        // session like one: a repeated build at the same compiler and sources
-        // replays its image instead of re-elaborating it, a build after an edit
-        // replays the unchanged declarations from the previous image's slices,
-        // and `check_module`
-        // opens the module row that totals them. A miss elaborates on the
-        // journalled delta path, which costs what `elab_module_source` does since
-        // a clone stopped copying the journal
-        // (issues/check-module-delta-certificate-cost.md).
+        // Check the generated leaf certificate directly against `elab` and its
+        // kernel gate (verdict store) without rebuilding a separate `world_before`,
+        // journaling a `ModuleDelta`, relocating back into `elab`, or publishing
+        // a multi-MB `.hmi` module image that nothing imports. Warm repeat runs
+        // are vouched in O(1) via `cert_voucher_keys` above.
         if unchecked.symlink_metadata().is_ok() {
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
         write_new(&unchecked, proof.as_bytes())?;
-        let checked = check_file_to(
+        let checked = check_certificate_direct(
             &mut elab,
-            &mut session,
             &loader::Module {
                 name: certificate_module.clone(),
                 path: unchecked.clone(),
                 src: proof.clone(),
             },
             LintProfile::Default,
-            err,
         );
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(&elab, &certificate_module, &unchecked));
@@ -1508,6 +1502,30 @@ pub(crate) fn check_file_to(
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     check_file_to_warnings(elab, session, module, profile, err).map(|_| ())
+}
+
+/// Check a generated leaf certificate directly on `elab` (with its installed
+/// kernel gate / verdict store). Skips `SemanticSession`'s `world_before`
+/// rebuild, `ModuleDelta` journaling, relocation, and `.hmi` publication: no
+/// module imports a generated certificate, and warm runs short-circuit through
+/// `cert_voucher_keys`.
+pub(crate) fn check_certificate_direct(
+    elab: &mut Elaborator,
+    module: &loader::Module,
+    profile: LintProfile,
+) -> Result<(), String> {
+    let _scope = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Module, &module.name, "");
+    elab.set_lint_profile(profile);
+    let result = elab.elab_module_source(&module.name, &module.src);
+    elab.take_omega_reports();
+    elab.take_warnings();
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let file = module.path.display().to_string();
+            Err(error.render_snippet(&module.src, &file))
+        }
+    }
 }
 
 fn write_new(path: &Path, contents: &[u8]) -> Result<(), String> {

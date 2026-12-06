@@ -564,19 +564,17 @@ fn compile_in(
     if o.certify {
         if !cert_vouched {
             load_world(&mut world, err)?;
-            let (elab, session) = world.as_mut().unwrap();
+            let (elab, _session) = world.as_mut().unwrap();
             let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
             let cert_module = loader::Module {
                 name: cert_module_name.clone(),
                 path: unchecked.clone(),
                 src: certificate_text.clone(),
             };
-            let accepted = crate::native::check_file_to(
+            let accepted = crate::native::check_certificate_direct(
                 elab,
-                session,
                 &cert_module,
                 LintProfile::Default,
-                err,
             );
             if let Err(e) = accepted {
                 save(&verdicts, err);

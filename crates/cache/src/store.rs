@@ -94,6 +94,12 @@ pub const JOURNAL_ABOVE_BYTES: u64 = 1 << 20;
 /// folds them into the base (one rewrite per this many saves).
 pub const COMPACT_AT_FILES: usize = 64;
 
+/// Also fold the journal into the base (and refresh the binary sidecar index)
+/// once the journal's total size reaches this byte threshold, so large cold
+/// bursts do not leave megabytes of unindexed `.tsv` journals to re-parse on
+/// every subsequent CLI startup.
+pub const COMPACT_AT_BYTES: u64 = 2 << 20;
+
 /// The directory beside [`FILE`] holding journal files: each one a whole cache
 /// file of [`FORMAT`] with one section, the entries one save added. A reader
 /// believes a journal section exactly as it would the base's (its kernel,
@@ -471,9 +477,16 @@ impl Store {
             return self.rewrite_at(kernel_semantics, now);
         }
         self.append(kernel_semantics, now)?;
-        let files = std::fs::read_dir(Store::journal(&self.dir))
-            .map_or(0, |d| d.filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|x| x == "tsv")).count());
-        if files >= COMPACT_AT_FILES {
+        let (mut files, mut journal_bytes) = (0usize, 0u64);
+        if let Ok(dir) = std::fs::read_dir(Store::journal(&self.dir)) {
+            for entry in dir.filter_map(Result::ok) {
+                if entry.path().extension().is_some_and(|x| x == "tsv") {
+                    files += 1;
+                    journal_bytes = journal_bytes.saturating_add(entry.metadata().map_or(0, |m| m.len()));
+                }
+            }
+        }
+        if files >= COMPACT_AT_FILES || journal_bytes >= COMPACT_AT_BYTES {
             self.rewrite_at(kernel_semantics, now)?;
         }
         Ok(())

@@ -340,22 +340,35 @@ struct Walk<'a> {
 
 /// Cross-declaration memo of standalone node digests (`>= DIGEST_AT` bytes)
 /// valid for a single monotonically growing [`Prefix`]. Retains `Rc` clones of
-/// cached nodes (which already live in Ψ) so addresses cannot be reused (no ABA).
-/// Must be cleared whenever the owning `Prefix` is truncated or switched.
+/// cached nodes (only when `Rc::strong_count > 1`) so addresses cannot be
+/// reused (no ABA). Must be cleared whenever the owning `Prefix` is truncated
+/// or switched.
 #[derive(Default)]
 pub struct DigestMemo {
     terms: std::collections::HashMap<usize, (Rc<Term>, Hash), BuildAddr>,
     types: std::collections::HashMap<usize, (Rc<Type>, Hash), BuildAddr>,
+    /// Bounded cache for shared proof subtrees (`check_key_memo`). Cleared
+    /// on cap so ephemeral proof ASTs never grow unboundedly while still
+    /// eliminating repeated SHA-256 hashing of shared proof DAGs across
+    /// declarations in the same module.
+    proof_terms: std::collections::HashMap<usize, (Rc<Term>, Hash), BuildAddr>,
+    proof_types: std::collections::HashMap<usize, (Rc<Type>, Hash), BuildAddr>,
 }
 
-/// Cap per sort on `DigestMemo` so table memory stays bounded (~3 MiB worst case;
-/// cached nodes already live in Ψ so no extra AST memory is retained).
+/// Cap per sort on `DigestMemo` interface entries so table memory stays
+/// bounded (~3 MiB worst case; cached nodes already live in Ψ).
 const DIGEST_MEMO_CAP: usize = 65_536;
+
+/// Cap per sort on `DigestMemo` proof entries (cleared between walks once
+/// full so ephemeral proof ASTs stay tightly bounded without mid-walk eviction).
+const PROOF_DIGEST_MEMO_CAP: usize = 16_384;
 
 impl DigestMemo {
     pub fn clear(&mut self) {
         self.terms.clear();
         self.types.clear();
+        self.proof_terms.clear();
+        self.proof_types.clear();
     }
 }
 
@@ -435,7 +448,7 @@ impl<'a> Walk<'a> {
         domain: &[u8],
         prefix: &'a Prefix,
         len: u32,
-        shared: Option<&'a mut DigestMemo>,
+        mut shared: Option<&'a mut DigestMemo>,
         insert_shared: bool,
     ) -> Walk<'a> {
         let (buf, terms, types) = WALK_SCRATCH
@@ -446,6 +459,16 @@ impl<'a> Walk<'a> {
                 || (Vec::with_capacity(FLUSH_AT + 64), Default::default(), Default::default()),
                 |s| (s.buf, s.terms, s.types),
             );
+        if !insert_shared {
+            if let Some(m) = shared.as_deref_mut() {
+                if m.proof_terms.len() >= PROOF_DIGEST_MEMO_CAP {
+                    m.proof_terms.clear();
+                }
+                if m.proof_types.len() >= PROOF_DIGEST_MEMO_CAP {
+                    m.proof_types.clear();
+                }
+            }
+        }
         let mut w = Walk {
             hasher: Sha256::new(),
             buf,
@@ -510,6 +533,13 @@ impl<'a> Walk<'a> {
                     self.digest(&h);
                     return;
                 }
+                if !shared.proof_types.is_empty() {
+                    if let Some((_, h)) = shared.proof_types.get(&addr) {
+                        let h = *h;
+                        self.digest(&h);
+                        return;
+                    }
+                }
             }
             if !self.types.is_empty() {
                 if let Some(h) = self.types.get(&addr).copied() {
@@ -531,10 +561,17 @@ impl<'a> Walk<'a> {
             self.buf.truncate(start);
             Rc::mark(rc, Mark::MERKLE_BIG);
             let addr = Rc::as_ptr(rc) as usize;
-            let stored_shared = if self.insert_shared && !was_poisoned && !self.poisoned {
+            let stored_shared = if !was_poisoned && !self.poisoned {
                 if let Some(shared) = self.shared.as_deref_mut() {
-                    if shared.types.len() < DIGEST_MEMO_CAP {
-                        shared.types.insert(addr, (Rc::clone(rc), h));
+                    if self.insert_shared {
+                        if shared.types.len() < DIGEST_MEMO_CAP {
+                            shared.types.insert(addr, (Rc::clone(rc), h));
+                            true
+                        } else {
+                            false
+                        }
+                    } else if shared.proof_types.len() < PROOF_DIGEST_MEMO_CAP {
+                        shared.proof_types.insert(addr, (Rc::clone(rc), h));
                         true
                     } else {
                         false
@@ -562,6 +599,13 @@ impl<'a> Walk<'a> {
                     self.digest(&h);
                     return;
                 }
+                if !shared.proof_terms.is_empty() {
+                    if let Some((_, h)) = shared.proof_terms.get(&addr) {
+                        let h = *h;
+                        self.digest(&h);
+                        return;
+                    }
+                }
             }
             if !self.terms.is_empty() {
                 if let Some(h) = self.terms.get(&addr).copied() {
@@ -583,10 +627,17 @@ impl<'a> Walk<'a> {
             self.buf.truncate(start);
             Rc::mark(rc, Mark::MERKLE_BIG);
             let addr = Rc::as_ptr(rc) as usize;
-            let stored_shared = if self.insert_shared && !was_poisoned && !self.poisoned {
+            let stored_shared = if !was_poisoned && !self.poisoned {
                 if let Some(shared) = self.shared.as_deref_mut() {
-                    if shared.terms.len() < DIGEST_MEMO_CAP {
-                        shared.terms.insert(addr, (Rc::clone(rc), h));
+                    if self.insert_shared {
+                        if shared.terms.len() < DIGEST_MEMO_CAP {
+                            shared.terms.insert(addr, (Rc::clone(rc), h));
+                            true
+                        } else {
+                            false
+                        }
+                    } else if shared.proof_terms.len() < PROOF_DIGEST_MEMO_CAP {
+                        shared.proof_terms.insert(addr, (Rc::clone(rc), h));
                         true
                     } else {
                         false
