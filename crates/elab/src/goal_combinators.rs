@@ -351,6 +351,94 @@ fn dependent_motive(motive: &Type) -> Option<Type> {
     motive.abstract_local_with_all(&pairs)
 }
 
+/// The motive of a written convoy (`match h: e`, `if h: P`) against a goal
+/// one of whose sides, or an argument of whose relation, unfolds to a
+/// convoy stuck on the same test: a function defined by `if h: P { … }` is,
+/// at a neutral argument, `Case(M, s, arms)(refl)` with `s` the test read
+/// to its stuck form (issues/if-evidence-proof-by-cases.md). Abstracting `s`
+/// everywhere leaves an arm that used its evidence (`need(n, h)`, the
+/// evidence at `decide_bit<P>() = True`) at a `z` that no longer is the
+/// test, and the kernel refuses; leaving the goal as written leaves arms the
+/// kernel cannot specialise. Moved as `split_all` moves one (`J` along the
+/// written convoy's own equation, [`dependent_motive`]): the convoy's match
+/// goes to `z` and its `refl` becomes the equation, everything else it
+/// carries stays at the test. Returns the motive, and the motive under the
+/// equation's binder as well; `None` when no side unfolds to such a convoy.
+pub(crate) fn convoy_motive(elab: &Elaborator, cx: &Cx, expected: &Type, scrut: &Term, scrut_ty: &Type, scrut_level: &Level, span: Span) -> Option<(Type, Type)> {
+    use crate::matching::MotiveSynthesisElab;
+    let on_test = |term: &Term| -> Option<Term> {
+        let Term::AppAt { fun, arg } = term else { return None };
+        let Term::Case { scrut: s, .. } = &**fun else { return None };
+        if !matches!(&**arg, Term::Refl { .. }) {
+            return None;
+        }
+        (**s == *scrut || elab.motive_candidate_converts(cx, s, scrut, scrut_ty, scrut_level)).then(|| (**s).clone())
+    };
+    let mut pairs: Vec<(Term, Term)> = Vec::new();
+    let mut spellings: Vec<Term> = vec![scrut.clone()];
+    let mut note = |read: &Term, pairs: &mut Vec<(Term, Term)>| -> bool {
+        let Some(stuck) = on_test(read) else { return false };
+        let Term::AppAt { fun, arg } = read else { return false };
+        let Term::Case { lhs_level, rhs_level, motive_level, lhs, rhs, motive, case_l, case_r, .. } = fun.shift_local(1) else { return false };
+        let moved = Term::AppAt {
+            fun: Rc::new(Term::Case {
+                lhs_level, rhs_level, motive_level, lhs, rhs, motive, case_l, case_r,
+                scrut: Rc::new(Term::Var(heather_kernel::term::LocalVar(0))),
+            }),
+            arg: Rc::new(arg.shift_local(1)),
+        };
+        if !spellings.contains(&stuck) {
+            spellings.push(stuck);
+        }
+        pairs.push((read.clone(), moved));
+        true
+    };
+    // Each side of an equation, or each argument of a relation, read to its
+    // weak head: the convoy is a call's body, one unfolding in.
+    let read = |term: &Rc<Term>| elab.read_motive_term(cx, term, span);
+    let goal = match expected {
+        Type::Id { level, ty, lhs, rhs } => {
+            let mut found = false;
+            let mut side = |t: &Rc<Term>| match read(t) {
+                Some(r) if note(&r, &mut pairs) => { found = true; r }
+                _ => Rc::clone(t),
+            };
+            let (lhs, rhs) = (side(lhs), side(rhs));
+            if !found {
+                return None;
+            }
+            Type::Id { level: level.clone(), ty: Rc::clone(ty), lhs, rhs }
+        }
+        Type::El { level, tm } => {
+            let mut out = (**tm).clone();
+            let mut found = false;
+            fn args(t: &mut Term, each: &mut dyn FnMut(&mut Rc<Term>)) {
+                if let Term::App { fun, arg, .. } | Term::AppAt { fun, arg } = t {
+                    args(Rc::make_mut(fun), each);
+                    each(arg);
+                }
+            }
+            args(&mut out, &mut |arg: &mut Rc<Term>| {
+                if let Some(r) = read(arg) && note(&r, &mut pairs) {
+                    *arg = r;
+                    found = true;
+                }
+            });
+            if !found {
+                return None;
+            }
+            Type::El { level: level.clone(), tm: Rc::new(out) }
+        }
+        _ => return None,
+    };
+    for spelling in spellings {
+        pairs.push((spelling, Term::Var(heather_kernel::term::LocalVar(0))));
+    }
+    let motive = goal.abstract_local_with_all(&pairs)?;
+    let dependent = dependent_motive(&motive)?;
+    Some((motive, dependent))
+}
+
 /// `reduct` with a blocker found below it abstracted: its position becomes
 /// the blocker's replacement, and every other occurrence of the scrutinee
 /// becomes `z` as well. Replacing the position alone left the scrutinee

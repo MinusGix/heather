@@ -1224,6 +1224,24 @@ impl Checking<'_> {
                 let motive = matching::synthesize_motive(
                     self.0, cx, &scrut_t, &scrut_ty, &scrut_lvl, expected, e.span,
                 );
+                // A goal about a function whose body is a convoy on the same
+                // test, which every other rung left as written: the written
+                // convoy's equation moves the goal's (goal_combinators::
+                // convoy_motive, issues/if-evidence-proof-by-cases.md).
+                if let Some(h) = eqbind
+                    && motive == expected.shift_local(1)
+                    && let Some((motive, dependent)) = goal_combinators::convoy_motive(self.0, cx, expected, &scrut_t, &scrut_ty, &scrut_lvl, e.span)
+                {
+                    let refl = Term::Refl { level: scrut_lvl.clone(), ty: Rc::new(scrut_ty.clone()), tm: Rc::new(scrut_t.clone()) };
+                    let at = dependent.inst_top_above(0, 1, &scrut_t).inst_top(0, &refl);
+                    if goal_combinators::restates(self.0, cx, &at, expected, lvl, "convoy's motive", e.span).is_ok()
+                        && goal_combinators::motive_is_a_type(self.0, cx, &motive, Some(&dependent), expected, &scrut_t, &scrut_ty, &scrut_lvl, lvl, e.span).is_ok()
+                    {
+                        return Inference(self).elab_convoy_dependent(
+                            cx, h, arms, scrut_t.clone(), &scrut_ty, &scrut_lvl, motive, dependent, lvl, expected, e.span,
+                        );
+                    }
+                }
                 let run = |mcx: &Cx, eq: Option<&str>| match eq {
                     None => Routes(self).elab_match(
                         mcx,
