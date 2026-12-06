@@ -148,8 +148,9 @@ fn countdown() → Routine {
 
 fn countdown_program() → Program { Program([countdown()]) }
 
-// The state in RCX, the output too, then the pass's nodes.
-fn countdown_places() → List<Place> { into([Rcx, Rcx, Rax, Rdx, Rax, Rsi]) }
+// The state in RCX, the output too, then the pass's nodes, each leaf's
+// `Folded` last.
+fn countdown_places() → List<Place> { into([Rcx, Rcx, Rax, Rdx, Rax, Rsi]) ++ [Folded, Folded] }
 
 theorem countdown_lowers(): lowers(countdown_program(), countdown_places()) = True { refl }
 
@@ -166,7 +167,7 @@ theorem countdown_meets_done<M>(program: Prog, lowered: countdown_program().lowe
 // The same loop with the next state placed in the state's register, so the
 // pass's end moves nothing (every export's loop): the exit bit's test and a
 // jump forward out where it is set, else the one jump back to the head.
-fn countdown_straight_places() → List<Place> { into([Rcx, Rcx, Rax, Rcx, Rax, Rsi]) }
+fn countdown_straight_places() → List<Place> { into([Rcx, Rcx, Rax, Rcx, Rax, Rsi]) ++ [Folded, Folded] }
 
 theorem countdown_straight_lowers(): lowers(countdown_program(), countdown_straight_places()) = True { refl }
 
@@ -493,8 +494,9 @@ fn writer() → Routine {
 
 fn writer_program() → Program { Program([writer()]) }
 
-// The state in R9, then the pass's nodes.
-fn writer_places() → List<Place> { into([R9, Rcx, Rdx, Rax, Rdx, Rax, Rax, Rax]) }
+// The state in R9, then the pass's nodes, each leaf's `Folded`, then the
+// routine's end.
+fn writer_places() → List<Place> { into([R9, Rcx, Rdx, Rax, Rdx, Rax, Rax]) ++ [Folded, Folded, Into(Rax)] }
 
 fn writer_run(fuel: Nat) → Ran<Answer> { run(writer_program(), world_blocks(), fuel, 0, [Ref(Loc(0, 0))], world_heap(), piped()) }
 

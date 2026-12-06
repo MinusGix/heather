@@ -4558,7 +4558,6 @@ theorem branch_stops_by<M, S>(x: Stop, esc: Running<M, Io> → Type, saves: Nat,
      }⟩
 }
 
-
 // The head's claim at a loop stopped, from the state `state` over
 // `now`: at least `least` machine steps.
 fn PlainStops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, w: Nat,

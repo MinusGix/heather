@@ -921,6 +921,17 @@ theorem emit_leaf_by_quiet(g: CallGuards, quiet: g.arena = None, saves, slots: N
     }
 }
 
+// A pass's leaf ends its frame moves with a `Folded` place: the moves
+// heading a leaf (and a branch whose arm is one) stop there, never
+// reaching the next arm's or the code's after the loop.
+fn leaf_marked(placement: List<Place>) → Option<List<Place>> {
+    match placement {
+        Nil => None,
+        Cons(p, rest) => match p { Folded => Some(rest), Into(_) => None, Saving(_) => None, CallSlots(_) => None, Spilling(_) => None, Short(_) => None,
+            Slot(_, _, _) => None },
+    }
+}
+
 // A region's code at its frame of `slots` words, the map `frame` before
 // (the section's head says where the moves go); `short` names the labels
 // whose jumps take their short form. `ends` is where a loop's pass ends,
@@ -992,14 +1003,20 @@ fn Body::emit_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<
             None => None,
             Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => None,
-                Some(moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, moved.placement, names, short), moved.frame),
+                Some(moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short), moved.frame),
+                },
             },
         },
         Leave(done) => match ends {
             None => None,
             Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => None,
-                Some(moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, moved.placement, names, short), moved.frame),
+                Some(moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                },
             },
         },
     }
@@ -2256,10 +2273,19 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
                 None => trivial,
                 Some(e) => may_pass_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame,
                     placement, after = before, before, e, Some(Turn(True, next)), after,
-                    λ (moved: Moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, moved.placement, names, short),
-                        moved.frame),
-                    λ moved => again_emits<M>(saves, site, laid, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, before, moved.frame, next, e,
-                        moved.placement, names, short, after)),
+                    λ (moved: Moved) => match leaf_marked(moved.placement) {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short), moved.frame),
+                    },
+                    λ moved => match leaf_marked(moved.placement) as λ o => MayEmitPassFramed<M>(saves, site, stack, spans, c, values, d, slots, s0,
+                        moved.prog, moved.file, after = before, before, moved.frame, e, Some(Turn(True, next)), after, match o {
+                            None => None,
+                            Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short), moved.frame),
+                        }) {
+                        None => trivial,
+                        Some(rest) => again_emits<M>(saves, site, laid, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, before, moved.frame, next,
+                            e, rest, names, short, after),
+                    }),
             },
         Leave(done) => λ shallow deeply values prog file frame placement names ends before after =>
             match ends as λ o => MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, after = before, before, frame, after,
@@ -2267,10 +2293,19 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
                 None => trivial,
                 Some(e) => may_pass_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame,
                     placement, after = before, before, e, Some(Turn(False, done)), after,
-                    λ (moved: Moved) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, moved.placement, names, short),
-                        moved.frame),
-                    λ moved => leave_emits<M>(saves, site, laid, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, before, moved.frame, done, e,
-                        moved.placement, names, short, after)),
+                    λ (moved: Moved) => match leaf_marked(moved.placement) {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                    },
+                    λ moved => match leaf_marked(moved.placement) as λ o => MayEmitPassFramed<M>(saves, site, stack, spans, c, values, d, slots, s0,
+                        moved.prog, moved.file, after = before, before, moved.frame, e, Some(Turn(False, done)), after, match o {
+                            None => None,
+                            Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                        }) {
+                        None => trivial,
+                        Some(rest) => leave_emits<M>(saves, site, laid, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, before, moved.frame, done,
+                            e, rest, names, short, after),
+                    }),
             },
         Sys(call) => λ shallow deeply values prog file frame placement names ends before after =>
             match ends as λ o => MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, call.Lands(spans, blocks, values, before, after),

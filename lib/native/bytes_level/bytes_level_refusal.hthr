@@ -327,14 +327,20 @@ fn Body::refusal_in(self b: Body, g: CallGuards, saves, slots: Nat, short: List<
             None => "an again outside a loop's pass",
             Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => "before an again, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-                Some(moved) => turn_refusal(saves, moved.file, next, e.state, moved.frame),
+                Some(moved) => match leaf_marked(moved.placement) {
+                    None => "an again's frame moves end in no `Folded` place",
+                    Some(_) => turn_refusal(saves, moved.file, next, e.state, moved.frame),
+                },
             },
         },
         Leave(done) => match ends {
             None => "a leave outside a loop's pass",
             Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => "before a leave, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-                Some(moved) => turn_refusal(saves, moved.file, done, e.outs, moved.frame),
+                Some(moved) => match leaf_marked(moved.placement) {
+                    None => "a leave's frame moves end in no `Folded` place",
+                    Some(_) => turn_refusal(saves, moved.file, done, e.outs, moved.frame),
+                },
             },
         },
     }

@@ -184,7 +184,8 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                         // The tail's branches: the exit's yes arm (the
                         // flag 0), its no arm (the counter, `stop`), `stop`'s
                         // yes arm (the flag 1).
-                        let tail: List<Place> = [Into(lp.flag), Folded, Into(lp.counter), Folded, Folded, Into(lp.flag)];
+                        // Each leaf's `Folded` after it (`leaf_marked`).
+                        let tail: List<Place> = [Into(lp.flag), Folded, Folded, Into(lp.counter), Folded, Folded, Into(lp.flag), Folded, Folded];
                         Some(Placed(front ++ (pass.places ++ (tail ++ [Folded, Folded])), pass.rest, pass.next, s.after_loop(inputs, parameters, later, outputs),
                             Labels(pass.labels.old, pass.labels.new + 2, pass.labels.pairs)))
                     },
@@ -503,11 +504,11 @@ fn Body::refused_in(self body: Body, saves, slots: Nat, short: List<Nat>, bound,
         Exit(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [16, 17], Some(_) => [16] },
         Again(_) => match ends {
             None => [17, 19],
-            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [17, 17], Some(_) => [17] },
+            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [17, 17], Some(moved) => match leaf_marked(moved.placement) { None => [17, 20], Some(_) => [17] } },
         },
         Leave(_) => match ends {
             None => [18, 19],
-            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [18, 17], Some(_) => [18] },
+            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [18, 17], Some(moved) => match leaf_marked(moved.placement) { None => [18, 20], Some(_) => [18] } },
         },
     }
 }

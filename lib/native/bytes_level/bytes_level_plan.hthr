@@ -385,7 +385,6 @@ fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat,
     PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain, pinned, Some(turns))
 }
 
-
 // Words moved one after another into `rs` (`File::move_outputs`: a loop's
 // next words into its state's registers, a routine's answer into the
 // result registers): each word is read where it is after the moves before
@@ -762,17 +761,17 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
             None => emit_sys(cx.saves, Start, file, call, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
         },
         Exit(status) => emit_exit(Start, file, status, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        // A leaf's `Folded` ends the frame moves heading it (`leaf_marked`).
         Again(next) => match cx.turns {
             None => None,
-            Some(t) => emit_turn_by(cx.saves, Start, file, next, t.state, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan(Nil, out.file)),
+            Some(t) => emit_turn_by(cx.saves, Start, file, next, t.state, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
         },
         Leave(done) => match cx.turns {
             None => None,
-            Some(t) => emit_turn_by(cx.saves, Start, file, done, t.outs, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan(Nil, out.file)),
+            Some(t) => emit_turn_by(cx.saves, Start, file, done, t.outs, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
         },
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Frame slots (bytes_level_frame)

@@ -643,16 +643,16 @@ theorem pass_wide_unplanned(): pass_wide().plan_at(1, 6, True).is_none() = True 
 // The spill rung's placement, written out (the planner's walk over this
 // pass is past a `refl`'s budget; `heather eval` of
 // `spill_planned(pass_wide_program())` gives it): the state in RDI, RSI and
-// RDX, every callee-saved register, the count stored to slot 0 and a sum
-// to slot 1 as the sums run out of registers, each loaded back where it is
-// read.
+// RDX, the outputs too, every callee-saved register, the count stored to
+// slot 0 and a sum to slot 1 as the sums run out of registers, each loaded
+// back where it is read, and each leaf's `Folded` ending its moves.
 fn pass_wide_places() → List<Place> {
     [
-        Saving(6), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11),
-        Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rbp), Folded,
-        Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi),
-        Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded
+        Saving(6), CallSlots(2), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded,
+        Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded,
+        Into(R12), Folded, Into(R13), Folded, Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded,
+        Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
+        Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi), Folded, Slot(0, Rcx, True), Into(Rdi), Folded, Folded, Folded, Folded
     ]
 }
 
@@ -678,11 +678,12 @@ theorem pass_kept_means(): meant(pass_kept_program(), 0, [2, 2, 5, 7]) = Some(24
 // before the loop and loaded back after it.
 fn pass_kept_places() → List<Place> {
     [
-        Saving(6), Slot(2, Rcx, False), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10),
-        Folded, Into(R11), Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded,
-        Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rsi), Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded, Slot(2, Rcx, True), Into(Rax)
+        Saving(6), CallSlots(3), Slot(2, Rcx, False), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded,
+        Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx),
+        Folded, Into(R12), Folded, Into(R13), Folded, Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi),
+        Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
+        Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi), Folded, Slot(0, Rcx, True), Into(Rdi), Folded, Folded, Folded, Folded,
+        Slot(2, Rcx, True), Into(Rax)
     ]
 }
 
@@ -743,10 +744,10 @@ theorem nested_pass_valid(): nested_pass_program().valid() = True { refl }
 // run.
 fn nested_pass_places() → List<Place> {
     [
-        Saving(3), Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx),
-        Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11),
-        Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi), Into(R14), Into(R10), Into(Rcx), Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx),
-        Into(Rcx), Into(Rax)
+        Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10),
+        Into(Rcx), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax),
+        Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi),
+        Into(Rsi), Into(R10), Into(Rcx), Folded, Folded, Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx), Into(Rcx), Into(Rax)
     ]
 }
 
