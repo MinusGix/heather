@@ -315,6 +315,12 @@ const GENERATOR_REQUEST_BUDGET: usize = 100_000;
 /// about a hundred byte comparisons) is some five thousand nodes
 /// (`issues/runtime-generator-program-size.md`).
 const READ_BUDGET: usize = 1 << 14;
+/// What a refusal by [`READ_BUDGET`] says: it is the reply's size, not the
+/// evaluator, so a run the machine stopped with it is not replayed on the
+/// kernel's evaluator, which would read the same reply (and, replaying every
+/// answer first, could run out of [`READ_FUEL`] before it got there:
+/// issues/owned-nested-loop-and-callee-fuel.md).
+const PAST_READ_BUDGET: &str = "past the host's read budget";
 /// The longest source text a generator's `AsSource` member may write.
 const SOURCE_BUDGET: usize = 1 << 22;
 
@@ -1004,7 +1010,7 @@ impl<B: Values> Interpreted<B> {
 
     fn expr(&self, e: B::V, budget: &mut usize) -> Result<RExpr, String> {
         if *budget == 0 {
-            return Err("the tactic returned an implausibly large `Expr`".into());
+            return Err(format!("the tactic returned an `Expr` {PAST_READ_BUDGET} ({READ_BUDGET} nodes)"));
         }
         *budget -= 1;
         match self.nat_of("expr_tag", vec![e])? {
@@ -1039,7 +1045,7 @@ impl<B: Values> Interpreted<B> {
 
     fn note(&self, n: B::V, budget: &mut usize) -> Result<NoteView, String> {
         if *budget == 0 {
-            return Err("the tactic failed with an implausibly large note".into());
+            return Err(format!("the tactic failed with a note {PAST_READ_BUDGET} ({READ_BUDGET} nodes)"));
         }
         *budget -= 1;
         match self.nat_of("note_tag", vec![n])? {
@@ -1073,9 +1079,18 @@ impl<B: Values> Interpreted<B> {
     fn decls(&self) -> Result<Request, String> {
         let tree = self.tree;
         let count = self.nat_of("host_decl_count", vec![tree])?;
-        let mut budget = READ_BUDGET;
+        if count > READ_BUDGET as u64 {
+            return Err(format!("the generator published {count} declarations, {PAST_READ_BUDGET} ({READ_BUDGET})"));
+        }
         let mut decls = Vec::new();
         for i in 0..count {
+            // Each declaration is read under its own budget, as the budget
+            // is of one `Expr`: a generator's members repeat what they
+            // state (`owned`'s `::program`, and its `::checked` and
+            // `::placed` of it), and one budget shared by all of them
+            // refused a caller with two looping callees whose program was
+            // well within it (issues/owned-nested-loop-and-callee-fuel.md).
+            let mut budget = READ_BUDGET;
             let d = self.call("host_decl", vec![tree, self.lit(i)])?;
             let params = (0..self.nat_of("decl_param_count", vec![d])?)
                 .map(|j| {
@@ -1844,6 +1859,9 @@ impl<K: Speaker> Remote<'_, K> {
             eprintln!("tactic run: left to the kernel's evaluator after {} answers ({why})", self.answers.len());
         }
         self.on_kernel = true;
+        if why.contains(PAST_READ_BUDGET) {
+            return Err(why);
+        }
         if self.check {
             return Err(format!("the untrusted evaluator stopped where the kernel's did not ({why})"));
         }

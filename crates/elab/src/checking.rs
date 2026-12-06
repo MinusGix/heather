@@ -1772,9 +1772,18 @@ impl Checking<'_> {
                 let bv_warn_mark = self.pass.warnings.borrow().len();
                 let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
                 let bv_depth = self.scope.omega_depth.get() - 1;
+                // Shadowed binders named apart, as `omega` writes its
+                // certificate (`omega_cert::source_context`): a local `found`
+                // under a loop's `found` would otherwise spell the inner one
+                // where the proof cites the outer one's fact
+                // (issues/omega-not-and-and-bv-omega-induct-shadow.md). Only
+                // the name table changes, so the proof checked here is a term
+                // of `cx` as well.
+                let source_cx = omega_cert::source_context(cx);
+                let scx = source_cx.as_ref();
                 let generate = |careful, opaque: &std::collections::HashSet<String>, wrapped: &std::collections::HashSet<String>| {
-                    bv_omega::generate(self, cx, expected, careful, opaque, wrapped).map_err(|detail| {
-                        self.record_counterexample(bv_depth, cx, expected, e.span);
+                    bv_omega::generate(self, scx, expected, careful, opaque, wrapped).map_err(|detail| {
+                        self.record_counterexample(bv_depth, scx, expected, e.span);
                         ElabError::Elab { msg: format!("`bv_omega` got stuck: {detail}"), span: e.span }
                     })
                 };
@@ -1788,7 +1797,7 @@ impl Checking<'_> {
                     })
                 };
                 let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
-                let mut checked = self.generated_scope(|me| me.elab_check(cx, &parse(&generated.source)?, expected, lvl));
+                let mut checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
                 // The first proof is optimistic (a goal read off a word's
                 // fact, facts restated untried); where it is refused, the
                 // careful one is the answer, and its failure the diagnosis.
@@ -1800,7 +1809,7 @@ impl Checking<'_> {
                     self.pass.warnings.borrow_mut().truncate(mark.0);
                     self.attempt.goal_arena.rollback(mark.1);
                     generated = generate(true, &opaque, &wrapped)?;
-                    checked = self.generated_scope(|me| me.elab_check(cx, &parse(&generated.source)?, expected, lvl));
+                    checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
                     if checked.is_err() && self.attempt.goal_arena.restart_requested() {
                         return checked;
                     }
@@ -1810,7 +1819,7 @@ impl Checking<'_> {
                     let (statement, proof) = obligation.alone();
                     let probe = parse(&format!("{{\n{prelude}\nhave __bv_side: ({statement}) = {proof};\n__bv_side\n}}"))?;
                     let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
-                    let result = self.generated_scope(|me| me.elab_infer(cx, &probe)).map(|_| ());
+                    let result = self.generated_scope(|me| me.elab_infer(scx, &probe)).map(|_| ());
                     self.pass.warnings.borrow_mut().truncate(mark.0);
                     self.attempt.goal_arena.rollback(mark.1);
                     Ok(result)
@@ -1870,7 +1879,7 @@ impl Checking<'_> {
                     self.pass.warnings.borrow_mut().truncate(mark.0);
                     self.attempt.goal_arena.rollback(mark.1);
                     kept = generate(true, &opaque, &wrapped)?;
-                    checked = self.generated_scope(|me| me.elab_check(cx, &parse(&kept.source)?, expected, lvl));
+                    checked = self.generated_scope(|me| me.elab_check(scx, &parse(&kept.source)?, expected, lvl));
                 }
                 match checked {
                     // Lifted into a lemma of its own where the declaration

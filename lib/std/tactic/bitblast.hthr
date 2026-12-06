@@ -1677,11 +1677,84 @@ fn Circ::mul_row_next({n, m: Nat}, row: Pair<Circ, [Lit; n]>, rest: Circ → [Li
     Circ::add_pair(row, rest(row.fst, word_shl_one(xs), ys))
 }
 
+// A row of the product: the multiplier's lowest bit `head(ys)` selects `xs`,
+// added to the rest's rows over `xs` doubled. A row whose bit is the
+// constant false is zero and is skipped, adder and all: a constant
+// multiplier then costs an adder per set bit, and the kernel, which
+// builds the circuit in every piece of the proof, steps over the others.
+fn Circ::mul_row_full({n, m: Nat}, c: Circ, xs: [Lit; n], ys: [Lit; Succ(m)], rest: Circ → [Lit; n] → [Lit; m] → Pair<Circ, [Lit; n]>) → Pair<Circ, [Lit; n]> {
+    Circ::mul_row_next(c.zip(λ c a b => c.and(a, b), word_repeat(head(ys)), xs), rest, xs, tail(ys))
+}
+
+fn Circ::mul_row({n, m: Nat}, c: Circ, xs: [Lit; n], ys: [Lit; Succ(m)], rest: Circ → [Lit; n] → [Lit; m] → Pair<Circ, [Lit; n]>) → Pair<Circ, [Lit; n]> {
+    match head(ys).constant() {
+        Some(t) => match t {
+            False => rest(c, word_shl_one(xs), tail(ys)),
+            True => Circ::mul_row_full(c, xs, ys, rest),
+        },
+        None => Circ::mul_row_full(c, xs, ys, rest),
+    }
+}
+
 fn Circ::multiplier({n, m: Nat}, self c: Circ, xs: [Lit; n], ys: [Lit; m]) → Pair<Circ, [Lit; n]> {
     (match m as λ k => Circ → [Lit; n] → [Lit; k] → Pair<Circ, [Lit; n]> {
         Zero => λ c xs ys => Pair(c, word_repeat(Pos(0))),
-        Succ(_, ih) => λ c xs ys => Circ::mul_row_next(c.zip(λ c a b => c.and(a, b), word_repeat(head(ys)), xs), ih, xs, tail(ys)),
+        Succ(_, ih) => λ c xs ys => Circ::mul_row(c, xs, ys, ih),
     })(c, xs, ys)
+}
+
+// The rows past the first, built from any circuit.
+fn Circ::MulRest(n, k: Nat, ys: [Lit; k]) → Type {
+    (c: Circ) → c.Good() → (xs: [Lit; n]) → word_valid(xs, c.size) → word_valid(ys, c.size) →
+        c.MakesWord(c.multiplier(xs, ys), λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v)))
+}
+
+theorem BitVec::zero_add_any(n: Nat, r: BitVec(n)): BitVec::zero().add(r) = r {
+    trans(cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), sym(BitVec::ofNat_zero(n)), sym(BitVec::ofNat_toNat(n, r))),
+        trans(BitVec::ofNat_add(n, 0, r.toNat()), trans(BitVec::ofNat_cong(n, Nat::add_left_zero(r.toNat())), BitVec::ofNat_toNat(n, r))))
+}
+
+theorem Circ::mul_row_full_makes(n, k: Nat, c: Circ, good: c.Good(), xs: [Lit; n], ys: [Lit; Succ(k)], vx: word_valid(xs, c.size), vy: word_valid(ys, c.size), ih: Circ::MulRest(n, k, tail(ys))):
+    c.MakesWord(Circ::mul_row_full(c, xs, ys, λ c xs ys => c.multiplier(xs, ys)), λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v))) {
+    let row = c.zip(λ c a b => c.and(a, b), word_repeat(head(ys), n := n), xs);
+    let prow = Circ::zip_makes(n, c, good, λ c a b => c.and(a, b), λ x y => x && y, Circ::and_ok(), word_repeat(head(ys), n := n), xs, word_repeat_valid(n, head(ys), c.size, vy.left), vx);
+    let rest = row.fst.multiplier(word_shl_one(xs), tail(ys));
+    let prest = ih(row.fst, prow.left.left, word_shl_one(xs),
+        word_shl_one_valid(n, xs, row.fst.size, prow.left.left.right.left, word_valid_grows(n, xs, c.size, row.fst.size, vx, prow.left.right.left)),
+        word_valid_grows(k, tail(ys), c.size, row.fst.size, vy.right, prow.left.right.left));
+    let sum = rest.fst.adder(row.snd, rest.snd, Pos(0));
+    let psum = Circ::adder_makes(n, rest.fst, prest.left.left, row.snd, rest.snd, Pos(0),
+        word_valid_grows(n, row.snd, row.fst.size, rest.fst.size, prow.right.left, prest.left.right.left), prest.right.left, prest.left.left.right.left);
+    ⟨c.grows_trans(row.fst, sum.fst, prow.left, row.fst.grows_trans(rest.fst, sum.fst, prest.left, psum.left)), ⟨psum.right.left, λ d later env => {
+        let v = d.at(env);
+        let z: (v(0) = False) = later.left.right.right(env);
+        let from_rest = rest.fst.grows_trans(sum.fst, d, psum.left, later);
+        let from_row = row.fst.grows_trans(rest.fst, d, prest.left, from_rest);
+        let e_row: (word_value(row.snd, v) = BitVec::select(head(ys).value(v), word_value(xs, v))) =
+            trans(prow.right.right(d, from_row, env), BitVec::zip_with_cong(λ x y => x && y, word_repeat_value(n, head(ys), v), refl));
+        let e_rest: (word_value(rest.snd, v) = BitVec::mul_acc(word_value(xs, v).shift_left_one(), word_value(tail(ys), v))) =
+            trans(prest.right.right(d, from_rest, env), cong_fn(λ (x: BitVec(n)) => BitVec::mul_acc(x, word_value(tail(ys), v)), word_shl_one_value(n, xs, v, z)));
+        trans(psum.right.right(d, later, env), trans(cong_fn(λ (t: Bool) => word_value(row.snd, v).add_bits(word_value(rest.snd, v), t), z),
+            cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), e_row, e_rest)))
+    }⟩⟩
+}
+
+// A row whose bit is false is zero: the product is the rest's.
+theorem Circ::mul_row_skip_makes(n, k: Nat, c: Circ, good: c.Good(), xs: [Lit; n], ys: [Lit; Succ(k)], vx: word_valid(xs, c.size), vy: word_valid(ys, c.size), ih: Circ::MulRest(n, k, tail(ys)),
+    mz: Lit::Means(Some(False), head(ys))):
+    c.MakesWord(c.multiplier(word_shl_one(xs), tail(ys)), λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v))) {
+    Circ::makes_word_eq(n, c, c.multiplier(word_shl_one(xs), tail(ys)), λ v => BitVec::mul_acc(word_value(word_shl_one(xs), v), word_value(tail(ys), v)),
+        λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v)),
+        ih(c, good, word_shl_one(xs), word_shl_one_valid(n, xs, c.size, good.right.left, vx), vy.right),
+        λ v z => {
+            let a = word_value(xs, v);
+            let r = BitVec::mul_acc(a.shift_left_one(), word_value(tail(ys), v));
+            let e_sel: (BitVec::select(head(ys).value(v), a) = BitVec::zero()) =
+                trans(cong_fn(λ (b: Bool) => BitVec::select(b, a), mz(False, refl, v, z)), BitVec::select_false(n, a));
+            let e_sum: (BitVec::select(head(ys).value(v), a).add(r) = r) =
+                trans(cong_fn(λ (x: BitVec(n)) => x.add(r), e_sel), BitVec::zero_add_any(n, r));
+            trans(cong_fn(λ (x: BitVec(n)) => BitVec::mul_acc(x, word_value(tail(ys), v)), word_shl_one_value(n, xs, v, z)), sym(e_sum))
+        })
 }
 
 theorem Circ::multiplier_makes(n, m: Nat, c: Circ, good: c.Good(), xs: [Lit; n], ys: [Lit; m], vx: word_valid(xs, c.size), vy: word_valid(ys, c.size)):
@@ -1689,27 +1762,21 @@ theorem Circ::multiplier_makes(n, m: Nat, c: Circ, good: c.Good(), xs: [Lit; n],
     match m {
         Zero => ⟨c.grows_refl(good), ⟨word_repeat_valid(n, Pos(0), c.size, good.right.left), λ d later env => word_zero_value(n, d.at(env), later.left.right.right(env))⟩⟩,
         Succ(k) => {
-            let row = c.zip(λ c a b => c.and(a, b), word_repeat(head(ys), n := n), xs);
-            let prow = Circ::zip_makes(n, c, good, λ c a b => c.and(a, b), λ x y => x && y, Circ::and_ok(), word_repeat(head(ys), n := n), xs, word_repeat_valid(n, head(ys), c.size, vy.left), vx);
-            let rest = row.fst.multiplier(word_shl_one(xs), tail(ys));
-            let prest = Circ::multiplier_makes(n, k, row.fst, prow.left.left, word_shl_one(xs), tail(ys),
-                word_shl_one_valid(n, xs, row.fst.size, prow.left.left.right.left, word_valid_grows(n, xs, c.size, row.fst.size, vx, prow.left.right.left)),
-                word_valid_grows(k, tail(ys), c.size, row.fst.size, vy.right, prow.left.right.left));
-            let sum = rest.fst.adder(row.snd, rest.snd, Pos(0));
-            let psum = Circ::adder_makes(n, rest.fst, prest.left.left, row.snd, rest.snd, Pos(0),
-                word_valid_grows(n, row.snd, row.fst.size, rest.fst.size, prow.right.left, prest.left.right.left), prest.right.left, prest.left.left.right.left);
-            ⟨c.grows_trans(row.fst, sum.fst, prow.left, row.fst.grows_trans(rest.fst, sum.fst, prest.left, psum.left)), ⟨psum.right.left, λ d later env => {
-                let v = d.at(env);
-                let z: (v(0) = False) = later.left.right.right(env);
-                let from_rest = rest.fst.grows_trans(sum.fst, d, psum.left, later);
-                let from_row = row.fst.grows_trans(rest.fst, d, prest.left, from_rest);
-                let e_row: (word_value(row.snd, v) = BitVec::select(head(ys).value(v), word_value(xs, v))) =
-                    trans(prow.right.right(d, from_row, env), BitVec::zip_with_cong(λ x y => x && y, word_repeat_value(n, head(ys), v), refl));
-                let e_rest: (word_value(rest.snd, v) = BitVec::mul_acc(word_value(xs, v).shift_left_one(), word_value(tail(ys), v))) =
-                    trans(prest.right.right(d, from_rest, env), cong_fn(λ (x: BitVec(n)) => BitVec::mul_acc(x, word_value(tail(ys), v)), word_shl_one_value(n, xs, v, z)));
-                trans(psum.right.right(d, later, env), trans(cong_fn(λ (t: Bool) => word_value(row.snd, v).add_bits(word_value(rest.snd, v), t), z),
-                    cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), e_row, e_rest)))
-            }⟩⟩
+            let ih: Circ::MulRest(n, k, tail(ys)) = λ c2 g2 xs2 vx2 vy2 => Circ::multiplier_makes(n, k, c2, g2, xs2, tail(ys), vx2, vy2);
+            let full = Circ::mul_row_full_makes(n, k, c, good, xs, ys, vx, vy, ih);
+            (match head(ys).constant() as λ o => Lit::Means(o, head(ys)) →
+                c.MakesWord(match o {
+                    Some(t) => match t { False => c.multiplier(word_shl_one(xs), tail(ys)), True => Circ::mul_row_full(c, xs, ys, λ c xs ys => c.multiplier(xs, ys)) },
+                    None => Circ::mul_row_full(c, xs, ys, λ c xs ys => c.multiplier(xs, ys)),
+                }, λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v))) {
+                Some(t) => (match t as λ s => Lit::Means(Some(s), head(ys)) →
+                    c.MakesWord(match s { False => c.multiplier(word_shl_one(xs), tail(ys)), True => Circ::mul_row_full(c, xs, ys, λ c xs ys => c.multiplier(xs, ys)) },
+                        λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v))) {
+                    False => λ mz => Circ::mul_row_skip_makes(n, k, c, good, xs, ys, vx, vy, ih, mz),
+                    True => λ _ => full,
+                }),
+                None => λ _ => full,
+            })(head(ys).constant_means())
         },
     }
 }
@@ -1717,6 +1784,37 @@ theorem Circ::multiplier_makes(n, m: Nat, c: Circ, good: c.Good(), xs: [Lit; n],
 theorem Circ::mul_ok(n: Nat): Circ::Word2Ok(λ c xs ys => c.multiplier(xs, ys), λ a b => a.mul(b), m1 := n, m2 := n, n := n) {
     λ c good xs ys vx vy => Circ::makes_word_eq(n, c, c.multiplier(xs, ys), λ v => BitVec::mul_acc(word_value(xs, v), word_value(ys, v)), λ v => word_value(xs, v).mul(word_value(ys, v)),
         Circ::multiplier_makes(n, n, c, good, xs, ys, vx, vy), λ v z => sym(BitVec::mul_by_acc(n, word_value(xs, v), word_value(ys, v))))
+}
+
+// Whether every bit of a word is a constant literal.
+fn word_constant({n: Nat}, ws: [Lit; n]) → Bool {
+    (match n as λ k => [Lit; k] → Bool {
+        Zero => λ ws => True,
+        Succ(_, ih) => λ ws => match head(ws).constant() { Some(_) => ih(tail(ws)), None => False },
+    })(ws)
+}
+
+// A product whose constant factor is the multiplier: a row per set bit of
+// the constant, the others and gates and adders that fold away, so
+// `x * 0x0101010101010101` is seven shifted additions of `x`, not a
+// 64-by-64 array. The multiplier's rows are its second operand's bits.
+fn Circ::mul_words({n: Nat}, self c: Circ, xs, ys: [Lit; n]) → Pair<Circ, [Lit; n]> {
+    match word_constant(xs) {
+        True => c.multiplier(ys, xs),
+        False => c.multiplier(xs, ys),
+    }
+}
+
+theorem BitVec::mul_acc_comm(n: Nat, a, b: BitVec(n)): a.mul(b) = BitVec::mul_acc(b, a) {
+    trans(BitVec::mul_by_acc(n, a, b), trans(BitVec::mul_acc_ofNat(n, n, a, b), trans(BitVec::ofNat_cong(n, Nat::mul_comm(a.toNat(), b.toNat())), sym(BitVec::mul_acc_ofNat(n, n, b, a)))))
+}
+
+theorem Circ::mul_words_ok(n: Nat): Circ::Word2Ok(λ c xs ys => c.mul_words(xs, ys), λ a b => a.mul(b), m1 := n, m2 := n, n := n) {
+    λ c good xs ys vx vy => (match word_constant(xs) as λ t => c.MakesWord(match t { True => c.multiplier(ys, xs), False => c.multiplier(xs, ys) }, λ v => word_value(xs, v).mul(word_value(ys, v))) {
+        True => Circ::makes_word_eq(n, c, c.multiplier(ys, xs), λ v => BitVec::mul_acc(word_value(ys, v), word_value(xs, v)), λ v => word_value(xs, v).mul(word_value(ys, v)),
+            Circ::multiplier_makes(n, n, c, good, ys, xs, vy, vx), λ v z => sym(BitVec::mul_acc_comm(n, word_value(xs, v), word_value(ys, v)))),
+        False => Circ::mul_ok(n, c, good, xs, ys, vx, vy),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1820,7 +1918,7 @@ fn BVExpr::blast(self e: BVExpr, K, n: Nat) → Circ → Pair<Circ, [Lit; n]> {
         BShr(a, k) => λ c => Circ::map_word(a.blast(K, n)(c), λ ws => word_shr(ws, k)),
         BSub(a, b) => λ c => Circ::words_then(a.blast(K, n)(c), b.blast(K, n), λ c xs ys => c.subtractor(xs, ys)),
         BNeg(a) => λ c => Circ::apply_word(a.blast(K, n)(c), λ c xs => c.subtractor(word_repeat(Pos(0)), xs)),
-        BMul(a, b) => λ c => Circ::words_then(a.blast(K, n)(c), b.blast(K, n), λ c xs ys => c.multiplier(xs, ys)),
+        BMul(a, b) => λ c => Circ::words_then(a.blast(K, n)(c), b.blast(K, n), λ c xs ys => c.mul_words(xs, ys)),
         BFrom(a, m, skip) => λ c => Circ::apply_word(a.blast(K, m)(c), λ c xs => Pair(c, word_from(xs, skip))),
         BSext(a, m) => λ c => Circ::apply_word(a.blast(K, m)(c), λ c xs => Pair(c, word_sign(xs))),
         BConcat(lo, m1, hi, m2) => λ c => Circ::words_then(lo.blast(K, m1)(c), hi.blast(K, m2), λ c xs ys => Pair(c, word_join(xs, ys))),
@@ -1862,7 +1960,7 @@ theorem BVExpr::blast_ok(self e: BVExpr, K, n: Nat): Circ::BlastsWord(K, e.blast
         BNeg(a) => Circ::word_op_blasts(n, n, K, a.blast(K, n), λ v => a.eval(n, input_env(K, v)), a.blast_ok(K, n),
             λ c xs => c.subtractor(word_repeat(Pos(0)), xs), λ x => x.neg(), Circ::neg_ok(n)),
         BMul(a, b) => Circ::word2_blasts(n, n, n, K, a.blast(K, n), b.blast(K, n), λ v => a.eval(n, input_env(K, v)), λ v => b.eval(n, input_env(K, v)), a.blast_ok(K, n), b.blast_ok(K, n),
-            λ c xs ys => c.multiplier(xs, ys), λ x y => x.mul(y), Circ::mul_ok(n)),
+            λ c xs ys => c.mul_words(xs, ys), λ x y => x.mul(y), Circ::mul_words_ok(n)),
         BFrom(a, m, skip) => Circ::word_op_blasts(m, n, K, a.blast(K, m), λ v => a.eval(m, input_env(K, v)), a.blast_ok(K, m),
             λ c xs => Pair(c, word_from(xs, skip, n := n)), λ x => x.bits_from(skip, n := n), Circ::from_ok(m, n, skip)),
         BSext(a, m) => Circ::word_op_blasts(m, n, K, a.blast(K, m), λ v => a.eval(m, input_env(K, v)), a.blast_ok(K, m),

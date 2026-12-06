@@ -434,6 +434,8 @@ fn Prim::node64(self op: Prim, out, a, b: Nat) → Node {
         // A count reads one word: the node names it twice, so the lowering
         // places nothing for its second operand.
         PCtz => Apply(Ctz, 64, out, a, a), PClz => Apply(Clz, 64, out, a, a), PPopcount => Apply(Popcount, 64, out, a, a),
+        // A shift by a word: FunctionIR's, zero from 64 up.
+        PShlBy => Apply(ShlBy, 64, out, a, b), PShrBy => Apply(ShrBy, 64, out, a, b),
     }
 }
 
@@ -486,12 +488,13 @@ fn Prim::nodes(self op: Prim, bits, next, a, b: Nat) → List<Instr> {
         PCtz => [Compute(Const(64, next, ctz_marker(bits))), Compute(Add(64, next + 1, a, next)), Compute(op.node64(next + 1 + 1, next + 1, next + 1))],
         PClz => [Compute(op.node64(next, a, a)), Compute(Const(64, next + 1, 64 - bits)), Compute(Sub(64, next + 1 + 1, next, next + 1))],
         PPopcount => [Compute(op.node64(next, a, b))],
+        PShlBy => [Compute(op.node64(next, a, b))], PShrBy => [Compute(op.node64(next, a, b))],
     }
 }
 
 fn Prim::top(self op: Prim, next: Nat) → Nat {
     match op { PRotr(_) => next + 1 + 1, PAdd => next, PSub => next, PMul => next, PAnd => next, POr => next, PXor => next, PShl(_) => next, PShr(_) => next,
-        PUDiv => next + 10, PURem => next + 11, PCtz => next + 1 + 1, PClz => next + 1 + 1, PPopcount => next }
+        PUDiv => next + 10, PURem => next + 11, PCtz => next + 1 + 1, PClz => next + 1 + 1, PPopcount => next, PShlBy => next, PShrBy => next }
 }
 
 // A word of `bits` bits from the 64-bit word at `src`, its ids from

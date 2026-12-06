@@ -583,6 +583,7 @@ theorem bs_op_id_past(op: Prim, bits, next: Nat): next <= op_id(op, bits, next) 
         PCtz => Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
         PClz => Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
         PPopcount => Nat::le_refl(next),
+        PShlBy => Nat::le_refl(next), PShrBy => Nat::le_refl(next),
     };
     Nat::le_trans(next, op.top(next), op_id(op, bits, next), top, bs_settled_past(bits, op.top(next)))
 }

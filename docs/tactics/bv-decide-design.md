@@ -290,8 +290,76 @@ On such a refusal `counterexample.rs` still searches small values and names
 an evaluated counterexample, which is how the Mode 1 negative control
 (docs/native/verified-drop-in-equivalence-design.md, D3) finds its witness.
 
+**Multiplication by a constant** (2026-12-06). `Circ::mul_words` puts a
+constant factor on the multiplier's side (the normalizer sorts constants
+first), and `Circ::multiplier` skips a row whose bit is the constant false,
+its and gates and its adder with it (`Circ::mul_row`,
+`mul_row_skip_makes`): `x * c` is an adder per set bit of `c`, each only as
+wide as the bits above it, and the kernel, which builds the circuit again in
+every piece of the proof, steps over the clear bits. The cost estimate
+(`bv_const_rows`) counts the same. 64-bit `(b & 0xff) * 0x0101010101010101`
+went from declined (about 17,500 estimated circuit bits) to deciding (about
+1,300). A dense constant is still costly: `k * 0x9e3779b97f4a7c15` (38 set
+bits) estimates about 4,700 and blasts to 29,000 clauses, refuted in one
+step, but meeting that clause list piece by piece needs about three times a
+conversion's fuel.
+
+**Calls read opaquely first** (2026-12-06). A claim about helpers is read
+up to three times (`bv_decide_tiers`): first with every call the reader does
+not recognize, and that has arguments, taken whole as a word of its own (an
+atom, `BVOps::opaque`); if that is falsifiable, with those calls unfolded
+one level and the calls in their bodies taken whole (`BVAtoms::depth`);
+only then with every call unfolded. `(swiss_hash(k) & 0x7f) < 0x80` holds
+whatever `swiss_hash(k)` is, and `swiss_h2(k) < 0x80` once `swiss_h2` is
+opened to `swiss_hash(k) & 0x7f`, so the hash's multiplier is never
+blasted. A call opened one level is a shared word (below) defined by its
+body: the call taken whole inside is written there, where the definition
+abstracts it, and not in the claim, which only the conversion would see
+through (it ran out of fuel comparing a window with the call). A model of
+an opaque reading is no counterexample (the definitions may exclude it), so
+it is never reported: the unfolded reading reports its own.
+
+**Statements named by a definition** (2026-12-06). A goal or hypothesis
+whose head is a definition the reader does not know (`IsCtrlMask(m)`,
+`ValidCtrlByte(b)`) is read as its body, unfolded once, or by head normal
+form when it is a type (`bv_alias`); the bridge's proof of the body is a
+proof of the name by conversion.
+
+**Shared words** (2026-12-06). The reader memoizes a word by handle, but the
+predicate is a tree, so a word used twice blasts twice: a `let`'s value, a
+helper's argument it uses twice, and through a chain of helpers each
+doubling (`mux_shl32(mux_shl16(mux_shl8(x, c0), c1), c2)`) exponentially. A
+reading past the budget is read again sharing (`BVOps::share`): each helper
+call becomes an atom defined by its body unfolded once (`bv_shared_call`;
+the same call again, by conversion, is that atom), and a word met again
+from the memo becomes an atom defined by itself, its earlier reading
+replaced by it (`bv_share_all`). Each definition is a hypothesis `t = b`
+proved by `refl` (`BVDef`, `bv_under_defs`, `bv_def_bridge`): its left side
+the atom's window, its right side `b` abstracted over every other atom, read
+through its definition. This works because every term a shared atom stands
+for is written where it is abstracted: a helper's call in the claim or in
+the body of the helper that calls it, a `let`'s value in the body that binds
+it. (Handles are not stable across readings, so the second reading cannot
+be keyed by the first's.) The words read back from the stream are held once
+each (`bv_tails`, `bv_backs_from`): spelled out per bridge, they were cubic
+in the atoms, past the host's read budget at twenty atoms.
+
+Sharing brings the blast under budget, but it doesn't make the refutation
+cheap. `set_ctrl_byte(w, 2, b) = set_ctrl_byte_at(w, b, 2)` reads 13,632 bits
+plain. Shared, it is under budget with 18 definitions, but its LRAT pieces
+(about 17k clauses) need up to 1.4× the kernel's per-piece fuel, and it
+hadn't finished after more than 17 minutes. Bit count is not what limits a
+shared claim; checking the proof in the kernel is
+(`issues/bv-decide-literal-cost.md`).
+
 ## Open
 
+- A word chosen by an `if` inside a word operation is decided by the
+  split (below) or, as an equation's side, by the `ite` reading; a bitwise
+  mux (`BVExpr` selecting by a test's bit) needs the test as a Boolean term
+  atom, abstracted out of the claim and read back like a word's window
+  (its value laid as a term would not meet the claim's test, whose words
+  are windows by then).
 - A Boolean call the reader takes whole (`is_utf8(r)` beside the claim)
   is still refused: word calls are atoms now (below), Boolean ones not yet.
 - The split is per test, so `k` independent tests make `2^k` cases; an

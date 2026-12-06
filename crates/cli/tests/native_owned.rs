@@ -17,6 +17,8 @@ const FILTERS: &str = "examples/owned-native/filters.hthr";
 const NESTED: &str = "examples/owned-native/nested.hthr";
 const ARITH: &str = "examples/owned-native/arith.hthr";
 const BITCOUNT: &str = "examples/owned-native/bitcount.hthr";
+const SHIFTS: &str = "examples/owned-native/shifts.hthr";
+const SWAR_TABLE: &str = "examples/owned-native/swar_table.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
@@ -376,6 +378,50 @@ fn owned_bit_counts_compile_certify_and_run() {
         let stdout = compiled_in(BITCOUNT, function, &flags);
         assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
     }
+}
+
+// Shifts by a variable amount (examples/owned-native/shifts.hthr): one
+// `SHL`/`SHR r, CL` and its fix-up each, zero from the width up at every
+// width as Heather's `shift_left`/`shift_right` are (x86 masks the count);
+// each certified with no axiom and run. `set_byte` is SwissTable's control
+// byte write (lib/std/data/swiss_table.hthr's `owned_set_ctrl_byte`), 100
+// bytes where its constant-shift mux was 260.
+#[test]
+fn owned_variable_shifts_compile_certify_and_run() {
+    let cases: [(&str, &[&str], &str); 7] = [
+        ("set_byte", &["0x1122334455667788", "3", "0xab"], "ran: answer [1234605617879349128]"),
+        ("shl_by", &["1", "63"], "ran: answer [9223372036854775808]"),
+        ("shl_by", &["1", "64"], "ran: answer [0]"),
+        ("shr_by", &["0x8000000000000000", "63"], "ran: answer [1]"),
+        ("shl_by8", &["0xff", "7"], "ran: answer [128]"),
+        ("shr_by32", &["0xffffffff", "200"], "ran: answer [0]"),
+        ("field", &["0xabcd", "4", "8"], "ran: answer [188]"),
+    ];
+    for (function, args, want) in cases {
+        let mut flags = vec!["--report", "--run"];
+        for a in args { flags.extend(["--arg", a]); }
+        let stdout = compiled_in(SHIFTS, function, &flags);
+        assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
+    }
+    let stdout = compiled_in(SHIFTS, "set_byte", &["--report", "--run", "--arg", "0", "--arg", "0", "--arg", "0"]);
+    assert!(stdout.contains("planned and lowered: 100 bytes of code"), "{stdout}");
+}
+
+// SwissTable shapes (examples/owned-native/swar_table.hthr,
+// issues/owned-nested-loop-and-callee-fuel.md): a probe whose SWAR match
+// scan is a `while` loop directly inside the probe's, and an insert that
+// lends two buffers `&mut` and calls two looping `owned fn`s, each
+// certified and run.
+#[test]
+fn owned_swar_table_nested_loop_and_two_mut_caller() {
+    let stdout = compiled_in(SWAR_TABLE, "find_key", &["--report", "--run", "--arg", "0x80806d8080808080", "--arg", "0,0,0,0,0,3,0,0", "--arg", "3"]);
+    assert!(stdout.contains("ran: answer [5]"), "{stdout}");
+    let stdout = compiled_in(SWAR_TABLE, "find_key", &["--report", "--run", "--arg", "0x80806d8080808080", "--arg", "0,0,0,0,0,3,0,0", "--arg", "4"]);
+    assert!(stdout.contains("ran: answer [8]"), "{stdout}");
+    let stdout = compiled_in(SWAR_TABLE, "insert_key", &["--report", "--run", "--arg", "0x8080808080808080", "--arg", "zeros:8", "--arg", "3"]);
+    // Key 3's tag 0x6d in lane 0, the key in slot 0.
+    assert!(stdout.contains("ran: answer [1]") && stdout.contains("ran: ctrl = [9259542123273814125]")
+        && stdout.contains("ran: keys = [3, 0, 0, 0, 0, 0, 0, 0]"), "{stdout}");
 }
 
 // A recursion's guarded calls stop at the floor: with too little stack

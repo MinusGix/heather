@@ -617,6 +617,7 @@ fn Prim::wide(self op: Prim, bits: Nat, x, y: BitVec(64)) → BitVec(64) {
         PCtz => x.add(BitVec::ofNat(Nat::pow(2, bits))).ctz(),
         PClz => x.clz().sub(BitVec::ofNat(64 - bits)),
         PPopcount => Width::op(WBits(64), op, x, y),
+        PShlBy => Width::op(WBits(64), op, x, y), PShrBy => Width::op(WBits(64), op, x, y),
     }
 }
 
@@ -650,6 +651,11 @@ theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b
         PCtz => BitVec::ctz_resize_marked_le(b, 64, fits, x),
         PClz => BitVec::clz_resize(b, 64, fits, x),
         PPopcount => BitVec::popcount_resize(b, 64, fits, x),
+        // The count is zero-extended too, so its value is the narrow one's.
+        PShlBy => j(sym(BitVec::resize_toNat(b, 64, fits, y)), λ n _ => (x.resize(64).shift_left(n)).resize(b) = x.shift_left(y.toNat()),
+            BitVec::resize_shift_left(b, 64, fits, x, y.toNat())),
+        PShrBy => j(sym(BitVec::resize_toNat(b, 64, fits, y)), λ n _ => (x.resize(64).shift_right(n)).resize(b) = x.shift_right(y.toNat()),
+            trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_shift_right(b, 64, fits, x, y.toNat())), back(x.shift_right(y.toNat())))),
     }
 }
 
@@ -658,7 +664,7 @@ theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b
 // the node alone.
 fn Prim::divides(self op: Prim) → Bool {
     match op { PUDiv => True, PURem => True, PAdd => False, PSub => False, PMul => False, PAnd => False, POr => False, PXor => False,
-        PShl(_) => False, PShr(_) => False, PRotr(_) => False, PCtz => False, PClz => False, PPopcount => False }
+        PShl(_) => False, PShr(_) => False, PRotr(_) => False, PCtz => False, PClz => False, PPopcount => False, PShlBy => False, PShrBy => False }
 }
 
 // An operation's 64-bit node: its output the operation on its operands.
@@ -691,6 +697,8 @@ theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat, total:
         PCtz => λ _ => NodeRan(value := λ w => ws(w, ta).ctz(), step := refl, at64 := refl),
         PClz => λ _ => NodeRan(value := λ w => ws(w, ta).clz(), step := refl, at64 := refl),
         PPopcount => λ _ => NodeRan(value := λ w => ws(w, ta).popcount(), step := refl, at64 := refl),
+        PShlBy => λ _ => NodeRan(value := λ w => ws(w, ta).shift_left(ws(w, tb).toNat()), step := refl, at64 := refl),
+        PShrBy => λ _ => NodeRan(value := λ w => ws(w, ta).shift_right(ws(w, tb).toNat()), step := refl, at64 := refl),
     }(total)
 }
 
@@ -1056,6 +1064,8 @@ theorem nodes_run(blocks: Blocks, c: Config, op: Prim, bits, next, ta, tb: Nat, 
         PCtz => ctz_nodes_run(blocks, c, bits, next, ta, tb, lt),
         PClz => clz_nodes_run(blocks, c, bits, next, ta, tb),
         PPopcount => one_node_runs(blocks, c, PPopcount, next, ta, tb, refl),
+        PShlBy => one_node_runs(blocks, c, PShlBy, next, ta, tb, refl),
+        PShrBy => one_node_runs(blocks, c, PShrBy, next, ta, tb, refl),
     }
 }
 

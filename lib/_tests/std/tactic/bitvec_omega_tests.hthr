@@ -576,3 +576,12 @@ theorem mask_not_low(x: BitVec(64)): x.band(5).toNat() = x.toNat() % 6 { bv_omeg
 // expect-error: got stuck
 theorem masked_difference_truncated(j, i: BitVec(64), j4: j.toNat() < 4, i4: i.toNat() < 4):
     ((j - i).band(3)).toNat() = (j.toNat() - i.toNat()) % 4 { bv_omega }
+
+// ---- Shadowed names (issues/omega-not-and-and-bv-omega-induct-shadow.md) ----
+
+// A local word named as an outer one (`found` in a loop's `induct` arm,
+// where the state has a `found` too): the proof cites the outer fact under a
+// name of its own, not the inner binder's.
+theorem shadowed_word_binder(x, y, found: u64, k: found < y): (found: u64) → found <= found { λ found => bv_omega }
+theorem shadowed_word_let(x, found: u64, k: found < 5): x <= x { let found: u64 = x; bv_omega }
+theorem shadowed_word_used(y, found: u64, k: found < y): (found: u64) → found < 3 → found + 1 <= 3 { λ found l => bv_omega }

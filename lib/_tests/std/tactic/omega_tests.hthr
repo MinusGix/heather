@@ -589,3 +589,162 @@ theorem omega_through_bind(p, q: OmegaPos, k: Nat, lt: k < p.n, ne: k ≠ p.n - 
         }
     }
 }
+
+// An unrelated negated conjunction in scope (`¬(A ∧ B)`, written or behind a
+// definition) is split only with both branches' assumptions typed, so the
+// lemma's implicits never rest on reading `h` back
+// (issues/omega-not-and-and-bv-omega-induct-shadow.md).
+fn OmegaBoth(a, b: Nat) → Type { a < b ∧ b < 3 }
+theorem omega_unrelated_not_and(x, y, a, b: Nat, h: ¬(a < b ∧ b < 3), k: x < y): x + 1 <= y { omega }
+theorem omega_unrelated_not_defined_and(x, y, a, b: Nat, h: ¬OmegaBoth(a, b), k: x < y): x + 1 <= y { omega }
+theorem omega_unrelated_not_and_mixed(x, y: Nat, xs, ys: List<Nat>, h: ¬(xs = ys ∧ x < y), k: x < y): x + 1 <= y { omega }
+theorem omega_unrelated_not_and_shadowed(x, y, a, b: Nat, h: ¬(a < b ∧ b < 3)): (h: x < y) → x + 1 <= y { λ h => omega }
+// The split still does its work where the negated conjunction is the fact
+// that closes the goal.
+theorem omega_used_not_and(x, y: Nat, h: ¬(x < y ∧ y < 5), k: x < y): 5 <= y { omega }
+
+// A motive instantiated at an arm leaves a `case` on the arm's constructor:
+// a closed literal (`1`, `0`) and an application (`f(k)`) are read as the
+// arm they compute to (issues/omega-reduced-literal-spelling.md).
+theorem omega_motive_literal(k: Nat, b: Bool): k + (match b { True => 1, False => 0 }) <= k + 1 {
+    match b as λ d => k + (match d { True => 1, False => 0 }) <= k + 1 { True => omega, False => omega }
+}
+theorem omega_motive_decision_literal(k, m: Nat): k + (match Nat::eq_dec(k, m) { Inl(_) => 1, Inr(_) => 0 }) <= k + 1 {
+    match Nat::eq_dec(k, m) as λ d => k + (match d { Inl(_) => 1, Inr(_) => 0 }) <= k + 1 { Inl(_) => omega, Inr(_) => omega }
+}
+theorem omega_motive_application(k: Nat, f: Nat → Nat, lt: f(k) < k + 1, ne: f(k) ≠ k, i: Nat):
+    (match Nat::eq_dec(f(i), k) { Inl(_) => f(k), Inr(_) => f(i) }) < k ∨ True
+{
+    match Nat::eq_dec(f(i), k) as λ d => (match d { Inl(_) => f(k), Inr(_) => f(i) }) < k ∨ True {
+        Inl(_) => Inl({ omega }),
+        Inr(_) => Inr(trivial),
+    }
+}
+theorem omega_motive_if_application(k: Nat, f: Nat → Nat, b: Bool, lt: f(k) < 3): (if b { f(k) } else { 0 }) < 3 {
+    match b as λ d => (if d { f(k) } else { 0 }) < 3 { True => omega, False => omega }
+}
+// `fin_inj_surj`'s shape (lib/std/data/swiss_table.hthr) without its `let`s
+// naming `f(i)`: the arm's goal is `f(i) < k` once the motive computes.
+theorem omega_motive_fin_shape(k: Nat, f: Nat → Nat, i: Nat, ne: f(i) ≠ k, lt: f(i) < k + 1):
+    (match Nat::eq_dec(f(i), k) { Inl(_) => 0, Inr(_) => f(i) }) < k
+{
+    match Nat::eq_dec(f(i), k) as λ d => (match d { Inl(_) => 0, Inr(_) => f(i) }) < k {
+        Inl(e) => false_elim(ne(e)),
+        Inr(_) => omega,
+    }
+}
+
+// Deep match nests (issues/omega-not-and-and-bv-omega-induct-shadow.md
+// item 4): a reader under `n` matches wants all `n` equations, and the
+// outermost match binds them at once instead of each level retrying the
+// levels below (2^n runs; a 16-deep tower took 17s). The count is pinned by
+// crates/elab/tests/match_equation_nesting.rs; these keep the shapes checked.
+// A 64-arm structural `Nat` match: one arm per bit position.
+fn omega_bit_of(n0: Nat) → Nat {
+    match n0 { Zero => 1, Succ(n1) =>
+    match n1 { Zero => 2, Succ(n2) =>
+    match n2 { Zero => 4, Succ(n3) =>
+    match n3 { Zero => 8, Succ(n4) =>
+    match n4 { Zero => 16, Succ(n5) =>
+    match n5 { Zero => 32, Succ(n6) =>
+    match n6 { Zero => 64, Succ(n7) =>
+    match n7 { Zero => 128, Succ(n8) =>
+    match n8 { Zero => 256, Succ(n9) =>
+    match n9 { Zero => 512, Succ(n10) =>
+    match n10 { Zero => 1024, Succ(n11) =>
+    match n11 { Zero => 2048, Succ(n12) =>
+    match n12 { Zero => 4096, Succ(n13) =>
+    match n13 { Zero => 8192, Succ(n14) =>
+    match n14 { Zero => 16384, Succ(n15) =>
+    match n15 { Zero => 32768, Succ(n16) =>
+    match n16 { Zero => 65536, Succ(n17) =>
+    match n17 { Zero => 131072, Succ(n18) =>
+    match n18 { Zero => 262144, Succ(n19) =>
+    match n19 { Zero => 524288, Succ(n20) =>
+    match n20 { Zero => 1048576, Succ(n21) =>
+    match n21 { Zero => 2097152, Succ(n22) =>
+    match n22 { Zero => 4194304, Succ(n23) =>
+    match n23 { Zero => 8388608, Succ(n24) =>
+    match n24 { Zero => 16777216, Succ(n25) =>
+    match n25 { Zero => 33554432, Succ(n26) =>
+    match n26 { Zero => 67108864, Succ(n27) =>
+    match n27 { Zero => 134217728, Succ(n28) =>
+    match n28 { Zero => 268435456, Succ(n29) =>
+    match n29 { Zero => 536870912, Succ(n30) =>
+    match n30 { Zero => 1073741824, Succ(n31) =>
+    match n31 { Zero => 2147483648, Succ(n32) =>
+    match n32 { Zero => 4294967296, Succ(n33) =>
+    match n33 { Zero => 8589934592, Succ(n34) =>
+    match n34 { Zero => 17179869184, Succ(n35) =>
+    match n35 { Zero => 34359738368, Succ(n36) =>
+    match n36 { Zero => 68719476736, Succ(n37) =>
+    match n37 { Zero => 137438953472, Succ(n38) =>
+    match n38 { Zero => 274877906944, Succ(n39) =>
+    match n39 { Zero => 549755813888, Succ(n40) =>
+    match n40 { Zero => 1099511627776, Succ(n41) =>
+    match n41 { Zero => 2199023255552, Succ(n42) =>
+    match n42 { Zero => 4398046511104, Succ(n43) =>
+    match n43 { Zero => 8796093022208, Succ(n44) =>
+    match n44 { Zero => 17592186044416, Succ(n45) =>
+    match n45 { Zero => 35184372088832, Succ(n46) =>
+    match n46 { Zero => 70368744177664, Succ(n47) =>
+    match n47 { Zero => 140737488355328, Succ(n48) =>
+    match n48 { Zero => 281474976710656, Succ(n49) =>
+    match n49 { Zero => 562949953421312, Succ(n50) =>
+    match n50 { Zero => 1125899906842624, Succ(n51) =>
+    match n51 { Zero => 2251799813685248, Succ(n52) =>
+    match n52 { Zero => 4503599627370496, Succ(n53) =>
+    match n53 { Zero => 9007199254740992, Succ(n54) =>
+    match n54 { Zero => 18014398509481984, Succ(n55) =>
+    match n55 { Zero => 36028797018963968, Succ(n56) =>
+    match n56 { Zero => 72057594037927936, Succ(n57) =>
+    match n57 { Zero => 144115188075855872, Succ(n58) =>
+    match n58 { Zero => 288230376151711744, Succ(n59) =>
+    match n59 { Zero => 576460752303423488, Succ(n60) =>
+    match n60 { Zero => 1152921504606846976, Succ(n61) =>
+    match n61 { Zero => 2305843009213693952, Succ(n62) =>
+    match n62 { Zero => 4611686018427387904, Succ(n63) =>
+    match n63 { Zero => 9223372036854775808, Succ(n64) =>
+    0
+    }}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+}
+theorem omega_bit_of_5(): omega_bit_of(5) = 32 { refl }
+theorem omega_bit_of_63(): omega_bit_of(63) = 9223372036854775808 { refl }
+theorem omega_bit_of_past(): omega_bit_of(64) = 0 { refl }
+// A 32-deep tower over one `omega` that needs every equation.
+theorem omega_match_tower(n0: Nat, lt: n0 < 32): n0 * 0 = 0 {
+    match n0 { Zero => refl, Succ(n1) =>
+    match n1 { Zero => refl, Succ(n2) =>
+    match n2 { Zero => refl, Succ(n3) =>
+    match n3 { Zero => refl, Succ(n4) =>
+    match n4 { Zero => refl, Succ(n5) =>
+    match n5 { Zero => refl, Succ(n6) =>
+    match n6 { Zero => refl, Succ(n7) =>
+    match n7 { Zero => refl, Succ(n8) =>
+    match n8 { Zero => refl, Succ(n9) =>
+    match n9 { Zero => refl, Succ(n10) =>
+    match n10 { Zero => refl, Succ(n11) =>
+    match n11 { Zero => refl, Succ(n12) =>
+    match n12 { Zero => refl, Succ(n13) =>
+    match n13 { Zero => refl, Succ(n14) =>
+    match n14 { Zero => refl, Succ(n15) =>
+    match n15 { Zero => refl, Succ(n16) =>
+    match n16 { Zero => refl, Succ(n17) =>
+    match n17 { Zero => refl, Succ(n18) =>
+    match n18 { Zero => refl, Succ(n19) =>
+    match n19 { Zero => refl, Succ(n20) =>
+    match n20 { Zero => refl, Succ(n21) =>
+    match n21 { Zero => refl, Succ(n22) =>
+    match n22 { Zero => refl, Succ(n23) =>
+    match n23 { Zero => refl, Succ(n24) =>
+    match n24 { Zero => refl, Succ(n25) =>
+    match n25 { Zero => refl, Succ(n26) =>
+    match n26 { Zero => refl, Succ(n27) =>
+    match n27 { Zero => refl, Succ(n28) =>
+    match n28 { Zero => refl, Succ(n29) =>
+    match n29 { Zero => refl, Succ(n30) =>
+    match n30 { Zero => refl, Succ(n31) =>
+    match n31 { Zero => refl, Succ(n32) =>
+    { let f: False = omega; false_elim(f) }
+    }}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+}

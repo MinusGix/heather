@@ -84,6 +84,13 @@ record BVOps {
     take: Nat, drop: Nat, head: Nat, tail: Nat, xor: Nat, lt: Nat, le: Nat, not_p: Nat,
     nat: Nat, to_nat: Nat, leb: Nat, same: Nat, succ: Nat, nat_le: Nat, nat_lt: Nat, false_ty: Nat, nat_add: Nat,
     and_p: Nat, or_p: Nat, iff_p: Nat,
+    // Read a call the reader does not recognize as a word of its own (an
+    // opaque atom) instead of unfolding it: the first of `bv_decide`'s two
+    // readings (`bv_decide_tiers`).
+    opaque: Bool,
+    // Read each such call, and a `let`'s value met again, as a shared word
+    // (`BVDef`): a reading past the budget is read again this way.
+    share: Bool,
 }
 
 fn bv_ref(name: String) → Tac<Nat> {
@@ -91,7 +98,7 @@ fn bv_ref(name: String) → Tac<Nat> {
     pure(r.id)
 }
 
-fn bv_ops() → Tac<BVOps> {
+fn bv_ops_with(opaque, share: Bool) → Tac<BVOps> {
     let word <- bv_ref("bitvec::BitVec");
     let add <- bv_ref("bitvec::BitVec::add");
     let sub <- bv_ref("bitvec::BitVec::sub");
@@ -139,8 +146,10 @@ fn bv_ops() → Tac<BVOps> {
     let or_p <- bv_ref("logic::Or");
     let iff_p <- bv_ref("logic::Iff");
     pure(BVOps(word, add, sub, mul, neg, band, bor, bxor, compl, shl, shr, of_nat, zext, trunc, sext, concat, eq_bit, ult, borrow, slt, bit_at, and, or, not, iff, bool,
-        take, drop, head, tail, xor, lt, le, not_p, nat, to_nat, leb, same, succ, nat_le, nat_lt, false_ty, nat_add, and_p, or_p, iff_p))
+        take, drop, head, tail, xor, lt, le, not_p, nat, to_nat, leb, same, succ, nat_le, nat_lt, false_ty, nat_add, and_p, or_p, iff_p, opaque, share))
 }
+
+fn bv_ops() → Tac<BVOps> { bv_ops_with(False, False) }
 
 // ---------------------------------------------------------------------------
 // The atoms, in order of first appearance: words with their widths, then
@@ -149,12 +158,34 @@ fn bv_ops() → Tac<BVOps> {
 // A word atom: a local (`x`), or a term the reader takes whole (`x` is
 // `None`), a call whose arguments the bit-blaster cannot model (a byte read
 // from a list, `s.byte_within(n, i)`). `t` is the atom as a term.
-record BVWord { t: Expr, x: Option<LocalRef>, w: Nat }
+// `def`: a term the reader met more than once, read once as a word of its
+// own and tied to its reading by a definitional hypothesis (`BVDef`).
+record BVWord { t: Expr, x: Option<LocalRef>, w: Nat, def: Bool }
 // `seen`: the words read so far, by handle and width, so that a subterm a
 // term shares (the operand of a bit-level fold, `tail_bits` of `tail_bits`
 // of it, 64 deep for CMP's ZF) is read once.
 record BVSeen { h: Nat, w: Nat, e: BVExpr }
-record BVAtoms { words: List<BVWord>, bools: List<LocalRef>, seen: List<BVSeen> }
+// A shared word: atom `i` of width `n` is the term `t`, read once as `e`
+// from `b`, a spelling of `t` (a helper call's unfolded body, where the
+// calls and `let` values it shares are written), or `t` itself (`skip`, a
+// `let`'s value met again). Blasted once, where the claim's tree would
+// repeat it at each use; the hypothesis `t = b`, by conversion, ties the
+// atom to `e`, `b` abstracted over every atom but `i` when `skip`.
+record BVDef { i: Nat, t: Handle, b: Handle, skip: Bool, n: Nat, e: BVExpr }
+
+// `defs`: the shared words read so far (only when the reading shares,
+// `BVOps::share`).
+// `depth`, when reading opaquely: the calls still to unfold on the way
+// down, one level each, before a call is taken whole.
+record BVAtoms { words: List<BVWord>, bools: List<LocalRef>, seen: List<BVSeen>, defs: List<BVDef>, depth: Nat }
+
+fn bv_has(xs: List<Nat>, x: Nat) → Bool {
+    match xs { Nil => False, Cons(y, rest) => y.same(x) || bv_has(rest, x) }
+}
+
+fn bv_atomic(e: BVExpr) → Bool {
+    match e { BVar(_, _) => True, BConst(_) => True, _ => False }
+}
 
 fn bv_seen(s: List<BVSeen>, h, w: Nat) → Option<BVExpr> {
     match s { Nil => None, Cons(x, rest) => match x.h.same(h) && x.w.same(w) { True => Some(x.e), False => bv_seen(rest, h, w) } }
@@ -176,7 +207,7 @@ fn bv_term_index(ws: List<BVWord>, h: Handle, i: Nat) → Tac<Option<Nat>> {
         Nil => pure(None),
         Cons(a, rest) => match a.x {
             Some(_) => bv_term_index(rest, h, i + 1),
-            None => {
+            None => if a.def { bv_term_index(rest, h, i + 1) } else {
                 let same <- defeq(a.t, Hd(h));
                 match same { True => pure(Some(i)), False => bv_term_index(rest, h, i + 1) }
             },
@@ -359,7 +390,47 @@ fn bv_term_atom(h: Handle, n: Nat, st: BVAtoms) → Tac<BVRead> {
     let found <- bv_term_index(st.words, h, 0);
     match found {
         Some(i) => pure(BVRead(OWord(BVar(i, n)), st)),
-        None => pure(BVRead(OWord(BVar(st.words.len(), n)), BVAtoms(st.words ++ [BVWord(Hd(h), None, n)], st.bools, st.seen))),
+        None => pure(BVRead(OWord(BVar(st.words.len(), n)), BVAtoms(st.words ++ [BVWord(Hd(h), None, n, False)], st.bools, st.seen, st.defs, st.depth))),
+    }
+}
+
+// A shared word the same as `h` (by conversion), if one is held.
+fn bv_def_index(ds: List<BVDef>, h: Handle) → Tac<Option<Nat>> {
+    match ds {
+        Nil => pure(None),
+        Cons(d, rest) => match d.skip {
+            True => bv_def_index(rest, h),
+            False => defeq(Hd(d.t), Hd(h)).bind(λ same => match same { True => pure(Some(d.i)), False => bv_def_index(rest, h) }),
+        },
+    }
+}
+
+// A helper's call, when sharing: a word of its own, defined by its body
+// unfolded once, so that the same call met again (`swar_splat1(b)` twice in
+// `swar_splat2(b)`) is that word, not its body blasted again. Reading
+// opaquely, a call unfolded one level is one too, its body's calls read at
+// depth `d`: a call taken whole there is written in the body, where the
+// definition abstracts it, not in the claim.
+fn bv_shared_call(rec: Handle → BVWant → BVAtoms → Tac<BVRead>, h: Handle, n: Nat, st: BVAtoms, d: Nat) → Tac<BVRead> {
+    let found <- bv_def_index(st.defs, h);
+    match found {
+        Some(i) => pure(BVRead(OWord(BVar(i, n)), st)),
+        None => {
+            let u <- unfold(h);
+            match u {
+                Accepted(b) => {
+                    let r <- rec(b, WWord(n), BVAtoms(st.words, st.bools, st.seen, st.defs, d));
+                    match r.word() {
+                        BConst(_) => pure(BVRead(r.out, BVAtoms(r.st.words, r.st.bools, r.st.seen, r.st.defs, st.depth))),
+                        _ => {
+                            let i = r.st.words.len();
+                            pure(BVRead(OWord(BVar(i, n)), BVAtoms(r.st.words ++ [BVWord(Hd(h), None, n, True)], r.st.bools, r.st.seen, r.st.defs ++ [BVDef(i, h, b, False, n, r.word())], st.depth)))
+                        },
+                    }
+                },
+                Refused(_) => bv_unfolded(rec, h, WWord(n), st),
+            }
+        },
     }
 }
 
@@ -464,7 +535,18 @@ fn bv_read_word_call(ops: BVOps, rec: Handle → BVWant → BVAtoms → Tac<BVRe
     }
     else {
         let foreign <- bv_foreign_args(ops, args);
-        match foreign { True => bv_spelled_or_whole(rec, h, n, st), False => bv_unfolded(rec, h, WWord(n), st) }
+        match foreign {
+            True => bv_spelled_or_whole(rec, h, n, st),
+            // A helper's call with arguments, read opaquely: `(swiss_hash(k)
+            // & 0x7f) < 0x80` holds whatever `swiss_hash(k)` is.
+            False => match ops.opaque && !arity.same(0) {
+                True => match st.depth {
+                    Zero => bv_term_atom(h, n, st),
+                    Succ(d) => bv_shared_call(rec, h, n, st, d),
+                },
+                False => match ops.share && !arity.same(0) { True => bv_shared_call(rec, h, n, st, 0), False => bv_unfolded(rec, h, WWord(n), st) },
+            },
+        }
     }
 }
 
@@ -595,11 +677,11 @@ fn bv_read_step(ops: BVOps, rec: Handle → BVWant → BVAtoms → Tac<BVRead>, 
         HLocal(x, Nil) => match want {
             WWord(n) => match bv_word_index(st.words, x, 0) {
                 Some(i) => pure(BVRead(OWord(BVar(i, n)), st)),
-                None => pure(BVRead(OWord(BVar(st.words.len(), n)), BVAtoms(st.words ++ [BVWord(Local(x), Some(x), n)], st.bools, st.seen))),
+                None => pure(BVRead(OWord(BVar(st.words.len(), n)), BVAtoms(st.words ++ [BVWord(Local(x), Some(x), n, False)], st.bools, st.seen, st.defs, st.depth))),
             },
             WBool => match bv_bool_index(st.bools, x, 0) {
                 Some(i) => pure(BVRead(OBool(PVar(i)), st)),
-                None => pure(BVRead(OBool(PVar(st.bools.len())), BVAtoms(st.words, st.bools ++ [x], st.seen))),
+                None => pure(BVRead(OBool(PVar(st.bools.len())), BVAtoms(st.words, st.bools ++ [x], st.seen, st.defs, st.depth))),
             },
         },
         HCtor(ty, i, _, Nil) => match want {
@@ -623,9 +705,18 @@ fn bv_read(ops: BVOps, h: Handle, want: BVWant, st: BVAtoms, fuel: Nat) → Tac<
         Zero => bv_unread(h, "the claim is too deep"),
         Succ(d) => match want {
             WWord(n) => match bv_seen(st.seen, h.id, n) {
-                Some(e) => pure(BVRead(OWord(e), st)),
+                // Met again (a `let`'s value, a helper's argument it uses
+                // twice): when sharing, a word of its own from here on.
+                Some(e) => match ops.share && !bv_atomic(e) {
+                    False => pure(BVRead(OWord(e), st)),
+                    True => {
+                        let i = st.words.len();
+                        pure(BVRead(OWord(BVar(i, n)), BVAtoms(st.words ++ [BVWord(Hd(h), None, n, True)], st.bools, Cons(BVSeen(h.id, n, BVar(i, n)), st.seen),
+                            st.defs ++ [BVDef(i, h, h, True, n, e)], st.depth)))
+                    },
+                },
                 None => bv_read_step(ops, λ h2 w2 st2 => bv_read(ops, h2, w2, st2, d), h, want, st).bind(λ r =>
-                    pure(BVRead(r.out, BVAtoms(r.st.words, r.st.bools, Cons(BVSeen(h.id, n, r.word()), r.st.seen))))),
+                    pure(BVRead(r.out, BVAtoms(r.st.words, r.st.bools, Cons(BVSeen(h.id, n, r.word()), r.st.seen), r.st.defs, r.st.depth)))),
             },
             WBool => bv_read_step(ops, λ h2 w2 st2 => bv_read(ops, h2, w2, st2, d), h, want, st),
         },
@@ -857,52 +948,108 @@ fn bv_lay(l: BVLemmas, ws: List<BVWord>, o: Nat, bools: Expr) → Expr {
     }
 }
 
+// `e` as a handle to the term it elaborates to, so that a large term
+// several parts of a proof mention is written once; `e` itself when it
+// does not elaborate alone.
+fn bv_held(e: Expr) → Tac<Expr> {
+    let t <- as_type(Equation(e, e));
+    match t {
+        Accepted(h) => {
+            let v <- view(h);
+            match v { HEq(l, _) => pure(Hd(l)), _ => pure(e) }
+        },
+        Refused(_) => pure(e),
+    }
+}
+
+// The stream from each word on, and past the last, each held: a word's
+// read-back names the stream past each word before it, so spelled out
+// they would be cubic in the words.
+fn bv_tails(l: BVLemmas, ws: List<BVWord>, o: Nat, bools: Expr) → Tac<List<Expr>> {
+    match ws {
+        Nil => pure([bools]),
+        Cons(w, rest) => {
+            let rs <- bv_tails(l, rest, o + w.w, bools);
+            let me <- bv_held(bv_app(l.lay_word, [NatLit(w.w), w.t, NatLit(o), match rs { Cons(t, _) => t, Nil => bools }]));
+            pure(Cons(me, rs))
+        },
+    }
+}
+
 // Word `x` (width `w`, offset `o`) read back from the stream `ws` lays out
-// from offset `at`: `window(…, o, w) = x`.
-// `j` counts the words before `x` still to pass.
-fn bv_read_back(l: BVLemmas, k: Nat, ws: List<BVWord>, at: Nat, bools: Expr, j: Nat, x: Expr, w: Nat, o: Nat) → Expr {
+// from offset `at`, `tails` the streams past each of them:
+// `window(…, o, w) = x`. `j` counts the words before `x` still to pass.
+fn bv_read_back(l: BVLemmas, k: Nat, ws: List<BVWord>, tails: List<Expr>, at: Nat, j: Nat, x: Expr, w: Nat, o: Nat) → Expr {
     match ws {
         Nil => Blank,
         Cons(a, rest) => {
-            let tail = bv_lay(l, rest, at + a.w, bools);
+            let more = match tails { Cons(_, t) => t, Nil => [] };
+            let tail = match more { Cons(t, _) => t, Nil => Blank };
             match j {
                 Zero => bv_app(l.here, [NatLit(k), NatLit(w), x, NatLit(o), tail, Hd(l.ok)]),
                 Succ(j2) => bv_app(l.trans, [Blank, Blank, Blank, Blank,
                     bv_app(l.past, [NatLit(k), NatLit(a.w), a.t, NatLit(at), tail, NatLit(w), NatLit(o), Hd(l.ok)]),
-                    bv_read_back(l, k, rest, at + a.w, bools, j2, x, w, o)]),
+                    bv_read_back(l, k, rest, more, at + a.w, j2, x, w, o)]),
             }
         },
     }
 }
 
-// `f` abstracted over the words, the first outermost.
-fn bv_abstracted(t: Handle, ws: List<BVWord>) → Tac<Handle> {
+// Each word read back from the stream, held: every bridge uses them.
+fn bv_backs_from(l: BVLemmas, k: Nat, all, ws: List<BVWord>, tails: List<Expr>, j, o: Nat) → Tac<List<Expr>> {
     match ws {
-        Nil => pure(t),
+        Nil => pure([]),
         Cons(w, rest) => {
-            let inner <- bv_abstracted(t, rest);
-            abstract_over(inner, w.t).or_fail("bv_decide: the claim over an atom: ")
+            let b <- bv_held(bv_read_back(l, k, all, tails, 0, j, w.t, w.w, o));
+            let bs <- bv_backs_from(l, k, all, rest, tails, j + 1, o + w.w);
+            pure(Cons(b, bs))
         },
     }
 }
 
-fn bv_replaced_from(l: BVLemmas, k: Nat, all, ws: List<BVWord>, j: Nat, o: Nat, bools: Expr, f: Expr, acc: Option<Expr>, side: Handle) → Expr {
+// `f` abstracted over the words, the first outermost.
+// `t` abstracted over the atoms, all but atom `skip`: a shared word's
+// definition keeps its own term on its right side.
+fn bv_abstracted_but(t: Handle, ws: List<BVWord>, j, skip: Nat) → Tac<Handle> {
+    match ws {
+        Nil => pure(t),
+        Cons(w, rest) => {
+            let inner <- bv_abstracted_but(t, rest, j + 1, skip);
+            match j.same(skip) { True => pure(inner), False => abstract_over(inner, w.t).or_fail("bv_decide: the claim over an atom: ") }
+        },
+    }
+}
+
+fn bv_abstracted(t: Handle, ws: List<BVWord>) → Tac<Handle> { bv_abstracted_but(t, ws, 0, ws.len()) }
+
+fn bv_replaced_from(l: BVLemmas, backs: List<Expr>, ws: List<BVWord>, j: Nat, f: Expr, acc: Option<Expr>, side: Handle, skip: Nat) → Expr {
     match ws {
         Nil => match acc { None => bv_app(l.same, [Blank, Hd(side)]), Some(e) => e },
-        Cons(w, rest) => {
-            let back = bv_read_back(l, k, all, 0, bools, j, w.t, w.w, o);
+        Cons(w, rest) => if j.same(skip) { bv_replaced_from(l, backs, rest, j + 1, f, acc, side, skip) } else {
+            let back = match backs.nth(j) { Some(b) => b, None => Blank };
             let next = match acc {
                 None => bv_app(l.cong, [Blank, Blank, f, Blank, Blank, back]),
                 Some(e) => bv_app(l.congr, [Blank, Blank, Blank, Blank, Blank, Blank, e, back]),
             };
-            bv_replaced_from(l, k, all, rest, j + 1, o + w.w, bools, f, Some(next), side)
+            bv_replaced_from(l, backs, rest, j + 1, f, Some(next), side, skip)
         },
     }
 }
 
 // `side[windows] = side`, by congruence one word at a time.
-fn bv_replaced(l: BVLemmas, k: Nat, all: List<BVWord>, bools: Expr, f: Handle, side: Handle) → Expr {
-    bv_replaced_from(l, k, all, all, 0, 0, bools, Hd(f), None, side)
+fn bv_replaced(l: BVLemmas, k: Nat, all: List<BVWord>, backs: List<Expr>, f: Handle, side: Handle) → Expr {
+    bv_replaced_from(l, backs, all, 0, Hd(f), None, side, all.len())
+}
+
+// A shared word's definition as a hypothesis at the layout: `t = t`, its
+// left side the atom's window and its right side read through `e`.
+fn bv_def_bridge(l: BVLemmas, k: Nat, ws: List<BVWord>, backs: List<Expr>, d: BVDef) → Tac<Expr> {
+    let skip = match d.skip { True => d.i, False => ws.len() };
+    let fa <- bv_abstracted(d.t, ws);
+    let fb <- bv_abstracted_but(d.b, ws, 0, skip);
+    let ra = bv_replaced(l, k, ws, backs, fa, d.t);
+    let rb = bv_replaced_from(l, backs, ws, 0, Hd(fb), None, d.b, skip);
+    pure(bv_app(l.eq_hyp, [NatLit(d.n), Blank, Blank, Hd(d.t), Hd(d.b), ra, rb, bv_app(l.same, [Blank, Hd(d.t)])]))
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1095,7 @@ fn bv_whole_notes(ws: List<BVWord>, o: Nat, model: List<Bool>) → List<Note> {
         Nil => [],
         Cons(w, rest) => match w.x {
             Some(_) => bv_whole_notes(rest, o + w.w, model),
-            None => Cons(At(w.t, Tried("a word read whole", "taken as " ++ bv_decimal(40, bv_model_word(model, o, w.w)))), bv_whole_notes(rest, o + w.w, model)),
+            None => if w.def { bv_whole_notes(rest, o + w.w, model) } else { Cons(At(w.t, Tried("a word read whole", "taken as " ++ bv_decimal(40, bv_model_word(model, o, w.w)))), bv_whole_notes(rest, o + w.w, model)) },
         },
     }
 }
@@ -1410,7 +1557,7 @@ fn bv_stmt_ite(ops: BVOps, t: Handle, st: BVAtoms, inner: Handle → BVAtoms →
 }
 
 fn bv_wholes(ws: List<BVWord>) → Nat {
-    match ws { Nil => 0, Cons(w, rest) => match w.x { Some(_) => bv_wholes(rest), None => 1 + bv_wholes(rest) } }
+    match ws { Nil => 0, Cons(w, rest) => match w.x { Some(_) => bv_wholes(rest), None => match w.def { True => bv_wholes(rest), False => 1 + bv_wholes(rest) } } }
 }
 
 // Is `t` an equation whose left side is a call the reader would take whole
@@ -1427,11 +1574,39 @@ fn bv_takes_whole(ops: BVOps, t: Handle) → Tac<Bool> {
     }
 }
 
+// A statement named by a definition the reader does not know
+// (`IsCtrlMask(m)`, `(m & 0x8080808080808080) = m`): its body, one
+// definition unfolded. The bridge's proof of the body is a proof of the
+// alias by conversion.
+fn bv_alias(ops: BVOps, t: Handle) → Tac<Option<Handle>> {
+    let v <- view(t);
+    match v {
+        HGlobal(g, _, _) => match g.id.same(ops.nat_le) || g.id.same(ops.nat_lt) || g.id.same(ops.lt) || g.id.same(ops.le) || g.id.same(ops.not_p) ||
+            g.id.same(ops.and_p) || g.id.same(ops.or_p) || g.id.same(ops.iff_p) || g.id.same(ops.false_ty) {
+            True => pure(None),
+            False => unfold(t).bind(λ u => match u {
+                Accepted(t2) => pure(Some(t2)),
+                // A type held as a type: its head normal form, the statement
+                // it names.
+                Refused(_) => whnf(t).bind(λ w => match w {
+                    Accepted(t2) => view(t2).bind(λ v2 => match v2 { HGlobal(g2, _, _) => pure(match g2.id.same(g.id) { True => None, False => Some(t2) }), _ => pure(Some(t2)) }),
+                    Refused(_) => pure(None),
+                }),
+            }),
+        },
+        _ => pure(None),
+    }
+}
+
 // The statement `t`, its atoms added to `st`. `fuel` bounds its depth.
 fn bv_stmt(ops: BVOps, t: Handle, st: BVAtoms, fuel: Nat) → Tac<Pair<BVStmt, BVAtoms>> {
     match fuel {
         Zero => bv_stmt_claim(ops, t, st),
         Succ(f) => {
+            let al <- bv_alias(ops, t);
+            match al {
+              Some(t2) => bv_stmt(ops, t2, st, f),
+              None => {
             let conn <- bv_connective(ops, t);
             match conn {
                 Some(c) => {
@@ -1471,7 +1646,7 @@ fn bv_stmt(ops: BVOps, t: Handle, st: BVAtoms, fuel: Nat) → Tac<Pair<BVStmt, B
                                                 // whole loses what computes it:
                                                 // the word chosen by a test
                                                 // first, if it is one.
-                                                Done(r) => match bv_wholes(r.snd.words).leb(bv_wholes(st.words)) {
+                                                Done(r) => match ops.opaque || bv_wholes(r.snd.words).leb(bv_wholes(st.words)) {
                                                     True => pure(r),
                                                     False => attempt(bv_stmt_ite(ops, t, st, ite)).bind(λ o => match o {
                                                         Done(found) => match found { Some(r2) => pure(r2), None => pure(r) },
@@ -1490,6 +1665,8 @@ fn bv_stmt(ops: BVOps, t: Handle, st: BVAtoms, fuel: Nat) → Tac<Pair<BVStmt, B
                         },
                     }
                 },
+            }
+              },
             }
         },
     }
@@ -1551,6 +1728,13 @@ fn bv_set_aside(ops: BVOps, locals: List<LocalInfo>, hs: List<BVHyp>) → Tac<Li
 }
 
 // The claim under its hypotheses: `¬h₁ ∨ (¬h₂ ∨ … goal)`.
+fn bv_under_defs(ds: List<BVDef>, goal: BVPred) → BVPred {
+    match ds {
+        Nil => goal,
+        Cons(d, rest) => POr(PNot(PEq(d.n, BVar(d.i, d.n), d.e)), bv_under_defs(rest, goal)),
+    }
+}
+
 fn bv_under(hs: List<BVHyp>, goal: BVPred) → BVPred {
     match hs {
         Nil => goal,
@@ -1560,21 +1744,21 @@ fn bv_under(hs: List<BVHyp>, goal: BVPred) → BVPred {
 
 // The claim from its predicate at the laid-out atoms (`last`, as the goal),
 // or its predicate there from the claim's proof (`last`, as a hypothesis).
-fn bv_bridge(l: BVLemmas, k: Nat, ws: List<BVWord>, bools: Expr, c: BVClaim, as_goal: Bool, last: Expr) → Tac<Expr> {
+fn bv_bridge(l: BVLemmas, k: Nat, ws: List<BVWord>, backs: List<Expr>, c: BVClaim, as_goal: Bool, last: Expr) → Tac<Expr> {
     let words = λ (n: Nat) (a: Handle) (b: Handle) (goal: Handle) (hyp: Handle) => bv_abstracted(a, ws).bind(λ fa => bv_abstracted(b, ws).bind(λ fb =>
-        pure(bv_app(as_goal.select(goal, hyp), [NatLit(n), Blank, Blank, Hd(a), Hd(b), bv_replaced(l, k, ws, bools, fa, a), bv_replaced(l, k, ws, bools, fb, b), last]))));
+        pure(bv_app(as_goal.select(goal, hyp), [NatLit(n), Blank, Blank, Hd(a), Hd(b), bv_replaced(l, k, ws, backs, fa, a), bv_replaced(l, k, ws, backs, fb, b), last]))));
     let nats = λ (a: Handle) (b: Handle) (goal: Handle) (hyp: Handle) => bv_abstracted(a, ws).bind(λ fa => bv_abstracted(b, ws).bind(λ fb =>
-        pure(bv_app(as_goal.select(goal, hyp), [Blank, Blank, Hd(a), Hd(b), bv_replaced(l, k, ws, bools, fa, a), bv_replaced(l, k, ws, bools, fb, b), last]))));
+        pure(bv_app(as_goal.select(goal, hyp), [Blank, Blank, Hd(a), Hd(b), bv_replaced(l, k, ws, backs, fa, a), bv_replaced(l, k, ws, backs, fb, b), last]))));
     match c {
         CWords(n, a, b) => words(n, a, b, l.eq, l.eq_hyp),
         CBools(p, q) => {
             let fp <- bv_abstracted(p, ws);
             let fq <- bv_abstracted(q, ws);
-            pure(bv_app(as_goal.select(l.iff, l.iff_hyp), [Blank, Blank, Hd(p), Hd(q), bv_replaced(l, k, ws, bools, fp, p), bv_replaced(l, k, ws, bools, fq, q), last]))
+            pure(bv_app(as_goal.select(l.iff, l.iff_hyp), [Blank, Blank, Hd(p), Hd(q), bv_replaced(l, k, ws, backs, fp, p), bv_replaced(l, k, ws, backs, fq, q), last]))
         },
         CTrue(p) => {
             let fp <- bv_abstracted(p, ws);
-            pure(bv_app(as_goal.select(l.tru, l.tru_hyp), [Blank, Hd(p), bv_replaced(l, k, ws, bools, fp, p), last]))
+            pure(bv_app(as_goal.select(l.tru, l.tru_hyp), [Blank, Hd(p), bv_replaced(l, k, ws, backs, fp, p), last]))
         },
         CLt(n, a, b) => words(n, a, b, l.lt, l.lt_hyp),
         CLe(n, a, b) => words(n, a, b, l.le, l.le_hyp),
@@ -1594,7 +1778,7 @@ fn bv_bridge(l: BVLemmas, k: Nat, ws: List<BVWord>, bools: Expr, c: BVClaim, as_
 // placed and quoted, and the bit stream the predicate is true at (`bits`,
 // read off the refutation's statement).
 record BVCx {
-    l: BVLemmas, q: BVQuote, k: Nat, ws: List<BVWord>, bools: Expr, offs: List<Nat>, wbits: Nat, bits: Handle,
+    l: BVLemmas, q: BVQuote, k: Nat, ws: List<BVWord>, backs: List<Expr>, offs: List<Nat>, wbits: Nat, bits: Handle,
     eval: Handle, and_i: Handle, and_l: Handle, and_r: Handle, band_l: Handle, band_r: Handle, band: Handle,
     or_g: Handle, or_h: Handle, not_g: Handle, not_h: Handle, iff_g: Handle, iff_h: Handle, false_g: Handle, false_h: Handle,
     ite_g: Handle, ite_h: Handle,
@@ -1612,20 +1796,6 @@ fn BVCx::placed(self cx: BVCx, s: BVStmt) → Expr {
 // A part's verdict: its placed predicate at the stream.
 fn BVCx::verdict(self cx: BVCx, s: BVStmt) → Expr {
     bv_app(cx.eval, [cx.placed(s), Hd(cx.bits)])
-}
-
-// `e` as a handle to the term it elaborates to, so that a large term
-// several parts of a proof mention is written once; `e` itself when it
-// does not elaborate alone.
-fn bv_held(e: Expr) → Tac<Expr> {
-    let t <- as_type(Equation(e, e));
-    match t {
-        Accepted(h) => {
-            let v <- view(h);
-            match v { HEq(l, _) => pure(Hd(l)), _ => pure(e) }
-        },
-        Refused(_) => pure(e),
-    }
 }
 
 // `λ (x: ty) => body(x)`, its binder under `under` (an enclosing
@@ -1646,7 +1816,7 @@ fn BVCx::bridge(self cx: BVCx, s: BVStmt, as_goal: Bool, e: Expr, under: Option<
     match s {
         // Held: a claim's proof reads every word back from the stream, and
         // a statement of many claims would otherwise be one large `Expr`.
-        SClaim(c, _) => bv_bridge(cx.l, cx.k, cx.ws, cx.bools, c, as_goal, e).bind(bv_held),
+        SClaim(c, _) => bv_bridge(cx.l, cx.k, cx.ws, cx.backs, c, as_goal, e).bind(bv_held),
         SAnd(a, b, ta, tb) => match as_goal {
             True => {
                 let ga <- cx.bridge(a, True, bv_app(cx.band_l, [cx.verdict(a), cx.verdict(b), e]), under);
@@ -1724,6 +1894,29 @@ fn bv_discharge(cx: BVCx, hs: List<BVHyp>, p: BVPred, holds: Expr) → Tac<Expr>
     }
 }
 
+fn bv_discharge_defs(cx: BVCx, ds: List<BVDef>, p: BVPred, holds: Expr) → Tac<Expr> {
+    match ds {
+        Nil => pure(holds),
+        Cons(d, rest) => match p {
+            POr(nh, r) => match nh {
+                PNot(hp) => {
+                    let hh <- bv_def_bridge(cx.l, cx.k, cx.ws, cx.backs, d).bind(bv_held);
+                    // Held: the rest's predicate is quoted at every step.
+                    let next <- bv_held(bv_app(cx.l.imp, [hp.quote(cx.q), r.quote(cx.q), Blank, holds, hh]));
+                    bv_discharge_defs(cx, rest, r, next)
+                },
+                _ => fail("bv_decide: the shared words' layout", []),
+            },
+            _ => fail("bv_decide: the shared words' layout", []),
+        },
+    }
+}
+
+// The hypotheses' layout peeled off: what is left of the predicate.
+fn bv_past_hyps(hs: List<BVHyp>, p: BVPred) → BVPred {
+    match hs { Nil => p, Cons(_, rest) => match p { POr(_, r) => bv_past_hyps(rest, r), _ => p } }
+}
+
 // The stream a refutation's statement `p.eval(bits) = True` holds at.
 fn bv_stream_of(holds: Expr) → Tac<Handle> {
     let ty <- infer(holds).or_fail("bv_decide: the refutation's statement: ");
@@ -1737,7 +1930,7 @@ fn bv_stream_of(holds: Expr) → Tac<Handle> {
     }
 }
 
-fn bv_cx(l: BVLemmas, q: BVQuote, k: Nat, ws: List<BVWord>, bools: Expr, offs: List<Nat>, wbits: Nat, bits: Handle, under: Option<LocalRef>) → Tac<BVCx> {
+fn bv_cx(l: BVLemmas, q: BVQuote, k: Nat, ws: List<BVWord>, backs: List<Expr>, offs: List<Nat>, wbits: Nat, bits: Handle, under: Option<LocalRef>) → Tac<BVCx> {
     let eval <- bv_resolve("bitblast::BVPred::eval");
     let and_i <- bv_resolve("bitblast::layout_and");
     let and_l <- bv_resolve("bitblast::layout_and_l");
@@ -1755,15 +1948,33 @@ fn bv_cx(l: BVLemmas, q: BVQuote, k: Nat, ws: List<BVWord>, bools: Expr, offs: L
     let false_h <- bv_resolve("bitblast::layout_false_hyp");
     let ite_g <- bv_resolve("bitblast::layout_ite_p");
     let ite_h <- bv_resolve("bitblast::layout_ite_p_hyp");
-    pure(BVCx(l, q, k, ws, bools, offs, wbits, bits, eval, and_i, and_l, and_r, band_l, band_r, band, or_g, or_h, not_g, not_h, iff_g, iff_h, false_g, false_h, ite_g, ite_h, under))
+    pure(BVCx(l, q, k, ws, backs, offs, wbits, bits, eval, and_i, and_l, and_r, band_l, band_r, band, or_g, or_h, not_g, not_h, iff_g, iff_h, false_g, false_h, ite_g, ite_h, under))
 }
 
 // What blasting a predicate costs, in circuit bits: an operation's width,
-// an adder's a few times over, a multiplier's squared. The blaster shares
+// an adder's a few times over, a multiplier's an adder per row (per
+// set bit of a constant factor). The blaster shares
 // nothing, so a word one claim reads bit by bit (CMP's ZF, `is_zero_bits`
 // of a difference, 64 bits of one subtractor) costs that word once per
 // bit. The clauses are computed by the kernel's evaluator, whose memory
 // grows with them, so past `bv_blast_budget` the tactic declines instead.
+// The bits a constant multiplier's adders span: a set bit `i` of `x`
+// adds `x` shifted by `i`, whose low `i` bits are zero and fold, so its
+// adder is `n - i` bits wide (`m` counts the bits left).
+fn bv_const_rows(x, m, n: Nat) → Nat {
+    match m { Zero => 0, Succ(r) => match BitVec::odd_bit(x) { True => Succ(r) + bv_const_rows(x.half(), r, n), False => bv_const_rows(x.half(), r, n) } }
+}
+
+// The adders' bits a product blasts to: a row per set bit of a constant
+// factor (`Circ::mul_words` puts it on the multiplier's side, where a
+// clear bit's row is skipped), a full-width row per bit otherwise.
+fn bv_mul_bits(a, b: BVExpr, n: Nat) → Nat {
+    match a {
+        BConst(x) => bv_const_rows(x, n, n),
+        _ => match b { BConst(y) => bv_const_rows(y, n, n), _ => n * n },
+    }
+}
+
 fn bv_cost_e(e: BVExpr, n: Nat) → Nat {
     match e {
         BVar(_, _) => 0,
@@ -1775,7 +1986,7 @@ fn bv_cost_e(e: BVExpr, n: Nat) → Nat {
         BAdd(a, b) => 4 * n + bv_cost_e(a, n) + bv_cost_e(b, n),
         BSub(a, b) => 4 * n + bv_cost_e(a, n) + bv_cost_e(b, n),
         BNeg(a) => 4 * n + bv_cost_e(a, n),
-        BMul(a, b) => 4 * n * n + bv_cost_e(a, n) + bv_cost_e(b, n),
+        BMul(a, b) => 4 * bv_mul_bits(a, b, n) + bv_cost_e(a, n) + bv_cost_e(b, n),
         BShl(a, _) => bv_cost_e(a, n),
         BShr(a, _) => bv_cost_e(a, n),
         BFrom(a, m, _) => bv_cost_e(a, m),
@@ -1805,18 +2016,130 @@ fn bv_cost_p(p: BVPred) → Nat {
 
 fn bv_blast_budget() → Nat { 8192 }
 
-fn bv_decide_once(binder: Option<LocalRef>) → Tac<Expr> {
-    let g <- goal();
-    let ops <- bv_ops();
-    let read <- bv_stmt(ops, g.target, BVAtoms([], [], []), 16);
+// A `let`'s value is a shared word from its second use on: its first use,
+// read before, is replaced by the word too, at the width it was read at.
+fn bv_codes_same(a, b: List<Nat>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, r) => match b { Nil => False, Cons(y, t) => x.same(y) && bv_codes_same(r, t) },
+    }
+}
+
+fn BVExpr::shared(self e: BVExpr, w: Nat, d: BVDef, code: List<Nat>) → BVExpr {
+    match w.same(d.n) && bv_codes_same(e.code(), code) {
+        True => BVar(d.i, d.n),
+        False => match e {
+            BVar(_, _) => e,
+            BConst(_) => e,
+            BNot(a) => BNot(a.shared(w, d, code)),
+            BAnd(a, b) => BAnd(a.shared(w, d, code), b.shared(w, d, code)),
+            BOr(a, b) => BOr(a.shared(w, d, code), b.shared(w, d, code)),
+            BXor(a, b) => BXor(a.shared(w, d, code), b.shared(w, d, code)),
+            BAdd(a, b) => BAdd(a.shared(w, d, code), b.shared(w, d, code)),
+            BShl(a, k) => BShl(a.shared(w, d, code), k),
+            BShr(a, k) => BShr(a.shared(w, d, code), k),
+            BSub(a, b) => BSub(a.shared(w, d, code), b.shared(w, d, code)),
+            BNeg(a) => BNeg(a.shared(w, d, code)),
+            BMul(a, b) => BMul(a.shared(w, d, code), b.shared(w, d, code)),
+            BFrom(a, m, skip) => BFrom(a.shared(m, d, code), m, skip),
+            BSext(a, m) => BSext(a.shared(m, d, code), m),
+            BConcat(lo, m1, hi, m2) => BConcat(lo.shared(m1, d, code), m1, hi.shared(m2, d, code), m2),
+        },
+    }
+}
+
+fn BVPred::shared(self p: BVPred, d: BVDef, code: List<Nat>) → BVPred {
+    match p {
+        PConst(_) => p,
+        PVar(_) => p,
+        PEq(n, a, b) => PEq(n, a.shared(n, d, code), b.shared(n, d, code)),
+        PUlt(n, a, b) => PUlt(n, a.shared(n, d, code), b.shared(n, d, code)),
+        PSlt(n, a, b) => PSlt(n, a.shared(n, d, code), b.shared(n, d, code)),
+        PBit(n, a, k) => PBit(n, a.shared(n, d, code), k),
+        PNot(q) => PNot(q.shared(d, code)),
+        PAnd(q, r) => PAnd(q.shared(d, code), r.shared(d, code)),
+        POr(q, r) => POr(q.shared(d, code), r.shared(d, code)),
+        PIff(q, r) => PIff(q.shared(d, code), r.shared(d, code)),
+        PXor(q, r) => PXor(q.shared(d, code), r.shared(d, code)),
+        PNatLe(m, a, n, b) => PNatLe(m, a.shared(m, d, code), n, b.shared(n, d, code)),
+        PNatLt(m, a, n, b) => PNatLt(m, a.shared(m, d, code), n, b.shared(n, d, code)),
+        PNatEq(m, a, n, b) => PNatEq(m, a.shared(m, d, code), n, b.shared(n, d, code)),
+    }
+}
+
+fn BVStmt::shared(self s: BVStmt, d: BVDef, code: List<Nat>) → BVStmt {
+    match s {
+        SClaim(c, p) => SClaim(c, p.shared(d, code)),
+        SAnd(a, b, ta, tb) => SAnd(a.shared(d, code), b.shared(d, code), ta, tb),
+        SOr(a, b, ta, tb) => SOr(a.shared(d, code), b.shared(d, code), ta, tb),
+        SNot(a, ta) => SNot(a.shared(d, code), ta),
+        SIff(a, b, ta, tb) => SIff(a.shared(d, code), b.shared(d, code), ta, tb),
+        SFalse => SFalse,
+        SIte(c, a, b, ty, test, xa, xb, k, tc, ta, tb) => SIte(c.shared(d, code), a.shared(d, code), b.shared(d, code), ty, test, xa, xb, k, tc, ta, tb),
+    }
+}
+
+// Every definition but `d`'s own, `d`'s value replaced by its word.
+fn bv_defs_shared(ds: List<BVDef>, d: BVDef, code: List<Nat>) → List<BVDef> {
+    match ds {
+        Nil => [],
+        Cons(x, rest) => Cons(match x.i.same(d.i) { True => x, False => BVDef(x.i, x.t, x.b, x.skip, x.n, x.e.shared(x.n, d, code)) }, bv_defs_shared(rest, d, code)),
+    }
+}
+
+// Each `let`'s value replaced by its word wherever it was read before it
+// was met again; `todo` the definitions not yet applied.
+fn bv_share_all(todo: List<BVDef>, s: BVStmt, ds: List<BVDef>) → Pair<BVStmt, List<BVDef>> {
+    match todo {
+        Nil => Pair(s, ds),
+        Cons(d, rest) => match d.skip {
+            False => bv_share_all(rest, s, ds),
+            True => {
+                let code = d.e.code();
+                bv_share_all(rest, s.shared(d, code), bv_defs_shared(ds, d, code))
+            },
+        },
+    }
+}
+
+// The goal and the hypotheses read, `share` the words to read as shared.
+record BVReading { stmt: BVStmt, hs: List<BVHyp>, st: BVAtoms }
+
+fn bv_reading(ops: BVOps, g: GoalInfo, depth: Nat) → Tac<BVReading> {
+    let read <- bv_stmt(ops, g.target, BVAtoms([], [], [], [], depth), 16);
     let under <- bv_hyps(ops, g.locals, read.snd);
-    let hs = under.fst;
+    let st = under.snd;
+    let sh = bv_share_all(st.defs, read.fst, st.defs);
+    pure(BVReading(sh.fst, under.fst, BVAtoms(st.words, st.bools, st.seen, sh.snd, st.depth)))
+}
+
+fn BVReading::pred(self r: BVReading) → BVPred {
+    bv_under(r.hs, bv_under_defs(r.st.defs, r.stmt.pred())).placed(bv_offsets(r.st.words, 0), bv_word_bits(r.st.words))
+}
+
+// `opaque`: read with the calls past `depth` levels taken whole.
+fn bv_decide_once(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<Expr> {
+    let g <- goal();
+    let ops <- bv_ops_with(opaque, False);
+    let plain <- bv_reading(ops, g, depth);
+    // Past the budget, read again sharing: each helper's call and each
+    // `let`'s value met again blasted once.
+    let reading <- match opaque || bv_cost_p(plain.pred().norm()).leb(bv_blast_budget()) {
+        True => pure(plain),
+        False => bv_ops_with(False, True).bind(λ sops => attempt(bv_reading(sops, g, 0)).bind(λ o => match o { Done(r) => pure(r), Failed(_, _) => pure(plain) })),
+    };
+    let read = Pair(reading.stmt, reading.st);
+    let hs = reading.hs;
+    let under = Pair(hs, reading.st);
     let ws = under.snd.words;
+    // Read opaquely, a claim with no call taken whole is the claim read
+    // plainly: the second reading decides it.
+    let _ <- match opaque && bv_wholes(ws).same(0) { True => fail("bv_decide: no call to read opaquely", []), False => pure(0) };
     let bs = under.snd.bools;
     let wbits = bv_word_bits(ws);
     let k = wbits + bs.len();
     let offs = bv_offsets(ws, 0);
-    let pred = bv_under(hs, read.fst.pred()).placed(offs, wbits);
+    let pred = reading.pred();
     let q <- bv_quotes();
     let l <- bv_lemmas();
     let cost = bv_cost_p(pred.norm());
@@ -1832,7 +2155,8 @@ fn bv_decide_once(binder: Option<LocalRef>) → Tac<Expr> {
         // cannot read, as a bare `borrow_sub_bit` once was) may exclude it,
         // so the tactic then says it could not decide, not that the claim
         // is false.
-        Satisfiable(model) => {
+        // Read opaquely, a model may be one the calls' definitions exclude.
+        Satisfiable(model) => if opaque { fail("bv_decide: falsifiable with its calls read opaquely", []) } else {
             let aside <- bv_set_aside(ops, g.locals, hs);
             match aside {
                 // A word read whole may be tied to the others (a register
@@ -1852,11 +2176,14 @@ fn bv_decide_once(binder: Option<LocalRef>) → Tac<Expr> {
         Unsatisfiable(r) => {
             // Held: every claim's bridge reads the words back through it.
             let bools <- bv_held(bv_lay_bools(l, bs, wbits));
-            let lay = bv_lay(l, ws, 0, bools);
+            let tails <- bv_tails(l, ws, 0, bools);
+            let lay = match tails { Cons(t, _) => t, Nil => bools };
+            let backs <- bv_backs_from(l, k, ws, ws, tails, 0, 0);
             let all = bv_app(l.unsat, [pe, NatLit(k), Hd(r), lay]);
             let bits <- bv_stream_of(all);
-            let cx <- bv_cx(l, q, k, ws, bools, offs, wbits, bits, binder);
-            let holds <- bv_discharge(cx, hs, pred, all);
+            let cx <- bv_cx(l, q, k, ws, backs, offs, wbits, bits, binder);
+            let past <- bv_discharge(cx, hs, pred, all);
+            let holds <- bv_discharge_defs(cx, reading.st.defs, bv_past_hyps(hs, pred), past);
             cx.bridge(read.fst, True, holds, cx.under)
         },
     }
@@ -1943,13 +2270,31 @@ fn bv_goal_sides(v: Head) → List<Handle> {
     match v { HEq(l, r) => [l, r], _ => head_args(v) }
 }
 
+// Opaque first: a claim that holds whatever the helpers it calls compute
+// (`(swiss_hash(k) & 0x7f) < 0x80`) is decided with each call a word of its
+// own, and their definitions, which may blast large (a multiplier), are
+// unfolded only when that reading is falsifiable or reads nothing opaquely.
+fn bv_decide_tiers(under: Option<LocalRef>) → Tac<Expr> {
+    let o <- attempt(bv_decide_once(under, True, 0));
+    match o {
+        Done(e) => pure(e),
+        // The calls unfolded one level, theirs taken whole
+        // (`swiss_h2(k) < 0x80` reads `swiss_h2`'s body, `swiss_hash(k) &
+        // 0x7f`), then every call unfolded.
+        Failed(_, _) => attempt(bv_decide_once(under, True, 1)).bind(λ o2 => match o2 {
+            Done(e) => pure(e),
+            Failed(_, _) => bv_decide_once(under, False, 0),
+        }),
+    }
+}
+
 // `bv_decide`, and where the claim has a word chosen by a `match` (which
 // the reader does not read), the goal split on that match's test, each
 // case decided under the test's outcome. `fuel` bounds the splits along a
 // path.
 fn bv_decide_split(fuel: Nat, under: Option<LocalRef>) → Tac<Expr> {
     let g <- goal();
-    let tried <- attempt(bv_decide_once(under));
+    let tried <- attempt(bv_decide_tiers(under));
     match tried {
         Done(e) => pure(e),
         Failed(msg, notes) => match fuel {
