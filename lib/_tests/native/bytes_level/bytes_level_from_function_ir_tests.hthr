@@ -17,6 +17,9 @@ import bytes_memory;
 import bytes_level_from_function_ir;
 import bytes_level_compare;
 import bytes_level_from_function_ir_sound;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_shift;
+import sha512_round;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -249,3 +252,61 @@ fn first_offsets(p: Program) → Nat { match p.routines { Nil => 0, Cons(r, _) =
 theorem dead_copy_dropped(): first_offsets(translated(copies_reference(False))) = 1 { refl }
 
 theorem answered_copy_kept(): first_offsets(translated(copies_reference(True))) = 2 { refl }
+
+// ---------------------------------------------------------------------------
+// The theorem applied (bytes_level_from_function_ir_fits): a program the
+// check passes, by `refl`, has every `Done` of its translation the old
+// run's, at any fuel, function and arguments.
+
+// The theorem's conclusion for a program: the answer's words the old
+// words, its heap the buffers the old run left.
+fn RunsAsOld(functions: List<Function>, buffers: Buffers(), f: Nat, words: List<BitVec(64)>, answer: Answer) → Type {
+    (answer.words = Cons(x86_64_call_contract::Word(program_run(functions, buffers, f, words).word),
+        program_run(functions, buffers, f, words).rest.map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)))) ∧
+    ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b))
+}
+
+// An export's own program: sha512_t1, a word function.
+theorem sha512_t1_fits(): program_fits(sha512_t1::program, program_counts(sha512_t1::program)) = True { refl }
+
+theorem sha512_t1_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < sha512_t1::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(sha512_t1::program), f), 0, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(sha512_t1::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(sha512_t1::program, buffers, f, words, answer) {
+    translated_runs_as_checked(sha512_t1::program, translated(sha512_t1::program), refl, sha512_t1_fits(), blocks, fuel, f, below, args, words, heap, buffers, io,
+        answer, agree, heap_is, ran)
+}
+
+// Two functions: the second calls the first under a comparison's branch.
+fn calls_under_branch() → List<Function> {
+    [Function(parameters := [0, 1], body := compose(leaf([UnsignedLessThan(64, 2, 0, 1)]), when(2, Call(0, [0, 1], 3, []), leaf([Const(64, 3, 7)]))), result := 3),
+        Function(parameters := [0, 1], body := leaf([Add(64, 2, 0, 1)]), result := 2)]
+}
+
+theorem calls_under_branch_fits(): program_fits(calls_under_branch(), program_counts(calls_under_branch())) = True { refl }
+
+theorem calls_under_branch_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 2, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(),
+    io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(calls_under_branch()), f), 0, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(calls_under_branch()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(calls_under_branch(), buffers, f, words, answer) {
+    translated_runs_as_checked(calls_under_branch(), translated(calls_under_branch()), refl, calls_under_branch_fits(), blocks, fuel, f, below, args, words, heap,
+        buffers, io, answer, agree, heap_is, ran)
+}
+
+// And the run itself: 2 + 3 below the bound, read both ways.
+theorem calls_under_branch_new(): answer_word(run(translated(calls_under_branch()), reading(), 8, 1, [word(2), word(3)], Heap::of([]), io()), 0) = Some(5) { refl }
+
+// Control: a program with a loop is not one the check passes yet (the
+// issue's log). (A refused program passes it vacuously: the theorem is
+// about the translation's `Done`s, and a refused program has none.)
+theorem loop_unfit(): program_fits(summing(), program_counts(summing())) = False { refl }
+
+// The groundwork for loops: summing's pass, read at the offset its
+// translation gives it (the loop at 0 from id 8: `e` = 8 + 11), runs as the
+// pass on the valuation moved by it.
+fn summing_pass() → StructuredRegion { leaf([Add(64, 4, 2, 3), Const(1, 5, 0)]) }
+
+theorem summing_pass_shifts(old: Writers(), big, small: Valuation(), shifted: Shifted(big, small, 19), buffers: Buffers()):
+    RunsShifted(shift_region(summing_pass(), 19).run(old, big, buffers), summing_pass().run(old, small, buffers), 19) {
+    shift_run(old, 19, summing_pass(), refl, big, small, shifted, buffers)
+}

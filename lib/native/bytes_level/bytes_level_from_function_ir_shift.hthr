@@ -1,0 +1,580 @@
+// What the translation of FunctionIR programs to the bytes level leans on
+// in the old meaning alone (issues/bytes-level-translation.md, item 3's
+// entry 1; bytes_level_from_function_ir_sound):
+// - A region read with every id moved by `d` (`shift_region`, what
+//   `translate_region` translates at the offset `d`) runs over a valuation
+//   moved by `d` as the region runs over the valuation itself
+//   (`shift_run`). A loop's pass is translated with its ids moved past
+//   every id so far, and runs in a valuation of its own.
+// - The constants the path knows hold (`ConstsHold`), where every write is
+//   to an id the path knows no constant of (`consts_set`, `nodes_consts`):
+//   the translation skips a loop's bound-zero branch where it knows the
+//   bound is a constant other than zero.
+import bytes_level;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_pass;
+import function_ir_lower::{Known, known_value, Below, Less, Same};
+import function_ir_lower_reads;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import nat_map::{shared};
+import omega;
+
+// ---------------------------------------------------------------------------
+// Moved ids
+
+// `big` is `small` with every id moved up by `d`.
+fn Shifted(big, small: Valuation(), d: Nat) → Type { (w, y: Nat) → big(w, y + d) = small(w, y) }
+
+// A region with every id it reads or binds moved by `d`, as
+// `translate_region` reads it at the offset `d`: a loop's pass keeps its
+// own ids, which it runs in a valuation of its own.
+fn shift_region(region: StructuredRegion, d: Nat) → StructuredRegion {
+    match region {
+        Dataflow(body) => Dataflow(Region(body.inputs, shift_nodes(body.nodes, d), body.outputs)),
+        Sequence(prefix, rest) => Sequence(Region(prefix.inputs, shift_nodes(prefix.nodes, d), prefix.outputs), shift_region(rest, d)),
+        Compose(first, rest) => Compose(shift_region(first, d), shift_region(rest, d)),
+        Conditional(inputs, condition, arguments, outputs, yes, no) => Conditional(inputs, condition + d, arguments, outputs, shift_region(yes, d), shift_region(no, d)),
+        Call(callee, arguments, result, also) => Call(callee, shift_ids(arguments, d), result + d, shift_ids(also, d)),
+        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) =>
+            Loop(shift_ids(inputs, d), bound + d, parameters, count, body, exit, next, shift_ids(outputs, d), exhausted + d),
+        Until(inputs, parameters, body, exit, next, outputs) => Until(shift_ids(inputs, d), parameters, body, exit, next, shift_ids(outputs, d)),
+        Lend(views, callee, arguments, result) => Lend(shift_views(views, d), callee, shift_ids(arguments, d), result + d),
+    }
+}
+
+// The forms `shift_run` covers: every form but a lend and an unbounded
+// loop, which the translation theorem does not cover yet either.
+fn shiftable(region: StructuredRegion) → Bool {
+    match region {
+        Dataflow(_) => True,
+        Sequence(_, rest) => shiftable(rest),
+        Compose(first, rest) => shiftable(first) && shiftable(rest),
+        Conditional(_, _, _, _, yes, no) => shiftable(yes) && shiftable(no),
+        Call(_, _, _, _) => True,
+        Loop(_, _, _, _, _, _, _, _, _) => True,
+        Until(_, _, _, _, _, _) => False,
+        Lend(_, _, _, _) => False,
+    }
+}
+
+theorem shift_ids_zero_of(ids: List<Nat>): shift_ids(ids, 0) = ids {
+    match ids { Nil => refl, Cons(x, rest) => cong_fn<List<Nat>, List<Nat>>(λ xs => Cons(x, xs), shift_ids_zero_of(rest)) }
+}
+
+theorem shift_node_zero_of(node: Node): shift_node(node, 0) = node {
+    match node {
+        Const(_, _, _) => refl, Move(_, _, _) => refl, Add(_, _, _, _) => refl, Sub(_, _, _, _) => refl, BitAnd(_, _, _, _) => refl,
+        BitOr(_, _, _, _) => refl, BitXor(_, _, _, _) => refl, ShiftLeft(_, _, _, _) => refl, LogicalShiftRight(_, _, _, _) => refl,
+        ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
+        BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
+        TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+    }
+}
+
+theorem shift_nodes_zero_of(nodes: List<Node>): shift_nodes(nodes, 0) = nodes {
+    match nodes { Nil => refl, Cons(n, rest) => eq2(λ (x: Node) (xs: List<Node>) => Cons(x, xs), shift_node_zero_of(n), shift_nodes_zero_of(rest)) }
+}
+
+theorem shift_views_zero(views: List<View>): shift_views(views, 0) = views {
+    match views { Nil => refl, Cons(v, rest) => cong_fn<List<View>, List<View>>(λ vs => Cons(v, vs), shift_views_zero(rest)) }
+}
+
+// At no offset, the region itself.
+theorem shift_region_zero(region: StructuredRegion): shift_region(region, 0) = region {
+    match region {
+        Dataflow(body) => cong_fn<List<Node>, StructuredRegion>(λ ns => Dataflow(Region(body.inputs, ns, body.outputs)), shift_nodes_zero_of(body.nodes)),
+        Sequence(prefix, rest) => eq2(λ (ns: List<Node>) (r: StructuredRegion) => Sequence(Region(prefix.inputs, ns, prefix.outputs), r),
+            shift_nodes_zero_of(prefix.nodes), shift_region_zero(rest)),
+        Compose(first, rest) => eq2(λ (a: StructuredRegion) (b: StructuredRegion) => Compose(a, b), shift_region_zero(first), shift_region_zero(rest)),
+        Conditional(inputs, condition, arguments, outputs, yes, no) => eq2(λ (a: StructuredRegion) (b: StructuredRegion) =>
+            Conditional(inputs, condition, arguments, outputs, a, b), shift_region_zero(yes), shift_region_zero(no)),
+        Call(callee, arguments, result, also) => eq2(λ (a: List<Nat>) (b: List<Nat>) => StructuredRegion::Call(callee, a, result, b),
+            shift_ids_zero_of(arguments), shift_ids_zero_of(also)),
+        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) => eq2(λ (a: List<Nat>) (b: List<Nat>) =>
+            StructuredRegion::Loop(a, bound, parameters, count, body, exit, next, b, exhausted), shift_ids_zero_of(inputs), shift_ids_zero_of(outputs)),
+        Until(inputs, parameters, body, exit, next, outputs) => eq2(λ (a: List<Nat>) (b: List<Nat>) => Until(a, parameters, body, exit, next, b),
+            shift_ids_zero_of(inputs), shift_ids_zero_of(outputs)),
+        Lend(views, callee, arguments, result) => eq2(λ (a: List<View>) (b: List<Nat>) => Lend(a, callee, b, result), shift_views_zero(views),
+            shift_ids_zero_of(arguments)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Moved valuations
+
+theorem add_right_inj(y, o, d: Nat, e: y + d = o + d): y = o { omega(e) }
+
+theorem shifted_set(big, small: Valuation(), d: Nat, shifted: Shifted(big, small, d), o: Nat, x, y: (w: Nat) → BitVec(w), same: (w: Nat) → x(w) = y(w)):
+    Shifted(Valuation::set(big, o + d, x), Valuation::set(small, o, y), d) {
+    λ w q => match q.eq_dec(o) as λ _ => Valuation::set(big, o + d, x, w, q + d) = Valuation::set(small, o, y, w, q) {
+        Inl(here) => j(sym(here), λ p _ => Valuation::set(big, o + d, x, w, p + d) = Valuation::set(small, o, y, w, p),
+            trans(Valuation::set_here(big, o + d, x, w), trans(same(w), sym(Valuation::set_here(small, o, y, w))))),
+        Inr(differs) => trans(Valuation::set_other(big, o + d, x, w, q + d, λ e => differs(add_right_inj(q, o, d, e))),
+            trans(shifted(w, q), sym(Valuation::set_other(small, o, y, w, q, differs)))),
+    }
+}
+
+theorem shifted_bind(big, small: Valuation(), d: Nat, shifted: Shifted(big, small, d), ids: List<Nat>): (words: List<BitVec(64)>) →
+    Shifted(Valuation::bind(big, shift_ids(ids, d), words), Valuation::bind(small, ids, words), d) {
+    match ids {
+        Nil => λ words => shifted,
+        Cons(id, rest) => λ words => match words {
+            Nil => shifted,
+            Cons(word, more) => shifted_set(Valuation::bind(big, shift_ids(rest, d), more), Valuation::bind(small, rest, more), d,
+                shifted_bind(big, small, d, shifted, rest, more), id, word_value(word), word_value(word), λ w => refl),
+        },
+    }
+}
+
+theorem words_of_shift(big, small: Valuation(), d: Nat, shifted: Shifted(big, small, d), ids: List<Nat>): words_of(big, shift_ids(ids, d)) = words_of(small, ids) {
+    match ids { Nil => refl, Cons(id, rest) => eq2(λ (x: BitVec(64)) (xs: List<BitVec(64)>) => Cons(x, xs), shifted(64, id), words_of_shift(big, small, d, shifted, rest)) }
+}
+
+// What a node's run binds its output to.
+fn run_value(node: Node, values: Valuation(), buffers: Buffers()) → (w: Nat) → BitVec(w) {
+    match node {
+        BufferLoad(_, buffer, index) => load_value(buffers, buffer, index, values),
+        BufferStore(_, buffer, index, value) => load_value(store_byte(buffers, buffer, values(64, index).toNat(), low_byte(values(64, value))), buffer, index, values),
+        WideLoad(bytes, _, buffer, index) => wide_value(buffers, buffer, index, bytes, values),
+        WideStore(bytes, _, buffer, index, value) => wide_value(store_word(buffers, buffer, values(64, index).toNat(), bytes, values(8 * bytes, value)), buffer, index, bytes, values),
+        _ => node.value(values),
+    }
+}
+
+theorem run_is(node: Node, values: Valuation(), buffers: Buffers()):
+    node.run(values, buffers) = State(Valuation::set(values, node_output(node).id, run_value(node, values, buffers)), node.run(values, buffers).buffers) {
+    match node {
+        Const(_, _, _) => refl, Move(_, _, _) => refl, Add(_, _, _, _) => refl, Sub(_, _, _, _) => refl, BitAnd(_, _, _, _) => refl,
+        BitOr(_, _, _, _) => refl, BitXor(_, _, _, _) => refl, ShiftLeft(_, _, _, _) => refl, LogicalShiftRight(_, _, _, _) => refl,
+        ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
+        BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
+        TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+    }
+}
+
+// The valuation `big` read with its ids moved back down by `d`.
+fn unshift(big: Valuation(), d: Nat) → Valuation() { λ w y => big(w, y + d) }
+
+theorem shift_run_is(node: Node, d: Nat, big: Valuation(), buffers: Buffers()):
+    shift_node(node, d).run(big, buffers) =
+        State(Valuation::set(big, node_output(node).id + d, run_value(node, unshift(big, d), buffers)), node.run(unshift(big, d), buffers).buffers) {
+    match node {
+        Const(_, _, _) => refl, Move(_, _, _) => refl, Add(_, _, _, _) => refl, Sub(_, _, _, _) => refl, BitAnd(_, _, _, _) => refl,
+        BitOr(_, _, _, _) => refl, BitXor(_, _, _, _) => refl, ShiftLeft(_, _, _, _) => refl, LogicalShiftRight(_, _, _, _) => refl,
+        ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
+        BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
+        TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+    }
+}
+
+theorem shift_reads_agree(node: Node, big, small: Valuation(), d: Nat, shifted: Shifted(big, small, d)): node.ReadsAgree(small, unshift(big, d)) {
+    λ id _ w => shifted(w, id)
+}
+
+// A node read at ids moved by `d` runs over the moved valuation as the
+// node over the valuation: the same buffers, the values moved alike.
+theorem shift_node_run(node: Node, d: Nat, big, small: Valuation(), shifted: Shifted(big, small, d), buffers: Buffers()):
+    (shift_node(node, d).run(big, buffers).buffers = node.run(small, buffers).buffers) ∧
+        Shifted(shift_node(node, d).run(big, buffers).values, node.run(small, buffers).values, d) {
+    let u = unshift(big, d);
+    let o = node_output(node).id;
+    let alike = node.runs_alike(small, u, buffers, shift_reads_agree(node, big, small, d, shifted));
+    let moved = shift_run_is(node, d, big, buffers);
+    let at_u = run_is(node, u, buffers);
+    let at_small = run_is(node, small, buffers);
+    let same_value: ((w: Nat) → run_value(node, u, buffers)(w) = run_value(node, small, buffers)(w)) = λ w =>
+        trans(sym(Valuation::set_here(u, o, run_value(node, u, buffers), w)),
+            trans(cong_fn<State, BitVec(w)>(λ st => st.values(w, o), sym(at_u)),
+                trans(alike.right(w), trans(cong_fn<State, BitVec(w)>(λ st => st.values(w, o), at_small),
+                    Valuation::set_here(small, o, run_value(node, small, buffers), w)))));
+    ⟨trans(cong_fn<State, Buffers()>(λ st => st.buffers, moved), alike.left),
+        j(sym(moved), λ st _ => Shifted(st.values, node.run(small, buffers).values, d),
+            j(sym(at_small), λ st _ => Shifted(Valuation::set(big, o + d, run_value(node, u, buffers)), st.values, d),
+                shifted_set(big, small, d, shifted, o, run_value(node, u, buffers), run_value(node, small, buffers), same_value)))⟩
+}
+
+fn RunsShifted(big, small: State, d: Nat) → Type { (big.buffers = small.buffers) ∧ Shifted(big.values, small.values, d) }
+
+theorem shift_nodes_run(d: Nat, nodes: List<Node>): (big, small: Valuation()) → Shifted(big, small, d) → (buffers: Buffers()) →
+    RunsShifted(run_nodes(shift_nodes(nodes, d), big, buffers), run_nodes(nodes, small, buffers), d) {
+    match nodes {
+        Nil => λ big small shifted buffers => ⟨refl, shifted⟩,
+        Cons(n, rest) => λ big small shifted buffers => {
+            let one = shift_node_run(n, d, big, small, shifted, buffers);
+            let a = shift_node(n, d).run(big, buffers);
+            let b = n.run(small, buffers);
+            j(sym(one.left), λ bs _ => RunsShifted(run_nodes(shift_nodes(rest, d), a.values, bs), run_nodes(rest, b.values, b.buffers), d),
+                shift_nodes_run(d, rest, a.values, b.values, one.right, b.buffers))
+        },
+    }
+}
+
+// The old run of a region read at ids moved by `d`, over a valuation
+// moved by `d`, is the region's run moved alike.
+theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(region) = True → (big, small: Valuation()) → Shifted(big, small, d) →
+    (buffers: Buffers()) → RunsShifted(shift_region(region, d).run(old, big, buffers), region.run(old, small, buffers), d) {
+    match region {
+        Dataflow(body) => λ _ big small shifted buffers => shift_nodes_run(d, body.nodes, big, small, shifted, buffers),
+        Sequence(prefix, rest) => λ ok big small shifted buffers => {
+            let first = shift_nodes_run(d, prefix.nodes, big, small, shifted, buffers);
+            let a = run_nodes(shift_nodes(prefix.nodes, d), big, buffers);
+            let b = run_nodes(prefix.nodes, small, buffers);
+            j(sym(first.left), λ bs _ => RunsShifted(shift_region(rest, d).run(old, a.values, bs), rest.run(old, b.values, b.buffers), d),
+                shift_run(old, d, rest, ok, a.values, b.values, first.right, b.buffers))
+        },
+        Compose(prefix, rest) => λ ok big small shifted buffers => {
+            let parts = Bool::and_true_parts(shiftable(prefix), shiftable(rest), ok);
+            let first = shift_run(old, d, prefix, parts.left, big, small, shifted, buffers);
+            let a = shift_region(prefix, d).run(old, big, buffers);
+            let b = prefix.run(old, small, buffers);
+            j(sym(first.left), λ bs _ => RunsShifted(shift_region(rest, d).run(old, a.values, bs), rest.run(old, b.values, b.buffers), d),
+                shift_run(old, d, rest, parts.right, a.values, b.values, first.right, b.buffers))
+        },
+        Conditional(inputs, condition, arguments, outputs, yes, no) => λ ok big small shifted buffers => {
+            let parts = Bool::and_true_parts(shiftable(yes), shiftable(no), ok);
+            let bit: (big(1, condition + d).head_bit() = small(1, condition).head_bit()) = cong_fn<BitVec(1), Bool>(λ x => x.head_bit(), shifted(1, condition));
+            let picked = λ (b: Bool) => RunsShifted(State(λ w id => match b {
+                    False => shift_region(no, d).run(old, big, buffers).values(w, id),
+                    True => shift_region(yes, d).run(old, big, buffers).values(w, id),
+                }, match b { False => shift_region(no, d).run(old, big, buffers).buffers, True => shift_region(yes, d).run(old, big, buffers).buffers }),
+                State(λ w id => match small(1, condition).head_bit() {
+                    False => no.run(old, small, buffers).values(w, id),
+                    True => yes.run(old, small, buffers).values(w, id),
+                }, match small(1, condition).head_bit() { False => no.run(old, small, buffers).buffers, True => yes.run(old, small, buffers).buffers }), d);
+            j(sym(bit), λ b _ => picked(b), (match small(1, condition).head_bit() as λ b => RunsShifted(State(λ w id => match b {
+                    False => shift_region(no, d).run(old, big, buffers).values(w, id),
+                    True => shift_region(yes, d).run(old, big, buffers).values(w, id),
+                }, match b { False => shift_region(no, d).run(old, big, buffers).buffers, True => shift_region(yes, d).run(old, big, buffers).buffers }),
+                State(λ w id => match b {
+                    False => no.run(old, small, buffers).values(w, id),
+                    True => yes.run(old, small, buffers).values(w, id),
+                }, match b { False => no.run(old, small, buffers).buffers, True => yes.run(old, small, buffers).buffers }), d) {
+                False => {
+                    let arm = shift_run(old, d, no, parts.right, big, small, shifted, buffers);
+                    ⟨arm.left, λ w y => arm.right(w, y)⟩
+                },
+                True => {
+                    let arm = shift_run(old, d, yes, parts.left, big, small, shifted, buffers);
+                    ⟨arm.left, λ w y => arm.right(w, y)⟩
+                },
+            }))
+        },
+        Call(callee, arguments, result, also) => λ _ big small shifted buffers => {
+            let words = words_of_shift(big, small, d, shifted, arguments);
+            let answered = λ (ws: List<BitVec(64)>) (vals: Valuation()) (ids: List<Nat>) => shared(old(buffers, callee, ws), λ (answer: Ending) =>
+                State(Valuation::bind(vals, ids, Cons(answer.word, answer.rest)), answer.buffers));
+            j(sym(words), λ ws _ => RunsShifted(answered(ws, big, shift_ids(Cons(result, also), d)), answered(words_of(small, arguments), small, Cons(result, also)), d),
+                ⟨refl, shifted_bind(big, small, d, shifted, Cons(result, also), Cons(old(buffers, callee, words_of(small, arguments)).word,
+                    old(buffers, callee, words_of(small, arguments)).rest))⟩)
+        },
+        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) => λ _ big small shifted buffers => {
+            let step = λ (pass: Valuation()) (held: Buffers()) => body.run(old, pass, held);
+            let ended = λ (passes: Nat) (state: List<BitVec(64)>) => function_ir_state::loop_run(step, parameters, count, exit, next, passes, state, buffers);
+            let finish = λ (vals: Valuation()) (outs: List<Nat>) (ex: Nat) (end: LoopState) =>
+                State(Valuation::set(Valuation::bind(vals, outs, end.end.state), ex, bit_value(end.end.exhausted)), end.buffers);
+            let passes: (big(64, bound + d).toNat() = small(64, bound).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), shifted(64, bound));
+            let state = words_of_shift(big, small, d, shifted, inputs);
+            let end = ended(small(64, bound).toNat(), words_of(small, inputs));
+            j(sym(eq2(λ (n: Nat) (st: List<BitVec(64)>) => ended(n, st), passes, state)), λ e _ =>
+                    RunsShifted(finish(big, shift_ids(outputs, d), exhausted + d, e), finish(small, outputs, exhausted, end), d),
+                ⟨refl, shifted_set(Valuation::bind(big, shift_ids(outputs, d), end.end.state), Valuation::bind(small, outputs, end.end.state), d,
+                    shifted_bind(big, small, d, shifted, outputs, end.end.state), exhausted, bit_value(end.end.exhausted), bit_value(end.end.exhausted), λ w => refl)⟩)
+        },
+        Until(_, _, _, _, _, _) => λ never => absurd(never),
+        Lend(_, _, _, _) => λ never => absurd(never),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The constants the path knows
+
+// Every constant the facts know of an id is the id's word.
+fn ConstsHold(known: List<Known>, values: Valuation()) → Type {
+    (id, value: Nat) → known_value(known, id) = Some(value) → values(64, id) = BitVec::ofNat(value)
+}
+
+// Every constant `older` knows, `newer` knows alike.
+fn Extends(newer, older: List<Known>) → Type { (id, value: Nat) → known_value(older, id) = Some(value) → known_value(newer, id) = Some(value) }
+
+theorem extends_refl(known: List<Known>): Extends(known, known) { λ id value h => h }
+
+theorem extends_trans(a, b, c: List<Known>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { λ id value h => ab(id, value, bc(id, value, h)) }
+
+// A write to an id the facts know no constant of keeps them.
+theorem consts_set(known: List<Known>, values: Valuation(), holds: ConstsHold(known, values), o: Nat, fresh: known_value(known, o) = None,
+    x: (w: Nat) → BitVec(w)): ConstsHold(known, Valuation::set(values, o, x)) {
+    λ id value found => match id.eq_dec(o) as λ _ => Valuation::set(values, o, x, 64, id) = BitVec::ofNat(value) {
+        Inl(here) => absurd(trans(sym(fresh), j(here, λ y _ => known_value(known, y) = Some(value), found))),
+        Inr(differs) => trans(Valuation::set_other(values, o, x, 64, id, differs), holds(id, value, found)),
+    }
+}
+
+theorem consts_bind(known: List<Known>, ids: List<Nat>, fresh: (id: Nat) → Mem(id, ids) → known_value(known, id) = None): (values: Valuation()) →
+    ConstsHold(known, values) → (words: List<BitVec(64)>) → ConstsHold(known, Valuation::bind(values, ids, words)) {
+    match ids {
+        Nil => λ values holds words => holds,
+        Cons(id, rest) => λ values holds words => match words {
+            Nil => holds,
+            Cons(word, more) => consts_set(known, Valuation::bind(values, rest, more),
+                consts_bind(known, rest, λ x m => fresh(x, Inr(m)), values, holds, more), id, fresh(id, Inl(refl)), word_value(word)),
+        },
+    }
+}
+
+// The facts a leaf's nodes leave, as `translate_nodes` gathers them.
+fn nodes_known(nodes: List<Node>, known: List<Known>) → List<Known> {
+    match nodes { Nil => known, Cons(n, rest) => nodes_known(rest, node_known(n, known)) }
+}
+
+// Every node writes an id the facts before it know no constant of.
+fn NodesFresh(known: List<Known>, nodes: List<Node>) → Type {
+    match nodes { Nil => True, Cons(n, rest) => (known_value(known, node_output(n).id) = None) ∧ NodesFresh(node_known(n, known), rest) }
+}
+
+// The constant a node tells the path, if any: a 64-bit `Const`'s.
+fn const_fact(node: Node) → Option<Nat> { match node { Const(width, _, value) => match width.same(64) { True => Some(value), False => None }, _ => None } }
+
+// What the facts after a node know of an id's constant.
+fn known_after(node: Node, known: List<Known>, id: Nat) → Option<Nat> {
+    match const_fact(node) { None => known_value(known, id), Some(v) => match node_output(node).id.same(id) { True => Some(v), False => known_value(known, id) } }
+}
+
+theorem node_known_value(node: Node, known: List<Known>, id: Nat): known_value(node_known(node, known), id) = known_after(node, known, id) {
+    match node {
+        Const(width, output, value) => {
+            let low = match width.same(1) {
+                False => known,
+                True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+            };
+            (match width.same(64) as λ b => known_value(match b { True => Cons(Constant(output, value), known), False => low }, id) =
+                    (match (match b { True => Some(value), False => None }) {
+                        None => known_value(known, id),
+                        Some(v) => match output.same(id) { True => Some(v), False => known_value(known, id) },
+                    }) {
+                True => refl,
+                False => (match width.same(1) as λ b2 => known_value(match b2 {
+                        False => known,
+                        True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+                    }, id) = known_value(known, id) {
+                    False => refl,
+                    True => (match value as λ x => known_value(match x {
+                            Zero => Cons(Falsity(output), known),
+                            Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known },
+                        }, id) = known_value(known, id) {
+                        Zero => refl,
+                        Succ(m) => (match m as λ y => known_value(match y { Zero => Cons(Truth(output), known), Succ(_) => known }, id) = known_value(known, id) {
+                            Zero => refl,
+                            Succ(_) => refl,
+                        }),
+                    }),
+                }),
+            })
+        },
+        UnsignedLessThan(width, output, left, right) => (match width.same(64) as λ b =>
+                known_value(match b { True => Cons(Compared(output, Below, left, right), known), False => known }, id) = known_value(known, id) {
+            True => refl, False => refl }),
+        SignedLessThan(width, output, left, right) => (match width.same(64) as λ b =>
+                known_value(match b { True => Cons(Compared(output, Less, left, right), known), False => known }, id) = known_value(known, id) {
+            True => refl, False => refl }),
+        Equal(width, output, left, right) => (match width.same(64) as λ b =>
+                known_value(match b { True => Cons(Compared(output, Same, left, right), known), False => known }, id) = known_value(known, id) {
+            True => refl, False => refl }),
+        Add(width, output, base, amount) => (match width.same(64) as λ b => known_value(match b {
+                False => known,
+                True => match known_value(known, amount) { None => known, Some(v) => Cons(Offset(output, base, v), known) },
+            }, id) = known_value(known, id) {
+            False => refl,
+            True => (match known_value(known, amount) as λ o =>
+                    known_value(match o { None => known, Some(v) => Cons(Offset(output, base, v), known) }, id) = known_value(known, id) {
+                None => refl, Some(_) => refl }),
+        }),
+        Move(_, _, _) => refl, Sub(_, _, _, _) => refl, BitAnd(_, _, _, _) => refl, BitOr(_, _, _, _) => refl,
+        BitXor(_, _, _, _) => refl, ShiftLeft(_, _, _, _) => refl, LogicalShiftRight(_, _, _, _) => refl,
+        ArithmeticShiftRight(_, _, _, _) => refl, BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl,
+        Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl, TableRead(_, _, _, _, _) => refl,
+        WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+    }
+}
+
+theorem const_fact_value(node: Node, values: Valuation(), buffers: Buffers(), v: Nat): const_fact(node) = Some(v) → run_value(node, values, buffers)(64) = BitVec::ofNat(v) {
+    match node {
+        Const(width, output, value) => (match width.same(64) as λ b => (match b { True => Some(value), False => None }) = Some(v) → BitVec::ofNat(value, n := 64) = BitVec::ofNat(v, n := 64) {
+            True => λ e => cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(x), Option::some_inj(value, v, e)),
+            False => λ never => absurd(never),
+        }),
+        Move(_, _, _) => λ never => absurd(never), Add(_, _, _, _) => λ never => absurd(never), Sub(_, _, _, _) => λ never => absurd(never),
+        BitAnd(_, _, _, _) => λ never => absurd(never), BitOr(_, _, _, _) => λ never => absurd(never), BitXor(_, _, _, _) => λ never => absurd(never),
+        ShiftLeft(_, _, _, _) => λ never => absurd(never), LogicalShiftRight(_, _, _, _) => λ never => absurd(never),
+        ArithmeticShiftRight(_, _, _, _) => λ never => absurd(never), UnsignedLessThan(_, _, _, _) => λ never => absurd(never),
+        SignedLessThan(_, _, _, _) => λ never => absurd(never), Equal(_, _, _, _) => λ never => absurd(never), BufferLoad(_, _, _) => λ never => absurd(never),
+        BufferStore(_, _, _, _) => λ never => absurd(never), Resize(_, _, _, _) => λ never => absurd(never), SignResize(_, _, _, _) => λ never => absurd(never),
+        TableRead(_, _, _, _, _) => λ never => absurd(never), WideLoad(_, _, _, _) => λ never => absurd(never), WideStore(_, _, _, _, _) => λ never => absurd(never),
+        ByteSwap(_, _, _) => λ never => absurd(never), RotateRight(_, _, _, _) => λ never => absurd(never), Apply(_, _, _, _, _) => λ never => absurd(never),
+    }
+}
+
+// A node writing an id the facts know no constant of: the facts after it
+// hold after it, and know every constant the facts before it knew.
+theorem node_consts(node: Node, known: List<Known>, values: Valuation(), buffers: Buffers(), fresh: known_value(known, node_output(node).id) = None,
+    holds: ConstsHold(known, values)): ConstsHold(node_known(node, known), node.run(values, buffers).values) ∧ Extends(node_known(node, known), known) {
+    let o = node_output(node).id;
+    let rv = run_value(node, values, buffers);
+    let after = Valuation::set(values, o, rv);
+    let is_after: (node.run(values, buffers).values = after) = cong_fn<State, Valuation()>(λ st => st.values, run_is(node, values, buffers));
+    let kept = consts_set(known, values, holds, o, fresh, rv);
+    let holds_after: ConstsHold(node_known(node, known), after) = λ id value found => {
+        let found2: (known_after(node, known, id) = Some(value)) = trans(sym(node_known_value(node, known, id)), found);
+        (match const_fact(node) as λ c => const_fact(node) = c →
+                (match c { None => known_value(known, id), Some(v) => match o.same(id) { True => Some(v), False => known_value(known, id) } }) = Some(value) →
+                after(64, id) = BitVec::ofNat(value) {
+            None => λ _ f => kept(id, value, f),
+            Some(v) => λ fact => (match o.same(id) as λ b => o.same(id) = b → (match b { True => Some(v), False => known_value(known, id) }) = Some(value) →
+                    after(64, id) = BitVec::ofNat(value) {
+                True => λ same f => {
+                    let at: (o = id) = o.same_sound(id, same);
+                    let v_is: (v = value) = Option::some_inj(v, value, f);
+                    j(at, λ y _ => after(64, y) = BitVec::ofNat(value), trans(Valuation::set_here(values, o, rv, 64),
+                        trans(const_fact_value(node, values, buffers, v, fact), cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(x), v_is))))
+                },
+                False => λ _ f => kept(id, value, f),
+            })(refl),
+        })(refl, found2)
+    };
+    let extends: Extends(node_known(node, known), known) = λ id value before => trans(node_known_value(node, known, id),
+        (match const_fact(node) as λ c => (match c { None => known_value(known, id), Some(v) => match o.same(id) { True => Some(v), False => known_value(known, id) } }) =
+                Some(value) {
+            None => before,
+            Some(v) => (match o.same(id) as λ b => o.same(id) = b → (match b { True => Some(v), False => known_value(known, id) }) = Some(value) {
+                True => λ same => absurd(trans(sym(fresh), j(sym(o.same_sound(id, same)), λ y _ => known_value(known, y) = Some(value), before))),
+                False => λ _ => before,
+            })(refl),
+        }));
+    ⟨j(sym(is_after), λ v _ => ConstsHold(node_known(node, known), v), holds_after), extends⟩
+}
+
+theorem nodes_consts(nodes: List<Node>): (known: List<Known>) → (values: Valuation()) → (buffers: Buffers()) → NodesFresh(known, nodes) → ConstsHold(known, values) →
+    ConstsHold(nodes_known(nodes, known), run_nodes(nodes, values, buffers).values) ∧ Extends(nodes_known(nodes, known), known) {
+    match nodes {
+        Nil => λ known values buffers _ holds => ⟨holds, extends_refl(known)⟩,
+        Cons(n, rest) => λ known values buffers fresh holds => {
+            let one = node_consts(n, known, values, buffers, fresh.left, holds);
+            let after = n.run(values, buffers);
+            let more = nodes_consts(rest, node_known(n, known), after.values, after.buffers, fresh.right, one.left);
+            ⟨more.left, extends_trans(nodes_known(rest, node_known(n, known)), node_known(n, known), known, more.right, one.right)⟩
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The translation at an offset
+
+// Reading a region at the offset `d` is reading the region moved by `d` at
+// none: a loop's pass, translated at its offset, is the moved pass
+// translated as a function's body is.
+theorem translate_shift(reads: List<Nat>, at: Nat, lents: List<Nat>, d: Nat, region: StructuredRegion): (s: Scope) → (next: Nat) →
+    translate_region(s, region, next, reads, at, lents, d) = translate_region(s, shift_region(region, d), next, reads, at, lents, 0) {
+    match region {
+        Dataflow(body) => λ s next => cong_fn(λ (ns: List<Node>) => translate_nodes(s, ns, next, reads), sym(shift_nodes_zero_of(shift_nodes(body.nodes, d)))),
+        Sequence(prefix, rest) => λ s next => {
+            let after_d = λ (first: Made) => match translate_region(first.scope, rest, first.next, reads, at, lents, d) as λ _ => Option<Made> {
+                None => None,
+                Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+            };
+            let after_0 = λ (first: Made) => match translate_region(first.scope, shift_region(rest, d), first.next, reads, at, lents, 0) as λ _ => Option<Made> {
+                None => None,
+                Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+            };
+            let outer_0 = λ (o: Option<Made>) => match o { None => None, Some(first) => after_0(first) };
+            trans((match translate_nodes(s, shift_nodes(prefix.nodes, d), next, reads) as λ o =>
+                    (match o { None => None, Some(first) => after_d(first) }) = outer_0(o) {
+                None => refl,
+                Some(first) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                    }, translate_shift(reads, at, lents, d, rest, first.scope, first.next)),
+            }), cong_fn(λ (ns: List<Node>) => outer_0(translate_nodes(s, ns, next, reads)), sym(shift_nodes_zero_of(shift_nodes(prefix.nodes, d)))))
+        },
+        Compose(first0, rest) => λ s next => {
+            let outer_0 = λ (o: Option<Made>) => match o as λ _ => Option<Made> {
+                None => None,
+                Some(first) => match translate_region(first.scope, shift_region(rest, d), first.next, reads, at, lents, 0) {
+                    None => None,
+                    Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                },
+            };
+            trans((match translate_region(s, first0, next, reads, at, lents, d) as λ o =>
+                    (match o {
+                        None => None,
+                        Some(first) => match translate_region(first.scope, rest, first.next, reads, at, lents, d) {
+                            None => None,
+                            Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                        },
+                    }) = outer_0(o) {
+                None => refl,
+                Some(first) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+                    }, translate_shift(reads, at, lents, d, rest, first.scope, first.next)),
+            }), cong_fn(outer_0, translate_shift(reads, at, lents, d, first0, s, next)))
+        },
+        Conditional(inputs, condition, arguments, outputs, yes, no) => λ s next => {
+            let outer_0 = λ (o: Option<Made>) => match o as λ _ => Option<Made> {
+                None => None,
+                Some(left) => match translate_region(s.know(Falsity(condition + d)), shift_region(no, d), left.next, reads, at, lents, 0) {
+                    None => None,
+                    Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                },
+            };
+            trans((match translate_region(s.know(Truth(condition + d)), yes, next, reads, at, lents, d) as λ o =>
+                    (match o {
+                        None => None,
+                        Some(left) => match translate_region(s.know(Falsity(condition + d)), no, left.next, reads, at, lents, d) {
+                            None => None,
+                            Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                        },
+                    }) = outer_0(o) {
+                None => refl,
+                Some(left) => cong_fn(λ (o2: Option<Made>) => match o2 {
+                        None => None,
+                        Some(right) => Some(Made(Branch(condition + d, left.body, right.body), right.next, s)),
+                    }, translate_shift(reads, at, lents, d, no, s.know(Falsity(condition + d)), left.next)),
+            }), cong_fn(outer_0, translate_shift(reads, at, lents, d, yes, s.know(Truth(condition + d)), next)))
+        },
+        Call(callee, arguments, result, also) => λ s next => eq2(λ (a: List<Nat>) (b: List<Nat>) => match calls_below(at, callee, lents, s, a) {
+                False => None,
+                True => Some(Made(bytes_level::Call(callee, s.typed_all(a), words_typed(b)), next, s)),
+            }, sym(shift_ids_zero_of(shift_ids(arguments, d))), sym(shift_ids_zero_of(shift_ids(Cons(result, also), d)))),
+        Loop(inputs0, bound0, parameters0, count0, body, exit0, later0, outputs0, exhausted0) => λ s next => {
+            let e = next + loop_ids();
+            let parameters = shift_ids(parameters0, e);
+            let later = shift_ids(later0, e);
+            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+            eq2(λ (inputs: List<Nat>) (outputs: List<Nat>) =>
+                match translate_region(Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []), body,
+                    e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
+                    None => None,
+                    Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next),
+                        pass.next, s.after_loop(inputs, parameters, later, outputs))),
+                }, sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d))))
+        },
+        Until(_, _, _, _, _, _) => λ s next => refl,
+        Lend(views0, callee, arguments, result) => λ s next => eq2(λ (views: List<View>) (a: List<Nat>) =>
+                match views_lendable_in(views, s) && (callee + 1).leb(at) {
+                    False => None,
+                    True => Some(Made(Seq(Leaf(view_instrs(views)), bytes_level::Call(callee, s.with_refs(views_bases(views)).typed_all(views_homes(views) ++ a),
+                        [word_id(result + d)])), next, s)),
+                }, sym(shift_views_zero(shift_views(views0, d))), sym(shift_ids_zero_of(shift_ids(arguments, d)))),
+    }
+}
