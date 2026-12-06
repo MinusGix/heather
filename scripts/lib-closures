@@ -51,10 +51,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
-# `import m;`, and `export m::{…};` and `export import m;`, which import `m` too.
-# `import m for tactics;` too: the module is built before its importer
-# (issues/tactic-only-imports.md), so a list that elaborates the importer holds it.
-IMPORT = re.compile(r"^(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:for\s+tactics\s*)?;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
+# `import m;`, `import m::{…};`, `export m::{…};`, `export import m;`, and
+# `import m for tactics;` — including multiple semicolon-separated imports on
+# one line, matching `heather_syntax::leading_imports`.
+IMPORT = re.compile(
+    r"\s*(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*::[^;]*|\s+for\s+tactics)?\s*;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::[^;]*;)"
+)
 # A path's first segment, `m` of `m::x`, that no `.` or `::` precedes: the
 # loader loads module `m` for it without an import (modules-design §3.8,
 # `heather_syntax::written_paths`). Read after comments and strings are blanked.
@@ -95,8 +97,18 @@ class Library:
     def explicit(self, name):
         if name not in self.imports_of:
             src = self.path(name).read_text()
-            im = [a or b for a, b in IMPORT.findall(src) if (a or b) != PRELUDE]
-            for m in PATH.findall(BLANK.sub("", src)):
+            clean = BLANK.sub("", src)
+            im = []
+            pos = 0
+            while True:
+                hit = IMPORT.match(clean, pos)
+                if not hit:
+                    break
+                m = hit.group(1) or hit.group(2)
+                if m != PRELUDE and m not in im:
+                    im.append(m)
+                pos = hit.end()
+            for m in PATH.findall(clean):
                 if m != name and m != PRELUDE and m not in im and len(self.where.get(m, [])) == 1:
                     im.append(m)
             self.imports_of[name] = im

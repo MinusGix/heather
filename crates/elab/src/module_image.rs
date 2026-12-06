@@ -1952,13 +1952,37 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
         3 => (DeclKind::Fn, true),
         tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "declaration kind", tag }),
     };
+    let is_meta = r.bool()?;
+    let is_evidence = r.bool()?;
+    let is_interface = r.bool()?;
+    let elaborates = r.option(|r| Ok(SlotPath {
+        family: r.string()?, name: r.string()?, span: get_span(r)?,
+    }))?;
+    let name = r.string()?;
+    let tyvars = r.vec(|r| Ok(TyParam {
+        name: r.string()?, level: r.u64()?, span: get_span(r)?,
+    }))?;
+    let params = r.vec(get_param)?;
+    let result = get_ty(r)?;
+    let return_view = get_return_view(r)?;
+    let decreases = r.option(get_expr)?;
+    let depth = r.option(get_expr)?;
+    let unfolding = r.vec(Reader::string)?;
+    // Theorem/axiom proof bodies are stripped to synthetic `0..0` spans
+    // (`declarations.rs`); keep them unshifted under slice relocation so
+    // replayed images stay byte-identical and negative offsets never underflow.
+    let body = if matches!(kind, DeclKind::Theorem | DeclKind::Axiom) && r.span_offset != 0 {
+        let saved = std::mem::replace(&mut r.span_offset, 0);
+        let res = get_block(r);
+        r.span_offset = saved;
+        res?
+    } else {
+        get_block(r)?
+    };
+    let span = get_span(r)?;
     Ok(Decl {
-        kind, value, is_meta: r.bool()?, is_evidence: r.bool()?, is_interface: r.bool()?, partial: None, elaborates: r.option(|r| Ok(SlotPath {
-            family: r.string()?, name: r.string()?, span: get_span(r)?,
-        }))?, name: r.string()?, tyvars: r.vec(|r| Ok(TyParam {
-            name: r.string()?, level: r.u64()?, span: get_span(r)?,
-        }))?, params: r.vec(get_param)?, result: get_ty(r)?, return_view: get_return_view(r)?, decreases: r.option(get_expr)?, depth: r.option(get_expr)?, unfolding: r.vec(Reader::string)?,
-        body: get_block(r)?, span: get_span(r)?,
+        kind, value, is_meta, is_evidence, is_interface, partial: None, elaborates, name, tyvars,
+        params, result, return_view, decreases, depth, unfolding, body, span,
     })
 }
 

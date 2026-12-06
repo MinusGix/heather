@@ -110,7 +110,7 @@ fn compiled(dir: &Path, stem: &str, source: &str, fallback: &str) -> PathBuf {
     object
 }
 
-fn leaf_object(dir: &Path) -> PathBuf { compiled(dir, "leaf", LEAF_C, LEAF_S) }
+fn leaf_object(dir: &Path) -> PathBuf { gcc13_or_as(dir, "leaf", LEAF_C, LEAF_S) }
 
 #[test]
 fn lift_obj_gcc_leaf_checks_with_its_contract() {
@@ -282,7 +282,7 @@ const SCANS_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_byte
 fn lift_obj_gcc_byte_scans_check() {
     let dir = scratch("scans");
     let leaf = leaf_object(&dir);
-    let scans = compiled(&dir, "scans", SCANS_C, SCANS_S);
+    let scans = gcc13_or_as(&dir, "scans", SCANS_C, SCANS_S);
     let mut modules = Vec::new();
     for (object, symbol, form) in [
         (&leaf, "byte_of", "asm_memory(ByteRead(False, Rax, AtBase(PRdi)))"),
@@ -456,13 +456,13 @@ fn lift_obj_mode1_meets_the_owned_fn() {
 /// GCC's (another layout) is not used.
 const SUM_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
     uint64_t sum_bytes(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s; }\n";
-const SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
+const SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\n    .type sum_bytes, @function\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
     je .L4\n    addq %rdi, %rsi\n    xorl %eax, %eax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n\
     movzbl (%rdi), %edx\n    addq $1, %rdi\n    addq %rdx, %rax\n    cmpq %rsi, %rdi\n    jne .L3\n    ret\n\
     .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size sum_bytes, .-sum_bytes\n";
 const BUGGY_SUM_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
     uint64_t sum_bytes(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i + 1]; return s; }\n";
-const BUGGY_SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
+const BUGGY_SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\n    .type sum_bytes, @function\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
     je .L4\n    addq $1, %rdi\n    xorl %eax, %eax\n    addq %rdi, %rsi\n    .p2align 4,,10\n    .p2align 3\n\
 .L3:\n    movzbl (%rdi), %edx\n    addq $1, %rdi\n    addq %rdx, %rax\n    cmpq %rsi, %rdi\n    jne .L3\n\
     ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n\
@@ -524,13 +524,13 @@ fn lift_obj_mode1_loop_meets_the_owned_fn() {
 /// JE for JNE at 0x1c). The fallbacks are GCC 13's bytes.
 const FIND_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
     size_t first_index(const uint8_t *p, size_t n, uint8_t c) { size_t i = 0; while (i < n && p[i] != c) i++; return i; }\n";
-const FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
+const FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\n    .type first_index, @function\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
     xorl %ecx, %ecx\n    testq %rsi, %rsi\n    jne .L11\n    ret\n    .p2align 4,,10\n    .p2align 3\n\
 .L13:\n    addq $1, %rcx\n    cmpq %rcx, %rax\n    je .L12\n.L11:\n    cmpb %dl, (%rdi,%rcx)\n    jne .L13\n\
     movq %rcx, %rax\n.L12:\n    ret\n    .size first_index, .-first_index\n";
 const BUGGY_FIND_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
     size_t first_index(const uint8_t *p, size_t n, uint8_t c) { size_t i = 0; while (i < n && p[i] == c) i++; return i; }\n";
-const BUGGY_FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
+const BUGGY_FIND_S: &str = "    .text\n    .p2align 4\n    .globl first_index\n    .type first_index, @function\nfirst_index:\n    endbr64\n    movq %rsi, %rax\n\
     xorl %ecx, %ecx\n    testq %rsi, %rsi\n    jne .L11\n    ret\n    .p2align 4,,10\n    .p2align 3\n\
 .L13:\n    addq $1, %rcx\n    cmpq %rcx, %rax\n    je .L12\n.L11:\n    cmpb %dl, (%rdi,%rcx)\n    je .L13\n\
     movq %rcx, %rax\n.L12:\n    ret\n    .size first_index, .-first_index\n";
@@ -669,12 +669,12 @@ fn audit_obj_separates_lifted_from_proved_and_names_the_gray() {
 /// immediates of both CMPs). The fallbacks are GCC 13's bytes.
 const STRLEN_C: &str = "#include <stddef.h>\n\
     size_t k_strlen(const char *s) { const char *p = s; while (*p) p++; return p - s; }\n";
-const STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\nk_strlen:\n    endbr64\n    cmpb $0, (%rdi)\n    je .L4\n\
+const STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\n    .type k_strlen, @function\nk_strlen:\n    endbr64\n    cmpb $0, (%rdi)\n    je .L4\n\
     movq %rdi, %rax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n    addq $1, %rax\n    cmpb $0, (%rax)\n    jne .L3\n\
     subq %rdi, %rax\n    ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size k_strlen, .-k_strlen\n";
 const BUGGY_STRLEN_C: &str = "#include <stddef.h>\n\
     size_t k_strlen(const char *s) { const char *p = s; while (*p != '\\n') p++; return p - s; }\n";
-const BUGGY_STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\nk_strlen:\n    endbr64\n    cmpb $10, (%rdi)\n    je .L4\n\
+const BUGGY_STRLEN_S: &str = "    .text\n    .p2align 4\n    .globl k_strlen\n    .type k_strlen, @function\nk_strlen:\n    endbr64\n    cmpb $10, (%rdi)\n    je .L4\n\
     movq %rdi, %rax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n    addq $1, %rax\n    cmpb $10, (%rax)\n    jne .L3\n\
     subq %rdi, %rax\n    ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size k_strlen, .-k_strlen\n";
 
