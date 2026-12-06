@@ -164,10 +164,15 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
 fn decode_register_form32(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) → Option<StepForm> {
     match opcode.eq_dec(BitVec::ofNat(0x89)) {
         Inl(_) => match rm.same(reg) { True => emitted_form(MovSelf32(rm)), False => None },
+        // C1 /1 only: the other digits (ROL, SHL, SHR, SAR under a REX
+        // without W) are the leaf-code forms' `Shift32`.
         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xc1)) {
-            Inl(_) => match rest {
-                Nil => None,
-                Cons(b0, _) => emitted_form(RorRI32(rm, b0)),
+            Inl(_) => match reg.same(Rcx) {
+                False => None,
+                True => match rest {
+                    Nil => None,
+                    Cons(b0, _) => emitted_form(RorRI32(rm, b0)),
+                },
             },
             Inr(_) => None,
         },
@@ -648,13 +653,84 @@ theorem near_form_back(make: BitVec(32) → NearControl, displacement: BitVec(32
     cong_fn(λ (d: BitVec(32)) => near_form(make(d)), rel32_round_trip(displacement))
 }
 
-theorem foreign_step_complete(instruction: Instruction, rest: List<BitVec(8)>, foreign: instruction.foreign() = True,
-    unfolds: decode_step_form(canonical_bytes(instruction) ++ rest) =
-        foreign_step_of(foreign_form(canonical_bytes(instruction) ++ rest), canonical_bytes(instruction) ++ rest)):
-    decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
-    trans(unfolds, cong_fn(λ (found: Option<Instruction>) => foreign_step_of(found, canonical_bytes(instruction) ++ rest),
-        foreign_form_complete(instruction, rest, foreign_propose_complete(instruction, rest, foreign))))
+// Bytes the emitted forms pass by are read by the leaf-code forms. Asking
+// only that the emitted decoding is None keeps each caller's `refl` a
+// reduction of one side to a constructor.
+theorem step_form_passed(bytes: List<BitVec(8)>, passed: decode_emitted_step_form(bytes) = None):
+    decode_step_form(bytes) = foreign_step_of(foreign_form(bytes), bytes) {
+    j(sym(passed), λ found _ => match found { Some(form) => Some(form), None => foreign_step_of(foreign_form(bytes), bytes) } =
+        foreign_step_of(foreign_form(bytes), bytes), refl)
 }
+
+theorem foreign_step_complete(instruction: Instruction, rest: List<BitVec(8)>, foreign: instruction.foreign() = True,
+    passed: decode_emitted_step_form(canonical_bytes(instruction) ++ rest) = None):
+    decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
+    trans(step_form_passed(canonical_bytes(instruction) ++ rest, passed),
+        cong_fn(λ (found: Option<Instruction>) => foreign_step_of(found, canonical_bytes(instruction) ++ rest),
+            foreign_form_complete(instruction, rest, foreign_propose_complete(instruction, rest, foreign))))
+}
+
+// The stage D2c forms read back as themselves, each in a declaration of its own.
+theorem alu32_ri8_form_complete(op: ImmOp, destination: Reg32, immediate: BitVec(8), rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Alu32RI8(op, destination, immediate)) ++ rest) = emitted_form(Alu32RI8(op, destination, immediate)) {
+    match op { _ => match destination {
+        R32Low(r) => foreign_step_complete(Alu32RI8(op, R32Low(r), immediate), rest, refl, refl),
+        R32Rex(r) => foreign_step_complete(Alu32RI8(op, R32Rex(r), immediate), rest, refl, refl),
+    } }
+}
+theorem alu32_ri32_form_complete(op: ImmOp, destination: Reg32, immediate: BitVec(32), rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Alu32RI32(op, destination, immediate)) ++ rest) = emitted_form(Alu32RI32(op, destination, immediate)) {
+    match op { _ => match destination {
+        R32Low(r) => match r { _ => foreign_step_complete(Alu32RI32(op, R32Low(r), immediate), rest, refl, refl) },
+        R32Rex(r) => foreign_step_complete(Alu32RI32(op, R32Rex(r), immediate), rest, refl, refl),
+    } }
+}
+theorem shift32_form_complete(op: Rot32Op, destination: Reg32, count: Count32, rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Shift32(op, destination, count)) ++ rest) = emitted_form(Shift32(op, destination, count)) {
+    match op { _ => match count {
+        ByImm(i) => match destination {
+            R32Low(r) => foreign_step_complete(Shift32(op, R32Low(r), ByImm(i)), rest, refl, refl),
+            R32Rex(r) => foreign_step_complete(Shift32(op, R32Rex(r), ByImm(i)), rest, refl, refl),
+        },
+        ByOne => match destination {
+            R32Low(r) => foreign_step_complete(Shift32(op, R32Low(r), ByOne), rest, refl, refl),
+            R32Rex(r) => foreign_step_complete(Shift32(op, R32Rex(r), ByOne), rest, refl, refl),
+        },
+        ByCl => match destination {
+            R32Low(r) => foreign_step_complete(Shift32(op, R32Low(r), ByCl), rest, refl, refl),
+            R32Rex(r) => foreign_step_complete(Shift32(op, R32Rex(r), ByCl), rest, refl, refl),
+        },
+    } }
+}
+theorem unary32_form_complete(op: Unary32Op, destination: Reg32, rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Unary32(op, destination)) ++ rest) = emitted_form(Unary32(op, destination)) {
+    match op { _ => match destination {
+        R32Low(r) => foreign_step_complete(Unary32(op, R32Low(r)), rest, refl, refl),
+        R32Rex(r) => foreign_step_complete(Unary32(op, R32Rex(r)), rest, refl, refl),
+    } }
+}
+theorem byte8_rr_form_complete(op: Byte8Op, operands: Regs32, rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Byte8RR(op, operands)) ++ rest) = emitted_form(Byte8RR(op, operands)) {
+    match op { _ => match operands {
+        R32LowPair(a, b) => foreign_step_complete(Byte8RR(op, R32LowPair(a, b)), rest, refl, refl),
+        R32RexPair(a, b) => foreign_step_complete(Byte8RR(op, R32RexPair(a, b)), rest, refl, refl),
+    } }
+}
+theorem cmp_r8i_form_complete(left: Reg32, immediate: BitVec(8), rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(CmpR8I(left, immediate)) ++ rest) = emitted_form(CmpR8I(left, immediate)) {
+    match left {
+        R32Low(r) => match r { _ => foreign_step_complete(CmpR8I(R32Low(r), immediate), rest, refl, refl) },
+        R32Rex(r) => foreign_step_complete(CmpR8I(R32Rex(r), immediate), rest, refl, refl),
+    }
+}
+theorem imul32_ri_form_complete(operands: Regs32, immediate: BitVec(32), rest: List<BitVec(8)>):
+    decode_step_form(canonical_bytes(Imul32RI(operands, immediate)) ++ rest) = emitted_form(Imul32RI(operands, immediate)) {
+    match operands {
+        R32LowPair(a, b) => foreign_step_complete(Imul32RI(R32LowPair(a, b), immediate), rest, refl, refl),
+        R32RexPair(a, b) => foreign_step_complete(Imul32RI(R32RexPair(a, b), immediate), rest, refl, refl),
+    }
+}
+
 
 theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
     decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
@@ -754,6 +830,13 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
             },
             _ => foreign_step_complete(Nop(form), rest, refl, refl),
         },
+        Alu32RI8(op, destination, immediate) => alu32_ri8_form_complete(op, destination, immediate, rest),
+        Alu32RI32(op, destination, immediate) => alu32_ri32_form_complete(op, destination, immediate, rest),
+        Shift32(op, destination, count) => shift32_form_complete(op, destination, count, rest),
+        Unary32(op, destination) => unary32_form_complete(op, destination, rest),
+        Byte8RR(op, operands) => byte8_rr_form_complete(op, operands, rest),
+        CmpR8I(left, immediate) => cmp_r8i_form_complete(left, immediate, rest),
+        Imul32RI(operands, immediate) => imul32_ri_form_complete(operands, immediate, rest),
     }
 }
 

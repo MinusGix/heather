@@ -184,19 +184,7 @@ fn MemoryForm::body(self form: MemoryForm) → List<BitVec(8)> {
 }
 fn MemoryForm::bytes(self form: MemoryForm) → List<BitVec(8)> { rex_if(form.needs(), form.rex(), form.body()) }
 
-// CMP at eight bits: the flags of `left - right`, every one defined.
-fn sub_flags8(left, right: BitVec(8)) → Flags {
-    let result = left.sub(right);
-    Flags(
-        cf := left.borrow_sub_bit(right),
-        pf := xor_bits(8, result).not(),
-        af := left.take_low(4, 4).borrow_sub_bit(right.take_low(4, 4)),
-        zf := is_zero_bits(8, result),
-        sf := result.sign_bit(),
-        of := left.signed_overflow_sub(right),
-        defined := DefinedFlags::all(),
-    )
-}
+// `sub_flags8`, CMP at eight bits, is x86_64's (the D2c byte forms share it).
 
 fn read_extend(sign: Bool, byte: BitVec(8)) → BitVec(64) {
     match sign { False => byte.zero_extend(56), True => widen32(byte.sign_extend(24)) }

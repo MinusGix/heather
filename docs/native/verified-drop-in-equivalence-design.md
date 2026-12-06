@@ -576,6 +576,119 @@ gray with those reasons; the buggy search's object in the same directory is
 lifted with its proof refused, not proved. The JSON and TSV forms are
 pinned to the same verdicts.
 
+**D2c, a census-driven opcode pack (landed 2026-12-06).** The census is
+`crates/cli/tests/fixtures/lift_obj/census.c`: 39 leaf routines in the
+shape of Linux's `lib/` (string.c's `strlen`…`memscan`, `memweight`, crc32
+and crc16 bit loops, `hweight64`, `gcd`, `int_sqrt`, `find_first_bit`,
+`bsearch`, `hex_to_bin`, LE accessors) and zlib's `adler32`, written fresh
+and compiled as kernel code is, with Ubuntu's GCC 13.3
+`-O2 -mno-red-zone -mno-sse -c` (CET's `endbr64` included). None calls
+another or libc on purpose, so a gray row is about instructions or the ABI,
+not linking (GCC still turns `k_memset`'s loop into a `memset` call, and the
+census says so). `census_gcc13.s` is GCC's assembly for it, whose `.text`
+and relocations match the object byte for byte, for machines without GCC
+13. `heather audit-obj` over the object, before and after:
+
+| | Lifted (encoder `refl` checked by the kernel) | Gray |
+|---|---|---|
+| Before D2c | 9 (`strlen`, `strnlen`, `memcmp`, `memchr`, `memscan`, `memweight`, `hweight64`, `gcd`, `count_byte`) | 30 |
+| After D2c | 18 (+ `strchr`, `strrchr`, `strspn`, `adler32`, `crc32_le_bits`, `jhash_mix`, `fnv1a`, `int_sqrt`, `rol32`) | 21 |
+
+Before D2c the first refusals ranked: an immediate or shift form (`83`,
+`c1`, `d1`, `d3`: 7 functions, six of them 32-bit), byte `test`/`cmp`
+between registers (`84`, `38`: 5), `imul r32, r/m32, imm32` (1), then
+the 66 prefix, word MOVZX, memory operands and LEA32 (2–3 each). The
+first two families and the IMUL are what D2c adds, with NEG and NOT (the
+bytes right after crc32's shift are `f7 da`), all register-direct, as
+x86_64.hthr's leaf-code (foreign) forms in GNU `as`'s encodings:
+
+- `Alu32RI8` / `Alu32RI32`: ADD, OR, AND, SUB, XOR, CMP of a 32-bit register
+  with a sign-extended imm8 (`83 /d ib`) or an imm32 (`81 /d id`, EAX
+  without REX in the accumulator form `05`/`0d`/…/`3d`);
+- `Shift32`: ROL, SHL, SHR, SAR of a 32-bit register by an imm8, by one
+  or by CL (`c1`/`d1`/`d3`), the count masked to five bits, flags left
+  undefined (an undefined flag is never read: `block_reads`);
+- `Unary32`: NOT and NEG (`f7 /2`, `/3`);
+- `Byte8RR`: CMP and TEST of two byte registers (`38 /r`, `84 /r`), and
+  `CmpR8I`, CMP of a byte register with an imm8 (`80 /7 ib`, `3c` for AL);
+- `Imul32RI`: `imul r32, r/m32, imm32` (`69 /r id`), its flags undefined.
+
+Each operand is a `Reg32`: `R32Low` (EAX–EDI, written without a REX, where
+a byte operand's codes 4–7 are AH–BH, `Reg32::byte`) or `R32Rex` (any
+register under a REX without W, where they are SPL–DIL), so the REX is part
+of the instruction and every form still has exactly one encoding.
+`canonical_bytes_unique` holds as before (from decoder completeness, which
+now covers the seven constructors, each in a declaration of its own), and
+`foreign_propose_complete` and `ordinary_form_complete` cover them, all
+with no axiom. Two changes to the decoders came with it. `decode_instruction`
+now hands bytes a D2c proposal accepts straight to the leaf-code decoder
+(`d2c_proposal`): the native decoders before it read such bytes' ModRM or
+immediate as their own fields and stall on symbolic bits, and none of them
+accepts these bytes (each native form's completeness says so). And the
+fetched-step decoder read *any* REX'd `c1 /r ib` as ROR (`RorRI32`, digit
+1); it now checks the digit, so `rol r32, imm8` under a REX is not stepped
+as a rotate right. (`foreign_step_complete` now asks only that the emitted
+forms pass the bytes by, a reduction to `None`, rather than equating two
+decoders by `refl`; that kept 256-case proofs inside the kernel's fuel.)
+`lift-obj` mirrors the forms (`R32`/`R32Pair`), the every-form GNU `as`
+function grows by 26 of them, and the round-trip unit test covers every
+register with and without REX. The function-IR inventory counts 46 forms.
+
+What stays gray, honestly, by first refusal (21): memory operands of the
+32/64-bit ALU and byte stores without REX (`k_csum_add32`, `k_sum_words`,
+`k_get_le32`, `k_strcpy`, `k_memcpy`, `k_memmove`, `k_max_array`,
+`k_add_u64`, `k_bsearch_u64`), a byte CMP with a memory operand in the
+`3a` direction (`k_strcmp`, `k_strncmp`), the 66 prefix (`k_crc16_bits`,
+`k_swab16`, `k_put_le16`), word MOVZX (`k_fletcher32`, `k_csum16`), LEA of
+a 32-bit register (`k_hex_to_bin`, `k_parse_u64`), REX.W `83`'s SUB form
+(`k_reverse_bytes`; `AddRI8`/`CmpRI8` are the only REX.W `83` forms),
+TZCNT (`k_find_first_bit`, which the census used to file under SSE: F3 is
+its prefix, not SSE's), and `k_memset`'s call to `memset` (a PLT32
+relocation and a stack frame). ADC/SBB, which `k_csum_add32` reaches next,
+and 32-bit LEA/CMOV are left out: no proposal is made for them, so they
+are refused by offset like any unmodelled byte. `audit_obj_census_of_gcc_leaf_routines`
+pins the nine new lifts, six of these refusals and the summary.
+
+**D3-loops, a walk tactic and a third loop (landed 2026-12-06).**
+`lib/std/arch/x86_64/x86_64_walk.hthr` is a Heather `Tac`: `walk_block`,
+`walk_taken`/`walk_falls`, `walk_ret` and `walk_by` prove a
+`site.Finishes(writes, from, pre, goal)` goal item by item. Each reads the
+item that starts at the goal's offset off the lifted program's term
+(`item_at`, x86_64_loop_runs.hthr, a label's offset computed by `Numeral`),
+picks its `Site::walk_*` lemma, and fills in what evaluation decides: the
+site, the offset, the item's instructions, operand or condition and target,
+the `FillsFit` side by `trivial`, the item found there and a jump's landing
+by `refl`. What a proof is about stays its author's: the predicate after a
+block, each step's proof, the predicate a JCC reads and why the state
+decides it, the frame at a RET. The term it builds is checked at the goal
+like any tactic's, so a wrong item, offset or lemma is a refusal at the
+`by`, not a hole.
+
+With it `crates/cli/tests/fixtures/lift_obj/c_strlen_mode1.hthr` proves
+the census's `k_strlen` (GCC peels the first test and walks a pointer:
+`cmp byte [rdi], 0; je; mov rax, rdi; L: add rax, 1; cmp byte [rax], 0;
+jne L; sub rax, rdi; ret; xor eax, eax; ret`): `c_strlen_returns`, entered
+with a NUL-terminated `xs` readable at RDI, returns `first_index(xs, 0)` in
+RAX, the callee-saved registers kept and memory untouched, and
+`c_strlen_refines` restates it as D0's `owned fn memchr8(xs, 0, len)`:
+strlen is memchr's verified core at the byte zero. No step names an item's
+position, offset or instructions (c_find_mode1.hthr names them all); the
+proof is the invariant RAX = RDI + i, one step lemma (`c_strlen_step`) and
+an induction on the bytes after RAX (`c_strlen_loop`). It checks with
+`--deny-axioms`, and `audit-obj --proofs` reports `k_strlen` in the census
+as **Proved drop-in** (`c_strlen_refines`). The negative control, GCC's code
+for a loop that stops at a newline (`cmp byte [rax], 10`), lifts and its
+encoder check holds; the proof is refused at `c_strlen_step` (the CMP's
+immediate is 10, not the 0 the predicate reads), and `audit-obj` keeps it
+at Lifted with the refusal (`lift_obj_mode1_third_loop_strlen_by_the_walk_tactic`).
+
+What this does not give yet. The walk reads items and fills offsets; it
+does not find invariants (still the author's, per layout, until D4), and it
+proves `Finishes` goals only, not a whole `Returns` contract on its own. A
+step whose predicate needs a JCC's arm ruled out still writes why. And the
+negative control is still refused structurally, not by a concrete run that
+differs.
+
 ---
 
 ## 7. Open Design Questions & Hard Boundaries

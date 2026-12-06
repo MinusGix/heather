@@ -95,6 +95,15 @@ fn Op32::defines(self op: Op32, defined: DefinedFlags) → DefinedFlags {
     }
 }
 
+// The flags an immediate operation defines: ADD, SUB and CMP all six, the
+// logical ones all but AF.
+fn ImmOp::defines(self op: ImmOp) → DefinedFlags {
+    match op {
+        ImmAdd => DefinedFlags::all(), ImmSub => DefinedFlags::all(), ImmCmp => DefinedFlags::all(),
+        ImmOr => DefinedFlags::but_af(), ImmAnd => DefinedFlags::but_af(), ImmXor => DefinedFlags::but_af(),
+    }
+}
+
 // The flags defined after an instruction, from those defined before
 // (`execute_normal_defines` holds it to the semantics).
 fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) → DefinedFlags {
@@ -118,6 +127,11 @@ fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) �
         TestRI32(_, _) => DefinedFlags::but_af(), Test32RI(_, _) => DefinedFlags::but_af(), TestRI8(_, _) => DefinedFlags::but_af(),
         ExtendRex(_, _, _, _) => defined, ExtendLow(_, _, _) => defined, Movsxd(_, _) => defined,
         Alu32Rex(op, _, _) => op.defines(defined), Nop(_) => defined,
+        Alu32RI8(op, _, _) => op.defines(), Alu32RI32(op, _, _) => op.defines(),
+        Shift32(_, _, _) => DefinedFlags::none(), Imul32RI(_, _) => DefinedFlags::none(),
+        Unary32(op, _) => match op { Not32 => defined, Neg32 => DefinedFlags::all() },
+        Byte8RR(op, _) => match op { Cmp8 => DefinedFlags::all(), Test8 => DefinedFlags::but_af() },
+        CmpR8I(_, _) => DefinedFlags::all(),
     }
 }
 
@@ -139,6 +153,9 @@ theorem execute_normal_defines<M>(instruction: Instruction, s: MachineState<M>):
         MovRI32Low(_, _) => refl, TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl,
         ExtendRex(_, _, _, _) => refl, ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl,
         Alu32Rex(op, _, _) => match op { _ => refl }, Nop(_) => refl,
+        Alu32RI8(op, _, _) => match op { _ => refl }, Alu32RI32(op, _, _) => match op { _ => refl },
+        Shift32(_, _, _) => refl, Imul32RI(_, _) => refl, Unary32(op, _) => match op { _ => refl },
+        Byte8RR(op, _) => match op { _ => refl }, CmpR8I(_, _) => refl,
     }
 }
 
@@ -225,6 +242,8 @@ theorem Instruction::reads_within(self instruction: Instruction, a, b: DefinedFl
         TestRI32(_, _) => λ r => r, Test32RI(_, _) => λ r => r, TestRI8(_, _) => λ r => r,
         ExtendRex(_, _, _, _) => λ r => r, ExtendLow(_, _, _) => λ r => r, Movsxd(_, _) => λ r => r,
         Alu32Rex(_, _, _) => λ r => r, Nop(_) => λ r => r,
+        Alu32RI8(_, _, _) => λ r => r, Alu32RI32(_, _, _) => λ r => r, Shift32(_, _, _) => λ r => r,
+        Unary32(_, _) => λ r => r, Byte8RR(_, _) => λ r => r, CmpR8I(_, _) => λ r => r, Imul32RI(_, _) => λ r => r,
     }
 }
 
@@ -264,6 +283,9 @@ theorem Instruction::defines_within(self instruction: Instruction, a, b: Defined
         Alu32Rex(op, _, _) => match op { Mov32 => w, Add32 => refl, Sub32 => refl, Cmp32 => refl, And32 => refl, Or32 => refl,
             Xor32 => refl, Test32 => refl },
         Nop(_) => w,
+        Alu32RI8(op, _, _) => match op { _ => refl }, Alu32RI32(op, _, _) => match op { _ => refl },
+        Shift32(_, _, _) => refl, Imul32RI(_, _) => refl, Unary32(op, _) => match op { Not32 => w, Neg32 => refl },
+        Byte8RR(op, _) => match op { _ => refl }, CmpR8I(_, _) => refl,
     }
 }
 

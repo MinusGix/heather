@@ -397,7 +397,45 @@ enum Ins {
     Alu32Rex(RrOp, u8, u8),
     /// A NOP of GNU `as`'s, by its length (1–11).
     Nop(u8),
+    // The register forms of stage D2c, from the census (x86_64's `ImmOp`,
+    // `Rot32Op`, `Unary32Op`, `Byte8Op` by their ModRM digits or opcodes).
+    /// 83 /digit ib on a 32-bit register: ADD, OR, AND, SUB, XOR, CMP.
+    Alu32RI8(u8, R32, u8),
+    /// 81 /digit id; EAX without REX in the accumulator form (05, 0D, …).
+    Alu32RI32(u8, R32, u32),
+    /// C1 / D1 / D3 /digit: ROL, SHL, SHR, SAR, by an imm8, one, or CL.
+    Shift32(u8, R32, Count),
+    /// NOT / NEG r32 (F7 /2, /3): neg, register.
+    Unary32(bool, R32),
+    /// CMP (38) / TEST (84) of two byte registers: test, operands.
+    Byte8RR(bool, R32Pair),
+    /// CMP r8, imm8: 80 /7 ib, 3C ib for AL without REX.
+    CmpR8I(R32, u8),
+    /// IMUL r32, r/m32, imm32 (69 /r id): operands (reg the destination).
+    Imul32RI(R32Pair, u32),
 }
+
+/// x86_64's `Reg32`: a register named without a REX (`R32Low`, 0–7, where a
+/// byte operand's 4–7 are AH–BH) or under one without W (`R32Rex`, 0–15).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct R32 { rex: bool, r: u8 }
+
+/// x86_64's `Regs32`: ModRM.rm and ModRM.reg, under one REX or none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct R32Pair { rex: bool, rm: u8, reg: u8 }
+
+/// A 32-bit shift's count: an imm8, one, or CL.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Count { Imm(u8), One, Cl }
+
+/// The `ImmOp` digits by name (2 and 3, ADC and SBB, are not modelled).
+const IMM_OP: [&str; 8] = ["ImmAdd", "ImmOr", "?", "?", "ImmAnd", "ImmSub", "ImmXor", "ImmCmp"];
+/// The `Rot32Op` digits (C1/D1/D3 /0, /4, /5, /7) by name.
+fn rot_name(d: u8) -> &'static str { match d { 0 => "Rol32", 4 => "Shl32", 5 => "Shr32", _ => "Sar32" } }
+/// `reg32_bytes`'s REX: the operand's, when it has one.
+fn rex_of(r: R32) -> Vec<u8> { if r.rex { vec![rex_plain(r.r, 0)] } else { vec![] } }
+/// `regs32_bytes`'s REX.
+fn rexes_of(p: R32Pair) -> Vec<u8> { if p.rex { vec![rex_plain(p.rm, p.reg)] } else { vec![] } }
 
 /// `LeaAddress`. An index of 4 (RSP) is no index.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -545,6 +583,18 @@ fn encode_ins(ins: Ins) -> Vec<u8> {
         // MOV r32, r32 to itself is MovSelf32 in 89 /r, so this form writes 8b /r.
         Ins::Alu32Rex(op, d, s) => vec![rex_plain(d, s), if op == RrOp::Mov && d == s { 0x8b } else { op.opcode() }, modrm(3, s, d)],
         Ins::Nop(n) => nop_bytes(n),
+        Ins::Alu32RI8(op, d, v) => rex_of(d).into_iter().chain([0x83, modrm(3, op, d.r), v]).collect(),
+        Ins::Alu32RI32(op, R32 { rex: false, r: 0 }, v) => [op << 3 | 5].into_iter().chain(le_bytes(v as u64, 4)).collect(),
+        Ins::Alu32RI32(op, d, v) => rex_of(d).into_iter().chain([0x81, modrm(3, op, d.r)]).chain(le_bytes(v as u64, 4)).collect(),
+        Ins::Shift32(op, d, count) => {
+            let body = match count { Count::Imm(v) => vec![0xc1, modrm(3, op, d.r), v], Count::One => vec![0xd1, modrm(3, op, d.r)], Count::Cl => vec![0xd3, modrm(3, op, d.r)] };
+            rex_of(d).into_iter().chain(body).collect()
+        }
+        Ins::Unary32(neg, d) => rex_of(d).into_iter().chain([0xf7, modrm(3, if neg { 3 } else { 2 }, d.r)]).collect(),
+        Ins::Byte8RR(test, p) => rexes_of(p).into_iter().chain([if test { 0x84 } else { 0x38 }, modrm(3, p.reg, p.rm)]).collect(),
+        Ins::CmpR8I(R32 { rex: false, r: 0 }, v) => vec![0x3c, v],
+        Ins::CmpR8I(l, v) => rex_of(l).into_iter().chain([0x80, modrm(3, 7, l.r), v]).collect(),
+        Ins::Imul32RI(p, v) => rexes_of(p).into_iter().chain([0x69, modrm(3, p.reg, p.rm)]).chain(le_bytes(v as u64, 4)).collect(),
     }
 }
 
@@ -664,7 +714,9 @@ pub(crate) fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
         (0x0f, Some(0x40..=0x4f)) => "CMOVcc of a width or operand the model lacks",
         (0x0f, Some(0xb6 | 0xb7 | 0xbe | 0xbf)) | (0x63, _) => "MOVZX/MOVSX/MOVSXD of a word, of a RIP-relative byte, or into a 64-bit register",
         (0x0f, Some(0x1f)) | (0x90, _) => "a NOP in an encoding GNU `as` does not write",
-        (0x38 | 0x80, _) => "a byte CMP of an operand the model lacks (RIP-relative, or AH–BH)",
+        (0x38 | 0x80, _) => "a byte CMP of a memory operand the model lacks (RIP-relative, or AH–BH)",
+        (0x3a | 0x84, _) => "a byte CMP/TEST with a memory operand the model lacks (3A /r, or 84 on memory)",
+        (0x01 | 0x03 | 0x29 | 0x2b | 0x39 | 0x3b | 0x85, _) if w => "a 64-bit ALU operation on a memory operand",
         (0x0f, Some(0x90..=0x9f)) => "SETcc of a condition the model lacks",
         (0x50..=0x57, _) => "PUSH",
         (0x58..=0x5f, _) => "POP",
@@ -796,6 +848,7 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             }
         }
     }
+    if let Some(item) = propose_d2c(rex, rest, w, rex_r, rex_b) { return Some(item); }
     rex?;
     if w {
         match op {
@@ -953,6 +1006,47 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
     }
 }
 
+/// The register forms of stage D2c (x86_64's `propose_d2c_plain` and
+/// `propose_d2c_rex`): 32-bit immediates, shifts and rotates, NOT/NEG, byte
+/// CMP/TEST and IMUL by an immediate, without REX or under one without W.
+/// What they leave out (ADC/SBB, LEA and CMOVcc of 32 bits, REX.W 83's
+/// other digits) stays gray.
+fn propose_d2c(rex: Option<u8>, rest: &[u8], w: bool, rex_r: u8, rex_b: u8) -> Option<Item> {
+    if w { return None; }
+    let op = *rest.first()?;
+    let m = rest.get(1).copied();
+    let imm32 = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(rest.get(at..at + 4)?.try_into().ok()?)) };
+    let ins = |i: Ins| Some(Item::Ins(i));
+    let has_rex = rex.is_some();
+    match op {
+        0x05 | 0x0d | 0x25 | 0x2d | 0x35 | 0x3d if !has_rex => ins(Ins::Alu32RI32(op >> 3, R32 { rex: false, r: 0 }, imm32(1)?)),
+        0x3c if !has_rex => ins(Ins::CmpR8I(R32 { rex: false, r: 0 }, *rest.get(1)?)),
+        0x83 | 0x81 | 0xc1 | 0xd1 | 0xd3 | 0xf7 | 0x80 => {
+            let m = m?;
+            if m >> 6 != 3 { return None; }
+            let digit = m >> 3 & 7;
+            let d = R32 { rex: has_rex, r: (m & 7) | rex_b };
+            match op {
+                0x83 if !matches!(digit, 2 | 3) => ins(Ins::Alu32RI8(digit, d, *rest.get(2)?)),
+                0x81 if !matches!(digit, 2 | 3) => ins(Ins::Alu32RI32(digit, d, imm32(2)?)),
+                0xc1 if matches!(digit, 0 | 4 | 5 | 7) => ins(Ins::Shift32(digit, d, Count::Imm(*rest.get(2)?))),
+                0xd1 if matches!(digit, 0 | 4 | 5 | 7) => ins(Ins::Shift32(digit, d, Count::One)),
+                0xd3 if matches!(digit, 0 | 4 | 5 | 7) => ins(Ins::Shift32(digit, d, Count::Cl)),
+                0xf7 if digit == 2 || digit == 3 => ins(Ins::Unary32(digit == 3, d)),
+                0x80 if digit == 7 => ins(Ins::CmpR8I(d, *rest.get(2)?)),
+                _ => None,
+            }
+        }
+        0x38 | 0x84 | 0x69 => {
+            let m = m?;
+            if m >> 6 != 3 { return None; }
+            let p = R32Pair { rex: has_rex, rm: (m & 7) | rex_b, reg: (m >> 3 & 7) | rex_r };
+            if op == 0x69 { ins(Ins::Imul32RI(p, imm32(2)?)) } else { ins(Ins::Byte8RR(op == 0x84, p)) }
+        }
+        _ => None,
+    }
+}
+
 /// GNU `as`'s NOPs, by length: `nop_bytes` read back.
 fn propose_nop(b: &[u8]) -> Option<u8> {
     let modrm_len = |m: u8| match m { 0x00 => Some(3), 0x40 => Some(4), 0x44 => Some(5), 0x80 => Some(7), 0x84 => Some(8), _ => None };
@@ -1107,7 +1201,10 @@ fn writes(ins: Ins) -> Vec<u8> {
         Ins::Rr(op, a, _) => if op.writes() { vec![a] } else { vec![] },
         Ins::CmpRI8(..) | Ins::CmpRI32(..) | Ins::Endbr64 | Ins::TestRI32(..) | Ins::Test32RI(..) | Ins::TestRI8(..) => vec![],
         Ins::Alu32(op, d, _) | Ins::Alu32Rex(op, d, _) => if op.writes() { vec![d] } else { vec![] },
-        Ins::Nop(_) => vec![],
+        Ins::Nop(_) | Ins::Byte8RR(..) | Ins::CmpR8I(..) => vec![],
+        Ins::Alu32RI8(op, d, _) | Ins::Alu32RI32(op, d, _) => if op == 7 { vec![] } else { vec![d.r] },
+        Ins::Shift32(_, d, _) | Ins::Unary32(_, d) => vec![d.r],
+        Ins::Imul32RI(p, _) => vec![p.reg],
         Ins::Lea(d, _) | Ins::Cmov(_, d, _) | Ins::MovRI32Low(d, _) | Ins::ExtendRex(_, _, d, _) | Ins::ExtendLow(_, d, _) | Ins::Movsxd(d, _) => vec![d],
         Ins::MulR(_) | Ins::DivR(_) => vec![0, 2],
         Ins::MovRI(d, _) | Ins::Set(_, d) | Ins::AddRI8(d, _) | Ins::AddRI32(d, _) | Ins::ShiftOne(_, d) | Ins::ShiftImm(_, d, _)
@@ -1156,10 +1253,23 @@ fn ins_text(ins: Ins) -> String {
         Ins::Movsxd(d, s) => format!("Movsxd({}, {})", gpr(d), gpr(s)),
         Ins::Alu32Rex(op, d, s) => format!("Alu32Rex({}, {}, {})", op32_name(op), gpr(d), gpr(s)),
         Ins::Nop(n) => format!("Nop(Nop{n})"),
+        Ins::Alu32RI8(op, d, v) => format!("Alu32RI8({}, {}, {})", IMM_OP[op as usize], r32_text(d), imm(v as u64)),
+        Ins::Alu32RI32(op, d, v) => format!("Alu32RI32({}, {}, {})", IMM_OP[op as usize], r32_text(d), imm(v as u64)),
+        Ins::Shift32(op, d, count) => format!("Shift32({}, {}, {})", rot_name(op), r32_text(d), match count {
+            Count::Imm(v) => format!("ByImm({})", imm(v as u64)), Count::One => "ByOne".into(), Count::Cl => "ByCl".into() }),
+        Ins::Unary32(neg, d) => format!("Unary32({}, {})", if neg { "Neg32" } else { "Not32" }, r32_text(d)),
+        Ins::Byte8RR(test, p) => format!("Byte8RR({}, {})", if test { "Test8" } else { "Cmp8" }, pair_text(p)),
+        Ins::CmpR8I(l, v) => format!("CmpR8I({}, {})", r32_text(l), imm(v as u64)),
+        Ins::Imul32RI(p, v) => format!("Imul32RI({}, {})", pair_text(p), imm(v as u64)),
     }
 }
 
 const GPR32: [&str; 8] = ["Eax", "Ecx", "Edx", "Ebx", "Esp", "Ebp", "Esi", "Edi"];
+
+fn r32_text(r: R32) -> String { if r.rex { format!("R32Rex({})", gpr(r.r)) } else { format!("R32Low({})", GPR32[r.r as usize]) } }
+fn pair_text(p: R32Pair) -> String {
+    if p.rex { format!("R32RexPair({}, {})", gpr(p.rm), gpr(p.reg)) } else { format!("R32LowPair({}, {})", GPR32[p.rm as usize], GPR32[p.reg as usize]) }
+}
 const SCALE: [&str; 4] = ["Times1", "Times2", "Times4", "Times8"];
 
 fn op32_name(op: RrOp) -> &'static str {
@@ -1473,6 +1583,21 @@ mod tests {
             if a < 8 { items.push(Item::Ins(Ins::MovRI32Low(a, 0xdead_beef))); }
         }
         for n in 1..=11 { items.push(Item::Ins(Ins::Nop(n))); }
+        // Stage D2c: every register under a REX, EAX–EDI without one.
+        for rex in [false, true] {
+            for a in 0..if rex { 16u8 } else { 8 } {
+                let d = R32 { rex, r: a };
+                for op in [0, 1, 4, 5, 6, 7] { items.extend([Item::Ins(Ins::Alu32RI8(op, d, 0x80)), Item::Ins(Ins::Alu32RI32(op, d, 0x1234_5678))]); }
+                for op in [0, 4, 5, 7] {
+                    items.extend([Item::Ins(Ins::Shift32(op, d, Count::Imm(3))), Item::Ins(Ins::Shift32(op, d, Count::One)), Item::Ins(Ins::Shift32(op, d, Count::Cl))]);
+                }
+                items.extend([Item::Ins(Ins::Unary32(false, d)), Item::Ins(Ins::Unary32(true, d)), Item::Ins(Ins::CmpR8I(d, 0x2f))]);
+                for b in 0..if rex { 16u8 } else { 8 } {
+                    let p = R32Pair { rex, rm: a, reg: b };
+                    items.extend([Item::Ins(Ins::Byte8RR(false, p)), Item::Ins(Ins::Byte8RR(true, p)), Item::Ins(Ins::Imul32RI(p, 0x0100_0193))]);
+                }
+            }
+        }
         for a in 0..16u8 {
             for b in 0..16u8 {
                 for op in RrOp::ALL {

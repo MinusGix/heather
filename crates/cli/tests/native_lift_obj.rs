@@ -218,6 +218,11 @@ const EVERY_FORM: &str = "    .text\n    .globl every\nevery:\n\
     {rex} ror $7, %ecx\n    imul %rdi, %rax\n    mul %rsi\n    div %rsi\n    shl %cl, %rax\n    sar %cl, %r12\n\
     movzbl (%rdi), %edx\n    movzbl 3(%rdi,%rsi), %eax\n    movsbl -1(%rdi), %r8d\n    movzbl 4096(%r12,%r13,8), %r15d\n\
     cmpb $0, (%rdi)\n    cmpb %dl, (%rax)\n    cmpb %sil, (%rdi,%rcx)\n    cmpb $7, 256(%r9,%r12,8)\n\
+    add $1, %eax\n    or $-1, %ecx\n    and $0x7f, %r9d\n    sub $3, %esi\n    xor $5, %edi\n    cmp $9, %r11d\n\
+    add $0x12345678, %eax\n    and $0xffff, %ecx\n    cmp $1000, %r8d\n    rol $3, %eax\n    shl $4, %r10d\n    shr %edx\n\
+    sar %cl, %esi\n    not %eax\n    neg %r12d\n    cmp %cl, %al\n    test %dl, %dl\n    cmp %ah, %bl\n    test %sil, %dil\n\
+    cmp %r9b, %r8b\n    cmp $0x2f, %al\n    cmp $9, %dl\n    cmp $9, %sil\n    cmp $9, %r10b\n\
+    imul $16777619, %eax, %eax\n    imul $1000, %r9d, %edx\n\
     sub %r8d, %eax\n    mov %eax, %r9d\n    add %r10d, %r11d\n    {load} mov %r12d, %r12d\n    xor %r15d, %r15d\n\
     .nops 1\n    .nops 2\n    .nops 3\n    .nops 4\n    .nops 5\n    .nops 6\n    .nops 7\n    .nops 8\n    .nops 9\n    .nops 10\n    .nops 11\n\
 1:\n    mov (%rdi), %rax\n    mov (%rsp), %rbx\n    mov (%r13), %rcx\n    movzbq (%rsi), %rdx\n    movzbq (%rbp), %r9\n\
@@ -742,6 +747,17 @@ fn audit_obj_census_of_gcc_leaf_routines() {
     assert!(r.contains("PROVED DROP-IN") && r.contains("c_strlen_refines"), "{r}");
     let r = row("strlen_buggy.o", "k_strlen");
     assert!(r.contains("LIFTED (bytes only)") && r.contains("proof `c_strlen_refines` refused by the kernel") && !r.contains("PROVED"), "{r}");
-    // CENSUS-PIN
+    // Stage D2c's forms lift nine more of the census (9 lifted before it);
+    // what they leave out stays gray, by its first refusal.
+    for symbol in ["k_strchr", "k_strrchr", "k_strspn", "k_adler32", "k_crc32_le_bits", "k_jhash_mix", "k_fnv1a", "k_int_sqrt", "k_rol32"] {
+        let r = row("census.o", symbol);
+        assert!(r.contains("LIFTED (bytes only)"), "{r}");
+    }
+    for (symbol, why) in [("k_crc16_bits", "an operand-size prefix"), ("k_reverse_bytes", "[48 83 ee 01"), ("k_find_first_bit", "POPCNT/TZCNT/LZCNT"),
+        ("k_memset", "R_X86_64_PLT32"), ("k_strcmp", "a byte CMP/TEST with a memory operand"), ("k_hex_to_bin", "LEA of an address")] {
+        let r = row("census.o", symbol);
+        assert!(r.contains("GRAY") && r.contains(why), "{r}");
+    }
+    assert!(said.contains("Summary: 1 proved drop-in, 18 lifted (bytes only), 21 gray"), "{said}");
     std::fs::remove_dir_all(dir).unwrap();
 }
