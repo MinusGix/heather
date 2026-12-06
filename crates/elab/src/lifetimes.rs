@@ -428,6 +428,10 @@ pub(crate) struct DynamicScope {
     /// How many `omega` certificates are currently being checked above this
     /// point: the nesting depth recorded in [`OmegaPhases`].
     pub(crate) omega_depth: Cell<usize>,
+    /// Set while an arithmetic search runs before, or as, its retry with
+    /// the squashed facts in scope opened (`Checking::open_squashed_retry`):
+    /// a search nested in either does not retry again.
+    pub(crate) squash_opening: Cell<bool>,
     /// The facts each Bool-guard round being checked above this point has
     /// read (`omega_cert::split_bool_guards`), one entry per round: the
     /// omegas inside a round do not read them again.
@@ -469,6 +473,7 @@ pub(crate) struct ScopeCells {
     by_quoting: Option<Rc<host::Quoting>>,
     host_leaves: Option<Rc<RefCell<host::Leaves>>>,
     omega_depth: usize,
+    squash_opening: bool,
     omega_settled_guards: Vec<Vec<String>>,
     omega_only: Option<Rc<crate::omega_cert::Narrowing>>,
     ring_depth: usize,
@@ -503,6 +508,7 @@ impl DynamicScope {
             by_quoting,
             host_leaves,
             omega_depth,
+            squash_opening,
             omega_settled_guards,
             omega_only,
             ring_depth,
@@ -522,6 +528,7 @@ impl DynamicScope {
             by_quoting: by_quoting.borrow().clone(),
             host_leaves: host_leaves.borrow().clone(),
             omega_depth: omega_depth.get(),
+            squash_opening: squash_opening.get(),
             omega_settled_guards: omega_settled_guards.borrow().clone(),
             omega_only: omega_only.borrow().clone(),
             ring_depth: ring_depth.get(),
@@ -542,6 +549,7 @@ impl DynamicScope {
         *self.by_quoting.borrow_mut() = cells.by_quoting;
         *self.host_leaves.borrow_mut() = cells.host_leaves;
         self.omega_depth.set(cells.omega_depth);
+        self.squash_opening.set(cells.squash_opening);
         *self.omega_settled_guards.borrow_mut() = cells.omega_settled_guards;
         *self.omega_only.borrow_mut() = cells.omega_only;
         self.ring_depth.set(cells.ring_depth);

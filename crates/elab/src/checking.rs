@@ -163,25 +163,13 @@ impl Checking<'_> {
         }
         let span = e.span;
         let Ok(Type::Squash { level: dst_level, ty: goal }) = self.whnf(cx, expected, span) else { return None };
-        // The first fact not yet released (`__unsq_h` names its release).
-        let mut seen = std::collections::HashSet::new();
-        // A fact bound by `let` (`let kept = h.kept;`, a loop state's
-        // field) is released as a parameter is.
-        let aliased: Vec<&str> = cx.aliases.iter().rev().map(|a| a.name.as_str()).collect();
-        let found = aliased.into_iter().chain(cx.names.iter().rev()).find_map(|name| {
-            if name.starts_with('#') || name.starts_with("__unsq_") || !seen.insert(name.clone()) {
-                return None;
-            }
-            let released = format!("__unsq_{name}");
-            if cx.names.iter().any(|n| *n == released) {
-                return None;
-            }
-            let (term, ty, _) = self.resolve_reading(cx, name, span).ok()?;
-            match self.whnf(cx, &ty, span).ok()? {
-                Type::Squash { level, ty: payload } => Some((released, term, level, payload)),
-                _ => None,
-            }
-        });
+        // The first fact not yet released (`__unsq_h` names its release): a
+        // local, a `let`-bound alias (`let kept = h.kept;`, a loop state's
+        // field), or a record's squashed field (`s.ok`).
+        let found = crate::omega_cert::squashed_fact_entries(self, cx)
+            .into_iter()
+            .next()
+            .map(|(released, term, level, payload)| (released, (*term).clone(), level, payload));
         let (released, scrut, src_level, payload) = found?;
         // Read through a call that steps to a local where it does not spell
         // (`s.len()` is `n`), as `bv_omega` reads a goal.
@@ -200,6 +188,93 @@ impl Checking<'_> {
             case: Rc::new(case),
             scrut: Rc::new(scrut),
         }))
+    }
+
+    /// An arithmetic search (`omega`, `omega(h, …)`, `bv_omega`) that
+    /// failed with squashed facts in scope, again with them opened
+    /// (docs/tactics/omega-design.md, "squashed facts"): at a goal `G` that
+    /// decides it is `Squash::recover(search)`, at `False` it is
+    /// `unsquash_empty(search)`, the inner search at `∥G∥` either way, which
+    /// [`Self::release_squashed_facts`] opens every squashed local, alias and
+    /// record field for (`s.ok: ∥Inv(…)∥`). `None` where nothing is squashed,
+    /// the goal is itself a squash (released already), or the retry fails
+    /// too; the first refusal then stands.
+    fn open_squashed_retry(&self, cx: &Cx, e: &Expr, expected: &Type, lvl: &Level) -> Option<Term> {
+        let span = e.span;
+        if crate::omega_cert::squashed_fact_entries(self, cx).is_empty() {
+            return None;
+        }
+        let goal = self.whnf(cx, expected, span).ok()?;
+        if matches!(goal, Type::Squash { .. }) {
+            return None;
+        }
+        let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark(), self.attempt.check_notes.borrow().len());
+        let opened = match goal {
+            Type::Empty { level } => {
+                let squashed = Type::Squash { level: level.clone(), ty: Rc::new(expected.clone()) };
+                self.elab_check(cx, e, &squashed, lvl).map(|q| Term::UnsquashEmpty { level, scrut: Rc::new(q) })
+            }
+            _ => {
+                let recover = Expr {
+                    kind: ExprKind::App {
+                        head: Box::new(Expr { kind: ExprKind::Var("bool::Squash::recover".to_string()), span }),
+                        args: vec![e.clone()],
+                        named: vec![],
+                        explicit: false,
+                        goal_oriented: false,
+                    },
+                    span,
+                };
+                if self.key_of("bool::Squash::recover").is_none() {
+                    return None;
+                }
+                self.elab_check(cx, &recover, expected, lvl)
+            }
+        };
+        match opened {
+            Ok(term) => Some(term),
+            Err(_) => {
+                self.pass.warnings.borrow_mut().truncate(mark.0);
+                self.attempt.goal_arena.rollback(mark.1);
+                self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                None
+            }
+        }
+    }
+
+    /// Is a squashed fact in reach of the search `e`: in scope, or among
+    /// `omega(h, …)`'s arguments?
+    fn squashed_in_reach(&self, cx: &Cx, e: &Expr) -> bool {
+        if !crate::omega_cert::squashed_fact_entries(self, cx).is_empty() {
+            return true;
+        }
+        let ExprKind::App { args, .. } = &e.kind else { return false };
+        self.probe(|| {
+            self.omega_fact_context(cx, args)
+                .is_ok_and(|(inner, _)| !crate::omega_cert::squashed_fact_entries(self, &inner).is_empty())
+        })
+    }
+
+    /// [`Self::open_squashed_retry`] for the search `e` as written:
+    /// `omega(h, …)`'s arguments are bound first, as the call binds them,
+    /// and the bare search `bare` retried among them.
+    fn open_squashed_retry_with_facts(&self, cx: &Cx, e: &Expr, bare: &Expr, expected: &Type, lvl: &Level) -> Option<Term> {
+        let ExprKind::App { args, .. } = &e.kind else {
+            return self.open_squashed_retry(cx, bare, expected, lvl);
+        };
+        let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark(), self.attempt.check_notes.borrow().len());
+        let Ok((inner, facts)) = self.omega_fact_context(cx, args) else {
+            return None;
+        };
+        match self.open_squashed_retry(&inner, bare, expected, lvl) {
+            Some(proof) => Some(statements::LetValue::discard_around(self.0, &inner, facts, proof, expected, lvl)),
+            None => {
+                self.pass.warnings.borrow_mut().truncate(mark.0);
+                self.attempt.goal_arena.rollback(mark.1);
+                self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                None
+            }
+        }
     }
 
     /// The closer `name` (`measure::CLOSER`) again where it was stuck with
@@ -589,6 +664,39 @@ impl Checking<'_> {
         }
         if let Some(released) = self.release_squashed_facts(cx, e, expected, lvl) {
             return released;
+        }
+        // An arithmetic search that fails with squashed facts in scope runs
+        // again with them opened ([`Self::open_squashed_retry`]). The first
+        // attempt is the search as written, so a proof that never needed a
+        // squash is unchanged; searches nested in either attempt do not
+        // retry on their own.
+        if !self.scope.squash_opening.get()
+            && let Some(bare) = squash_openable_search(e)
+            && !matches!(expected, Type::Squash { .. })
+        {
+            self.scope.squash_opening.set(true);
+            let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark(), self.attempt.check_notes.borrow().len());
+            let first = self.elab_check_skel_slots_written(cx, e, expected, lvl, hint, skel, capture_slots);
+            let out = match first {
+                Ok(t) => Ok(t),
+                Err(refusal) => {
+                    let opened = self.squashed_in_reach(cx, e).then(|| {
+                        self.pass.warnings.borrow_mut().truncate(mark.0);
+                        self.attempt.goal_arena.rollback(mark.1);
+                        self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                        self.open_squashed_retry_with_facts(cx, e, &bare, expected, lvl)
+                    });
+                    match opened {
+                        Some(Some(t)) => Ok(t),
+                        // Rolled back for a retry that failed too: the first
+                        // refusal again, with what it records.
+                        Some(None) => self.elab_check_skel_slots_written(cx, e, expected, lvl, hint, skel, capture_slots),
+                        None => Err(refusal),
+                    }
+                }
+            };
+            self.scope.squash_opening.set(false);
+            return out;
         }
         // A search at a goal that steps to a squash (a motive applied, as
         // in an `induct` arm) is the search at the squash.
@@ -2716,4 +2824,20 @@ enum Squashed {
     Whole(Term),
     /// Neither: the ordinary checking routes take it.
     Neither,
+}
+
+/// The bare search an arithmetic search `e` retries as with its squashed
+/// facts opened (`Checking::open_squashed_retry`): `omega` and `bv_omega`
+/// themselves, and `omega` for `omega(h, …)`, whose arguments are bound
+/// around it. `None` for anything else (`omega_only` keeps its narrowing).
+fn squash_openable_search(e: &Expr) -> Option<Expr> {
+    match &e.kind {
+        ExprKind::Var(v) if v == "omega" || v == "bv_omega" => Some(e.clone()),
+        ExprKind::App { head, named, explicit: false, goal_oriented: false, .. }
+            if named.is_empty() && matches!(&head.kind, ExprKind::Var(v) if v == "omega") =>
+        {
+            Some(Expr { kind: ExprKind::Var("omega".to_string()), span: e.span })
+        }
+        _ => None,
+    }
 }
