@@ -1,6 +1,6 @@
 # Native Compiler Architecture (Current State)
 
-Last updated: **2026-12-05** (`4e54e40fd`).
+Last updated: **2026-12-05** (`26f77c9e4`, post-Wave 5).
 
 A one-page map of Heather's **actual** native compilation pipelines today,
 replacing the need to piece together state across the 40 historical design
@@ -30,7 +30,7 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
    │  • First-class references (`Loc`), byte `Heap`, `Load`/`Store`/`Offset`    │
    │  • Heap allocation (`Alloc`), plain loops, general recursion, Linux `Sys`  │
    │  • One fuel-monotone `run`, one refinement relation `Refines(p, q)`        │
-   │  • Target home for the proved plan-replayer optimizer (in flight, #4)      │
+   │  • Proved plan-replayer optimizer (`bytes_level_replay/search`, PR #930)   │
    └────────────────────────────────────────────────────────────────────────────┘
                                      │
                  untrusted register planner (`bytes_level_plan.hthr`)
@@ -39,7 +39,7 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
                                      ▼
    ┌────────────────────────────────────────────────────────────────────────────┐
    │  x86-64 Machine Model & Contracts (`lib/std/arch/x86_64/`, `lib/std/os/`)  │
-   │  • 94 canonical GNU `as` forms (`x86_64.hthr`, `x86_64_asm.hthr`)          │
+   │  • 120+ canonical GNU `as` forms (`x86_64.hthr`, `x86_64_memory_operand`)  │
    │  • Unconditional `EndToEnd` certificate (`owned_spec.hthr`, `spec_closed`) │
    │  • `linux_x86_64_wp.hthr` + `elf64.hthr` + coinductive `CoTree`/`Eutt`     │
    └────────────────────────────────────────────────────────────────────────────┘
@@ -61,7 +61,7 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 | **Linked Rust exports (`owned fn`)** | `crates/linked/generated/OWNED.tsv`, `owned.rs` (`uf_find`, `uf_union`) | `owned fn` → `placement` → `bytes_level` → `EndToEnd` + closed-form `SpecTotal` (`spec_closed.hthr`); safe Rust wrappers emitted only when `<p>_pres_total` is kernel-checked. |
 | **Linked Rust exports (`runtime fn`)** | `crates/linked/generated/EXPORTS.tsv`, `exports.rs` (`sha256_*`, `sha512_*`, `scan_token`, `scan_tokens`, span helpers) | `runtime fn` → `FunctionIR` + plan-replayer optimizer → x86 `.s`. All 17 rows also translate and lower via `bytes_level_from_function_ir.hthr`. |
 | **Drop-in C `.o` replacements** | `examples/owned-native/dropin.hthr` (`memchr8`), `nested.hthr` (`sort_u64`), `crates/cli/tests/native_dropin.rs` | `compile-owned --asm` → GNU `as` → `.o` linked behind libc's `memchr` signature (20k differential tests + `qsort` comparison). |
-| **Foreign `.o` lifting & Mode 1 equivalence** | `crates/cli/src/lift_obj.rs`, `examples/owned-native/mode1.hthr`, `crates/cli/tests/native_lift_obj.rs` | Real Ubuntu default-flag `gcc -O2` leaves lifted & checked through `assemble` by `refl`; Mode 1 spec-in-the-middle equivalence (`max_u64`) + negative control. |
+| **Foreign `.o` lifting & Mode 1 equivalence** | `crates/cli/src/lift_obj.rs`, `examples/owned-native/{mode1,mode1_loop}.hthr`, `crates/cli/tests/native_lift_obj.rs` | Real Ubuntu default-flag `gcc -O2` leaves & byte-scan loops lifted & checked through `assemble` by `refl`; straight-line Mode 1 (`max_u64` via `by bv_decide()` + auto counterexample) and looping Mode 1 (`sum_bytes` via `x86_64_loop_runs.hthr`). |
 | **Imperative `owned fn` kernels & Linux ELF filters** | `examples/owned-native/{arith,filters,kernels,nested,records}.hthr` | Loops (`while`/`for`, auto-`decreases`), `xs[i]` auto-bounds, `/`/`%`, `.as_u8()` casts, flat enums, `match`, packed `List<Tok>`, `wc_c` / `cat` / `untab` static ELFs. |
 | **Legacy GNU tool corpus** | `lib/native/native_tools.hthr` (`cat`, `head`, `yes`, `echo`, `tr`, `wc`) | `Source` → `native_compile*` → static ELF (regression corpus from `hih-tools`). |
 
@@ -70,7 +70,7 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 ## 3. Settled Direction & Where to Read Deeper
 
 - **Single canonical IR (`bytes_level`):** Finish `translated_runs_as_old` (`issues/bytes-level-translation.md`) to retire `FunctionIR`'s separate lowering, move the proved plan-replayer optimizer onto `bytes_level` (`docs/native/optimizer-design.md`, `issues/bytes-level-passes.md`), and then simplify `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`).
-- **Dynamic allocation (`Fresh`):** Stages 1–4 landed (`List::replicate(n, 0u8)` → `Stmt::Fresh` → bytes-level `Alloc`); Stage 5 (grown-spans x86 contract + ELF `.bss` arena) is tracked in `issues/owned-io-fresh-buffers.md`.
+- **Dynamic allocation (`Fresh`):** Stages 1–4 + Stage 5 half 1 landed (`ArenaConsistent` prophecy, `AllocCode` bump x86 claim, `Allocs`/`ArenaRoom` threaded through lowering facts); remaining Stage 5 wiring (`OutOfArena` escape, `Alloc` emission, ELF `.bss` `--arena`, self-allocating filter) is tracked in `issues/owned-io-fresh-buffers.md`.
 - **Deep-dive living specs (authoritative):**
   - Principles: [`docs/compilation-vision.md`](../compilation-vision.md)
   - Ownership & 3-level stack: [`docs/language/ownership-design.md`](../language/ownership-design.md)
