@@ -39,6 +39,12 @@ Companion docs:
   lists cost about three single evaluations; an allocation's `Homes = Homes`
   ran out of memory, and whole `MachineState` equalities run out of fuel.
   Decide equality with a Bool function and state `same(a, b) = True`.
+  The same holds for two *decoders* of one input: `decode_step_form(b) =
+  foreign_step_of(foreign_form(b), b)` by `refl` cost a 256-case proof more
+  than 8× its fuel once the definitions behind both sides grew, while
+  `decode_emitted_step_form(b) = None` (one side, down to a constructor)
+  plus a lemma that rewrites by it fits easily (`step_form_passed`,
+  x86_64_step_forms.hthr).
 - **A computed value is shared only by closure identity.** Two textual
   copies are two evaluations, and so are two reads of one `let`: the
   value is one node at every read ([[elaborated-let-sharing-lost]]), but

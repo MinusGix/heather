@@ -81,6 +81,13 @@ fn Instruction::writes(self instruction: Instruction) → Option<Gpr> {
         Movsxd(destination, _) => Some(destination),
         Alu32Rex(op, destination, _) => match op { Cmp32 => None, Test32 => None, _ => Some(destination) },
         Nop(_) => None,
+        Alu32RI8(op, destination, _) => match op { ImmCmp => None, _ => Some(destination.gpr()) },
+        Alu32RI32(op, destination, _) => match op { ImmCmp => None, _ => Some(destination.gpr()) },
+        Shift32(_, destination, _) => Some(destination.gpr()),
+        Unary32(_, destination) => Some(destination.gpr()),
+        Byte8RR(_, _) => None,
+        CmpR8I(_, _) => None,
+        Imul32RI(operands, _) => Some(operands.reg().gpr()),
     }
 }
 
@@ -221,6 +228,36 @@ theorem execute_spares<M>(instruction: Instruction, s: MachineState<M>, query: G
             }
         },
         Nop(_) => λ _ => refl,
+        Alu32RI8(op, destination, immediate) => {
+            let left = low32(read_gpr(destination.gpr(), s.gprs));
+            match op {
+                ImmCmp => λ _ => refl,
+                ImmAdd => write_spares(destination.gpr(), query, widen32(ImmAdd.value(left, immediate.sign_extend(24))), s.gprs),
+                ImmOr => write_spares(destination.gpr(), query, widen32(ImmOr.value(left, immediate.sign_extend(24))), s.gprs),
+                ImmAnd => write_spares(destination.gpr(), query, widen32(ImmAnd.value(left, immediate.sign_extend(24))), s.gprs),
+                ImmSub => write_spares(destination.gpr(), query, widen32(ImmSub.value(left, immediate.sign_extend(24))), s.gprs),
+                ImmXor => write_spares(destination.gpr(), query, widen32(ImmXor.value(left, immediate.sign_extend(24))), s.gprs),
+            }
+        },
+        Alu32RI32(op, destination, immediate) => {
+            let left = low32(read_gpr(destination.gpr(), s.gprs));
+            match op {
+                ImmCmp => λ _ => refl,
+                ImmAdd => write_spares(destination.gpr(), query, widen32(ImmAdd.value(left, immediate)), s.gprs),
+                ImmOr => write_spares(destination.gpr(), query, widen32(ImmOr.value(left, immediate)), s.gprs),
+                ImmAnd => write_spares(destination.gpr(), query, widen32(ImmAnd.value(left, immediate)), s.gprs),
+                ImmSub => write_spares(destination.gpr(), query, widen32(ImmSub.value(left, immediate)), s.gprs),
+                ImmXor => write_spares(destination.gpr(), query, widen32(ImmXor.value(left, immediate)), s.gprs),
+            }
+        },
+        Shift32(op, destination, count) => write_spares(destination.gpr(), query,
+            widen32(op.by(low32(read_gpr(destination.gpr(), s.gprs)), count.of(s.gprs))), s.gprs),
+        Unary32(op, destination) => write_spares(destination.gpr(), query,
+            widen32(op.value(low32(read_gpr(destination.gpr(), s.gprs)))), s.gprs),
+        Byte8RR(_, _) => λ _ => refl,
+        CmpR8I(_, _) => λ _ => refl,
+        Imul32RI(operands, immediate) => write_spares(operands.reg().gpr(), query,
+            widen32(low32(read_gpr(operands.rm().gpr(), s.gprs)).mul(immediate)), s.gprs),
     }
 }
 

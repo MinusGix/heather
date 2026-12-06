@@ -621,7 +621,7 @@ fn owned_fresh_buffer_allocates_from_the_arena() {
     let dir = scratch("fresh");
     let echo = dir.join("echo_fresh");
     let stdout = compiled_in(FRESH, "echo_fresh", &["--elf", echo.to_str().unwrap()]);
-    assert!(stdout.contains("StartRunsDone"), "{stdout}");
+    assert!(stdout.contains("StartRunsDone") && stdout.contains("EndToEndArena"), "{stdout}");
     let certificate = dir.join("echo_fresh_certificate.hthr");
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
         .args(["check", "--deny-axioms", "-L", "lib/std", "-L", "lib", "-L", "examples/owned-native"])

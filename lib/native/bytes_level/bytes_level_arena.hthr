@@ -67,6 +67,78 @@ theorem arena_consistent_grows(spans: Spans, ar: Option<Arena>, h, later: Heap, 
 }
 
 // ---------------------------------------------------------------------------
+// The prophecy chosen
+
+// Span `first + k`'s address: the heap's blocks from the arena's first laid
+// end to end from where span `first` is.
+fn arena_chain(spans: Spans, a: Arena, h: Heap, k: Nat) → BitVec(64) {
+    match k {
+        Zero => spans.at(a.first),
+        Succ(m) => BitVec::ofNat(arena_chain(spans, a, h, m).toNat() + h.bytes(a.first + m).len()),
+    }
+}
+
+// The spans a run that ends at `h` is lent, chosen from `h`: below the
+// arena's first block the spans given; from it, each block where the one
+// before ends, as long as its bytes, written. Span `first`, where the bump
+// starts, and the arena itself are the given ones.
+fn Spans::prophesy(self spans: Spans, a: Arena, h: Heap) → Spans {
+    Spans(λ (n: Nat) => match a.first.leb(n) { True => arena_chain(spans, a, h, n - a.first), False => spans.at(n) },
+        λ (n: Nat) => match a.first.leb(n) { True => h.bytes(n).len(), False => spans.size(n) },
+        λ (n: Nat) => match a.first.leb(n) { True => True, False => spans.written(n) }, spans.arena)
+}
+
+theorem Spans::prophesy_at(self spans: Spans, a: Arena, h: Heap, k: Nat): (spans.prophesy(a, h)).at(a.first + k) = arena_chain(spans, a, h, k) {
+    let le: (a.first <= a.first + k) = { omega };
+    let back: (a.first + k - a.first = k) = { omega };
+    trans(cong_fn(λ (c: Bool) => match c { True => arena_chain(spans, a, h, a.first + k - a.first), False => spans.at(a.first + k) },
+        a.first.leb_true(a.first + k, le)), cong_fn(λ (x: Nat) => arena_chain(spans, a, h, x), back))
+}
+
+// Below the arena's first block the prophecy is the spans given.
+theorem Spans::prophesy_below(self spans: Spans, a: Arena, h: Heap, n: Nat, below: n < a.first):
+    ((spans.prophesy(a, h)).at(n) = spans.at(n)) ∧ (((spans.prophesy(a, h)).size(n) = spans.size(n)) ∧ ((spans.prophesy(a, h)).written(n) = spans.written(n))) {
+    let no = a.first.leb_false(n, below);
+    ⟨cong_fn(λ (c: Bool) => match c { True => arena_chain(spans, a, h, n - a.first), False => spans.at(n) }, no),
+     ⟨cong_fn(λ (c: Bool) => match c { True => h.bytes(n).len(), False => spans.size(n) }, no),
+      cong_fn(λ (c: Bool) => match c { True => True, False => spans.written(n) }, no)⟩⟩
+}
+
+// The prophecy chosen from a heap holds of it, wherever the heap's blocks
+// are fewer than the arena's spans before the bump word.
+theorem Spans::prophesy_consistent(self spans: Spans, a: Arena, h: Heap, room: h.blocks.len() < a.word): Consistent(spans.prophesy(a, h), a, h) {
+    λ b low short fits => {
+        let sp = spans.prophesy(a, h);
+        let eb: (a.first + (b - a.first) = b) = { omega };
+        let at_b: (sp.at(b) = arena_chain(spans, a, h, (b - a.first))) = j(eb, λ x _ => sp.at(x) = arena_chain(spans, a, h, (b - a.first)), spans.prophesy_at(a, h, (b - a.first)));
+        let en: (a.first + Succ((b - a.first)) = b + 1) = { omega };
+        let at_next: (sp.at(b + 1) = BitVec::ofNat(arena_chain(spans, a, h, b - a.first).toNat() + h.bytes(a.first + (b - a.first)).len())) =
+            j(en, λ x _ => sp.at(x) = arena_chain(spans, a, h, Succ((b - a.first))), spans.prophesy_at(a, h, Succ((b - a.first))));
+        let len_b: (h.bytes(a.first + (b - a.first)).len() = h.bytes(b).len()) = cong_fn(λ (x: Nat) => h.bytes(x).len(), eb);
+        let fits2: (arena_chain(spans, a, h, (b - a.first)).toNat() + h.bytes(b).len() <= a.end.toNat()) =
+            j(at_b, λ x _ => x.toNat() + h.bytes(b).len() <= a.end.toNat(), fits);
+        let top = BitVec::toNat_lt_pow(64, a.end);
+        let small: (arena_chain(spans, a, h, (b - a.first)).toNat() + h.bytes(a.first + (b - a.first)).len() < Nat::pow(2, 64)) = { omega(fits2, top, len_b) };
+        let val = BitVec::toNat_ofNat(64, arena_chain(spans, a, h, (b - a.first)).toNat() + h.bytes(a.first + (b - a.first)).len(), small);
+        let l: (sp.at(b + 1).toNat() = BitVec::ofNat(arena_chain(spans, a, h, b - a.first).toNat() + h.bytes(a.first + (b - a.first)).len(), n := 64).toNat()) =
+            cong_fn(λ (x: BitVec(64)) => x.toNat(), at_next);
+        let r: (sp.at(b).toNat() = arena_chain(spans, a, h, b - a.first).toNat()) = cong_fn(λ (x: BitVec(64)) => x.toNat(), at_b);
+        let step: (sp.at(b + 1).toNat() = sp.at(b).toNat() + h.bytes(b).len()) = { omega(l, r, val, len_b) };
+        let yes = sym(a.first.leb_true(b, low));
+        let size = j(yes, λ c _ => h.bytes(b).len() <= match c { True => h.bytes(b).len(), False => spans.size(b) }, Nat::le_refl(h.bytes(b).len()));
+        let written = j(yes, λ c _ => match c { True => True, False => spans.written(b) } = True, refl);
+        ⟨⟨{ omega }, step⟩, ⟨size, written⟩⟩
+    }
+}
+
+// So the arena's prophecy, with the spans' arena: chosen from the heap a run
+// ends at, it holds there, and the spans keep their arena.
+theorem Spans::prophesy_arena_consistent(self spans: Spans, a: Arena, has: spans.arena = Some(a), h: Heap, room: h.blocks.len() < a.word):
+    ArenaConsistent(spans.prophesy(a, h), (spans.prophesy(a, h)).arena, h) {
+    j(sym(has), λ o _ => ArenaConsistent(spans.prophesy(a, h), o, h), spans.prophesy_consistent(a, h, room))
+}
+
+// ---------------------------------------------------------------------------
 // Pointers stay in blocks the heap has
 
 theorem Heap::put_bounded(self h: Heap, written: Nat → Bool, loc: Loc, piece: Piece, after: Heap, put: h.put(written, loc, piece) = Some(after),
