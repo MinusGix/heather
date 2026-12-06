@@ -463,7 +463,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
         let guards: Vec<String> = c.guards.iter().map(|g| format!("[{}]", join(g))).collect();
         t.push_str(&format!("fn {p}_guards() → List<List<Nat>> {{ [{}] }}\nfn {p}_rooms() → List<Nat> {{ [{}] }}\n", guards.join(", "), join(&c.rooms)));
     }
-    t.push_str(&format!("\ntheorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}\n"));
+    t.push_str(&format!("\ntheorem {p}_placed(): owned_plans::placed_replayed(owned::place_program({p}_ds(), {p}_fs()), {p}_merge(), {p}_plans()) = Some({p}_q()) {{ refl }}\n"));
     for k in 0..n {
         let e = &s.emits[k];
         let (before, after) = (at(starts[k]), at(ends[k]));

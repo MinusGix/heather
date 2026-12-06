@@ -12,13 +12,17 @@
 //   results, a divide's operands), each word node adding the views it reads
 //   to answer the views of its output already read.
 // - Each node, walking a leaf as the replayer does (`Known::after`): a word
-//   node whose output is read nowhere goes; a load of the eight bytes just
+//   node whose output is read nowhere goes; a word node whose operands are
+//   constants the facts know becomes its constant (`Fold`); a load of the eight bytes just
 //   stored becomes the stored word; a word node a registered rule rewrites
 //   from the facts (`Matchable::found_at`, function_ir_match, over the facts
 //   as the nodes that wrote their words) becomes the rule's node; anything
 //   else is kept; a store a later store of its width at its place
 //   overwrites, with only word nodes between, goes. Each edit is the first
 //   the replayer's own check accepts.
+// - Rounds: the views read are computed again over the program the last
+//   round's plan gives, and the edits found again at them, so what a fold
+//   or a forward left unread goes too (`routine_rounds`).
 import bytes_level::{run, loop_run};
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
@@ -98,7 +102,7 @@ fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
 }
 
 fn routine_live(r: Routine) → Live {
-    shared(r.body.nodes(), λ nodes => Only(close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8)))
+    shared(r.body.nodes(), λ nodes => Live::indexed(close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8)))
 }
 
 // ---------------------------------------------------------------------------
@@ -122,8 +126,11 @@ fn rule_edits(matchables: List<Matchable>, node: Node, had: Walked) → List<Edi
 
 fn Instr::candidates(self instr: Instr, matchables: List<Matchable>, known: Known) → List<Edit> {
     match instr {
-        Compute(node) => Cons(Drop, rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
-        Load(_, _, _, _) => [Forward],
+        Compute(node) => Cons(Drop, match node {
+            Const(_, _, _) => rule_edits(matchables, node, facts_walked(known.after(instr).facts)),
+            _ => Cons(Fold, rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
+        }),
+        Load(_, _, _, _) => [Drop, Forward],
         _ => Nil,
     }
 }
@@ -178,8 +185,26 @@ fn Body::edits(self body: Body, table: List<Rule>, matchables: List<Matchable>, 
     }
 }
 
+fn routine_plan_at(table: List<Rule>, matchables: List<Matchable>, r: Routine, live: Live) → RoutinePlan { RoutinePlan(live, r.body.edits(table, matchables, live)) }
+
+// The plan at the views the last round's program reads: a node a fold or
+// a forward left unread is dropped in the next round. A round the replay
+// refuses ends the rounds at the one before.
+fn routine_rounds(table: List<Rule>, matchables: List<Matchable>, r: Routine, plan: RoutinePlan, fuel: Nat) → RoutinePlan {
+    match fuel {
+        Zero => plan,
+        Succ(more) => match replay_routine(table, r, plan) {
+            None => plan,
+            Some(r2) => shared(routine_plan_at(table, matchables, r, routine_live(r2)), λ next => match replay_routine(table, r, next) {
+                None => plan,
+                Some(_) => routine_rounds(table, matchables, r, next, more),
+            }),
+        },
+    }
+}
+
 fn routine_plan(table: List<Rule>, matchables: List<Matchable>, r: Routine) → RoutinePlan {
-    shared(routine_live(r), λ live => RoutinePlan(live, r.body.edits(table, matchables, live)))
+    routine_rounds(table, matchables, r, routine_plan_at(table, matchables, r, routine_live(r)), 3)
 }
 
 fn routines_plans(table: List<Rule>, matchables: List<Matchable>, routines: List<Routine>) → List<RoutinePlan> {
@@ -293,4 +318,51 @@ theorem search_with_accepted(table: List<Rule>, matchables: List<Matchable>, p: 
 
 theorem search_accepted(entries: List<RuleEntry>, p: Program): Exists<Program>(λ q => replay(rules_with(entries), p, search(entries, p)) = Some(q)) {
     search_with_accepted(rules_with(entries), search_matchables(entries), p)
+}
+
+// ---------------------------------------------------------------------------
+// Leaves merged
+
+// A body with each run of leaves in sequence as one leaf: placement writes
+// a node a leaf, and the replay's facts reach the end of a leaf, so a move
+// that reads an earlier node's fact needs the two in one leaf. It keeps
+// every node, so it is `Sim` at every view (`Body::merged_sim`).
+fn Body::merged(self body: Body) → Body {
+    match body {
+        Leaf(instrs) => Leaf(instrs),
+        Seq(first, rest) => seq_merge(first.merged(), rest.merged()),
+        Branch(condition, yes, no) => Branch(condition, yes.merged(), no.merged()),
+        Call(callee, arguments, results) => Call(callee, arguments, results),
+        Loop(inputs, parameters, inner, exit, next, outputs) => Loop(inputs, parameters, inner.merged(), exit, next, outputs),
+        Sys(call) => Sys(call),
+        Exit(status) => Exit(status),
+    }
+}
+
+fn Routine::merged(self r: Routine) → Routine { Routine(r.parameters, r.body.merged(), r.results) }
+
+fn routines_merged(routines: List<Routine>) → List<Routine> {
+    match routines { Nil => Nil, Cons(r, rest) => Cons(r.merged(), routines_merged(rest)) }
+}
+
+fn Program::merged(self p: Program) → Program { Program(routines_merged(p.routines)) }
+
+theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) {
+    match body {
+        Leaf(instrs) => Exists(instrs, ⟨refl, leaf_sim_same(All, instrs, instrs_closed_all(instrs))⟩),
+        Seq(first, rest) => Exists(first.merged(), Exists(rest.merged(), ⟨Inr(refl), ⟨first.merged_sim(), rest.merged_sim()⟩⟩)),
+        Branch(_, yes, no) => Exists(yes.merged(), Exists(no.merged(), ⟨refl, ⟨refl, ⟨yes.merged_sim(), no.merged_sim()⟩⟩⟩)),
+        Call(_, arguments, _) => ⟨refl, all_covers(word_views(arguments))⟩,
+        Loop(inputs, _, inner, _, next, _) => Exists(inner.merged(),
+            ⟨refl, ⟨all_covers(word_views(inputs)), ⟨refl, ⟨all_covers(word_views(next)), inner.merged_sim()⟩⟩⟩⟩),
+        Sys(call) => ⟨refl, all_covers(call.demands())⟩,
+        Exit(_) => ⟨refl, refl⟩,
+    }
+}
+
+theorem routines_merged_sim(routines: List<Routine>): RoutinesSim(routines, routines_merged(routines)) {
+    match routines {
+        Nil => trivial,
+        Cons(r, rest) => ⟨Exists(All, Exists(r.body.merged(), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.merged_sim()⟩⟩)), routines_merged_sim(rest)⟩,
+    }
 }

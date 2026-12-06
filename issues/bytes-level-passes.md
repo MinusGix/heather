@@ -5,7 +5,7 @@ labels: [native,function-ir,optimizer,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5: the optimizer's passes over the bytes level (`lib/native/bytes_level/`), each proved as one statement, `Refines(p, pass(p))`: every answer of the input is an answer of the output ([[bytes-level-language]]). There is no second meaning, no definedness side condition and no bridge between forms.
@@ -46,4 +46,24 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
   - `bytes_memory.hthr`: `put_plain_read`, `put_plain_twice`, `put_none_len`, `word_of_low8`, `low_bytes_len`.
   - Probes and controls: `lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr`. Each move runs to the same answer. The rule is refused where its premise fails and where the output is read at a second width. Forwarding is refused across an aliasing store or a copy. The dead store is kept where its bytes are read between, where the second store is narrower, and where it goes through another reference. `Drop` of a live node or of a store is refused.
   - Not yet: constant folding beyond what rules give; forwarding of narrower widths; facts kept across a dropped store; dead loads; passes over `Branch`/`Loop` bodies as a whole (facts reset per leaf); wiring `optimized` into the `owned fn` pipeline; the list of old FunctionIR passes not carried over.
+- 2026-12-06: The replayer is wired into `heather compile-owned`, on by default (`--no-optimize` writes the plan that keeps every node). Every certificate stays zero-axiom.
+  - Pipeline (`owned_plans.hthr`, `owned_optimized.hthr`, `crates/cli/src/owned.rs`): the probe reads the search's plan as numbers (`plans_numbers`), and the certificate writes it out as a literal, so the kernel checks `placed_replayed(place_program(..), merge, plans) = Some(q)` by `refl` and never runs the search. `owned_end_to_end_replayed` carries the composed `EndToEnd` across the replay (`RunsSame`, from `replay_with_sound`). An allocating function's arena certificate states `placed_replayed_runs_same` of its program instead. `crates/linked/generated/owned.rs` is regenerated with the optimizer on (`uf_union`'s stack peak 928 → 880 bytes, `uf_find`'s 600 → 584).
+  - Leaves merged before the search (`Program::merged`, `routines_merged_sim`), so a fact or a store survives across what were separate leaves. The arena lowering refuses an allocating program merged (`echo_fresh`), so `owned_base` keeps those unmerged. Why it refuses is not yet looked at.
+  - New moves, each with probes and controls in `bytes_level_replay_tests.hthr`:
+    - `Fold`, constant folding of a word node whose inputs are known constants, at a single read width.
+    - Narrow store-to-load forwarding at 1, 2 and 4 bytes (`narrow_load`, `low1_ext`/`low2_ext`/`low4_ext` by `bv_decide`), replaced by `Resize(8·bytes, 64, ..)`. Refused where the load is narrower than the store, or the value is read at another width.
+    - Dropping a dead load whose bytes a known store gives (`load_known`): a dead byte-store reload. A load whose success is not known is kept, since `Related(None, Some _)` is false: the new run must fail where the old one did.
+  - Replay cost: the facts are capped at 16 (`facts_kept`), and the live set is a Braun trie keyed by id (`ViewTable`, `Live::indexed`; its meaning is its lookups, so how it is built needs no proof). `lex_toks`'s replay fell from about 1.76M evaluator steps to under 1M, within the kernel's `refl` budget.
+  - Measured, `--no-optimize` → optimized, bytes of code / instructions:
 
+    | function | before | after |
+    |---|---|---|
+    | `lex_toks` (records) | 1277 / 290 | 1231 / 277 |
+    | `wc_c` (filters) | 1025 / 240 | 969 / 223 |
+    | `uf_union` | 451 / 110 | 439 / 106 |
+    | `sort_u64` (nested) | 461 / 108 | 461 / 108 |
+    | `memchr8` (dropin) | 134 / 31 | 134 / 31 |
+    | `uf_find` | 224 / 55 | 224 / 55 |
+
+    Narrow forwarding and dead reloads find nothing in these six: their loads follow branch or loop edges, not a store in the same leaf.
+  - Not yet: facts across `Branch`/`Loop` edges (branch facts, which the six need next); hoisting out of loops; the list of old FunctionIR passes not carried over.
