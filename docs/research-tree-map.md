@@ -38,7 +38,7 @@ natively.*
                                     (while/for, else if, +=/-=, !=, b'a', xs[i],
                                      /, %, .as_u8() casts, flat enums, match,
                                      uniform-width packed List<Tok>, closed-form linked exports)
-   ├── Dynamic Memory ──────────► Fresh Stage 5 (grown-spans x86 + ELF arena) ─► Growable Vec / arena handles ─► sort, tac, parsers
+   ├── Dynamic Memory ──────────► Fresh Stage 5 ✓ (arena x86 + ELF arena, `--arena`) ─► arena EndToEnd ─► Growable Vec / arena handles ─► sort, tac, parsers
    ├── Scratch & Layout ────────► Small stack arrays ([u64; N]) + mixed-width packed records + signed div / variable shift
    └── Pipeline Convergence ────► Unify runtime fn / FunctionIR onto bytes_level (one IR, one contract)
                                          │
@@ -52,13 +52,13 @@ natively.*
 ```
 
 ### Status Snapshot
-- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **4.5/5 stages done** (Stage 5 half 1 landed in PRs #925/#928/#931: `ArenaConsistent` prophecy, `AllocCode` bump x86 claim, and `Allocs`/`ArenaRoom` threaded through lowering facts). `bytes_level_from_function_ir.hthr` already translates and lowers all 17 `crates/linked` rows.
+- **Done:** `crates/linked` links zero-axiom Heather-compiled `sha256_*`/`sha512_*`, `scan_token`/`scan_tokens`, and `owned fn` `uf_find`/`uf_union` (`OWNED.tsv`, guarded by kernel-checked `<p>_pres_total`). `Fresh` is **5/5 stages done**: an allocating `owned fn` lowers at an arena (`Program::lower_arena`: the `Alloc` leaf's checked bump, the arena's exhaustion one spent stop with the stack's), is stated whole from the start code (`lower_started_arena_runs`, `StartRunsDone`), and `compile-owned --arena` writes its ELF with a zero-filled arena segment; `examples/owned-native/fresh.hthr`'s `echo_fresh` is certified, run, and exits 139 on a too-small arena. Open: the composed `EndToEnd` for it (`issues/owned-fresh-arena-end-to-end.md`). `bytes_level_from_function_ir.hthr` already translates and lowers all 17 `crates/linked` rows.
 - **Settled consolidation (2026-12-05, `docs/native/optimizer-design.md`):**
   - Converge onto **`bytes_level` as the single canonical IR** (finish `translated_runs_as_old`, retire `FunctionIR`'s separate buffer/lowering half, keep pure word nodes inside `Compute`).
   - **Proved plan-replayer on `bytes_level` (PR #930 landed):** zero-axiom `replay_with_sound` (`bytes_level_replay.hthr`, `bytes_level_agree.hthr`) with keep / dead-node drop / registered word rules / 8-byte forwarding / dead-store drop, baseline searcher with `search_accepted`, and `Heap::Apart` + `Heap::Same` congruence (`bytes_level_canonical.hthr`). Next: wire into `compile-owned` and widen moves (narrow forwarding, dead loads, cross-branch/LICM).
   - Clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`) after cutover.
 - **Next unlocks:**
-  - Finish `Fresh` Stage 5 (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission + 3-reg planner fit, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, self-allocating filter).
+  - The arena's composed `EndToEnd` (`issues/owned-fresh-arena-end-to-end.md`: the level-2 run choosing the prophecy's spans), then growable buffers over the arena.
   - Small stack arrays (`issues/owned-div-rem-and-stack-arrays.md` Part 2) + pure-`owned fn` crypto/checksum drop-in `.o`, and packed-record follow-ups (`issues/owned-packed-records-followups.md`).
   - Once `Fresh` Stage 5 + optimizer wiring land: **intricate verified high-performance data structures & algorithms** (pushing perf opportunities too error-prone to maintain unverified in C/Rust — surveyed in [`docs/surveys/verified-high-perf-data-structures-survey.md`](surveys/verified-high-perf-data-structures-survey.md)).
 
@@ -154,7 +154,7 @@ state or concrete counterexamples when stuck.*
 
 Work advancing **multiple** trees simultaneously right now:
 
-1. **Finish `Fresh` Stage 5** (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, certified self-allocating filter) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
+1. **`Fresh` Stage 5 landed** (`issues/owned-io-fresh-buffers.md`: arena escape, `Alloc` emission, the arena's bytes-level and start statements, ELF arena `--arena`, certified self-allocating `echo_fresh`); next the arena's composed `EndToEnd` (`issues/owned-fresh-arena-end-to-end.md`) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
 2. **Wire `bytes_level` proved optimizer into `compile-owned` + widen moves** (`bytes_level_replay.hthr` / `bytes_level_search.hthr`: narrow forwarding, dead loads, cross-branch/LICM hoisting, instruction-count measurements, plus `FunctionIR` cutover prep) — makes `bytes_level` a real optimizing backend for every `owned fn`.
 3. ✓ **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — landed: `x86_64_loop_runs.hthr`'s leaf layer (frame, RETs, decided JCCs, item-then-rest steps) proves GCC's rotated `first_index` meets `memchr8`; `heather audit-obj` reports Proved / Lifted (bytes only) / Gray with a census and the model's trust boundary. Next here: D4 invariant inference and loop counterexamples.
 4. **Small fixed stack arrays (`[u64; N]`/`[u8; N]`) + verified pure-`owned fn` crypto/checksum drop-in `.o`** (`issues/owned-div-rem-and-stack-arrays.md` Part 2) — stack scratch buffers for SHA-256 / CRC32 / parsers without heap allocation.
