@@ -1,0 +1,5 @@
+// The second module declaring a class `Cap` (see
+// `qualified_class_left_tests`). Tests, not library.
+import logic; import nat;
+
+class Cap<C> { room: C → Nat }

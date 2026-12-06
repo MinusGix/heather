@@ -280,6 +280,17 @@ The arms then keep the goal as written, and a proof uses the evidence
 against the function's equations (`f::unfold`, its branch equations),
 which is what a proof of a measured function's call does anyway.
 
+**A written convoy moves the goal's convoy** (2026-12-06,
+`issues/if-evidence-proof-by-cases.md`). Where the goal is left as written
+and the match is itself a convoy (`if h: P`, `match h: e`), a side of the
+goal's equation, or an argument of its relation, that unfolds to a convoy
+`Case(M, s, arms)(refl)` stuck on the test is moved as `split_all` moves
+one: its match to `z`, its `refl` to the written convoy's equation, the
+motive and arms it carries left at the test
+(`goal_combinators::convoy_motive`, `elab_convoy_dependent`). The arms then
+see the branch they picked, and a function whose `if h:` branch uses `h` is
+proved by casing the same test (`lib/_tests/lang/convoy_goal_tests.hthr`).
+
 **The other "elaborator accepts, kernel refuses".** An arm proved about the
 unspecialised goal where the goal *is* specialised
 (`issues/match-arm-accepted-against-unspecialised-goal.md`) is not the

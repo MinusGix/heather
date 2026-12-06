@@ -19,6 +19,7 @@ use crate::dispatch::Dictionaries;
 use crate::dispatch::Projections;
 use crate::resolve::Resolution;
 use crate::name_lookup::NameLookup;
+use crate::app_unify::AppUnify;
 
 /// The reading a `.name(…)` call has besides the class member
 /// (docs/language/classes/traits-receiver-dispatch-design.md §3, "another reading exists"):
@@ -111,7 +112,16 @@ impl Receivers<'_> {
             .filter(|(_, i)| i.params.len() == 1)
             .cloned()
             .collect();
-        if cands.is_empty() {
+        // Multi-parameter classes (`Lookup<C, K, V>`): the receiver fixes the
+        // first argument, and the instance found at it fixes the rest
+        // ([`AppUnify::conclusion_at_first`]). Kinded and indexed classes keep
+        // the refusal below: their remaining slots are not read off a head.
+        let multi: Vec<(String, Rc<traits::ClassInfo>)> = with_field
+            .iter()
+            .filter(|(_, i)| i.params.len() > 1 && i.valparams.is_empty() && !i.is_kinded())
+            .cloned()
+            .collect();
+        if cands.is_empty() && multi.is_empty() {
             // A multi-parameter class is refused *by name* rather than
             // mis-dispatched (§2.1): the receiver fixes the carrier and
             // nothing fixes the rest, and a goal with a meta in it is what
@@ -176,6 +186,66 @@ impl Receivers<'_> {
             match found {
                 Some(t) => hits.push((ind, goal, t, display, up)),
                 None => trace.extend(tr),
+            }
+        }
+        // A multi-parameter class member is the reading of last resort: a
+        // call with another reading (`List::has`, `AssocMap::Has`, which the
+        // class's instance at that type is usually built from) takes that,
+        // and a one-parameter class that answered is not raced either.
+        let multi: &[(String, Rc<traits::ClassInfo>)] = if other.is_none() && hits.is_empty() { &multi } else { &[] };
+        if cands.is_empty() && multi.is_empty() {
+            return Ok(None);
+        }
+        for (key, info) in multi {
+            let Some(ind) = self.types.inductive(key).cloned() else {
+                continue;
+            };
+            // Scope first, as layer 2 orders it: a dictionary binder of this
+            // class whose first argument is the receiver's type is complete.
+            let mut scoped = false;
+            for d in cx.dicts.iter_inner() {
+                if self.key_of(&d.class).as_deref() != Some(key.as_str()) {
+                    continue;
+                }
+                let Ok((dc, dlvl)) = self.elab_ty(cx, &d.carrier) else {
+                    continue;
+                };
+                if dlvl != rlvl || !self.conv_types(cx, &dc, &rty, &rlvl) {
+                    continue;
+                }
+                let Ok((dict, goal, _)) = self.resolve_reading(cx, &d.name, span) else {
+                    continue;
+                };
+                let display = self.display_type(cx, &goal);
+                tried.push(display.clone());
+                hits.push((ind.clone(), goal, dict, display, None));
+                scoped = true;
+                break;
+            }
+            if scoped {
+                continue;
+            }
+            let mut goals: Vec<(Type, heather_kernel::level::Level)> = Vec::new();
+            for (g, _, _) in self.traits.candidates(key, None) {
+                if let Some(goal) = AppUnify(self).conclusion_at_first(cx, &g, &ind, &rty, &rlvl, span)
+                    && !goals.contains(&goal)
+                {
+                    goals.push(goal);
+                }
+            }
+            if goals.is_empty() {
+                tried.push(format!("{}<{carrier}, …>", info.name));
+                continue;
+            }
+            for (goal, glvl) in goals {
+                let display = self.display_type(cx, &goal);
+                tried.push(display.clone());
+                let mut tr = Vec::new();
+                let mut up = None;
+                match Resolution(self).resolve_goal_from(cx, &goal, &glvl, &display, None, span, &mut tr, &mut up) {
+                    Some(t) => hits.push((ind.clone(), goal, t, display, up)),
+                    None => trace.extend(tr),
+                }
             }
         }
         if hits.len() > 1 {
@@ -515,14 +585,39 @@ impl Receivers<'_> {
                 let Type::Pi { dom: cdom, .. } = &**field_ty else {
                     return false;
                 };
-                **gdom == **cdom
+                self.same_carrier(gdom, cdom)
             }
             None => self
                 .declared_field_carrier(inst, n, idx)
                 .is_some_and(|cdom| {
-                    **gdom == cdom
+                    self.same_carrier(gdom, &cdom)
                 }),
         }
+    }
+
+    /// `g`'s subject domain and the field's carrier, as spelled — or, failing
+    /// that, as the same code once every generated type reference in either
+    /// is read back to the registry's inline copy and the carrier's quoted
+    /// formers are decoded. An instance head is respelled to a reference only
+    /// where the emission chokepoint matched the record's lowering against
+    /// it, and a record with a squashed field (`fit: ∥…∥`) is not matched
+    /// there, so its head keeps the inline Σ (with its own fields' types as
+    /// references) while `g` names the record. Both are then the one pattern
+    /// in the one set of binders, spelled through the record's code function
+    /// on one side and inline on the other, and the two solvers still meet
+    /// one equation. A respelling by anything but a generated code (an
+    /// alias) is not read through, and keeps the error.
+    fn same_carrier(&self, gdom: &Type, cdom: &Type) -> bool {
+        if gdom == cdom {
+            return true;
+        }
+        let inline = |t: &Type| {
+            let t = crate::inductive::decode_deep(t).unwrap_or_else(|| t.clone());
+            let t = crate::gendefs::GeneratedDefs(self).unspell_ty_deep(&t).unwrap_or(t);
+            crate::code::code_of(&t)
+        };
+        let g = inline(gdom);
+        g.is_some() && g == inline(cdom)
     }
 
     /// The subject domain of field `idx` as the instance's declared type

@@ -1,0 +1,37 @@
+// `omega`, `bv_omega` and `cs_grind` open squashed hypotheses
+// (`h: ∥P∥`) when the goal can take the opened proof back out: a decidable
+// relation (through `Squash::recover`), `False` (through `unsquash_empty`),
+// or itself a squash. Hypotheses in scope, record fields (`s.ok`) and
+// explicit arguments (`omega(s.ok, inside)`) alike. Tests, not library.
+import logic; import bool; import nat; import list; import bitvec; import tactics;
+
+record Inv(dense: List<Nat>, n: u64) { fits: n.toNat() <= dense.len() }
+
+record Sparse { dense: List<Nat>, n: u64, ok: ∥Inv(dense, n)∥ }
+
+// In scope: a squashed bound and a squashed record invariant.
+theorem in_scope(s: Sparse, i: Nat, inside: ∥i < s.n.toNat()∥): i < s.dense.len() { omega }
+
+// Passed explicitly, field and all.
+theorem passed(s: Sparse, i: Nat, inside: ∥i < s.n.toNat()∥): i < s.dense.len() { omega(s.ok, inside) }
+
+// `False` from squashed contradictions.
+theorem to_false(a: Nat, h: ∥a < 2∥, k: ∥3 <= a∥): False { omega }
+
+// A `≠` and `=` goal.
+theorem to_ne(a: Nat, h: ∥a < 2∥): a ≠ 5 { omega }
+theorem to_eq(a: Nat, h: ∥a <= 0∥): a = 0 { omega }
+
+// A squashed goal still opens them.
+theorem to_squash(a: Nat, h: ∥a < 2∥): ∥a < 3∥ { omega }
+
+// Words: `bv_omega` reads the opened bound.
+theorem words(x, y: u64, h: ∥x < y∥): x.toNat() < y.toNat() { bv_omega }
+theorem words_field(s: Sparse, i: u64, inside: ∥i < s.n∥): i.toNat() < s.dense.len() { bv_omega }
+
+// `cs_grind` too.
+theorem grind_open(s: Sparse, i: Nat, inside: ∥i < s.n.toNat()∥): i < s.dense.len() { by cs_grind() }
+
+// Negative control: a squash that does not bear on the goal leaves it stuck.
+// expect-error: got stuck
+theorem unrelated(a, b: Nat, h: ∥a < 2∥): b < 2 { omega }

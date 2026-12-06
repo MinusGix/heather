@@ -85,6 +85,13 @@ pub(crate) trait StructuralTypeElab {
     fn type_endpoint_infers_by_fallback(&self, _cx: &Cx, _expression: &Expr) -> bool {
         false
     }
+    /// Whether this endpoint infers at `bool::Bool`: the other endpoint, a
+    /// relation (`(a < b) = True`), is then checked at `Bool` and read as
+    /// its decision rather than inferred as a proposition. Probed in
+    /// isolation, as [`Self::type_endpoint_can_anchor`] is.
+    fn type_endpoint_is_bool(&self, _cx: &Cx, _expression: &Expr) -> bool {
+        false
+    }
     fn check_type_endpoint(
         &self,
         cx: &Cx,
@@ -402,7 +409,17 @@ impl<'a> ExprElab<'a> {
                     && elab.type_endpoint_can_anchor(cx, rhs)
                     && !(expression_needs_numeral_carrier(rhs, |leaf| !elab.type_endpoint_can_anchor(cx, leaf))
                         && elab.type_endpoint_infers_by_fallback(cx, lhs));
-                let flexible = numeral_flexible || checking_flexible;
+                // A relation beside a `Bool` (`(a < b) = True`) is its
+                // decision, as it is in any other `Bool` position: the `Bool`
+                // endpoint goes first so the relation is checked at it. A
+                // relation beside a relation (`(n == n) = (n = n)`) is an
+                // equation of propositions and keeps the written order.
+                let decided_flexible = !numeral_flexible
+                    && !checking_flexible
+                    && heather_syntax::is_relation(lhs)
+                    && !heather_syntax::is_relation(rhs)
+                    && elab.type_endpoint_is_bool(cx, rhs);
+                let flexible = numeral_flexible || checking_flexible || decided_flexible;
                 let (lhs_t, rhs_t, endpoint_ty, level) = if flexible {
                     let (rhs_t, endpoint_ty, level) = elab.infer_type_endpoint(cx, rhs)?;
                     let lhs_t = elab.check_type_endpoint(cx, lhs, &endpoint_ty, &level)?;

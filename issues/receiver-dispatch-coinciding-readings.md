@@ -4,7 +4,7 @@ status: closed
 labels: [frontend,elaboration,traits,ergonomics]
 code: crates/elab/src/dispatch/receiver.rs:165 @ ab5f21a
 created: 2026-09-22
-updated: 2026-09-23
+updated: 2026-12-06
 ---
 
 Receiver dispatch refuses `n.le_dec(m)` in any module that sees both
@@ -94,3 +94,4 @@ beside its kit, is [[package-order-independence]]; this fix does not wait on it.
   Residue: dropping the qualified spellings rule 2 forced in `lib/std` belongs
   to the namespacing refactor in progress.
 - 2026-09-23: Merged with the intro-by-type / app@ line: a class dictionary is now emitted as an unannotated `pair@` spine, and its field applications as `app@`. `field_is_global` reads both through `spelling::pair_of`/`app_spine`. A `pair@` layer writes no field carrier, so for a generic instance the one-equation test reads the carrier off the instance's declared type: unfold it to its record Σ under the n type binders, walk to entry idx+1, strengthen past the earlier entries, and take the field's Π domain (`declared_field_carrier`). Any other shape keeps the rule-2 error. Without this, `Nat::le_refl`/`le_dec` in int.hthr and a_generic_instance_coincides_at_an_open_carrier were refused on the merge. New negative control: a_generic_instance_with_a_respelled_subject_domain_still_refuses (subject domain `LL(A)`, convertible to the carrier but not the same pattern).
+- 2026-12-06: A generic record with a squashed field (`record BoundedList<A> { …, contents: List<A>, fit: ∥contents.len() <= capacity∥ }`) was refused as two readings (`xs.len()` beside `Len<BoundedList<V>>`). The emission chokepoint's `instance_match` does not read a quoted `El ⌜∥…∥⌝` as its `∥…∥` template (the elaborator's one-step decode has no squash arm), so the instance head keeps the record's inline Σ, with its fields' own types as references, while `g`'s subject domain is the reference `BoundedList<A>`: the syntactic carrier test failed. `field_is_global` now also accepts the two as one code once every generated type reference in both is read back to the registry's inline copy and the carrier's quoted formers are decoded (`same_carrier`): one pattern in one set of binders, so still one equation; an alias's respelling is not read through. Teaching `instance_match` the squash step instead respelled every squash-carrying record (loop states among them), and `omega` then refused loop measures (`loop_auto_decreases_tests`); the shared decode's deep form also feeds emitted annotations and broke `known` on an owned `while` invariant. `collection_api_tests.hthr` writes `xs.len()` / `xs.cap()` on `BoundedList<Nat>` again. Probe: `bag_measure` in `lib/_tests/lang/receiver_coincidence_tests.hthr`.

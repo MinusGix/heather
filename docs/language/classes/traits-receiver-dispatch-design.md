@@ -66,12 +66,20 @@ goal is the same type the writer would have got by writing `Monoid<Rat>` — no
 surface round-trip, and an **open** carrier (a type parameter, whose kernel
 type is a `cx.tyvars` entry) needs no special case.
 
-The narrowing this exposes: only a class with **exactly one** type parameter
-participates in dispatch. A second parameter has nothing to be built from —
-the receiver fixes the carrier and nothing fixes the rest — and a goal with a
-meta in it is precisely what layer 2 §4 refuses to resolve. Multi-parameter
-classes are skipped by name (§4, rule 7); their members are reached by the
-explicit projection, which is what they were reached by before this round.
+A class with **more than one** type parameter (`Lookup<C, K, V>`) has
+nothing in the receiver to build its other arguments from, and a goal with a
+meta in it is what layer 2 §4 refuses to resolve. So its goal is not built
+from the receiver but **read off an instance** (amended 2026-12-06): a
+`requires` binder of the class in scope whose first argument is the
+receiver's type answers outright (scope beats registry, as in layer 2);
+otherwise each registered instance's conclusion, its parameters as slots, is
+unified at its *first* class argument against the receiver's type
+(`AppUnify::conclusion_at_first`), and a conclusion every slot of which that
+fixes is a closed goal handed to ordinary resolution. The carrier thus
+determines the remaining arguments the way a functional dependency would;
+two instances at one carrier with different remaining arguments both hit and
+meet rule 3's ambiguity. Indexed and kinded multi-parameter classes keep the
+refusal by name (§4, rule 7).
 
 ### 2.2 The emitted term is the projection, not the member global
 
@@ -230,13 +238,16 @@ Deterministic, no priorities, decided before implementing.
 6. **Modules.** Candidate classes are those a reference here would resolve to
    (`key_of`), so an unimported module's class never captures a call and two
    visible classes of one name disqualify each other exactly as a written
-   reference would be ambiguous. Instances are the registry's business and
+   reference would be ambiguous — unless each is reachable by its qualified
+   name (`collection_api::Cap`), which is how their instances are written
+   (`instance collection_api::Cap<T>`, amended 2026-12-06). Instances are the registry's business and
    inherit layer 1 §4.1's regime unchanged; dispatch adds no visibility rule of
    its own.
 7. **Two shape narrowings, refused by name rather than guessed.** Dispatch
    needs a call (`x.op` with no parentheses stays "a bare `p.f` is never a
    method call", `docs/language/surface-records.md` §4.2), and it needs a
-   single-parameter class (§2.1). A member of a multi-parameter class says so —
+   an instance at the receiver for a multi-parameter class (§2.1). A member
+   of an indexed or kinded multi-parameter class says so —
    the class named, the projection spelled — rather than falling out as an
    unbound name; under rule 5 it says it only when there is no other reading.
 
@@ -325,11 +336,12 @@ this round is not it.
 
 ## 8. Residue, with owners
 
-- **Multi-parameter classes are not dispatchable** (§2.1) — `issues/traits.md`.
-  The goal built from the receiver alone has metas in the non-carrier
-  positions, which layer 2 §4 declines to resolve on purpose. It wants the same
-  nested-resolution world that layer 2 §10 already owns for modes, and should
-  land with it rather than beside it.
+- **Multi-parameter classes dispatch only through an instance at the
+  receiver** (§2.1). Arguments the instance's conclusion leaves open (an
+  instance generic in a parameter its carrier does not mention) are not
+  inferred from the call's other arguments; that wants the nested-resolution
+  world layer 2 §10 owns for modes. Indexed and kinded multi-parameter
+  classes are still refused by name.
 - **A class field has no `self`** — `issues/traits.md`. The receiver is always
   the field's first explicit argument (§3), because a field is a *type* and has
   no `ParamMeta` to mark. A class whose member wants the carrier elsewhere
