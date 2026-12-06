@@ -250,6 +250,9 @@ fn Instruction::written(self instruction: Instruction) → Written {
         DivR(_) => RaxRdxAndStatus,
         // A shift by CL writes the flags at a nonzero count.
         ShiftCl(_, _) => RegisterAndStatus,
+        // TZCNT, LZCNT and POPCNT write their destination and every flag
+        // (the model leaves them undefined).
+        BitCount(_, _, _) => RegisterAndStatus,
         // CET's branch-target marker: a no-op where indirect branch tracking is off.
         Endbr64 => Nothing,
         // An address computation, a conditional move, a constant and the
