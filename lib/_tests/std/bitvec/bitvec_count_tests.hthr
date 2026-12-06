@@ -45,3 +45,4 @@ theorem ctz_bound(x: u64): x.ctz().toNat() <= 64 {
 }
 theorem ctz_full_is_zero(x: u64, all: x.trailing_zeros() = 64): x = BitVec::zero() { BitVec::eq_zero_of_trailing_zeros(64, x, all) }
 theorem lowest_bit_set(x: u64, some: x.trailing_zeros() < 64): x.bit_at(x.trailing_zeros()) = True { BitVec::bit_at_trailing_zeros(64, x, some) }
+theorem widened_ctz_full(): w(0).resize(64).add(BitVec::ofNat(Nat::pow(2, 64))).ctz().resize(64) = w(64) { refl }

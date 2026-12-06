@@ -510,3 +510,26 @@ theorem BitVec::clz_resize(b, m: Nat, fits: b <= m, x: BitVec(b)):
             trans(BitVec::resize_ofNat_narrow(b, m, (m - l) - (m - b), fits),
                 cong_fn(λ (c: Nat) => BitVec::ofNat(c, n := b), same))))
 }
+
+// At the full width the marker is past the word and wraps to zero, so the
+// marked count is the word's own.
+theorem BitVec::ctz_resize_marked_full(m: Nat, x: BitVec(m)):
+    (((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, m)))).ctz()).resize(m) = x.ctz()
+{
+    let a = x.resize(m);
+    let gone: (a.add(BitVec::ofNat(Nat::pow(2, m))) = x) =
+        trans(cong_fn(λ (z: BitVec(m)) => a.add(z), BitVec::ofNat_pow_two(m)),
+            trans(BitVec::add_ofNat_r(m, a, 0), trans(BitVec::ofNat_toNat(m, a), BitVec::resize_self(m, x))));
+    trans(BitVec::resize_self(m, (a.add(BitVec::ofNat(Nat::pow(2, m)))).ctz()), cong_fn(λ (z: BitVec(m)) => z.ctz(), gone))
+}
+
+// The marked count at any width that fits, the full one included.
+theorem BitVec::ctz_resize_marked_le(b, m: Nat, fits: b <= m, x: BitVec(b)):
+    (((x.resize(m)).add(BitVec::ofNat(Nat::pow(2, b)))).ctz()).resize(b) = x.ctz()
+{
+    match b.eq_dec(m) {
+        Inl(e) => j(sym(e), λ c _ => (y: BitVec(c)) → (((y.resize(m)).add(BitVec::ofNat(Nat::pow(2, c)))).ctz()).resize(c) = y.ctz(),
+            λ y => BitVec::ctz_resize_marked_full(m, y))(x),
+        Inr(ne) => BitVec::ctz_resize_marked(b, m, { omega(fits, ne) }, x),
+    }
+}

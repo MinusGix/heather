@@ -20,6 +20,7 @@ import bitvec_resize;
 import bitvec_div;
 import bitvec_div_resize;
 import bitvec_zero_mask;
+import bitvec_count;
 import span_set;
 import store;
 import atom;
@@ -613,6 +614,9 @@ fn Prim::wide(self op: Prim, bits: Nat, x, y: BitVec(64)) → BitVec(64) {
         PAnd => Width::op(WBits(64), op, x, y), POr => Width::op(WBits(64), op, x, y), PXor => Width::op(WBits(64), op, x, y),
         PShl(_) => Width::op(WBits(64), op, x, y), PShr(_) => Width::op(WBits(64), op, x, y),
         PUDiv => Width::op(WBits(64), op, x, y), PURem => Width::op(WBits(64), op, x, y),
+        PCtz => x.add(BitVec::ofNat(Nat::pow(2, bits))).ctz(),
+        PClz => x.clz().sub(BitVec::ofNat(64 - bits)),
+        PPopcount => Width::op(WBits(64), op, x, y),
     }
 }
 
@@ -643,6 +647,9 @@ theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b
         },
         PUDiv => BitVec::resize_udiv(b, 64, fits, x, y),
         PURem => BitVec::resize_urem(b, 64, fits, x, y),
+        PCtz => BitVec::ctz_resize_marked_le(b, 64, fits, x),
+        PClz => BitVec::clz_resize(b, 64, fits, x),
+        PPopcount => BitVec::popcount_resize(b, 64, fits, x),
     }
 }
 
@@ -651,7 +658,7 @@ theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b
 // the node alone.
 fn Prim::divides(self op: Prim) → Bool {
     match op { PUDiv => True, PURem => True, PAdd => False, PSub => False, PMul => False, PAnd => False, POr => False, PXor => False,
-        PShl(_) => False, PShr(_) => False, PRotr(_) => False }
+        PShl(_) => False, PShr(_) => False, PRotr(_) => False, PCtz => False, PClz => False, PPopcount => False }
 }
 
 // An operation's 64-bit node: its output the operation on its operands.
@@ -681,6 +688,9 @@ theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat, total:
         // A divide alone may meet a zero divisor: placement guards it.
         PUDiv => λ never => absurd(never),
         PURem => λ never => absurd(never),
+        PCtz => λ _ => NodeRan(value := λ w => ws(w, ta).ctz(), step := refl, at64 := refl),
+        PClz => λ _ => NodeRan(value := λ w => ws(w, ta).clz(), step := refl, at64 := refl),
+        PPopcount => λ _ => NodeRan(value := λ w => ws(w, ta).popcount(), step := refl, at64 := refl),
     }(total)
 }
 
@@ -735,6 +745,73 @@ theorem rotr_nodes_run(blocks: Blocks, c: Config, k, bits, next, ta: Nat, lt: ta
         past := Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
         word := trans(Valuation::set_here(w2, next + 1 + 1, v3, 64),
             trans(cong_fn(λ (z: BitVec(64)) => z.bor(w2(64, next + 1)), at_next), cong_fn(λ (z: BitVec(64)) => ws(64, ta).shift_right(k).bor(z), at_next1))))
+}
+
+// The marker as a word is `2^bits`: at 64 bits both are zero.
+theorem ctz_marker_word(bits: Nat): BitVec::ofNat(ctz_marker(bits), n := 64) = BitVec::ofNat(Nat::pow(2, bits), n := 64) {
+    (match bits.same(64) as λ q => bits.same(64) = q →
+        BitVec::ofNat(match q { True => 0, False => Nat::pow(2, bits) }, n := 64) = BitVec::ofNat(Nat::pow(2, bits), n := 64) {
+        True => λ h => j(sym(bits.same_sound(64, h)), λ v _ => BitVec::ofNat(0, n := 64) = BitVec::ofNat(Nat::pow(2, v), n := 64),
+            sym(BitVec::ofNat_pow_two(64))),
+        False => λ _ => refl,
+    })(refl)
+}
+
+// A narrow count's trailing zeros: the marker at the width, its sum with the
+// operand, the count of that. The sum reads the operand after the marker has
+// set `next`, so the operand must lie under it.
+theorem ctz_nodes_run(blocks: Blocks, c: Config, bits, next, ta, tb: Nat, lt: ta < next):
+    OpRan(blocks, c, PCtz.nodes(bits, next, ta, tb), next, next + 1 + 1, c.locals.word(ta).add(BitVec::ofNat(Nat::pow(2, bits))).ctz())
+{
+    let ws = c.locals.words;
+    let v1 = λ (w: Nat) => BitVec::ofNat(ctz_marker(bits), n := w);
+    let w1 = Valuation::set(ws, next, v1);
+    let v2 = λ (w: Nat) => w1(w, ta).add(w1(w, next));
+    let w2 = Valuation::set(w1, next + 1, v2);
+    let v3 = λ (w: Nat) => w2(w, next + 1).ctz();
+    let w3 = Valuation::set(w2, next + 1 + 1, v3);
+    let l1 = Locals(w1, c.locals.refs);
+    let l2 = Locals(w2, c.locals.refs);
+    let l3 = Locals(w3, c.locals.refs);
+    let a1: Locals::Agree(c.locals, l1, next) = Locals::agree_set(c.locals, next, v1, next, Nat::le_refl(next));
+    let a2: Locals::Agree(l1, l2, next) = Locals::agree_set(l1, next + 1, v2, next, { omega });
+    let a3: Locals::Agree(l2, l3, next) = Locals::agree_set(l2, next + 1 + 1, v3, next, { omega });
+    let ta1: (w1(64, ta) = ws(64, ta)) = Valuation::set_other(ws, next, v1, 64, ta, λ e => { omega(lt, e) });
+    let mark: (w1(64, next) = BitVec::ofNat(Nat::pow(2, bits), n := 64)) =
+        trans(Valuation::set_here(ws, next, v1, 64), ctz_marker_word(bits));
+    let sum: (w2(64, next + 1) = ws(64, ta).add(BitVec::ofNat(Nat::pow(2, bits)))) =
+        trans(Valuation::set_here(w1, next + 1, v2, 64), cong_args(λ (a: BitVec(64)) (m: BitVec(64)) => a.add(m), ta1, mark));
+    OpRan(l2 := l3, run := refl,
+        agree := Locals::agree_trans(c.locals, l1, l3, next, a1, Locals::agree_trans(l1, l2, l3, next, a2, a3)),
+        past := Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
+        word := trans(Valuation::set_here(w2, next + 1 + 1, v3, 64), cong_fn(λ (z: BitVec(64)) => z.ctz(), sum)))
+}
+
+// A narrow count's leading zeros: the count of the extension, the zeros the
+// extension added, their difference.
+theorem clz_nodes_run(blocks: Blocks, c: Config, bits, next, ta, tb: Nat):
+    OpRan(blocks, c, PClz.nodes(bits, next, ta, tb), next, next + 1 + 1, c.locals.word(ta).clz().sub(BitVec::ofNat(64 - bits)))
+{
+    let ws = c.locals.words;
+    let v1 = λ (w: Nat) => ws(w, ta).clz();
+    let w1 = Valuation::set(ws, next, v1);
+    let v2 = λ (w: Nat) => BitVec::ofNat(64 - bits, n := w);
+    let w2 = Valuation::set(w1, next + 1, v2);
+    let v3 = λ (w: Nat) => w2(w, next).sub(w2(w, next + 1));
+    let w3 = Valuation::set(w2, next + 1 + 1, v3);
+    let l1 = Locals(w1, c.locals.refs);
+    let l2 = Locals(w2, c.locals.refs);
+    let l3 = Locals(w3, c.locals.refs);
+    let a1: Locals::Agree(c.locals, l1, next) = Locals::agree_set(c.locals, next, v1, next, Nat::le_refl(next));
+    let a2: Locals::Agree(l1, l2, next) = Locals::agree_set(l1, next + 1, v2, next, { omega });
+    let a3: Locals::Agree(l2, l3, next) = Locals::agree_set(l2, next + 1 + 1, v3, next, { omega });
+    let count: (w2(64, next) = ws(64, ta).clz()) =
+        trans(Valuation::set_other(w1, next + 1, v2, 64, next, λ e => { omega(e) }), Valuation::set_here(ws, next, v1, 64));
+    let width: (w2(64, next + 1) = BitVec::ofNat(64 - bits, n := 64)) = Valuation::set_here(w1, next + 1, v2, 64);
+    OpRan(l2 := l3, run := refl,
+        agree := Locals::agree_trans(c.locals, l1, l3, next, a1, Locals::agree_trans(l1, l2, l3, next, a2, a3)),
+        past := Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
+        word := trans(Valuation::set_here(w2, next + 1 + 1, v3, 64), cong_args(λ (a: BitVec(64)) (m: BitVec(64)) => a.sub(m), count, width)))
 }
 
 // ---------------------------------------------------------------------------
@@ -976,6 +1053,9 @@ theorem nodes_run(blocks: Blocks, c: Config, op: Prim, bits, next, ta, tb: Nat, 
         PShr(k) => one_node_runs(blocks, c, PShr(k), next, ta, tb, refl),
         PUDiv => udiv_nodes_run(blocks, c, next, ta, tb, lt, ltb),
         PURem => urem_nodes_run(blocks, c, next, ta, tb, lt, ltb),
+        PCtz => ctz_nodes_run(blocks, c, bits, next, ta, tb, lt),
+        PClz => clz_nodes_run(blocks, c, bits, next, ta, tb),
+        PPopcount => one_node_runs(blocks, c, PPopcount, next, ta, tb, refl),
     }
 }
 
