@@ -137,17 +137,19 @@ fn owned_kernels_exit_with_their_answers() {
         }
     });
     let certificate = std::fs::read_to_string(dir.join("ident_end_0_certificate.hthr")).unwrap();
-    for claim in ["theorem kernels_ident_end_placed(): owned::place_program(", "theorem kernels_ident_end_lowered(): ",
+    for claim in ["theorem kernels_ident_end_placed(): owned_plans::placed_replayed(owned::place_program(", "theorem kernels_ident_end_lowered(): ",
         ".lower_started(kernels_ident_end_ps(), 0, kernels_ident_end_budget())", "theorem kernels_ident_end_bytes(): assemble(no_fills(), ",
         ".StartRuns(stack, spans, blocks.Lent(spans)", "lower_started_runs<M>(", "LowerProgramSpends<M>(", "lower_program_tracks<M>(",
         // The composed theorem at the same bytes, unconditional: the lawful
         // schema's specification is checked and placed by evaluation, so
         // only the machine is a hypothesis.
         "theorem kernels_ident_end_checks_spec(): spec_checks_below(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), funcs_at(kernels_ident_end_pf()), spec_quiet(kernels_ident_end_pf()), kernels_ident_end_pf().len()) = True { refl }",
-        "theorem kernels_ident_end_placed_spec(): place(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), λ _ => False, kernels_ident_end_pf()) = Some(kernels_ident_end_q()) { refl }",
+        // The placed program replays at the optimizer's plan (written out)
+        // to the program the code is lowered from.
+        "theorem kernels_ident_end_placed_spec(): owned_plans::placed_replayed(place(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), λ _ => False, kernels_ident_end_pf()), kernels_ident_end_merge(), kernels_ident_end_plans()) = Some(kernels_ident_end_q()) { refl }",
         "theorem kernels_ident_end_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),",
         "EndToEnd<M>(spec_tys(kernels_ident_end_ds()), spec_prog(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), kernels_ident_end_pf(), spec_dflt(kernels_ident_end_ds()), spec_quiet(kernels_ident_end_pf())), kernels_ident_end_q(),",
-        "owned_end_to_end<M>(kernels_ident_end_ds(), kernels_ident_end_pf(), kernels_ident_end_checks_spec(), kernels_ident_end_q(), kernels_ident_end_placed_spec(),"] {
+        "owned_end_to_end_replayed<M>(kernels_ident_end_ds(), kernels_ident_end_pf(), kernels_ident_end_checks_spec(), kernels_ident_end_merge(), kernels_ident_end_plans(), kernels_ident_end_q(), kernels_ident_end_placed_spec(),"] {
         assert!(certificate.contains(claim), "missing {claim}:\n{certificate}");
     }
     let recheck = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())

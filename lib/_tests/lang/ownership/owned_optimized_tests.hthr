@@ -1,0 +1,25 @@
+// Probes of owned_optimized.hthr, the bytes level's replay in the `owned fn`
+// pipeline: the plan `--no-optimize` writes (every node kept) replays to the
+// placed program itself, so the composed theorem's program runs as the
+// placed one at no cost. The certificates `heather compile-owned` writes
+// state the same at the search's plans (crates/cli/tests/owned_fn.rs).
+import logic;
+import option;
+import list;
+import bytes_level;
+import bytes_level_replay;
+import bytes_level_search;
+import owned_plans;
+import owned_optimized;
+
+theorem kept_replays(p: Program): replay(owned_rules(), p, routines_kept(p.routines)) = Some(Program(p.routines)) {
+    j(sym(replay_routines_kept(owned_rules(), p.routines)), λ o _ => o.map(λ (routines: List<Routine>) => Program(routines)) = Some(Program(p.routines)), refl)
+}
+
+theorem kept_runs_same(p: Program): RunsSame(p, Program(p.routines)) {
+    replay_runs_same(owned_rules(), p, Program(p.routines), routines_kept(p.routines), kept_replays(p))
+}
+
+// Merging the leaves keeps every node: the merged program runs as the
+// placed one, whatever the plan after it.
+theorem merged_runs_same(p: Program): RunsSame(p, owned_base(p, True)) { base_runs_same(p, True) }
