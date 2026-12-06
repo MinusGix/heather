@@ -3770,14 +3770,344 @@ theorem Body::holds_extends(self body: Body, spans: Spans, blocks: Blocks, answe
 // ---------------------------------------------------------------------------
 // A loop's code meets its meaning
 
+// The loop's head over the state `now` leaves: the state's words in their
+// registers, the trail over `now`.
+fn PlainAt<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, w: Nat, s0: MachineState<M>, registers: List<Gpr>,
+    state: List<BitVec(64)>, now: Now) → MachineState<M> → Type {
+    λ (s: MachineState<M>) => stack.LoopAt(saves, λ (x: M) => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, now, x), s0, registers,
+        state)(s.gprs, s.memory)
+}
+
+// And in the state's world.
+fn PlainAtNow<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, w: Nat, s0: MachineState<M>, registers: List<Gpr>,
+    state: List<BitVec(64)>, now: Now) → Running<M, Io> → Type {
+    λ (r: Running<M, Io>) => PlainAt<M>(saves, site, stack, spans, w, s0, registers, state, now)(r.state) ∧ NowWorld()(now, r.io)
+}
+
+// A pass that goes on takes its leaf's JMP back to H, the one step its
+// fuel pays for; one that leaves need take none.
+fn turn_steps(turn: Option<Turn>) → Nat { match turn { None => 0, Some(t) => match t.again { True => 1, False => 0 } } }
+
+// Where a pass's code goes, at the valuation `values` whose turn is `turn`
+// (`Body::turn`): going on, to H with the state's registers holding the
+// words of the ids the turn names; leaving, to J with the outputs'
+// registers holding them; the trail at `d` over `after`. No turn, nowhere.
+fn PassGoal<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, d: Nat, s0: MachineState<M>, e: PassEnds,
+    values: Valuation(), turn: Option<Turn>, after: Now) → Running<M, Io> → Type {
+    match turn {
+        None => λ (_: Running<M, Io>) => False,
+        Some(t) => match t.again as λ _ => Running<M, Io> → Type {
+            True => site.Arrived(asm_target(site.program, e.head), PlainAtNow<M>(saves, site, stack, spans, d, s0, e.state,
+                words_of(values, typed_ids(t.ids)), after)),
+            False => site.Arrived(asm_target(site.program, e.out), PlainAtNow<M>(saves, site, stack, spans, d, s0, e.outs,
+                words_of(values, typed_ids(t.ids)), after)),
+        },
+    }
+}
+
+// What a pass's code proves (`emit_in` at a pass's ends): from its start,
+// at the clause before, to its goal at the ceiling, at least the steps its
+// turn takes. Where its last leaf falls through, J is where its code ends.
+fn EmitsPass<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(), d: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, e: PassEnds, turn: Option<Turn>, after: Now, out: Emitted) → Type {
+    prog.Within(out.prog) ∧ (out.prog.Within(site.program) → (e.last = True → asm_target(site.program, e.out) = prog_len(out.prog)) →
+        site.Claims(stack.writes, site.ceiling(stack, c), c.count(), turn_steps(turn), prog_len(prog),
+            NowPre<M>(saves, site, stack, spans, values, d, s0, file, facts ∧ c.Under(after), before),
+            PassGoal<M>(saves, site, stack, spans, d, s0, e, values, turn, after)))
+}
+
+fn MayEmitPass<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(), d: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, e: PassEnds, turn: Option<Turn>, after: Now, out: Option<Emitted>) → Type {
+    out.All(λ (emitted: Emitted) => EmitsPass<M>(saves, site, stack, spans, c, values, d, s0, prog, file, facts, before, e, turn, after, emitted))
+}
+
+// Where the loop's labels land, read off the code once: H after the
+// entry's moves, J after the pass.
+record LoopLabels<M>(site: Site<M>, prog: Prog, code: List<Instruction>, pass: Prog, names: Nat) {
+    h_lands: asm_target(site.program, names + 1) = prog_len(At(prog, 0, Block(code))),
+    j_lands: asm_target(site.program, names + 3) = prog_len(pass),
+}
+
+theorem loop_labels<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), prog: Prog, code: List<Instruction>, pass: Prog, names: Nat,
+    head_pass: plain_head(prog, code, names).Within(pass), done_in: At(pass, names + 3, Block([])).Within(site.program)):
+    LoopLabels<M>(site, prog, code, pass, names) {
+    let program = site.program;
+    let unique = program.laid_out_unique(laid);
+    let head_in: plain_head(prog, code, names).Within(program) =
+        Prog::within_trans(head_pass, Prog::within_trans(pass.within_then(names + 3, Block([])), done_in));
+    LoopLabels(h_lands := label_target(head_in.witness, program, At(prog, 0, Block(code)), names, Block([]), unique, head_in.proof),
+        j_lands := label_target(done_in.witness, program, pass, names + 2, Block([]), unique, done_in.proof))
+}
+
+// One pass from the head: its code, to H again with the state it goes on
+// with (at least the one step back), or to J with the outputs, at Linux in
+// the pass's worlds, counting what the pass counts.
+theorem loop_step<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>,
+    Pass: Valuation() → Now → Now → Type, ends: Valuation() → Option<Turn>, w: Nat, s0: MachineState<M>, prog: Prog, code: List<Instruction>, head: File,
+    registers, outs: List<Gpr>, parameters: List<Typed>, names: Nat, pass: Emitted, labels: LoopLabels<M>(site, prog, code, pass.prog, names),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → head.Represents(v, g),
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, code, names), head,
+        Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    pass_in: pass.prog.Within(site.program), grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
+    final: List<BitVec(64)>, after: Now, reach: c.Under(after), m: Nat, state: List<BitVec(64)>, now: Now, v: Valuation(),
+    eq: words_of(v, typed_ids(parameters)) = state, mid: Now, passed: Pass(v, now, mid), t: Turn, turned: ends(v) = Some(t),
+    rest: match t.again as λ _ => Type {
+        True => PassesHold(Pass, parameters, ends, m, words_of(v, typed_ids(t.ids)), mid, final, after),
+        False => (final = words_of(v, typed_ids(t.ids))) ∧ (after = mid),
+    }):
+    Exists<Nat>(λ count => site.Claims(stack.writes, site.ceiling(stack, c), count, 0, prog_len(At(prog, 0, Block(code))),
+        PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+        site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, final, after)))) ∨
+    Exists<List<BitVec(64)>>(λ later => Exists<Now>(λ left => PassesHold(Pass, parameters, ends, m, later, left, final, after) ∧
+        Exists<Nat>(λ count => site.Claims(stack.writes, site.ceiling(stack, c), count, 1, prog_len(At(prog, 0, Block(code))),
+            PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+            site.Arrived(prog_len(At(prog, 0, Block(code))), PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, later, left)))))) {
+    let h_at = prog_len(At(prog, 0, Block(code)));
+    let kernel = site.ceiling(stack, c);
+    let e = PassEnds(registers, outs, names + 1, names + 3, True);
+    let under_mid: c.Under(mid) = (match t.again as λ b => (match b as λ _ => Type {
+        True => PassesHold(Pass, parameters, ends, m, words_of(v, typed_ids(t.ids)), mid, final, after),
+        False => (final = words_of(v, typed_ids(t.ids))) ∧ (after = mid),
+    }) → c.Under(mid) {
+        True => λ later => c.under_extends(after, mid, reach, passes_extend(Pass, grows, parameters, ends, m, words_of(v, typed_ids(t.ids)), mid, final,
+            after, later)),
+        False => λ done => j(done.right, λ x _ => c.Under(x), reach),
+    })(rest);
+    let start = site.claims_weaken(stack.writes, kernel, c.count(), turn_steps(ends(v)), h_at,
+        NowPre<M>(saves, site, stack, spans, v, w, s0, head, Pass(v, now, mid) ∧ c.Under(mid), now),
+        PassGoal<M>(saves, site, stack, spans, w, s0, e, v, ends(v), mid),
+        PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+        PassGoal<M>(saves, site, stack, spans, w, s0, e, v, ends(v), mid),
+        pass_emits(v, now, mid).right(pass_in, λ _ => labels.j_lands),
+        λ r held => ⟨⟨⟨head_ok(v, r.state.gprs, j(sym(eq), λ ws _ => ArgsIn(ws, registers, r.state.gprs), held.left.left)), ⟨passed, under_mid⟩⟩,
+            held.left.right⟩, held.right⟩,
+        λ x g => g);
+    let at_turn = j(turned, λ o _ => site.Claims(stack.writes, kernel, c.count(), turn_steps(o), h_at,
+        PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now), PassGoal<M>(saves, site, stack, spans, w, s0, e, v, o, mid)), start);
+    (match t.again as λ b => site.Claims(stack.writes, kernel, c.count(), (match b as λ _ => Nat { True => 1, False => 0 }), h_at,
+            PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+            (match b as λ _ => Running<M, Io> → Type {
+                True => site.Arrived(asm_target(site.program, names + 1), PlainAtNow<M>(saves, site, stack, spans, w, s0, registers,
+                    words_of(v, typed_ids(t.ids)), mid)),
+                False => site.Arrived(asm_target(site.program, names + 3), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs,
+                    words_of(v, typed_ids(t.ids)), mid)),
+            })) →
+        (match b as λ _ => Type {
+            True => PassesHold(Pass, parameters, ends, m, words_of(v, typed_ids(t.ids)), mid, final, after),
+            False => (final = words_of(v, typed_ids(t.ids))) ∧ (after = mid),
+        }) →
+        (Exists<Nat>(λ count => site.Claims(stack.writes, kernel, count, 0, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+            site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, final, after)))) ∨
+        Exists<List<BitVec(64)>>(λ later => Exists<Now>(λ left => PassesHold(Pass, parameters, ends, m, later, left, final, after) ∧
+            Exists<Nat>(λ count => site.Claims(stack.writes, kernel, count, 1, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, later, left))))))) {
+        True => λ claim later => Inr(Exists(words_of(v, typed_ids(t.ids)), Exists(mid, ⟨later, Exists(c.count(),
+            j(labels.h_lands, λ to _ => site.Claims(stack.writes, kernel, c.count(), 1, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(to, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, words_of(v, typed_ids(t.ids)), mid))), claim))⟩))),
+        False => λ claim done => Inl(Exists(c.count(),
+            j(sym(done.right), λ a _ => site.Claims(stack.writes, kernel, c.count(), 0, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, final, a))),
+            j(sym(done.left), λ f _ => site.Claims(stack.writes, kernel, c.count(), 0, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, f, mid))),
+            j(labels.j_lands, λ to _ => site.Claims(stack.writes, kernel, c.count(), 0, h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+                site.Arrived(to, PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, words_of(v, typed_ids(t.ids)), mid))), claim))))),
+    })(at_turn, rest)
+}
+
+// The passes, by induction on the fuel (`Site::loop_iterates_claim`), some
+// number of system calls.
+theorem loop_passes<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>,
+    Pass: Valuation() → Now → Now → Type, ends: Valuation() → Option<Turn>, w: Nat, s0: MachineState<M>, prog: Prog, code: List<Instruction>, head: File,
+    registers, outs: List<Gpr>, parameters: List<Typed>, names: Nat, pass: Emitted, labels: LoopLabels<M>(site, prog, code, pass.prog, names),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → head.Represents(v, g),
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, code, names), head,
+        Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    pass_in: pass.prog.Within(site.program), grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
+    final: List<BitVec(64)>, after: Now, reach: c.Under(after), n: Nat, state: List<BitVec(64)>, now: Now,
+    ran: PassesHold(Pass, parameters, ends, n, state, now, final, after)):
+    Exists<Nat>(λ count => site.Claims(stack.writes, site.ceiling(stack, c), count, 0, prog_len(At(prog, 0, Block(code))),
+        PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, state, now),
+        site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, final, after)))) {
+    let h_at = prog_len(At(prog, 0, Block(code)));
+    let kernel = site.ceiling(stack, c);
+    site.loop_iterates_claim<M, Now, Io>(stack.writes, kernel, h_at,
+        λ (_: Nat) (st: List<BitVec(64)>) (at: Now) => PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, st, at),
+        site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, final, after)),
+        λ (_: Nat) => 0,
+        λ (k: Nat) (st: List<BitVec(64)>) (at: Now) => PassesHold(Pass, parameters, ends, k, st, at, final, after),
+        λ st at never => false_elim(never),
+        λ k st at holds => match loop_step<M>(saves, site, stack, spans, c, Pass, ends, w, s0, prog, code, head, registers, outs, parameters, names, pass,
+            labels, head_ok, pass_emits, pass_in, grows, final, after, reach, k, st, at, holds.witness, holds.proof.left, holds.proof.right.witness,
+            holds.proof.right.proof.left, holds.proof.right.proof.right.witness, holds.proof.right.proof.right.proof.left,
+            holds.proof.right.proof.right.proof.right) {
+            Inl(out) => Inl(out),
+            Inr(again) => Inr(Exists(again.witness, Exists(again.proof.witness, ⟨again.proof.proof.left, Exists(again.proof.proof.right.witness + 0,
+                site.claims_loosen(stack.writes, kernel, again.proof.proof.right.witness, 1, 0, 0, h_at,
+                    PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, st, at),
+                    site.Arrived(h_at, PlainAtNow<M>(saves, site, stack, spans, w, s0, registers, again.witness, again.proof.witness)), { omega },
+                    again.proof.proof.right.proof))⟩))),
+        },
+        n, state, now, ran)
+}
+
+// The loop: the entry's moves, the passes, and the outputs in their
+// registers at J, counted by the worlds.
+theorem loop_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    c: Ceiling<M>, Pass: Valuation() → Now → Now → Type, ends: Valuation() → Option<Turn>, values: Valuation(), w: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, inputs, parameters, outputs: List<Typed>, names: Nat, registers, outs: List<Gpr>, entry: PlainEntry,
+    entered: MovesInto<M>(saves, values, file, typed_ids(inputs), registers, entry.code),
+    head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → entry.head.Represents(v, g),
+    pass: Emitted,
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, entry.code, names), entry.head,
+        Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+    out: File, out_ok: (g: Gprs) → ArgsIn(words_of(values, typed_ids(outputs)), outs, g) → out.Represents(values, g), before, after: Now,
+    grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past)):
+    EmitsNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
+        Exists<Nat>(λ n => PassesHold(Pass, parameters, ends, n, words_of(values, typed_ids(inputs)), before, words_of(values, typed_ids(outputs)), after)),
+        before, after, Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)) {
+    let program = site.program;
+    let code = entry.code;
+    let kernel = site.ceiling(stack, c);
+    let mem = now_in<M>(site.data, spans);
+    let head_pass: plain_head(prog, code, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
+    let facts: Type = Exists<Nat>(λ n => PassesHold(Pass, parameters, ends, n, words_of(values, typed_ids(inputs)), before,
+        words_of(values, typed_ids(outputs)), after));
+    let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ (facts ∧ c.Under(after))) ∧
+        (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, mem, w, s0.memory, before, m));
+    let into_head: prog.Within(plain_head(prog, code, names)) = Exists(2, refl);
+    let to_done: pass.prog.Within(At(pass.prog, names + 3, Block([]))) = pass.prog.within_then(names + 3, Block([]));
+    let goal = NowPost<M>(saves, site, stack, spans, values, w, s0, prog_len(At(pass.prog, names + 3, Block([]))), out, after);
+    let start_pre = NowPre<M>(saves, site, stack, spans, values, w, s0, file, facts ∧ c.Under(after), before);
+    let at_j = site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, words_of(values, typed_ids(outputs)), after));
+    ⟨Prog::within_trans(into_head, Prog::within_trans(head_pass, to_done)),
+     λ within r here resident held => {
+        let labels = loop_labels<M>(site, laid, prog, code, pass.prog, names, head_pass, within);
+        let pass_in: pass.prog.Within(program) = Prog::within_trans(to_done, within);
+        let entered_in: At(prog, 0, Block(code)).Within(program) = Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in));
+        let entry_run = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
+            program.block_reads_at(laid, entered_in.witness, prog, 0, code, entered_in.proof), pre,
+            λ (g: Gprs) (m: M) => stack.LoopAt(saves, λ (x: M) => stack.TrailBy(spans, mem, w, s0.memory, before, x), s0,
+                registers, words_of(values, typed_ids(inputs)))(g, m),
+            λ x memory held_x => {
+                let ran = entered(x, held_x.left.left);
+                ⟨ran.left, ⟨kept_trans(body_kept(saves), s0.gprs, x.gprs, execute_block_normal(code, x).gprs, held_x.right.left, ran.right),
+                    held_x.right.right⟩⟩
+            });
+        let passes = loop_passes<M>(saves, site, stack, spans, c, Pass, ends, w, s0, prog, code, entry.head, registers, outs, parameters, names, pass,
+            labels, head_ok, pass_emits, pass_in, grows, words_of(values, typed_ids(outputs)), after, held.left.left.right.right,
+            held.left.left.right.left.witness, words_of(values, typed_ids(inputs)), before, held.left.left.right.left.proof);
+        let whole = site.claims_after_moves(stack.writes, kernel, passes.witness, 0, prog_len(prog), prog_len(At(prog, 0, Block(code))),
+            λ (x: MachineState<M>) => pre(x.gprs, x.memory), PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before),
+            λ (w2: Io) => NowWorld()(before, w2), at_j, entry_run, passes.proof);
+        let ended = site.claims_weaken(stack.writes, kernel, passes.witness, 0, prog_len(prog),
+            λ (x: Running<M, Io>) => pre(x.state.gprs, x.state.memory) ∧ NowWorld()(before, x.io), at_j, start_pre, goal, whole,
+            λ x h => ⟨⟨h.left.left, h.left.right⟩, h.right⟩,
+            λ t at => ⟨at.left, ⟨⟨out_ok(t.state.gprs, at.right.left.left), at.right.left.right⟩, at.right.right⟩⟩);
+        site.claims_ceiling(stack, c, passes.witness, 0, prog_len(prog), start_pre, goal,
+            λ x h t at => c.under_len(after, t.io, at.right.right.left, h.left.left.right.right), ended)(r, here, resident, held)
+     }⟩
+}
+
+// The entry's moves and the head's file.
+fn MayPlainEntry<M>(saves: Nat, values: Valuation(), file: File, inputs, parameters: List<Nat>, registers: List<Gpr>, out: Option<PlainEntry>) → Type {
+    out.All(λ (entry: PlainEntry) => MovesInto<M>(saves, values, file, inputs, registers, entry.code) ∧
+        ((v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, parameters), registers, g) → entry.head.Represents(v, g)))
+}
+
+theorem plain_entry_sound<M>(saves: Nat, values: Valuation(), file: File, inputs, parameters: List<Nat>, registers: List<Gpr>):
+    MayPlainEntry<M>(saves, values, file, inputs, parameters, registers, file.plain_entry(saves, inputs, parameters, registers)) {
+    (match file.move_safe(word_ports(inputs), registers) as λ o => MayKeep<M>(values, file, True, o) →
+        MayPlainEntry<M>(saves, values, file, inputs, parameters, registers, match o {
+            None => None,
+            Some(moves) => match moves.file.outputs_check(word_ports(inputs), registers) && leaves_all(moves.code, body_kept(saves)) {
+                False => None,
+                True => match input_file(word_ports(parameters), registers) { None => None, Some(head) => Some(PlainEntry(moves.code, head)) },
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(moves) => λ keeps => match checked: moves.file.outputs_check(word_ports(inputs), registers) && leaves_all(moves.code, body_kept(saves)) {
+            False => trivial,
+            True => {
+                let parts = Bool::is_true_and(moves.file.outputs_check(word_ports(inputs), registers), leaves_all(moves.code, body_kept(saves)),
+                    is_true_of_eq(moves.file.outputs_check(word_ports(inputs), registers) && leaves_all(moves.code, body_kept(saves)), checked));
+                (match input_file(word_ports(parameters), registers) as λ o =>
+                    ((v: Valuation()) → (g: Gprs) → PortsAt(v, word_ports(parameters), registers, g) → o.All(λ (f: File) => f.Represents(v, g))) →
+                    MayPlainEntry<M>(saves, values, file, inputs, parameters, registers, match o { None => None, Some(head) => Some(PlainEntry(moves.code, head)) }) {
+                    None => λ _ => trivial,
+                    Some(head) => λ head_ok => ⟨moves_into<M>(saves, values, file, inputs, registers, moves, keeps, parts.left, parts.right),
+                        λ v g args => head_ok(v, g, args_ports(v, parameters, registers, g, args))⟩,
+                })(λ v g placed => input_file_represents(v, g, word_ports(parameters), registers, placed))
+            },
+        },
+    })(move_safe_keeps<M>(values, word_ports(inputs), file, registers))
+}
+
+// The loop's code, as `emit_loop_by` checks it, from its pass's emission
+// at every valuation and ends (`inner_emits`, the pass theorem at the
+// pass's).
 theorem loop_by_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     spans: Spans, c: Ceiling<M>, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), values: Valuation(), spare, w: Nat,
     s0: MachineState<M>, short: List<Nat>, pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, inputs, parameters: List<Typed>, inner: Body,
-    outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat, before, after: Now):
+    outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat, before, after: Now,
+    inner_emits: (start: Prog) → (head: File) → (rest: List<Place>) → (e: PassEnds) → (v: Valuation()) → (from, to: Now) →
+        MayEmitPass<M>(saves, site, stack, spans, c, v, w, s0, start, head, inner.Holds(spans, blocks, v, answers, spare, from, to), from, e, inner.turn(v),
+            to, pass_of(start, head, rest, e))):
     MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
         Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
         emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short)) {
-    loop_exits_stub() // STUB(loop-exits)
+    let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to);
+    let ends = λ (v: Valuation()) => inner.turn(v);
+    let facts = Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after);
+    let close = λ (taken: LoopTaken) (outs: LoopTaken) (entry: PlainEntry) (o: Option<Emitted>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(pass) => match input_file(word_ports(typed_ids(outputs)), outs.registers) as λ _ => Option<Emitted> {
+            None => None,
+            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+        },
+    };
+    let ends_of = λ (taken: LoopTaken) (outs: LoopTaken) => PassEnds(taken.registers, outs.registers, names + 1, names + 3, True);
+    let after_entry = λ (taken: LoopTaken) (outs: LoopTaken) (o: Option<PlainEntry>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(entry) => close(taken, outs, entry, pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs))),
+    };
+    let after_outs = λ (taken: LoopTaken) (o: Option<LoopTaken>) => match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(outs) => after_entry(taken, outs, file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers)),
+    };
+    match state_registers(placement, typed_ids(parameters).len()) as λ o => MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts,
+            before, after, match o as λ _ => Option<Emitted> {
+                None => None,
+                Some(taken) => after_outs(taken, state_registers(taken.rest, typed_ids(outputs).len())),
+            }) {
+        None => trivial,
+        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) as λ o => MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog,
+                file, facts, before, after, after_outs(taken, o)) {
+            None => trivial,
+            Some(outs) => (match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ e =>
+                MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers, e) →
+                MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, after_entry(taken, outs, e)) {
+                None => λ _ => trivial,
+                Some(entry) => λ entry_ok => (match pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs)) as λ e =>
+                    ((v: Valuation()) → (from, to: Now) → MayEmitPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, entry.code, names),
+                        entry.head, Pass(v, from, to), from, ends_of(taken, outs), ends(v), to, e)) →
+                    MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, close(taken, outs, entry, e)) {
+                    None => λ _ => trivial,
+                    Some(pass) => λ pass_emits => (match input_file(word_ports(typed_ids(outputs)), outs.registers) as λ o =>
+                        ((g: Gprs) → PortsAt(values, word_ports(typed_ids(outputs)), outs.registers, g) → o.All(λ (f: File) => f.Represents(values, g))) →
+                        MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, match o as λ _ => Option<Emitted> {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)),
+                        }) {
+                        None => λ _ => trivial,
+                        Some(out) => λ out_ok => loop_emits<M>(saves, site, laid, stack, spans, c, Pass, ends, values, w, s0, prog, file, inputs, parameters,
+                            outputs, names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right, pass, pass_emits, out,
+                            λ g args => out_ok(g, args_ports(values, typed_ids(outputs), outs.registers, g, args)), before, after,
+                            λ v from to h => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, h)),
+                    })(λ g placed => input_file_represents(values, g, word_ports(typed_ids(outputs)), outs.registers, placed)),
+                })(λ v from to => inner_emits(plain_head(prog, entry.code, names), entry.head, outs.rest, ends_of(taken, outs), v, from, to)),
+            })(plain_entry_sound<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers)),
+        },
+    }
 }
 
 // The frame a region's body runs in: FunctionIR's `Stack::CallFrame`
