@@ -194,7 +194,6 @@ fn walk_item_reduced(item, program: Handle) → Tac<WalkItem> {
     }))
 }
 
-
 // The site's program as the site's constructor holds it (a closed term for
 // a lifted module's site, which `Numeral` evaluates over).
 fn walk_program(site: Handle, what: String) → Tac<Handle> {
