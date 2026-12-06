@@ -28,3 +28,15 @@ instance(n: Nat) Sized<Col(n)> { measure := Col::other_measure }
 fn col() → Col(2) { Col([1, 2]) }
 // expect-error: `measure` here is both a member of
 theorem col_measure(): col().measure() = 2 { refl }
+
+// A generic record with a squashed field: the instance head
+// `Sized<Bag<A>>` names the record through its code function, so the
+// field's carrier is the member's subject domain as spelled. The quoted
+// `∥…∥` once stopped that respelling (the elaborator's one-step `El`
+// decode had no squash arm), the head kept the inline Σ, and the call was
+// refused as two readings.
+record Bag<A> { size: Nat, item: A, fit: ∥True∥ }
+fn Bag::measure<A>(self b: Bag<A>) → Nat { b.size }
+instance<A> Sized<Bag<A>> { measure := Bag::measure }
+theorem bag_measure(b: Bag<Nat>): b.measure() = b.size { refl }
+theorem bag_by_class(b: Bag<Nat>): generic_measure(b) = b.size { refl }

@@ -108,17 +108,14 @@ fn bounded_get_or(xs: BoundedList<Nat>, i: Nat, fallback: Nat) → Nat {
     if let Present(x) = xs[i] { x } else { fallback }
 }
 
-// Note: `BoundedList::len(xs)` / `BoundedList::cap(xs)` are qualified here
-// because `crates/elab/src/dispatch/receiver.rs`'s `field_is_global` coincidence
-// test currently declines generic records containing a `∥…∥` field (tracked for Wave 8B).
-fn bounded_push_two(xs: BoundedList<Nat>, a, b: Nat, room: BoundedList::len(xs) + 2 <= BoundedList::cap(xs)) → BoundedList<Nat> {
+fn bounded_push_two(xs: BoundedList<Nat>, a, b: Nat, room: xs.len() + 2 <= xs.cap()) → BoundedList<Nat> {
     let xs1 = xs.push_back(a, room := { omega });
-    let len1: (BoundedList::len(xs1) = BoundedList::len(xs) + 1) = BoundedList::len_snoc(xs, a, squash({ omega }));
+    let len1: (xs1.len() = xs.len() + 1) = BoundedList::len_snoc(xs, a, squash({ omega }));
     xs1.push_back(b, room := { omega })
 }
 
-theorem grind_bounded_snoc_last(xs: BoundedList<Nat>, v: Nat, room: ∥BoundedList::len(xs) < BoundedList::cap(xs)∥,
-    h: ∥BoundedList::len(xs) < BoundedList::len(xs.snoc(v, room))∥):
-    xs.snoc(v, room).index_at(BoundedList::len(xs), h) = v {
+theorem grind_bounded_snoc_last(xs: BoundedList<Nat>, v: Nat, room: ∥xs.len() < xs.cap()∥,
+    h: ∥xs.len() < xs.snoc(v, room).len()∥):
+    xs.snoc(v, room).index_at(xs.len(), h) = v {
     by cs_grind()
 }
