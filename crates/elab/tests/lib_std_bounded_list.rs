@@ -13,6 +13,11 @@ const NAT: &str = include_str!("../../../lib/std/num/nat.hthr");
 const OPTION: &str = include_str!("../../../lib/std/core/option.hthr");
 const PAIR: &str = include_str!("../../../lib/std/core/pair.hthr");
 const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
+const CHAR: &str = include_str!("../../../lib/std/text/char.hthr");
+const STRING: &str = include_str!("../../../lib/std/text/string.hthr");
+const SOLVER_LAWS: &str = include_str!("../../../lib/std/tactic/solver_laws.hthr");
+const WHEN: &str = include_str!("../../../lib/std/core/when.hthr");
+const COLLECTION_API: &str = include_str!("../../../lib/std/data/collection_api.hthr");
 const BOUNDED_LIST: &str = include_str!("../../../lib/std/data/bounded_list.hthr");
 
 /// The fit witness at capacity 0 and one element is a proof of `False`.
@@ -25,22 +30,11 @@ fn an_invalid_fit_witness_is_rejected() {
         ("option", OPTION),
         ("pair", PAIR),
         ("list", LIST),
-        ("relation", include_str!("../../../lib/std/relation/relation.hthr")),
-        ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")),
-        ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")),
-        ("algebra", include_str!("../../../lib/std/algebra/algebra.hthr")),
-        ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
-        ("int", include_str!("../../../lib/std/num/int.hthr")),
-        ("order", include_str!("../../../lib/std/algebra/order.hthr")),
-        ("semiring", include_str!("../../../lib/std/algebra/semiring.hthr")),
-        ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
-        ("char", include_str!("../../../lib/std/text/char.hthr")),
-        ("string", include_str!("../../../lib/std/text/string.hthr")),
-        ("mono_laws", include_str!("../../../lib/std/tactic/mono_laws.hthr")),
-        ("ordered_field", include_str!("../../../lib/std/algebra/ordered_field.hthr")),
-        ("solver_laws", include_str!("../../../lib/std/tactic/solver_laws.hthr")),
-        ("when", include_str!("../../../lib/std/core/when.hthr")),
-        ("collection_api", include_str!("../../../lib/std/data/collection_api.hthr")),
+        ("char", CHAR),
+        ("string", STRING),
+        ("solver_laws", SOLVER_LAWS),
+        ("when", WHEN),
+        ("collection_api", COLLECTION_API),
         ("bounded_list", BOUNDED_LIST),
     ]);
     support::assert_refused(

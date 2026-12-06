@@ -870,6 +870,18 @@ impl expr::StructuralTypeElab for Elaborator {
             && self.probe(|| self.elab_infer(cx, expression).is_ok())
     }
 
+    fn type_endpoint_is_bool(&self, cx: &Cx, expression: &Expr) -> bool {
+        let bool_ty = Ty { kind: TyKind::Named { name: "bool::Bool".to_string(), args: Vec::new() }, span: expression.span };
+        let Ok((b, _)) = self.elab_ty(cx, &bool_ty) else { return false };
+        self.probe(|| {
+            self.elab_infer(cx, expression).is_ok_and(|(_, ty, _)| {
+                self.goal_oracle()
+                    .convert_type(&cx.gamma, heather_kernel::layer::Layer::Prog, &ty, &b, &Level::Zero)
+                    .is_ok()
+            })
+        })
+    }
+
     fn type_endpoint_infers_by_fallback(&self, cx: &Cx, expression: &Expr) -> bool {
         AppUnify(self).deferral_can_fall_back(cx, expression) && self.probe(|| self.elab_infer(cx, expression).is_ok())
     }
@@ -2902,6 +2914,12 @@ impl Elaborator {
         self.provenance
             .report(&key)
             .ok_or_else(|| format!("`{name}` has no provenance record"))
+    }
+
+    /// Whether a committed global declaration with qualified key `key` exists
+    /// in this world's name registry.
+    pub fn has_global(&self, key: &str) -> bool {
+        self.names.global(key).is_some()
     }
 
     /// Whether the global at Ψ position `abs` is a declared assumption: the

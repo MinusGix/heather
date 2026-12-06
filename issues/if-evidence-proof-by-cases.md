@@ -1,10 +1,10 @@
 ---
 title: A proof casing an if h: test over a function whose branch uses h is refused by the kernel
-status: open
+status: closed
 labels: [elaboration,matching,motive]
 area: language
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-06
 ---
 
 A function whose `if h: P` branch uses `h` cannot be proved about by casing the same test at a neutral argument since `if h:` became a convoyed match on the bit (PR #586, 2026-11-12):
@@ -28,3 +28,7 @@ A convoy-aware motive. Against a goal whose unfolding is a convoyed eliminator `
 ## Done when
 
 `f_pos` above checks as written, with probes beside `before`/`larger` in `imperative_statements_tests` at a neutral argument, for `if h:` and a written `match h:`.
+
+## Log
+
+- 2026-12-06: Fixed (branch claude/tactic-elaborator-ergonomics-lxwh12). A written convoy (`if h:`, `match h:`) whose goal every motive rung left as written now tries the convoy-aware motive the issue proposed: `goal_combinators::convoy_motive` reads each equation side, or each argument of a relation, to its weak head; a convoy `Case(M, s, arms)(refl)` stuck on a spelling of the test moves its match to `z` and its `refl` to the written convoy's equation (`dependent_motive`, as `split_all` does), checked by `restates` and `motive_is_a_type` and elaborated by `elab_convoy_dependent`. Probes in `lib/_tests/lang/convoy_goal_tests.hthr` (f_pos, f_zero, the written match on the decision, the call on the right, under `<=`, a Bool test handing its equation to a lemma; a wrong arm still refused at that arm).

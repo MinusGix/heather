@@ -267,7 +267,7 @@ fn compile_in(
     if vouched_only && (!o.certify || o.cache.is_none()) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
-    let imports: Vec<&str> = IMPORTS.iter().chain(REFUSAL_IMPORTS).chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    let imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     let (sources, source_hashes, base_len) = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
@@ -422,10 +422,13 @@ fn compile_in(
                 load_world(&mut world, err)?;
                 let elab = world.as_mut().unwrap();
                 // The function's published program: `<name>::program` where it has
-                // loops, else its one function. Each is asked for by elaborating a
-                // module that names it, on a fork, so a name the file does not publish
-                // is a resolution error there and nothing here.
+                // loops, else its one function. Short-circuit absent names in
+                // O(1) via `has_global` before forking the elaborator to type-check
+                // the expected signature.
                 let names_it = |ty: &str, term: &str| {
+                    if !elab.has_global(term) {
+                        return false;
+                    }
                     let mut fork = elab.fork();
                     fork.elab_module_source("heather_owned_exists", &format!("import {};\nimport owned;\nfn e() → {ty} {{ {term} }}\n", root.name)).is_ok()
                 };
@@ -520,8 +523,45 @@ fn compile_in(
                         // refused (bytes_level_refusal.hthr): the routine, the way down
                         // to the node, and what each register held.
                         let report = if needs_report(&stage) {
-                            refusal_report(&mut probe_elab, &defs)
-                                .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})"))
+                            let refusal_imports: Vec<&str> = IMPORTS.iter().chain(REFUSAL_IMPORTS).copied().collect();
+                            let refusal_loaded = match daemon {
+                                Some(d) => {
+                                    let mut scan = d.scan_cache.lock().unwrap();
+                                    loader::load_extra_then_cached(&o.source, &o.search, &refusal_imports, Some(&mut scan))
+                                }
+                                None => loader::load_extra_then_cached(&o.source, &o.search, &refusal_imports, None),
+                            };
+                            match refusal_loaded {
+                                Ok((ref_sources, ref_hashes, ref_base)) => {
+                                    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+                                    let to_load: Vec<(loader::Module, LintProfile, bool)> = ref_sources
+                                        .iter()
+                                        .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+                                        .collect();
+                                    let ref_keys: Vec<(String, [u8; 32])> = ref_sources
+                                        .iter()
+                                        .zip(ref_hashes.iter())
+                                        .map(|(m, &h)| (m.name.clone(), h))
+                                        .collect();
+                                    match load_prefix_and_modules(
+                                        daemon,
+                                        o.cache.as_deref(),
+                                        &cache_scope,
+                                        o.freshness,
+                                        o.kernel_workers,
+                                        Arc::clone(&gate),
+                                        &to_load,
+                                        &ref_keys,
+                                        ref_base,
+                                        err,
+                                    ) {
+                                        Ok((mut ref_elab, _)) => refusal_report(&mut ref_elab, &defs)
+                                            .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})")),
+                                        Err(e) => format!("\n  (the refusal report could not be read: {e})"),
+                                    }
+                                }
+                                Err(e) => format!("\n  (the refusal report could not be read: {})", e.msg),
+                            }
                         } else {
                             String::new()
                         };
@@ -544,10 +584,14 @@ fn compile_in(
                         load_world(&mut world, err)?;
                         let elab = world.as_mut().unwrap();
                         let name = format!("{f}_pres_total");
-                        let mut fork = elab.fork();
-                        let b = fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
-                            theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
-                            root.name, defs.program)).is_ok();
+                        let b = if !elab.has_global(&name) {
+                            false
+                        } else {
+                            let mut fork = elab.fork();
+                            fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
+                                theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
+                                root.name, defs.program)).is_ok()
+                        };
                         answers.record("has_pres", vec![u64::from(b)]);
                         b
                     }
@@ -660,6 +704,8 @@ fn compile_in(
         save(&verdicts, err);
         let _ = writeln!(out, "certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
     }
+    // Release the loaded library world before writing outputs or spawning `--run`.
+    drop(world);
 
     if let Some((path, symbol, declaration)) = asm {
         let about = vec![

@@ -669,6 +669,9 @@ pub enum ReturnViewData {
 pub(crate) enum Decider {
     Omega,
     Ring,
+    /// `bv_omega`: a word's comparison bit (`x.unsigned_lt_bit(n) =
+    /// True`), which `omega` does not read. Native callers only.
+    BvOmega,
 }
 
 impl Decider {
@@ -676,6 +679,7 @@ impl Decider {
         match self {
             Decider::Omega => "Arith",
             Decider::Ring => "RingEq",
+            Decider::BvOmega => "BvOmega",
         }
     }
 }
@@ -4908,6 +4912,7 @@ impl Host<'_> {
             let fits = match decider {
                 Decider::Omega => crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
                 Decider::Ring => crate::ring::fact_fits(self, &cx, &ty, &fty),
+                Decider::BvOmega => true,
             };
             if !fits {
                 continue;
@@ -4921,6 +4926,7 @@ impl Host<'_> {
         let var = |name: &str| Expr { kind: heather_syntax::ExprKind::Var(name.into()), span };
         let call = match decider {
             Decider::Omega => var("omega"),
+            Decider::BvOmega => var("bv_omega"),
             Decider::Ring if names.is_empty() => var("ring"),
             Decider::Ring => Expr {
                 kind: heather_syntax::ExprKind::App { head: Box::new(var("ring")), args: names, named: Vec::new(), explicit: false, goal_oriented: false },

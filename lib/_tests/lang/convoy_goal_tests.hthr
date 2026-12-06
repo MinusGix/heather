@@ -1,0 +1,48 @@
+// A proof by cases on the test a function's `if h:` branches on, at a
+// neutral argument, where the branch uses its evidence
+// (issues/if-evidence-proof-by-cases.md): the goal unfolds to the function's
+// convoy stuck on the test, and the written convoy's equation moves it, so
+// each arm sees the branch it picked. Before, the elaborator accepted the
+// arms and the kernel refused the declaration.
+// Tests, not library: nothing outside lib/_tests imports this module.
+import logic; import bool; import nat;
+
+fn need(n: Nat, h: 1 <= n) → Nat { n - 1 }
+fn f(n: Nat) → Nat { if h: 1 <= n { need(n, h) } else { 0 } }
+
+// The issue's shape: `if h:` on the same test.
+theorem f_pos(n: Nat, p: 1 <= n): f(n) = n - 1 { if h: 1 <= n { refl } else { false_elim(h(p)) } }
+theorem f_zero(n: Nat, p: ¬(1 <= n)): f(n) = 0 { if h: 1 <= n { false_elim(p(h)) } else { refl } }
+
+// The written convoy on the decision, its equation used by the arm.
+theorem f_pos_match(n: Nat, p: 1 <= n): f(n) = n - 1 {
+    match c1: decide_bit<1 <= n>() {
+        True => refl,
+        False => false_elim(decide_false<1 <= n>(c1)(p)),
+    }
+}
+
+// The call on the right of the equation.
+theorem f_pos_flipped(n: Nat, p: 1 <= n): n - 1 = f(n) { if h: 1 <= n { refl } else { false_elim(h(p)) } }
+
+// Under a relation: the call is an argument of `<=`.
+theorem f_le(n: Nat): f(n) <= n {
+    if h: 1 <= n { n.sub_le(1) } else { n.nonneg() }
+}
+
+// A Bool test whose arm hands its equation to a lemma.
+fn pick(b: Bool, x: Nat) → Nat { match e: b { True => x, False => 0 } }
+fn below(a, n: Nat) → Bool { a.leb(n) }
+fn g(a, x: Nat) → Nat { match c: below(a, 3) { True => pick(below(a, 3), x), False => 0 } }
+theorem pick_true(x: Nat, b: Bool, h: b = True): pick(b, x) = x { rewrite h; }
+theorem g_hit(a, x: Nat, p: below(a, 3) = True): g(a, x) = x {
+    match c1: below(a, 3) {
+        True => pick_true(x, below(a, 3), c1),
+        False => absurd(trans(sym(c1), p)),
+    }
+}
+
+// Negative control: an arm proving the other branch's value is refused at
+// the arm it is written at.
+// expect-error: `refl` needs both sides to be definitionally equal
+theorem f_wrong(n: Nat, p: 1 <= n): f(n) = n - 1 { if h: 1 <= n { refl } else { refl } }

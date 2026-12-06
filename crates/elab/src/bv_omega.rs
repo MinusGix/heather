@@ -1726,6 +1726,7 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
         wrapped: wrapped.clone(),
     };
     let facts_in_scope = local_facts(elab, cx);
+    let worded_facts = facts_in_scope.iter().any(|(_, ty)| mentions_word(elab, ty));
     for (name, ty) in &facts_in_scope {
         stated_words(elab, cx, ty, &mut walk.stated);
         if let Some((word, proof, value)) = definition(elab, cx, name, ty) {
@@ -1847,6 +1848,13 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
         pending = refused;
     }
     if walk.nodes.is_empty() {
+        // Words only as `toNat` atoms of Nat facts (`¬(a.toNat() =
+        // b.toNat())` beside `h: a.toNat() < b.toNat()`, an `eq_bit = False`
+        // leaf's subgoal): nothing is bridged, and `omega` reads the atoms
+        // as they stand.
+        if worded_facts || mentions_word(elab, expected) {
+            return Ok(Generated { source: "omega".into(), prelude: String::new(), obligations: Vec::new(), retry: false, wrapping: Vec::new() });
+        }
         return Err("found no `toNat` of a word in the goal or unsigned comparison in scope; use `omega`".into());
     }
     // A leaf a fact defines is still a leaf here: its `toNat` stays an atom

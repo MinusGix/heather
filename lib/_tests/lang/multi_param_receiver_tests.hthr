@@ -1,0 +1,40 @@
+// Receiver dispatch at a multi-parameter class (`Lookup<C, K, V>`): the
+// receiver fixes `C`, and the instance found at `C` fixes `K` and `V`, so
+// `m.at(k)` / `m.set(k, v)` reach the class's members generically
+// (docs/language/classes/traits-receiver-dispatch-design.md §2.1).
+// Tests, not library.
+import logic; import nat; import bool; import list; import option;
+
+class Lookup<C, K, V> { at: C → K → Option<V>, set: C → K → V → C }
+
+// A concrete instance: the carrier fixes the key and value types.
+record Slots { vals: List<Nat> }
+
+instance Lookup<Slots, Nat, Nat> {
+    at := λ s k => s.vals.nth(k),
+    set := λ s k v => Slots(Cons(v, s.vals)),
+}
+
+theorem slots_at(): Slots([4, 5]).at(1) = Some(5) { refl }
+theorem slots_set(): Slots([4]).set(0, 7).vals = [7, 4] { refl }
+
+// A generic instance: the key and value types are read off the carrier.
+record Assoc<K, V> { pairs: List<Pair<K, V>> }
+
+instance<V> Lookup<Assoc<Nat, V>, Nat, V> {
+    at := λ m k => match m.pairs { Nil => None, Cons(p, _) => if p.fst.same(k) = True { Some(p.snd) } else { None } },
+    set := λ m k v => Assoc(Cons(Pair(k, v), m.pairs)),
+}
+
+theorem assoc_at(): Assoc<Nat, Bool>([Pair(3, True)]).at(3) = Some(True) { refl }
+theorem assoc_set(): Assoc<Nat, Bool>([]).set(2, False).at(2) = Some(False) { refl }
+
+// Generic code with the class as a requirement: the binder in scope answers.
+fn read_twice<C, K, V> requires l: Lookup<C, K, V> (c: C, k: K) → Option<V> { c.at(k) }
+
+theorem read_twice_slots(): read_twice(Slots([9]), 0) = Some(9) { refl }
+
+// A carrier with no instance is still refused, naming the class.
+record Empty { }
+// expect-error: no instance for `Lookup<Empty, …>`
+fn no_instance(e: Empty) → Option<Nat> { e.at(0) }

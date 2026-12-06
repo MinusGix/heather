@@ -280,8 +280,13 @@ pub(crate) fn load_prefix_and_modules(
         let mod_refs: Vec<&loader::Module> = modules.iter().map(|(m, _, _)| m).collect();
         session.expect_modules(&mod_refs);
         let mut warnings = Vec::new();
+        let mut warmed_parallel = false;
+        let can_warm_parallel = cache_dir.is_some()
+            && freshness == ImageFreshness::Exact
+            && !modules.iter().any(|(_, _, is_bundled)| *is_bundled);
         for idx in 0..modules.len() {
             let (module, profile, is_bundled) = &modules[idx];
+            let hits_before = session.hits();
             let warns = if *is_bundled {
                 check_module_to_warnings(&mut elab, &mut session, module, *profile, err)?
             } else {
@@ -290,7 +295,24 @@ pub(crate) fn load_prefix_and_modules(
             if !warns.is_empty() {
                 warnings.push((idx, warns));
             }
+            if (idx + 1) % 8 == 0 {
+                session.trim_states(6, false);
+            }
+            // On a cold or partially warm store, once the first dependency misses,
+            // pre-build remaining unbuilt modules in parallel across CPU workers
+            // so cold `compile-owned` / `write-elf` does not crawl serially.
+            if can_warm_parallel
+                && !warmed_parallel
+                && session.hits() == hits_before
+                && idx + 2 < modules.len()
+                && let Some(dir) = cache_dir
+            {
+                warmed_parallel = true;
+                session.trim_states(0, true);
+                parallel_warm_modules(dir, freshness, width, &gate, modules);
+            }
         }
+        session.trim_states(4, false);
         return Ok((elab, session));
     };
 
@@ -367,6 +389,138 @@ pub(crate) fn load_prefix_and_modules(
         d.worlds.lock().unwrap().insert_full(full_snap);
     }
     Ok((elab, session))
+}
+
+/// Best-effort in-process parallel pre-warm of unbuilt modules into `cache_dir`
+/// when `load_prefix_and_modules` runs outside the daemon on a cold store.
+/// Any module error simply ends the pre-warm early so the caller's serial pass
+/// reports the exact diagnostic in deterministic order.
+fn parallel_warm_modules(
+    cache_dir: &Path,
+    freshness: ImageFreshness,
+    total_budget: usize,
+    gate: &Arc<dyn heather_elab::gate::KernelGate>,
+    modules: &[(loader::Module, LintProfile, bool)],
+) {
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let max_workers = (cpus / 2).min(3);
+    if max_workers < 2 || modules.len() < 3 {
+        return;
+    }
+    let Ok(mut elab) = Elaborator::with_prelude() else { return };
+    elab.set_kernel_workers(total_budget.max(1));
+    elab.set_gate(Arc::clone(gate));
+    let mut session = SemanticSession::new(Some(cache_dir.to_path_buf()))
+        .with_freshness(freshness)
+        .without_process_world();
+    let mod_refs: Vec<&loader::Module> = modules.iter().map(|(m, _, _)| m).collect();
+    session.expect_modules(&mod_refs);
+
+    let n = modules.len();
+    let at: std::collections::HashMap<&str, usize> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, (m, _, _))| (m.name.as_str(), i))
+        .collect();
+    let common_at = at.get(heather_elab::COMMON_MODULE).copied();
+    let mut remaining_deps = vec![0usize; n];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut imports_of: Vec<Vec<String>> = Vec::with_capacity(n);
+    for (i, (m, _, _)) in modules.iter().enumerate() {
+        let mut imps = heather_cli::semantic::module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i));
+        for t in heather_cli::semantic::tactic_imports(&m.src) {
+            if !imps.contains(&t) {
+                imps.push(t);
+            }
+        }
+        imps.retain(|d| at.get(d.as_str()).is_some_and(|&j| j < i));
+        imps.sort();
+        imps.dedup();
+        for d in &imps {
+            if let Some(&j) = at.get(d.as_str()) {
+                remaining_deps[i] += 1;
+                dependents[j].push(i);
+            }
+        }
+        imports_of.push(imps);
+    }
+    let mut ready: Vec<usize> = (0..n).filter(|&i| remaining_deps[i] == 0).collect();
+    let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+    let mut in_flight = 0usize;
+    let mut aborted = false;
+
+    std::thread::scope(|scope| {
+        let spawn_one = |prep: heather_cli::semantic::PreparedModule, tx: std::sync::mpsc::Sender<_>| {
+            let _ = std::thread::Builder::new()
+                .name("native-warm-worker".into())
+                .stack_size(heather_elab::DECODE_THREAD_STACK)
+                .spawn_scoped(scope, move || {
+                    heather_elab::mark_thread_has_decode_stack();
+                    let done = prep.execute(false);
+                    heather_elab::clear_thread_caches();
+                    let _ = tx.send(done);
+                });
+        };
+
+        while !ready.is_empty() || in_flight > 0 {
+            while !aborted && in_flight < max_workers && !ready.is_empty() {
+                let i = ready.remove(0);
+                let (m, profile, _) = &modules[i];
+                let wave = (in_flight + ready.len() + 1).min(max_workers);
+                let worker_kw = (total_budget / wave).max(1);
+                match session.prepare_parallel(&mut elab, i, m, *profile, Some(&imports_of[i]), worker_kw) {
+                    heather_cli::semantic::ParallelPlan::Done(outcome) => {
+                        if !outcome.errors.is_empty() {
+                            aborted = true;
+                            break;
+                        }
+                        for &d in &dependents[i] {
+                            remaining_deps[d] -= 1;
+                            if remaining_deps[d] == 0 {
+                                ready.push(d);
+                            }
+                        }
+                    }
+                    heather_cli::semantic::ParallelPlan::Serial => {
+                        let outcome = session.check_with_imports(&mut elab, m, *profile, Some(&imports_of[i]));
+                        if !outcome.errors.is_empty() {
+                            aborted = true;
+                            break;
+                        }
+                        for &d in &dependents[i] {
+                            remaining_deps[d] -= 1;
+                            if remaining_deps[d] == 0 {
+                                ready.push(d);
+                            }
+                        }
+                    }
+                    heather_cli::semantic::ParallelPlan::Spawn(prep) => {
+                        in_flight += 1;
+                        spawn_one(*prep, tx.clone());
+                    }
+                }
+            }
+            if in_flight > 0 {
+                let Ok(done) = rx.recv() else { break };
+                in_flight -= 1;
+                let idx = done.index;
+                let outcome = session.commit_parallel(done);
+                session.trim_states(4, true);
+                if !outcome.errors.is_empty() {
+                    aborted = true;
+                    continue;
+                }
+                for &d in &dependents[idx] {
+                    remaining_deps[d] -= 1;
+                    if remaining_deps[d] == 0 {
+                        ready.push(d);
+                    }
+                }
+            } else if aborted {
+                break;
+            }
+        }
+    });
 }
 
 /// Sentinel returned internally by `vouched_only` fast-lane probes when a
