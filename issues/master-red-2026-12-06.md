@@ -41,3 +41,7 @@ The report also notes: relocation audit from c20d70183960 failed to run a librar
 ## Assessment
 
 One cause: a single failing target with a single failing test file (`real_log_tests.hthr`), and the bisect names one commit. The log shows the `expect-error` declaration hit `OutOfFuel` (refusal text differs from the expected message) rather than the expected mismatch; I have not investigated why beyond that.
+
+## Log
+
+- 2026-12-06: Also red here (cloud box, `scripts/test --pr` and alone, at master `0b2260c` sources too): `crates/cli/tests/native_owned.rs` `owned_nested_loops_compile_certify_and_run` — `compile-owned … lex_tokens --report --run` aborts with `memory allocation of 1610612736 bytes failed` in the untrusted evaluator (`heather_run::alloc_thunk` growing its state vector, crates/run/src/lib.rs:665, under `eval_loop`). Not seen by the 4abdc7f sentinel, so likely past the address-space rail only on this box (or new since #937); found while verifying the arena EndToEnd round (issues/owned-fresh-arena-end-to-end.md), which does not touch it.
