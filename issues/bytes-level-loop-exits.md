@@ -1,11 +1,11 @@
 ---
 title: The bytes level's loop: a pass ends per arm in going on or leaving (no flag word)
-status: open
+status: closed
 labels: [native,x86,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-06
 ---
 
 The bytes level's `Loop` has one `next` for going on and for leaving, its outputs are the whole state, and the lowering tests an exit bit only where a comparison made it. A source loop is a function whose arms end in a `Jump` (go on, with the next values) or a `Ret` (leave, with the results), so translating one costs a flag word set on each path, a compare of the flag at the end of each pass, and the tail after the loop copied into every arm that leaves. The end-to-end slice measured it on `count_newlines` and `copy_window` (design note §25), and it is the same cost the comparison with the old pipeline showed on every loop row (§17.8: one more instruction per continuing pass, six to ten bytes per loop).
@@ -44,3 +44,13 @@ x86-64's GPR count in `Program::plan`. We had to manually fuse `found_slot` and
 `avail_slot` into one tagged `res` and recompute `cap`/`mask_g` inside the loop
 to drop back to 12 state words. Proper per-arm leaving leaves will remove both
 the extra state words and the manual register-packing contortions.
+
+## Log
+
+- 2026-12-06: Landed: `Loop(inputs, parameters, body, outputs)`, a pass's body a tree of branches whose leaves are `Again(next)` (go on; fuel spent at the back edge) or `Leave(done)`; `Body::turn` reads which. Placement makes a `Jump` an `Again` leaf and a loop's `Ret` a `Leave` leaf, so no flag word and no shadow exit words; the lowering lays each leaving arm out as a forward `Jcc` to the after-loop label and each continuing arm as one jump back. The old single-test loop is the instance with one test at the end (FunctionIR's loops translate to it). Re-proved end to end, zero axioms (`placement_sound::ownership_end_to_end`, `owned_optimized::owned_end_to_end_arena`, `owned_spec::owned_end_to_end`).
+
+  Measured (`scripts/bytes-level-compare`, total bytes / routine 0): count_newlines 297/279 before → 283/265 now (old pipeline 291/273); copy_window 323/227 → 309/213 (old 313/217). The `mov eax,0/1; cmp` left in count_newlines is FunctionIR's own exit bit, also in the old pipeline.
+
+  `compile-owned` x86-64 sizes in `lib/std/data/swiss_table.hthr`: swiss_scan_group 537 → 383, swiss_find_slot 1046 → 800, swiss_probe_insert 1125 → 876, swiss_remove 1606 → 1360; `--run` answers unchanged. A loop with three `break;`s and six mutable words (`six_breaks`) was refused by `Program::plan` on master (no registers for routine 0) and is 279 bytes, certified, now.
+
+  The join half (a leaf that leaves from inside a branch arm) is [[bytes-level-join-leaves]]. SwissTable's manual `res`/`cap` fusion can be undone now.
