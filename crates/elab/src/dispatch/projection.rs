@@ -55,7 +55,10 @@ impl Projections<'_> {
         // instances were written (`instance collection_api::Cap<T>`).
         let visible = |key: &str, info: &traits::ClassInfo| match self.key_of(&info.name) {
             Some(k) => k == key,
-            None => self.key_of(key).as_deref() == Some(key),
+            None => {
+                matches!(crate::name_lookup::NameLookup(self).resolve_declared(&info.name), crate::names::NameRes::Ambiguous(_))
+                    && self.key_of(key).as_deref() == Some(key)
+            }
         };
         if owners.iter().all(|(key, info)| visible(key, info)) {
             return owners.to_vec();

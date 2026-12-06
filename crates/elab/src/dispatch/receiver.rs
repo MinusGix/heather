@@ -188,7 +188,15 @@ impl Receivers<'_> {
                 None => trace.extend(tr),
             }
         }
-        for (key, info) in &multi {
+        // A multi-parameter class member is the reading of last resort: a
+        // call with another reading (`List::has`, `AssocMap::Has`, which the
+        // class's instance at that type is usually built from) takes that,
+        // and a one-parameter class that answered is not raced either.
+        let multi: &[(String, Rc<traits::ClassInfo>)] = if other.is_none() && hits.is_empty() { &multi } else { &[] };
+        if cands.is_empty() && multi.is_empty() {
+            return Ok(None);
+        }
+        for (key, info) in multi {
             let Some(ind) = self.types.inductive(key).cloned() else {
                 continue;
             };
