@@ -36,7 +36,7 @@ use heather_kernel::typing::{
 
 use crate::loader;
 
-pub const DEFAULT_K0_FUEL: u64 = 5_000_000;
+pub const DEFAULT_K0_FUEL: u64 = 10_000_000;
 
 const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...";
 

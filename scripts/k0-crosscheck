@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUST_BIN="${K0_CHECK_BIN:-$ROOT/target/release/k0_check}"
 LEAN_BIN="${K0_LEAN_BIN:-$ROOT/crates/core-kernel/lean/.lake/build/bin/k0_lean}"
 
-RUST_FUEL=5000000
+RUST_FUEL=10000000
 LEAN_FUEL=10000000
 EXTRA_FLAGS=(--strict --print-verified)
 FILES=()
