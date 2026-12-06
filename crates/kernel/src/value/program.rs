@@ -327,8 +327,13 @@ impl<C: Clone + Eq> Cursor<C> {
             self.run = None;
             return Ok(());
         }
-        front.program = ContextProgram::drop_prefix(&front.program, k.clone(), budget)?;
-        front.len = count_sub(&front.len, k);
+        // A uniform front denotes `front.context^{front.len}`, so dropping `k`
+        // leaves `front.context^{front.len - k}` in canonical `O(bits)` shape
+        // without walking or charging per-composition fuel along the input DAG.
+        budget.spend()?;
+        let rem = count_sub(&front.len, k);
+        front.program = ContextProgram::of_count(front.context.clone(), &rem);
+        front.len = rem;
         Ok(())
     }
 
@@ -442,23 +447,28 @@ impl<C: Clone + Eq> ContextProgram<C> {
     }
 
     /// A cheap sufficient test that two programs denote the same context.
-    /// Object identity remains the broadest constant-time case; independently
-    /// allocated runs are just as easy because their whole denotation is the
-    /// pair `(context, count)`. The composed case deliberately stops at shared
-    /// children rather than walking a potentially exponential DAG.
+    /// Object identity remains the broadest constant-time case; two uniform
+    /// programs repeating the same context the same number of times denote
+    /// the same `context^{len}` regardless of DAG shape (since `len` and
+    /// `uniform` are cached on every node). The mixed composed case
+    /// deliberately stops at shared children rather than walking a
+    /// potentially exponential DAG.
     pub fn equivalent_fast(left: &Rc<Self>, right: &Rc<Self>) -> bool {
-        Rc::ptr_eq(left, right)
-            || match (&**left, &**right) {
-                (
-                    ContextProgram::Run { context: lc, count: ln },
-                    ContextProgram::Run { context: rc, count: rn },
-                ) => lc == rc && ln == rn,
-                (
-                    ContextProgram::Compose { outer: lo, inner: li, .. },
-                    ContextProgram::Compose { outer: ro, inner: ri, .. },
-                ) => Rc::ptr_eq(lo, ro) && Rc::ptr_eq(li, ri),
-                _ => false,
+        if Rc::ptr_eq(left, right) {
+            return true;
+        }
+        if let (Some(lc), Some(rc)) = (left.uniform(), right.uniform()) {
+            if lc == rc && left.len() == right.len() {
+                return true;
             }
+        }
+        match (&**left, &**right) {
+            (
+                ContextProgram::Compose { outer: lo, inner: li, .. },
+                ContextProgram::Compose { outer: ro, inner: ri, .. },
+            ) => Rc::ptr_eq(lo, ro) && Rc::ptr_eq(li, ri),
+            _ => false,
+        }
     }
 
     /// `context` repeated `n` times, for `n > 0`, in the canonical shape:
@@ -492,46 +502,6 @@ impl<C: Clone + Eq> ContextProgram<C> {
         }
         debug_assert_eq!(acc.len(), *n);
         acc
-    }
-
-    /// `program` without its outer `k` contexts, for `0 < k < len(program)`
-    /// over a uniform `program`. One path is descended and rebuilt, so the
-    /// residual shares every subprogram off that path; each composition on
-    /// the path is one inspection.
-    fn drop_prefix(
-        program: &Rc<Self>,
-        mut k: Numeral,
-        budget: &mut InspectionBudget,
-    ) -> Result<Rc<Self>, CancellationExhausted> {
-        let mut current = Rc::clone(program);
-        let mut inners = Vec::new();
-        let mut rest = loop {
-            if k.is_zero() {
-                break current;
-            }
-            match &*current {
-                ContextProgram::Run { context, count } => {
-                    let k = k.as_u64().expect("k is below this run's count");
-                    break Self::run(context.clone(), NonZeroU64::new(count.get() - k).unwrap());
-                }
-                ContextProgram::Compose { outer, inner, .. } => {
-                    budget.spend()?;
-                    let skipped = outer.len();
-                    let (outer, inner) = (Rc::clone(outer), Rc::clone(inner));
-                    if k >= skipped {
-                        k = count_sub(&k, &skipped);
-                        current = inner;
-                    } else {
-                        inners.push(inner);
-                        current = outer;
-                    }
-                }
-            }
-        };
-        while let Some(inner) = inners.pop() {
-            rest = Self::append(rest, inner);
-        }
-        Ok(rest)
     }
 
     /// Cancel an equal sequence of outer contexts without visiting its
