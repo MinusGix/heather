@@ -35,6 +35,8 @@ mod omega_defined_propositions;
 mod omega_fact_arguments;
 #[path = "../omega_only_scaling.rs"]
 mod omega_only_scaling;
+#[path = "../match_equation_nesting.rs"]
+mod match_equation_nesting;
 #[path = "../module_delta_omega_bench.rs"]
 mod module_delta_omega_bench;
 #[path = "../mutual_recursion.rs"]

@@ -1944,6 +1944,26 @@ impl Inference<'_> {
         if IwfFamily(self).iwf_of_at(cx, scrut_ty).is_some() || IndexedFamilies(self).indexed_of_at(cx, scrut_ty).is_some() {
             return run(cx, None);
         }
+        // Below a match that retried because the matches under it deferred
+        // to it, each of those is known to want its equation: bound at once,
+        // and only where that fails is the match elaborated as any other.
+        let eager = self.attempt.match_eq_eager.get();
+        if eager > 0 && self.attempt.match_eq_no_defer.get() == 0 {
+            let mark = matching::MatchSpeculationState::mark_match_state(self.0);
+            let mut ecx = cx.clone();
+            crate::readings::Readings::register(&mut ecx, &[], &[], &[], Some(MATCH_EQ));
+            self.attempt.match_eq_eager.set(eager - 1);
+            let convoy = run(&ecx, Some(MATCH_EQ));
+            if convoy.is_ok() {
+                self.attempt.match_eq_eager.set(eager);
+                return convoy;
+            }
+            matching::MatchSpeculationState::rollback_match_state(self.0, mark);
+            self.attempt.match_eq_eager.set(0);
+            let plain = self.elab_match_pending(cx, scrut, scrut_ty, run);
+            self.attempt.match_eq_eager.set(eager);
+            return plain;
+        }
         let id = self.attempt.match_eq_next.get();
         self.attempt.match_eq_next.set(id.wrapping_add(1));
         let mark = matching::MatchSpeculationState::mark_match_state(self.0);
@@ -1955,27 +1975,64 @@ impl Inference<'_> {
         tests.push((id, scrut.clone(), cx.names.len()));
         pcx.pending_tests = Rc::new(tests);
         let notes = self.attempt.check_notes.borrow().len();
+        let deferred_before = self.attempt.match_eq_deferred.get();
         let first = run(&pcx, None);
+        let deferred_below = self.attempt.match_eq_deferred.get() - deferred_before;
         let carried = {
             let mut carried = self.attempt.match_eq_carried.borrow_mut();
             let had = carried.contains(&id);
             carried.retain(|w| *w != id);
             had
         };
-        let wanted = {
+        let (wanted, enclosing_wanted) = {
             let mut wanted = self.attempt.match_eq_wanted.borrow_mut();
             let had = wanted.contains(&id);
+            let enclosing = wanted.iter().any(|w| *w != id && cx.pending_eqs.contains(w));
             wanted.retain(|w| *w != id);
-            had
+            (had, enclosing)
         };
         match first {
+            // The reader that failed asked for an enclosing match's equation
+            // too (it asks for every pending one): that match retries with
+            // its equation, and this one again inside it, with its own. A
+            // retry here first would elaborate the arms below again for
+            // nothing, at every level of a nest, so a tower of `n` matches
+            // over one `omega` ran it 2^n times (a 16-deep `Nat` match took
+            // 17s, issues/omega-not-and-and-bv-omega-induct-shadow.md).
+            Err(error) if wanted && enclosing_wanted && self.attempt.match_eq_no_defer.get() == 0 => {
+                self.attempt.match_eq_deferred.set(self.attempt.match_eq_deferred.get() + 1);
+                Err(error)
+            }
             Err(error) if wanted => {
                 matching::MatchSpeculationState::rollback_match_state(self.0, mark);
                 // The equation the convoy binds has its `refl` reading,
                 // and carries terms, as a written one does.
                 let mut ecx = cx.clone();
                 crate::readings::Readings::register(&mut ecx, &[], &[], &[], Some(MATCH_EQ));
-                run(&ecx, Some(MATCH_EQ)).map_err(|_| {
+                let eager = self.attempt.match_eq_eager.replace(deferred_below);
+                let convoy = run(&ecx, Some(MATCH_EQ));
+                self.attempt.match_eq_eager.set(eager);
+                if convoy.is_ok() || deferred_below == 0 || self.attempt.match_eq_no_defer.get() > 0 {
+                    return convoy.map_err(|_| {
+                        matching::MatchSpeculationState::rollback_match_state(self.0, mark);
+                        error
+                    });
+                }
+                // A match below deferred to this one, and this one's
+                // equation did not do: the procedure as it was before
+                // deferral, every match below retrying with its own.
+                matching::MatchSpeculationState::rollback_match_state(self.0, mark);
+                self.attempt.match_eq_no_defer.set(self.attempt.match_eq_no_defer.get() + 1);
+                let eager = self.attempt.match_eq_eager.replace(0);
+                let again = run(&pcx, None).or_else(|_| {
+                    matching::MatchSpeculationState::rollback_match_state(self.0, mark);
+                    run(&ecx, Some(MATCH_EQ))
+                });
+                self.attempt.match_eq_no_defer.set(self.attempt.match_eq_no_defer.get() - 1);
+                self.attempt.match_eq_eager.set(eager);
+                self.attempt.match_eq_wanted.borrow_mut().retain(|w| *w != id);
+                self.attempt.match_eq_carried.borrow_mut().retain(|w| *w != id);
+                again.map_err(|_| {
                     matching::MatchSpeculationState::rollback_match_state(self.0, mark);
                     error
                 })

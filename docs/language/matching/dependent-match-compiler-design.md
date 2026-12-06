@@ -270,6 +270,20 @@ showed to be enough for the readers that exist.
   wanted the equation, does the match roll back and re-elaborate as the
   convoy with the equation bound as `__match_eq` (`MATCH_EQ`). If the retry
   fails too, the first error is reported.
+- **Nests (2026-12-06).** A reader marks *every* pending id in scope, so
+  under `n` nested matches each level used to retry the levels below it:
+  2^n runs of the reader (a 16-deep `Nat` tower took 17s). Now a match whose
+  reader also wanted an enclosing match's equation fails without retrying
+  (`match_eq_deferred`). The enclosing match retries as the convoy, and the
+  matches below it that deferred are elaborated as convoys at once
+  (`match_eq_eager`), each falling back to the plain procedure if its convoy
+  fails. If the enclosing convoy fails, the procedure without deferral runs
+  (`match_eq_no_defer`), because a convoy context can be weaker than the
+  plain one. The plain match refines a hypothesis through the motive
+  (`at: len(Cons(h, t)) = k + 1`). The convoy leaves it at `xs` and binds
+  `xs = Cons(h, t)`, which `omega` does not read through. Rail:
+  `crates/elab/tests/match_equation_nesting.rs`, which counts exhausted
+  `omega` runs.
 - **What that buys.** An arm that listed the equation and succeeded without
   it keeps its plain term. That is §4.3's "listed but never cited" case,
   with no second pass. The convoy appears only where the arm cannot
