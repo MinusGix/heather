@@ -51,6 +51,6 @@ the extra state words and the manual register-packing contortions.
 
   Measured (`scripts/bytes-level-compare`, total bytes / routine 0): count_newlines 297/279 before → 283/265 now (old pipeline 291/273); copy_window 323/227 → 309/213 (old 313/217). The `mov eax,0/1; cmp` left in count_newlines is FunctionIR's own exit bit, also in the old pipeline.
 
-  `compile-owned` x86-64 sizes in `lib/std/data/swiss_table.hthr`: swiss_scan_group 537 → 383, swiss_find_slot 1046 → 800, swiss_probe_insert 1125 → 876, swiss_remove 1606 → 1360; `--run` answers unchanged. A loop with three `break;`s and six mutable words (`six_breaks`) was refused by `Program::plan` on master (no registers for routine 0) and is 279 bytes, certified, now.
+  `compile-owned` x86-64 sizes in `lib/std/data/swiss_table.hthr`: swiss_scan_group 537 → 383, swiss_find_slot 1046 → 800, swiss_probe_insert 1125 → 876, swiss_remove 1606 → 1360 (on the latest master, with its variable-shift control byte write, 1446 → 1200); `--run` answers unchanged. A loop with three `break;`s and six mutable words (`six_breaks`) was refused by `Program::plan` on master (no registers for routine 0) and is 279 bytes, certified, now.
 
   The join half (a leaf that leaves from inside a branch arm) is [[bytes-level-join-leaves]]. SwissTable's manual `res`/`cap` fusion can be undone now.
