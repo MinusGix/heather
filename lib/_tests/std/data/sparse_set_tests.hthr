@@ -1,0 +1,127 @@
+// End-to-end tests for Briggs–Torczon `SparseSet` (`lib/std/data/sparse_set.hthr`):
+// - O(1) uninitialized garbage-array construction
+// - O(1) insert, membership, swap-with-last remove (both middle and last element), clear
+// - O(1) dense-prefix read (`dense_at` and generic `SeqRead::seq_get`)
+// - Generic `collection_api` laws (`Clear`, `SetRemove`, `Cap`, `SeqRead`)
+// - Registered `cs_grind` rules on `SparseSet`
+
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import bitvec;
+import owned;
+import collection_api::{HasKey, Len, Cap, Clear, SetRemove, SeqRead, seq_get};
+import sparse_set;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete evaluation over garbage backing arrays (O(1) init, never zeroed!)
+
+fn garbage_set() → SparseSet {
+    let d: List<u64> = [99, 88, 77, 66];
+    let sp: List<u64> = [3, 2, 1, 0];
+    SparseSet::from_uninit(d, sp, refl, { omega })
+}
+
+theorem garbage_init_empty_0(): garbage_set().has(0) = False { refl }
+theorem garbage_init_empty_1(): garbage_set().has(1) = False { refl }
+theorem garbage_init_empty_2(): garbage_set().has(2) = False { refl }
+theorem garbage_init_empty_3(): garbage_set().has(3) = False { refl }
+theorem garbage_init_len(): garbage_set().len() = 0 { refl }
+theorem garbage_init_cap(): garbage_set().cap() = 4 { refl }
+
+fn sample_set() → SparseSet {
+    let s0 = garbage_set();
+    let s1 = s0.insert(2, in_range := squash({ omega }), room := squash(Inr({ omega })));
+    let s2 = s1.insert(0, in_range := squash({ omega }), room := squash(Inr({ omega })));
+    s2.insert(3, in_range := squash({ omega }), room := squash(Inr({ omega })))
+}
+
+theorem sample_has_2(): sample_set().has(2) = True { refl }
+theorem sample_has_0(): sample_set().has(0) = True { refl }
+theorem sample_has_3(): sample_set().has(3) = True { refl }
+theorem sample_not_has_1(): sample_set().has(1) = False { refl }
+theorem sample_not_has_9(): sample_set().has(9) = False { refl }
+theorem sample_len(): sample_set().len() = 3 { refl }
+
+// Dense prefix stores the exact active elements in insertion order before removal.
+theorem sample_dense_0(): sample_set().dense_at(0, squash({ omega })) = 2 { refl }
+theorem sample_dense_1(): sample_set().dense_at(1, squash({ omega })) = 0 { refl }
+theorem sample_dense_2(): sample_set().dense_at(2, squash({ omega })) = 3 { refl }
+
+// Duplicate insert is a no-op.
+theorem sample_dup_len():
+    sample_set().insert(2, in_range := squash({ omega }), room := squash(Inr({ omega }))).len() = 3 {
+    refl
+}
+
+// Removing middle element (`2` at dense[0]) swaps with last (`3` at dense[2]).
+fn after_remove_mid() → SparseSet { sample_set().remove(2) }
+theorem remove_mid_absent(): after_remove_mid().has(2) = False { refl }
+theorem remove_mid_keeps_0(): after_remove_mid().has(0) = True { refl }
+theorem remove_mid_keeps_3(): after_remove_mid().has(3) = True { refl }
+theorem remove_mid_len(): after_remove_mid().len() = 2 { refl }
+theorem remove_mid_dense_0(): after_remove_mid().dense_at(0, squash({ let l = remove_mid_len(); omega })) = 3 { refl }
+theorem remove_mid_dense_1(): after_remove_mid().dense_at(1, squash({ let l = remove_mid_len(); omega })) = 0 { refl }
+
+// Removing the last element (`0` at dense[1] of `after_remove_mid`) also works uniformly.
+fn after_remove_last() → SparseSet { after_remove_mid().remove(0) }
+theorem remove_last_absent(): after_remove_last().has(0) = False { refl }
+theorem remove_last_keeps_3(): after_remove_last().has(3) = True { refl }
+theorem remove_last_len(): after_remove_last().len() = 1 { refl }
+
+// O(1) clear resets `len` to 0 and drops all memberships without touching backing arrays.
+theorem clear_resets_len(): sample_set().clear().len() = 0 { refl }
+theorem clear_drops_2(): sample_set().clear().has(2) = False { refl }
+theorem clear_drops_3(): sample_set().clear().has(3) = False { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Generic `collection_api` usage instantiated at `SparseSet` (zero function-passing!)
+
+theorem generic_clear_absent<C, K>(c: C, k: K, Cl: Clear<C, K> := infer): ¬Cl.Has(Cl.clear(c), k) {
+    Cl.not_has_clear(c, k)
+}
+
+theorem sparse_generic_clear(s: SparseSet, k: u64): ¬s.clear().Has(k) {
+    generic_clear_absent(s, k)
+}
+
+theorem generic_remove_other<C, K>(c: C, x, k: K, ne: k ≠ x, R: SetRemove<C, K> := infer):
+    R.Has(R.remove(c, x), k) ↔ R.Has(c, k) {
+    R.has_remove_other(c, x, k, ne)
+}
+
+theorem sparse_generic_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
+    s.remove(x).Has(k) ↔ s.Has(k) {
+    generic_remove_other(s, x, k, ne)
+}
+
+theorem sparse_seq_get_first(): seq_get<SparseSet, u64>(sample_set(), 0, inside := squash({ omega })) = 2 {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 3. `cs_grind` automation with registered `SparseSet` rewrite rules
+
+theorem sparse_grind_cap_preserved(s: SparseSet, x, y: u64,
+    ir: ∥x.toNat() < s.cap()∥, rm: ∥s.Has(x) ∨ s.len() < s.cap()∥):
+    s.insert(x, in_range := ir, room := rm).remove(y).clear().cap() = s.cap() {
+    by cs_grind()
+}
+
+theorem sparse_grind_clear_len(s: SparseSet, x: u64):
+    s.remove(x).clear().len() = 0 {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Ownership certificates for all three `owned fn` kernels
+
+theorem sparse_kernels_owned_ok():
+    owned::check_ok(sparse_has::schema, sparse_has::ir) = True ∧
+    owned::check_ok(sparse_insert::schema, sparse_insert::ir) = True ∧
+    owned::check_ok(sparse_remove::schema, sparse_remove::ir) = True {
+    And(sparse_has_checked(), And(sparse_insert_checked(), sparse_remove_checked()))
+}

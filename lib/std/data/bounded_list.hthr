@@ -4,9 +4,12 @@
 // equality of container values.
 
 import logic;
+import bool;
 import nat;
 import list;
 import pair;
+import solver_laws;
+import collection_api;
 
 record BoundedList<A> {
     capacity: Nat,
@@ -254,3 +257,92 @@ theorem run_push_pop<A>(value: A, xs: BoundedList<A>,
         Inr(not_fit) => false_elim(not_fit(h)),
     }
 }
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances and `cs_grind` rewrite rules for `BoundedList<V>`.
+
+fn BoundedList::cap<V>(self xs: BoundedList<V>) → Nat { xs.capacity }
+
+theorem BoundedList::len_le_cap<V>(xs: BoundedList<V>): xs.len() <= xs.cap() {
+    xs.fit.recover()
+}
+
+fn BoundedList::index_at<V>(self xs: BoundedList<V>, i: Nat, inside: ∥i < xs.len()∥) → V {
+    xs.contents.at_squashed(i, inside)
+}
+
+// `xs[i]` dispatches to `BoundedList::at` with `:= known` auto-bound!
+fn BoundedList::at<V>(self xs: BoundedList<V>, i: Nat, inside: ∥i < xs.len()∥ := known) → V {
+    xs.contents.at_squashed(i, inside)
+}
+
+// Append at the back so `at_push_last` / `at_push_prior` follow sequence order.
+fn BoundedList::snoc<V>(self xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥) → BoundedList<V> {
+    BoundedList<V>(
+        capacity := xs.capacity,
+        contents := xs.contents ++ [v],
+        fit := squash_map(room, λ (h: xs.contents.len() < xs.capacity) => {
+            let e: ((xs.contents ++ [v]).len() = xs.contents.len() + 1) = xs.contents.len_append([v]);
+            j(sym(e), λ n _ => n <= xs.capacity, h)
+        }),
+    )
+}
+
+fn BoundedList::push_back<V>(self xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥ := known) → BoundedList<V> {
+    xs.snoc(v, room)
+}
+
+theorem BoundedList::len_snoc<V>(xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥):
+    xs.snoc(v, room).len() = xs.len() + 1 {
+    xs.contents.len_append([v])
+}
+
+theorem BoundedList::cap_snoc<V>(xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥):
+    xs.snoc(v, room).cap() = xs.cap() {
+    refl
+}
+
+theorem BoundedList::index_at_snoc_last<V>(xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥,
+    h: ∥xs.len() < xs.snoc(v, room).len()∥):
+    xs.snoc(v, room).index_at(xs.len(), h) = v {
+    List::at_squashed_snoc_last(xs.contents, v, h)
+}
+
+theorem BoundedList::index_at_snoc_prior<V>(xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.cap()∥,
+    i: Nat, h1: ∥i < xs.snoc(v, room).len()∥, h2: ∥i < xs.len()∥):
+    xs.snoc(v, room).index_at(i, h1) = xs.index_at(i, h2) {
+    List::at_squashed_append_left(xs.contents, [v], i, h1, h2)
+}
+
+instance<V> Len<BoundedList<V>> {
+    len := BoundedList::len,
+}
+
+instance<V> Cap<BoundedList<V>> {
+    len := BoundedList::len,
+    cap := BoundedList::cap,
+    len_le_cap := BoundedList::len_le_cap,
+}
+
+instance<V> SeqRead<BoundedList<V>, V> {
+    len := BoundedList::len,
+    seq_at := BoundedList::index_at,
+}
+
+instance<V> SeqPushBounded<BoundedList<V>, V> {
+    len := BoundedList::len,
+    seq_at := BoundedList::index_at,
+    cap := BoundedList::cap,
+    len_le_cap := BoundedList::len_le_cap,
+    push := BoundedList::snoc,
+    len_push := BoundedList::len_snoc,
+    cap_push := BoundedList::cap_snoc,
+    at_push_last := BoundedList::index_at_snoc_last,
+    at_push_prior := BoundedList::index_at_snoc_prior,
+}
+
+register def bounded_list_snoc_rules: GrindRule = grind_rule(name_of(BoundedList::snoc), Rewrite, [
+    name_of(BoundedList::len_snoc),
+    name_of(BoundedList::cap_snoc),
+    name_of(BoundedList::index_at_snoc_last),
+]);
