@@ -470,12 +470,13 @@ pub struct ValueArena<'v> {
     subjects: RefCell<FewMap<(usize, u32), (Rc<Term>, &'v TmClo<'v>)>>,
     /// Shared-DAG syntactic term closures (`ValueArena::tm_syn`): when a
     /// compound `Rc<Term>` has `strong_count > 1`, intern `(scope_id,
-    /// env.ident(), Rc::as_ptr(body))` to one arena `TmClo` so evaluation
-    /// forces shared DAG subterms once and conversion's memo hits on every
-    /// reuse within the same `Γ` branch (while distinct `Γ` branches get
-    /// distinct `TmClo`s via `scope_id`). The arena-owned `TmClo::Syn`
-    /// retains `Rc::clone(body)` for `'v`, preventing pointer ABA.
-    shared_syn: RefCell<PtrMap<(u64, (usize, u32, u32), usize), &'v TmClo<'v>>>,
+    /// env.ident(), Rc::as_ptr(body))` in a compact lossless 16-byte/slot
+    /// open-addressing table so evaluation forces shared DAG subterms once
+    /// and conversion's memo hits on every reuse within the same `Γ` branch
+    /// (while distinct `Γ` branches get distinct `TmClo`s via `scope_id`).
+    /// The arena-owned `TmClo::Syn` retains `Rc::clone(body)` for `'v`,
+    /// preventing pointer ABA.
+    shared_syn: RefCell<SharedSynTable<'v>>,
     /// The two eliminations [`ValueArena::subject`] pends, made once.
     projections: [Cell<Option<&'v Elim<'v>>>; 2],
     /// An evaluation run's emptied continuation and owned-elimination stacks,
@@ -910,6 +911,118 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> ValueCache<K, V> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SharedSynSlot<'v> {
+    hash32: u32,
+    scope: u32,
+    clo: Option<&'v TmClo<'v>>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::size_of::<SharedSynSlot<'_>>() == 16);
+};
+
+impl<'v> SharedSynSlot<'v> {
+    const EMPTY: Self = Self { hash32: 0, scope: 0, clo: None };
+}
+
+/// Compact lossless open-addressing table for [`ValueArena::tm_syn`].
+///
+/// Storing `(hash32: u32, scope: u32, clo: Option<&TmClo>)` is 16 bytes/slot
+/// (4 slots per cache line, 3× denser than `PtrMap`'s 48-byte entry) because
+/// the key's `(env, body)` already lives inside `TmClo::Syn` in the arena.
+/// Probing checks `hash32` and `scope` before touching `clo` (avoiding
+/// pointer chases on misses), and `grow_and_insert` re-buckets straight from
+/// `slot.hash32` with zero `TmClo` dereferences or rehashing.
+struct SharedSynTable<'v> {
+    slots: Vec<SharedSynSlot<'v>>,
+    used: usize,
+}
+
+impl<'v> SharedSynTable<'v> {
+    const INIT_SLOTS: usize = 16;
+
+    const fn new() -> Self {
+        Self { slots: Vec::new(), used: 0 }
+    }
+
+    #[inline(always)]
+    fn hash32(body_ptr: usize, env_node: usize, env_meta: u64, scope: u32) -> u32 {
+        let mut h = (body_ptr as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^= (env_node as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= env_meta.wrapping_mul(0x94d0_49bb_1331_11eb);
+        h ^= u64::from(scope).wrapping_mul(0x517c_c1b7_2722_0a95);
+        h ^= h >> 30;
+        ((h.wrapping_mul(0xbf58_476d_1ce4_e5b9)) >> 32) as u32
+    }
+
+    #[inline]
+    fn get_or_insert(
+        &mut self,
+        body_ptr: usize,
+        env: Env<'v>,
+        scope: u32,
+        make: impl FnOnce() -> &'v TmClo<'v>,
+    ) -> &'v TmClo<'v> {
+        let (env_node, env_len, env_scope) = env.ident();
+        let env_meta = (u64::from(env_len) << 32) | u64::from(env_scope);
+        let hash32 = Self::hash32(body_ptr, env_node, env_meta, scope);
+
+        let len = self.slots.len();
+        if len == 0 {
+            let clo = make();
+            self.slots = vec![SharedSynSlot::EMPTY; Self::INIT_SLOTS];
+            let idx = (hash32 as usize) & (Self::INIT_SLOTS - 1);
+            self.slots[idx] = SharedSynSlot { hash32, scope, clo: Some(clo) };
+            self.used = 1;
+            return clo;
+        }
+        let mask = len - 1;
+        let mut idx = (hash32 as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            let Some(clo) = slot.clo else {
+                let clo = make();
+                if (self.used + 1) * 2 > len {
+                    self.grow_and_insert(hash32, scope, clo);
+                } else {
+                    self.slots[idx] = SharedSynSlot { hash32, scope, clo: Some(clo) };
+                    self.used += 1;
+                }
+                return clo;
+            };
+            if slot.hash32 == hash32 && slot.scope == scope && clo.matches_syn(env, body_ptr) {
+                return clo;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    #[cold]
+    fn grow_and_insert(&mut self, hash32: u32, scope: u32, clo: &'v TmClo<'v>) {
+        let new_len = self.slots.len() * 4;
+        let mask = new_len - 1;
+        let old = std::mem::replace(&mut self.slots, vec![SharedSynSlot::EMPTY; new_len]);
+        for slot in old {
+            if slot.clo.is_none() {
+                continue;
+            }
+            let mut idx = (slot.hash32 as usize) & mask;
+            while self.slots[idx].clo.is_some() {
+                idx = (idx + 1) & mask;
+            }
+            self.slots[idx] = slot;
+        }
+        let mut idx = (hash32 as usize) & mask;
+        while self.slots[idx].clo.is_some() {
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = SharedSynSlot { hash32, scope, clo: Some(clo) };
+        self.used += 1;
+    }
+}
+
 /// One [`ValueArena`] `w_ih` entry: the syntax it was built from, and what
 /// was built.
 pub(crate) struct WIhSyntax {
@@ -1012,7 +1125,7 @@ impl<'v> ValueArena<'v> {
             shared_apps: RefCell::new(ValueCache::new()),
             vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
-            shared_syn: RefCell::new(PtrMap::default()),
+            shared_syn: RefCell::new(SharedSynTable::new()),
             projections: [Cell::new(None), Cell::new(None)],
             stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
@@ -1066,7 +1179,7 @@ impl<'v> ValueArena<'v> {
                 shared_apps: RefCell::new(ValueCache::new()),
                 vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
-            shared_syn: RefCell::new(PtrMap::default()),
+            shared_syn: RefCell::new(SharedSynTable::new()),
             projections: [Cell::new(None), Cell::new(None)],
             stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
@@ -1191,9 +1304,15 @@ impl<'v> ValueArena<'v> {
                     | Term::TmSEmpty { .. }
             )
         {
-            let key = (scope_id, env.ident(), Rc::as_ptr(body) as usize);
-            let mut map = self.shared_syn.borrow_mut();
-            return *map.entry(key).or_insert_with(|| self.tm(TmClo::syn(env, Rc::clone(body))));
+            if let Ok(scope) = u32::try_from(scope_id) {
+                let body_ptr = Rc::as_ptr(body) as usize;
+                return self.shared_syn.borrow_mut().get_or_insert(
+                    body_ptr,
+                    env,
+                    scope,
+                    || self.tm(TmClo::syn(env, Rc::clone(body))),
+                );
+            }
         }
         self.tm(TmClo::syn(env, Rc::clone(body)))
     }
@@ -1704,6 +1823,15 @@ impl<'v> TmClo<'v> {
     #[inline]
     pub fn is_val(&self) -> bool {
         matches!(self.inner, TmCloInner::Other(None))
+    }
+
+    #[inline(always)]
+    pub(crate) fn matches_syn(&self, env: Env<'v>, body_ptr: usize) -> bool {
+        matches!(
+            &self.inner,
+            TmCloInner::Syn { env: e, body }
+                if Rc::as_ptr(body) as usize == body_ptr && Env::ptr_eq(e, &env)
+        )
     }
 
     #[inline]
