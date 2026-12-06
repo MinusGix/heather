@@ -18,8 +18,8 @@ use heather_kernel::level::Level;
 use heather_kernel::reduce::{self, Defs, OutOfFuel};
 use heather_kernel::subst::{global_var_bound_tm, global_var_bound_ty, unused_innermost_tm, unused_innermost_ty};
 use heather_kernel::term::{
-    CtxBase, GlobalBinding, GlobalCtx, GlobalMark, GlobalRef, GlobalVar, LocalCtx, SealedProof,
-    SealedProofs, Term, Type, Withheld,
+    CtxBase, GlobalBinding, GlobalCtx, GlobalMark, GlobalRef, GlobalVar, LocalCtx, Term, Type,
+    Withheld,
 };
 use heather_kernel::value::{Head, VTy, Val, ValueArena};
 
@@ -172,31 +172,6 @@ fn option_rc_ptr_eq<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
     }
 }
 
-fn sealed_last_entry(sealed: &SealedProofs) -> Option<(usize, Rc<SealedProof>)> {
-    sealed.iter().last().map(|(i, p)| (i, Rc::clone(p)))
-}
-
-fn sealed_same_fast(
-    sealed: &SealedProofs,
-    expected_len: usize,
-    expected_last: &Option<(usize, Rc<SealedProof>)>,
-) -> bool {
-    if sealed.len() != expected_len {
-        return false;
-    }
-    match expected_last {
-        None => true,
-        Some((at, proof)) => sealed.get(*at).is_some_and(|p| Rc::ptr_eq(p, proof)),
-    }
-}
-
-fn sealed_same_full(a: &SealedProofs, b: &SealedProofs) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b.iter())
-            .all(|((i1, p1), (i2, p2))| i1 == i2 && Rc::ptr_eq(p1, p2))
-}
-
 struct WhnfTyEntry {
     ty: Rc<Type>,
     gamma_len: u32,
@@ -238,9 +213,7 @@ struct ConstEpoch {
     consts: usize,
     last_seen: GlobalMark,
     last_seen_len: usize,
-    sealed: SealedProofs,
-    sealed_len: usize,
-    sealed_last: Option<(usize, Rc<SealedProof>)>,
+    sealed_id: u64,
     withheld: Option<Rc<Withheld>>,
     tables: MemoTables,
 }
@@ -248,16 +221,12 @@ struct ConstEpoch {
 impl ConstEpoch {
     fn new(world: &GlobalCtx) -> Self {
         let mark = world.bindings.mark();
-        let sealed_len = world.sealed.len();
-        let sealed_last = sealed_last_entry(&world.sealed);
         Self {
             anchor: mark.clone(),
             consts: world.consts(),
             last_seen: mark,
             last_seen_len: world.bindings.len(),
-            sealed: world.sealed.clone(),
-            sealed_len,
-            sealed_last,
+            sealed_id: world.sealed.identity_id(),
             withheld: world.withheld.clone(),
             tables: MemoTables::default(),
         }
@@ -265,9 +234,9 @@ impl ConstEpoch {
 
     fn sync(&mut self, world: &GlobalCtx) {
         let withheld_ok = option_rc_ptr_eq(&self.withheld, &world.withheld);
-        let sealed_fast_ok = sealed_same_fast(&world.sealed, self.sealed_len, &self.sealed_last);
+        let sealed_ok = world.sealed.identity_id() == self.sealed_id;
         if withheld_ok
-            && sealed_fast_ok
+            && sealed_ok
             && world.consts() == self.consts
             && world.bindings.len() == self.last_seen_len
             && world.bindings.common_shared_prefix(&self.last_seen) == self.last_seen_len
@@ -275,10 +244,9 @@ impl ConstEpoch {
             return;
         }
         if withheld_ok
-            && sealed_fast_ok
+            && sealed_ok
             && world.consts() >= self.consts
             && world.bindings.common_shared_prefix(&self.anchor) >= self.consts
-            && sealed_same_full(&world.sealed, &self.sealed)
         {
             let mark = world.bindings.mark();
             self.last_seen_len = world.bindings.len();
@@ -299,22 +267,18 @@ struct ExactEpoch {
     mark: GlobalMark,
     len: usize,
     consts: usize,
-    sealed_len: usize,
-    sealed_last: Option<(usize, Rc<SealedProof>)>,
+    sealed_id: u64,
     withheld: Option<Rc<Withheld>>,
     tables: MemoTables,
 }
 
 impl ExactEpoch {
     fn new(world: &GlobalCtx) -> Self {
-        let sealed_len = world.sealed.len();
-        let sealed_last = sealed_last_entry(&world.sealed);
         Self {
             mark: world.bindings.mark(),
             len: world.bindings.len(),
             consts: world.consts(),
-            sealed_len,
-            sealed_last,
+            sealed_id: world.sealed.identity_id(),
             withheld: world.withheld.clone(),
             tables: MemoTables::default(),
         }
@@ -322,7 +286,7 @@ impl ExactEpoch {
 
     fn sync(&mut self, world: &GlobalCtx) {
         if option_rc_ptr_eq(&self.withheld, &world.withheld)
-            && sealed_same_fast(&world.sealed, self.sealed_len, &self.sealed_last)
+            && world.sealed.identity_id() == self.sealed_id
             && world.consts() == self.consts
             && world.bindings.len() == self.len
             && world.bindings.common_shared_prefix(&self.mark) == self.len

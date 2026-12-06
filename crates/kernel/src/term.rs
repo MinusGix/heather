@@ -2339,6 +2339,18 @@ impl std::fmt::Debug for SealedProof {
     }
 }
 
+static NEXT_GLOBAL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[inline]
+fn next_global_id() -> u64 {
+    NEXT_GLOBAL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+fn next_global_ids(count: usize) -> u64 {
+    NEXT_GLOBAL_ID.fetch_add(count as u64, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Persistent, index-ordered storage for [`GlobalCtx::sealed`]: `(absolute Ψ
 /// index, proof)` pairs, strictly increasing in the index, chunked the way
 /// [`GlobalBindings`] is so that cloning Ψ stays O(1).
@@ -2346,9 +2358,17 @@ impl std::fmt::Debug for SealedProof {
 pub struct SealedProofs {
     chunks: Rc<Vec<Rc<Vec<(usize, Rc<SealedProof>)>>>>,
     tail: Rc<Vec<(usize, Rc<SealedProof>)>>,
+    identity_id: u64,
 }
 
 impl SealedProofs {
+    /// Monotonic identity for this sealed-proof snapshot. Two snapshots with
+    /// the same `identity_id` share identical entries by construction.
+    #[inline]
+    pub fn identity_id(&self) -> u64 {
+        self.identity_id
+    }
+
     pub fn len(&self) -> usize {
         self.chunks.iter().map(|c| c.len()).sum::<usize>() + self.tail.len()
     }
@@ -2385,6 +2405,7 @@ impl SealedProofs {
             Rc::make_mut(&mut self.chunks).push(full);
         }
         Rc::make_mut(&mut self.tail).push((at, proof));
+        self.identity_id = next_global_id();
     }
 
     /// The entries below absolute index `n`.
@@ -2421,14 +2442,38 @@ impl std::fmt::Debug for SealedProofs {
 
 const GLOBAL_CHUNK: usize = 64;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct GlobalChunk {
     bindings: Rc<Vec<GlobalBinding>>,
+    id: u64,
+    slot_ids: Rc<Vec<u64>>,
 }
 
-/// [`GlobalBindings::mark`]: what a Ψ held when the mark was taken.
+/// Lightweight lineage mark for [`GlobalBindings::mark`]: captures chunk and
+/// binding-slot identity tokens (`u64`) without retaining any `GlobalBinding`,
+/// `Term`, or `Type` allocations.
 #[derive(Clone)]
-pub struct GlobalMark(GlobalBindings);
+pub struct GlobalMark {
+    identity_id: u64,
+    len: usize,
+    sealed_len: usize,
+    sealed: Vec<(u64, Rc<Vec<u64>>)>,
+    tail_ids: Rc<Vec<u64>>,
+}
+
+impl GlobalMark {
+    #[inline]
+    fn slot_id(&self, index: usize) -> Option<u64> {
+        if index >= self.sealed_len {
+            return self.tail_ids.get(index - self.sealed_len).copied();
+        }
+        self.sealed
+            .get(index / GLOBAL_CHUNK)?
+            .1
+            .get(index % GLOBAL_CHUNK)
+            .copied()
+    }
+}
 
 /// Persistent outermost-first storage for Ψ.
 #[derive(Clone)]
@@ -2436,7 +2481,9 @@ pub struct GlobalBindings {
     sealed: Rc<Vec<GlobalChunk>>,
     sealed_len: usize,
     tail: Rc<Vec<GlobalBinding>>,
+    tail_ids: Rc<Vec<u64>>,
     identity: Rc<()>,
+    identity_id: u64,
 }
 
 impl Default for GlobalBindings {
@@ -2503,13 +2550,19 @@ impl GlobalBindings {
     fn new(bindings: Vec<GlobalBinding>) -> Self {
         let mut sealed = Vec::new();
         let mut tail = Vec::with_capacity(GLOBAL_CHUNK);
+        let mut tail_ids = Vec::with_capacity(GLOBAL_CHUNK);
         let mut sealed_len = 0;
+        let mut next_slot = next_global_ids(bindings.len());
         for binding in bindings {
             tail.push(binding);
+            tail_ids.push(next_slot);
+            next_slot += 1;
             if tail.len() == GLOBAL_CHUNK {
                 sealed_len += tail.len();
                 sealed.push(GlobalChunk {
                     bindings: Rc::new(std::mem::take(&mut tail)),
+                    id: next_global_id(),
+                    slot_ids: Rc::new(std::mem::take(&mut tail_ids)),
                 });
             }
         }
@@ -2517,8 +2570,22 @@ impl GlobalBindings {
             sealed: Rc::new(sealed),
             sealed_len,
             tail: Rc::new(tail),
+            tail_ids: Rc::new(tail_ids),
             identity: Rc::new(()),
+            identity_id: next_global_id(),
         }
+    }
+
+    #[inline]
+    fn slot_id(&self, index: usize) -> Option<u64> {
+        if index >= self.sealed_len {
+            return self.tail_ids.get(index - self.sealed_len).copied();
+        }
+        self.sealed
+            .get(index / GLOBAL_CHUNK)?
+            .slot_ids
+            .get(index % GLOBAL_CHUNK)
+            .copied()
     }
 
     pub fn len(&self) -> usize {
@@ -2568,7 +2635,9 @@ impl GlobalBindings {
             sealed: Rc::new(self.sealed[..full].to_vec()),
             sealed_len,
             tail: Rc::new((sealed_len..n).map(|i| self[i].clone()).collect()),
+            tail_ids: Rc::new((sealed_len..n).map(|i| self.slot_id(i).expect("valid slot id")).collect()),
             identity: Rc::new(()),
+            identity_id: next_global_id(),
         }
     }
 
@@ -2591,65 +2660,43 @@ impl GlobalBindings {
         Rc::ptr_eq(&self.identity, &other.identity)
     }
 
-    /// A handle on the bindings `self` holds now, for a caller that keeps
-    /// something per binding and must later learn how much of it still
-    /// describes another Ψ ([`GlobalBindings::common_prefix`]): the verdict
-    /// cache's interface hashes, shared by an elaborator and its forks. It
-    /// holds the chunks by reference count and copies no binding; the next
-    /// push onto `self` copies the open tail (at most one chunk) once.
+    /// A lightweight lineage handle on the bindings `self` holds now, for a
+    /// caller that keeps metadata per binding and must later learn how much of
+    /// it still describes another Ψ ([`GlobalBindings::common_shared_prefix`]):
+    /// the verdict cache's interface hashes and the semantic oracle's epochs.
+    /// Captures only chunk and slot identity tokens (`u64`), never retaining
+    /// any `GlobalBinding`, `Term`, or `Type` allocations.
     pub fn mark(&self) -> GlobalMark {
-        GlobalMark(self.clone())
+        GlobalMark {
+            identity_id: self.identity_id,
+            len: self.len(),
+            sealed_len: self.sealed_len,
+            sealed: self.sealed.iter().map(|c| (c.id, Rc::clone(&c.slot_ids))).collect(),
+            tail_ids: Rc::clone(&self.tail_ids),
+        }
     }
 
-    /// How many leading bindings `self` has in common with the Ψ `mark` was
-    /// taken of. A sealed chunk both hold by pointer is common without a
-    /// look, so a fork, which shares every chunk its parent had sealed,
-    /// costs a pointer comparison per chunk and an `==` per tail binding;
-    /// any other binding is compared by `==`, so the answer is exact
-    /// whatever the sharing.
-    pub fn common_prefix(&self, mark: &GlobalMark) -> usize {
-        let other = &mark.0;
-        let n = self.len().min(other.len());
-        if self.same_identity(other) {
-            return n;
-        }
-        let mut i = 0;
-        for (a, b) in self.sealed.iter().zip(other.sealed.iter()) {
-            if i + GLOBAL_CHUNK > n || !Rc::ptr_eq(&a.bindings, &b.bindings) {
-                break;
-            }
-            i += GLOBAL_CHUNK;
-        }
-        while i < n && self.get(i) == other.get(i) {
-            i += 1;
-        }
-        i
-    }
-
-    /// Lower bound on [`Self::common_prefix`] that never scans past one chunk
-    /// (`GLOBAL_CHUNK` bindings) beyond the last pointer-shared sealed chunk.
+    /// Lower bound on the common prefix between `self` and the Ψ `mark` was
+    /// taken of, computed solely from chunk and slot lineage IDs.
     ///
-    /// Exact whenever `self` and `mark` share a fork lineage (every shared
-    /// sealed chunk matches by `Rc::ptr_eq` and at most one partially-filled
-    /// fork-boundary chunk needs element-wise comparison), while staying
-    /// `O(chunks + GLOBAL_CHUNK)` instead of doing deep structural equality
-    /// over tens of thousands of separately allocated bindings when comparing
-    /// unrelated worlds in a shared prefix table.
+    /// Exact whenever `self` and `mark` share a fork/prefix lineage (every
+    /// shared sealed chunk matches by `chunk.id` and any shared fork-boundary
+    /// bindings match by `slot_id`), in `O(chunks + GLOBAL_CHUNK)` integer
+    /// comparisons without touching or retaining any `GlobalBinding`.
     pub fn common_shared_prefix(&self, mark: &GlobalMark) -> usize {
-        let other = &mark.0;
-        let n = self.len().min(other.len());
-        if self.same_identity(other) {
+        let n = self.len().min(mark.len);
+        if self.identity_id == mark.identity_id {
             return n;
         }
         let mut i = 0;
-        for (a, b) in self.sealed.iter().zip(other.sealed.iter()) {
-            if i + GLOBAL_CHUNK > n || !Rc::ptr_eq(&a.bindings, &b.bindings) {
+        for (a, (b_id, _)) in self.sealed.iter().zip(mark.sealed.iter()) {
+            if i + GLOBAL_CHUNK > n || a.id != *b_id {
                 break;
             }
             i += GLOBAL_CHUNK;
         }
         let end = (i + GLOBAL_CHUNK).min(n);
-        while i < end && self.get(i) == other.get(i) {
+        while i < end && self.slot_id(i) == mark.slot_id(i) {
             i += 1;
         }
         i
@@ -2660,7 +2707,9 @@ impl GlobalBindings {
             self.seal_tail();
         }
         Rc::make_mut(&mut self.tail).push(binding);
+        Rc::make_mut(&mut self.tail_ids).push(next_global_id());
         self.identity = Rc::new(());
+        self.identity_id = next_global_id();
     }
 
     fn seal_tail(&mut self) {
@@ -2671,9 +2720,13 @@ impl GlobalBindings {
         self.sealed_len += self.tail.len();
         Rc::make_mut(&mut self.sealed).push(GlobalChunk {
             bindings: Rc::clone(&self.tail),
+            id: next_global_id(),
+            slot_ids: Rc::clone(&self.tail_ids),
         });
         self.tail = Rc::new(Vec::new());
+        self.tail_ids = Rc::new(Vec::new());
         self.identity = Rc::new(());
+        self.identity_id = next_global_id();
     }
 }
 
@@ -4150,12 +4203,15 @@ mod global_ctx_tests {
         assert_eq!(right.bindings.common_shared_prefix(&mark_base), 150);
         assert_eq!(left.bindings.common_shared_prefix(&right.bindings.mark()), 150);
 
-        // Two independently built identical worlds share no sealed chunks, so
-        // `common_shared_prefix` stops after at most one chunk (`GLOBAL_CHUNK`)
-        // instead of scanning all 300 bindings with `SharedEq`.
+        // Two independently built identical worlds share no lineage tokens, so
+        // `common_shared_prefix` returns 0 in O(1) without touching or retaining
+        // any `GlobalBinding`.
         let unrelated = GlobalCtx::new(all);
         let mark_unrelated = unrelated.bindings.mark();
-        assert_eq!(left.bindings.common_prefix(&mark_unrelated), 300);
-        assert_eq!(left.bindings.common_shared_prefix(&mark_unrelated), GLOBAL_CHUNK);
+        assert_eq!(left.bindings.common_shared_prefix(&mark_unrelated), 0);
+        // Prefixing preserves lineage IDs for the shared leading bindings.
+        let pref = left.prefix(150);
+        assert_eq!(pref.bindings.common_shared_prefix(&left.bindings.mark()), 150);
+        assert_eq!(left.bindings.common_shared_prefix(&pref.bindings.mark()), 150);
     }
 }

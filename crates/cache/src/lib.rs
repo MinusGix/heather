@@ -149,9 +149,9 @@ struct Shared {
 }
 
 /// How many shared assumption-free Ψ prefixes `Shared::worlds` retains.
-/// Each entry holds a `GlobalMark` (retaining its `GlobalBindings` chunks), so
-/// keeping this tightly bounded with LRU promotion avoids pinning obsolete
-/// multi-hundred-MiB library worlds in a long-lived resident daemon.
+/// Each entry holds a lightweight `GlobalMark` (chunk/slot IDs only, no
+/// `GlobalBinding` retention) plus its `Vec<Option<Hash>>` prefix, bounded
+/// with LRU promotion.
 const SHARED_WORLDS: usize = 12;
 
 #[derive(Default)]
