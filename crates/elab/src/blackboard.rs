@@ -734,10 +734,20 @@ impl Engine<'_, '_> {
             // The lemmas too: a registered rewrite of the scrutinee
             // (`renamed.fits(…) = m.fits(…)`) relates it to the other side's.
             self.close_graph(run, g, true);
-            let Some(c) = g.ctor_of[g.find(n)] else { continue };
+            let c = match g.ctor_of[g.find(n)] {
+                Some(c) => c,
+                // A comparison bit no class decides (`x.unsigned_lt_bit(n)`
+                // under `h: x < n`): decided by arithmetic, so an `if` the
+                // facts settle is taken without a split.
+                None => match self.decide_bit(run, g, n) {
+                    Some(c) => c,
+                    None => continue,
+                },
+            };
             if g.nodes[n].ctor.is_some() {
                 continue;
             }
+            trace!("chain {k}: {} is {}", self.shown(run, scrut), self.shown(run, g.nodes[c].h));
             let eq = self.explain_expr(run, g, n, c)?;
             let mut motive = self.host.abstract_request(run, at_k, &RExpr::Hd(g.nodes[n].h))?;
             // A scrutinee inside a call the site's side still spells
@@ -763,6 +773,71 @@ impl Engine<'_, '_> {
             return Ok(Some(apps(RExpr::Global(subst_l), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, RExpr::Hd(motive), eq, sub])));
         }
         Ok(None)
+    }
+
+    /// A `Bool` scrutinee `n` in no constructor's class, decided by
+    /// arithmetic over the facts in scope: `n = True`, else `n = False`,
+    /// proved by `omega` (which hands a word's comparison bit to
+    /// `bv_omega`) and joined to the graph as a hypothesis. The
+    /// constructor's node, or `None` where neither is proved.
+    fn decide_bit(&self, run: &mut Run, g: &mut Graph, n: NodeId) -> Option<NodeId> {
+        let bool_ty = self.laws.bool_ty?;
+        let h = g.nodes[n].h;
+        let mark = run.trail.len();
+        // Only a comparison is asked about: a word's bit is `bv_omega`'s,
+        // `Nat`'s `leb`/`same` `omega`'s; any other `Bool` is no arithmetic.
+        const WORD: [&str; 5] = ["unsigned_lt_bit", "unsigned_le_bit", "eq_bit", "signed_lt_bit", "signed_le_bit"];
+        const NAT: [&str; 2] = ["leb", "same"];
+        let decider = match self.host.view_request(run, h) {
+            Ok(HeadView::Global(_, name, _)) => {
+                let base = name.rsplit("::").next().unwrap_or(&name);
+                if WORD.contains(&base) {
+                    Decider::BvOmega
+                } else if NAT.contains(&base) {
+                    Decider::Omega
+                } else {
+                    run.restore(mark);
+                    return None;
+                }
+            }
+            _ => {
+                run.restore(mark);
+                return None;
+            }
+        };
+        let ty = self.host.infer_request(run, &RExpr::Hd(h)).ok();
+        let is_bool = ty.is_some_and(|ty| {
+            self.host.view_request(run, ty).is_ok_and(|v| matches!(v, HeadView::Global(gr, _, _) if gr == bool_ty))
+        });
+        let ctors = match ty {
+            Some(ty) if is_bool => self.host.ctors_request(run, ty).ok(),
+            _ => None,
+        };
+        let Some(ctors) = ctors else {
+            run.restore(mark);
+            return None;
+        };
+        let facts: Vec<RExpr> = self.facts.iter().chain(g.arith.iter()).cloned().collect();
+        for ctor in ctors.iter().filter_map(|c| c.ctor) {
+            let attempt = run.trail.len();
+            let Ok(goal) = self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(h)), Box::new(RExpr::Hd(ctor)))) else {
+                run.restore(attempt);
+                continue;
+            };
+            match self.host.arith_request(run, goal, &facts, decider, self.span) {
+                Ok(p) => {
+                    trace!("decided {} by arithmetic", self.shown(run, h));
+                    self.hyp(run, g, &RExpr::Hd(p), 0);
+                    // The equation joins its sides at the next saturation.
+                    self.saturate(g);
+                    if let Some(c) = g.ctor_of[g.find(n)] {
+                        return Some(c);
+                    }
+                }
+                Err(_) => run.restore(attempt),
+            }
+        }
+        None
     }
 
     /// What phase 2 may split, best first, each with the goal to split it
