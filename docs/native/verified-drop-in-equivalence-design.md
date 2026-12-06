@@ -410,6 +410,76 @@ blaster shares a word read bit by bit. The leaf is straight-line; a looping fore
 (`linux_x86_64_wp.hthr`, whose blocks run any modelled instruction, D2's
 included), which no generated contract states yet.
 
+**D2b (landed 2026-12-05).** GCC's byte scans. A census of GCC 13 `-O2`
+byte loops (a checksum, a search, a count, a whitespace skip, a signed sum,
+`byte_of`) found three missing families, now modelled in GNU `as`'s
+encodings with `canonical_bytes_unique` and decoder completeness kept:
+
+- *Byte memory operands* (`x86_64_memory_operand.hthr`): `MemoryForm` is
+  MOVZX/MOVSX r32 from a byte (`0f b6/be /r`), and CMP of a byte with a
+  byte register (`38 /r`) or an imm8 (`80 /7 ib`), over `MemAddress`:
+  `[base]` (`PlainBase`, the registers mod 00 reads without a SIB byte or
+  RIP) or any `LeaAddress` (`[base + index*scale]`, `[base + disp8/32]`,
+  both). A REX without W is written exactly when a register needs one, so
+  each form has one encoding. A step reads one byte, present below the
+  canonical boundary (`MemoryStep`), writes a register or the flags
+  (`sub_flags8`), and is an emitted step (`EmitMemory`,
+  `x86_64_fetched_code`), so `FetchedStep` and the residency lemmas apply
+  unchanged. The fetched-step decoder reads the forms in a third layer
+  after the emitted and foreign ones (`decode_memory`,
+  `memory_form_complete`), so no earlier completeness proof moves; it also
+  stopped reading a REX'd `38 /r` as a store. `Site::moves_memory` runs one
+  at a label.
+- *32-bit operations on R8D–R15D* (`Alu32Rex`): MOV/ADD/SUB/AND/OR/XOR/
+  CMP/TEST under a REX without W, MOV of a register to itself in `8b /r`
+  (`89 /r` is `MovSelf32`), as foreign forms.
+- *`.p2align`'s NOPs* (`Nop`, 1–11 bytes, `66 90` through
+  `66 66 2e 0f 1f 84 00…`), a register step that changes nothing.
+
+`lift-obj` proposes all three (a memory form as the piece
+`asm_memory(form)`, which breaks a block like any non-register item), and
+`native_lift_obj.rs` pins `byte_of` and the five GCC loops lifting and
+checking with `--deny-axioms`, and the every-form GNU `as` function grows
+by sixteen memory forms, five `Alu32Rex` and the eleven NOPs. Still
+refused, by offset: word MOVZX/MOVSX and MOVSXD from memory, a RIP-relative
+or base-less operand, ADC/SBB (GCC's `count_zero` uses `adc rax, 0`), and
+memory operands of the 64-bit ALU.
+
+**D3-loops (landed 2026-12-05).** A looping foreign object meets an
+`owned fn`'s specification. `examples/owned-native/mode1_loop.hthr` states
+`byte_sum` (the bytes' sum wrapping at 64 bits, a right fold), an `owned
+fn sum_bytes` (a `for` loop, a left fold) and `sum_bytes_meets_spec`.
+GCC 13's `-O2` `sum_bytes` (`test rsi, rsi; je; add rsi, rdi; xor eax,
+eax; nop; L: movzx edx, [rdi]; add rdi, 1; add rax, rdx; cmp rdi, rsi;
+jne L; ret`, and a second `ret` for no bytes) is proved by
+`crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr` over the module
+`lift-obj` writes: `c_sum_returns`, a `Site::Returns` contract over any
+memory model and load address, entered with `xs` readable at RDI
+(`Readable`) and its length in RSI, returns `byte_sum(xs)` in RAX, RBX,
+RBP and R12–R15 kept and memory untouched; `c_sum_refines` restates it at
+the `owned fn`'s answer. The loop is an induction on the bytes after the
+one RDI is at, its invariant RDI = the next byte, RSI = the end and RAX =
+the sum so far (`c_sum_loop`); the CMP's ZF is `eq_bit` (`zero_bits_sub`),
+and RDI meets RSI only at the end because a readable span ends below the
+canonical boundary (`span_offsets_differ`). The generic pieces are
+`x86_64_loop_runs.hthr`: `Site::Finishes` (a run from an offset to a goal,
+which `Site::Moves` segments compose into), a short JCC whose target is
+ahead or behind (`finishes_jcc_short`), a block keeping its flags
+(`moves_block_state`), a RET (`finishes_ret`), and
+`returns_by_finishing`. `lift_obj_mode1_loop_meets_the_owned_fn` checks it
+with `--deny-axioms`; the negative control, GCC's code for the loop
+reading `p[i + 1]`, lifts and its encoder check holds, but the proof is
+refused (its items are not the ones the proof steps through), so its
+contract is never stated.
+
+What D3-loops does not give yet. The proof is written for these bytes:
+`c_sum_mode1.hthr` names each item by its position and offset, so another
+compiler's layout needs its own proof (or the D4 alignment that finds it),
+and the negative control is refused structurally rather than with a
+concrete run that differs (a witness needs the machine run on an input,
+which no evaluator states as a theorem yet). The Heather side's object is
+related to `sum_bytes` through `EndToEnd` as in D3.
+
 ---
 
 ## 7. Open Design Questions & Hard Boundaries

@@ -1,0 +1,199 @@
+// Runs that loop and return from more than one place (stage D3-loops of
+// docs/native/verified-drop-in-equivalence-design.md §6.1): the steps of a
+// foreign function's body are composed by what they must still reach
+// (`Site::Finishes`), so a loop is an induction whose step comes back to
+// the loop's head, and each RET closes the run where it stands.
+//
+// - `Site::Finishes(writes, from, pre, goal)`: every state at offset `from`,
+//   the program resident and `pre` holding, runs to a state with `goal`.
+//   A `Site::Moves` segment before it composes (`finishes_after`).
+// - `finishes_jcc_short`: a short JCC whose target lies ahead *or behind*
+//   (`ShortLands`), the two arms given; a block run with its flags kept
+//   (`moves_block_state`), which the JCC after a CMP reads.
+// - `finishes_ret`: a RET whose stack word is the return address.
+// - `returns_by_finishing`: a body that finishes at its RETs is a
+//   `Site::Returns` contract.
+// - `readable_first` / `readable_drop_one`: a span read one byte at a time.
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import memory;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import omega;
+
+// Every state at offset `from`, the program resident, satisfying `pre`,
+// runs to a state satisfying `goal`.
+fn Site::Finishes<M>(self site: Site<M>, writes: ByteWrites<M>, from: Nat, pre, goal: MachineState<M> → Type) → Type {
+    (s: MachineState<M>) → s.rip = next_rip(site.origin, from) → site.Resident(s.memory) → pre(s) →
+        Exists<MachineState<M>>(λ t => MachineSteps(site.fetch, site.data, writes, s, t) ∧ goal(t))
+}
+
+// A segment, then what finishes from where it arrives.
+theorem Site::finishes_after<M>(self site: Site<M>, writes: ByteWrites<M>, from, middle: Nat, pre, between, goal: MachineState<M> → Type,
+    first: site.Moves(writes, from, middle, pre, between), rest: site.Finishes(writes, middle, between, goal)):
+    site.Finishes(writes, from, pre, goal) {
+    λ s here resident holds => {
+        let a = first(s, here, resident, holds);
+        let b = rest(a.witness, a.proof.right.left, a.proof.right.right.left, a.proof.right.right.right);
+        Exists(b.witness, ⟨machine_steps_trans(site.fetch, site.data, writes, s, a.witness, b.witness, a.proof.left, b.proof.left), b.proof.right⟩)
+    }
+}
+
+theorem Site::finishes_weaken<M>(self site: Site<M>, writes: ByteWrites<M>, from: Nat, pre, entry, goal: MachineState<M> → Type,
+    finishes: site.Finishes(writes, from, pre, goal), into: (s: MachineState<M>) → entry(s) → pre(s)):
+    site.Finishes(writes, from, entry, goal) {
+    λ s here resident holds => finishes(s, here, resident, into(s, holds))
+}
+
+// A pure block at a label, its condition on the whole state: the flags
+// it leaves are there for a JCC after it.
+theorem Site::moves_block_state<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, instructions: List<Instruction>, at: asm_back(site.program, k) = At(before, name, Block(instructions)),
+    reads: block_reads(instructions, DefinedFlags::none()) = True,
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → post(execute_block_normal(instructions, s))):
+    site.Moves(writes, prog_len(before), prog_len(before) + block_length(instructions), pre, post) {
+    λ s here resident holds => {
+        let item = site.item_resident(fits, s.memory, resident, k, before, name, Block(instructions), at);
+        let ran = block_steps(site.fetch, site.data, instructions, s,
+            j(sym(here), λ address _ => CodeResident(site.fetch, s.memory, canonical_block_bytes(instructions), address), item),
+            block_reads_from_none(instructions, reads, s.flags.defined));
+        let t = execute_block_normal(instructions, s);
+        Exists(t, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, t, ran.left),
+            ⟨trans(ran.right.left, site.rip_after_of(s, prog_len(before), block_length(instructions), here)),
+             ⟨j(sym(ran.right.right), λ memory _ => site.Resident(memory), resident), step(s, holds)⟩⟩⟩)
+    }
+}
+
+// A short JCC at a label, its target ahead or behind: from its target
+// where the condition holds, after it where it does not.
+theorem Site::finishes_jcc_short<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, cc: ConditionCode, target: Nat, at: asm_back(site.program, k) = At(before, name, JccShort(cc, target)), to: Nat,
+    lands: ShortLands(prog_len(before), asm_short_of(asm_labels(site.program), prog_len(before), JccShort(cc, target)), to),
+    pre: Gprs → Flags → M → Type, goal: MachineState<M> → Type,
+    reads: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_defined(cc, f.defined) = True,
+    taken: site.Finishes(writes, to, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory) ∧ condition_holds(cc, s.flags) = True, goal),
+    falls: site.Finishes(writes, prog_len(before) + 2,
+        λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory) ∧ condition_holds(cc, s.flags) = False, goal)):
+    site.Finishes(writes, prog_len(before), λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal) {
+    λ s here resident holds => {
+        let displacement = asm_short_of(asm_labels(site.program), prog_len(before), JccShort(cc, target));
+        let control = JumpIf(cc, displacement);
+        let item = site.item_resident(fits, s.memory, resident, k, before, name, JccShort(cc, target), at);
+        let v = execute_short_control(control, s);
+        let step = short_fetched_step(site.fetch, site.data, control, s,
+            j(sym(here), λ address _ => CodeResident(site.fetch, s.memory, short_control_bytes(control), address), item),
+            reads(s.gprs, s.flags, s.memory, holds));
+        let first = machine_steps_of_fetched(site.fetch, site.data, writes, s, v, fetched_steps_one(site.fetch, site.data, s, v, step));
+        match holds_now: condition_holds(cc, s.flags) {
+            True => {
+                let landed: (short_branch_target(next_rip(site.origin, prog_len(before)), displacement) = next_rip(site.origin, to)) = match lands {
+                    Inl(ahead) => short_jumps_forward(site.origin, prog_len(before), displacement, to, ahead),
+                    Inr(behind) => short_jumps_back(site.origin, prog_len(before), displacement, to, behind),
+                };
+                let rip: (v.rip = next_rip(site.origin, to)) = trans(short_if_taken_rip(cc, displacement, s, holds_now),
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ address => short_branch_target(address, displacement), here), landed));
+                let rest = taken(v, rip, resident, ⟨holds, holds_now⟩);
+                Exists(rest.witness, ⟨machine_steps_trans(site.fetch, site.data, writes, s, v, rest.witness, first, rest.proof.left), rest.proof.right⟩)
+            },
+            False => {
+                let rip: (v.rip = next_rip(site.origin, prog_len(before) + 2)) =
+                    trans(short_if_not_taken_rip(cc, displacement, s, holds_now), site.rip_after_of(s, prog_len(before), 2, here));
+                let rest = falls(v, rip, resident, ⟨holds, holds_now⟩);
+                Exists(rest.witness, ⟨machine_steps_trans(site.fetch, site.data, writes, s, v, rest.witness, first, rest.proof.left), rest.proof.right⟩)
+            },
+        }
+    }
+}
+
+// A RET at a label, the stack pointer at offset `i` of the stack and the
+// return address there: it returns to that address, the stack pointer
+// popped.
+theorem Site::finishes_ret<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, at: asm_back(site.program, k) = At(before, name, Ret), i: Nat, room: i + 8 <= stack.size,
+    ret: BitVec(64), pre, post: MachineState<M> → Type,
+    step: (t: MachineState<M>) → pre(t) → (read_gpr(Rsp, t.gprs) = stack.at(i)) ∧
+        ((read_word(site.data, t.memory, stack.at(i)) = Some(ret)) ∧ post(return_near_after(ret, t)))):
+    site.Finishes(stack.writes, prog_len(before), pre,
+        λ (u: MachineState<M>) => (u.rip = ret) ∧ (site.Resident(u.memory) ∧ ((read_gpr(Rsp, u.gprs) = stack.at(i + 8)) ∧ post(u)))) {
+    λ t here resident holds => {
+        let done = step(t, holds);
+        let t_rsp: (read_gpr(Rsp, t.gprs) = stack.at(i)) = done.left;
+        let r = return_near_after(ret, t);
+        let executes: ReturnNear.Executes(site.data, stack.writes, t, r) =
+            ⟨j(sym(t_rsp), λ a _ => WordCanonical(a), stack.canonical(i, room)),
+             Exists(ret, ⟨j(sym(t_rsp), λ a _ => read_word(site.data, t.memory, a) = Some(ret), done.right.left), refl⟩)⟩;
+        Exists(r, ⟨stack_step_machine(site.fetch, site.data, stack.writes, ReturnNear, t, r,
+                site.item_fetched(fits, t, resident, k, before, name, Ret, at, here), executes),
+            ⟨refl, ⟨resident,
+                ⟨trans(read_gpr_after_write(Rsp, read_gpr(Rsp, t.gprs).add(BitVec::ofNat(8)), t.gprs),
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(BitVec::ofNat(8)), t_rsp), pop_at(stack.low, i))),
+                 done.right.right⟩⟩⟩⟩)
+    }
+}
+
+// A function whose body, entered with the return address at offset `i`,
+// finishes at a return there with `post`: its contract.
+theorem Site::returns_by_finishing<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), entry: Nat,
+    pre: Nat → MachineState<M> → Type, post: Nat → MachineState<M> → MachineState<M> → Type,
+    body: (s0: MachineState<M>) → (i: Nat) → (ret: BitVec(64)) → i + 8 <= stack.size → site.Finishes(stack.writes, entry,
+        λ (s: MachineState<M>) => (s = s0) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧
+            (pre(i, s0) ∧ read_word(site.data, s0.memory, stack.at(i)) = Some(ret))),
+        λ (t: MachineState<M>) => (t.rip = ret) ∧ (site.Resident(t.memory) ∧ ((read_gpr(Rsp, t.gprs) = stack.at(i + 8)) ∧ post(i, s0, t))))):
+    site.Returns(stack, entry, pre, post) {
+    λ s here resident i rsp room held ret saved => body(s, i, ret, room, s, here, resident, ⟨refl, ⟨rsp, ⟨held, saved⟩⟩⟩)
+}
+
+// ---------------------------------------------------------------------------
+// A span read a byte at a time
+
+// Its first byte, below the canonical boundary.
+theorem readable_first<M>(data: ByteReadAccess<M>, memory: M, a: BitVec(64), x: BitVec(8), rest: List<BitVec(8)>,
+    reads: Readable(data, memory, a, Cons(x, rest))): (a.toNat() + 1 <= Nat::pow(2, 47)) ∧ (data.read(memory, a) = Some(x)) {
+    let len: (Cons(x, rest).len() = rest.len() + 1) = refl;
+    ⟨omega(reads.left, len), reads.right(0, omega(len))⟩
+}
+
+// The rest, from the next address.
+theorem readable_drop_one<M>(data: ByteReadAccess<M>, memory: M, a: BitVec(64), x: BitVec(8), rest: List<BitVec(8)>,
+    reads: Readable(data, memory, a, Cons(x, rest))): Readable(data, memory, next_rip(a, 1), rest) {
+    let len: (Cons(x, rest).len() = rest.len() + 1) = refl;
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let value: (next_rip(a, 1).toNat() = a.toNat() + 1) = BitVec::offset_toNat(64, a, 1, omega(reads.left, len, wide));
+    ⟨omega(value, reads.left, len),
+     λ k short => {
+        let swap: (1 + k = k + 1) = Nat::add_comm(1, k);
+        trans(cong_fn<BitVec(64), Option<BitVec(8)>>(λ at => data.read(memory, at), trans(rip_compose(a, 1, k), rip_count(a, swap))),
+            reads.right(k + 1, omega(short, len)))
+     }⟩
+}
+
+// Where a span of `n` bytes ends, at or below the canonical boundary, is
+// past its start by `n`: two offsets into it are equal only when they are.
+theorem span_offsets_differ(a: BitVec(64), m, n: Nat, fits: a.toNat() + n <= Nat::pow(2, 47), below: m < n):
+    next_rip(a, m).eq_bit(next_rip(a, n)) = False {
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let at_m: (next_rip(a, m).toNat() = a.toNat() + m) = BitVec::offset_toNat(64, a, m, omega(fits, below, wide));
+    let at_n: (next_rip(a, n).toNat() = a.toNat() + n) = BitVec::offset_toNat(64, a, n, omega(fits, wide));
+    match same: next_rip(a, m).eq_bit(next_rip(a, n)) {
+        False => refl,
+        True => {
+            let eq: (next_rip(a, m) = next_rip(a, n)) = BitVec::eq_of_eq_bit(64, next_rip(a, m), next_rip(a, n), same);
+            let nats: (next_rip(a, m).toNat() = next_rip(a, n).toNat()) = cong_fn<BitVec(64), Nat>(λ v => v.toNat(), eq);
+            false_elim(omega(nats, at_m, at_n, below))
+        },
+    }
+}

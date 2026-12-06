@@ -117,6 +117,7 @@ fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) �
         Alu32Low(op, _, _) => op.defines(defined), MovRI32Low(_, _) => defined,
         TestRI32(_, _) => DefinedFlags::but_af(), Test32RI(_, _) => DefinedFlags::but_af(), TestRI8(_, _) => DefinedFlags::but_af(),
         ExtendRex(_, _, _, _) => defined, ExtendLow(_, _, _) => defined, Movsxd(_, _) => defined,
+        Alu32Rex(op, _, _) => op.defines(defined), Nop(_) => defined,
     }
 }
 
@@ -137,6 +138,7 @@ theorem execute_normal_defines<M>(instruction: Instruction, s: MachineState<M>):
         Endbr64 => refl, Lea(_, _) => refl, Cmov(_, _, _) => refl, Alu32Low(op, _, _) => match op { _ => refl },
         MovRI32Low(_, _) => refl, TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl,
         ExtendRex(_, _, _, _) => refl, ExtendLow(_, _, _) => refl, Movsxd(_, _) => refl,
+        Alu32Rex(op, _, _) => match op { _ => refl }, Nop(_) => refl,
     }
 }
 
@@ -222,6 +224,7 @@ theorem Instruction::reads_within(self instruction: Instruction, a, b: DefinedFl
         Endbr64 => λ r => r, Lea(_, _) => λ r => r, Alu32Low(_, _, _) => λ r => r, MovRI32Low(_, _) => λ r => r,
         TestRI32(_, _) => λ r => r, Test32RI(_, _) => λ r => r, TestRI8(_, _) => λ r => r,
         ExtendRex(_, _, _, _) => λ r => r, ExtendLow(_, _, _) => λ r => r, Movsxd(_, _) => λ r => r,
+        Alu32Rex(_, _, _) => λ r => r, Nop(_) => λ r => r,
     }
 }
 
@@ -258,6 +261,9 @@ theorem Instruction::defines_within(self instruction: Instruction, a, b: Defined
             Xor32 => refl, Test32 => refl },
         MovRI32Low(_, _) => w, TestRI32(_, _) => refl, Test32RI(_, _) => refl, TestRI8(_, _) => refl,
         ExtendRex(_, _, _, _) => w, ExtendLow(_, _, _) => w, Movsxd(_, _) => w,
+        Alu32Rex(op, _, _) => match op { Mov32 => w, Add32 => refl, Sub32 => refl, Cmp32 => refl, And32 => refl, Or32 => refl,
+            Xor32 => refl, Test32 => refl },
+        Nop(_) => w,
     }
 }
 

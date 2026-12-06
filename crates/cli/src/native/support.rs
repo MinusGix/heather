@@ -81,6 +81,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("function_ir_lower", "lib/native/function_ir/function_ir_lower.hthr"),
     ("x86_64_fetch", "lib/std/arch/x86_64/x86_64_fetch.hthr"),
     ("x86_64_data_read", "lib/std/arch/x86_64/x86_64_data_read.hthr"),
+    ("x86_64_memory_operand", "lib/std/arch/x86_64/x86_64_memory_operand.hthr"),
     ("transition", "lib/std/relation/transition.hthr"),
     ("x86_64_fetched_code", "lib/std/arch/x86_64/x86_64_fetched_code.hthr"),
     ("x86_64_layout", "lib/std/arch/x86_64/x86_64_layout.hthr"),

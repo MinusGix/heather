@@ -1,0 +1,58 @@
+// Mode 1 for a loop (stage D3-loops of
+// docs/native/verified-drop-in-equivalence-design.md §6.1): a byte checksum
+// as a clean specification and an `owned fn` proved to meet it, which a
+// foreign object's loop meets too, so the two agree by one `trans`.
+//
+// - Heather's side: `sum_bytes` below, a `for` loop over the bytes, compiled
+//   and certified by `heather compile-owned mode1_loop.hthr sum_bytes`.
+// - The foreign side: GCC -O2's `sum_bytes` from C (a counted loop over
+//   `const uint8_t *p, size_t n`), read by `heather lift-obj` and checked
+//   through the model's encoder.
+//   crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr proves its loop,
+//   step by step on the model's semantics, returns `byte_sum` of the bytes
+//   it is given, and so `sum_bytes`'s answer (`c_sum_refines`);
+//   `crates/cli/tests/native_lift_obj.rs` (`lift_obj_mode1_loop_meets_the_owned_fn`)
+//   checks it with no axioms, and checks the same proof is refused over GCC's
+//   code for the loop reading `p[i + 1]`.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import bitvec_resize;
+import bitvec_ring;
+import owned;
+
+// The specification: the bytes' sum, wrapping at 64 bits.
+fn byte_sum(xs: List<u8>) → u64 {
+    match xs { Nil => 0, Cons(x, rest) => x.as_u64() + byte_sum(rest) }
+}
+
+// Heather's side: an `owned fn` with the C function's meaning.
+owned fn sum_bytes(s: List<u8>) → u64 {
+    let mut acc: u64 = 0;
+    for b in s {
+        acc += b.as_u64();
+    }
+    acc
+}
+
+theorem sum_bytes_val(): sum_bytes([1, 2, 250]) = 253 { refl }
+theorem sum_bytes_wraps(): sum_bytes([255]) = 255 { refl }
+
+// The `for` loop is a left fold, which the specification's right fold
+// meets from any accumulator.
+theorem sum_from(xs: List<u8>): (acc: u64) → xs.foldl(λ (a: u64) (b: u8) => a + b.as_u64(), acc) = acc + byte_sum(xs) {
+    match xs {
+        Nil => λ acc => sym(BitVec::add_zero(64, acc)),
+        Cons(x, rest) => λ acc => trans(sum_from(rest, acc + x.as_u64()), BitVec::add_assoc(64, acc, x.as_u64(), byte_sum(rest))),
+    }
+}
+
+theorem sum_bytes_meets_spec(xs: List<u8>): sum_bytes(xs) = byte_sum(xs) {
+    trans(sum_from(xs, 0), BitVec::zero_add(64, byte_sum(xs)))
+}
+
+// The specification as a machine reads it: MOVZX's zero extension of a
+// byte is `as_u64`.
+theorem as_u64_is_movzx(x: u8): x.as_u64() = x.zero_extend(56) { BitVec::resize_zero_extend(8, 56, x) }

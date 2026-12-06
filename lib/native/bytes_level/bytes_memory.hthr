@@ -567,3 +567,242 @@ theorem Heap::copy_renames(self m: Heap, blocks: Blocks, r: Renaming, renamed: H
             Some(piece) => m.put_renames(blocks, r, renamed, renamed_blocks, rel, blocks_renamed, target, piece),
         }))
 }
+
+// ---------------------------------------------------------------------------
+// Plain stores: what a load reads back, and a store overwritten by one of
+// its length (the bytes-level replayer's forwarding and dead stores,
+// bytes_level_replay)
+
+theorem word_of_low8(x: BitVec(64)): word_of_bytes(low_bytes(8, x)) = x {
+    let e: (word_of_bytes(low_bytes(8, x)) = immediate_from_bytes(imm_byte0(x), imm_byte1(x), imm_byte2(x), imm_byte3(x), imm_byte4(x), imm_byte5(x),
+        imm_byte6(x), imm_byte7(x))) = refl;
+    trans(e, immediate_bytes_roundtrip(x))
+}
+
+// A store's length is the width's, whatever the word.
+theorem low_bytes_len(n: Nat, x, y: BitVec(64)): low_bytes(n, y).len() = low_bytes(n, x).len() {
+    match n {
+        Zero => refl,
+        Succ(a) => match a {
+            Zero => refl,
+            Succ(b) => match b {
+                Zero => refl,
+                Succ(c) => match c {
+                    Zero => refl,
+                    Succ(d) => match d {
+                        Zero => refl,
+                        Succ(e) => match e {
+                            Zero => refl,
+                            Succ(f) => match f { Zero => refl, Succ(g) => match g { Zero => refl, Succ(h) => match h { Zero => refl, Succ(_) => refl } } },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// A put answers by the piece's length alone.
+theorem Heap::put_none_len(self m: Heap, written: Nat → Bool, loc: Loc, p, q: Piece, len: q.bytes.len() = p.bytes.len(), none: m.put(written, loc, p) = None):
+    m.put(written, loc, q) = None {
+    let refused: ((written(loc.block) && m.fits(loc, p.bytes.len())) = False) = (match written(loc.block) && m.fits(loc, p.bytes.len()) as λ v =>
+            (written(loc.block) && m.fits(loc, p.bytes.len())) = v → (match v { False => None, True => Some(m.placed(loc, p)) }) = None → v = False {
+        False => λ _ _ => refl,
+        True => λ _ some => absurd(some),
+    })(refl, none);
+    let at_q: ((written(loc.block) && m.fits(loc, q.bytes.len())) = False) = j(sym(len), λ v _ => (written(loc.block) && m.fits(loc, v)) = False, refused);
+    j(sym(at_q), λ v _ => (match v { False => None, True => Some(m.placed(loc, q)) }) = None, refl)
+}
+
+theorem Pointer::overlaps_of_within(self e: Pointer, b, k, n: Nat, within: e.within(b, k, n) = True): e.overlaps(b, k, n) = True {
+    let p = Bool::and_true_parts(e.block.same(b), k.leb(e.at) && (e.at + 8).leb(k + n), within);
+    let q = Bool::and_true_parts(k.leb(e.at), (e.at + 8).leb(k + n), p.right);
+    let low = k.le_of_leb(e.at, q.left);
+    let high = (e.at + 8).le_of_leb(k + n, q.right);
+    Bool::and_cong(p.left, Bool::and_cong((e.at + 1).leb_true(k + n, omega(high)), (k + 1).leb_true(e.at + 8, omega(low))))
+}
+
+theorem Pointer::within_false(self e: Pointer, b, k, n: Nat, apart: e.overlaps(b, k, n) = False): e.within(b, k, n) = False {
+    (match e.within(b, k, n) as λ v => e.within(b, k, n) = v → v = False {
+        True => λ inside => absurd(trans(sym(e.overlaps_of_within(b, k, n, inside)), apart)),
+        False => λ _ => refl,
+    })(refl)
+}
+
+// A cleared range holds no pointer and is cut by none.
+theorem slots_within_cleared(b, k, n: Nat, shadow: List<Pointer>): slots_within(cleared(shadow, b, k, n), b, k, n) = Nil {
+    match shadow {
+        Nil => refl,
+        Cons(e, rest) => (match e.overlaps(b, k, n) as λ v => e.overlaps(b, k, n) = v →
+                slots_within(match v { True => cleared(rest, b, k, n), False => Cons(e, cleared(rest, b, k, n)) }, b, k, n) = Nil {
+            True => λ _ => slots_within_cleared(b, k, n, rest),
+            False => λ apart => j(sym(e.within_false(b, k, n, apart)), λ v _ => (match v {
+                    True => Cons(Slot(e.at - k, e.target), slots_within(cleared(rest, b, k, n), b, k, n)),
+                    False => slots_within(cleared(rest, b, k, n), b, k, n),
+                }) = Nil, slots_within_cleared(b, k, n, rest)),
+        })(refl),
+    }
+}
+
+theorem cut_cleared(b, k, n: Nat, shadow: List<Pointer>): cut(cleared(shadow, b, k, n), b, k, n) = False {
+    match shadow {
+        Nil => refl,
+        Cons(e, rest) => (match e.overlaps(b, k, n) as λ v => e.overlaps(b, k, n) = v →
+                cut(match v { True => cleared(rest, b, k, n), False => Cons(e, cleared(rest, b, k, n)) }, b, k, n) = False {
+            True => λ _ => cut_cleared(b, k, n, rest),
+            False => λ apart => j(sym(apart), λ v _ => ((v && !e.within(b, k, n)) || cut(cleared(rest, b, k, n), b, k, n)) = False, cut_cleared(b, k, n, rest)),
+        })(refl),
+    }
+}
+
+theorem cleared_cleared(b, k, n: Nat, shadow: List<Pointer>): cleared(cleared(shadow, b, k, n), b, k, n) = cleared(shadow, b, k, n) {
+    match shadow {
+        Nil => refl,
+        Cons(e, rest) => (match e.overlaps(b, k, n) as λ v => e.overlaps(b, k, n) = v →
+                cleared(match v { True => cleared(rest, b, k, n), False => Cons(e, cleared(rest, b, k, n)) }, b, k, n) =
+                    (match v { True => cleared(rest, b, k, n), False => Cons(e, cleared(rest, b, k, n)) }) {
+            True => λ _ => cleared_cleared(b, k, n, rest),
+            False => λ apart => j(sym(apart), λ v _ => (match v {
+                    True => cleared(cleared(rest, b, k, n), b, k, n),
+                    False => Cons(e, cleared(cleared(rest, b, k, n), b, k, n)),
+                }) = Cons(e, cleared(rest, b, k, n)), cong_fn<List<Pointer>, List<Pointer>>(λ l => Cons(e, l), cleared_cleared(b, k, n, rest))),
+        })(refl),
+    }
+}
+
+theorem and_twice(a, c: Bool): (a && c) && c = a && c {
+    match a { True => match c { True => refl, False => refl }, False => refl }
+}
+
+theorem clear_from_twice(flags: List<Bool>): (i, k, n: Nat) → clear_from(clear_from(flags, i, k, n), i, k, n) = clear_from(flags, i, k, n) {
+    match flags {
+        Nil => λ i k n => refl,
+        Cons(flag, rest) => λ i k n => {
+            let x = flag && !(k.leb(i) && (i + 1).leb(k + n));
+            trans(cong_fn<Bool, List<Bool>>(λ y => Cons(y, clear_from(clear_from(rest, i + 1, k, n), i + 1, k, n)), and_twice(flag, !(k.leb(i) && (i + 1).leb(k + n)))),
+                cong_fn<List<Bool>, List<Bool>>(λ l => Cons(x, l), clear_from_twice(rest, i + 1, k, n)))
+        },
+    }
+}
+
+// Two updates at one index are one, where they compose so at its entry.
+theorem List::update_twice_pointwise<A>(self xs: List<A>): (i: Nat) → (f, g, h: A → A) → ((a: A) → xs.nth(i) = Some(a) → g(f(a)) = h(a)) →
+    xs.update(i, f).update(i, g) = xs.update(i, h) {
+    match xs {
+        Nil => λ i f g h _ => refl,
+        Cons(x, t) => λ i => match i {
+            Zero => λ f g h pt => cong_fn<A, List<A>>(λ y => Cons(y, t), pt(x, refl)),
+            Succ(m) => λ f g h pt => cong_fn<List<A>, List<A>>(λ l => Cons(x, l), t.update_twice_pointwise(m, f, g, h, pt)),
+        },
+    }
+}
+
+theorem List::put_window_twice_zero<A>(self xs: List<A>, bs, cs: List<A>, len: cs.len() = bs.len()):
+    xs.put_window(0, bs).put_window(0, cs) = xs.put_window(0, cs) {
+    let p = xs.put_window_from_zero(bs);
+    let d: (xs.put_window(0, bs).drop(cs.len()) = xs.drop(cs.len())) = j(sym(p), λ q _ => q.drop(cs.len()) = xs.drop(cs.len()),
+        j(sym(len), λ v _ => (bs ++ xs.drop(bs.len())).drop(v) = xs.drop(v), List::drop_append_len(bs, xs.drop(bs.len()))));
+    trans(xs.put_window(0, bs).put_window_from_zero(cs), trans(cong_fn<List<A>, List<A>>(λ l => cs ++ l, d), sym(xs.put_window_from_zero(cs))))
+}
+
+// A window written twice over the same range holds the second.
+theorem List::put_window_twice<A>(self xs: List<A>): (k: Nat) → (bs, cs: List<A>) → cs.len() = bs.len() → k <= xs.len() →
+    xs.put_window(k, bs).put_window(k, cs) = xs.put_window(k, cs) {
+    match xs {
+        Nil => λ k => match k {
+            Zero => λ bs cs len _ => Nil<A>.put_window_twice_zero(bs, cs, len),
+            Succ(m) => λ bs cs len fits => false_elim(omega(fits)),
+        },
+        Cons(x, t) => λ k => match k {
+            Zero => λ bs cs len _ => Cons(x, t).put_window_twice_zero(bs, cs, len),
+            Succ(m) => λ bs cs len fits => cong_fn<List<A>, List<A>>(λ l => Cons(x, l), t.put_window_twice(m, bs, cs, len, omega(fits))),
+        },
+    }
+}
+
+theorem heap_fields_eq({b1, b2: List<List<BitVec(8)>>}, {s1, s2: List<Pointer>}, {f1, f2: List<List<Bool>>}, eb: b1 = b2, es: s1 = s2, ef: f1 = f2):
+    Heap(b1, s1, f1) = Heap(b2, s2, f2) {
+    j(eb, λ x _ => Heap(b1, s1, f1) = Heap(x, s2, f2), j(es, λ y _ => Heap(b1, s1, f1) = Heap(b1, y, f2), j(ef, λ z _ => Heap(b1, s1, f1) = Heap(b1, s1, z), refl)))
+}
+
+// Plain bytes placed where they fit leave their range fitting.
+theorem Heap::placed_plain_fits(self m: Heap, loc: Loc, bs: List<BitVec(8)>, n: Nat, len: n = bs.len(),
+    room: loc.offset + bs.len() <= m.bytes(loc.block).len()): m.placed(loc, Piece::plain(bs)).fits(loc, n) = True {
+    let lens = m.placed_len(loc, Piece::plain(bs), room, loc.block);
+    let inside = (loc.offset + n).leb_true(m.placed(loc, Piece::plain(bs)).bytes(loc.block).len(), omega(len, room, lens));
+    let uncut: (cut(cleared(m.shadow, loc.block, loc.offset, bs.len()), loc.block, loc.offset, n) = False) =
+        j(sym(len), λ v _ => cut(cleared(m.shadow, loc.block, loc.offset, bs.len()), loc.block, loc.offset, v) = False,
+            cut_cleared(loc.block, loc.offset, bs.len(), m.shadow));
+    Bool::and_cong(inside, cong_fn<Bool, Bool>(λ v => !v, uncut))
+}
+
+theorem Heap::placed_plain_twice(self m: Heap, loc: Loc, bs, cs: List<BitVec(8)>, len: cs.len() = bs.len(),
+    room: loc.offset + bs.len() <= m.bytes(loc.block).len()): m.placed(loc, Piece::plain(bs)).placed(loc, Piece::plain(cs)) = m.placed(loc, Piece::plain(cs)) {
+    let b = loc.block;
+    let k = loc.offset;
+    let blocks = m.blocks.update_twice_pointwise(b, λ (xs: List<BitVec(8)>) => xs.put_window(k, bs), λ (xs: List<BitVec(8)>) => xs.put_window(k, cs),
+        λ (xs: List<BitVec(8)>) => xs.put_window(k, cs), λ a at => {
+            let ba: (m.bytes(b) = a) = j(sym(at), λ o _ => (match o { None => Nil<BitVec(8)>, Some(bytes) => bytes }) = a, refl);
+            let lens = cong_fn<List<BitVec(8)>, Nat>(λ l => l.len(), ba);
+            a.put_window_twice(k, bs, cs, len, omega(room, lens))
+        });
+    let shadow: (cleared(cleared(m.shadow, b, k, bs.len()), b, k, cs.len()) = cleared(m.shadow, b, k, cs.len())) =
+        j(len, λ v _ => cleared(cleared(m.shadow, b, k, v), b, k, cs.len()) = cleared(m.shadow, b, k, cs.len()), cleared_cleared(b, k, cs.len(), m.shadow));
+    let flags: (m.flags.update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, bs.len())).update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len())) =
+        m.flags.update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len()))) =
+        j(len, λ v _ => m.flags.update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, v)).update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len())) =
+            m.flags.update(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len())),
+            m.flags.update_twice_pointwise(b, λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len()), λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len()),
+                λ (fl: List<Bool>) => clear_from(fl, 0, k, cs.len()), λ a _ => clear_from_twice(a, 0, k, cs.len())));
+    heap_fields_eq(blocks, shadow, flags)
+}
+
+// A plain store overwritten by one of its length, before anything else
+// touches memory, is the second store alone.
+theorem Heap::put_plain_twice(self m: Heap, written: Nat → Bool, loc: Loc, bs, cs: List<BitVec(8)>, len: cs.len() = bs.len(), mid: Heap,
+    first: m.put(written, loc, Piece::plain(bs)) = Some(mid)): mid.put(written, loc, Piece::plain(cs)) = m.put(written, loc, Piece::plain(cs)) {
+    let facts = m.put_some(written, loc, Piece::plain(bs), mid, first);
+    let room = m.fits_parts(loc, bs.len(), facts.right.left).left;
+    let fits_cs: (m.fits(loc, cs.len()) = True) = j(sym(len), λ v _ => m.fits(loc, v) = True, facts.right.left);
+    let again = m.placed_plain_fits(loc, bs, cs.len(), len, room);
+    j(facts.right.right, λ h _ => h.put(written, loc, Piece::plain(cs)) = m.put(written, loc, Piece::plain(cs)),
+        trans(m.placed(loc, Piece::plain(bs)).put_of(written, loc, Piece::plain(cs), facts.left, again),
+            trans(cong_fn<Heap, Option<Heap>>(λ h => Some(h), m.placed_plain_twice(loc, bs, cs, len, room)),
+                sym(m.put_of(written, loc, Piece::plain(cs), facts.left, fits_cs)))))
+}
+
+theorem Heap::none_set_flags_at(self h: Heap, b, n: Nat): (k: Nat) → ((t: Nat) → t < n → h.undefined(b, k + t) = False) → none_set(h.flags_at(b, k, n)) = True {
+    match n {
+        Zero => λ k _ => refl,
+        Succ(r) => λ k all => Bool::and_cong(cong_fn<Bool, Bool>(λ v => !v, all(0, omega())),
+            h.none_set_flags_at(b, r, k + 1, λ t lt => {
+                let e: (k + Succ(t) = (k + 1) + t) = omega();
+                j(e, λ v _ => h.undefined(b, v) = False, all(Succ(t), omega(lt)))
+            })),
+    }
+}
+
+// Plain bytes stored read back as themselves.
+theorem Heap::put_plain_read(self m: Heap, written: Nat → Bool, loc: Loc, bytes: List<BitVec(8)>, after: Heap,
+    put: m.put(written, loc, Piece::plain(bytes)) = Some(after)): after.read_bytes(loc, bytes.len()) = Some(bytes) {
+    let b = loc.block;
+    let k = loc.offset;
+    let facts = m.put_some(written, loc, Piece::plain(bytes), after, put);
+    let room = m.fits_parts(loc, bytes.len(), facts.right.left).left;
+    let h = m.placed(loc, Piece::plain(bytes));
+    let fits = m.placed_plain_fits(loc, bytes, bytes.len(), refl, room);
+    let hb: (h.bytes(b) = m.bytes(b).put_window(k, bytes)) = trans(m.placed_bytes(loc, Piece::plain(bytes), room, b),
+        set_block_here(λ (d: Nat) => m.bytes(d), b, m.bytes(b).put_window(k, bytes)));
+    let comm: (bytes.len() + k = k + bytes.len()) = omega();
+    let window: (h.bytes(b).window(k, k + bytes.len()) = bytes) = j(sym(hb), λ x _ => x.window(k, k + bytes.len()) = bytes,
+        j(comm, λ v _ => m.bytes(b).put_window(k, bytes).window(k, v) = bytes, m.bytes(b).window_put_window(k, bytes, omega(room))));
+    let defined = h.none_set_flags_at(b, bytes.len(), k, λ t lt => m.placed_undefined_inside(loc, Piece::plain(bytes), t, lt));
+    let slots: (slots_within(h.shadow, b, k, bytes.len()) = Nil) = slots_within_cleared(b, k, bytes.len(), m.shadow);
+    let plain: (h.piece(loc, bytes.len()).plain_bytes() = Some(bytes)) = j(sym(slots), λ s _ => (match s {
+            Nil => match none_set(h.flags_at(b, k, bytes.len())) { True => Some(h.bytes(b).window(k, k + bytes.len())), False => None },
+            Cons(_, _) => None,
+        }) = Some(bytes), j(sym(defined), λ v _ => (match v { True => Some(h.bytes(b).window(k, k + bytes.len())), False => None }) = Some(bytes),
+            cong_fn<List<BitVec(8)>, Option<List<BitVec(8)>>>(λ x => Some(x), window)));
+    j(facts.right.right, λ x _ => x.read_bytes(loc, bytes.len()) = Some(bytes),
+        j(sym(h.take_of(loc, bytes.len(), fits)), λ o _ => (match o { None => None, Some(piece) => piece.plain_bytes() }) = Some(bytes), plain))
+}

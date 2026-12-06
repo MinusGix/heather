@@ -45,8 +45,8 @@ theorem ror32_decodes(): decode_instruction(ror32_bytes(R13, b(19))) = Some(deco
 theorem mov_self32_step_form(): decode_step_form(mov_self32_bytes(Rsi)) = Some(FormEmitted(EmitOrdinary(MovSelf32(Rsi)))) { refl }
 theorem ror32_step_form(): decode_step_form(ror32_bytes(R9, b(25))) = Some(FormEmitted(EmitOrdinary(RorRI32(R9, b(25))))) { refl }
 theorem mov64_still_decodes(): decode_instruction([b(0x48), b(0x89), b(0xf6)]) = Some(decoded_rr(MovRR(Rsi, Rsi))) { refl }
-// A 32-bit MOV between two registers is not a form the model has.
-theorem mov32_pair_refused(): decode_instruction([b(0x40), b(0x89), b(0xfe)]) = None { refl }
+// A 32-bit MOV between two registers under a REX is `Alu32Rex` (stage D2b).
+theorem mov32_pair_decodes(): decode_instruction([b(0x40), b(0x89), b(0xfe)]) = Some(decoded_canonical(Alu32Rex(Mov32, Rsi, Rdi))) { refl }
 // REX.W C1 /1 is a 64-bit ROR, which the model does not have.
 theorem ror64_refused(): decode_instruction([b(0x48), b(0xc1), b(0xc8), b(0x07)]) = None { refl }
 

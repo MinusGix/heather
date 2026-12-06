@@ -100,6 +100,12 @@ as memchr8.s -o memchr8.o
 cc client.c memchr_abi.c memchr8.o      # memchr_abi.c: void *memchr(const void *, int, size_t) over memchr8
 ```
 
+`mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
+and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
+foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`
+lifts GCC's `max_u64` and its looping `sum_bytes` with `heather lift-obj`
+and proves each returns the `owned fn`'s answer with no axioms.
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
