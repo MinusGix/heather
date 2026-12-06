@@ -89,6 +89,30 @@ fn is_local_neutral(mut t: &Term) -> bool {
     }
 }
 
+/// Rigid head discriminant of a canonical type code (`Term::Tm*`) that decodes
+/// under `Type::El` directly to the matching canonical `Type` head. Invariant
+/// under arbitrary local substitution (so safe to read under peeled `Lam`s).
+fn canonical_code_head(t: &Term) -> Option<u8> {
+    Some(match t {
+        Term::TmNat => 1,
+        Term::TmTy(_) => 2,
+        Term::TmPi { .. } => 3,
+        Term::TmId { .. } => 5,
+        Term::TmSEq { .. } => 6,
+        Term::TmSEmpty { .. } => 7,
+        Term::TmSquash { .. } => 8,
+        Term::TmSigma { .. } => 9,
+        Term::TmUnit { .. } => 10,
+        Term::TmEmpty { .. } => 11,
+        Term::TmSum { .. } => 12,
+        Term::TmW { .. } => 13,
+        Term::TmWf { .. } => 14,
+        Term::TmIWf { .. } => 15,
+        Term::TmM { .. } => 16,
+        _ => return None,
+    })
+}
+
 /// Rigid head discriminant of a WHNF-canonical type former (or a stuck `El`
 /// neutral rooted at a local variable); `None` for types that may reduce. Two
 /// types with distinct `Some` heads are never convertible.
@@ -114,9 +138,10 @@ fn rigid_type_head(t: &Type) -> Option<u8> {
         Type::TyPi { .. } => 18,
         Type::CodeTy { .. } => 19,
         Type::CodeTm { .. } => 20,
-        Type::El { tm, .. } if is_local_neutral(tm) => 21,
-        Type::El { .. }
-        | Type::GlobalTy { .. }
+        Type::El { tm, .. } => {
+            return canonical_code_head(tm).or_else(|| is_local_neutral(tm).then_some(21));
+        }
+        Type::GlobalTy { .. }
         | Type::Vec { .. }
         | Type::Fin { .. }
         | Type::DVec { .. } => return None,
@@ -239,7 +264,6 @@ pub(crate) struct SearchMark {
     warnings: usize,
     omega_reports: usize,
     omega_failures: usize,
-    resolve_memo: usize,
 }
 
 impl SearchMark {
@@ -251,7 +275,6 @@ impl SearchMark {
             warnings: e.pass.warnings.borrow().len(),
             omega_reports: e.pass.omega_reports.borrow().len(),
             omega_failures: e.pass.omega_failure_reports.borrow().len(),
-            resolve_memo: e.attempt.resolve_memo.borrow().len(),
         }
     }
 
@@ -262,7 +285,6 @@ impl SearchMark {
         e.pass.warnings.borrow_mut().truncate(self.warnings);
         e.pass.omega_reports.borrow_mut().truncate(self.omega_reports);
         e.pass.omega_failure_reports.borrow_mut().truncate(self.omega_failures);
-        e.attempt.resolve_memo.borrow_mut().truncate(self.resolve_memo);
     }
 }
 
@@ -493,8 +515,7 @@ impl Resolution<'_> {
             return None;
         }
 
-        let goal_head = rigid_type_head(goal);
-        let goal_tag = self.type_tag_id(goal);
+        let (goal_head, goal_tag) = self.type_head_and_tag(goal);
         let class_info = self.tag_of(goal).and_then(|ind| {
             let k = crate::names::qkey(&ind.scope.module, &ind.name);
             self.traits.has_class(&k).then_some((ind, k))
@@ -521,6 +542,7 @@ impl Resolution<'_> {
         }
 
         let dep_mark = self.attempt.direct_dependencies.borrow().mark();
+        let pending_mark = self.pass.pending_derived.borrow().len();
         let notes_mark = self.attempt.check_notes.borrow().len();
         let refl_mark = self.attempt.refl_notes.borrow().len();
         let decide_mark = self.attempt.decide_uses.borrow().len();
@@ -564,6 +586,7 @@ impl Resolution<'_> {
                 term,
                 up.as_ref(),
                 dep_mark,
+                pending_mark,
             );
         }
         out
@@ -1401,6 +1424,98 @@ impl Resolution<'_> {
         })
     }
 
+    /// Unfold a committed global type-code application spine (up to a tiny
+    /// step cap, without allocating) to see a rigid canonical code head or
+    /// nominal inductive tag beneath `fn` abbreviations like `CauchySeq` or
+    /// `EventuallyBelow`.
+    fn el_global_head_and_tag(&self, tm: &Term) -> (Option<u8>, Option<u32>) {
+        let mut apps = [false; 32];
+        let mut len = 0usize;
+        let mut cur = tm;
+        for _ in 0..4 {
+            loop {
+                match cur {
+                    Term::App { fun, .. } | Term::AppAt { fun, .. } => {
+                        if len == apps.len() {
+                            return (None, None);
+                        }
+                        apps[len] = false;
+                        len += 1;
+                        cur = fun;
+                    }
+                    Term::UApp { fun, .. } => {
+                        if len == apps.len() {
+                            return (None, None);
+                        }
+                        apps[len] = true;
+                        len += 1;
+                        cur = fun;
+                    }
+                    _ => break,
+                }
+            }
+            if len == 0
+                && let Some(h) = canonical_code_head(cur)
+            {
+                return (Some(h), None);
+            }
+            let Term::GlobalTm { var, .. } = cur else {
+                return (None, None);
+            };
+            match self.gen_def_of(*var) {
+                Some(crate::gendefs::GenDef::TyCode(tag)) if len == 0 => return (None, Some(tag)),
+                Some(crate::gendefs::GenDef::TyCodeFn(tag)) => return (None, Some(tag)),
+                _ => {}
+            }
+            let heather_kernel::term::GlobalRef::Const(abs) = var.view() else {
+                return (None, None);
+            };
+            if (abs as usize) >= self.psi.consts() {
+                return (None, None);
+            }
+            let Some(GlobalBinding::Tm { body: Some(body), .. }) = self.psi.bindings.get(abs as usize) else {
+                return (None, None);
+            };
+            let mut body_cur: &Term = body;
+            while len > 0 {
+                let is_u = apps[len - 1];
+                match (is_u, body_cur) {
+                    (false, Term::Lam { body, .. }) => {
+                        len -= 1;
+                        body_cur = body;
+                    }
+                    (true, Term::ULam { body, .. }) => {
+                        len -= 1;
+                        body_cur = body;
+                    }
+                    _ => break,
+                }
+            }
+            if len == 0
+                && let Some(h) = canonical_code_head(body_cur)
+            {
+                return (Some(h), None);
+            }
+            cur = body_cur;
+        }
+        (None, None)
+    }
+
+    /// Shift-invariant rigid head and nominal inductive tag of `t`, unfolding
+    /// committed `fn` type-code abbreviations under `Type::El` when neither is
+    /// immediately visible on the surface.
+    fn type_head_and_tag(&self, t: &Type) -> (Option<u8>, Option<u32>) {
+        let h = rigid_type_head(t);
+        let tag = self.type_tag_id(t);
+        if h.is_some() || tag.is_some() {
+            return (h, tag);
+        }
+        if let Type::El { tm, .. } = t {
+            return self.el_global_head_and_tag(tm);
+        }
+        (None, None)
+    }
+
     /// Cheap, shift-invariant pre-check: can `cand` ever be convertible to a
     /// goal with rigid head `goal_head` and optional inductive tag `goal_tag`?
     /// Returns `true` only when disjointness is guaranteed by WHNF injectivity.
@@ -1410,13 +1525,13 @@ impl Resolution<'_> {
         goal_head: Option<u8>,
         goal_tag: Option<u32>,
     ) -> bool {
-        if let (Some(ch), Some(gh)) = (rigid_type_head(cand), goal_head)
+        let (ch, ct) = self.type_head_and_tag(cand);
+        if let (Some(ch), Some(gh)) = (ch, goal_head)
             && ch != gh
         {
             return true;
         }
-        if let Some(gt) = goal_tag
-            && let Some(ct) = self.type_tag_id(cand)
+        if let (Some(ct), Some(gt)) = (ct, goal_tag)
             && ct != gt
         {
             return true;
@@ -1519,7 +1634,7 @@ impl Resolution<'_> {
                             })
                         }))
                 {
-                    found = Some((e.term.clone(), e.up.clone(), e.deps.clone()));
+                    found = Some((e.term.clone(), e.up.clone(), e.deps.clone(), e.pending.clone()));
                     break;
                 }
             }
@@ -1601,15 +1716,16 @@ impl Resolution<'_> {
                             term: term.clone(),
                             up: up_val.clone(),
                             deps: e.deps.clone(),
+                            pending: e.pending.clone(),
                         });
                     }
-                    found = Some((term, up_val, e.deps.clone()));
+                    found = Some((term, up_val, e.deps.clone(), e.pending.clone()));
                     break;
                 }
             }
             found
         };
-        let (term, up_val, deps) = hit?;
+        let (term, up_val, deps, pending) = hit?;
         if let Some(exact) = cache_exact {
             self.attempt.resolve_memo.borrow_mut().push(exact);
         }
@@ -1617,6 +1733,14 @@ impl Resolution<'_> {
             let mut dd = self.attempt.direct_dependencies.borrow_mut();
             for d in deps {
                 dd.insert(d);
+            }
+        }
+        if !pending.is_empty() {
+            let mut queue = self.pass.pending_derived.borrow_mut();
+            for item in pending {
+                if !queue.iter().any(|existing| existing == &item) {
+                    queue.push(item);
+                }
             }
         }
         *up = up_val;
@@ -1637,6 +1761,7 @@ impl Resolution<'_> {
         term: &Term,
         up: Option<&(Term, Type)>,
         dep_mark: usize,
+        pending_mark: usize,
     ) {
         let pad = self.global_padding();
         if pad > 0 {
@@ -1646,11 +1771,14 @@ impl Resolution<'_> {
                     heather_kernel::subst::global_var_bound_tm(&Rc::new(ut.clone())) != 0
                         || heather_kernel::subst::global_var_bound_ty(&Rc::new(uty.clone())) != 0
                 })
+                || cx.gamma.entries.iter().any(|e| heather_kernel::subst::global_var_bound_ty(&e.ty) != 0)
             {
                 return;
             }
         }
         let deps = self.attempt.direct_dependencies.borrow().since(dep_mark);
+        let pending: Vec<crate::lifetimes::PendingDerived> =
+            self.pass.pending_derived.borrow()[pending_mark..].to_vec();
         let n = cx.gamma.entries.len();
         let mut prefix_entry = None;
         if let Some((cind, ckey)) = class_info {
@@ -1700,6 +1828,7 @@ impl Resolution<'_> {
                         term: t,
                         up: u,
                         deps: deps.clone(),
+                        pending: pending.clone(),
                     });
                 }
             } else if !cx.aliases.is_empty()
@@ -1725,6 +1854,7 @@ impl Resolution<'_> {
                     term: term.clone(),
                     up: up.cloned(),
                     deps: deps.clone(),
+                    pending: pending.clone(),
                 });
             }
         }
@@ -1758,6 +1888,7 @@ impl Resolution<'_> {
             term: term.clone(),
             up: up.cloned(),
             deps,
+            pending,
         });
     }
 
@@ -1827,11 +1958,35 @@ impl Resolution<'_> {
                     span,
                 };
             }
+            let mark = SearchMark::of(self);
+            let (acx, recv_expr) = if ancestor.path.is_empty() {
+                (tcx.clone(), source)
+            } else {
+                // Elaborate the ancestor sub-dictionary path once and bind it
+                // as an unspellable alias so every field of `cind` projects
+                // off it directly instead of re-projecting the whole path per field.
+                let Ok((src_tm, src_ty, src_lvl)) = self.elab_infer(&tcx, &source) else {
+                    mark.rollback(self);
+                    continue;
+                };
+                let mut acx = tcx.clone();
+                acx.aliases.push(Rc::new(crate::Alias {
+                    name: "#source".into(),
+                    depth: cx.names.len(),
+                    term: Rc::new(src_tm),
+                    ty: src_ty,
+                    level: src_lvl,
+                    skel: None,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+                (acx, Expr { kind: ExprKind::Var("#source".into()), span })
+            };
             let mut args = Vec::with_capacity(cind.ctors[0].fields.len());
             for (n, _) in &cind.ctors[0].fields {
                 args.push(Expr {
                     kind: ExprKind::Dot {
-                        recv: Box::new(source.clone()),
+                        recv: Box::new(recv_expr.clone()),
                         name: n.clone()?,
                         tyargs: Vec::new(),
                         args: None,
@@ -1840,8 +1995,7 @@ impl Resolution<'_> {
                     span,
                 });
             }
-            let mark = SearchMark::of(self);
-            let Ok(t) = self.build_ctor(&tcx, cind, 0, &args, goal, lvl, span) else {
+            let Ok(t) = self.build_ctor(&acx, cind, 0, &args, goal, lvl, span) else {
                 mark.rollback(self);
                 continue;
             };

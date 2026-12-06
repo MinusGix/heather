@@ -28,10 +28,30 @@ fn Option::unwrap_or<A>(self o: Option<A>, d: A) → A {
     if let Some(v) = o { v } else { d }
 }
 
+theorem Option::unwrap_or_some<A>(self o: Option<A>, v, d: A, eq: o = Some(v)): o.unwrap_or(d) = v {
+    j(sym(eq), λ x _ => x.unwrap_or(d) = v, refl)
+}
+
 // Whether an option holds a value (Rust's `is_some`/`is_none`), and whether
 // it holds one that `f` accepts (`is_some_and`).
 fn Option::is_some<A>(self o: Option<A>) → Bool {
     match o { None => False, Some(_) => True }
+}
+
+fn Option::IsSome<A>(self o: Option<A>) → Type {
+    match o { Some(_) => True, None => False }
+}
+
+theorem Option::is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o = Some(v)): o.IsSome() {
+    j(sym(eq), λ x _ => x.IsSome(), trivial)
+}
+
+theorem Option::not_is_some_of_eq_none<A>(o: Option<A>, eq: o = None): ¬o.IsSome() {
+    λ h => j(eq, λ x _ => x.IsSome(), h)
+}
+
+theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a = b): a.IsSome() ↔ b.IsSome() {
+    j(eq, λ x _ => a.IsSome() ↔ x.IsSome(), Iff(mp := λ h => h, mpr := λ h => h))
 }
 
 fn Option::is_none<A>(self o: Option<A>) → Bool {

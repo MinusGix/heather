@@ -1,5 +1,14 @@
 # Datarepr: runtime representations by certified refinement — design
 
+> **2026-12-06 Update — Superseded / Splitting for Retirement:**
+> See [`storage-representation-design.md`](storage-representation-design.md).
+> Automatic structural-recursion function transfer (`reprgen.rs` and `datarepr.rs`'s
+> `Repr_N` / `Impl` text-emitter) is scheduled for retirement in favor of composable
+> API typeclasses ([`../library/data-structures-api-design.md`](../library/data-structures-api-design.md))
+> and `owned fn`. Machine storage representations (`SInt(8..64)`, custom bit-packing,
+> niches) are being unified with [`layout-design.md`](layout-design.md) (`WordRepr` /
+> `PackedRepr` / `Stored<T>`) via Heather's typed `registered(...)` mechanism.
+
 Status: **design round, pre-implementation** (2026-08-14). Produced from the
 settled pre-charter discussion recorded in `issues/datarepr-separation.md`
 (the three 2026-08-14 log entries); this document develops those positions,

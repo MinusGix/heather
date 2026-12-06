@@ -917,6 +917,22 @@ theorem BitVec::reflects_lt(n: Nat, a, b: BitVec(n)): Reflects(a.unsigned_lt(b),
         λ e p => absurd(trans(sym(e), BitVec::borrow_sub_bit_true_iff(n, a, b).mpr(p))))
 }
 
+theorem BitVec::unsigned_lt_bit_true({n: Nat}, self a, b: BitVec(n), h: a.toNat() < b.toNat()): a.unsigned_lt_bit(b) = True {
+    BitVec::borrow_sub_bit_true_iff(n, a, b).mpr(h)
+}
+
+theorem BitVec::lt_of_unsigned_lt_bit({n: Nat}, self a, b: BitVec(n), h: a.unsigned_lt_bit(b) = True): a.toNat() < b.toNat() {
+    BitVec::borrow_sub_bit_true_iff(n, a, b).mp(h)
+}
+
+theorem BitVec::unsigned_lt_bit_false({n: Nat}, self a, b: BitVec(n), h: b.toNat() <= a.toNat()): a.unsigned_lt_bit(b) = False {
+    match a.unsigned_lt_bit(b) as λ c => (a.unsigned_lt_bit(b) = c) → c = False {
+        False => λ _ => refl,
+        True => λ t => false_elim(Nat::lt_irrefl(a.toNat(),
+            Nat::le_trans(a.toNat() + 1, b.toNat(), a.toNat(), BitVec::borrow_sub_bit_true_iff(n, a, b).mp(t), h))),
+    }(refl)
+}
+
 theorem BitVec::reflects_le(n: Nat, a, b: BitVec(n)): Reflects(a.unsigned_le(b), !b.unsigned_lt_bit(a)) {
     And(λ e => match b.unsigned_lt_bit(a) as λ c => (b.unsigned_lt_bit(a) = c) → (!c = True) → a.unsigned_le(b) {
             True => λ _ no => absurd(no),

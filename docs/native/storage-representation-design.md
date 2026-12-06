@@ -1,0 +1,102 @@
+# Unified Storage Representations and `datarepr` Retirement
+
+Status: **design settled 2026-12-06** (Minus & architecture review).
+Supersedes the automatic structural-recursion transfer half of [`docs/native/datarepr-design.md`](datarepr-design.md) and extends [`docs/native/layout-design.md`](layout-design.md) into `owned fn`.
+
+---
+
+## 1. Decision Summary
+
+An audit of the live `datarepr` implementation ([`crates/elab/src/datarepr.rs`](../../crates/elab/src/datarepr.rs), 2,793 LOC; [`crates/elab/src/reprgen.rs`](../../crates/elab/src/reprgen.rs), 1,520 LOC) shows it conflates two separable jobs:
+
+1. **Job 1 — Machine Storage Representation ("how does type `T` sit in words or bytes?"):**
+   - **Live stdlib customer:** [`lib/std/bitvec/sint.hthr`](../../lib/std/bitvec/sint.hthr) (`datarepr I8..I64 for SInt(8..64) { R := BitVec(w), abs := BitVec::as_signed, ... }`), queried via `repr_of(ty)` in `runtime.hthr` so `SInt(64)` passes in one 64-bit register word.
+   - **Missing today:** `owned fn` (`lib/lang/ownership/shape.hthr`) does not read `datarepr` at all, and there is no general user-facing way to define custom/arcane packing (bit-fields packed into one `u64`, zero-cost newtypes like `NodeId(u32)`, tagged pointers, niche-optimized `Option`/`When`, SwissTable control words) that works uniformly across `owned fn`, `laid record`, and native arrays.
+   - **Decision:** **KEEP & UNIFY** with Heather's existing [`Layout` / `Stored<A>` / `laid record`](layout-design.md) system via a small pure-Heather typed registry (`register def ...`), removing all Rust source-text emission.
+
+2. **Job 2 — Automatic Structural-Recursion Function Transfer (`reprgen.rs` + `Repr_N` / `Impl` generator):**
+   - Generates per-inductive `Repr_N` records with constructor images + `fold_law`, then rewrites single-parameter structurally recursive spec functions (`List<Tok>` → carrier `R`) by emitting surface source strings and closing inductions with explicit `j` motives.
+   - **Live stdlib customers:** Effectively **zero** outside its own tests.
+   - **Why it is superseded:**
+     - Real high-performance algorithms (Sparse Sets, SwissTables, Eytzinger, Union-Find, `memchr`, `crc32`, lexers) are imperative loops, random-access indexing, and bit-tricks (`owned fn`), not structural folds over `List`.
+     - Generic algorithm reuse ("write once over an abstract list/map, instantiate on `Vec`/`SwarTable` with bounds") is served far more transparently and generally by **composable API typeclasses** ([`docs/library/data-structures-api-design.md`](../library/data-structures-api-design.md)) without opaque codegen or single-parameter fold restrictions.
+     - The genuine core insight of `datarepr`—**certified refinement `(R, abs : R → S, inv : R → Type)`**—is a 5-line ordinary Heather class/record (`Refines<R, S>`), not 4,300 LOC of Rust text-emission.
+   - **Decision:** **RETIRE** `reprgen.rs` and the transfer/text-emitting machinery of `datarepr.rs` once `SInt(8..64)` migrates onto the unified storage representation below.
+
+---
+
+## 2. The Unified Two-Tier Storage Model
+
+Heather already has a proved byte-layout library in [`lib/std/machine/`](../../lib/std/machine/):
+- **Layer 1 ([`layout.hthr`](../../lib/std/machine/layout.hthr)):** `Layout(size, align_log)`, field tables, `Layout::Fits`.
+- **Layer 2–3 ([`stored.hthr`](../../lib/std/machine/stored.hthr), [`part.hthr`](../../lib/std/machine/part.hthr)):** `Stored<A>` (`layout`, `read: List<u8> → A`, `write: A → List<u8>`, `sized`, `round`) and field lenses `Part<A, B>`.
+- **Layer 4 ([`laid.hthr`](../../lib/std/machine/laid.hthr)):** `laid record T { ... }` automatically generates `T::stored()` and `T::f_part()` with `AnyOrder` or `AsWritten` (`repr(C)`) layout, and already allows per-field custom `codecs := [...]`.
+
+What is missing is (a) a **bit/word-level representation tier** below byte codecs, and (b) wiring both tiers directly into **`owned fn`'s `Shape` / `placement`** via Heather's typed registry (`registered(...)`), so normal structs continue generating layout automatically while custom/arcane representations plug in seamlessly.
+
+### 2.1 Tier A — Register / Bit-Packed Representation (`WordRepr`)
+
+For any type `T` stored inside a single machine word (`w ∈ {8, 16, 32, 64}` bits, or general `BitVec(w)`):
+
+```heather
+// Total / surjective word repr (e.g. SInt(64), newtype NodeId(u32), packed bitfields):
+record WordRepr<T>(w: Nat) {
+    to_bits   : T → BitVec(w),
+    from_bits : BitVec(w) → T,
+    roundtrip : (x: T) → from_bits(to_bits(x)) = x,
+}
+
+// Refinement / niche-carrying word repr (non-surjective carrier with invariant):
+// Covers Bool, flat enums, Fin(n), NonZeroU64, tagged pointers, niche-packed Option/When!
+record PackedRepr<T>(w: Nat) {
+    inv       : BitVec(w) → Type,
+    abs       : (b: BitVec(w)) → (ok: ∥inv(b)∥) → T,
+    encode    : T → BitVec(w),
+    encode_ok : (x: T) → inv(encode(x)),
+    roundtrip : (x: T) → abs(encode(x), encode_ok(x)) = x,
+}
+```
+
+Every `WordRepr<T>(w)` trivially embeds into `PackedRepr<T>(w)` (with `inv := λ _ => True`).
+
+**Immediate wins of Tier A:**
+1. **`SInt(8..64)` becomes 4 lines of pure Heather:**
+   ```heather
+   register def i64_repr: WordRepr<SInt(64)>(64) =
+       WordRepr(λ x => x.bits, BitVec::as_signed, SInt::as_signed_bits);
+   ```
+2. **Automatic `Stored<T>` derivation:** A single generic combinator `Stored::of_word_repr(r: WordRepr<T>(8 * k), endian)` derives `Stored<T>` from `Stored::le_bytes(k)` / `Stored::be_bytes(k)`—so `SInt(64)`, newtypes, and bit-packed headers work as ordinary fields inside `laid record` for free!
+3. **Arcane bit-packing with zero trust:** A struct like `record EntryHeader { tag: u8, flags: u8, len: u16, hash: u32 }` or a 64-bit tagged pointer can define a custom `WordRepr<EntryHeader>(64)` using shifts/masks (`BitVec` operations), prove `roundtrip` (typically 1 line via `bv_decide`!), and register it. Both `owned fn` and `laid record` store it in a single 64-bit register/slot, and field reads/writes compile directly to shifts/masks verified against `roundtrip`!
+4. **Niche optimization (`Option`/`When`):** Because `PackedRepr<T>(w)` carries `inv : BitVec(w) → Type`, any unused bit pattern (`∃ niche: BitVec(w), ¬inv(niche)`) automatically yields a zero-overhead `PackedRepr<Option<T>>(w)` and `PackedRepr<When<T, P>>(w)` (e.g. `Option<NonZeroU64>` in 8 bytes, `When<Idx, P>` with sentinel `0xFFFF_FFFF` in 4 bytes).
+
+### 2.2 Tier B — Multi-Word / Custom Byte Layout (`Stored<T>` + `laid record`)
+
+- **Default case (zero boilerplate):** Ordinary records in `owned fn` and `laid record` continue generating their default field layout automatically (fields placed via `Layout::in_order` / `AnyOrder`, packed arrays `List<T>` striding by `layout.stride()`).
+- **Custom byte layout ("arcane packing"):** Users override the default by providing a custom `Stored<T>` (or `laid(codecs := [...], order := AsWritten)` / custom `Field` table checked by `Layout::fits_of_bit`) and registering it via `register def ... : StorageReprEntry`.
+- **Uniform principle (inherited intact from `datarepr`):** Nothing is trusted—every custom representation carries its kernel-checked roundtrip/refinement proof (`round` / `roundtrip`), and the compiler lowers reads/writes through that proved codec. There is never an unrestricted `implemented_by`.
+
+### 2.3 Integration with `owned fn` (`Shape` / `placement`) and `runtime fn`
+
+- **`owned fn` ([`lib/lang/ownership/shape.hthr`](../../lib/lang/ownership/shape.hthr), `owned.hthr`):**
+  - When reflecting a type `T` into `Shape`, check `registered(WordReprEntry)` / `registered(PackedReprEntry)` before falling back to automatic record/enum packing.
+  - A type with a `WordRepr<T>(w)` lowers to `SWord(WBits(w))` at the `bytes_level` boundary (passing in a register and packing tightly in `List<T>`), with `to_bits`/`from_bits` witnessed in `owned_spec`'s value-level bridge—zero changes to `bytes_level` or x86 lowering!
+  - Multi-word custom `Stored<T>` plugs into `placement`'s byte-heap slot encoding (`LStruct` / `LSeq`).
+- **`runtime fn` (`lib/native/runtime/runtime.hthr`):**
+  - Replace the single `repr_of(ty)` (`Request::Repr`) lookup with reading `registered(WordReprEntry)` (or drop it entirely once `runtime fn` completes its convergence onto `bytes_level` / `owned fn`).
+
+---
+
+## 3. Staged Migration & Retirement Plan
+
+1. **Stage 1 — Library types & registry (`lib/std/machine/word_repr.hthr`):**
+   - Define `WordRepr<T>(w)`, `PackedRepr<T>(w)`, `Stored::of_word_repr`, and the typed registry record `WordReprEntry`.
+   - Register `WordRepr` instances for `SInt(8)`, `SInt(16)`, `SInt(32)`, `SInt(64)` in `lib/std/bitvec/sint.hthr`, and verify `laid record` embedding `SInt(64)` + a sample bit-packed struct proved via `bv_decide`.
+2. **Stage 2 — Wire `WordRepr` into `owned fn` (and `runtime fn` if still active):**
+   - Teach `owned.hthr` to look up `registered(WordReprEntry)` when assigning `Shape` and emitting value bridges.
+   - Migrate `runtime.hthr`'s `SInt(64)` handling off `Request::Repr` onto `registered(WordReprEntry)`.
+3. **Stage 3 — Retire `datarepr` Job 2 cleanly:**
+   - Remove `datarepr` syntax & elaboration (`crates/elab/src/datarepr.rs`, `crates/elab/src/reprgen.rs`, `Request::Repr` in `tactic.hthr` / `host.rs`, and the `datarepr` lines in `sint.hthr`).
+   - Archive `docs/native/datarepr-design.md` to `docs/archive/` if historical pointers remain, or delete per [`docs/README.md`](../README.md).
+   - Net deletion: ~4,300 LOC of Rust source-text codegen replaced by ~150 LOC of pure Heather + existing `registered(...)` machinery.
+4. **Stage 4 — Arcane multi-word & niche layouts:**
+   - Wire `PackedRepr<T>(w)` (niche-carrying word types, `Option`/`When` niche packing) and custom `Stored<T>` overrides into `owned fn` as concrete data structures (e.g. SwissTable control/bucket blocks, tagged pointers) demand them.
