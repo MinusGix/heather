@@ -60,7 +60,7 @@ natively.*
 - **Next unlocks:**
   - Finish `Fresh` Stage 5 (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission + 3-reg planner fit, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, self-allocating filter).
   - ✓ Small stack arrays (`List::on_stack`, `issues/owned-div-rem-and-stack-arrays.md` Part 2) and a zero-axiom CRC-32 drop-in `.o` (`examples/owned-native/crc.hthr`); next: packed-record follow-ups (`issues/owned-packed-records-followups.md`).
-  - Once `Fresh` Stage 5 + optimizer wiring land: **intricate verified high-performance data structures & algorithms** (pushing perf opportunities too error-prone to maintain unverified in C/Rust).
+  - Once `Fresh` Stage 5 + optimizer wiring land: **intricate verified high-performance data structures & algorithms** (pushing perf opportunities too error-prone to maintain unverified in C/Rust — surveyed in [`docs/surveys/verified-high-perf-data-structures-survey.md`](surveys/verified-high-perf-data-structures-survey.md)).
 
 ---
 

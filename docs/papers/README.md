@@ -8,6 +8,7 @@ row when you add a paper.
 | File | Paper | Read by |
 | --- | --- | --- |
 | `1502.05561v2.pdf` | Ghani, Malatesta, Nordvall Forsberg: *Positive inductive-recursive definitions* (LMCS 2015) | |
+| `1509.05053.pdf` | Khuong, Morin: *Array layouts for comparison-based searching* (Eytzinger / B-tree / vEB) | `docs/surveys/verified-high-perf-data-structures-survey.md` |
 | `1612.02353.pdf` | Cruz-Filipe, Heule et al.: *Efficient certified RAT verification* | `issues/lrat-certified-bitvector-decision.md` |
 | `1612.02462v4.pdf` | Altenkirch, Kaposi: *Normalisation by evaluation for type theory, in type theory* (LMCS 2017) | |
 | `1902.00297v7.pdf` | Kaposi, Kovács: *Signatures and induction principles for higher inductive-inductive types* (LMCS 2020) | |
@@ -18,16 +19,20 @@ row when you add a paper.
 | `2103.02976.pdf` | Zyuzin et al.: *Contextual modal types for algebraic effects and handlers* | `docs/itrees/interaction-trees-fit.md` |
 | `2103.04287v6.pdf` | *Reduction free normalization for a proof-irrelevant type of propositions* (LMCS 2023) | |
 | `2107.04663.pdf` | Niu, Sterling, Grodin, Harper: *A cost-aware logical framework* | `issues/cost-aware-semantics.md` |
+| `2108.02290.pdf` | Zhang, Wang, Willsey, Tatlock: *Relational E-Matching* (POPL 2022) | `docs/surveys/verified-high-perf-data-structures-survey.md` |
 | `2207.02129v2.pdf` | Weirich: *Implementing dependent types in pi-forall* | |
 | `2212.03284v5.pdf` | Bezem, Coquand et al.: *Type theory with explicit universe polymorphism* | |
 | `2301.11842.pdf` | *Normalization for multimodal type theory* (LMCS 2026) | `issues/multimodal-modalities.md` |
 | `2302.05190v2.pdf` | Bocquet, Kaposi, Sattler: *For the metatheory of type theory, internal sconing is enough* | |
 | `2302.08837v2.pdf` | Kovács: *Type-theoretic signatures for algebraic theories and inductive types* | |
+| `2305.19203.pdf` | Singher, Itzhaky: *Colored E-Graph: equality reasoning with conditions* | `docs/surveys/verified-high-perf-data-structures-survey.md` |
 | `2307.06448.pdf` | Altenkirch, Chamoun et al.: *Internal parametricity, without an interval* | `issues/certified-parametricity.md` |
 | `2307.08514.pdf` | Frumin, Timany, Birkedal: *Modular denotational semantics for effects with guarded interaction trees* | `docs/itrees/interaction-trees-fit.md`, `docs/kernel/kernel-coinduction-design.md`, `issues/multimodal-modalities.md` |
 | `2310.06376v1.pdf` | Adjedj, Lennon-Bertrand, Maillard et al.: *Martin-Löf à la Coq* | |
 | `2310.14022.pdf` | Cohen, Crance, Mahboubi: *Trocq: proof transfer for free, with or without univalence* | `issues/relational-transfer-core.md` |
 | `2312.00990.pdf` | *Polynomial functors: a mathematical theory of interaction* | `issues/polynomial-functor-interfaces.md` |
+| `2501.02305.pdf` | Farach-Colton, Krapivin, Kuszmaul: *Optimal bounds for open addressing without reordering* (Funnel Hashing, 2025) | `docs/surveys/verified-high-perf-data-structures-survey.md` |
+| `2502.15539.pdf` | Groot Koerkamp: *PtrHash: minimal perfect hashing at RAM throughput* (SEA 2025) | `docs/surveys/verified-high-perf-data-structures-survey.md` |
 | `2507.13774v2.pdf` | Adjedj, Lennon-Bertrand, Benjamin, Maillard: *AdapTT: functoriality for dependent type casts* | |
 | `2510.14558.pdf` | Fadaei Ayyam, Sammler: *HITrees: higher-order interaction trees* | `docs/itrees/interaction-trees-fit.md` |
 | `2602.15965v3.pdf` | Chang, Park, Lim, Nagarakatte: *FLoPS: semantics, operations, and properties of P3109 floating-point representations in Lean* (Rutgers DCS-TR-762) | `issues/float-p3109.md` |

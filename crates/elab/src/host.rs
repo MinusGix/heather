@@ -919,12 +919,12 @@ impl<'a, 'w, 'v> KernelValues<'a, 'w, 'v> {
                 return Err(format!("`tactic::{key}`'s signature ran out of parameters"));
             };
             let elim = Elim::App {
-                ann: Some(PiAnn {
+                ann: Some(self.arena.pi_ann(PiAnn {
                     dom_level: dom_level.clone(),
                     cod_level: cod_level.clone(),
                     dom: self.arena.ty(TyClo::new(Env::empty(), Rc::clone(dom))),
                     cod: self.arena.ty(TyClo::new(Env::empty(), Rc::clone(cod))),
-                }),
+                })),
                 arg,
             };
             out = self.arena.tm(TmClo::elim(out, self.arena.elim_cell(elim)));

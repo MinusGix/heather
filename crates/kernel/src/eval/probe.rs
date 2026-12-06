@@ -178,12 +178,12 @@ impl<'a, 'v> Eval<'a, 'v> {
         let nat = self.arena.ty(TyClo::new(Env::empty(), Rc::new(Type::Nat)));
         let arg = self.vclo(self.arena.val(Val::Succ(self.probe_var(slot::X))));
         let app = Elim::App {
-            ann: Some(PiAnn {
+            ann: Some(self.arena.pi_ann(PiAnn {
                 dom_level: Level::Zero,
                 cod_level: Level::Zero,
                 dom: nat,
                 cod: nat,
-            }),
+            })),
             arg,
         };
         let value = self.elim(fun, app)?;
