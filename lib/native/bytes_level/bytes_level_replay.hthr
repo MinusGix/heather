@@ -26,6 +26,8 @@
 import bytes_level::{run, loop_run};
 import bytes_level_agree::{View};
 import bytes_memory;
+import x86_64;
+import bv_decide;
 import bytes_level_renames;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -173,12 +175,17 @@ theorem word_value_nat(x: BitVec(64), w: Nat): word_value(x, w) = BitVec::ofNat(
 // ---------------------------------------------------------------------------
 // What a replay knows of the old run where it stands
 
-record Stored { place: Nat, value: Nat }
+// A store of `bytes` bytes (one, two, four or eight) of the word `value`'s
+// view at `8·bytes`, through the reference `place`.
+record Stored { place: Nat, value: Nat, bytes: Nat }
 
-fn stored_at(r: Option<Loc>, m: Heap, x: BitVec(64)) → Type { match r { None => False, Some(loc) => m.load(loc, 8) = Some(x) } }
+fn stored_at(r: Option<Loc>, m: Heap, x: BitVec(64), n: Nat) → Type { match r { None => False, Some(loc) => m.load(loc, n) = Some(x) } }
 
-// The eight bytes at the reference `place` load as the word `value`.
-fn Stored::Holds(self s: Stored, c: Config) → Type { stored_at(c.locals.refs(s.place), c.memory, c.locals.word(s.value)) }
+// The `bytes` bytes at the reference `place` load as the word `value`'s
+// view at `8·bytes`.
+fn Stored::Holds(self s: Stored, c: Config) → Type {
+    stored_at(c.locals.refs(s.place), c.memory, c.locals.words(8 * s.bytes, s.value).resize(64), s.bytes)
+}
 
 fn StoredHolds(stored: Option<Stored>, c: Config) → Type { match stored { None => True, Some(s) => s.Holds(c) } }
 
@@ -191,10 +198,10 @@ fn Known::Holds(self k: Known, c: Config) → Type { NodesHold(c.locals.words, k
 theorem Known::none_holds(c: Config): Known::none().Holds(c) { ⟨trivial, trivial⟩ }
 
 theorem Stored::holds_moved(self s: Stored, c, c2: Config, refs: c2.locals.refs(s.place) = c.locals.refs(s.place), memory: c2.memory = c.memory,
-    word: c2.locals.word(s.value) = c.locals.word(s.value), held: s.Holds(c)): s.Holds(c2) {
-    j(sym(refs), λ r _ => stored_at(r, c2.memory, c2.locals.word(s.value)),
-        j(sym(memory), λ m _ => stored_at(c.locals.refs(s.place), m, c2.locals.word(s.value)),
-            j(sym(word), λ x _ => stored_at(c.locals.refs(s.place), c.memory, x), held)))
+    word: c2.locals.words(8 * s.bytes, s.value) = c.locals.words(8 * s.bytes, s.value), held: s.Holds(c)): s.Holds(c2) {
+    j(sym(refs), λ r _ => stored_at(r, c2.memory, c2.locals.words(8 * s.bytes, s.value).resize(64), s.bytes),
+        j(sym(memory), λ m _ => stored_at(c.locals.refs(s.place), m, c2.locals.words(8 * s.bytes, s.value).resize(64), s.bytes),
+            j(sym(word), λ x _ => stored_at(c.locals.refs(s.place), c.memory, x.resize(64), s.bytes), held)))
 }
 
 // The facts that do not mention `id`.
@@ -431,44 +438,101 @@ fn stored_past(stored: Option<Stored>, id: Nat) → Option<Stored> {
 }
 
 theorem stored_past_holds(stored: Option<Stored>, id: Nat, c, c2: Config, refs: (p: Nat) → c2.locals.refs(p) = c.locals.refs(p), memory: c2.memory = c.memory,
-    words: (x: Nat) → x ≠ id → c2.locals.word(x) = c.locals.word(x), held: StoredHolds(stored, c)): StoredHolds(stored_past(stored, id), c2) {
+    words: (w, x: Nat) → x ≠ id → c2.locals.words(w, x) = c.locals.words(w, x), held: StoredHolds(stored, c)): StoredHolds(stored_past(stored, id), c2) {
     (match stored as λ o => StoredHolds(o, c) → StoredHolds(stored_past(o, id), c2) {
         None => λ _ => trivial,
         Some(s) => λ h => (match s.value.same(id) as λ v => s.value.same(id) = v → StoredHolds(match v { True => None, False => Some(s) }, c2) {
             True => λ _ => trivial,
-            False => λ differs => s.holds_moved(c, c2, refs(s.place), memory, words(s.value, ne_of_same_false(s.value, id, differs)), h),
+            False => λ differs => s.holds_moved(c, c2, refs(s.place), memory, words(8 * s.bytes, s.value, ne_of_same_false(s.value, id, differs)), h),
         })(refl),
     })(held)
 }
 
-// An eight-byte store of a word at 64 is known.
-fn stored_of_store(bytes, view, place, value: Nat) → Option<Stored> {
-    match bytes.same(8) && view.same(64) { True => Some(Stored(place, value)), False => None }
+fn byte0() → BitVec(8) { BitVec::ofNat(0) }
+
+theorem low1_ext(y: BitVec(8)): word_of_bytes(low_bytes(1, y.resize(64))) = y.resize(64) {
+    let form: (word_of_bytes(low_bytes(1, y.zero_extend(56))) =
+        immediate_from_bytes(imm_byte0(y.zero_extend(56)), byte0(), byte0(), byte0(), byte0(), byte0(), byte0(), byte0())) = refl;
+    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(56)), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8),
+        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(56)) = by bv_decide();
+    j(sym(BitVec::resize_zero_extend(8, 56, y)), λ x _ => word_of_bytes(low_bytes(1, x)) = x, trans(form, bits))
 }
 
-theorem store8_stored(written: Nat → Bool, place, value: Nat, l: Locals, m, m2: Heap, loc: Loc, refs: l.refs(place) = Some(loc),
-    put: m.put(written, loc, Piece::plain(low_bytes(8, l.view(64, value)))) = Some(m2)): stored_at(l.refs(place), m2, l.word(value)) {
-    let x = l.view(64, value);
-    let read: (m2.read_bytes(loc, low_bytes(8, x).len()) = Some(low_bytes(8, x))) = m.put_plain_read(written, loc, low_bytes(8, x), m2, put);
-    let eight: (low_bytes(8, x).len() = 8) = low_bytes_len(8, BitVec::zero(), x);
-    let read8: (m2.read_bytes(loc, 8) = Some(low_bytes(8, x))) = j(eight, λ n _ => m2.read_bytes(loc, n) = Some(low_bytes(8, x)), read);
-    let loaded: ((match m2.read_bytes(loc, 8) { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }) = Some(l.word(value))) =
-        rewrite(read8, cong_fn(λ (y: BitVec(64)) => Some(y), word_of_low8(x)));
-    j(sym(refs), λ r _ => stored_at(r, m2, l.word(value)), loaded)
+theorem low2_ext(y: BitVec(16)): word_of_bytes(low_bytes(2, y.resize(64))) = y.resize(64) {
+    let form: (word_of_bytes(low_bytes(2, y.zero_extend(48))) =
+        immediate_from_bytes(imm_byte0(y.zero_extend(48)), imm_byte1(y.zero_extend(48)), byte0(), byte0(), byte0(), byte0(), byte0(), byte0())) = refl;
+    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(48)), imm_byte1(y.zero_extend(48)), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8),
+        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(48)) = by bv_decide();
+    j(sym(BitVec::resize_zero_extend(16, 48, y)), λ x _ => word_of_bytes(low_bytes(2, x)) = x, trans(form, bits))
+}
+
+theorem low4_ext(y: BitVec(32)): word_of_bytes(low_bytes(4, y.resize(64))) = y.resize(64) {
+    let form: (word_of_bytes(low_bytes(4, y.zero_extend(32))) =
+        immediate_from_bytes(imm_byte0(y.zero_extend(32)), imm_byte1(y.zero_extend(32)), imm_byte2(y.zero_extend(32)), imm_byte3(y.zero_extend(32)),
+            byte0(), byte0(), byte0(), byte0())) = refl;
+    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(32)), imm_byte1(y.zero_extend(32)), imm_byte2(y.zero_extend(32)), imm_byte3(y.zero_extend(32)),
+        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(32)) = by bv_decide();
+    j(sym(BitVec::resize_zero_extend(32, 32, y)), λ x _ => word_of_bytes(low_bytes(4, x)) = x, trans(form, bits))
+}
+
+// A store of one, two, four or eight bytes.
+fn narrow_bytes(n: Nat) → Bool { n.same(1) || (n.same(2) || (n.same(4) || n.same(8))) }
+
+theorem narrow_cases(n: Nat, ok: narrow_bytes(n) = True): (n = 1) ∨ ((n = 2) ∨ ((n = 4) ∨ (n = 8))) {
+    match Bool::or_true_parts(n.same(1), n.same(2) || (n.same(4) || n.same(8)), ok) {
+        Inl(a) => Inl(n.same_sound(1, a)),
+        Inr(r) => match Bool::or_true_parts(n.same(2), n.same(4) || n.same(8), r) {
+            Inl(b) => Inr(Inl(n.same_sound(2, b))),
+            Inr(r2) => match Bool::or_true_parts(n.same(4), n.same(8), r2) {
+                Inl(c) => Inr(Inr(Inl(n.same_sound(4, c)))),
+                Inr(d) => Inr(Inr(Inr(n.same_sound(8, d)))),
+            },
+        },
+    }
+}
+
+fn NarrowLoad(words: Valuation(), id, n: Nat) → Type {
+    (low_bytes(n, view_word(words, 8 * n, id)).len() = n) ∧ (word_of_bytes(low_bytes(n, view_word(words, 8 * n, id))) = words(8 * n, id).resize(64))
+}
+
+// What a store of `n` bytes of a word's view at `8n` writes, a load of `n`
+// bytes reads back: the view.
+theorem narrow_load(words: Valuation(), id, n: Nat, ok: narrow_bytes(n) = True): NarrowLoad(words, id, n) {
+    match narrow_cases(n, ok) {
+        Inl(e) => j(sym(e), λ k _ => NarrowLoad(words, id, k), ⟨refl, low1_ext(words(8, id))⟩),
+        Inr(r) => match r {
+            Inl(e) => j(sym(e), λ k _ => NarrowLoad(words, id, k), ⟨refl, low2_ext(words(16, id))⟩),
+            Inr(r2) => match r2 {
+                Inl(e) => j(sym(e), λ k _ => NarrowLoad(words, id, k), ⟨refl, low4_ext(words(32, id))⟩),
+                Inr(e) => j(sym(e), λ k _ => NarrowLoad(words, id, k), ⟨refl, trans(word_of_low8(words(64, id)), sym(BitVec::resize_self(64, words(64, id))))⟩),
+            },
+        },
+    }
+}
+
+// A store of one, two, four or eight bytes of a word's view at as many
+// bits is known.
+fn stored_of_store(bytes, view, place, value: Nat) → Option<Stored> {
+    match narrow_bytes(bytes) && view.same(8 * bytes) { True => Some(Stored(place, value, bytes)), False => None }
 }
 
 theorem store_stored(written: Nat → Bool, bytes, view, place, value: Nat, l: Locals, m, m2: Heap, loc: Loc, refs: l.refs(place) = Some(loc),
     put: m.put(written, loc, Piece::plain(low_bytes(bytes, l.view(view, value)))) = Some(m2), io: Io):
     StoredHolds(stored_of_store(bytes, view, place, value), Config(l, m2, io)) {
-    (match bytes.same(8) && view.same(64) as λ v => (bytes.same(8) && view.same(64)) = v →
-            StoredHolds(match v { True => Some(Stored(place, value)), False => None }, Config(l, m2, io)) {
+    (match narrow_bytes(bytes) && view.same(8 * bytes) as λ v => (narrow_bytes(bytes) && view.same(8 * bytes)) = v →
+            StoredHolds(match v { True => Some(Stored(place, value, bytes)), False => None }, Config(l, m2, io)) {
         True => λ both => {
-            let parts = Bool::and_true_parts(bytes.same(8), view.same(64), both);
-            let e1 = bytes.same_sound(8, parts.left);
-            let e2 = view.same_sound(64, parts.right);
-            store8_stored(written, place, value, l, m, m2, loc, refs,
-                j(e2, λ v _ => m.put(written, loc, Piece::plain(low_bytes(8, l.view(v, value)))) = Some(m2),
-                    j(e1, λ n _ => m.put(written, loc, Piece::plain(low_bytes(n, l.view(view, value)))) = Some(m2), put)))
+            let parts = Bool::and_true_parts(narrow_bytes(bytes), view.same(8 * bytes), both);
+            let e = view.same_sound(8 * bytes, parts.right);
+            let x = l.view(8 * bytes, value);
+            let put2: (m.put(written, loc, Piece::plain(low_bytes(bytes, x))) = Some(m2)) =
+                j(e, λ v _ => m.put(written, loc, Piece::plain(low_bytes(bytes, l.view(v, value)))) = Some(m2), put);
+            let nl = narrow_load(l.words, value, bytes, parts.left);
+            let read: (m2.read_bytes(loc, low_bytes(bytes, x).len()) = Some(low_bytes(bytes, x))) = m.put_plain_read(written, loc, low_bytes(bytes, x), m2, put2);
+            let readn: (m2.read_bytes(loc, bytes) = Some(low_bytes(bytes, x))) = j(nl.left, λ n _ => m2.read_bytes(loc, n) = Some(low_bytes(bytes, x)), read);
+            let loaded: ((match m2.read_bytes(loc, bytes) { None => None, Some(bs) => Some(word_of_bytes(bs)) }) = Some(l.words(8 * bytes, value).resize(64))) =
+                rewrite(readn, cong_fn(λ (y: BitVec(64)) => Some(y), nl.right));
+            j(sym(refs), λ r _ => stored_at(r, m2, l.words(8 * bytes, value).resize(64), bytes), loaded)
         },
         False => λ _ => trivial,
     })(refl)
@@ -497,7 +561,7 @@ theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: C
                     ⟨learn_hold(node, a.locals.words, facts_without(k.facts, out),
                         facts_without_hold(a.locals.words, out, node.value(a.locals.words), k.facts, held.left), defined),
                      stored_past_holds(k.stored, out, a, computed(node, a), λ p => refl, refl,
-                        λ x ne => Valuation::set_other(a.locals.words, out, node.value(a.locals.words), 64, x, ne), held.right)⟩;
+                        λ w x ne => Valuation::set_other(a.locals.words, out, node.value(a.locals.words), w, x, ne), held.right)⟩;
                 j(Option::some_inj(computed(node, a), a2, some), λ c _ => k.after(Compute(node)).Holds(c), here)
             },
         })(refl, ran),
@@ -510,7 +574,7 @@ theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: C
             let here: k.after(Load(bytes, view, output, place)).Holds(c) =
                 ⟨facts_without_hold(a.locals.words, output, word_value(loaded.witness), k.facts, held.left),
                  stored_past_holds(k.stored, output, a, c, λ p => refl, refl,
-                    λ x ne => Valuation::set_other(a.locals.words, output, word_value(loaded.witness), 64, x, ne), held.right)⟩;
+                    λ w x ne => Valuation::set_other(a.locals.words, output, word_value(loaded.witness), w, x, ne), held.right)⟩;
             j(Option::some_inj(c, a2, loaded.proof.right), λ d _ => k.after(Load(bytes, view, output, place)).Holds(d), here)
         },
         Store(bytes, view, place, value) => λ ran => {
@@ -653,8 +717,13 @@ fn rule_fits(live: Live, node, node2: Node) → Bool {
 fn forward_fits(live: Live, stored: Option<Stored>, bytes, place: Nat) → Option<Nat> {
     match stored {
         None => None,
-        Some(s) => (bytes.same(8) && (s.place.same(place) && live.has(64, s.value))).then(Some(s.value)),
+        Some(s) => (bytes.same(s.bytes) && (bytes.leb(8) && (s.place.same(place) && live.has(8 * bytes, s.value)))).then(Some(s.value)),
     }
+}
+
+// A load of the bytes a store known before it wrote: it reads them.
+fn load_known(stored: Option<Stored>, bytes, place: Nat) → Bool {
+    match stored { None => False, Some(s) => bytes.same(s.bytes) && s.place.same(place) }
 }
 
 fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit) → Option<Option<Instr>> {
@@ -662,6 +731,7 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
         Keep => instr.closed(live).then(Some(Some(instr))),
         Drop => match instr {
             Compute(node) => ((node.pure() && node.total()) && live.dead(node_output(node).id)).then(Some(None)),
+            Load(bytes, _, output, place) => (load_known(known.stored, bytes, place) && live.dead(output)).then(Some(None)),
             _ => None,
         },
         Rule(rule, args) => match instr {
@@ -670,7 +740,7 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
             _ => None,
         },
         Forward => match instr {
-            Load(bytes, _, output, place) => forward_fits(live, known.stored, bytes, place).map(λ (value: Nat) => Some(Compute(Resize(64, 64, output, value)))),
+            Load(bytes, _, output, place) => forward_fits(live, known.stored, bytes, place).map(λ (value: Nat) => Some(Compute(Resize(8 * bytes, 64, output, value)))),
             _ => None,
         },
         DropStore => None,
@@ -753,48 +823,87 @@ theorem fold_sim(live: Live, known: Known, node, node2: Node, made: fold_node(kn
 }
 
 theorem forward_sim(live: Live, known: Known, bytes, view, output, place, value: Nat, fits: forward_fits(live, known.stored, bytes, place) = Some(value)):
-    EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(64, 64, output, value)))) {
+    EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(8 * bytes, 64, output, value)))) {
     (match known.stored as λ o => forward_fits(live, o, bytes, place) = Some(value) → ((c: Config) → known.Holds(c) → StoredHolds(o, c)) →
-            EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(64, 64, output, value)))) {
+            EditSim(live, known, Load(bytes, view, output, place), Some(Compute(Resize(8 * bytes, 64, output, value)))) {
         None => λ no _ => absurd(no),
         Some(s) => λ ok stored => {
-            let c = Bool::then_some(bytes.same(8) && (s.place.same(place) && live.has(64, s.value)), Some(s.value), value, ok);
-            let p1 = Bool::and_true_parts(bytes.same(8), s.place.same(place) && live.has(64, s.value), c.left);
-            let p2 = Bool::and_true_parts(s.place.same(place), live.has(64, s.value), p1.right);
-            let e_bytes = bytes.same_sound(8, p1.left);
-            let e_place = s.place.same_sound(place, p2.left);
+            let c = Bool::then_some(bytes.same(s.bytes) && (bytes.leb(8) && (s.place.same(place) && live.has(8 * bytes, s.value))), Some(s.value), value, ok);
+            let p1 = Bool::and_true_parts(bytes.same(s.bytes), bytes.leb(8) && (s.place.same(place) && live.has(8 * bytes, s.value)), c.left);
+            let p2 = Bool::and_true_parts(bytes.leb(8), s.place.same(place) && live.has(8 * bytes, s.value), p1.right);
+            let p3 = Bool::and_true_parts(s.place.same(place), live.has(8 * bytes, s.value), p2.right);
+            let e_bytes = bytes.same_sound(s.bytes, p1.left);
+            let le8: (bytes <= 8) = bytes.le_of_leb(8, p2.left);
+            let wide: (8 * bytes <= 64) = { omega };
+            let e_place = s.place.same_sound(place, p3.left);
             let e_value = Option::some_inj(s.value, value, c.right);
-            let has64: (live.has(64, value) = True) = j(e_value, λ v _ => live.has(64, v) = True, p2.right);
+            let has: (live.has(8 * bytes, value) = True) = j(e_value, λ v _ => live.has(8 * bytes, v) = True, p3.right);
             λ blocks a b held agree => {
-                let at: stored_at(a.locals.refs(place), a.memory, a.locals.word(value)) =
-                    j(e_value, λ v _ => stored_at(a.locals.refs(place), a.memory, a.locals.word(v)),
-                        j(e_place, λ p _ => stored_at(a.locals.refs(p), a.memory, a.locals.word(s.value)), stored(a, held)));
+                let y = a.locals.words(8 * bytes, value);
+                let at0: stored_at(a.locals.refs(s.place), a.memory, a.locals.words(8 * bytes, s.value).resize(64), bytes) =
+                    j(sym(e_bytes), λ n _ => stored_at(a.locals.refs(s.place), a.memory, a.locals.words(8 * n, s.value).resize(64), n), stored(a, held));
+                let at: stored_at(a.locals.refs(place), a.memory, y.resize(64), bytes) =
+                    j(e_value, λ v _ => stored_at(a.locals.refs(place), a.memory, a.locals.words(8 * bytes, v).resize(64), bytes),
+                        j(e_place, λ p _ => stored_at(a.locals.refs(p), a.memory, a.locals.words(8 * bytes, s.value).resize(64), bytes), at0));
                 let goal = λ (o: Option<Loc>) => Related<Config>(config_agree(live),
                     o.and_then(λ (loc: Loc) => a.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
                         Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io)))),
-                    Some(computed(Resize(64, 64, output, value), b)));
-                let unfolded: goal(a.locals.refs(place)) = (match a.locals.refs(place) as λ r => stored_at(r, a.memory, a.locals.word(value)) → goal(r) {
+                    Some(computed(Resize(8 * bytes, 64, output, value), b)));
+                let unfolded: goal(a.locals.refs(place)) = (match a.locals.refs(place) as λ r => stored_at(r, a.memory, y.resize(64), bytes) → goal(r) {
                     None => λ never => false_elim(never),
-                    Some(loc) => λ loaded => {
-                        let loaded8: (a.memory.load(loc, bytes) = Some(a.locals.word(value))) =
-                            j(sym(e_bytes), λ n _ => a.memory.load(loc, n) = Some(a.locals.word(value)), loaded);
-                        let here: ConfigAgree(live, Config(a.locals.set_word(output, word_value(a.locals.word(value))), a.memory, a.io),
-                                computed(Resize(64, 64, output, value), b)) = ConfigAgree(
-                            locals := LocalsAgree(words := λ w id has => match id.eq_dec(output) {
-                                    Inl(_) => trans(cong_fn(λ (x: BitVec(64)) => BitVec::ofNat(x.toNat(), n := w), agree.locals.words(64, value, has64)),
-                                        sym(word_value_nat(a.locals.word(value), w))),
-                                    Inr(_) => agree.locals.words(w, id, has),
+                    Some(_) => λ loaded => {
+                        let here: ConfigAgree(live, Config(a.locals.set_word(output, word_value(y.resize(64))), a.memory, a.io),
+                                computed(Resize(8 * bytes, 64, output, value), b)) = ConfigAgree(
+                            locals := LocalsAgree(words := λ w id has_id => match id.eq_dec(output) {
+                                    Inl(_) => trans(cong_fn(λ (x: BitVec(8 * bytes)) => BitVec::ofNat(x.toNat(), n := w), agree.locals.words(8 * bytes, value, has)),
+                                        trans(cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := w), sym(BitVec::resize_toNat(8 * bytes, 64, wide, y))),
+                                            sym(word_value_nat(y.resize(64), w)))),
+                                    Inr(_) => agree.locals.words(w, id, has_id),
                                 }, refs := agree.locals.refs),
                             memory := agree.memory, io := agree.io);
-                        j(sym(loaded8), λ o _ => Related<Config>(config_agree(live), o.and_then(λ (x: BitVec(64)) =>
+                        j(sym(loaded), λ o _ => Related<Config>(config_agree(live), o.and_then(λ (x: BitVec(64)) =>
                                 Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io))),
-                            Some(computed(Resize(64, 64, output, value), b))), here)
+                            Some(computed(Resize(8 * bytes, 64, output, value), b))), here)
                     },
                 })(at);
                 unfolded
             }
         },
     })(fits, λ c h => h.right)
+}
+
+// A load of bytes a known store wrote, its word read nowhere: the old run
+// reads them, and the new one, without the load, agrees where read.
+theorem drop_load_sim(live: Live, known: Known, bytes, view, output, place: Nat, read: load_known(known.stored, bytes, place) = True,
+    dead: live.dead(output) = True): EditSim(live, known, Load(bytes, view, output, place), None) {
+    λ blocks a b held agree => {
+        let here: ((x: BitVec(64)) → ConfigAgree(live, Config(a.locals.set_word(output, word_value(x)), a.memory, a.io), b)) = λ x => ConfigAgree(
+            locals := LocalsAgree(words := λ w id has => match id.eq_dec(output) {
+                    Inl(e) => absurd(trans(sym(live.dead_has(output, w, dead)), j(e, λ q _ => live.has(w, q) = True, has))),
+                    Inr(_) => agree.locals.words(w, id, has),
+                }, refs := agree.locals.refs),
+            memory := agree.memory, io := agree.io);
+        let goal = λ (o: Option<Loc>) => Related<Config>(config_agree(live),
+            o.and_then(λ (loc: Loc) => a.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
+                Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io)))), Some(b));
+        (match known.stored as λ o => load_known(o, bytes, place) = True → StoredHolds(o, a) → goal(a.locals.refs(place)) {
+            None => λ no _ => absurd(no),
+            Some(s) => λ k h => {
+                let p = Bool::and_true_parts(bytes.same(s.bytes), s.place.same(place), k);
+                let e_bytes = bytes.same_sound(s.bytes, p.left);
+                let e_place = s.place.same_sound(place, p.right);
+                let x = a.locals.words(8 * s.bytes, s.value).resize(64);
+                let at: stored_at(a.locals.refs(place), a.memory, x, bytes) =
+                    j(e_place, λ q _ => stored_at(a.locals.refs(q), a.memory, x, bytes),
+                        j(sym(e_bytes), λ n _ => stored_at(a.locals.refs(s.place), a.memory, x, n), h));
+                (match a.locals.refs(place) as λ r => stored_at(r, a.memory, x, bytes) → goal(r) {
+                    None => λ never => false_elim(never),
+                    Some(_) => λ loaded => j(sym(loaded), λ o _ => Related<Config>(config_agree(live), o.and_then(λ (z: BitVec(64)) =>
+                        Some(Config(a.locals.set_word(output, word_value(z)), a.memory, a.io))), Some(b)), here(x)),
+                })(at)
+            },
+        })(read, held.right)
+    }
 }
 
 theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit, made: Option<Instr>,
@@ -811,7 +920,12 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
                 let q = Bool::and_true_parts(node.pure(), node.total(), p.left);
                 j(Option::some_inj(None, made, c.right), λ m _ => EditSim(live, known, Compute(node), m), drop_sim(live, known, node, q.left, q.right, p.right))
             },
-            Load(_, _, _, _) => λ no => absurd(no),
+            Load(bytes, view, output, place) => λ h => {
+                let c = Bool::then_some(load_known(known.stored, bytes, place) && live.dead(output), Some(None), made, h);
+                let p = Bool::and_true_parts(load_known(known.stored, bytes, place), live.dead(output), c.left);
+                j(Option::some_inj(None, made, c.right), λ m _ => EditSim(live, known, Load(bytes, view, output, place), m),
+                    drop_load_sim(live, known, bytes, view, output, place, p.left, p.right))
+            },
             Store(_, _, _, _) => λ no => absurd(no),
             LoadRef(_, _) => λ no => absurd(no),
             StoreRef(_, _) => λ no => absurd(no),
@@ -837,7 +951,7 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
         }),
         Forward => (match instr {
             Load(bytes, view, output, place) => λ h => {
-                let a = map_some_parts(forward_fits(live, known.stored, bytes, place), λ (value: Nat) => Some(Compute(Resize(64, 64, output, value))), made, h);
+                let a = map_some_parts(forward_fits(live, known.stored, bytes, place), λ (value: Nat) => Some(Compute(Resize(8 * bytes, 64, output, value))), made, h);
                 j(a.proof.right, λ m _ => EditSim(live, known, Load(bytes, view, output, place), m),
                     forward_sim(live, known, bytes, view, output, place, a.witness, a.proof.left))
             },

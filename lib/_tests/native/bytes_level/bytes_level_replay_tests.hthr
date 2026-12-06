@@ -10,8 +10,11 @@
 // its output is read at a second width; and a plan for one routine refused
 // for two. A node whose operands are known constants folds to its constant
 // (chains too, and across leaves once they are merged), refused where an
-// operand is not known; and the views a plan reads, indexed by id
-// (`Live::indexed`), answer as the list they are built from.
+// operand is not known; a load of one, two or four bytes a store of as
+// many just wrote answered by the stored word's view, refused where the
+// widths differ; a load of bytes a known store wrote, read nowhere,
+// dropped, kept where no store is known; and the views a plan reads,
+// indexed by id (`Live::indexed`), answer as the list they are built from.
 import bytes_level::{run};
 import bytes_level_agree::{View, view_table_of};
 import bytes_level_replay::{replay};
@@ -251,3 +254,69 @@ theorem indexed_only_at(): (indexed().only_at(12, 1) && !indexed().only_at(5, 64
 // The table's views are the ones it was built from (as `compile-owned`
 // writes a plan out and reads it back).
 theorem indexed_views(): view_table_of([View(64, 5), View(8, 5), View(1, 12), View(64, 0), View(64, 200)]).views().len() = 5 { refl }
+
+// ---------------------------------------------------------------------------
+// Narrow loads of the bytes just stored
+
+fn go_v(p: Program, v: Nat) → Ran<Answer> { run(p, everywhere(), 8, 0, [Word(BitVec::ofNat(v))], heap0(), io0()) }
+
+// `n` bytes of the parameter (id 9) stored at reference 0 and loaded back.
+fn narrow(store, load: Instr) → Program {
+    Program([Routine([word_id(9)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), store, load]), [word_id(3)])])
+}
+
+fn narrow_at(n: Nat) → Program { narrow(Store(n, 8 * n, 0, 9), Load(n, 8 * n, 3, 0)) }
+
+fn narrow_forwarded(n: Nat) → Option<List<Instr>> {
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(n, 8 * n, 0, 9), Compute(Resize(8 * n, 64, 3, 9))])
+}
+
+theorem byte_forwarded(): leaf_of(optimized([], narrow_at(1))) = narrow_forwarded(1) { refl }
+
+theorem half_forwarded(): leaf_of(optimized([], narrow_at(2))) = narrow_forwarded(2) { refl }
+
+theorem word32_forwarded(): leaf_of(optimized([], narrow_at(4))) = narrow_forwarded(4) { refl }
+
+// The byte's view is the low byte: 0x1ff stored as a byte loads 0xff,
+// before and after.
+theorem byte_runs_old(): answer_word(go_v(narrow_at(1), 511), 0) = Some(255) { refl }
+
+theorem byte_runs_new(): answer_word(go_v(optimized([], narrow_at(1)), 511), 0) = Some(255) { refl }
+
+theorem half_runs_new(): answer_word(go_v(optimized([], narrow_at(2)), 70000), 0) = Some(4464) { refl }
+
+// Controls: a byte loaded from a four-byte store, and a byte stored from
+// the word's 64-bit view, are not forwarded (nor replayed so).
+theorem narrower_load_kept(): leaf_of(optimized([], narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0)))) =
+    leaf_of(narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0))) { refl }
+
+theorem wide_view_kept(): leaf_of(optimized([], narrow(Store(1, 64, 0, 9), Load(1, 8, 3, 0)))) =
+    leaf_of(narrow(Store(1, 64, 0, 9), Load(1, 8, 3, 0))) { refl }
+
+fn narrow_forward_plan() → List<RoutinePlan> { [RoutinePlan(All, [List::replicate(Edit::Keep, 4) ++ [Edit::Forward]])] }
+
+theorem narrower_load_refused(): replay(table(), narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0)), narrow_forward_plan()) = None { refl }
+
+// ---------------------------------------------------------------------------
+// A dead reload
+
+// The word stored, then its bytes loaded into a word read nowhere.
+fn reload(before: List<Instr>) → Program {
+    Program([Routine([word_id(9)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1)] ++ before ++ [Load(8, 64, 5, 0)]),
+        [word_id(9)])])
+}
+
+theorem reload_dropped(): leaf_of(optimized([], reload([Store(8, 64, 0, 9)]))) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(8, 64, 0, 9)]) { refl }
+
+theorem reload_runs_new(): answer_word(go_x(optimized([], reload([Store(8, 64, 0, 9)]))), 0) = Some(7) { refl }
+
+// Controls: with no store known before it the load is kept (and dropping
+// it is refused), as it is after a store of other bytes.
+fn reload_drop_plan(n: Nat) → List<RoutinePlan> { [RoutinePlan(All, [List::replicate(Edit::Keep, n) ++ [Edit::Drop]])] }
+
+theorem unknown_load_kept(): leaf_of(optimized([], reload([]))) = leaf_of(reload([])) { refl }
+
+theorem unknown_load_refused(): replay(table(), reload([]), reload_drop_plan(3)) = None { refl }
+
+theorem other_bytes_refused(): replay(table(), reload([Store(4, 32, 0, 9)]), reload_drop_plan(4)) = None { refl }

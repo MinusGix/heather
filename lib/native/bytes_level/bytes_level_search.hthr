@@ -130,7 +130,7 @@ fn Instr::candidates(self instr: Instr, matchables: List<Matchable>, known: Know
             Const(_, _, _) => rule_edits(matchables, node, facts_walked(known.after(instr).facts)),
             _ => Cons(Fold, rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
         }),
-        Load(_, _, _, _) => [Forward],
+        Load(_, _, _, _) => [Drop, Forward],
         _ => Nil,
     }
 }
@@ -351,12 +351,12 @@ theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) {
     match body {
         Leaf(instrs) => Exists(instrs, ⟨refl, leaf_sim_same(All, instrs, instrs_closed_all(instrs))⟩),
         Seq(first, rest) => Exists(first.merged(), Exists(rest.merged(), ⟨Inr(refl), ⟨first.merged_sim(), rest.merged_sim()⟩⟩)),
-        Branch(condition, yes, no) => Exists(yes.merged(), Exists(no.merged(), ⟨refl, ⟨refl, ⟨yes.merged_sim(), no.merged_sim()⟩⟩⟩)),
-        Call(callee, arguments, results) => ⟨refl, all_covers(word_views(arguments))⟩,
-        Loop(inputs, parameters, inner, exit, next, outputs) => Exists(inner.merged(),
+        Branch(_, yes, no) => Exists(yes.merged(), Exists(no.merged(), ⟨refl, ⟨refl, ⟨yes.merged_sim(), no.merged_sim()⟩⟩⟩)),
+        Call(_, arguments, _) => ⟨refl, all_covers(word_views(arguments))⟩,
+        Loop(inputs, _, inner, _, next, _) => Exists(inner.merged(),
             ⟨refl, ⟨all_covers(word_views(inputs)), ⟨refl, ⟨all_covers(word_views(next)), inner.merged_sim()⟩⟩⟩⟩),
         Sys(call) => ⟨refl, all_covers(call.demands())⟩,
-        Exit(status) => ⟨refl, refl⟩,
+        Exit(_) => ⟨refl, refl⟩,
     }
 }
 

@@ -816,11 +816,11 @@ fn seq_merge(first, rest: Body) → Body {
 // A node leaves the world as it found it.
 theorem Instr::step_io(self instr: Instr, blocks: Blocks, c, c2: Config, h: instr.step(blocks, c) = Some(c2)): c2.io = c.io {
     (match instr as λ i => i.step(blocks, c) = Some(c2) → c2.io = c.io {
-        Compute(node) => λ h => (match node.pure() && node.defined(c.locals.words) as λ v =>
+        Compute(node) => match node.pure() && node.defined(c.locals.words) as λ v =>
                 (match v { False => None, True => Some(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io)) }) = Some(c2) → c2.io = c.io {
             False => λ no => absurd(no),
             True => λ e => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io), c2, e))),
-        })(h),
+        },
         Load(bytes, _, output, place) => λ h => {
             let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
                 c.memory.load(loc, bytes).and_then(λ (v: BitVec(64)) => Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io))), c2, h);
