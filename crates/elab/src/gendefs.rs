@@ -393,17 +393,6 @@ fn ty_former(t: &Type) -> &'static str {
     }
 }
 
-/// `El^l ⌜∥A∥⌝` decoded one step to `∥El^l A∥`, as the kernel's
-/// `step_type` does; `None` for anything else.
-fn squash_decoded(t: &Type) -> Option<Type> {
-    let Type::El { tm, .. } = t else { return None };
-    let Term::TmSquash { level, ty } = &**tm else { return None };
-    Some(Type::Squash {
-        level: level.clone(),
-        ty: Rc::new(Type::El { level: level.clone(), tm: Rc::clone(ty) }),
-    })
-}
-
 /// The former name of a term, for [`Holes::why`].
 fn tm_former(t: &Term) -> &'static str {
     match t {
@@ -715,20 +704,6 @@ impl Holes<'_> {
                     return self.ty_with(a, &seen, md, has_holes);
                 }
                 if let Cow::Owned(seen) = crate::inductive::decoded(a) {
-                    if has_holes {
-                        self.needs_proof = true;
-                    }
-                    return self.ty_with(&seen, b, md, has_holes);
-                }
-                // `El ⌜∥A∥⌝` against `∥A∥`: the same one head step, which
-                // `decoded` leaves to the kernel. Read here alone, where a
-                // record with a squashed field meets its own lowering; the
-                // shared decode also feeds emitted annotations, whose
-                // spelling of a squash `known` matches hypotheses by.
-                if let Some(seen) = squash_decoded(b) {
-                    return self.ty_with(a, &seen, md, has_holes);
-                }
-                if let Some(seen) = squash_decoded(a) {
                     if has_holes {
                         self.needs_proof = true;
                     }

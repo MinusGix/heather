@@ -5,7 +5,7 @@
 // issues/receiver-dispatch-coinciding-readings.md). Tests, not library:
 // nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
-import logic; import nat;
+import logic; import nat; import list;
 
 class Sized<A> { measure: A → Nat }
 
@@ -29,13 +29,12 @@ fn col() → Col(2) { Col([1, 2]) }
 // expect-error: `measure` here is both a member of
 theorem col_measure(): col().measure() = 2 { refl }
 
-// A generic record with a squashed field: the instance head
-// `Sized<Bag<A>>` names the record through its code function, so the
-// field's carrier is the member's subject domain as spelled. The quoted
-// `∥…∥` once stopped that respelling (the elaborator's one-step `El`
-// decode had no squash arm), the head kept the inline Σ, and the call was
-// refused as two readings.
-record Bag<A> { size: Nat, item: A, fit: ∥True∥ }
+// A generic record with a squashed field: the emission chokepoint does not
+// respell `Sized<Bag<A>>`'s argument to the record's reference there, so
+// the instance head keeps the inline Σ (its `List<A>` field still a
+// reference) while `Bag::measure`'s subject names `Bag<A>`. Both are the one
+// pattern, read through the record's code function, and the call is one.
+record Bag<A> { size: Nat, items: List<A>, fit: ∥items.len() <= size∥ }
 fn Bag::measure<A>(self b: Bag<A>) → Nat { b.size }
 instance<A> Sized<Bag<A>> { measure := Bag::measure }
 theorem bag_measure(b: Bag<Nat>): b.measure() = b.size { refl }

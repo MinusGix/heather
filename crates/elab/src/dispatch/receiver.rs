@@ -515,14 +515,39 @@ impl Receivers<'_> {
                 let Type::Pi { dom: cdom, .. } = &**field_ty else {
                     return false;
                 };
-                **gdom == **cdom
+                self.same_carrier(gdom, cdom)
             }
             None => self
                 .declared_field_carrier(inst, n, idx)
                 .is_some_and(|cdom| {
-                    **gdom == cdom
+                    self.same_carrier(gdom, &cdom)
                 }),
         }
+    }
+
+    /// `g`'s subject domain and the field's carrier, as spelled — or, failing
+    /// that, as the same code once every generated type reference in either
+    /// is read back to the registry's inline copy and the carrier's quoted
+    /// formers are decoded. An instance head is respelled to a reference only
+    /// where the emission chokepoint matched the record's lowering against
+    /// it, and a record with a squashed field (`fit: ∥…∥`) is not matched
+    /// there, so its head keeps the inline Σ (with its own fields' types as
+    /// references) while `g` names the record. Both are then the one pattern
+    /// in the one set of binders, spelled through the record's code function
+    /// on one side and inline on the other, and the two solvers still meet
+    /// one equation. A respelling by anything but a generated code (an
+    /// alias) is not read through, and keeps the error.
+    fn same_carrier(&self, gdom: &Type, cdom: &Type) -> bool {
+        if gdom == cdom {
+            return true;
+        }
+        let inline = |t: &Type| {
+            let t = crate::inductive::decode_deep(t).unwrap_or_else(|| t.clone());
+            let t = crate::gendefs::GeneratedDefs(self).unspell_ty_deep(&t).unwrap_or(t);
+            crate::code::code_of(&t)
+        };
+        let g = inline(gdom);
+        g.is_some() && g == inline(cdom)
     }
 
     /// The subject domain of field `idx` as the instance's declared type
