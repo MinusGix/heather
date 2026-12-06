@@ -54,7 +54,9 @@ MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
 # `import m;`, and `export m::{…};` and `export import m;`, which import `m` too.
 # `import m for tactics;` too: the module is built before its importer
 # (issues/tactic-only-imports.md), so a list that elaborates the importer holds it.
-IMPORT = re.compile(r"^(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:for\s+tactics\s*)?;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
+# Several statements may share a line (`import logic; import bool;`), so a
+# statement starts a line or follows another's `;`.
+IMPORT = re.compile(r"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:for\s+tactics\s*)?;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
 # A path's first segment, `m` of `m::x`, that no `.` or `::` precedes: the
 # loader loads module `m` for it without an import (modules-design §3.8,
 # `heather_syntax::written_paths`). Read after comments and strings are blanked.
@@ -95,7 +97,7 @@ class Library:
     def explicit(self, name):
         if name not in self.imports_of:
             src = self.path(name).read_text()
-            im = [a or b for a, b in IMPORT.findall(src) if (a or b) != PRELUDE]
+            im = [a or b for a, b in IMPORT.findall(BLANK.sub("", src)) if (a or b) != PRELUDE]
             for m in PATH.findall(BLANK.sub("", src)):
                 if m != name and m != PRELUDE and m not in im and len(self.where.get(m, [])) == 1:
                     im.append(m)
