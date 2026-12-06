@@ -315,6 +315,238 @@ pub fn encode(decls: &[Decl]) -> String {
     out
 }
 
+/// Encode declarations directly into the native `K0.5` binary arena format (`.k0b`)
+/// consumed by the standalone static Linux x86-64 `./k0_5` checker on `stdin`:
+/// - 40-byte header: `[n_nodes, MAX_WIRE_DEPTH, n_decls, fuel_per_decl, mode]` (LE `u64`s;
+///   `mode = 0` strict zero-axiom, `mode = 3` allow-axioms)
+/// - `n_nodes × 64 B` flat arena (`[tag, aux, c0, c1, c2, c3, 0, 0]` LE `u64`s,
+///   matching `lib/c0/k0_5_arena.hthr`'s 40-tag layout with structural hash-consing)
+/// - `n_decls × 24 B` decl table (`[ty_id, body_id_or_u64_max, 0]` LE `u64`s)
+pub fn encode_bin(decls: &[Decl], fuel_per_decl: u64, allow_axioms: bool) -> Vec<u8> {
+    type RawNode = [u64; 6];
+    let mut ptr_intern: HashMap<usize, u64> = HashMap::new();
+    let mut struct_intern: HashMap<RawNode, u64> = HashMap::new();
+    let mut nodes: Vec<RawNode> = Vec::new();
+
+    fn emit(
+        e: &Expr,
+        ptr_intern: &mut HashMap<usize, u64>,
+        struct_intern: &mut HashMap<RawNode, u64>,
+        nodes: &mut Vec<RawNode>,
+    ) -> u64 {
+        let key = e.ptr_id();
+        if let Some(&id) = ptr_intern.get(&key) {
+            return id;
+        }
+        let raw: RawNode = match &**e {
+            Node::Var(i) => [0, u64::from(*i), 0, 0, 0, 0],
+            Node::Const(c) => [1, u64::from(*c), 0, 0, 0, 0],
+            Node::Sort(l) => [2, *l, 0, 0, 0, 0],
+            Node::Unit(l) => [3, *l, 0, 0, 0, 0],
+            Node::Triv(l) => [4, *l, 0, 0, 0, 0],
+            Node::Empty(l) => [5, *l, 0, 0, 0, 0],
+            Node::Nat => [6, 0, 0, 0, 0, 0],
+            Node::Zero => [7, 0, 0, 0, 0, 0],
+            Node::NatLit(n) => [8, *n, 0, 0, 0, 0],
+            Node::SEmpty(l) => [9, *l, 0, 0, 0, 0],
+            Node::Fst(p) => [10, 0, emit(p, ptr_intern, struct_intern, nodes), 0, 0, 0],
+            Node::Snd(p) => [11, 0, emit(p, ptr_intern, struct_intern, nodes), 0, 0, 0],
+            Node::Succ(n) => [12, 0, emit(n, ptr_intern, struct_intern, nodes), 0, 0, 0],
+            Node::Squash(a) => [13, 0, emit(a, ptr_intern, struct_intern, nodes), 0, 0, 0],
+            Node::UnsquashEmpty(s) => [14, 0, emit(s, ptr_intern, struct_intern, nodes), 0, 0, 0],
+            Node::App(a, b) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                [15, 0, c0, c1, 0, 0]
+            }
+            Node::Sum(a, b) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                [16, 0, c0, c1, 0, 0]
+            }
+            Node::Refl(t, a) => {
+                let c0 = emit(t, ptr_intern, struct_intern, nodes);
+                let c1 = emit(a, ptr_intern, struct_intern, nodes);
+                [17, 0, c0, c1, 0, 0]
+            }
+            Node::SRefl(t, a) => {
+                let c0 = emit(t, ptr_intern, struct_intern, nodes);
+                let c1 = emit(a, ptr_intern, struct_intern, nodes);
+                [18, 0, c0, c1, 0, 0]
+            }
+            Node::MkSquash(t, a) => {
+                let c0 = emit(t, ptr_intern, struct_intern, nodes);
+                let c1 = emit(a, ptr_intern, struct_intern, nodes);
+                [19, 0, c0, c1, 0, 0]
+            }
+            Node::Pi(a, b) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                [20, 0, c0, c1, 0, 0]
+            }
+            Node::Lam(a, b) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                [21, 0, c0, c1, 0, 0]
+            }
+            Node::Sigma(a, b) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                [22, 0, c0, c1, 0, 0]
+            }
+            Node::W(s, p) => {
+                let c0 = emit(s, ptr_intern, struct_intern, nodes);
+                let c1 = emit(p, ptr_intern, struct_intern, nodes);
+                [23, 0, c0, c1, 0, 0]
+            }
+            Node::Wf(l, s, n) => {
+                let c0 = emit(s, ptr_intern, struct_intern, nodes);
+                let c1 = emit(n, ptr_intern, struct_intern, nodes);
+                [24, *l, c0, c1, 0, 0]
+            }
+            Node::ElimEmpty(m, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(s, ptr_intern, struct_intern, nodes);
+                [25, 0, c0, c1, 0, 0]
+            }
+            Node::ElimSEmpty(m, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(s, ptr_intern, struct_intern, nodes);
+                [26, 0, c0, c1, 0, 0]
+            }
+            Node::Inl(a, b, x) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                let c2 = emit(x, ptr_intern, struct_intern, nodes);
+                [27, 0, c0, c1, c2, 0]
+            }
+            Node::Inr(a, b, y) => {
+                let c0 = emit(a, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                let c2 = emit(y, ptr_intern, struct_intern, nodes);
+                [28, 0, c0, c1, c2, 0]
+            }
+            Node::Id(t, a, b) => {
+                let c0 = emit(t, ptr_intern, struct_intern, nodes);
+                let c1 = emit(a, ptr_intern, struct_intern, nodes);
+                let c2 = emit(b, ptr_intern, struct_intern, nodes);
+                [29, 0, c0, c1, c2, 0]
+            }
+            Node::SEq(t, a, b) => {
+                let c0 = emit(t, ptr_intern, struct_intern, nodes);
+                let c1 = emit(a, ptr_intern, struct_intern, nodes);
+                let c2 = emit(b, ptr_intern, struct_intern, nodes);
+                [30, 0, c0, c1, c2, 0]
+            }
+            Node::J(m, b, eq) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                let c2 = emit(eq, ptr_intern, struct_intern, nodes);
+                [31, 0, c0, c1, c2, 0]
+            }
+            Node::ElimSquash(m, c, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(c, ptr_intern, struct_intern, nodes);
+                let c2 = emit(s, ptr_intern, struct_intern, nodes);
+                [32, 0, c0, c1, c2, 0]
+            }
+            Node::ElimW(m, st, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(st, ptr_intern, struct_intern, nodes);
+                let c2 = emit(s, ptr_intern, struct_intern, nodes);
+                [33, 0, c0, c1, c2, 0]
+            }
+            Node::ElimWf(m, st, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(st, ptr_intern, struct_intern, nodes);
+                let c2 = emit(s, ptr_intern, struct_intern, nodes);
+                [34, 0, c0, c1, c2, 0]
+            }
+            Node::Pair(at, bt, a, b) => {
+                let c0 = emit(at, ptr_intern, struct_intern, nodes);
+                let c1 = emit(bt, ptr_intern, struct_intern, nodes);
+                let c2 = emit(a, ptr_intern, struct_intern, nodes);
+                let c3 = emit(b, ptr_intern, struct_intern, nodes);
+                [35, 0, c0, c1, c2, c3]
+            }
+            Node::Sup(s, p, a, f) => {
+                let c0 = emit(s, ptr_intern, struct_intern, nodes);
+                let c1 = emit(p, ptr_intern, struct_intern, nodes);
+                let c2 = emit(a, ptr_intern, struct_intern, nodes);
+                let c3 = emit(f, ptr_intern, struct_intern, nodes);
+                [36, 0, c0, c1, c2, c3]
+            }
+            Node::Supf(l, s, n, a, cs) => {
+                let c0 = emit(s, ptr_intern, struct_intern, nodes);
+                let c1 = emit(n, ptr_intern, struct_intern, nodes);
+                let c2 = emit(a, ptr_intern, struct_intern, nodes);
+                let c3 = emit(cs, ptr_intern, struct_intern, nodes);
+                [37, *l, c0, c1, c2, c3]
+            }
+            Node::Case(m, cl, cr, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(cl, ptr_intern, struct_intern, nodes);
+                let c2 = emit(cr, ptr_intern, struct_intern, nodes);
+                let c3 = emit(s, ptr_intern, struct_intern, nodes);
+                [38, 0, c0, c1, c2, c3]
+            }
+            Node::ElimNat(m, b, st, s) => {
+                let c0 = emit(m, ptr_intern, struct_intern, nodes);
+                let c1 = emit(b, ptr_intern, struct_intern, nodes);
+                let c2 = emit(st, ptr_intern, struct_intern, nodes);
+                let c3 = emit(s, ptr_intern, struct_intern, nodes);
+                [39, 0, c0, c1, c2, c3]
+            }
+        };
+        let id = if let Some(&existing) = struct_intern.get(&raw) {
+            existing
+        } else {
+            let id = nodes.len() as u64;
+            nodes.push(raw);
+            struct_intern.insert(raw, id);
+            id
+        };
+        ptr_intern.insert(key, id);
+        id
+    }
+
+    let mut decl_pairs: Vec<(u64, u64)> = Vec::with_capacity(decls.len());
+    for d in decls {
+        let ty_id = emit(&d.ty, &mut ptr_intern, &mut struct_intern, &mut nodes);
+        let body_id = match &d.body {
+            Some(b) => emit(b, &mut ptr_intern, &mut struct_intern, &mut nodes),
+            None => u64::MAX,
+        };
+        decl_pairs.push((ty_id, body_id));
+    }
+
+    let total_bytes = 40 + nodes.len() * 64 + decl_pairs.len() * 24;
+    let mut out = Vec::with_capacity(total_bytes);
+    let mode: u64 = if allow_axioms { 3 } else { 0 };
+    for w in [
+        nodes.len() as u64,
+        u64::from(MAX_WIRE_DEPTH),
+        decl_pairs.len() as u64,
+        fuel_per_decl,
+        mode,
+    ] {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    for raw in &nodes {
+        for w in raw {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out.extend_from_slice(&0u64.to_le_bytes());
+        out.extend_from_slice(&0u64.to_le_bytes());
+    }
+    for (ty_id, body_id) in decl_pairs {
+        out.extend_from_slice(&ty_id.to_le_bytes());
+        out.extend_from_slice(&body_id.to_le_bytes());
+        out.extend_from_slice(&0u64.to_le_bytes());
+    }
+    out
+}
+
 /// Untrusted helper: prune `decls` to the exact transitive dependency cone of
 /// `roots`, renumbering `Const` indices densely in topological order.
 ///

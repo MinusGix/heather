@@ -10,7 +10,7 @@ use std::fs;
 use std::process;
 
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
-use heather_core_kernel::wire::decode;
+use heather_core_kernel::wire::{decode, encode_bin};
 
 fn main() {
     let mut args = env::args().skip(1);
@@ -18,6 +18,7 @@ fn main() {
     let mut allow_axioms = false;
     let mut strict = false;
     let mut print_verified = false;
+    let mut emit_bin: Option<String> = None;
     let mut path: Option<String> = None;
 
     while let Some(arg) = args.next() {
@@ -29,9 +30,13 @@ fn main() {
             "--allow-axioms" => allow_axioms = true,
             "--strict" => strict = true,
             "--print-verified" => print_verified = true,
+            "--emit-bin" => {
+                let p = args.next().unwrap_or_else(|| die("expected path after --emit-bin"));
+                emit_bin = Some(p);
+            }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] <file.k0>"
+                    "usage: k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -48,6 +53,13 @@ fn main() {
     let path = path.unwrap_or_else(|| die("missing <file.k0> argument"));
     let text = fs::read_to_string(&path).unwrap_or_else(|e| die(&format!("read `{path}`: {e}")));
     let decls = decode(&text).unwrap_or_else(|e| die(&format!("decode `{path}`: {e}")));
+
+    if let Some(bin_path) = emit_bin {
+        let bytes = encode_bin(&decls, fuel, allow_axioms);
+        fs::write(&bin_path, &bytes).unwrap_or_else(|e| die(&format!("write `{bin_path}`: {e}")));
+        eprintln!("k0-check: wrote {} bytes to `{bin_path}`", bytes.len());
+        return;
+    }
 
     let report = check_env(
         &decls,

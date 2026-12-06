@@ -283,12 +283,12 @@ theorem k0_5_arena_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
     Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin).Returns(
         stack, 0,
         SysVPre(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin),
-            stack, 9, k0_5_arena_body(), λ _ _ _ _ => logic::False, fuel, post),
+            stack, 9, k0_5_arena_body(), λ _ _ _ _ _ => logic::False, fuel, post),
         SysVPost(S0, post)) {
     compile_sysv_entry_returns(fetch, data, stack, origin, 9,
         k0_5_arena_body(), S0,
         k0_5_arena_prog_bound(), trivial,
-        λ _ _ _ _ => logic::False,
+        λ _ _ _ _ _ => logic::False,
         no_callees(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin), stack, k0_5_arena_prog_bound()),
         fuel, post)
 }

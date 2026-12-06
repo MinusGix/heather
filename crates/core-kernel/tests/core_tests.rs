@@ -8,7 +8,7 @@ use heather_core_kernel::expr::{
 };
 use heather_core_kernel::reduce::{Budget, whnf};
 use heather_core_kernel::subst::{lift, subst, subst2, subst3};
-use heather_core_kernel::wire::{MAX_WIRE_DEPTH, WireError, decode, encode, prune};
+use heather_core_kernel::wire::{MAX_WIRE_DEPTH, WireError, decode, encode, encode_bin, prune};
 
 fn nat() -> Expr {
     rc(Node::Nat)
@@ -459,4 +459,46 @@ fn metered_subst_prevents_dag_blowup_and_wf_guards_u64_max() {
         infer(&Env::new(), &mut ctx, &rc(Node::Wf(u64::MAX, rc(Node::Unit(u64::MAX)), zero())), &mut b2),
         Err(Error::LevelOverflow)
     );
+}
+
+#[test]
+fn encode_bin_header_arena_and_decls_match_k0_5_layout() {
+    let decls = vec![
+        Decl { name: "id_nat".into(), ty: pi(nat(), nat()), body: Some(lam(nat(), var(0))) },
+        Decl { name: "zero_ax".into(), ty: nat(), body: None },
+        Decl { name: "dup_zero".into(), ty: nat(), body: Some(zero()) },
+    ];
+    let text = encode(&decls);
+    let text_nodes = text.lines().filter(|l| l.starts_with("n ")).count() as u64;
+
+    let bin = encode_bin(&decls, 1_234_567, true);
+    let u64_at = |off: usize| u64::from_le_bytes(bin[off..off + 8].try_into().unwrap());
+    let n_nodes = u64_at(0);
+    let max_depth = u64_at(8);
+    let n_decls = u64_at(16);
+    let fuel = u64_at(24);
+    let mode = u64_at(32);
+
+    assert_eq!(n_nodes, text_nodes);
+    assert_eq!(max_depth, MAX_WIRE_DEPTH as u64);
+    assert_eq!(n_decls, decls.len() as u64);
+    assert_eq!(fuel, 1_234_567);
+    assert_eq!(mode, 3);
+    assert_eq!(bin.len(), 40 + 64 * n_nodes as usize + 24 * n_decls as usize);
+
+    let decls_off = 40 + 64 * n_nodes as usize;
+    // decl 0 (defined): ty < n_nodes, body < n_nodes, reserved == 0
+    assert!(u64_at(decls_off) < n_nodes);
+    assert!(u64_at(decls_off + 8) < n_nodes);
+    assert_eq!(u64_at(decls_off + 16), 0);
+    // decl 1 (axiom): ty < n_nodes, body == u64::MAX
+    assert!(u64_at(decls_off + 24) < n_nodes);
+    assert_eq!(u64_at(decls_off + 32), u64::MAX);
+    // decl 2 (defined): shares the exact same `Nat` ty_id as decl 1 via hash-consing
+    assert_eq!(u64_at(decls_off + 48), u64_at(decls_off + 24));
+    assert!(u64_at(decls_off + 56) < n_nodes);
+
+    // mode == 0 when allow_axioms is false
+    let strict_bin = encode_bin(&decls, 42, false);
+    assert_eq!(u64::from_le_bytes(strict_bin[32..40].try_into().unwrap()), 0);
 }

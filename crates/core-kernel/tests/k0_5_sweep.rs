@@ -43,6 +43,10 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .expect("read lib/c0/k0_5_whnf.hthr");
     e.elab_module_source("k0_5_whnf", &whnf_src)
         .unwrap_or_else(|err| panic!("k0_5_whnf: {err}"));
+    let high_src = std::fs::read_to_string(root.join("lib/c0/c0_high.hthr"))
+        .expect("read lib/c0/c0_high.hthr");
+    e.elab_module_source("c0_high", &high_src)
+        .unwrap_or_else(|err| panic!("c0_high: {err}"));
     e.set_gate(Arc::new(heather_elab::gate::NoGate));
 
     let targets: &[(&str, &[&str])] = &[
@@ -50,12 +54,27 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
             "lib/c0/c0_func.hthr",
             &[
                 "c0_func::compile_fcmd_sound",
+                "c0_func::compile_c0_fn_returns",
+                "c0_func::compile_c0_fn_callee",
+                "c0_func::compile_sysv_fn_returns",
                 "c0_func::compile_sysv_entry_returns",
                 "c0_func::prog_len_compile_sysv_fn_at_imm",
                 "c0_func::compile_c0_fn_fits",
                 "c0_func::prog_len_compile_c0_fn_step",
                 "c0_func::sample_sysv_prog_bound",
                 "c0_func::sample_sysv_returns",
+            ],
+        ),
+        (
+            "lib/c0/c0_high.hthr",
+            &[
+                "c0_high::compile_hexpr_sound",
+                "c0_high::compile_hcmd_sound",
+                "c0_high::compile_hfn2_callee",
+                "c0_high::compile_hsysv2_returns",
+                "c0_high::demo_hash_prog_bound",
+                "c0_high::demo_mix_is_callee",
+                "c0_high::demo_hash_array_returns",
             ],
         ),
         (

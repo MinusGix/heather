@@ -97,7 +97,7 @@ for cert in "${FILES[@]}"; do
   grep '^ok	' "$lean_raw" >"$lean_ok" || true
   rust_count="$(wc -l <"$rust_ok")"
   lean_count="$(wc -l <"$lean_ok")"
-  diff_lines="$(diff -u "$rust_ok" "$lean_ok" | wc -l)"
+  diff_lines="$({ diff -u "$rust_ok" "$lean_ok" || true; } | wc -l)"
 
   if [[ $rust_rc -eq 0 && $lean_rc -eq 0 && $diff_lines -eq 0 ]]; then
     echo "PASS  $cert  (rust=$rust_count lean=$lean_count diff=0)"

@@ -157,13 +157,13 @@ inductive FCmd {
 // `StateRel` into some `env2`, and satisfies `post(env2, t.memory)` whenever
 // `spec(env, m_after_push, post)` holds.
 record C0Callee<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), target: Nat,
-    spec: Env() → M → (Env() → M → Type) → Type) {
+    spec: Nat → Env() → M → (Env() → M → Type) → Type) {
     entry: Nat,
     label_eq: asm_labels(site.program)(target) = entry,
     entry_bound: entry < Nat::pow(2, 31),
     runs: (g0: Gprs) → (d: Nat) → (env: Env()) → (m_pushed: M) → (post: Env() → M → Type) →
         (8 <= d) → (d <= stack.size) →
-        spec(env, m_pushed, post) →
+        spec(d, env, m_pushed, post) →
         site.Returns(stack, entry,
             λ i s => (i + 8 = d) ∧ ((StateRel(env, s.gprs) ∧
                 ((read_gpr(Rbp, s.gprs) = read_gpr(Rbp, g0)) ∧
@@ -183,7 +183,7 @@ record C0Callee<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), target
 // Weakest-precondition semantics of `FCmd` with stack frame offset `d` and
 // callee specification table `callee_spec`.
 fn FCmdStep<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     fuel: Nat, fcmd: FCmd, env: Env(), m: M, post: Env() → M → Type) → Type {
     match fuel {
         Zero => logic::False,
@@ -204,7 +204,7 @@ fn FCmdStep<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), d: Nat,
                 (8 <= d) ∧
                 ((d <= stack.size) ∧
                  ((ret_addr: BitVec(64)) →
-                  callee_spec(target, env, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)), post))),
+                  callee_spec(target, d, env, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)), post))),
             FSeq(c1, c2) =>
                 FCmdStep(site, stack, d, callee_spec, f, c1, env, m, λ env1 m1 =>
                     FCmdStep(site, stack, d, callee_spec, f, c2, env1, m1, post)),
@@ -364,11 +364,11 @@ theorem sound_fcall<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     g0: Gprs, d: Nat, rsp_g0: read_gpr(Rsp, g0) = stack.at(d),
     start: Prog, target, tail_k: Nat,
     tail_at: asm_back(site.program, tail_k) = then(start, CallTo(target)),
-    spec: Env() → M → (Env() → M → Type) → Type,
+    spec: Nat → Env() → M → (Env() → M → Type) → Type,
     callee: C0Callee<M>(site, stack, target, spec),
     env: Env(), m: M, post: Env() → M → Type,
     d_ge8: 8 <= d, d_le: d <= stack.size,
-    hspec: (ret_addr: BitVec(64)) → spec(env, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)), post)):
+    hspec: (ret_addr: BitVec(64)) → spec(d, env, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)), post)):
     site.Moves(stack.writes, prog_len(start), prog_len(then(start, CallTo(target))),
         λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
         λ t => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory))) {
@@ -448,7 +448,7 @@ theorem compile_fcmd_sound<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.da
     fits: FillsFit(site.program, no_fills()),
     bound: prog_len(site.program) < Nat::pow(2, 31),
     g0: Gprs, d: Nat, rsp_g0: read_gpr(Rsp, g0) = stack.at(d),
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
     fuel: Nat):
     (fcmd: FCmd) → (start: Prog) → (lo: Nat) → (1 <= lo) →
@@ -790,18 +790,19 @@ fn sysv_g_entry(stack_d: BitVec(64), fbytes: Nat, g0: Gprs) → Gprs {
 theorem sysv_g_entry_rsp_imm(stack_d, imm: BitVec(64), g0: Gprs):
     read_gpr(Rsp, sysv_g_entry_imm(stack_d, imm, g0)) = stack_d { refl }
 
-// Step 1 of prologue (parametric over `imm: BitVec(64)` so K0 never unfolds `BitVec::ofNat`!)
+// Step 1 of prologue (parametric over `start`, `fn_lbl`, `imm: BitVec(64)` so K0 never unfolds `BitVec::ofNat`!)
 theorem sysv_alloc_moves_imm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
+    start: Prog, fn_lbl: Nat,
     imm: BitVec(64), k_alloc, i, d: Nat,
-    at_alloc: asm_back(site.program, k_alloc) = At(Start, 0, Block(sysv_alloc_block_imm(imm))),
+    at_alloc: asm_back(site.program, k_alloc) = At(start, fn_lbl, Block(sysv_alloc_block_imm(imm))),
     sub_frame: stack.at(i).sub(imm) = stack.at(d),
     g0: Gprs, m0: M, rsp_i: read_gpr(Rsp, g0) = stack.at(i)):
-    site.Moves(stack.writes, 0, prog_len(At(Start, 0, Block(sysv_alloc_block_imm(imm)))),
+    site.Moves(stack.writes, prog_len(start), prog_len(At(start, fn_lbl, Block(sysv_alloc_block_imm(imm)))),
         λ st => (st.gprs = g0) ∧ (st.memory = m0),
         λ st => (st.gprs = sysv_g_alloc_imm(stack.at(d), imm, g0)) ∧ (st.memory = m0)) {
     let g_alloc = sysv_g_alloc_imm(stack.at(d), imm, g0);
-    site.moves_block(stack.writes, fits, k_alloc, Start, 0, sysv_alloc_block_imm(imm), at_alloc, refl,
+    site.moves_block(stack.writes, fits, k_alloc, start, fn_lbl, sysv_alloc_block_imm(imm), at_alloc, refl,
         λ g mem => (g = g0) ∧ (mem = m0),
         λ g mem => (g = g_alloc) ∧ (mem = m0),
         λ st mem hst => {
@@ -820,18 +821,18 @@ theorem sysv_alloc_moves_imm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.
 
 theorem sysv_alloc_moves<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
-    locals, k_alloc, i, d: Nat,
-    at_alloc: asm_back(site.program, k_alloc) = At(Start, 0, Block(sysv_alloc_block(locals))),
+    start: Prog, fn_lbl, locals, k_alloc, i, d: Nat,
+    at_alloc: asm_back(site.program, k_alloc) = At(start, fn_lbl, Block(sysv_alloc_block(locals))),
     locals_small: locals + 4 <= 16,
     d_plus_fb: d + 8 * (locals + 4) = i,
     g0: Gprs, m0: M, rsp_i: read_gpr(Rsp, g0) = stack.at(i)):
-    site.Moves(stack.writes, 0, prog_len(At(Start, 0, Block(sysv_alloc_block(locals)))),
+    site.Moves(stack.writes, prog_len(start), prog_len(At(start, fn_lbl, Block(sysv_alloc_block(locals)))),
         λ st => (st.gprs = g0) ∧ (st.memory = m0),
         λ st => (st.gprs = sysv_g_alloc(stack.at(d), 8 * (locals + 4), g0)) ∧ (st.memory = m0)) {
     have sub_frame: (stack.at(i).sub(BitVec::ofNat(8 * (locals + 4))) = stack.at(d)) =
         trans(cong_fn<Nat, BitVec(64)>(λ x => stack.at(x).sub(BitVec::ofNat(8 * (locals + 4))), sym(d_plus_fb)),
             c0_sub_frame_at(stack.low, d, 8 * (locals + 4), c0_frame_bytes_lt64(locals, locals_small)));
-    sysv_alloc_moves_imm(site, stack, fits, BitVec::ofNat(8 * (locals + 4)), k_alloc, i, d,
+    sysv_alloc_moves_imm(site, stack, fits, start, fn_lbl, BitVec::ofNat(8 * (locals + 4)), k_alloc, i, d,
         at_alloc, sub_frame, g0, m0, rsp_i)
 }
 
@@ -943,24 +944,24 @@ theorem sysv_spills4_moves<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.da
         mv_12, mv_34)
 }
 
-// Modular prologue soundness: `0 -> prog_len(sysv_p_args(locals))`
+// Modular prologue soundness: `prog_len(start) -> prog_len(sysv_p_args_at(start, fn_lbl, locals))`
 theorem sysv_prologue_moves<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
-    locals, k_args, i: Nat,
-    at_args: asm_back(site.program, k_args) = sysv_p_args(locals),
+    start: Prog, fn_lbl, locals, k_args, i: Nat,
+    at_args: asm_back(site.program, k_args) = sysv_p_args_at(start, fn_lbl, locals),
     locals_small: locals + 4 <= 16,
     ge_fb: 8 * (locals + 4) <= i,
     room_i: i + 8 <= stack.size,
     g0: Gprs, m0: M,
     rsp_i: read_gpr(Rsp, g0) = stack.at(i)):
-    site.Moves(stack.writes, 0, prog_len(sysv_p_args(locals)),
+    site.Moves(stack.writes, prog_len(start), prog_len(sysv_p_args_at(start, fn_lbl, locals)),
         λ st => (st.gprs = g0) ∧ (st.memory = m0),
         λ st => (StateRel(sysv_init_env(g0), st.gprs) ∧
                  Preserved(sysv_g_entry(stack.at(i - 8 * (locals + 4)), 8 * (locals + 4), g0), st.gprs)) ∧
                 (st.memory = sysv_spilled_mem(stack, i - 8 * (locals + 4), locals, g0, m0))) {
     let fbytes = 8 * (locals + 4);
     let d = i - fbytes;
-    let p_alloc = At(Start, 0, Block(sysv_alloc_block(locals)));
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block(locals)));
     let p_s12 = then(p_alloc, c0_spill(R12, locals));
     let p_s13 = then(p_s12, c0_spill(R13, locals + 1));
     let p_s14 = then(p_s13, c0_spill(R14, locals + 2));
@@ -980,16 +981,16 @@ theorem sysv_prologue_moves<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
         j(sym(d_plus_fb), λ x _ => x <= stack.size, Nat::le_trans(i, i + 8, stack.size, Nat::le_add_l(i, 8), room_i));
     let g_alloc = sysv_g_alloc(stack.at(d), fbytes, g0);
     let m4 = sysv_spilled_mem(stack, d, locals, g0, m0);
-    let mv_alloc = sysv_alloc_moves(site, stack, fits, locals, k_args + 5, i, d, at_alloc, locals_small, d_plus_fb, g0, m0, rsp_i);
+    let mv_alloc = sysv_alloc_moves(site, stack, fits, start, fn_lbl, locals, k_args + 5, i, d, at_alloc, locals_small, d_plus_fb, g0, m0, rsp_i);
     let mv_sp = sysv_spills4_moves(site, stack, fits, locals, k_args, d, p_alloc, p_s12, p_s13, p_s14,
         refl, refl, refl, at_s12, at_s13, at_s14, at_s15, locals_small, room_d, g0, g_alloc, refl, m0);
     let mv_args = sysv_args_moves(site, stack, fits, locals, k_args, d, p_s15, at_args, g0, m4);
-    f_moves_seq(site, stack.writes, 0, prog_len(p_alloc), prog_len(sysv_p_args(locals)),
+    f_moves_seq(site, stack.writes, prog_len(start), prog_len(p_alloc), prog_len(sysv_p_args_at(start, fn_lbl, locals)),
         λ st => (st.gprs = g0) ∧ (st.memory = m0),
         λ st => (st.gprs = g_alloc) ∧ (st.memory = m0),
         λ st => (StateRel(sysv_init_env(g0), st.gprs) ∧ Preserved(sysv_g_entry(stack.at(d), fbytes, g0), st.gprs)) ∧ (st.memory = m4),
         mv_alloc,
-        f_moves_seq(site, stack.writes, prog_len(p_alloc), prog_len(p_s15), prog_len(sysv_p_args(locals)),
+        f_moves_seq(site, stack.writes, prog_len(p_alloc), prog_len(p_s15), prog_len(sysv_p_args_at(start, fn_lbl, locals)),
             λ st => (st.gprs = g_alloc) ∧ (st.memory = m0),
             λ st => (st.gprs = g_alloc) ∧ (st.memory = m4),
             λ st => (StateRel(sysv_init_env(g0), st.gprs) ∧ Preserved(sysv_g_entry(stack.at(d), fbytes, g0), st.gprs)) ∧ (st.memory = m4),
@@ -1312,6 +1313,7 @@ theorem sysv_finish_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
 
 theorem sysv_run_pb_and_epi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
+    entry: Nat,
     p_args, r_body_prog, p_free: Prog, locals: Nat, ret_slot: Slot,
     prog_eq: site.program = then(sysv_p_free(r_body_prog, locals, ret_slot), Ret),
     p_free_eq: p_free = sysv_p_free(r_body_prog, locals, ret_slot),
@@ -1320,7 +1322,7 @@ theorem sysv_run_pb_and_epi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
     ge_fb: 8 * (locals + 4) <= i, room_i: i + 8 <= stack.size,
     s0, s: MachineState<M>, ret: BitVec(64),
     s_eq: s = s0,
-    here: s.rip = next_rip(site.origin, 0),
+    here: s.rip = next_rip(site.origin, entry),
     resident: site.Resident(s.memory),
     saved_ret: read_word(site.data, s0.memory, stack.at(i)) = Some(ret),
     g_entry: Gprs,
@@ -1335,7 +1337,7 @@ theorem sysv_run_pb_and_epi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
           ((read_word(site.data, m2, stack.at((i - 8 * (locals + 4)) + 8 * (locals + 2))) = Some(read_gpr(R14, s0.gprs))) ∧
            ((read_word(site.data, m2, stack.at((i - 8 * (locals + 4)) + 8 * (locals + 3))) = Some(read_gpr(R15, s0.gprs))) ∧
             post(env2, m2))))),
-    mv_pro: site.Moves(stack.writes, 0, prog_len(p_args),
+    mv_pro: site.Moves(stack.writes, entry, prog_len(p_args),
         λ st => (st.gprs = s0.gprs) ∧ (st.memory = s0.memory),
         λ st => (StateRel(sysv_init_env(s0.gprs), st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ (st.memory = m_spilled)),
     mv_body: site.Moves(stack.writes, prog_len(p_args), prog_len(r_body_prog),
@@ -1351,7 +1353,7 @@ theorem sysv_run_pb_and_epi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
              Exists<Env()>(λ (ev: Env()) =>
                 (read_gpr(Rax, return_near_after(ret, t).gprs) = ev(ret_slot)) ∧
                 post(ev, return_near_after(ret, t).memory)))))))) {
-    let r_pb = f_moves_seq(site, stack.writes, 0, prog_len(p_args), prog_len(r_body_prog),
+    let r_pb = f_moves_seq(site, stack.writes, entry, prog_len(p_args), prog_len(r_body_prog),
         λ st => (st.gprs = s0.gprs) ∧ (st.memory = s0.memory),
         λ st => (StateRel(sysv_init_env(s0.gprs), st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ (st.memory = m_spilled),
         λ st => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ post_full(env2, st.memory)),
@@ -1396,7 +1398,7 @@ fn SysVBodyPost<M>(data: ByteReadAccess<M>, {fetch: FetchAccess<M>},
 
 fn SysVPre<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     locals: Nat, body: FCmd,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     fuel: Nat, post: Env() → M → Type, i: Nat, s: MachineState<M>) → Type {
     (8 * (locals + 4) <= i) ∧
     FCmdStep(site, stack, i - 8 * (locals + 4), callee_spec, fuel, body,
@@ -1413,22 +1415,24 @@ fn SysVPost<M>(ret_slot: Slot, post: Env() → M → Type, i: Nat, s, t: Machine
 theorem sysv_entry_step_with<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
     bound: prog_len(site.program) < Nat::pow(2, 31),
-    locals, k_args: Nat, body: FCmd, ret_slot: Slot,
+    start: Prog, fn_lbl, next_lbl, locals, k_args: Nat,
+    lo_pos: 1 <= next_lbl,
+    body: FCmd, ret_slot: Slot,
     p_args, r_body_prog, p_free: Prog, r_body_next: Nat,
-    p_args_eq: p_args = sysv_p_args(locals),
-    r_body_eq: r_body_prog = compile_fcmd(p_args, 1, body).prog,
-    r_next_eq: r_body_next = compile_fcmd(p_args, 1, body).next_lbl,
+    p_args_eq: p_args = sysv_p_args_at(start, fn_lbl, locals),
+    r_body_eq: r_body_prog = compile_fcmd(p_args, next_lbl, body).prog,
+    r_next_eq: r_body_next = compile_fcmd(p_args, next_lbl, body).next_lbl,
     p_free_eq: p_free = sysv_p_free(r_body_prog, locals, ret_slot),
     prog_eq: site.program = then(sysv_p_free(r_body_prog, locals, ret_slot), Ret),
     at_body: asm_back(site.program, 7) = r_body_prog,
-    out_body: Outside(7, site.program, 1, r_body_next),
-    at_args: asm_back(site.program, k_args) = sysv_p_args(locals),
+    out_body: Outside(7, site.program, next_lbl, r_body_next),
+    at_args: asm_back(site.program, k_args) = sysv_p_args_at(start, fn_lbl, locals),
     locals_small: locals + 4 <= 16,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
     fuel: Nat, post: Env() → M → Type,
     s0: MachineState<M>, i: Nat, ret: BitVec(64),
-    s: MachineState<M>, here: s.rip = next_rip(site.origin, 0),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(start)),
     resident: site.Resident(s.memory),
     h_in: (s = s0) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧
         (i + 8 <= stack.size ∧ (SysVPre(site, stack, locals, body, callee_spec, fuel, post, i, s0) ∧
@@ -1445,23 +1449,23 @@ theorem sysv_entry_step_with<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.
     let m_sp = sysv_spilled_mem(stack, d, locals, s0.gprs, s0.memory);
     let post_full: Env() → M → Type = λ env2 m2 => SysVBodyPost(site.data, stack, locals, i, s0, post, env2, m2);
     let mv_pro = j(sym(p_args_eq), λ pa _ =>
-        site.Moves(stack.writes, 0, prog_len(pa),
+        site.Moves(stack.writes, prog_len(start), prog_len(pa),
             λ st => (st.gprs = s0.gprs) ∧ (st.memory = s0.memory),
             λ st => (StateRel(sysv_init_env(s0.gprs), st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ (st.memory = m_sp)),
-        sysv_prologue_moves(site, stack, fits, locals, k_args, i, at_args,
+        sysv_prologue_moves(site, stack, fits, start, fn_lbl, locals, k_args, i, at_args,
             locals_small, h_in.right.right.right.left.left, h_in.right.right.left, s0.gprs, s0.memory, h_in.right.left));
     let mv_body_raw = compile_fcmd_sound(site, stack, fits, bound, g_entry, d,
         sysv_g_entry_rsp_imm(stack.at(d), BitVec::ofNat(8 * (locals + 4)), s0.gprs),
-        callee_spec, callees, fuel, body, p_args, 1, Nat::le_refl(1), 7,
+        callee_spec, callees, fuel, body, p_args, next_lbl, lo_pos, 7,
         trans(at_body, r_body_eq),
-        j(r_next_eq, λ nl _ => Outside(7, site.program, 1, nl), out_body),
+        j(r_next_eq, λ nl _ => Outside(7, site.program, next_lbl, nl), out_body),
         sysv_init_env(s0.gprs), m_sp, post_full, h_in.right.right.right.left.right);
     let mv_body = j(sym(r_body_eq), λ rb _ =>
         site.Moves(stack.writes, prog_len(p_args), prog_len(rb),
             λ st => (StateRel(sysv_init_env(s0.gprs), st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ (st.memory = m_sp),
             λ st => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, st.gprs) ∧ Preserved(g_entry, st.gprs)) ∧ post_full(env2, st.memory))),
         mv_body_raw);
-    sysv_run_pb_and_epi(site, stack, fits, p_args, r_body_prog, p_free, locals, ret_slot,
+    sysv_run_pb_and_epi(site, stack, fits, prog_len(start), p_args, r_body_prog, p_free, locals, ret_slot,
         prog_eq, p_free_eq, locals_small, i, d, refl,
         h_in.right.right.right.left.left, h_in.right.right.left,
         s0, s, ret, h_in.left, here, resident, h_in.right.right.right.right,
@@ -1471,39 +1475,42 @@ theorem sysv_entry_step_with<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.
 theorem sysv_entry_returns_core<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     fits: FillsFit(site.program, no_fills()),
     bound: prog_len(site.program) < Nat::pow(2, 31),
-    locals: Nat, imm: BitVec(64), imm_eq: imm = BitVec::ofNat(8 * (locals + 4)),
+    start: Prog, fn_lbl, next_lbl, locals: Nat,
+    lo_pos: 1 <= next_lbl,
+    imm: BitVec(64), imm_eq: imm = BitVec::ofNat(8 * (locals + 4)),
     body: FCmd, ret_slot: Slot,
     p_args, r_body_prog, p_free: Prog, r_body_next: Nat,
-    p_args_def: p_args = sysv_p_args_at_imm(Start, 0, locals, imm),
-    r_body_eq: r_body_prog = compile_fcmd(p_args, 1, body).prog,
-    r_next_eq: r_body_next = compile_fcmd(p_args, 1, body).next_lbl,
+    p_args_def: p_args = sysv_p_args_at_imm(start, fn_lbl, locals, imm),
+    r_body_eq: r_body_prog = compile_fcmd(p_args, next_lbl, body).prog,
+    r_next_eq: r_body_next = compile_fcmd(p_args, next_lbl, body).next_lbl,
     p_free_def: p_free = sysv_p_free_imm(r_body_prog, locals, imm, ret_slot),
     prog_def: site.program = then(p_free, Ret),
     at_body: asm_back(site.program, 7) = r_body_prog,
-    out_body: Outside(7, site.program, 1, r_body_next),
-    e_b: CmdExtends(p_args, r_body_prog, 1, r_body_next),
+    out_body: Outside(7, site.program, next_lbl, r_body_next),
+    e_b: CmdExtends(p_args, r_body_prog, next_lbl, r_body_next),
     locals_small: locals + 4 <= 16,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
     fuel: Nat, post: Env() → M → Type):
-    site.Returns(stack, 0,
+    site.Returns(stack, prog_len(start),
         SysVPre(site, stack, locals, body, callee_spec, fuel, post),
         SysVPost(ret_slot, post)) {
-    have p_args_eq: (p_args = sysv_p_args(locals)) =
-        trans(p_args_def, cong_fn<BitVec(64), Prog>(λ v => sysv_p_args_at_imm(Start, 0, locals, v), imm_eq));
+    have p_args_eq: (p_args = sysv_p_args_at(start, fn_lbl, locals)) =
+        trans(p_args_def, cong_fn<BitVec(64), Prog>(λ v => sysv_p_args_at_imm(start, fn_lbl, locals, v), imm_eq));
     have p_free_eq: (p_free = sysv_p_free(r_body_prog, locals, ret_slot)) =
         trans(p_free_def, cong_fn<BitVec(64), Prog>(λ v => sysv_p_free_imm(r_body_prog, locals, v, ret_slot), imm_eq));
     have prog_eq: (site.program = then(sysv_p_free(r_body_prog, locals, ret_slot), Ret)) =
         trans(prog_def, cong_fn<Prog, Prog>(λ q => then(q, Ret), p_free_eq));
-    have at_args: (asm_back(site.program, 7 + e_b.steps) = sysv_p_args(locals)) =
+    have at_args: (asm_back(site.program, 7 + e_b.steps) = sysv_p_args_at(start, fn_lbl, locals)) =
         trans(sym(asm_back_add(7, e_b.steps, site.program)),
             trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e_b.steps), at_body),
                 trans(e_b.back_eq, p_args_eq)));
-    site_returns_of_moves(site, stack, fits, 0, 0, p_free, 0, prog_def,
+    site_returns_of_moves(site, stack, fits, prog_len(start), 0, p_free, 0, prog_def,
         SysVPre(site, stack, locals, body, callee_spec, fuel, post),
         SysVPost(ret_slot, post),
         λ s0 i ret s here resident h_in =>
-            sysv_entry_step_with(site, stack, fits, bound, locals, 7 + e_b.steps, body, ret_slot,
+            sysv_entry_step_with(site, stack, fits, bound, start, fn_lbl, next_lbl, locals, 7 + e_b.steps,
+                lo_pos, body, ret_slot,
                 p_args, r_body_prog, p_free, r_body_next,
                 p_args_eq, r_body_eq, r_next_eq, p_free_eq, prog_eq, at_body, out_body, at_args,
                 locals_small, callee_spec, callees, fuel, post,
@@ -1518,55 +1525,85 @@ theorem outside_then(k: Nat, before: Prog, item: Asm, lo, hi: Nat, h0: 1 <= lo,
     ⟨Inl(h0), rest⟩
 }
 
-theorem sysv_p_free_outside(r_body_prog: Prog, locals: Nat, imm: BitVec(64), ret_slot: Slot, nl: Nat):
-    Outside(7, then(sysv_p_free_imm(r_body_prog, locals, imm, ret_slot), Ret), 1, nl) {
+theorem sysv_p_free_outside_at(r_body_prog: Prog, locals: Nat, imm: BitVec(64), ret_slot: Slot,
+    lo, nl: Nat, lo_pos: 1 <= lo):
+    Outside(7, then(sysv_p_free_imm(r_body_prog, locals, imm, ret_slot), Ret), lo, nl) {
     let p_retv = then(r_body_prog, Block([compile_load(Rax, Var(ret_slot))]));
     let p_r12 = then(p_retv, c0_reload(R12, locals));
     let p_r13 = then(p_r12, c0_reload(R13, locals + 1));
     let p_r14 = then(p_r13, c0_reload(R14, locals + 2));
     let p_r15 = then(p_r14, c0_reload(R15, locals + 3));
     let p_free = then(p_r15, Block(sysv_free_block_imm(imm)));
-    let h1 = Nat::le_refl(1);
-    outside_then(6, p_free, Ret, 1, nl, h1,
-    outside_then(5, p_r15, Block(sysv_free_block_imm(imm)), 1, nl, h1,
-    outside_then(4, p_r14, c0_reload(R15, locals + 3), 1, nl, h1,
-    outside_then(3, p_r13, c0_reload(R14, locals + 2), 1, nl, h1,
-    outside_then(2, p_r12, c0_reload(R13, locals + 1), 1, nl, h1,
-    outside_then(1, p_retv, c0_reload(R12, locals), 1, nl, h1,
-    outside_then(0, r_body_prog, Block([compile_load(Rax, Var(ret_slot))]), 1, nl, h1, trivial)))))))
+    outside_then(6, p_free, Ret, lo, nl, lo_pos,
+    outside_then(5, p_r15, Block(sysv_free_block_imm(imm)), lo, nl, lo_pos,
+    outside_then(4, p_r14, c0_reload(R15, locals + 3), lo, nl, lo_pos,
+    outside_then(3, p_r13, c0_reload(R14, locals + 2), lo, nl, lo_pos,
+    outside_then(2, p_r12, c0_reload(R13, locals + 1), lo, nl, lo_pos,
+    outside_then(1, p_retv, c0_reload(R12, locals), lo, nl, lo_pos,
+    outside_then(0, r_body_prog, Block([compile_load(Rax, Var(ret_slot))]), lo, nl, lo_pos, trivial)))))))
 }
 
-theorem sysv_entry_returns_imm<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+theorem sysv_p_free_outside(r_body_prog: Prog, locals: Nat, imm: BitVec(64), ret_slot: Slot, nl: Nat):
+    Outside(7, then(sysv_p_free_imm(r_body_prog, locals, imm, ret_slot), Ret), 1, nl) {
+    sysv_p_free_outside_at(r_body_prog, locals, imm, ret_slot, 1, nl, Nat::le_refl(1))
+}
+
+theorem compile_sysv_fn_returns_imm<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
     stack: Stack<M>(fetch, data), origin: BitVec(64),
-    locals: Nat, imm: BitVec(64), imm_eq: imm = BitVec::ofNat(8 * (locals + 4)),
+    start: Prog, fn_lbl, next_lbl, locals: Nat,
+    imm: BitVec(64), imm_eq: imm = BitVec::ofNat(8 * (locals + 4)),
     body: FCmd, ret_slot: Slot,
-    bound: prog_len(compile_sysv_fn_imm(Start, 0, 1, locals, imm, body, ret_slot).prog) < Nat::pow(2, 31),
+    start_fits: FillsFit(start, no_fills()),
+    lo_pos: 1 <= next_lbl,
+    bound: prog_len(compile_sysv_fn_imm(start, fn_lbl, next_lbl, locals, imm, body, ret_slot).prog) < Nat::pow(2, 31),
     locals_small: locals + 4 <= 16,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
-    callees: (target: Nat) → C0Callee<M>(Site<M>(fetch, data, compile_sysv_fn_imm(Start, 0, 1, locals, imm, body, ret_slot).prog, Nil, origin), stack, target, callee_spec(target)),
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    callees: (target: Nat) → C0Callee<M>(Site<M>(fetch, data, compile_sysv_fn_imm(start, fn_lbl, next_lbl, locals, imm, body, ret_slot).prog, Nil, origin), stack, target, callee_spec(target)),
     fuel: Nat, post: Env() → M → Type):
-    Site<M>(fetch, data, compile_sysv_fn_imm(Start, 0, 1, locals, imm, body, ret_slot).prog, Nil, origin).Returns(
-        stack, 0,
-        SysVPre(Site<M>(fetch, data, compile_sysv_fn_imm(Start, 0, 1, locals, imm, body, ret_slot).prog, Nil, origin),
+    Site<M>(fetch, data, compile_sysv_fn_imm(start, fn_lbl, next_lbl, locals, imm, body, ret_slot).prog, Nil, origin).Returns(
+        stack, prog_len(start),
+        SysVPre(Site<M>(fetch, data, compile_sysv_fn_imm(start, fn_lbl, next_lbl, locals, imm, body, ret_slot).prog, Nil, origin),
             stack, locals, body, callee_spec, fuel, post),
         SysVPost(ret_slot, post)) {
-    let p_args = sysv_p_args_at_imm(Start, 0, locals, imm);
-    let r_body = compile_fcmd(p_args, 1, body);
+    let p_args = sysv_p_args_at_imm(start, fn_lbl, locals, imm);
+    let r_body = compile_fcmd(p_args, next_lbl, body);
     let p_free = sysv_p_free_imm(r_body.prog, locals, imm, ret_slot);
     let p = then(p_free, Ret);
     let site = Site<M>(fetch, data, p, Nil, origin);
     sysv_entry_returns_core(site, stack,
-        compile_sysv_fn_imm_fits(Start, 0, 1, locals, imm, body, ret_slot, trivial),
-        bound, locals, imm, imm_eq, body, ret_slot,
+        compile_sysv_fn_imm_fits(start, fn_lbl, next_lbl, locals, imm, body, ret_slot, start_fits),
+        bound, start, fn_lbl, next_lbl, locals, lo_pos, imm, imm_eq, body, ret_slot,
         p_args, r_body.prog, p_free, r_body.next_lbl,
         refl, refl, refl, refl, refl,
         sysv_p_free_asm_back(r_body.prog, locals, imm, ret_slot),
-        sysv_p_free_outside(r_body.prog, locals, imm, ret_slot, r_body.next_lbl),
-        compile_fcmd_extends(body, p_args, 1),
+        sysv_p_free_outside_at(r_body.prog, locals, imm, ret_slot, next_lbl, r_body.next_lbl, lo_pos),
+        compile_fcmd_extends(body, p_args, next_lbl),
         locals_small, callee_spec, callees, fuel, post)
 }
 
-// Complete closed SysV ABI soundness for `compile_sysv_fn`:
+// Complete closed SysV ABI soundness for `compile_sysv_fn` appended after any
+// prefix `start` of helper functions (entry at `prog_len(start)`).
+theorem compile_sysv_fn_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    start: Prog, fn_lbl, next_lbl, locals: Nat, body: FCmd, ret_slot: Slot,
+    start_fits: FillsFit(start, no_fills()),
+    lo_pos: 1 <= next_lbl,
+    bound: prog_len(compile_sysv_fn(start, fn_lbl, next_lbl, locals, body, ret_slot).prog) < Nat::pow(2, 31),
+    locals_small: locals + 4 <= 16,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    callees: (target: Nat) → C0Callee<M>(Site<M>(fetch, data, compile_sysv_fn(start, fn_lbl, next_lbl, locals, body, ret_slot).prog, Nil, origin), stack, target, callee_spec(target)),
+    fuel: Nat, post: Env() → M → Type):
+    Site<M>(fetch, data, compile_sysv_fn(start, fn_lbl, next_lbl, locals, body, ret_slot).prog, Nil, origin).Returns(
+        stack, prog_len(start),
+        SysVPre(Site<M>(fetch, data, compile_sysv_fn(start, fn_lbl, next_lbl, locals, body, ret_slot).prog, Nil, origin),
+            stack, locals, body, callee_spec, fuel, post),
+        SysVPost(ret_slot, post)) {
+    compile_sysv_fn_returns_imm(fetch, data, stack, origin, start, fn_lbl, next_lbl, locals,
+        BitVec::ofNat(8 * (locals + 4)), refl, body, ret_slot, start_fits, lo_pos, bound,
+        locals_small, callee_spec, callees, fuel, post)
+}
+
+// Complete closed SysV ABI soundness for `compile_sysv_fn` at offset 0:
 // When `site.program = compile_sysv_fn(Start, 0, 1, locals, body, ret_slot).prog`,
 // entering at offset 0 with `Rsp = stack.at(i)` and `8 * (locals + 4) <= i`
 // executes the prologue, runs `body` via `compile_fcmd_sound`, restores all
@@ -1577,7 +1614,7 @@ theorem compile_sysv_entry_returns<M>(fetch: FetchAccess<M>, data: ByteReadAcces
     locals: Nat, body: FCmd, ret_slot: Slot,
     bound: prog_len(compile_sysv_fn(Start, 0, 1, locals, body, ret_slot).prog) < Nat::pow(2, 31),
     locals_small: locals + 4 <= 16,
-    callee_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
     callees: (target: Nat) → C0Callee<M>(Site<M>(fetch, data, compile_sysv_fn(Start, 0, 1, locals, body, ret_slot).prog, Nil, origin), stack, target, callee_spec(target)),
     fuel: Nat, post: Env() → M → Type):
     Site<M>(fetch, data, compile_sysv_fn(Start, 0, 1, locals, body, ret_slot).prog, Nil, origin).Returns(
@@ -1585,8 +1622,8 @@ theorem compile_sysv_entry_returns<M>(fetch: FetchAccess<M>, data: ByteReadAcces
         SysVPre(Site<M>(fetch, data, compile_sysv_fn(Start, 0, 1, locals, body, ret_slot).prog, Nil, origin),
             stack, locals, body, callee_spec, fuel, post),
         SysVPost(ret_slot, post)) {
-    sysv_entry_returns_imm(fetch, data, stack, origin, locals, BitVec::ofNat(8 * (locals + 4)), refl,
-        body, ret_slot, bound, locals_small, callee_spec, callees, fuel, post)
+    compile_sysv_fn_returns(fetch, data, stack, origin, Start, 0, 1, locals, body, ret_slot,
+        trivial, Nat::le_refl(1), bound, locals_small, callee_spec, callees, fuel, post)
 }
 
 // ---------------------------------------------------------------------------
@@ -1954,6 +1991,334 @@ theorem prog_len_compile_c0_fn_step(start: Prog, fn_lbl, next_lbl, locals, prev,
     trans(h1, trans(h2, h_sum))
 }
 
+theorem c0_locals_bytes_lt64(locals: Nat, locals_small: locals <= 16):
+    8 * locals < Nat::pow(2, 64) {
+    have mul_le: (8 * locals <= 128) = Nat::mul_le_mono_l(8, locals, 16, locals_small);
+    have le8: (128 < Nat::pow(2, 8)) = trivial;
+    have le64: (Nat::pow(2, 8) <= Nat::pow(2, 64)) = Nat::pow_le_pow_add(2, 8, trivial, 56);
+    Nat::le_trans(8 * locals + 1, 129, Nat::pow(2, 64),
+        Nat::add_le_mono_r(1, 8 * locals, 128, mul_le),
+        Nat::le_trans(129, Nat::pow(2, 8), Nat::pow(2, 64), le8, le64))
+}
+
+// Machine-code WP precondition & postcondition for `compile_c0_fn`:
+// Arguments enter directly in `S0..S7` (`StateRel(env, s.gprs)`), return values
+// leave in `S0..S7` (`StateRel(env2, t.gprs)`), and the 4 C0 frame registers
+// (`Rbp`, `Rbx`, `Rsi`, `Rdi`) are preserved across the call!
+fn C0FnRegsEq(before, after: Gprs) → Type {
+    (read_gpr(Rbp, after) = read_gpr(Rbp, before)) ∧
+    ((read_gpr(Rbx, after) = read_gpr(Rbx, before)) ∧
+     ((read_gpr(Rsi, after) = read_gpr(Rsi, before)) ∧
+      (read_gpr(Rdi, after) = read_gpr(Rdi, before))))
+}
+
+fn C0FnPre<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    locals: Nat, body: FCmd,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    fuel: Nat, env: Env(), post: Env() → M → Type, i: Nat, s: MachineState<M>) → Type {
+    (8 * locals <= i) ∧
+    (StateRel(env, s.gprs) ∧
+     FCmdStep(site, stack, i - 8 * locals, callee_spec, fuel, body, env, s.memory,
+         λ env2 m2 => (read_word(site.data, m2, stack.at(i)) = read_word(site.data, s.memory, stack.at(i))) ∧
+                      post(env2, m2)))
+}
+
+fn C0FnPost<M>(post: Env() → M → Type, i: Nat, s, t: MachineState<M>) → Type {
+    Exists<Env()>(λ (env2: Env()) =>
+        (StateRel(env2, t.gprs) ∧ C0FnRegsEq(s.gprs, t.gprs)) ∧
+        post(env2, t.memory))
+}
+
+theorem c0_fn_alloc_moves_imm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    start: Prog, fn_lbl: Nat, imm: BitVec(64), k_alloc, i, d: Nat,
+    at_alloc: asm_back(site.program, k_alloc) = At(start, fn_lbl, Block(sysv_alloc_block_imm(imm))),
+    sub_frame: stack.at(i).sub(imm) = stack.at(d),
+    env: Env(), g0: Gprs, m0: M,
+    rsp_i: read_gpr(Rsp, g0) = stack.at(i),
+    rel_g0: StateRel(env, g0)):
+    site.Moves(stack.writes, prog_len(start), prog_len(At(start, fn_lbl, Block(sysv_alloc_block_imm(imm)))),
+        λ st => (st.gprs = g0) ∧ (st.memory = m0),
+        λ st => (StateRel(env, st.gprs) ∧ Preserved(sysv_g_alloc_imm(stack.at(d), imm, g0), st.gprs)) ∧ (st.memory = m0)) {
+    let g_body = sysv_g_alloc_imm(stack.at(d), imm, g0);
+    site.moves_block(stack.writes, fits, k_alloc, start, fn_lbl, sysv_alloc_block_imm(imm), at_alloc, refl,
+        λ g mem => (g = g0) ∧ (mem = m0),
+        λ g mem => (StateRel(env, g) ∧ Preserved(g_body, g)) ∧ (mem = m0),
+        λ st mem hst => {
+            have rsp_st: (read_gpr(Rsp, st.gprs) = stack.at(i)) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), hst.left), rsp_i);
+            have sub_eq: (read_gpr(Rsp, write_gpr(Rax, imm, st.gprs)).sub(imm) = stack.at(d)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.sub(imm),
+                    trans(read_gpr_other(Rax, Rsp, imm, st.gprs, refl), rsp_st)),
+                    sub_frame);
+            have g_eq: (execute_block_normal(sysv_alloc_block_imm(imm), st).gprs = g_body) =
+                trans(cong_fn<BitVec(64), Gprs>(λ v => write_gpr(Rsp, v, write_gpr(Rax, imm, st.gprs)), sub_eq),
+                    cong_fn<Gprs, Gprs>(λ g => write_gpr(Rsp, stack.at(d), write_gpr(Rax, imm, g)), hst.left));
+            have rel_body: StateRel(env, g_body) =
+                λ sl => trans(read_gpr_other(Rsp, slot_gpr(sl), stack.at(d), write_gpr(Rax, imm, g0),
+                            match sl { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }),
+                        trans(read_gpr_other(Rax, slot_gpr(sl), imm, g0,
+                            match sl { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }),
+                        rel_g0(sl)));
+            have rel_fin: StateRel(env, execute_block_normal(sysv_alloc_block_imm(imm), st).gprs) =
+                j(sym(g_eq), λ g _ => StateRel(env, g), rel_body);
+            have pres_fin: Preserved(g_body, execute_block_normal(sysv_alloc_block_imm(imm), st).gprs) =
+                j(sym(g_eq), λ g _ => Preserved(g_body, g), preserved_refl(g_body));
+            ⟨⟨rel_fin, pres_fin⟩, hst.right⟩
+        })
+}
+
+theorem c0_fn_free_moves_imm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    r_body_prog: Prog, imm: BitVec(64), k_free, i, d: Nat,
+    at_free: asm_back(site.program, k_free) = then(r_body_prog, Block(sysv_free_block_imm(imm))),
+    add_frame: stack.at(d).add(imm) = stack.at(i),
+    s0: MachineState<M>, ret: BitVec(64),
+    saved_ret: read_word(site.data, s0.memory, stack.at(i)) = Some(ret),
+    post: Env() → M → Type):
+    site.Moves(stack.writes, prog_len(r_body_prog), prog_len(then(r_body_prog, Block(sysv_free_block_imm(imm)))),
+        λ st => Exists<Env()>(λ (env2: Env()) =>
+            (StateRel(env2, st.gprs) ∧ Preserved(sysv_g_alloc_imm(stack.at(d), imm, s0.gprs), st.gprs)) ∧
+            ((read_word(site.data, st.memory, stack.at(i)) = read_word(site.data, s0.memory, stack.at(i))) ∧
+             post(env2, st.memory))),
+        λ st => (read_gpr(Rsp, st.gprs) = stack.at(i)) ∧
+            ((read_word(site.data, st.memory, stack.at(i)) = Some(ret)) ∧
+             C0FnPost(post, i, s0, return_near_after(ret, st)))) {
+    let g_body = sysv_g_alloc_imm(stack.at(d), imm, s0.gprs);
+    site.moves_block(stack.writes, fits, k_free, r_body_prog, 0, sysv_free_block_imm(imm), at_free, refl,
+        λ g mem => Exists<Env()>(λ (env2: Env()) =>
+            (StateRel(env2, g) ∧ Preserved(g_body, g)) ∧
+            ((read_word(site.data, mem, stack.at(i)) = read_word(site.data, s0.memory, stack.at(i))) ∧
+             post(env2, mem))),
+        λ g mem => (read_gpr(Rsp, g) = stack.at(i)) ∧
+            ((read_word(site.data, mem, stack.at(i)) = Some(ret)) ∧
+             Exists<Env()>(λ (env2: Env()) =>
+                 (StateRel(env2, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) ∧
+                  C0FnRegsEq(s0.gprs, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g))) ∧
+                 post(env2, mem))),
+        λ st mem h => {
+            let env2 = h.witness;
+            let rel2 = h.proof.left.left;
+            let pres2 = h.proof.left.right;
+            let rd_eq = h.proof.right.left;
+            let h_post = h.proof.right.right;
+            let g1 = write_gpr(Rcx, imm, st.gprs);
+            have rsp_st: (read_gpr(Rsp, st.gprs) = stack.at(d)) = pres2.left;
+            have add_eq: (read_gpr(Rsp, g1).add(imm) = stack.at(i)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(imm),
+                    trans(read_gpr_other(Rcx, Rsp, imm, st.gprs, refl), rsp_st)),
+                    add_frame);
+            let g2 = write_gpr(Rsp, read_gpr(Rsp, g1).add(imm), g1);
+            let g3 = write_gpr(Rsp, read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2);
+            have rsp_g2: (read_gpr(Rsp, g2) = stack.at(i)) =
+                trans(read_gpr_self(Rsp, read_gpr(Rsp, g1).add(imm), g1), add_eq);
+            have rel_g3: StateRel(env2, g3) =
+                λ sl => trans(read_gpr_other(Rsp, slot_gpr(sl), read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2,
+                            match sl { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }),
+                        trans(read_gpr_other(Rsp, slot_gpr(sl), read_gpr(Rsp, g1).add(imm), g1,
+                            match sl { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }),
+                        trans(read_gpr_other(Rcx, slot_gpr(sl), imm, st.gprs,
+                            match sl { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }),
+                        rel2(sl))));
+            have rbp_g3: (read_gpr(Rbp, g3) = read_gpr(Rbp, s0.gprs)) =
+                trans(read_gpr_other(Rsp, Rbp, read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2, refl),
+                trans(read_gpr_other(Rsp, Rbp, read_gpr(Rsp, g1).add(imm), g1, refl),
+                trans(read_gpr_other(Rcx, Rbp, imm, st.gprs, refl),
+                trans(pres2.right.left,
+                trans(read_gpr_other(Rsp, Rbp, stack.at(d), write_gpr(Rax, imm, s0.gprs), refl),
+                      read_gpr_other(Rax, Rbp, imm, s0.gprs, refl))))));
+            have rbx_g3: (read_gpr(Rbx, g3) = read_gpr(Rbx, s0.gprs)) =
+                trans(read_gpr_other(Rsp, Rbx, read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2, refl),
+                trans(read_gpr_other(Rsp, Rbx, read_gpr(Rsp, g1).add(imm), g1, refl),
+                trans(read_gpr_other(Rcx, Rbx, imm, st.gprs, refl),
+                trans(pres2.right.right.left,
+                trans(read_gpr_other(Rsp, Rbx, stack.at(d), write_gpr(Rax, imm, s0.gprs), refl),
+                      read_gpr_other(Rax, Rbx, imm, s0.gprs, refl))))));
+            have rsi_g3: (read_gpr(Rsi, g3) = read_gpr(Rsi, s0.gprs)) =
+                trans(read_gpr_other(Rsp, Rsi, read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2, refl),
+                trans(read_gpr_other(Rsp, Rsi, read_gpr(Rsp, g1).add(imm), g1, refl),
+                trans(read_gpr_other(Rcx, Rsi, imm, st.gprs, refl),
+                trans(pres2.right.right.right.left,
+                trans(read_gpr_other(Rsp, Rsi, stack.at(d), write_gpr(Rax, imm, s0.gprs), refl),
+                      read_gpr_other(Rax, Rsi, imm, s0.gprs, refl))))));
+            have rdi_g3: (read_gpr(Rdi, g3) = read_gpr(Rdi, s0.gprs)) =
+                trans(read_gpr_other(Rsp, Rdi, read_gpr(Rsp, g2).add(BitVec::ofNat(8)), g2, refl),
+                trans(read_gpr_other(Rsp, Rdi, read_gpr(Rsp, g1).add(imm), g1, refl),
+                trans(read_gpr_other(Rcx, Rdi, imm, st.gprs, refl),
+                trans(pres2.right.right.right.right,
+                trans(read_gpr_other(Rsp, Rdi, stack.at(d), write_gpr(Rax, imm, s0.gprs), refl),
+                      read_gpr_other(Rax, Rdi, imm, s0.gprs, refl))))));
+            ⟨rsp_g2, ⟨trans(rd_eq, saved_ret),
+                Exists(env2, ⟨⟨rel_g3, ⟨rbp_g3, ⟨rbx_g3, ⟨rsi_g3, rdi_g3⟩⟩⟩⟩, h_post⟩)⟩⟩
+        })
+}
+
+// General machine-code `Site::Returns` WP soundness theorem for any internal
+// `compile_c0_fn` subroutine embedded at arbitrary position `k_fn` inside any
+// multi-function `site.program`!
+theorem compile_c0_fn_returns_imm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    start: Prog, fn_lbl, next_lbl, locals, k_fn: Nat,
+    imm: BitVec(64), imm_eq: imm = BitVec::ofNat(8 * locals),
+    body: FCmd,
+    lo_pos: 1 <= next_lbl,
+    locals_small: locals <= 16,
+    at_fn: asm_back(site.program, k_fn) = compile_c0_fn_imm(start, fn_lbl, next_lbl, locals, imm, body).prog,
+    out_body: Outside(k_fn + 2, site.program, next_lbl, compile_c0_fn_imm(start, fn_lbl, next_lbl, locals, imm, body).next_lbl),
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
+    fuel: Nat, env: Env(), post: Env() → M → Type):
+    site.Returns(stack, prog_len(start),
+        C0FnPre(site, stack, locals, body, callee_spec, fuel, env, post),
+        C0FnPost(post)) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(imm)));
+    let r_body = compile_fcmd(p_alloc, next_lbl, body);
+    let p_free = then(r_body.prog, Block(sysv_free_block_imm(imm)));
+    let e_b = compile_fcmd_extends(body, p_alloc, next_lbl);
+    have at_free: (asm_back(site.program, k_fn + 1) = p_free) =
+        trans(sym(asm_back_add(k_fn, 1, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_fn));
+    have at_body: (asm_back(site.program, k_fn + 2) = r_body.prog) =
+        trans(sym(asm_back_add(k_fn, 2, site.program)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 2), at_fn));
+    have at_alloc: (asm_back(site.program, (k_fn + 2) + e_b.steps) = p_alloc) =
+        trans(sym(asm_back_add(k_fn + 2, e_b.steps, site.program)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, e_b.steps), at_body), e_b.back_eq));
+    site_returns_of_moves(site, stack, fits, prog_len(start), k_fn, p_free, 0, at_fn,
+        C0FnPre(site, stack, locals, body, callee_spec, fuel, env, post),
+        C0FnPost(post),
+        λ s0 i ret s here resident h_in => {
+            let d = i - 8 * locals;
+            let fb_le = h_in.right.right.right.left.left;
+            let rel_s0 = h_in.right.right.right.left.right.left;
+            let step_body = h_in.right.right.right.left.right.right;
+            let saved_ret = h_in.right.right.right.right;
+            have d_plus_fb: (d + 8 * locals = i) = Nat::sub_add_cancel(8 * locals, i, fb_le);
+            have sub_frame: (stack.at(i).sub(imm) = stack.at(d)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ v => stack.at(i).sub(v), imm_eq),
+                    trans(cong_fn<Nat, BitVec(64)>(λ x => stack.at(x).sub(BitVec::ofNat(8 * locals)), sym(d_plus_fb)),
+                        c0_sub_frame_at(stack.low, d, 8 * locals, c0_locals_bytes_lt64(locals, locals_small))));
+            have add_frame: (stack.at(d).add(imm) = stack.at(i)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ v => stack.at(d).add(v), imm_eq),
+                    trans(c0_add_frame_at(stack.low, d, 8 * locals, c0_locals_bytes_lt64(locals, locals_small)),
+                        cong_fn<Nat, BitVec(64)>(λ x => stack.at(x), d_plus_fb)));
+            let g_body = sysv_g_alloc_imm(stack.at(d), imm, s0.gprs);
+            let post_full: Env() → M → Type =
+                λ env2 m2 => (read_word(site.data, m2, stack.at(i)) = read_word(site.data, s0.memory, stack.at(i))) ∧
+                             post(env2, m2);
+            let mv_pro = c0_fn_alloc_moves_imm(site, stack, fits, start, fn_lbl, imm,
+                (k_fn + 2) + e_b.steps, i, d, at_alloc, sub_frame, env, s0.gprs, s0.memory,
+                h_in.right.left, rel_s0);
+            let mv_body = compile_fcmd_sound(site, stack, fits, bound, g_body, d, refl,
+                callee_spec, callees, fuel, body, p_alloc, next_lbl, lo_pos, k_fn + 2,
+                at_body, out_body, env, s0.memory, post_full, step_body);
+            let mv_epi = c0_fn_free_moves_imm(site, stack, fits, r_body.prog, imm,
+                k_fn + 1, i, d, at_free, add_frame, s0, ret, saved_ret, post);
+            let mv_pb = f_moves_seq(site, stack.writes, prog_len(start), prog_len(p_alloc), prog_len(r_body.prog),
+                λ st => (st.gprs = s0.gprs) ∧ (st.memory = s0.memory),
+                λ st => (StateRel(env, st.gprs) ∧ Preserved(g_body, st.gprs)) ∧ (st.memory = s0.memory),
+                λ st => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, st.gprs) ∧ Preserved(g_body, st.gprs)) ∧ post_full(env2, st.memory)),
+                mv_pro, mv_body);
+            let mv_all = f_moves_seq(site, stack.writes, prog_len(start), prog_len(r_body.prog), prog_len(p_free),
+                λ st => (st.gprs = s0.gprs) ∧ (st.memory = s0.memory),
+                λ st => Exists<Env()>(λ (env2: Env()) => (StateRel(env2, st.gprs) ∧ Preserved(g_body, st.gprs)) ∧ post_full(env2, st.memory)),
+                λ st => (read_gpr(Rsp, st.gprs) = stack.at(i)) ∧
+                    ((read_word(site.data, st.memory, stack.at(i)) = Some(ret)) ∧
+                     C0FnPost(post, i, s0, return_near_after(ret, st))),
+                mv_pb, mv_epi);
+            mv_all(s, here, resident,
+                ⟨cong_fn<MachineState<M>, Gprs>(λ st => st.gprs, h_in.left),
+                 cong_fn<MachineState<M>, M>(λ st => st.memory, h_in.left)⟩)
+        })
+}
+
+theorem compile_c0_fn_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    start: Prog, fn_lbl, next_lbl, locals, k_fn: Nat,
+    body: FCmd,
+    lo_pos: 1 <= next_lbl,
+    locals_small: locals <= 16,
+    at_fn: asm_back(site.program, k_fn) = compile_c0_fn(start, fn_lbl, next_lbl, locals, body).prog,
+    out_body: Outside(k_fn + 2, site.program, next_lbl, compile_c0_fn(start, fn_lbl, next_lbl, locals, body).next_lbl),
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
+    fuel: Nat, env: Env(), post: Env() → M → Type):
+    site.Returns(stack, prog_len(start),
+        C0FnPre(site, stack, locals, body, callee_spec, fuel, env, post),
+        C0FnPost(post)) {
+    compile_c0_fn_returns_imm(site, stack, fits, bound, start, fn_lbl, next_lbl, locals, k_fn,
+        BitVec::ofNat(8 * locals), refl, body, lo_pos, locals_small, at_fn, out_body,
+        callee_spec, callees, fuel, env, post)
+}
+
+// Package any `compile_c0_fn` subroutine directly as a `C0Callee` usable by
+// `FCall(fn_lbl)` inside `compile_fcmd_sound` and `compile_sysv_entry_returns`!
+theorem compile_c0_fn_callee<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    bound: prog_len(site.program) < Nat::pow(2, 31),
+    start: Prog, fn_lbl, next_lbl, locals, k_fn: Nat,
+    body: FCmd,
+    lo_pos: 1 <= next_lbl,
+    locals_small: locals <= 16,
+    at_fn: asm_back(site.program, k_fn) = compile_c0_fn(start, fn_lbl, next_lbl, locals, body).prog,
+    out_body: Outside(k_fn + 2, site.program, next_lbl, compile_c0_fn(start, fn_lbl, next_lbl, locals, body).next_lbl),
+    lbl_eq: asm_labels(site.program)(fn_lbl) = prog_len(start),
+    entry_bound: prog_len(start) < Nat::pow(2, 31),
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    callees: (target: Nat) → C0Callee<M>(site, stack, target, callee_spec(target)),
+    my_spec: Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_ok: (d: Nat) → (env: Env()) → (m: M) → (post: Env() → M → Type) →
+        (8 <= d) → (d <= stack.size) → my_spec(d, env, m, post) →
+        Exists<Nat>(λ fuel =>
+            (8 * locals <= d - 8) ∧
+            FCmdStep(site, stack, (d - 8) - 8 * locals, callee_spec, fuel, body, env, m,
+                λ env2 m2 => (read_word(site.data, m2, stack.at(d - 8)) = read_word(site.data, m, stack.at(d - 8))) ∧
+                             post(env2, m2)))):
+    C0Callee<M>(site, stack, fn_lbl, my_spec) {
+    C0Callee(
+        entry := prog_len(start),
+        label_eq := lbl_eq,
+        entry_bound := entry_bound,
+        runs := λ g0 d env m_pushed post d_ge8 d_le h_spec => {
+            let ex = spec_ok(d, env, m_pushed, post, d_ge8, d_le, h_spec);
+            let fuel = ex.witness;
+            let ret_fn = compile_c0_fn_returns(site, stack, fits, bound, start, fn_lbl, next_lbl, locals, k_fn,
+                body, lo_pos, locals_small, at_fn, out_body, callee_spec, callees, fuel, env, post);
+            λ s0 here resident i rsp room holds ret saved => {
+                have i_eq: (i = d - 8) =
+                    trans(sym(Nat::add_sub_cancel(i, 8)),
+                        cong_fn<Nat, Nat>(λ x => x - 8, holds.left));
+                have pre_fn: C0FnPre(site, stack, locals, body, callee_spec, fuel, env, post, i, s0) =
+                    ⟨j(sym(i_eq), λ x _ => 8 * locals <= x, ex.proof.left),
+                     ⟨holds.right.left.left,
+                      j(sym(holds.right.right), λ mm _ =>
+                          FCmdStep(site, stack, i - 8 * locals, callee_spec, fuel, body, env, mm,
+                              λ env2 m2 => (read_word(site.data, m2, stack.at(i)) = read_word(site.data, mm, stack.at(i))) ∧
+                                           post(env2, m2)),
+                          j(sym(i_eq), λ x _ =>
+                              FCmdStep(site, stack, x - 8 * locals, callee_spec, fuel, body, env, m_pushed,
+                                  λ env2 m2 => (read_word(site.data, m2, stack.at(x)) = read_word(site.data, m_pushed, stack.at(x))) ∧
+                                               post(env2, m2)),
+                              ex.proof.right))⟩⟩;
+                let ran = ret_fn(s0, here, resident, i, rsp, room, pre_fn, ret, saved);
+                let t = ran.witness;
+                let r_post = ran.proof.right.right.right.right;
+                let env2 = r_post.witness;
+                let regs_s0 = holds.right.left.right;
+                let regs_t = r_post.proof.left.right;
+                Exists(t, ⟨ran.proof.left, ⟨ran.proof.right.left, ⟨ran.proof.right.right.left, ⟨ran.proof.right.right.right.left,
+                    Exists(env2, ⟨⟨r_post.proof.left.left,
+                        ⟨trans(regs_t.left, regs_s0.left),
+                         ⟨trans(regs_t.right.left, regs_s0.right.left),
+                          ⟨trans(regs_t.right.right.left, regs_s0.right.right.left),
+                           trans(regs_t.right.right.right, regs_s0.right.right.right)⟩⟩⟩⟩,
+                        r_post.proof.right⟩)⟩⟩⟩⟩)
+            }
+        })
+}
+
 // ---------------------------------------------------------------------------
 // 6. Concrete standalone SysV AMD64 ABI demo:
 //    `uint64_t weighted_sum(const uint64_t *arr, uint64_t len)`
@@ -2138,7 +2503,7 @@ theorem asm_labels_le_prog_len(p: Prog, name: Nat): asm_labels(p)(name) <= prog_
 
 theorem no_callees<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     bound: prog_len(site.program) < Nat::pow(2, 31)):
-    (target: Nat) → C0Callee<M>(site, stack, target, λ _ _ _ => logic::False) {
+    (target: Nat) → C0Callee<M>(site, stack, target, λ _ _ _ _ => logic::False) {
     λ target => C0Callee(
         entry := asm_labels(site.program)(target),
         label_eq := refl,
@@ -2156,12 +2521,12 @@ theorem sample_sysv_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
         stack, 0,
         SysVPre(Site<M>(fetch, data, sample_sysv_prog(), Nil, origin),
             stack, 1, FSeq(sample_sysv_body(), FReload(S3, 0)),
-            λ _ _ _ _ => logic::False, fuel, post),
+            λ _ _ _ _ _ => logic::False, fuel, post),
         SysVPost(S3, post)) {
     compile_sysv_entry_returns(fetch, data, stack, origin, 1,
         FSeq(sample_sysv_body(), FReload(S3, 0)), S3,
         sample_sysv_prog_bound(), trivial,
-        λ _ _ _ _ => logic::False,
+        λ _ _ _ _ _ => logic::False,
         no_callees(Site<M>(fetch, data, sample_sysv_prog(), Nil, origin), stack, sample_sysv_prog_bound()),
         fuel, post)
 }

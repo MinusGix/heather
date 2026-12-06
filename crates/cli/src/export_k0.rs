@@ -21,8 +21,8 @@ use heather_core_kernel::expr::{
     Decl, Expr, Level as KLevel, Node, app, fst, konst, lam, mk_fin, mk_vec, pair, pi, rc, sigma,
     snd, sort, var,
 };
-use heather_core_kernel::wire::{decode, encode, prune};
-use heather_elab::Elaborator;
+use heather_core_kernel::wire::{decode, encode, encode_bin, prune};
+use heather_elab::{Elaborator, function_ir_source};
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::Rc as KRc;
@@ -38,7 +38,7 @@ use crate::loader;
 
 pub const DEFAULT_K0_FUEL: u64 = 5_000_000;
 
-const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...";
+const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...";
 
 const DEFAULT_LIB: &str = loader::STDLIB_DIR;
 const DEFAULT_LIB_ROOT: &str = "lib";
@@ -65,6 +65,8 @@ pub struct ExportOpts {
     pub cache: bool,
     pub cache_dir: PathBuf,
     pub output: Option<PathBuf>,
+    pub binary: bool,
+    pub emit_k0_5: Option<PathBuf>,
     pub roots: Vec<String>,
     pub check: bool,
     pub strict: bool,
@@ -87,6 +89,8 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
         cache: false,
         cache_dir: heather_cache::default_dir(),
         output: None,
+        binary: false,
+        emit_k0_5: None,
         roots: Vec::new(),
         check: false,
         strict: false,
@@ -168,6 +172,19 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
             opts.fuel = spec
                 .parse::<u64>()
                 .map_err(|_| format!("`--fuel` needs a non-negative integer, got `{spec}`"))?;
+            continue;
+        }
+        if a == "--bin" {
+            opts.binary = true;
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--emit-k0-5") {
+            let path = match rest.strip_prefix('=') {
+                Some(p) if !p.is_empty() => p.to_string(),
+                _ if rest.is_empty() => it.next().ok_or("`--emit-k0-5` needs an output path")?.clone(),
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.emit_k0_5 = Some(PathBuf::from(path));
             continue;
         }
         if a == "--allow-refused" {
@@ -275,6 +292,21 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
     }
 
+    // Optional fast in-process emission of the verified static Linux x86-64 ELF64
+    // `./k0_5` executable from an elaborated `k0_5_elf` closure (zero Python).
+    if let Some(elf_path) = &opts.emit_k0_5 {
+        match emit_k0_5_elf(&mut elab, elf_path) {
+            Ok(n) => eprintln!("emit-k0-5: wrote {n} bytes to `{}`", elf_path.display()),
+            Err(msg) => {
+                eprintln!("error: emit-k0-5: {msg}");
+                return ExitCode::from(1);
+            }
+        }
+        if opts.output.is_none() && !opts.check && !opts.strict {
+            return ExitCode::SUCCESS;
+        }
+    }
+
     // Translate elaborated Ψ into K0 declarations.
     let bridged = translate_psi(&elab);
     let refused_count = bridged.refused.len();
@@ -288,18 +320,23 @@ pub fn run(args: &[String]) -> ExitCode {
     };
 
     let wire_text = encode(&to_export);
+    let out_bytes: Vec<u8> = if opts.binary {
+        encode_bin(&to_export, opts.fuel, false)
+    } else {
+        wire_text.as_bytes().to_vec()
+    };
 
-    // Write `.k0` output to `-o <file>` or stdout.
+    // Write `.k0` (or `.k0b` with `--bin`) output to `-o <file>` or stdout.
     match &opts.output {
         Some(path) if path.as_os_str() != "-" => {
-            if let Err(e) = std::fs::write(path, &wire_text) {
+            if let Err(e) = std::fs::write(path, &out_bytes) {
                 eprintln!("error: cannot write `{}`: {e}", path.display());
                 return ExitCode::from(1);
             }
         }
         _ => {
             let mut out = std::io::stdout().lock();
-            if let Err(e) = out.write_all(wire_text.as_bytes()).and_then(|()| out.flush()) {
+            if let Err(e) = out.write_all(&out_bytes).and_then(|()| out.flush()) {
                 eprintln!("error: cannot write to stdout: {e}");
                 return ExitCode::from(1);
             }
@@ -307,10 +344,11 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 
     eprintln!(
-        "export-k0: {} decls exported, {} refused, {} wire bytes",
+        "export-k0: {} decls exported, {} refused, {} {} bytes",
         to_export.len(),
         refused_count,
-        wire_text.len(),
+        out_bytes.len(),
+        if opts.binary { "k0b" } else { "wire" },
     );
 
     if opts.check || opts.strict {
@@ -922,6 +960,65 @@ pub fn translate_psi(e: &Elaborator) -> BridgeResult {
     BridgeResult { decls, refused }
 }
 
+/// Emit the standalone static Linux x86-64 ELF64 `./k0_5` executable directly
+/// from an elaborated `k0_5_elf` closure using Heather's in-process `List<Nat>`
+/// evaluator (single `with_reads` session, zero subprocesses, zero Python).
+pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, String> {
+    let probe_src = "import k0_5_elf;\nimport c0_func;\nimport x86_64_asm;\nimport list;\n\
+        fn emit_len() → List<Nat> { [prog_len(k0_5_elf_prog())] }\n\
+        fn emit_hdr() → List<Nat> { k0_5_elf_header_nats(prog_len(k0_5_elf_prog())) }\n\
+        fn emit_code() → List<Nat> { c0_fast_nats_slice(k0_5_elf_prog(), 0, 100000) }\n";
+    elab.elab_module_source("k0_5_emit_probe", probe_src)
+        .map_err(|e| format!("probe failed (is lib/c0/k0_5_elf.hthr loaded?): {e}"))?;
+
+    let (len_nums, hdr_nums, code_nums, code_cut) =
+        function_ir_source::with_reads(elab, |reads| -> Result<_, function_ir_source::SourceError> {
+            let (lens, _) = reads.numbers_up_to("k0_5_emit_probe::emit_len", 4)?;
+            let (hdr, _) = reads.numbers_up_to("k0_5_emit_probe::emit_hdr", 512)?;
+            let (code, cut) = reads.numbers_up_to("k0_5_emit_probe::emit_code", 1 << 20)?;
+            Ok((lens, hdr, code, cut))
+        })
+        .map_err(|e| format!("evaluate k0_5_elf: {e}"))?;
+
+    if code_cut {
+        return Err("emit_code truncated at 1 MiB cap".into());
+    }
+    let expected_code_len = *len_nums.first().ok_or("emit_len returned empty list")? as usize;
+    let mut elf = Vec::with_capacity(232 + expected_code_len);
+    for n in hdr_nums {
+        if n > 255 {
+            return Err(format!("header byte out of range: {n}"));
+        }
+        elf.push(n as u8);
+    }
+    if elf.len() != 232 || &elf[..4] != b"\x7fELF" {
+        return Err(format!("invalid ELF64 header ({} bytes)", elf.len()));
+    }
+    for n in code_nums {
+        if n > 255 {
+            return Err(format!("code byte out of range: {n}"));
+        }
+        elf.push(n as u8);
+    }
+    let code_len = elf.len() - 232;
+    if code_len != expected_code_len {
+        return Err(format!(
+            "extracted code length ({code_len}) != verified prog_len ({expected_code_len})"
+        ));
+    }
+
+    std::fs::write(out_path, &elf)
+        .map_err(|e| format!("write `{}`: {e}", out_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let perms = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(out_path, perms)
+            .map_err(|e| format!("chmod +x `{}`: {e}", out_path.display()))?;
+    }
+    Ok(elf.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,6 +1038,9 @@ mod tests {
             "/tmp/c",
             "-o",
             "out.k0",
+            "--bin",
+            "--emit-k0-5",
+            "out_k0_5",
             "--root",
             "m::a",
             "--root=m::b",
@@ -958,6 +1058,8 @@ mod tests {
         assert!(opts.cache);
         assert_eq!(opts.cache_dir, PathBuf::from("/tmp/c"));
         assert_eq!(opts.output, Some(PathBuf::from("out.k0")));
+        assert!(opts.binary);
+        assert_eq!(opts.emit_k0_5, Some(PathBuf::from("out_k0_5")));
         assert_eq!(opts.roots, vec!["m::a", "m::b"]);
         assert!(opts.check);
         assert!(opts.strict);
