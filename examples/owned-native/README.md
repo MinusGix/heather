@@ -121,6 +121,18 @@ foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`
 lifts GCC's `max_u64` and its looping `sum_bytes` with `heather lift-obj`
 and proves each returns the `owned fn`'s answer with no axioms.
 
+`bitcount.hthr` scans and counts bits: `x.ctz()`, `x.clz()` and
+`x.popcount()` on words are Heather's total `BitVec::ctz`, `clz` and
+`popcount` (zero has the width's zeros), each one `TZCNT`, `LZCNT` or
+`POPCNT`: the SWAR index of a word's first zero byte (`first_zero_byte`)
+and of a given byte (`find_byte`), `bit_length`, `hamming`, the set bits of
+a list (`ones_total`) and a `u16`'s zeros counted in a 64-bit register
+(`zeros16`).
+
+```sh
+heather compile-owned examples/owned-native/bitcount.hthr first_zero_byte --run --arg 0x6c6c65006f6c6c65
+```
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and

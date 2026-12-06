@@ -16,6 +16,7 @@ const KERNELS: &str = "examples/owned-native/kernels.hthr";
 const FILTERS: &str = "examples/owned-native/filters.hthr";
 const NESTED: &str = "examples/owned-native/nested.hthr";
 const ARITH: &str = "examples/owned-native/arith.hthr";
+const BITCOUNT: &str = "examples/owned-native/bitcount.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 
@@ -327,6 +328,32 @@ fn owned_div_rem_compile_certify_and_run() {
     }
     let stdout = compiled_in(ARITH, "buckets", &["--report", "--run", "--arg", "zeros:5", "--arg", "1,2,3", "--arg", "3", "--arg", "0"]);
     assert!(stdout.contains("ran: counts = [0, 1, 1, 1, 0]"), "{stdout}");
+}
+
+// Bit scans and counts (examples/owned-native/bitcount.hthr): `ctz`, `clz`
+// and `popcount` are one TZCNT, LZCNT or POPCNT each, total at zero as
+// Heather's are, and a `u16` counted in its 64-bit register answers the
+// narrow word's counts; each certified with no axiom and run.
+#[test]
+fn owned_bit_counts_compile_certify_and_run() {
+    let cases: [(&str, &[&str], &str); 8] = [
+        // "ello\0lle" read little-endian: the zero is byte 4.
+        ("first_zero_byte", &["0x6c6c65006f6c6c65"], "ran: answer [4]"),
+        ("first_zero_byte", &["0x0101010101010101"], "ran: answer [8]"),
+        ("find_byte", &["0x0a6f6c6c65480a20", "10"], "ran: answer [1]"),
+        ("bit_length", &["0"], "ran: answer [0]"),
+        ("bit_length", &["1000"], "ran: answer [10]"),
+        ("hamming", &["255", "1"], "ran: answer [7]"),
+        ("ones_total", &["255,3,0,18446744073709551615", "4"], "ran: answer [74]"),
+        // Zero has 16 trailing and 16 leading zeros as a `u16`, not 64.
+        ("zeros16", &["0"], "ran: answer [32]"),
+    ];
+    for (function, args, want) in cases {
+        let mut flags = vec!["--report", "--run"];
+        for a in args { flags.extend(["--arg", a]); }
+        let stdout = compiled_in(BITCOUNT, function, &flags);
+        assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
+    }
 }
 
 // A recursion's guarded calls stop at the floor: with too little stack

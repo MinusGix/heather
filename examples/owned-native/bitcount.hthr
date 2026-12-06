@@ -1,0 +1,58 @@
+// Bit scans and counts in `owned fn`s: `x.ctz()`, `x.clz()` and
+// `x.popcount()` on a word are Heather's `BitVec::ctz`, `clz` and
+// `popcount` (lib/std/bitvec/bitvec_count.hthr), total as the hardware's
+// are (zero has the width's trailing and leading zeros), compiled to one
+// TZCNT, LZCNT or POPCNT each. A narrow word is counted in its 64-bit
+// register with a marker bit (`ctz`) or the extension's zeros subtracted
+// (`clz`). Each is compiled and certified by `heather compile-owned` with
+// no axiom:
+//
+//     heather compile-owned bitcount.hthr first_zero_byte --run --arg 0x6c6c65006f6c6c65
+//     heather compile-owned bitcount.hthr find_byte --run --arg 0x0a6f6c6c65480a20 --arg 10
+//     heather compile-owned bitcount.hthr ones_total --run --arg 255,3,0,18446744073709551615 --arg 4
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_count;
+import loop;
+import owned;
+import list_words;
+
+// SWAR: the index of the first zero byte of eight bytes read as a
+// little-endian word, 8 where none is. Subtracting one from each byte
+// borrows through a zero byte and sets its top bit; masking with the
+// complement keeps only bytes that were below 0x80; the lowest set bit of
+// what is left lies in the first zero byte.
+owned fn first_zero_byte(x: u64) → u64 {
+    ((x - 0x0101010101010101) & x.complement() & 0x8080808080808080).ctz() >> 3
+}
+
+// The index of the first byte equal to `b`'s low byte, 8 where none is: the
+// bytes xor'd with it are zero exactly there.
+owned fn find_byte(x, b: u64) → u64 {
+    let y = x.bxor((b & 0xff) * 0x0101010101010101);
+    ((y - 0x0101010101010101) & y.complement() & 0x8080808080808080).ctz() >> 3
+}
+
+// How many bits a word needs (0 for zero): 64 less its leading zeros.
+owned fn bit_length(x: u64) → u64 { 64 - x.clz() }
+
+// The Hamming distance of two words.
+owned fn hamming(a, b: u64) → u64 { a.bxor(b).popcount() }
+
+// The set bits of the first `n` words of a list.
+owned fn ones_total(xs: List<u64>, n: u64) → u64 {
+    let mut total: u64 = 0;
+    for i in 0..n {
+        if i < xs.len_u64() {
+            total += xs.nth(i.toNat()).unwrap_or(0).popcount();
+        }
+    }
+    total
+}
+
+// A `u16`'s trailing and leading zeros, counted in a 64-bit register and
+// settled: zero answers 16 + 16.
+owned fn zeros16(x: u16) → u16 { x.ctz() + x.clz() }
