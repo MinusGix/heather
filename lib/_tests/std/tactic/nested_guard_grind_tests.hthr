@@ -1,0 +1,46 @@
+// `cs_grind()` at a nested `if` over word comparisons (a sparse set's
+// membership test): the native core decides each guard's comparison bit
+// from the facts in scope by arithmetic (`bv_omega`) and takes that branch,
+// rather than splitting on it. Every branch of the four-deep test, taken by
+// facts and refused by them. (A refusal is left out: a `cs_grind` that
+// fails runs the coordinator's whole fallback, seconds, not this path.)
+// Tests, not library.
+import logic; import bool; import nat; import option; import list; import bitvec; import list_words; import tactics;
+
+fn contains(sparse: List<u64>, dense: List<u64>, n: u64, x: u64) → Nat {
+    if x < sparse.len_u64() {
+        let idx = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx < n {
+            if idx < dense.len_u64() {
+                if dense.nth(idx.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+            } else { 0 }
+        } else { 0 }
+    } else { 0 }
+}
+
+theorem hit(sparse, dense: List<u64>, n, x: u64,
+    a: x < sparse.len_u64(),
+    b: sparse.nth(x.toNat()).unwrap_or(0) < n,
+    c: sparse.nth(x.toNat()).unwrap_or(0) < dense.len_u64(),
+    d: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0) = x,
+): contains(sparse, dense, n, x) = 1 { by cs_grind() }
+
+theorem miss_outer(sparse, dense: List<u64>, n, x: u64, a: ¬(x < sparse.len_u64())): contains(sparse, dense, n, x) = 0 { by cs_grind() }
+
+theorem miss_inner(sparse, dense: List<u64>, n, x: u64,
+    a: x < sparse.len_u64(),
+    b: ¬(sparse.nth(x.toNat()).unwrap_or(0) < n),
+): contains(sparse, dense, n, x) = 0 { by cs_grind() }
+
+theorem miss_third(sparse, dense: List<u64>, n, x: u64,
+    a: x < sparse.len_u64(),
+    b: sparse.nth(x.toNat()).unwrap_or(0) < n,
+    c: ¬(sparse.nth(x.toNat()).unwrap_or(0) < dense.len_u64()),
+): contains(sparse, dense, n, x) = 0 { by cs_grind() }
+
+theorem miss_last(sparse, dense: List<u64>, n, x: u64,
+    a: x < sparse.len_u64(),
+    b: sparse.nth(x.toNat()).unwrap_or(0) < n,
+    c: sparse.nth(x.toNat()).unwrap_or(0) < dense.len_u64(),
+    d: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0) ≠ x,
+): contains(sparse, dense, n, x) = 0 { by cs_grind() }

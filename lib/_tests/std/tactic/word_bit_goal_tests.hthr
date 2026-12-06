@@ -1,0 +1,35 @@
+// `bv_omega` at the comparison bits of words: goals `a.unsigned_lt_bit(b) =
+// True/False`, `a.unsigned_le_bit(b) = …` and `a.eq_bit(b) = …` closed from
+// the arithmetic in scope, and the same equations read as arithmetic facts
+// (`a.toNat() < b.toNat()`, `b.toNat() <= a.toNat()`, `a = b`, `a ≠ b`).
+// Either orientation, literal and neutral words. Tests, not library.
+import logic; import bool; import nat; import bitvec; import tactics;
+
+// ---- Goals ----
+theorem lt_true(a, b: u64, h: a.toNat() < b.toNat()): a.unsigned_lt_bit(b) = True { bv_omega }
+theorem lt_false(a, b: u64, h: b.toNat() <= a.toNat()): a.unsigned_lt_bit(b) = False { bv_omega }
+theorem lt_true_flipped(a, b: u64, h: a < b): True = a.unsigned_lt_bit(b) { bv_omega }
+theorem le_true(a, b: u64, h: a.toNat() <= b.toNat()): a.unsigned_le_bit(b) = True { bv_omega }
+theorem le_false(a, b: u64, h: b.toNat() < a.toNat()): a.unsigned_le_bit(b) = False { bv_omega }
+theorem eq_true(a, b: u64, h: a.toNat() = b.toNat()): a.eq_bit(b) = True { bv_omega }
+theorem eq_false(a, b: u64, h: a.toNat() < b.toNat()): a.eq_bit(b) = False { bv_omega }
+theorem eq_self(a: u64): a.eq_bit(a) = True { bv_omega }
+theorem lt_lit(a: u64, h: a < 10): a.unsigned_lt_bit(20) = True { bv_omega }
+
+// ---- Facts ----
+theorem from_lt_true(a, b: u64, h: a.unsigned_lt_bit(b) = True): a.toNat() < b.toNat() { bv_omega }
+theorem from_lt_false(a, b: u64, h: a.unsigned_lt_bit(b) = False): b.toNat() <= a.toNat() { bv_omega }
+theorem from_le_true(a, b: u64, h: a.unsigned_le_bit(b) = True): a <= b { bv_omega }
+theorem from_le_false(a, b: u64, h: a.unsigned_le_bit(b) = False): b < a { bv_omega }
+theorem from_eq_true(a, b: u64, h: a.eq_bit(b) = True): a = b { bv_omega }
+theorem from_eq_false(a, b: u64, h: a.eq_bit(b) = False): a ≠ b { bv_omega }
+theorem from_eq_false_nat(a, b: u64, h: a.eq_bit(b) = False): a.toNat() ≠ b.toNat() { bv_omega }
+theorem chain(a, b, c: u64, h: a.unsigned_lt_bit(b) = True, k: b.unsigned_le_bit(c) = True): a.unsigned_lt_bit(c) = True { bv_omega }
+
+// ---- Word disequality goals ----
+theorem ne_of_lt(a, b: u64, h: a < b): a ≠ b { bv_omega }
+theorem ne_lit(a: u64, h: a < 5): a ≠ 7 { bv_omega }
+
+// Negative control: nothing in scope decides the bit.
+// expect-error: got stuck
+theorem unknown(a, b: u64): a.unsigned_le_bit(b) = True { bv_omega }

@@ -1,0 +1,6 @@
+// One of two modules declaring a class `Cap` (with
+// `qualified_class_right_tests`): `qualified_instance_tests` imports both and
+// names each by its module. Tests, not library.
+import logic; import nat;
+
+class Cap<C> { cap: C → Nat }

@@ -1109,6 +1109,27 @@ impl LocalFact {
     }
 }
 
+/// The squashed facts in scope (`h: ∥P∥`), each with the name its release
+/// binds (`__unsq_h`, a field's path joined by `_`): locals, aliases and the
+/// fields of records in scope (`s.ok`), as [`local_fact_entries`] reads
+/// them, minus those already released here.
+pub(crate) fn squashed_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<(String, Rc<Term>, Level, Rc<Type>)> {
+    let span = heather_syntax::Span { start: 0, end: 0 };
+    local_fact_entries_with(elab, cx, false)
+        .into_iter()
+        .filter_map(|f| {
+            let released = format!("__unsq_{}", f.name.replace('.', "_"));
+            if cx.names.iter().any(|n| *n == released) {
+                return None;
+            }
+            match elab.whnf(cx, &f.ty, span).ok()? {
+                Type::Squash { level, ty } => Some((released, f.term, level, ty)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn local_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<LocalFact> {
     local_fact_entries_with(elab, cx, true)
 }
