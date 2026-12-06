@@ -2904,6 +2904,12 @@ impl Elaborator {
             .ok_or_else(|| format!("`{name}` has no provenance record"))
     }
 
+    /// Whether a committed global declaration with qualified key `key` exists
+    /// in this world's name registry.
+    pub fn has_global(&self, key: &str) -> bool {
+        self.names.global(key).is_some()
+    }
+
     /// Whether the global at Ψ position `abs` is a declared assumption: the
     /// kernel binding has a theorem's shape, so only the elaborator knows.
     pub fn is_assumption_at(&self, abs: usize) -> bool {
