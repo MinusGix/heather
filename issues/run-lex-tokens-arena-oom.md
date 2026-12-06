@@ -19,3 +19,10 @@ is 9057eac (arena-allocated `Machine` handles with Cheney compaction).
 
 The same lane's other native tests passed. Worth bisecting against 9057eac
 and da3d9e8.
+
+Also seen 2026-12-06 on clean `origin/master` (after the bytes-level
+optimizer round 2 merge): `native_dropin`'s
+`crc32_with_a_stack_table_links_behind_zlibs_signature` dies the same way
+(`compile-owned examples/owned-native/crc.hthr crc32 --asm …`,
+`memory allocation of 1073741824 bytes failed` under `--limits dev`), so
+the arena growth is not specific to `lex_tokens`.
