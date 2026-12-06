@@ -5,7 +5,8 @@
 # what each number means and when to re-record the snapshot
 # (`crates/linked/benches/baseline.tsv`).
 #
-# Usage: scripts/bench-native [--quick] [--no-compile] [--no-count] [--save | --check]
+# Usage: scripts/bench-native [--quick] [--no-compile] [--no-count]
+#                             [--data-structures | --ds <filter>] [--save | --check]
 #
 #   --quick       fewer, shorter samples, and only sha256_compress compiled
 #                 (shapes, not measurements; --save refuses them)
@@ -15,21 +16,43 @@
 #   --check       compare against the snapshot: exit 1 when a counter rose or
 #                 the linked code got 1.25x slower, 3 when the snapshot is from
 #                 another cpu or rustc (counters still compared)
-#   --save        record this run as the snapshot
+#   --save        record this run as the snapshot (a --data-structures or
+#                 --ds run replaces only the measures it took)
+#   --data-structures
+#                 only the data-structure cases (`benches/native/data_structures.rs`:
+#                 compiled `owned fn`s against Rust over several workloads);
+#                 no SHA-256, scanner or compile; a minute or two
+#   --ds <filter> only the data-structure cases whose id contains <filter>
+#                 (`uf/`, `uf/mixed`, `/4096/`, `sort/random`): one structure
+#                 or workload, for an optimizer round
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The flags the binary takes: --data-structures is its --ds-only, --ds
+# <filter> its --ds-filter <filter> (and both skip the compile times).
 quick=()
-for arg in "$@"; do
-  [[ $arg == --quick ]] && quick=(--quick)
+select=()
+pass=()
+no_compile=false
+while (($#)); do
+  case "$1" in
+    --quick) quick=(--quick); pass+=("$1") ;;
+    --data-structures) select+=(--ds-only); no_compile=true ;;
+    --ds) [[ $# -ge 2 ]] || { echo "bench-native: --ds needs a filter" >&2; exit 2; }
+          select+=(--ds-filter "$2"); no_compile=true; shift ;;
+    --no-compile) no_compile=true; pass+=("$1") ;;
+    *) pass+=("$1") ;;
+  esac
+  shift
 done
 
 # Build without limits (mold reserves address space a cap would refuse):
-# the bench at opt-level 3 and at the dev profile's opt-level 0, and the
+# the bench at opt-level 3 and at opt-level 0 (`bench-o0`: the dev profile
+# with this crate unoptimized, Cargo.toml), and the
 # release compiler the compile times are of (as scripts/linked builds it).
 cargo bench -q -p heather-linked --bench native --no-run
-cargo bench -q -p heather-linked --bench native --no-run --profile dev
-if [[ " $* " != *" --no-compile "* ]]; then
+cargo bench -q -p heather-linked --bench native --no-run --profile bench-o0
+if ! $no_compile; then
   cargo build -q --release -p heather-cli
 fi
 
@@ -41,6 +64,6 @@ mkdir -p "$work"
 # is per process, so each compile has its own.
 ulimit -v 8388608 -c 0
 ulimit -t "${HEATHER_BENCH_CPU_SECS:-1500}"
-cargo bench -q -p heather-linked --bench native --profile dev -- time "${quick[@]}" > "$PWD/$work/debug-times.tsv"
+cargo bench -q -p heather-linked --bench native --profile bench-o0 -- time "${quick[@]}" "${select[@]}" > "$PWD/$work/debug-times.tsv"
 exec cargo bench -q -p heather-linked --bench native -- report --debug-times "$PWD/$work/debug-times.tsv" \
-  --heather "$PWD/target/release/heather" "$@"
+  --heather "$PWD/target/release/heather" "${select[@]}" "${pass[@]}"

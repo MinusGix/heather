@@ -7,7 +7,10 @@
 //! under `env` lines naming where it was taken. Keys:
 //! `time/<profile>/<case>` (the minimum, or the best MB/s),
 //! `count/sha256/block/{instructions,calls,kind/<kind>}`,
-//! `count/scanner/{linked,lexer}/per-byte`, `compile/<symbol>/{cold,warm}`.
+//! `count/scanner/{linked,lexer}/per-byte`, `compile/<symbol>/{cold,warm}`,
+//! and for the data structures (`data_structures.rs`) `time/<profile>/ds/…`,
+//! `count/ds/<structure>/<workload>/<n>/<implementation>` (inside
+//! `ds_measured`) and `…/linked/kernel` (inside the linked symbols alone).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,7 +18,8 @@ use std::process::Command;
 
 use crate::callgrind;
 use crate::compile;
-use crate::{Timed, time_all};
+use crate::data_structures;
+use crate::{Select, Timed, time_all};
 
 /// Blocks callgrind runs the compression over; the count is per block, so
 /// only the sum's size depends on it.
@@ -32,6 +36,7 @@ struct Options {
     count: bool,
     save: bool,
     check: bool,
+    select: Select,
 }
 
 fn options(args: &[String]) -> Options {
@@ -47,6 +52,7 @@ fn options(args: &[String]) -> Options {
         count: true,
         save: false,
         check: false,
+        select: Select::parse(args),
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -58,6 +64,10 @@ fn options(args: &[String]) -> Options {
             "--no-count" => o.count = false,
             "--save" => o.save = true,
             "--check" => o.check = true,
+            "--ds-only" => {}
+            "--ds-filter" => {
+                args.next();
+            }
             other => {
                 eprintln!("bench-native report: unknown argument {other}");
                 std::process::exit(2);
@@ -98,7 +108,7 @@ pub fn main(args: &[String]) {
     let mut m = Measures::new();
 
     eprintln!("bench-native: timing the release build");
-    for t in time_all(o.quick) {
+    for t in time_all(o.quick, &o.select) {
         put(&mut m, format!("time/release/{}", t.case), t.min, t.unit);
         put(&mut m, format!("median/release/{}", t.case), t.median, t.unit);
     }
@@ -111,8 +121,11 @@ pub fn main(args: &[String]) {
     }
 
     if o.count && callgrind::available() {
+        count_data_structures(&mut m, &o);
+    }
+    if o.count && o.select.core && callgrind::available() {
         eprintln!("bench-native: counting instructions (callgrind)");
-        if let Some(counted) = callgrind::run("sha256-block", COUNT_BLOCKS, Some("sha256_compress"), &o.work) {
+        if let Some(counted) = callgrind::run("sha256-block", COUNT_BLOCKS, &["sha256_compress"], &o.work) {
             let blocks = COUNT_BLOCKS as f64;
             put(&mut m, "count/sha256/block/instructions".into(), counted.total as f64 / blocks, "instructions/block");
             if let Some((kinds, calls)) = callgrind::breakdown(&counted) {
@@ -123,9 +136,9 @@ pub fn main(args: &[String]) {
             }
         }
         let bytes: usize = crate::corpus().iter().map(String::len).sum();
-        if let Some(reading) = callgrind::run("corpus", 0, None, &o.work) {
+        if let Some(reading) = callgrind::run("corpus", 0, &[], &o.work) {
             for case in ["scanner", "lexer"] {
-                if let Some(cut) = callgrind::run(case, 0, None, &o.work) {
+                if let Some(cut) = callgrind::run(case, 0, &[], &o.work) {
                     let name = if case == "scanner" { "linked" } else { "lexer" };
                     let per = cut.total.saturating_sub(reading.total) as f64 / bytes as f64;
                     put(&mut m, format!("count/scanner/{name}/per-byte"), per, "instructions/byte");
@@ -134,7 +147,7 @@ pub fn main(args: &[String]) {
         }
     }
 
-    if o.compile {
+    if o.compile && o.select.core {
         if let Some(heather) = &o.heather {
             let only = o.quick.then_some("sha256_compress");
             for c in compile::run(heather, &o.root, &o.work, only) {
@@ -160,10 +173,46 @@ pub fn main(args: &[String]) {
             eprintln!("bench-native: refusing to save a --quick run (its numbers are shapes)");
             std::process::exit(2);
         }
-        save(&o.baseline, &m, &env);
+        // A run of some cases only keeps the snapshot's other measures.
+        let kept = if o.select.core && o.select.filter.is_none() { None } else { baseline.as_ref() };
+        // Its `env` rows would then name a machine the kept measures were
+        // not taken on.
+        if let Some(b) = kept {
+            if env.iter().filter(|(k, _)| *k == "cpu" || *k == "rustc").any(|(k, v)| b.env.get(*k) != Some(v)) {
+                eprintln!("bench-native: refusing a partial --save on another cpu or rustc than the snapshot's: re-record the whole snapshot");
+                std::process::exit(2);
+            }
+        }
+        save(&o.baseline, &m, &env, kept);
         println!("\nrecorded {}", o.baseline.display());
     }
     std::process::exit(status);
+}
+
+/// Every selected data-structure case counted by callgrind: inside
+/// `ds_measured` (one run, glue and all, comparable across rows), and for a
+/// linked implementation inside its symbols alone (`/kernel`).
+fn count_data_structures(m: &mut Measures, o: &Options) {
+    let all = data_structures::generated();
+    let cases = data_structures::cases(&all, o.select.filter.as_deref());
+    if cases.is_empty() {
+        return;
+    }
+    eprintln!("bench-native: counting {} data-structure cases (callgrind)", cases.len());
+    for case in &cases {
+        let id = case.id();
+        let units = case.workload.units as f64;
+        let unit = format!("instructions/{}", case.structure.unit);
+        let key = format!("count/{id}");
+        if let Some(c) = callgrind::run(&format!("ds:{id}"), 1, &["*ds_measured*"], &o.work) {
+            put(m, key.clone(), c.total as f64 / units, &unit);
+        }
+        if !case.imp.symbols.is_empty() {
+            if let Some(c) = callgrind::run(&format!("ds:{id}"), 1, case.imp.symbols, &o.work) {
+                put(m, format!("{key}/kernel"), c.total as f64 / units, &unit);
+            }
+        }
+    }
 }
 
 fn get(m: &Measures, key: &str) -> Option<f64> {
@@ -192,7 +241,64 @@ const IMPLEMENTATIONS: [(&str, &str); 4] = [
     ("sha2", "sha2 crate"),
 ];
 
+/// One block per structure, one line per workload and implementation:
+/// time at opt-level 3 and 0, instructions per unit (and inside the linked
+/// code alone), and the time and count against the structure's reference
+/// (its first implementation) at opt-level 3.
+fn print_data_structures(m: &Measures) {
+    let all = data_structures::generated();
+    for (structure, workloads) in &all {
+        let measured = |w: &data_structures::Workload, i: &data_structures::Impl| format!("ds/{}/{}/{}", structure.key, w.name, i.name);
+        if !workloads.iter().any(|w| structure.impls.iter().any(|i| m.contains_key(&format!("time/release/{}", measured(w, i))))) {
+            continue;
+        }
+        let reference = &structure.impls[0];
+        println!();
+        println!("{} (ds/{}), per {}", structure.title, structure.key, structure.unit);
+        println!("  {:<26}{:>10}{:>10}{:>12}{:>10}{:>9}{:>9}", "workload / implementation", "ns O3", "ns O0", "instr", "kernel", "× time", "× instr");
+        for w in workloads {
+            let lines: Vec<_> = structure.impls.iter().filter(|i| m.contains_key(&format!("time/release/{}", measured(w, i)))).collect();
+            if lines.is_empty() {
+                continue;
+            }
+            println!("  {}", w.name);
+            let base_time = get(m, &format!("time/release/{}", measured(w, reference)));
+            let base_count = get(m, &format!("count/{}", measured(w, reference)));
+            for i in lines {
+                let id = measured(w, i);
+                let time = get(m, &format!("time/release/{id}"));
+                let count = get(m, &format!("count/{id}"));
+                let ratio = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                    (Some(a), Some(b)) if b > 0.0 && i.name != reference.name => {
+                        let r = a / b;
+                        if r < 0.1 { format!("{r:.4}×") } else { format!("{r:.2}×") }
+                    }
+                    _ => String::new(),
+                };
+                println!(
+                    "    {:<24}{:>10}{:>10}{:>12}{:>10}{:>9}{:>9}",
+                    i.name,
+                    num(time, 2),
+                    num(get(m, &format!("time/debug/{id}")), 2),
+                    num(count, 1),
+                    if i.symbols.is_empty() { String::new() } else { num(get(m, &format!("count/{id}/kernel")), 1) },
+                    ratio(time, base_time),
+                    ratio(count, base_count)
+                );
+            }
+        }
+        for i in structure.impls {
+            println!("  {:<10}{}", i.name, i.what);
+        }
+        println!("  (× is against `{}` at opt-level 3; instr is one run inside `ds_measured`, the reset and the stream's decoding included; kernel is inside the linked symbols alone)", reference.name);
+    }
+}
+
 fn print_table(m: &Measures, env: &[(&str, String)], o: &Options) {
+    if !o.select.core {
+        print_data_structures(m);
+        return;
+    }
     let backend = env.iter().find(|(k, _)| *k == "sha2-backend").map(|(_, v)| v.as_str()).unwrap_or("?");
     println!();
     println!("{:<48}{:>12}{:>12}", "SHA-256 compression, ns per block (min)", "opt-level 3", "opt-level 0");
@@ -224,6 +330,11 @@ fn print_table(m: &Measures, env: &[(&str, String)], o: &Options) {
         }
     }
 
+    print_data_structures(m);
+    if !o.select.core {
+        return;
+    }
+
     println!();
     println!("{:<48}{:>12}{:>12}", "compile-x86, seconds (wall)", "cold", "warm");
     let compiled: Vec<&str> = m.keys().filter_map(|k| k.strip_prefix("compile/")?.strip_suffix("/cold")).collect();
@@ -249,11 +360,13 @@ fn print_table(m: &Measures, env: &[(&str, String)], o: &Options) {
 struct Baseline {
     env: BTreeMap<String, String>,
     measures: BTreeMap<String, f64>,
+    /// Each measure's line as recorded, for a partial `--save` to keep.
+    lines: BTreeMap<String, String>,
 }
 
 fn read_baseline(path: &Path) -> Option<Baseline> {
     let text = std::fs::read_to_string(path).ok()?;
-    let mut b = Baseline { env: BTreeMap::new(), measures: BTreeMap::new() };
+    let mut b = Baseline { env: BTreeMap::new(), measures: BTreeMap::new(), lines: BTreeMap::new() };
     for line in text.lines().filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
@@ -261,6 +374,7 @@ fn read_baseline(path: &Path) -> Option<Baseline> {
                 b.env.insert(key.to_string(), value.to_string());
             }
             ["measure", key, value, _unit] => {
+                b.lines.insert(key.to_string(), format!("{line}\n"));
                 if let Ok(v) = value.parse() {
                     b.measures.insert(key.to_string(), v);
                 }
@@ -271,7 +385,7 @@ fn read_baseline(path: &Path) -> Option<Baseline> {
     Some(b)
 }
 
-fn save(path: &Path, m: &Measures, env: &[(&str, String)]) {
+fn save(path: &Path, m: &Measures, env: &[(&str, String)], kept: Option<&Baseline>) {
     let mut out = String::from(
         "# scripts/bench-native --save: the linked code's speed and the Rust references'.\n\
          # docs/native/native-benchmarking.md says how to read it and when to re-record.\n",
@@ -279,12 +393,21 @@ fn save(path: &Path, m: &Measures, env: &[(&str, String)]) {
     for (key, value) in env {
         out.push_str(&format!("env\t{key}\t{value}\n"));
     }
+    let mut lines: BTreeMap<&str, String> = BTreeMap::new();
+    if let Some(b) = kept {
+        for (key, line) in &b.lines {
+            lines.insert(key, line.clone());
+        }
+    }
     for (key, (value, unit)) in m {
         if key.starts_with("median/") {
             continue;
         }
-        let digits = if unit == "s" || unit == "MB/s" || unit.ends_with("/byte") { 2 } else { 0 };
-        out.push_str(&format!("measure\t{key}\t{value:.digits$}\t{unit}\n"));
+        let digits = if unit.ends_with("/block") { 0 } else { 2 };
+        lines.insert(key, format!("measure\t{key}\t{value:.digits$}\t{unit}\n"));
+    }
+    for line in lines.values() {
+        out.push_str(line);
     }
     std::fs::write(path, out).expect("the snapshot is writable");
 }
@@ -311,7 +434,11 @@ fn check(m: &Measures, env: &[(&str, String)], baseline: &Option<Baseline>) -> i
                 // The compression's count is over fixed bytes, so any rise
                 // is the code. The scanner's is over lib/, which every
                 // library change edits, so it fails only past 1%.
-                if now > *recorded && (key.ends_with("/instructions") || key.ends_with("/per-byte") && ratio > 1.01) {
+                // A data structure's linked kernel is counted over a fixed
+                // workload inside the compiled Heather alone: exact, as the
+                // compression's is. Its whole-run count includes Rust glue
+                // and is printed only.
+                if now > *recorded && (key.ends_with("/instructions") || key.ends_with("/kernel") || key.ends_with("/per-byte") && ratio > 1.01) {
                     status = 1;
                 }
             }
