@@ -3656,7 +3656,6 @@ fn decode_instruction(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     }
 }
 
-
 // MOVSXD's opcode is no two-register form's, whatever the operands read.
 theorem movsxd_not_rr(rex, modrm: BitVec(8), operands: Option<DirectOperands(rex, modrm)>):
     decode_opcode_from_operands(rex, BitVec::ofNat(0x63), modrm, operands) = None {

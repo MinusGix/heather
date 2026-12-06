@@ -731,7 +731,6 @@ theorem imul32_ri_form_complete(operands: Regs32, immediate: BitVec(32), rest: L
     }
 }
 
-
 theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
     decode_step_form(canonical_bytes(instruction) ++ rest) = emitted_form(instruction) {
     match instruction {
