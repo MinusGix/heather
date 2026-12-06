@@ -65,10 +65,10 @@ struct Sigma<'v> {
 }
 
 impl<'v> Sigma<'v> {
-    fn proj(&self, first: bool) -> Elim<'v> {
+    fn proj(&self, arena: &'v crate::value::ValueArena<'v>, first: bool) -> Elim<'v> {
         let (fst_level, snd_level) = (self.level.clone(), self.level.clone());
         let (fst_ty, snd_ty) = (self.fst, self.snd);
-        let ann = Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty });
+        let ann = Some(arena.sig_ann(SigAnn { fst_level, snd_level, fst_ty, snd_ty }));
         if first { Elim::Fst { ann } } else { Elim::Snd { ann } }
     }
 }
@@ -101,14 +101,14 @@ impl<'v> Eval<'_, 'v> {
             self.spend()?;
             let tail_len = self.vclo(self.arena.val(Val::Zero));
             let tail = self.vclo(self.arena.val(Val::Triv { level: level.clone() }));
-            return Ok(Work::Val(self.arena.val(Val::BitRun {
+            return Ok(Work::Val(self.arena.val(self.arena.bit_run(crate::value::BitRunVal {
                 level: level.clone(),
                 ty: bt,
                 width: *width,
                 bits: word,
                 tail_len,
                 tail,
-            })));
+            }))));
         }
         let unfolded = crate::term::vec_lit_unfold(level, elem, zero, one, *width, *bits);
         self.step_eval(&unfolded, env)
@@ -237,12 +237,12 @@ impl<'v> Eval<'_, 'v> {
                     return Ok(None);
                 };
                 Ok(Some(self.vclo(self.arena.val(Val::Pair {
-                    ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+                    ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty: fst,
                         snd_ty: snd,
-                    })),
+                    }))),
                     fst: head,
                     snd: rest,
                 }))))
@@ -350,12 +350,12 @@ impl<'v> Eval<'_, 'v> {
     ) -> Res<Option<(bool, &'v Val<'v>)>> {
         let (head, rest) = match &*v {
             Val::Pair { fst, snd, .. } => (self.force(fst)?, self.force(snd)?),
-            Val::BitRun { level, ty, width, bits, tail_len, tail } => {
-                if !std::ptr::eq(ty.elem, bt.elem) {
+            Val::BitRun(b) => {
+                if !std::ptr::eq(b.ty.elem, bt.elem) {
                     return Ok(None);
                 }
                 let pair = Val::bit_run_unpack(
-                    self.arena, level, ty, *width, *bits, tail_len, tail,
+                    self.arena, &b.level, b.ty, b.width, b.bits, b.tail_len, b.tail,
                 );
                 let Val::Pair { fst, snd, .. } = pair else {
                     unreachable!("a run unpacks to a pair")
@@ -363,8 +363,8 @@ impl<'v> Eval<'_, 'v> {
                 (self.force(fst)?, self.force(snd)?)
             }
             _ => {
-                let head = self.elim(v, sigma.proj(true))?;
-                let rest = self.elim(v, sigma.proj(false))?;
+                let head = self.elim(v, sigma.proj(self.arena, true))?;
+                let rest = self.elim(v, sigma.proj(self.arena, false))?;
                 (head, rest)
             }
         };
@@ -444,14 +444,14 @@ impl<'v> Eval<'_, 'v> {
         let Some(ty) = self.bit_ty(elem)? else { return Ok(None) };
         let tail_len = self.vclo(self.arena.val(Val::Zero));
         let tail = self.vclo(self.arena.val(Val::Triv { level: level.clone() }));
-        Ok(Some(Val::BitRun {
+        Ok(Some(self.arena.bit_run(crate::value::BitRunVal {
             level: level.clone(),
             ty,
             width,
             bits,
             tail_len,
             tail,
-        }))
+        })))
     }
 }
 
@@ -504,11 +504,11 @@ mod tests {
             let mut read = 0u64;
             let mut cur = arena.val(run);
             for i in 0..width {
-                let Val::BitRun { level, ty, width: w, bits: b, tail_len, tail } = &*cur else {
+                let Val::BitRun(br) = &*cur else {
                     panic!("seed {case}: chain ended at bit {i}");
                 };
                 let pair =
-                    Val::bit_run_unpack(&arena, level, ty, *w, *b, tail_len, tail);
+                    Val::bit_run_unpack(&arena, &br.level, br.ty, br.width, br.bits, br.tail_len, br.tail);
                 let Val::Pair { fst, snd, .. } = pair else { unreachable!() };
                 let head = ev.force(fst).expect("fuel");
                 let bit = ev.bit_of(&head).expect("fuel").expect("a bit value");
@@ -593,12 +593,12 @@ mod tests {
             }),
         ));
         for bits in [0b0110u64, 0b1001] {
-            let Some(Val::BitRun { level, ty, width, bits: b, tail_len, tail }) =
+            let Some(Val::BitRun(br)) =
                 ev.closed_bit_run(&Level::Zero, elem, 4, bits).expect("fuel")
             else {
                 panic!("a strictly tagged enum meets the criterion")
             };
-            let pair = Val::bit_run_unpack(&arena, &level, ty, width, b, tail_len, tail);
+            let pair = Val::bit_run_unpack(&arena, &br.level, br.ty, br.width, br.bits, br.tail_len, br.tail);
             let Val::Pair { fst, .. } = pair else { unreachable!() };
             let head = ev.force(fst).expect("fuel");
             assert_eq!(ev.bit_of(&head).expect("fuel"), Some(bits & 1 == 1));
@@ -618,30 +618,30 @@ mod tests {
             .is_some());
         // One more bit does not fit: `bit_run_cons` refuses at the cap, and
         // the caller keeps a structural pair over the run.
-        let Some(Val::BitRun { ty, width, bits, tail_len, tail, .. }) = ev
+        let Some(Val::BitRun(br)) = ev
             .closed_bit_run(&Level::Zero, elem, BIT_RUN_WIDTH_CAP, 0)
             .unwrap()
         else {
             panic!("the criterion holds")
         };
         assert!(
-            Val::bit_run_cons(&Level::Zero, ty, true, width, bits, tail_len, tail).is_none()
+            Val::bit_run_cons(&arena, &Level::Zero, br.ty, true, br.width, br.bits, br.tail_len, br.tail).is_none()
         );
         // Below the cap it fits, and the new bit is the head.
-        let Some(Val::BitRun { bits, width, .. }) = ev
+        let Some(Val::BitRun(br2)) = ev
             .closed_bit_run(&Level::Zero, elem, BIT_RUN_WIDTH_CAP - 1, 0)
             .unwrap()
             .and_then(|v| {
-                let Val::BitRun { ty, width, bits, tail_len, tail, .. } = v else {
+                let Val::BitRun(br) = v else {
                     unreachable!()
                 };
-                Val::bit_run_cons(&Level::Zero, ty, true, width, bits, tail_len, tail)
+                Val::bit_run_cons(&arena, &Level::Zero, br.ty, true, br.width, br.bits, br.tail_len, br.tail)
             })
         else {
             panic!("one more bit fits below the cap")
         };
-        assert_eq!(width, BIT_RUN_WIDTH_CAP);
-        assert_eq!(bits & 1, 1);
+        assert_eq!(br2.width, BIT_RUN_WIDTH_CAP);
+        assert_eq!(br2.bits & 1, 1);
     }
 
     fn mask(width: u32) -> u64 {

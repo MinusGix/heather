@@ -60,7 +60,7 @@ theorem region_code<M>(body: Body, shallow: body.FitsBy(CallGuards::none().at, C
         body.emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
             λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d,
             s0, frame, λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-            λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], shallow, deeply, values, Start, file, [], placement, 0, before, after))
+            λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), trivial, [], shallow, deeply, values, Start, file, [], placement, 0, before, after))
 }
 
 fn lowers(body: Body, placement: List<Place>) → Bool { lowered(body, placement).is_some() }

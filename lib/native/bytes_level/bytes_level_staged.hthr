@@ -112,7 +112,7 @@ theorem emit_routines_cons_of(prog: Prog, r: Routine, rest: List<Routine>, k, bo
 
 theorem emit_routines_guarded_cons_of(prog: Prog, r: Routine, rest: List<Routine>, guards: List<List<Nat>>, rooms: Nat → Nat, stop, k, bound: Nat,
     placement: List<Place>, names: Nat, mid: Emitted,
-    here: r.emit_by(CallGuards(guards_at(guards, k), rooms, stop), prog, k, bound, placement, names) = Some(mid), out: Option<Emitted>,
+    here: r.emit_by(CallGuards(guards_at(guards, k), rooms, stop, None), prog, k, bound, placement, names) = Some(mid), out: Option<Emitted>,
     after: emit_routines_guarded(mid.prog, rest, guards, rooms, stop, k + 1, bound, mid.placement, mid.names) = out):
     emit_routines_guarded(prog, Cons(r, rest), guards, rooms, stop, k, bound, placement, names) = out {
     by cs_grind()

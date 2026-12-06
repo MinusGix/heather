@@ -275,8 +275,8 @@ impl<'v, 'g> Readback<'v, 'g> {
             Val::SRefl { level, ty, tm } => Term::SRefl { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Squash { level, ty, tm } => Term::Squash { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Pair { ann, fst, snd } => match ann {
-                PairAnn::None => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
-                PairAnn::Components(ann) => Term::Pair {
+                None => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
+                Some(PairAnn::Components(ann)) => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -284,12 +284,12 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Checked(ty) => Term::PairAt {
+                Some(PairAnn::Checked(ty)) => Term::PairAt {
                     ty: Some(self.ty(ty, 0)?),
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Synthesized(ann) if self.convertible => Term::Pair {
+                Some(PairAnn::Synthesized(ann)) if self.convertible => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -297,7 +297,7 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairAnn::Synthesized(_) => return None,
+                Some(PairAnn::Synthesized(_)) => return None,
             },
             Val::Inl { ann, val } => match ann {
                 SumAnnRef::None => Term::InlAt { ty: None, val: self.tm(val, 0)? },
@@ -350,42 +350,42 @@ impl<'v, 'g> Readback<'v, 'g> {
                     _ => return None,
                 }
             }
-            Val::BitRun { level, ty, width, bits, tail_len, tail } if self.convertible => {
+            Val::BitRun(br) if self.convertible => {
                 // When the residual length is zero (`Vec(T, 0) ≡ Unit`), any
                 // tail — forced `Triv` or an unforced thunk of type `Unit` —
                 // converts to `Triv` by `Unit`-η, so the whole run is `VecLit`.
-                let empty_tail = match self.tm(tail_len, 0).as_deref() {
+                let empty_tail = match self.tm(br.tail_len, 0).as_deref() {
                     Some(Term::Zero) => true,
                     Some(Term::NatLit(n)) if n.is_zero() => true,
-                    _ => matches!(self.tm(tail, 0).as_deref(), Some(Term::Triv { .. })),
+                    _ => matches!(self.tm(br.tail, 0).as_deref(), Some(Term::Triv { .. })),
                 };
                 if empty_tail {
                     Term::VecLit {
-                        level: level.clone(),
-                        elem: self.ty(ty.elem, 0)?,
-                        zero: self.tm(ty.zero, 0)?,
-                        one: self.tm(ty.one, 0)?,
-                        width: *width,
-                        bits: *bits,
+                        level: br.level.clone(),
+                        elem: self.ty(br.ty.elem, 0)?,
+                        zero: self.tm(br.ty.zero, 0)?,
+                        one: self.tm(br.ty.one, 0)?,
+                        width: br.width,
+                        bits: br.bits,
                     }
                 } else {
                     return None;
                 }
             }
-            Val::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Term::Sup {
-                shape_level: shape_level.clone(),
-                pos_level: pos_level.clone(),
-                shape_ty: self.ty(shape_ty, 0)?,
-                pos_ty: self.ty(pos_ty, 1)?,
-                label: self.tm(label, 0)?,
-                children: self.tm(children, 0)?,
+            Val::Sup(s) => Term::Sup {
+                shape_level: s.shape_level.clone(),
+                pos_level: s.pos_level.clone(),
+                shape_ty: self.ty(s.shape_ty, 0)?,
+                pos_ty: self.ty(s.pos_ty, 1)?,
+                label: self.tm(s.label, 0)?,
+                children: self.tm(s.children, 0)?,
             },
-            Val::Supf { level, shape, arity, label, children } => Term::Supf {
-                level: level.clone(),
-                shape: self.ty(shape, 0)?,
-                arity: self.tm(arity, 1)?,
-                label: self.tm(label, 0)?,
-                children: self.tm(children, 0)?,
+            Val::Supf(s) => Term::Supf {
+                level: s.level.clone(),
+                shape: self.ty(s.shape, 0)?,
+                arity: self.tm(s.arity, 1)?,
+                label: self.tm(s.label, 0)?,
+                children: self.tm(s.children, 0)?,
             },
             Val::Supi { sig, label, children } => Term::Supi {
                 sig: Rc::new(IWfSig {
@@ -413,8 +413,8 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// A type closure under `k` pending local binders, as syntax over
     /// `Γ, k binders`.
     fn ty(&mut self, c: &'v TyClo<'v>, k: u32) -> Option<Rc<Type>> {
-        match c {
-            TyClo::Syn { env, body, .. } => {
+        match c.view() {
+            heather_kernel::value::TyCloView::Syn { env, body } => {
                 let used = local_bound_ty(body).saturating_sub(k);
                 let sigma = self.subst(env, used)?;
                 let body = shifted_ty(body, env);
@@ -423,14 +423,16 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(Rc::new(under_ty(&body, k, &sigma)))
             }
-            TyClo::El { level, tm, .. } => Some(Rc::new(Type::El { level: (*level).clone(), tm: self.tm(tm, k)? })),
-            TyClo::Val(v) => {
+            heather_kernel::value::TyCloView::El { level, tm } => {
+                Some(Rc::new(Type::El { level: level.clone(), tm: self.tm(tm, k)? }))
+            }
+            heather_kernel::value::TyCloView::Val(v) => {
                 let t = self.head(v)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
             }
-            TyClo::Vec { level, elem, len, .. } => {
+            heather_kernel::value::TyCloView::Vec { level, elem, len } => {
                 let t = Type::Vec {
-                    level: (*level).clone(),
+                    level: level.clone(),
                     elem: self.ty(elem, 0)?,
                     len: self.tm(len, 0)?,
                 };
@@ -441,8 +443,8 @@ impl<'v, 'g> Readback<'v, 'g> {
 
     /// A term closure under `k` pending local binders.
     fn tm(&mut self, c: &'v TmClo<'v>, k: u32) -> Option<Rc<Term>> {
-        match c {
-            TmClo::Syn { env, body, .. } => {
+        match c.view() {
+            heather_kernel::value::TmCloView::Syn { env, body } => {
                 let used = local_bound(body).saturating_sub(k);
                 let sigma = self.subst(env, used)?;
                 let body = shifted_tm(body, env);
@@ -451,11 +453,11 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(Rc::new(under_tm(&body, k, &sigma)))
             }
-            TmClo::Val(v) => {
+            heather_kernel::value::TmCloView::Val(v) => {
                 let t = self.val(v)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
             }
-            TmClo::Elim { head, elim, .. } => {
+            heather_kernel::value::TmCloView::Elim { head, elim } => {
                 let head = self.tm(head, 0)?;
                 let t = self.elim(head, elim)?;
                 Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
@@ -525,11 +527,11 @@ impl<'v, 'g> Readback<'v, 'g> {
                 let mut out = match &n.head {
                     Head::Var(level) if level.0 < self.len => Term::Var(LocalVar(self.len - 1 - level.0)),
                     Head::Global { var, subst } => {
-                        let mut terms = Vec::with_capacity(subst.terms.len());
-                        for t in &subst.terms {
+                        let mut terms = Vec::with_capacity(subst.terms().len());
+                        for t in subst.terms() {
                             terms.push(Rc::new(self.val(t)?));
                         }
-                        let tail = match subst.tail {
+                        let tail = match subst.tail() {
                             VTail::Empty => SubstTail::Empty,
                             VTail::Wk(ctx_var) => SubstTail::Wk { len: self.len, ctx_var },
                         };
@@ -578,22 +580,22 @@ impl<'v, 'g> Readback<'v, 'g> {
                 snd_ty: self.ty(a.snd_ty, 1)?,
                 pair: head,
             },
-            Elim::ElimNat { level, motive, base, step } => Term::ElimNat {
-                level: level.clone(),
-                motive: self.ty(motive, 1)?,
-                base: self.tm(base, 0)?,
-                step: self.tm(step, 2)?,
+            Elim::ElimNat(en) => Term::ElimNat {
+                level: en.level.clone(),
+                motive: self.ty(en.motive, 1)?,
+                base: self.tm(en.base, 0)?,
+                step: self.tm(en.step, 2)?,
                 scrut: head,
             },
-            Elim::Case { lhs_level, rhs_level, motive_level, lhs, rhs, motive, case_l, case_r } => Term::Case {
-                lhs_level: lhs_level.clone(),
-                rhs_level: rhs_level.clone(),
-                motive_level: motive_level.clone(),
-                lhs: self.ty(lhs, 0)?,
-                rhs: self.ty(rhs, 0)?,
-                motive: self.ty(motive, 1)?,
-                case_l: self.tm(case_l, 1)?,
-                case_r: self.tm(case_r, 1)?,
+            Elim::Case(c) => Term::Case {
+                lhs_level: c.lhs_level.clone(),
+                rhs_level: c.rhs_level.clone(),
+                motive_level: c.motive_level.clone(),
+                lhs: self.ty(c.lhs, 0)?,
+                rhs: self.ty(c.rhs, 0)?,
+                motive: self.ty(c.motive, 1)?,
+                case_l: self.tm(c.case_l, 1)?,
+                case_r: self.tm(c.case_r, 1)?,
                 scrut: head,
             },
             _ => return None,
@@ -605,13 +607,15 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// (`reduce.rs`, `elim_W (sup(…; a; f))`), `λ y. elim_W(…; f y)`, built
     /// here the same way from the eliminator's and the scrutinee's syntax.
     fn w_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimW { shape_level, pos_level, motive_level, shape, pos, motive, step, .. } = e else {
+        let Elim::ElimW(ew) = e else {
             return None;
         };
-        let shape = self.ty(shape, 0)?;
-        let pos = self.ty(pos, 1)?;
-        let motive = self.ty(motive, 1)?;
-        let step = self.tm(step, 3)?;
+        let (shape_level, pos_level, motive_level) =
+            (&ew.shape_level, &ew.pos_level, &ew.motive_level);
+        let shape = self.ty(ew.shape, 0)?;
+        let pos = self.ty(ew.pos, 1)?;
+        let motive = self.ty(ew.motive, 1)?;
+        let step = self.tm(ew.step, 3)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         let pos_at = pos.apply_local(&LocalSubst::id(self.gamma).extended(label));
@@ -667,18 +671,19 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// call (`reduce.rs`, `elim_Wf (sup_f(…; a; cs))`), built here the same
     /// way from the eliminator's and the scrutinee's syntax.
     fn wf_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimWf { level, motive_level, shape, arity, motive, step, .. } = e else {
+        let Elim::ElimWf(ewf) = e else {
             return None;
         };
-        let shape = self.ty(shape, 0)?;
-        let arity = self.tm(arity, 1)?;
-        let motive = self.ty(motive, 1)?;
+        let (level, motive_level) = (&ewf.level, &ewf.motive_level);
+        let shape = self.ty(ewf.shape, 0)?;
+        let arity = self.tm(ewf.arity, 1)?;
+        let motive = self.ty(ewf.motive, 1)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         if let Some(ih) = self.refolded_ih(e, &shape, &arity, &motive, &label, &children) {
             return Some(ih);
         }
-        let step = self.tm(step, 3)?;
+        let step = self.tm(ewf.step, 3)?;
         let arity_at = arity.apply_local(&LocalSubst::id(self.gamma).extended(label));
         let wf = Type::Wf { level: level.clone(), shape: Rc::clone(&shape), arity: Rc::clone(&arity) };
         let template = Term::ElimWf {
@@ -738,10 +743,11 @@ impl<'v, 'g> Readback<'v, 'g> {
         children: &Rc<Term>,
     ) -> Option<Term> {
         let world = self.world?;
-        let Elim::ElimWf { level, motive_level, step: step_clo, .. } = e else {
+        let Elim::ElimWf(ewf) = e else {
             return None;
         };
-        let TmClo::Syn { env, body: step, .. } = step_clo else {
+        let (level, motive_level, step_clo) = (&ewf.level, &ewf.motive_level, ewf.step);
+        let Some((env, step)) = step_clo.as_syn() else {
             return None;
         };
         let var = env.binding()?;
@@ -785,9 +791,10 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// call, from the kernel's one schema ([`iwf_ih`]) over the eliminator's
     /// and the scrutinee's syntax.
     fn iwf_ih(&mut self, e: &Elim<'v>, label: &'v TmClo<'v>, children: &'v TmClo<'v>) -> Option<Term> {
-        let Elim::ElimIWf { sig, motive_level, motive, step, .. } = e else {
+        let Elim::ElimIWf(eiwf) = e else {
             return None;
         };
+        let (sig, motive_level) = (&eiwf.sig, &eiwf.motive_level);
         let sig = Rc::new(IWfSig {
             level: sig.level.clone(),
             idx_level: sig.idx_level.clone(),
@@ -797,8 +804,8 @@ impl<'v, 'g> Readback<'v, 'g> {
             out: self.tm(&sig.out, 1)?,
             child: self.tm(&sig.child, 2)?,
         });
-        let motive = self.ty(motive, 2)?;
-        let step = self.tm(step, 3)?;
+        let motive = self.ty(eiwf.motive, 2)?;
+        let step = self.tm(eiwf.step, 3)?;
         let label = self.tm(label, 0)?;
         let children = self.tm(children, 0)?;
         Some(iwf_ih(&sig, motive_level, &motive, &step, &label, &children))
@@ -1196,12 +1203,12 @@ mod tests {
         let nat_clo = arena.ty(TyClo::new(Env::empty(), nat()));
         let zero_clo = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let synth = Val::Pair {
-            ann: PairAnn::Synthesized(arena.sig_ann(heather_kernel::value::SigAnn {
+            ann: Some(arena.pair_ann(PairAnn::Synthesized(heather_kernel::value::SigAnn {
                 fst_level: Level::Zero,
                 snd_level: Level::Zero,
                 fst_ty: nat_clo,
                 snd_ty: nat_clo,
-            })),
+            }))),
             fst: zero_clo,
             snd: zero_clo,
         };

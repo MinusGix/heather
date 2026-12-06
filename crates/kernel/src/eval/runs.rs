@@ -46,9 +46,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         tail: &'v TmClo<'v>,
         e: &Elim<'v>,
     ) -> Res<Work<'v>> {
-        let Elim::ElimNat { step, .. } = e else {
+        let Elim::ElimNat(en) = e else {
             unreachable!("fold_run is given a Nat eliminator")
         };
+        let step = en.step;
         let class = self.classify_step(step)?;
         self.fold_by_class(head, program, tail, e, &class)
     }
@@ -65,9 +66,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         e: &Elim<'v>,
         class: &FoldClass,
     ) -> Res<Work<'v>> {
-        let Elim::ElimNat { step, .. } = e else {
+        let Elim::ElimNat(en) = e else {
             unreachable!("fold_by_class is given a Nat eliminator")
         };
+        let step = en.step;
         let work = match class {
             // Not a `Nat` algebra — which is what every fold over a *width*
             // is, its step returning a function. The bit-transducer class
@@ -100,7 +102,8 @@ impl<'a, 'v> Eval<'a, 'v> {
         tree: &AffineTree,
         uniform: bool,
     ) -> Res<Option<Work<'v>>> {
-        let Elim::ElimNat { step, motive, .. } = e else { unreachable!() };
+        let Elim::ElimNat(en) = e else { unreachable!() };
+        let (step, motive) = (en.step, en.motive);
         let fold_at_tail = self.arena.tm(TmClo::elim(tail, self.arena.elim_cell(e.clone())));
         // What the iterate is applied to, its type's index, and how many
         // times the tree is applied.
@@ -108,7 +111,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             (fold_at_tail, tail, Some(Rc::clone(program)))
         } else {
             let (_, rest) = ContextProgram::uncons(program);
-            let inner = self.drive(Work::Apply2(*step, tail, fold_at_tail))?;
+            let inner = self.drive(Work::Apply2(step, tail, fold_at_tail))?;
             (self.vclo(inner), self.vclo(self.arena.val(Val::Succ(tail))), rest)
         };
         let Some(count) = count else {
@@ -193,12 +196,12 @@ impl<'a, 'v> Eval<'a, 'v> {
                     return Ok(None);
                 };
                 self.vclo(self.arena.val(Val::Pair {
-                    ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+                    ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty,
                         snd_ty,
-                    })),
+                    }))),
                     fst: fst_v,
                     snd: snd_v,
                 }))
@@ -221,14 +224,13 @@ impl<'a, 'v> Eval<'a, 'v> {
             let VTy::Sigma { fst_level, snd_level, fst, snd } = &*ty else { return Ok(None) };
             let (fst_level, snd_level, fst_ty, snd_ty) =
                 (fst_level.clone(), snd_level.clone(), *fst, *snd);
-            let fst_elim = Elim::Fst {
-                ann: Some(SigAnn {
-                    fst_level: fst_level.clone(),
-                    snd_level: snd_level.clone(),
-                    fst_ty,
-                    snd_ty,
-                }),
-            };
+            let sig = Some(self.arena.sig_ann(SigAnn {
+                fst_level,
+                snd_level,
+                fst_ty,
+                snd_ty,
+            }));
+            let fst_elim = Elim::Fst { ann: sig };
             let next_ty = match step {
                 Proj::Fst => self.force_ty(fst_ty)?,
                 Proj::Snd => {
@@ -238,9 +240,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             };
             let elim = match step {
                 Proj::Fst => fst_elim,
-                Proj::Snd => Elim::Snd {
-                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
-                },
+                Proj::Snd => Elim::Snd { ann: sig },
             };
             cur = self.arena.tm(TmClo::elim(cur, self.arena.elim_cell(elim)));
             ty = self.delta_whnf_ty(next_ty)?;

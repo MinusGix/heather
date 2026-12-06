@@ -290,8 +290,8 @@ impl<'a, 'v> Eval<'a, 'v> {
             elims.push(match elim {
                 Elim::Fst { .. } => ReadElim::Proj(Proj::Fst),
                 Elim::Snd { .. } => ReadElim::Proj(Proj::Snd),
-                Elim::ElimNat { base, step, .. } => {
-                    let (base, step) = (*base, *step);
+                Elim::ElimNat(en) => {
+                    let (base, step) = (en.base, en.step);
                     let class = self.classify_step(step)?;
                     let FoldClass::Affine { tree, uniform } = &*class else { return Ok(None) };
                     let b = self.force(base)?;
@@ -542,7 +542,8 @@ impl<'a, 'v> Eval<'a, 'v> {
             // `(q, r)`, innermost fold first.
             let mut acc: (Increment, Increment) = (Some(ContextProgram::run((), ONE)), None);
             for elim in rest {
-                let Elim::ElimNat { base, step: inner, .. } = elim else { return Ok(None) };
+                let Elim::ElimNat(en) = elim else { return Ok(None) };
+                let (base, inner) = (en.base, en.step);
                 let class = self.classify_step(inner)?;
                 let FoldClass::Affine { tree: AffineTree::Leaf { inc, path }, uniform: true } =
                     &*class
@@ -784,12 +785,12 @@ impl<'a, 'v> Eval<'a, 'v> {
             _ => return Ok(None),
         };
         let inner = self.vclo(self.arena.val(Val::Pair {
-            ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+            ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                 fst_level: at.level.clone(),
                 snd_level: at.level.clone(),
                 fst_ty: at.elem,
                 snd_ty: self.arena.ty_vec(at.level.clone(), at.elem, pred),
-            })),
+            }))),
             fst: if bit { bt.one } else { bt.zero },
             snd: tail,
         }));
@@ -818,12 +819,12 @@ impl<'a, 'v> Eval<'a, 'v> {
     fn dummy_app(&self, arg: &'v TmClo<'v>) -> Elim<'v> {
         let nat = self.arena.ty(TyClo::new(Env::empty(), Rc::new(Type::Nat)));
         Elim::App {
-            ann: Some(PiAnn {
+            ann: Some(self.arena.pi_ann(PiAnn {
                 dom_level: Level::Zero,
                 cod_level: Level::Zero,
                 dom: nat,
                 cod: nat,
-            }),
+            })),
             arg,
         }
     }
@@ -858,11 +859,11 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// `Vec` at a canonical length whnfs to a Σ, so asking the whnf is not
     /// enough — and a record's Σ must not be mistaken for one.
     fn vec_view(&mut self, ty: &'v TyClo<'v>) -> Res<Option<VecAt<'v>>> {
-        let found = match ty {
-            TyClo::Vec { level, elem, len, .. } => {
-                Some(((*level).clone(), *elem as &'v TyClo<'v>, *len))
+        let found = match ty.view() {
+            crate::value::TyCloView::Vec { level, elem, len } => {
+                Some((level.clone(), elem, len))
             }
-            TyClo::Syn { env, body, .. } => match &**body {
+            crate::value::TyCloView::Syn { env, body } => match &**body {
                 Type::Vec { level, elem, len } => Some((
                     level.clone(),
                     self.arena.ty(TyClo::new(*env, Rc::clone(elem))),
@@ -870,19 +871,19 @@ impl<'a, 'v> Eval<'a, 'v> {
                 )),
                 _ => None,
             },
-            TyClo::Val(v) => match &**v {
+            crate::value::TyCloView::Val(v) => match &*v {
                 VTy::Vec { level, elem, len } => {
                     Some((level.clone(), *elem, self.vclo(*len)))
                 }
                 _ => None,
             },
-            TyClo::El { level, tm, .. } => {
+            crate::value::TyCloView::El { level, tm } => {
                 let v = self.force(tm)?;
                 let v = self.delta_whnf(v)?;
                 match &*v {
                     Val::TmVec { level: l, elem, len } => Some((
                         l.clone(),
-                        self.arena.ty_el((*level).clone(), elem),
+                        self.arena.ty_el(level.clone(), elem),
                         *len,
                     )),
                     _ => None,
@@ -917,13 +918,13 @@ impl<'a, 'v> Eval<'a, 'v> {
         // unforced `Vec` closure `Eval::vec_ty` built, over the same
         // element type. Recognizing it here is what keeps a vector reached
         // through an already-forced annotation from being read as a record.
-        if let TyClo::Vec { level: l, elem, len: pred, .. } = snd {
-            if std::ptr::eq(*elem, fst) {
+        if let crate::value::TyCloView::Vec { level: l, elem, len: pred } = snd.view() {
+            if std::ptr::eq(elem, fst) {
                 let len = self.vclo(self.arena.val(Val::Succ(pred)));
                 return Ok(Some(VecAt {
                     slot: Vec::new(),
                     outer: ty,
-                    level: (*l).clone(),
+                    level: l.clone(),
                     elem: fst,
                     len,
                 }));
@@ -981,12 +982,12 @@ impl<'a, 'v> Eval<'a, 'v> {
             }
         };
         Ok(Some(self.vclo(self.arena.val(Val::Pair {
-            ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+            ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                 fst_level,
                 snd_level,
                 fst_ty: fst,
                 snd_ty: snd,
-            })),
+            }))),
             fst: head,
             snd: tail,
         }))))
@@ -1031,14 +1032,13 @@ impl<'a, 'v> Eval<'a, 'v> {
             let VTy::Sigma { fst_level, snd_level, fst, snd } = &*w else { return Ok(None) };
             let (fst_level, snd_level, fst_ty, snd_ty) =
                 (fst_level.clone(), snd_level.clone(), *fst, *snd);
-            let fst_elim = Elim::Fst {
-                ann: Some(SigAnn {
-                    fst_level: fst_level.clone(),
-                    snd_level: snd_level.clone(),
-                    fst_ty,
-                    snd_ty,
-                }),
-            };
+            let sig = Some(self.arena.sig_ann(SigAnn {
+                fst_level,
+                snd_level,
+                fst_ty,
+                snd_ty,
+            }));
+            let fst_elim = Elim::Fst { ann: sig };
             let next_ty = match step {
                 Proj::Fst => fst_ty,
                 Proj::Snd => {
@@ -1049,9 +1049,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             };
             let elim = match step {
                 Proj::Fst => fst_elim,
-                Proj::Snd => Elim::Snd {
-                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
-                },
+                Proj::Snd => Elim::Snd { ann: sig },
             };
             cur = self.arena.tm(TmClo::elim(cur, self.arena.elim_cell(elim)));
             ty = next_ty;
@@ -1164,12 +1162,12 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let rest = self.arena.ty(TyClo::val(rest));
                 let Some(tail) = self.enum_value(rest, b)? else { return Ok(None) };
                 Some(self.vclo(self.arena.val(Val::Pair {
-                    ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
+                    ann: Some(self.arena.pair_ann(PairAnn::Synthesized(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty,
                         snd_ty,
-                    })),
+                    }))),
                     fst: head,
                     snd: tail,
                 })))
@@ -1292,9 +1290,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         tail: &'v TmClo<'v>,
         e: &Elim<'v>,
     ) -> Res<Option<Work<'v>>> {
-        let Elim::ElimNat { motive, step, .. } = e else {
+        let Elim::ElimNat(en) = e else {
             unreachable!("fold_transduce is given a Nat eliminator")
         };
+        let (motive, step) = (en.motive, en.step);
         // A fold whose motive is written `Nat` has no vector to read and
         // none to produce, whatever its step does: it is an ordinary `Nat`
         // fold that `probe.rs` has just declined, and the memo lookup below
@@ -1313,34 +1312,34 @@ impl<'a, 'v> Eval<'a, 'v> {
         if class.modes.is_empty() {
             return self.fire_transducer(program, tail, e, &class, &[]);
         }
-        Ok(Some(Work::Val(self.arena.val(Val::BitFold {
+        Ok(Some(Work::Val(self.arena.val(Val::BitFold(Box::new(crate::value::BitFoldVal {
             program: Rc::clone(program),
             tail,
             elim: self.arena.elim_cell(e.clone()),
             class,
             apps: Rc::new(Vec::new()),
-        }))))
+        }))))))
     }
 
     /// One application of a waiting fold: collect it, and fire at arity.
     #[inline(never)]
     pub(super) fn bit_fold_app(&mut self, head: &'v Val<'v>, e: Elim<'v>) -> Res<Work<'v>> {
-        let Val::BitFold { program, tail, elim, class, apps } = &*head else {
+        let Val::BitFold(bf) = &*head else {
             unreachable!("bit_fold_app is given a waiting fold")
         };
-        let mut collected = (**apps).clone();
+        let mut collected = (*bf.apps).clone();
         collected.push(self.arena.elim_cell(e));
-        if collected.len() < class.modes.len() {
-            return Ok(Work::Val(self.arena.val(Val::BitFold {
-                program: Rc::clone(program),
-                tail,
-                elim: *elim,
-                class: Rc::clone(class),
+        if collected.len() < bf.class.modes.len() {
+            return Ok(Work::Val(self.arena.val(Val::BitFold(Box::new(crate::value::BitFoldVal {
+                program: Rc::clone(&bf.program),
+                tail: bf.tail,
+                elim: bf.elim,
+                class: Rc::clone(&bf.class),
                 apps: Rc::new(collected),
-            })));
+            })))));
         }
         let (program, tail, elim, class) =
-            (Rc::clone(program), *tail, *elim, Rc::clone(class));
+            (Rc::clone(&bf.program), bf.tail, bf.elim, Rc::clone(&bf.class));
         if let Some(work) = self.fire_transducer(&program, tail, &elim, &class, &collected)? {
             return Ok(work);
         }
@@ -1348,10 +1347,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         // read back. Take the ordinary outer step and replay the
         // applications on its result: exactly the path this value stood in
         // for, and the one a fold that never classified takes.
-        let Elim::ElimNat { step, .. } = &*elim else {
+        let Elim::ElimNat(en) = &*elim else {
             unreachable!("a waiting fold stores a Nat eliminator")
         };
-        let step = *step;
+        let step = en.step;
         let pred = Val::nat_run_pred(self.arena, &program, tail);
         let ih = self.arena.tm(TmClo::elim(pred, elim));
         for app in collected.iter().rev() {
@@ -1374,8 +1373,8 @@ impl<'a, 'v> Eval<'a, 'v> {
         class: &Rc<Transducer>,
         apps: &[&'v Elim<'v>],
     ) -> Res<Option<Work<'v>>> {
-        let Elim::ElimNat { motive, .. } = e else { unreachable!() };
-        let motive = *motive;
+        let Elim::ElimNat(en) = e else { unreachable!() };
+        let motive = en.motive;
         // -- how many bits this run holds, and what is left over
         let cap = u64::from(BIT_RUN_WIDTH_CAP);
         let (width, residual) = match ContextProgram::repetition_count_up_to(program, cap) {
@@ -1558,7 +1557,8 @@ impl<'a, 'v> Eval<'a, 'v> {
                 }
                 ArgMode::Carried => carried_end.unwrap_or(args[j]),
             };
-            residual_apps.push(self.arena.elim_cell(Elim::App { ann: Some(PiAnn { dom_level, cod_level, dom, cod }), arg }));
+            let ann = Some(self.arena.pi_ann(PiAnn { dom_level, cod_level, dom, cod }));
+            residual_apps.push(self.arena.elim_cell(Elim::App { ann, arg }));
             cur = self.apply_ty(cod, &[arg])?;
             cur = self.delta_whnf_ty(cur)?;
         }
@@ -1581,14 +1581,14 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let Some(run_tail) = self.slot_thunk(cod_at_tail, &slot, folded)? else {
                     return Ok(None);
                 };
-                let run = self.vclo(self.arena.val(Val::BitRun {
+                let run = self.vclo(self.arena.val(self.arena.bit_run(crate::value::BitRunVal {
                     level: at.level.clone(),
                     ty: bt,
                     width,
                     bits: produced,
                     tail_len: at.len,
                     tail: run_tail,
-                }));
+                })));
                 let full = self.vclo(self.arena.val(Val::NatRun {
                     program: Rc::clone(program),
                     tail,
@@ -1685,23 +1685,23 @@ impl<'a, 'v> Eval<'a, 'v> {
         let mut cur = value;
         while taken < width {
             let next = match &*cur {
-                Val::BitRun { level, ty, width: held, bits: word, tail_len, tail } => {
-                    let take = (*held).min(width - taken);
-                    bits |= (word & mask(take)) << taken;
+                Val::BitRun(br) => {
+                    let take = br.width.min(width - taken);
+                    bits |= (br.bits & mask(take)) << taken;
                     taken += take;
-                    if take == *held {
-                        let tail = *tail;
+                    if take == br.width {
+                        let tail = br.tail;
                         let forced = self.force(tail)?;
                         self.delta_whnf(forced)?
                     } else {
-                        self.arena.val(Val::BitRun {
-                            level: level.clone(),
-                            ty,
-                            width: held - take,
-                            bits: word >> take,
-                            tail_len: *tail_len,
-                            tail: *tail,
-                        })
+                        self.arena.val(self.arena.bit_run(crate::value::BitRunVal {
+                            level: br.level.clone(),
+                            ty: br.ty,
+                            width: br.width - take,
+                            bits: br.bits >> take,
+                            tail_len: br.tail_len,
+                            tail: br.tail,
+                        }))
                     }
                 }
                 Val::Pair { fst, snd, .. } => {
@@ -2160,12 +2160,12 @@ mod tests {
         args: &[Rc<Term>],
     ) -> &'v Val<'v> {
         let mut ev = Eval::new(FUEL, Defs::opaque(), CtxBase::Nil, arena);
-        let elim = Elim::ElimNat {
+        let elim = arena.elim_nat(crate::value::ElimNatElim {
             level: Level::Zero,
             motive: arena.ty(TyClo::new(Env::empty(), motive_ty)),
             base: arena.tm(TmClo::syn(Env::empty(), base)),
             step: arena.tm(TmClo::syn(Env::empty(), step)),
-        };
+        });
         let zero = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let scrut = arena.val(match std::num::NonZeroU64::new(width) {
             None => Val::Zero,
@@ -2175,12 +2175,12 @@ mod tests {
         for arg in args {
             let a = arena.tm(TmClo::syn(Env::empty(), Rc::clone(arg)));
             let app = Elim::App {
-                ann: Some(PiAnn {
+                ann: Some(arena.pi_ann(PiAnn {
                     dom_level: Level::Zero,
                     cod_level: Level::Zero,
                     dom: dummy_ty(arena),
                     cod: dummy_ty(arena),
-                }),
+                })),
                 arg: a,
             };
             v = ev.elim(v, app).expect("fuel");
@@ -2196,7 +2196,7 @@ mod tests {
             .expect("fuel")
             .expect("a record");
         match &*inner {
-            Val::BitRun { width, bits, .. } => (*width, *bits),
+            Val::BitRun(br) => (br.width, br.bits),
             other => panic!("not a run: {other:?}"),
         }
     }
@@ -2571,12 +2571,12 @@ mod tests {
         let v = fold(&arena, nat_state_motive(bool_ty()), nat_state_base(), of_nat_step(false), 70, &[big]);
         let mut ev = Eval::new(FUEL, Defs::opaque(), CtxBase::Nil, &arena);
         let inner = ev.slot_of(&[Proj::Snd, Proj::Fst], v).expect("fuel").expect("a record");
-        let Val::BitRun { width, bits, tail, .. } = &*inner else { panic!("not a run: {inner:?}") };
-        assert_eq!((*width, *bits), (64, 0xfedc_ba98_7654_3210));
-        let rest = ev.force(tail).expect("fuel");
+        let Val::BitRun(br) = &*inner else { panic!("not a run: {inner:?}") };
+        assert_eq!((br.width, br.bits), (64, 0xfedc_ba98_7654_3210));
+        let rest = ev.force(br.tail).expect("fuel");
         let rest = ev.delta_whnf(rest).expect("fuel");
-        let Val::BitRun { width, bits, .. } = &*rest else { panic!("not a run: {rest:?}") };
-        assert_eq!((*width, *bits), (6, 0b10_1101));
+        let Val::BitRun(br2) = &*rest else { panic!("not a run: {rest:?}") };
+        assert_eq!((br2.width, br2.bits), (6, 0b10_1101));
     }
 
     #[test]

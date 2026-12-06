@@ -1,0 +1,27 @@
+// A filter that allocates its own buffer (issues/owned-io-fresh-buffers.md,
+// Stage 5): `List::replicate(0u8, 4096)` is a fresh block the lowering
+// bumps out of an arena the ELF reserves (zero filled, `--arena <bytes>`).
+//
+//     heather compile-owned fresh.hthr echo_fresh --elf echo_fresh
+//     printf 'hello' | ./echo_fresh
+//
+// The certificate states the whole process from the start code: where the
+// run is done, the process exits with its answer, or stops spent (exit
+// 139) where the stack's room or the arena runs out (`StartRunsDone`).
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import owned;
+import io;
+import linux_world;
+
+// One read of at most 4096 bytes into a fresh buffer, written back out.
+// Status 7 when the input is empty.
+owned fn echo_fresh(w: &mut io::World) → u64 {
+    let mut buf: List<u8> = List::replicate(0u8, 4096);
+    let k: u64 = io::read(&mut w, 0, &mut buf, 4096);
+    let _ = io::write(&mut w, 1, buf, k);
+    if k == 0 { io::exit(&mut w, 7) } else { io::exit(&mut w, 0) }
+}

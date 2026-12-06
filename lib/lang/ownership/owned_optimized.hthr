@@ -104,6 +104,14 @@ theorem replay_runs_same(table: List<Rule>, p, q: Program, plans: List<RoutinePl
          routines_sim_len(p.routines, x.witness, sim)⟩)
 }
 
+// The placed program replayed (`owned_plans::placed_replayed`) runs as the
+// placed one: the certificate of an allocating function states this of its
+// program, which it lowers at the arena.
+theorem placed_replayed_runs_same(p: Program, merge: Bool, plans: List<RoutinePlan>, q: Program,
+    h: placed_replayed(Some(p), merge, plans) = Some(q)): RunsSame(p, q) {
+    runs_same_trans(p, owned_base(p, merge), q, base_runs_same(p, merge), replay_runs_same(owned_rules(), owned_base(p, merge), q, plans, h))
+}
+
 // ---------------------------------------------------------------------------
 // The composed theorem at a program that runs as the placed one
 

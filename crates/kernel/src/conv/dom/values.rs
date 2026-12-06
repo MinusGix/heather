@@ -343,7 +343,7 @@ mod tests {
         let base = || arena.tm(TmClo::syn(rho, Rc::new(Term::Zero)));
         let step = || arena.tm(TmClo::syn(rho, Rc::new(Term::Var(LocalVar(1)))));
         let fold = |head, level, motive, base, step| TmC::here(&env, arena.tm(TmClo::elim(
-            head, arena.elim_cell(Elim::ElimNat { level, motive, base, step }),
+            head, arena.elim_cell(arena.elim_nat(value::ElimNatElim { level, motive, base, step })),
         )));
         let a = fold(head(), Level::Zero, motive(), base(), step());
         let b = fold(head(), Level::Zero, motive(), base(), step());
@@ -653,11 +653,11 @@ fn apply_ty_clo<'v>(
     if args.is_empty() {
         return c;
     }
-    match c {
-        TyClo::Syn { env, body, .. } => {
+    match c.as_syn() {
+        Some((env, body)) => {
             arena.ty(TyClo::new(env.extend(arena, args), Rc::clone(body)))
         }
-        _ => c,
+        None => c,
     }
 }
 
@@ -669,11 +669,11 @@ fn apply_tm_clo<'v>(
     if args.is_empty() {
         return c;
     }
-    match c {
-        TmClo::Syn { env, body, .. } => {
+    match c.as_syn() {
+        Some((env, body)) => {
             arena.tm(TmClo::syn(env.extend(arena, args), Rc::clone(body)))
         }
-        _ => c,
+        None => c,
     }
 }
 
@@ -689,11 +689,11 @@ fn weaken_ty_clo<'v>(
     if by == 0 {
         return c;
     }
-    match c {
-        TyClo::Syn { env, body, .. } => {
+    match c.as_syn() {
+        Some((env, body)) => {
             arena.ty(TyClo::new(*env, Rc::new(body.shift_local(by))))
         }
-        _ => c,
+        None => c,
     }
 }
 
@@ -705,11 +705,11 @@ fn weaken_tm_clo<'v>(
     if by == 0 {
         return c;
     }
-    match c {
-        TmClo::Syn { env, body, .. } => {
+    match c.as_syn() {
+        Some((env, body)) => {
             arena.tm(TmClo::syn(*env, Rc::new(body.shift_local(by))))
         }
-        _ => c,
+        None => c,
     }
 }
 
@@ -743,7 +743,7 @@ fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
     }
     let stop = sat.saturating_sub(pending).min(glen(env));
     if stop > c.home {
-        if let TyClo::Syn { env: cenv, body, .. } = clo {
+        if let Some((cenv, body)) = clo.as_syn() {
             clo = env.arena.ty(TyClo::new(
                 extend_vars(env.arena, *cenv, c.home, stop),
                 Rc::clone(body),
@@ -763,7 +763,7 @@ fn open_tm<'v>(env: &Env<'v>, c: &TmC<'v>, pending: u32) -> &'v TmClo<'v> {
     }
     let stop = sat.saturating_sub(pending).min(glen(env));
     if stop > c.home {
-        if let TmClo::Syn { env: cenv, body, .. } = clo {
+        if let Some((cenv, body)) = clo.as_syn() {
             clo = env.arena.tm(TmClo::syn(
                 extend_vars(env.arena, *cenv, c.home, stop),
                 Rc::clone(body),
@@ -837,8 +837,8 @@ fn spine_head<'v>(arena: &'v ValueArena<'v>, n: &VNeutral<'v>) -> &'v Val<'v> {
             _ => {}
         }
     }
-    let unfold = match n.unfold {
-        Some(TmClo::Elim { head, .. }) => Some(*head),
+    let unfold = match n.unfold.map(TmClo::view) {
+        Some(value::TmCloView::Elim { head, .. }) => Some(head),
         _ => None,
     };
     arena.val(Val::Neutral(arena.neutral(VNeutral {
@@ -872,7 +872,7 @@ fn tm_identity<'v>(
             // Ordinary closed computations retain the normal fuel/depth
             // path. Look through captures only for a branch with pending
             // binders or for an explicitly suspended elimination.
-            || (a.sat > a.home || matches!((a.clo, b.clo), (TmClo::Elim { .. }, TmClo::Elim { .. })))
+            || (a.sat > a.home || matches!((a.clo.view(), b.clo.view()), (value::TmCloView::Elim { .. }, value::TmCloView::Elim { .. })))
                 && clo_identity(arena, a.clo, b.clo, a.sat - a.home, &mut 64, memo))
 }
 
@@ -948,8 +948,8 @@ fn clo_identity<'v>(
             && let value::Lookup::Bound(y) = rho.lookup(arena, v.0)
         { return clo_identity(arena, a, y, 0, budget, memo); }
     }
-    match (a, b) {
-        (TmClo::Syn { env: e1, body: b1, .. }, TmClo::Syn { env: e2, body: b2, .. }) => {
+    match (a.view(), b.view()) {
+        (value::TmCloView::Syn { env: e1, body: b1 }, value::TmCloView::Syn { env: e2, body: b2 }) => {
             (Rc::ptr_eq(b1, b2) || memo.eq_with(b1, b2))
                 && (value::Env::ptr_eq(e1, e2) || match &**b1 {
                     Term::Var(v) if v.0 < pending => true,
@@ -970,7 +970,7 @@ fn clo_identity<'v>(
                     }
                 })
         }
-        (TmClo::Val(v1), TmClo::Val(v2)) if pending == 0 => Val::ptr_eq(v1, v2) || match (&**v1, &**v2) {
+        (value::TmCloView::Val(v1), value::TmCloView::Val(v2)) if pending == 0 => Val::ptr_eq(v1, v2) || match (&*v1, &*v2) {
             (Val::Zero, Val::Zero) => true,
             (Val::NatRun { program: p1, tail: t1 }, Val::NatRun { program: p2, tail: t2 }) => {
                 value::program::ContextProgram::equivalent_fast(p1, p2)
@@ -978,12 +978,13 @@ fn clo_identity<'v>(
             }
             _ => false,
         },
-        (TmClo::Elim { head: h1, elim: e1, .. }, TmClo::Elim { head: h2, elim: e2, .. }) if pending == 0 => {
-            clo_identity(arena, h1, h2, 0, budget, memo) && (std::ptr::eq::<Elim<'v>>(*e1, *e2) || match (&**e1, &**e2) {
-                (Elim::ElimNat { level: l1, motive: m1, base: z1, step: s1 },
-                 Elim::ElimNat { level: l2, motive: m2, base: z2, step: s2 }) => {
-                    l1 == l2 && ty_clo_identity(arena, m1, m2, 1, budget, memo)
-                        && clo_identity(arena, z1, z2, 0, budget, memo) && clo_identity(arena, s1, s2, 2, budget, memo)
+        (value::TmCloView::Elim { head: h1, elim: e1 }, value::TmCloView::Elim { head: h2, elim: e2 }) if pending == 0 => {
+            clo_identity(arena, h1, h2, 0, budget, memo) && (std::ptr::eq::<Elim<'v>>(e1, e2) || match (&*e1, &*e2) {
+                (Elim::ElimNat(e1), Elim::ElimNat(e2)) => {
+                    std::ptr::eq(*e1, *e2) || (e1.level == e2.level
+                        && ty_clo_identity(arena, e1.motive, e2.motive, 1, budget, memo)
+                        && clo_identity(arena, e1.base, e2.base, 0, budget, memo)
+                        && clo_identity(arena, e1.step, e2.step, 2, budget, memo))
                 }
                 _ => false,
             })
@@ -1211,11 +1212,11 @@ impl<'v> Dom<'v> for Values {
     /// its pending binders resolved against `env`, exactly as a forcing
     /// would — so the children are read **here**, where the vector is.
     fn vec_former(_cv: &Conv<'v, Self>, env: &Env<'v>, t: &TyC<'v>) -> Option<(Level, TyC<'v>, TmC<'v>)> {
-        match open_ty(env, t, 0) {
-            TyClo::Vec { level, elem, len, .. } => {
-                Some(((*level).clone(), TyC::here(env, elem), TmC::here(env, len)))
+        match open_ty(env, t, 0).view() {
+            value::TyCloView::Vec { level, elem, len } => {
+                Some((level.clone(), TyC::here(env, elem), TmC::here(env, len)))
             }
-            TyClo::Syn { env: e, body, .. } => match &**body {
+            value::TyCloView::Syn { env: e, body } => match &**body {
                 Type::Vec { level, elem, len } => Some((
                     level.clone(),
                     TyC::here(env, env.arena.ty(TyClo::new(e.clone(), Rc::clone(elem)))),
@@ -1417,24 +1418,24 @@ impl<'v> Dom<'v> for Values {
             Val::Refl { tm, .. } => TmView::Refl { tm: TmC::here(env, *tm) },
             Val::Inl { val, .. } => TmView::Inl { val: TmC::here(env, *val) },
             Val::Inr { val, .. } => TmView::Inr { val: TmC::here(env, *val) },
-            Val::Sup { label, children, .. } => TmView::Sup {
-                label: TmC::here(env, *label),
-                children: TmC::here(env, *children),
+            Val::Sup(s) => TmView::Sup {
+                label: TmC::here(env, s.label),
+                children: TmC::here(env, s.children),
             },
-            Val::Supf { label, children, .. } => TmView::Supf {
-                label: TmC::here(env, *label),
-                children: TmC::here(env, *children),
+            Val::Supf(s) => TmView::Supf {
+                label: TmC::here(env, s.label),
+                children: TmC::here(env, s.children),
             },
             Val::Supi { label, children, .. } => TmView::Supi {
                 label: TmC::here(env, *label),
                 children: TmC::here(env, *children),
             },
-            Val::Corec { sig, coalg, seed, .. } => TmView::Corec {
-                sig: m_sig_view(env, sig),
-                carrier_level: &coalg.carrier_level,
-                carrier: TyC::under(env, coalg.carrier, 1),
-                step: TmC::under(env, coalg.step, 2),
-                seed: TmC::here(env, *seed),
+            Val::Corec(c) => TmView::Corec {
+                sig: m_sig_view(env, &c.sig),
+                carrier_level: &c.coalg.carrier_level,
+                carrier: TyC::under(env, c.coalg.carrier, 1),
+                step: TmC::under(env, c.coalg.step, 2),
+                seed: TmC::here(env, c.seed),
             },
             Val::BoxTy(t) => TmView::BoxTy(t),
             Val::BoxTm(t) => TmView::BoxTm(t),
@@ -1623,11 +1624,11 @@ impl<'v> Dom<'v> for Values {
     // -- local substitutions ------------------------------------------------
 
     fn subst_len(d: &VSubst<'v>) -> usize {
-        d.terms.len()
+        d.terms().len()
     }
 
     fn subst_term(env: &Env<'v>, d: &VSubst<'v>, k: usize) -> TmC<'v> {
-        TmC::value(env, d.terms[k])
+        TmC::value(env, d.terms()[k])
     }
 
     /// `VTail`'s coarser test: a weakening's source length is dropped,
@@ -1636,7 +1637,7 @@ impl<'v> Dom<'v> for Values {
     /// sides of a comparison share. The empty tail
     /// has nothing to drop (`term.rs`, `LocalSubst`).
     fn subst_tails_agree(a: &VSubst<'v>, b: &VSubst<'v>) -> bool {
-        a.tail == b.tail
+        a.tail() == b.tail()
     }
 
     /// `T[δ|ₖ]` — the target-context entry type read under the first `k`
@@ -1651,7 +1652,7 @@ impl<'v> Dom<'v> for Values {
         t: &Rc<Type>,
     ) -> R<TyC<'v>> {
         let mut e = value::Env::empty();
-        for v in &d.terms[..k] {
+        for v in &d.terms()[..k] {
             let value = env.arena.tm(TmClo::val(*v));
             e = e.push(env.arena, value);
         }
@@ -1686,7 +1687,7 @@ impl<'v> Dom<'v> for Values {
     fn code_ty(env: &Env<'v>, ctx: &LocalCtx, level: &Level) -> TyC<'v> {
         TyC::value(
             env,
-            env.arena.vty(VTy::CodeTy { ctx: ctx.clone(), level: level.clone() }),
+            env.arena.vty(VTy::CodeTy { ctx: Box::new(ctx.clone()), level: level.clone() }),
         )
     }
 
@@ -1694,7 +1695,7 @@ impl<'v> Dom<'v> for Values {
         TyC::value(
             env,
             env.arena.vty(VTy::CodeTm {
-                ctx: ctx.clone(),
+                ctx: Box::new(ctx.clone()),
                 ty: Rc::clone(ty),
                 level: level.clone(),
             }),
@@ -1915,14 +1916,14 @@ impl<'v> Dom<'v> for Values {
         };
         Ok(TmC::value(
             env,
-            env.arena.val(Val::Sup {
+            env.arena.val(env.arena.sup(value::SupVal {
                 shape_level: shape_level.clone(),
                 pos_level: pos_level.clone(),
                 shape_ty: *shape,
                 pos_ty: *pos,
                 label: open_tm(env, label, 0),
                 children: open_tm(env, children, 0),
-            }),
+            })),
         ))
     }
 
@@ -2020,8 +2021,8 @@ impl<'v> Dom<'v> for Values {
         // own output (`Eval::vec_ty`): the tail is the *unforced* `Vec` at
         // the predecessor length over the very element closure the head
         // projects. No definition and no spelling is consulted.
-        let TyClo::Vec { elem, .. } = snd_ty.clo else { return Ok(None) };
-        if !std::ptr::eq(*elem, fst_ty.clo) {
+        let value::TyCloView::Vec { elem, .. } = snd_ty.clo.view() else { return Ok(None) };
+        if !std::ptr::eq(elem, fst_ty.clo) {
             return Ok(None);
         }
         // At least one side must already be canonical — then the *other*
@@ -2035,7 +2036,7 @@ impl<'v> Dom<'v> for Values {
         {
             return Ok(None);
         }
-        let (elem, tail_ty) = (*elem, snd_ty.clo);
+        let (elem, tail_ty) = (elem, snd_ty.clo);
         let (a, b) = (*a, *b);
         let level = snd_level.clone();
         let Some(prefix) =
@@ -2068,12 +2069,12 @@ impl<'v> Dom<'v> for Values {
         arg: &TmC<'v>,
     ) -> R<TmC<'v>> {
         let e = Elim::App {
-            ann: Some(PiAnn {
+            ann: Some(env.arena.pi_ann(PiAnn {
                 dom_level: dom_level.clone(),
                 cod_level: cod_level.clone(),
                 dom: open_ty(env, dom, 0),
                 cod: open_ty(env, cod, 1),
-            }),
+            })),
             arg: open_tm(env, arg, 0),
         };
         let f = open_tm(env, fun, 0);
@@ -2143,12 +2144,12 @@ impl<'v> Dom<'v> for Values {
         cod: &TyC<'v>,
     ) -> R<(TmC<'v>, TmC<'v>)> {
         let e = Elim::App {
-            ann: Some(PiAnn {
+            ann: Some(inner.arena.pi_ann(PiAnn {
                 dom_level: dom_level.clone(),
                 cod_level: cod_level.clone(),
                 dom: open_ty(outer, dom, 0),
                 cod: open_ty(outer, cod, 1),
-            }),
+            })),
             arg: inner.arena.var(LocalLevel::fresh(glen(outer))),
         };
         let (a, b) = (*a, *b);
@@ -2170,7 +2171,7 @@ impl<'v> Dom<'v> for Values {
     ) -> R<(TmC<'v>, TmC<'v>)> {
         let o = Outer { arena: inner.arena, univs: num_vars, globals: 0 };
         let (a, b) = (value::shift::val(a, o), value::shift::val(b, o));
-        let levels: Vec<Level> = (0..num_vars).rev().map(rec::lvar).collect();
+        let levels: Box<[Level]> = (0..num_vars).rev().map(rec::lvar).collect::<Vec<_>>().into_boxed_slice();
         let e = Elim::UApp { levels };
         let (x, y) = run(cv, inner, |ev| {
             let x = ev.elim(a, e.clone())?;
@@ -2524,10 +2525,11 @@ fn proj_elim<'v>(
 ) -> Elim<'v> {
     let (fl, sl) = (fst_level.clone(), snd_level.clone());
     let (ft, st) = (open_ty(env, fst_ty, 0), open_ty(env, snd_ty, 1));
+    let ann = Some(env.arena.sig_ann(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }));
     if first {
-        Elim::Fst { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
+        Elim::Fst { ann }
     } else {
-        Elim::Snd { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
+        Elim::Snd { ann }
     }
 }
 
@@ -2592,12 +2594,12 @@ fn view_neutral<'a, 'v>(env: &Env<'v>, n: &'a VNeutral<'v>) -> TmView<'a, 'v, Va
             levels: ann.as_ref().map(|a| (&a.fst_level, &a.snd_level)),
             pair: head,
         },
-        Elim::ElimNat { level, motive, base, step } => TmView::ElimNat {
-            level,
-            motive: TyC::under(env, *motive, 1),
-            base: TmC::here(env, *base),
+        Elim::ElimNat(en) => TmView::ElimNat {
+            level: &en.level,
+            motive: TyC::under(env, en.motive, 1),
+            base: TmC::here(env, en.base),
             // The step is scoped in `(Γ, x, y)`, as in reduce.rs.
-            step: TmC::under(env, *step, 2),
+            step: TmC::under(env, en.step, 2),
             scrut: head,
         },
         Elim::ElimEmpty { level, scrut_level, motive } => TmView::ElimEmpty {
@@ -2612,158 +2614,115 @@ fn view_neutral<'a, 'v>(env: &Env<'v>, n: &'a VNeutral<'v>) -> TmView<'a, 'v, Va
             motive: TyC::under(env, *motive, 1),
             scrut: head,
         },
-        Elim::ElimSquash { src_level, dst_level, src_ty, motive, .. } => {
-            TmView::ElimSquash {
-                src_level,
-                dst_level,
-                src_ty: TyC::here(env, *src_ty),
-                motive: TyC::under(env, *motive, 1),
-                scrut: head,
-            }
-        }
+        Elim::ElimSquash(es) => TmView::ElimSquash {
+            src_level: &es.src_level,
+            dst_level: &es.dst_level,
+            src_ty: TyC::here(env, es.src_ty),
+            motive: TyC::under(env, es.motive, 1),
+            scrut: head,
+        },
         Elim::UnsquashEmpty { level } => TmView::UnsquashEmpty { level },
-        Elim::Case {
-            lhs_level,
-            rhs_level,
-            motive_level,
-            lhs,
-            rhs,
-            motive,
-            case_l,
-            case_r,
-        } => TmView::Case {
-            lhs_level,
-            rhs_level,
-            motive_level,
-            lhs: TyC::here(env, *lhs),
-            rhs: TyC::here(env, *rhs),
-            motive: TyC::under(env, *motive, 1),
-            case_l: TmC::under(env, *case_l, 1),
-            case_r: TmC::under(env, *case_r, 1),
+        Elim::Case(c) => TmView::Case {
+            lhs_level: &c.lhs_level,
+            rhs_level: &c.rhs_level,
+            motive_level: &c.motive_level,
+            lhs: TyC::here(env, c.lhs),
+            rhs: TyC::here(env, c.rhs),
+            motive: TyC::under(env, c.motive, 1),
+            case_l: TmC::under(env, c.case_l, 1),
+            case_r: TmC::under(env, c.case_r, 1),
             scrut: head,
         },
-        Elim::ElimW {
-            shape_level,
-            pos_level,
-            motive_level,
-            shape,
-            pos,
-            motive,
-            step,
-            ..
-        } => TmView::ElimW {
-            shape_level,
-            pos_level,
-            motive_level,
-            shape: TyC::here(env, *shape),
-            pos: TyC::under(env, *pos, 1),
-            motive: TyC::under(env, *motive, 1),
+        Elim::ElimW(ew) => TmView::ElimW {
+            shape_level: &ew.shape_level,
+            pos_level: &ew.pos_level,
+            motive_level: &ew.motive_level,
+            shape: TyC::here(env, ew.shape),
+            pos: TyC::under(env, ew.pos, 1),
+            motive: TyC::under(env, ew.motive, 1),
             // `(Γ, a, f, ih)`.
-            step: TmC::under(env, *step, 3),
+            step: TmC::under(env, ew.step, 3),
             scrut: head,
         },
-        Elim::ElimWf { level, motive_level, shape, arity, motive, step, .. } => {
-            TmView::ElimWf {
-                level,
-                motive_level,
-                shape: TyC::here(env, *shape),
-                arity: TmC::under(env, *arity, 1),
-                motive: TyC::under(env, *motive, 1),
-                // `(Γ, a, cs, ih)`.
-                step: TmC::under(env, *step, 3),
-                scrut: head,
-            }
-        }
-        Elim::ElimIWf { sig, motive_level, motive, step, index, .. } => TmView::ElimIWf {
-            level: &sig.level,
-            idx_level: &sig.idx_level,
-            motive_level,
-            idx: TyC::here(env, sig.idx),
-            shape: TyC::here(env, sig.shape),
-            arity: TmC::under(env, sig.arity, 1),
-            out: TmC::under(env, sig.out, 1),
-            child: TmC::under(env, sig.child, 2),
-            // `(Γ, j, z)`.
-            motive: TyC::under(env, *motive, 2),
+        Elim::ElimWf(ewf) => TmView::ElimWf {
+            level: &ewf.level,
+            motive_level: &ewf.motive_level,
+            shape: TyC::here(env, ewf.shape),
+            arity: TmC::under(env, ewf.arity, 1),
+            motive: TyC::under(env, ewf.motive, 1),
             // `(Γ, a, cs, ih)`.
-            step: TmC::under(env, *step, 3),
-            index: TmC::here(env, *index),
+            step: TmC::under(env, ewf.step, 3),
+            scrut: head,
+        },
+        Elim::ElimIWf(eiwf) => TmView::ElimIWf {
+            level: &eiwf.sig.level,
+            idx_level: &eiwf.sig.idx_level,
+            motive_level: &eiwf.motive_level,
+            idx: TyC::here(env, eiwf.sig.idx),
+            shape: TyC::here(env, eiwf.sig.shape),
+            arity: TmC::under(env, eiwf.sig.arity, 1),
+            out: TmC::under(env, eiwf.sig.out, 1),
+            child: TmC::under(env, eiwf.sig.child, 2),
+            // `(Γ, j, z)`.
+            motive: TyC::under(env, eiwf.motive, 2),
+            // `(Γ, a, cs, ih)`.
+            step: TmC::under(env, eiwf.step, 3),
+            index: TmC::here(env, eiwf.index),
             scrut: head,
         },
         Elim::Out { sig, index } => {
             TmView::Out { sig: m_sig_view(env, sig), index: TmC::here(env, *index), scrut: head }
         }
-        Elim::J { ty_level, motive_level, ty, lhs, motive, case, rhs } => TmView::J {
-            ty_level,
-            motive_level,
-            ty: TyC::here(env, *ty),
-            lhs: TmC::here(env, *lhs),
+        Elim::J(j) => TmView::J {
+            ty_level: &j.ty_level,
+            motive_level: &j.motive_level,
+            ty: TyC::here(env, j.ty),
+            lhs: TmC::here(env, j.lhs),
             // `(Γ, y, p)`.
-            motive: TyC::under(env, *motive, 2),
-            case: TmC::here(env, *case),
-            rhs: TmC::here(env, *rhs),
+            motive: TyC::under(env, j.motive, 2),
+            case: TmC::here(env, j.case),
+            rhs: TmC::here(env, j.rhs),
             proof: head,
         },
-        Elim::LetBoxTy { motive_level, code_level, ctx, motive, body } => {
-            TmView::LetBoxTy {
-                motive_level,
-                code_level,
-                ctx,
-                motive: TyC::under(env, *motive, 1),
-                // The body binds a *global*, not a local: no pending local
-                // binder, and `under_tele_tm` is what moves it.
-                body: TmC::here(env, *body),
-                scrut: head,
-            }
-        }
-        Elim::LetBoxTm { motive_level, code_level, ctx, ty, motive, body } => {
-            TmView::LetBoxTm {
-                motive_level,
-                code_level,
-                ctx,
-                ty,
-                motive: TyC::under(env, *motive, 1),
-                body: TmC::here(env, *body),
-                scrut: head,
-            }
-        }
-        Elim::ElimCodeTy {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            env: renv,
-        } => TmView::ElimCodeTy {
-            ty_motive_level,
-            tm_motive_level,
-            motives: Rc::clone(motives),
-            branches: Rc::clone(branches),
-            code_level,
-            ctx,
+        Elim::LetBoxTy(lb) => TmView::LetBoxTy {
+            motive_level: &lb.motive_level,
+            code_level: &lb.code_level,
+            ctx: &lb.ctx,
+            motive: TyC::under(env, lb.motive, 1),
+            // The body binds a *global*, not a local: no pending local
+            // binder, and `under_tele_tm` is what moves it.
+            body: TmC::here(env, lb.body),
             scrut: head,
-            rec: RecEnv(*renv),
         },
-        Elim::ElimCodeTm {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            ty,
-            env: renv,
-        } => TmView::ElimCodeTm {
-            ty_motive_level,
-            tm_motive_level,
-            motives: Rc::clone(motives),
-            branches: Rc::clone(branches),
-            code_level,
-            ctx,
-            ty,
+        Elim::LetBoxTm(lb) => TmView::LetBoxTm {
+            motive_level: &lb.motive_level,
+            code_level: &lb.code_level,
+            ctx: &lb.ctx,
+            ty: &lb.ty,
+            motive: TyC::under(env, lb.motive, 1),
+            body: TmC::here(env, lb.body),
             scrut: head,
-            rec: RecEnv(*renv),
+        },
+        Elim::ElimCodeTy(ec) => TmView::ElimCodeTy {
+            ty_motive_level: &ec.ty_motive_level,
+            tm_motive_level: &ec.tm_motive_level,
+            motives: Rc::clone(&ec.motives),
+            branches: Rc::clone(&ec.branches),
+            code_level: &ec.code_level,
+            ctx: &ec.ctx,
+            scrut: head,
+            rec: RecEnv(ec.env),
+        },
+        Elim::ElimCodeTm(ec) => TmView::ElimCodeTm {
+            ty_motive_level: &ec.ty_motive_level,
+            tm_motive_level: &ec.tm_motive_level,
+            motives: Rc::clone(&ec.motives),
+            branches: Rc::clone(&ec.branches),
+            code_level: &ec.code_level,
+            ctx: &ec.ctx,
+            ty: &ec.ty,
+            scrut: head,
+            rec: RecEnv(ec.env),
         },
     }
 }

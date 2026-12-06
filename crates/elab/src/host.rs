@@ -132,7 +132,7 @@ impl<'a, 'v> Reader<'a, 'v> {
     pub(crate) fn ctor(&self, c: &'v TmClo<'v>) -> Result<(usize, Vec<&'v TmClo<'v>>, Vec<&'v TmClo<'v>>), String> {
         let w = self.force(c)?;
         let (label, children) = match &*w {
-            Val::Supf { label, children, .. } => (*label, self.spine(children)?),
+            Val::Supf(s) => (s.label, self.spine(s.children)?),
             _ => (self.arena.tm(TmClo::val(w)), vec![]),
         };
         let (index, payload) = match &*self.force(label)? {
@@ -919,12 +919,12 @@ impl<'a, 'w, 'v> KernelValues<'a, 'w, 'v> {
                 return Err(format!("`tactic::{key}`'s signature ran out of parameters"));
             };
             let elim = Elim::App {
-                ann: Some(PiAnn {
+                ann: Some(self.arena.pi_ann(PiAnn {
                     dom_level: dom_level.clone(),
                     cod_level: cod_level.clone(),
                     dom: self.arena.ty(TyClo::new(Env::empty(), Rc::clone(dom))),
                     cod: self.arena.ty(TyClo::new(Env::empty(), Rc::clone(cod))),
-                }),
+                })),
                 arg,
             };
             out = self.arena.tm(TmClo::elim(out, self.arena.elim_cell(elim)));

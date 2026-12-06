@@ -1,12 +1,12 @@
 ---
 title: owned I/O: a function cannot allocate a buffer (Alloc is not lowered)
-status: open
+status: closed
 labels: [ownership,io,native,allocation]
 area: heather-in-heather
 milestone: [nh-ownership]
 code: lib/lang/ownership/placement_fresh.hthr:1
 created: 2026-12-03
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 An I/O `owned fn` takes its buffer from the caller: `heather
@@ -234,8 +234,55 @@ for the stage-2 invariant before its proof.
     every lowered program reads `alloc = False` and no public statement
     changed. The refusal (`Program::refusal`, `compile-owned`'s stage
     report) now names the allocation.
-  - **Remaining** (each its own PR, in this order):
-    1. *The arena's escape.* The lowering's only stop today is the
+  - *The bump lowered and proved at the leaf* (items 1–2 below, in part).
+    `CallGuards` carries `arena: Option<ArenaCode>`. A leaf of one
+    `Alloc` (`leaf_alloc`) is emitted by `emit_leaf_by`: the moves, then
+    `emit_alloc` at the arena (`alloc_at`: the fill the known zero, the
+    output and a scratch from the placement, the length held,
+    `AllocCode::fits`). `alloc_emits` proves it meets `Leaf([Alloc])`'s
+    meaning at `MayEmitNow`: the output's register the block's address,
+    the bump stored past it, `Injected`'s arena clause re-established
+    (`Loan::arena_alloc`), or the exhausted arena's JCC to the stop, which
+    `ArenaEscape` (stop laid, the spans' arena this code's, a spent exit
+    within the escape) turns into the ceiling's escape. `Body::emit_emits`
+    and `emit_stops` carry `ArenaEscape`; the routine layer still
+    supplies it from `g.arena = None` (`arena_escape_quiet`), so every
+    lowered program is unchanged. The planner places an `Alloc` at its
+    output and a scratch register (`plan_at`), its fill folded.
+  - *The arena's statement, start and ELF* (items 1, 3, 4, 5 below).
+    The routine layer threads `ArenaLaid` (the stop laid, the spans'
+    arena the code's, or no arena) in place of `g.arena = None`, and the
+    escape `spends_at` reads `Escaping(arena, …)`: with an arena, a spent
+    exit is the stop whether the stack's room or the arena ran out (one
+    x86 stop, exit 139; the statement's escape is `SpentAt`, not
+    `OutOfRoom`, which names the room by depth). `Program::lower_arena`
+    lowers a program at an `ArenaCode` as a guarded program
+    (`lower_guarded_at`, the stop laid whatever its cycles), asking only
+    that the rooms settle (`settled_from`): `rooms_settled` keeps its
+    `routines_allocate` conjunct for the plain `Program::lower`, whose
+    statement keeps `alloc = False`, and the arena's is its sibling.
+    `lower_arena_tracks` (`Site::TracksDone`): entered as the contract
+    says, the spans' arena the code's (`ArenaHas`), every run done at a
+    heap the arena's prophecy holds of (`ArenaConsistent`) returns its
+    answer or is spent. `lower_started_arena_runs` (`StartRunsDone`) is the
+    whole process from the start code. The bump word is set by the image,
+    not the start code: `Injected`'s arena clause is a premise of the
+    start's statement as the heap's is, and the ELF's arena segment
+    (`owned_image::elf_file_with`, at `ARENA_ADDRESS`) holds the bump word
+    (the arena's start) in its file bytes and zero fills the rest.
+    `compile-owned --arena <bytes>` (1 MiB by default) lowers an
+    allocating function there, certifies it whole (`arena_certificate`:
+    `refl` over `lower_started_arena`, no staging) and refuses `--asm` (the
+    shim has no arena). The customer, `examples/owned-native/fresh.hthr`'s
+    `echo_fresh` (a 4096-byte `List::replicate` buffer read into and
+    written out), is compiled, its certificate rechecked with
+    `--deny-axioms`, piped through, and with `--arena 1024` exits 139
+    (`native_owned.rs`). `owned_fresh_tests`' `fresh_len` and `fresh_buf`
+    lower at an arena. Not done here: the `EndToEnd` arena case (the
+    level-2 composition choosing the prophecy's spans from the level-2
+    run), in [[owned-fresh-arena-end-to-end]].
+  - **Was remaining** (done as above, but for `EndToEnd`):
+    1. *The arena's escape.* (Done to the routine boundary, above.) The lowering's only stop today is the
        guarded call's `OutOfRoom` (`StopLaid`, `spent`/`spent_stop` in
        `Body::emit_emits`/`emit_stops`, `routine_body`,
        `Site::Tracks`/`Tracked`, `EndClause`). An exhausted arena needs a
