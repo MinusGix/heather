@@ -1,0 +1,204 @@
+// `induct` over the lifted loops of `owned fn`s
+// (issues/induct-join-point-ih-and-hyp-names.md): a loop that stops on a flag
+// (`while done == 0 && step < n`, no `break`) keeps its induction hypothesis
+// where the recursive call follows a join point, and an arm's hypotheses are
+// `h`, `h2`, `h3`, … in the order the arm binds them, whatever `let`s the
+// body has between its tests. Each hypothesis below is read at its written
+// type, so a renumbering is an error here. Tests, not library: nothing
+// outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import tactics;
+import owned;
+
+// ---------------------------------------------------------------------------
+// 1. A flag loop: the `if` joins `done`, and the call reads the join.
+
+owned fn flag_join(s: List<u64>, c, n: u64) → u64 {
+    let mut done: u64 = 0;
+    let mut step: u64 = 0;
+    while done == 0 && step < n decreases (n - step).toNat() {
+        let w: u64 = s.nth(step.toNat()).unwrap_or(0);
+        if w == c { done := 1; }
+        step := step + 1;
+    }
+    step
+}
+
+theorem flag_join_src(): flag_join([4, 7, 9], 7, 3) = 2 { refl }
+
+theorem flag_join_le(s: List<u64>, c, n, done, step: u64, h0: step <= n): flag_join::run(s, c, n, done, step).step <= n {
+    induct flag_join::run(s, c, n, done, step) {
+        True::True => {
+            let flag: (done = 0) = h;
+            let more: (step < n) = h2;
+            ih({ bv_omega })
+        },
+        True::False => h0,
+        False => h0,
+    }
+}
+
+// Both arms of the `if` assign, and the join merges them: the call's state is
+// the join's, and the hypothesis is stated at it.
+owned fn flag_scan(s: List<u64>, c, n: u64) → u64 {
+    let mut done: u64 = 0;
+    let mut step: u64 = 0;
+    while done == 0 && step < n decreases (n - step).toNat() + (1 - done.toNat()) {
+        let w: u64 = s.nth(step.toNat()).unwrap_or(0);
+        if w == c {
+            done := 1;
+        } else {
+            step := step + 1;
+        }
+    }
+    step
+}
+
+theorem flag_scan_src(): flag_scan([4, 7, 9], 7, 3) = 1 { refl }
+theorem flag_scan_src_absent(): flag_scan([4, 7, 9], 5, 3) = 3 { refl }
+
+theorem flag_scan_run_eq(s: List<u64>, c, n, done, step: u64):
+    flag_scan::run(s, c, n, done, step).step = flag_scan::run(s, c, n, done, step).step
+{
+    induct flag_scan::run(s, c, n, done, step) {
+        True::True => { let _ = ih; refl },
+        True::False => refl,
+        False => refl,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Hypothesis names across `let`s: `h`, `h2`, `h3` in binding order.
+
+owned fn lets_scan(s: List<u64>, c, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        let a: u64 = s.nth(i.toNat()).unwrap_or(0);
+        let b: u64 = a + 1;
+        if a == c { break; }
+        let d: u64 = b * 2;
+        if d == c { break; }
+        i := i + 1;
+    }
+    i
+}
+
+theorem lets_scan_le(s: List<u64>, c, n, i: u64, h0: i <= n): lets_scan::run(s, c, n, i) <= n {
+    induct lets_scan::run(s, c, n, i) {
+        True::True => {
+            let hit: (s.nth(i.toNat()).unwrap_or(0) = c) = h2;
+            h0
+        },
+        True::False::True => {
+            let miss: ¬(s.nth(i.toNat()).unwrap_or(0) = c) = h2;
+            let hit: ((s.nth(i.toNat()).unwrap_or(0) + 1) * 2 = c) = h3;
+            h0
+        },
+        True::False::False => {
+            let more: (i < n) = h;
+            let miss: ¬((s.nth(i.toNat()).unwrap_or(0) + 1) * 2 = c) = h3;
+            ih({ bv_omega })
+        },
+        False => h0,
+    }
+}
+
+// A test over a `let` read twice (`cap`, inlined as a shared `let`) once made
+// every name `h…` look taken, and the arm fell back to the equations'
+// numbering past every test of the body (`h`, `h4`; `h`, `h5`, `h3`). `key`
+// is passed as the loop's `h2`, a parameter, so that name is skipped and no
+// other.
+owned fn probe(ctrl: List<u64>, key: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    if ng == 0 {
+        0
+    } else {
+        let h2: u64 = key & 0x7f;
+        let mut g: u64 = key & (ng - 1);
+        let mut step: u64 = 0;
+        let mut found: u64 = ng << 3;
+        while step < ctrl.len_u64() decreases (ctrl.len_u64() - step).toNat() {
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            let cap: u64 = ctrl.len_u64() << 3;
+            let hit: u64 = w & h2;
+            if hit < cap {
+                found := hit;
+                break;
+            }
+            let emp: u64 = w & 0x8080808080808080;
+            if emp != 0 {
+                break;
+            }
+            step := step + 1;
+            g := (g + step) & (ctrl.len_u64() - 1);
+        }
+        found
+    }
+}
+
+theorem probe_names(ctrl: List<u64>, h2, g, step, found: u64):
+    probe::run(ctrl, h2, g, step, found).found = probe::run(ctrl, h2, g, step, found).found
+{
+    induct probe::run(ctrl, h2, g, step, found) {
+        True::True => {
+            let more: (step < ctrl.len_u64()) = h;
+            let hit: ((ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080) & h2) < (ctrl.len_u64() << 3)) = h3;
+            refl
+        },
+        True::False::True => {
+            let miss: ¬((ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080) & h2) < (ctrl.len_u64() << 3)) = h3;
+            let empty: ¬(ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080) & 0x8080808080808080 = 0) = h4;
+            refl
+        },
+        True::False::False => { let _ = ih; let _ = h4; refl },
+        False => refl,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. A `while` of three conjuncts: the `&&` the lowering keeps whole is `h`,
+//    not its private `__while_hN`.
+
+record Ent { key: u64, val: u64 }
+
+owned fn scan_flag(slots: List<Ent>, g, w, key, cap: u64) → u64 {
+    let mut m: u64 = w;
+    let mut tries: u64 = 8;
+    let mut found: u64 = cap;
+    let mut done: u64 = 0;
+    while done == 0 && 0 < m && 0 < tries decreases tries.toNat() {
+        tries := tries - 1;
+        let lane: u64 = m.ctz() >> 3;
+        let slot: u64 = (g << 3) + lane;
+        let entry = slots.nth(slot.toNat()).unwrap_or(Ent(0, 0));
+        if entry.key == key {
+            found := slot;
+            done := 1;
+        } else {
+            m := m & (m - 1);
+        }
+    }
+    found
+}
+
+theorem scan_flag_names(slots: List<Ent>, g, key, m, tries, found, done: u64):
+    scan_flag::run(slots, g, key, m, tries, found, done).found = scan_flag::run(slots, g, key, m, tries, found, done).found
+{
+    induct scan_flag::run(slots, g, key, m, tries, found, done) {
+        True::True => {
+            let both: ((done.eq_bit(0) && (0 < m)) = True) = h;
+            let left: (0 < tries) = h2;
+            let _ = ih;
+            refl
+        },
+        True::False => { let _ = h; let _ = h2; refl },
+        False => { let _ = h; refl },
+    }
+}

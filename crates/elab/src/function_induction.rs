@@ -156,6 +156,28 @@ fn threaded_lets(lets: &[Stmt]) -> Vec<Stmt> {
     out
 }
 
+/// Whether `e` reads `name` or binds it anywhere inside, so that renaming a
+/// hypothesis to `name` could meet it. Exact where
+/// [`crate::inductive::expr_mentions`] is conservative: that walk serves
+/// positivity, and answers yes for any block or `match`.
+fn expr_reads_or_binds(e: &Expr, name: &str) -> bool {
+    crate::measure::mentions_context(e, name) || inner_scopes(e).0.iter().any(|b| b == name)
+}
+
+/// [`expr_reads_or_binds`] over a type's expressions and binders.
+fn reads_or_binds(t: &Ty, name: &str) -> bool {
+    match &t.kind {
+        TyKind::OfExpr(e) | TyKind::TypeOf(e) | TyKind::Fin(e) => expr_reads_or_binds(e, name),
+        TyKind::Eq(a, b) => expr_reads_or_binds(a, name) || expr_reads_or_binds(b, name),
+        TyKind::Named { name: n, args } => n == name || args.iter().any(|a| reads_or_binds(a, name)),
+        TyKind::Fn { binder, dom, cod, .. } => binder.as_deref() == Some(name) || reads_or_binds(dom, name) || reads_or_binds(cod, name),
+        TyKind::Vec { elem, len } => reads_or_binds(elem, name) || expr_reads_or_binds(len, name),
+        TyKind::Squash(inner) => reads_or_binds(inner, name),
+        TyKind::Nat | TyKind::Univ { .. } => false,
+        _ => crate::inductive::ty_mentions(t, name),
+    }
+}
+
 fn within(inner: Span, outer: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end && outer != inner
 }
@@ -288,6 +310,8 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
         // binds a hypothesis under the equations' name, which only the
         // case's statement renames.
         let mut sigma_ctor: Vec<(String, Expr)> = Vec::new();
+        // Each renamed hypothesis's placeholder in `sigma`, and its name.
+        let mut hyp_renames: Vec<(String, Expr)> = Vec::new();
         let mut binders: Vec<(String, Ty)> = Vec::new();
         let mut values: Vec<Expr> = Vec::new();
         for &i in &varying {
@@ -342,22 +366,50 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                         // in the order the case binds them, not numbered
                         // past every test of the body as the equations'
                         // are: the constructor tests' own vanish here.
-                        let generated = n == "h" || n.strip_prefix('h').is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+                        // So is one under a private name the lowering gave
+                        // it (a `while`'s conjunct, `__while_h32`).
+                        let private = n.starts_with("__") || matches!(written, Some(w) if w.starts_with("__"));
+                        let generated = private || n == "h" || n.strip_prefix('h').is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+                        // A later test's hypothesis that is itself renamed:
+                        // a type reading it reads its new name, so its
+                        // equation name is no clash.
+                        let renamed_later = |st: &crate::branch_equations::PathStep, pn: &str| match &st.test {
+                            PathTest::Bool { written: w, .. } | PathTest::Result { written: w, .. } => {
+                                st.params.last().is_some_and(|(h, _)| h == pn)
+                                    && (pn.starts_with("__") || w.as_deref().is_none_or(|w| w.starts_with("__")))
+                                    && (pn.starts_with("__") || pn == "h" || pn.strip_prefix('h').is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())))
+                            }
+                            PathTest::Ctor { .. } => false,
+                        };
                         let free = |c: &str| {
                             !binders.iter().any(|(b, _)| b == c)
                                 && !decl.params.iter().any(|p| p.name == c)
-                                && !eq.path[at..].iter().flat_map(|st| {
+                                && !eq.path[at..].iter().any(|st| {
                                     // The tests from this one on (the
                                     // earlier are bound above, renamed); a
                                     // constructor test's own hypothesis is
                                     // no binder of the case.
                                     let kept = if matches!(st.test, PathTest::Ctor { .. }) { st.params.len() - 1 } else { st.params.len() };
-                                    st.params[..kept].iter()
-                                // Read as the case states it: a later test
-                                // over an earlier hypothesis's equation name
-                                // (an `xs[i]`'s bound proof over the `&&`'s
-                                // conjunct) mentions it renamed.
-                                }).any(|(pn, pt)| (pn == c && pn != n) || crate::inductive::ty_mentions(&subst_ty_all(pt, &sigma), c))
+                                    let written_later = match &st.test {
+                                        PathTest::Bool { written: Some(w), .. } | PathTest::Result { written: Some(w), .. } => w == c,
+                                        _ => false,
+                                    };
+                                    let later_renamed = st.params.iter().any(|(pn, _)| pn == c && renamed_later(st, pn));
+                                    written_later || st.params[..kept].iter().any(|(pn, pt)| {
+                                        // A name a later binder keeps; or one a
+                                        // type reads or binds, by what it
+                                        // does and not by the positivity
+                                        // walk's answer for a block (a test
+                                        // over a shared `let`,
+                                        // `__dec_shared_cap`, is one: every
+                                        // candidate was taken and the case
+                                        // fell back to the equations'
+                                        // numbering,
+                                        // issues/induct-join-point-ih-and-hyp-names.md).
+                                        (pn == c && pn != n && !renamed_later(st, pn))
+                                            || (!later_renamed && reads_or_binds(&subst_ty_all(pt, &sigma), c))
+                                    })
+                                })
                                 // Renaming into the equation could be
                                 // captured by a binder of the leaf (an
                                 // `if h:` arm's own `let h`), where the
@@ -365,11 +417,11 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                                 && !(eq_names.iter().any(|v| v == n) && eq_names.iter().any(|v| v == c))
                         };
                         let name = match written {
-                            Some(w) if is_hyp && !binders.iter().any(|(b, _)| b == w) && !decl.params.iter().any(|p| &p.name == w) => w.clone(),
-                            None if is_hyp && generated => {
+                            Some(w) if is_hyp && !private && !binders.iter().any(|(b, _)| b == w) && !decl.params.iter().any(|p| &p.name == w) => w.clone(),
+                            _ if is_hyp && generated && (written.is_none() || private) => {
                                 let mut k = 1;
                                 let mut c = "h".to_string();
-                                while c != *n && !free(&c) {
+                                while !(c == *n && !binders.iter().any(|(b, _)| b == n)) && !free(&c) {
                                     k += 1;
                                     c = format!("h{k}");
                                 }
@@ -379,7 +431,15 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                         };
                         binders.push((name.clone(), subst_ty_all(t, &sigma)));
                         if name != *n {
-                            sigma.push((n.clone(), var(&name, span)));
+                            // Through a name no source can spell, renamed to
+                            // `name` once every test is bound: a later
+                            // test's equation name may be the one this
+                            // hypothesis takes (`h`), and renaming in one
+                            // pass would read that test's mentions as this
+                            // one's.
+                            let tmp = format!("\0induct_hyp{}", hyp_renames.len());
+                            sigma.push((n.clone(), var(&tmp, span)));
+                            hyp_renames.push((tmp, var(&name, span)));
                         }
                         values.push(var(n, span));
                         eq_extra.push(var(n, span));
@@ -387,9 +447,16 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                 }
             }
         }
+        // The placeholders to the names: `sigma` from here on renames the
+        // hypotheses outright.
+        for (_, t) in binders.iter_mut() {
+            *t = subst_ty_all(t, &hyp_renames);
+        }
+        let stated_ty = |t: &Ty| subst_ty_all(&subst_ty_all(t, &sigma), &hyp_renames);
+        let stated = |e: &Expr| subst_all(&subst_all(e, &sigma), &hyp_renames);
         // The leaf's equation, at the constructors.
-        let eq_ty = subst_ty_all(&eq.decl.result, &sigma);
-        let mut eq_args: Vec<Expr> = decl.params.iter().map(|p| subst_all(&var(&p.name, span), &sigma)).collect();
+        let eq_ty = stated_ty(&eq.decl.result);
+        let mut eq_args: Vec<Expr> = decl.params.iter().map(|p| stated(&var(&p.name, span))).collect();
         eq_args.extend(eq_extra);
         let eq_proof = call(companion_ref(decl, &eq.decl.name, span), eq_args);
         let eq_name = fresh("eq", &mut binders.iter().map(|(n, _)| n.clone()).chain(taken.iter().cloned()).collect());
@@ -420,7 +487,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
             let mut ok = true;
             for &i in &varying {
                 let Some(a) = &c.args[i] else { ok = false; break };
-                if bound.iter().any(|b| crate::inductive::expr_mentions(a, b)) {
+                if bound.iter().any(|b| crate::measure::mentions_context(a, b)) {
                     ok = false;
                     break;
                 }
@@ -430,7 +497,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
                         // bound, `xs.put(i, …, h := f#found_1(…, h2))`):
                         // the case states it renamed, the proof as bound
                         // (issues/owned-loop-proven-read-no-induct.md).
-                        args.push(subst_all(&a, &sigma));
+                        args.push(stated(&a));
                         proof_args.push(subst_all(&a, &sigma_ctor));
                     }
                     None => { ok = false; break; }
@@ -450,7 +517,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
             binders.push((ih, motive_at(args)));
             values.push(recurse(proof_args));
         }
-        let at: Vec<Expr> = varying.iter().map(|&i| subst_all(&var(&decl.params[i].name, span), &sigma)).collect();
+        let at: Vec<Expr> = varying.iter().map(|&i| stated(&var(&decl.params[i].name, span))).collect();
         cases.push(Case { name: case_names[k].clone(), binders, values, at });
     }
 
