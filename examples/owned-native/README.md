@@ -100,6 +100,21 @@ as memchr8.s -o memchr8.o
 cc client.c memchr_abi.c memchr8.o      # memchr_abi.c: void *memchr(const void *, int, size_t) over memchr8
 ```
 
+`crc.hthr` holds `crc32`, zlib's CRC-32, whose 256-word table is a stack
+array (`let mut t = List::on_stack(0u32, 256);`, lib/lang/ownership/owned_stack.hthr):
+the C caller passes only the CRC and the bytes, and the `.s` shim carves the
+table from its own frame. `crc32_correct` proves it computes the bitwise
+CRC-32 (one `if` per bit, no table) with no axioms, and
+`crates/cli/tests/native_dropin.rs` links it behind zlib's `crc32_z`
+signature against a bitwise C reference:
+
+```sh
+heather compile-owned examples/owned-native/crc.hthr crc32 --asm crc32.s
+# C: uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);
+heather compile-owned examples/owned-native/crc.hthr crc32 --run --arg 0 --arg 'str:123456789'
+# ran: answer [3421780262]   (0xCBF43926, the standard check value)
+```
+
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
 and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
 foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`

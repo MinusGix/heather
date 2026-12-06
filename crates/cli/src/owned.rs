@@ -199,7 +199,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-type ReadPayload = (Lowered, Vec<Param>, Vec<Layout>, Vec<String>, staged::Staging);
+type ReadPayload = (Lowered, Vec<Param>, Vec<Layout>, Vec<String>, staged::Staging, Vec<u64>);
 
 /// Try to reconstruct the probe's untrusted read-back payload from a cached
 /// [`ElfAnswers`] file. Any missing or unparseable entry returns `None` so
@@ -241,7 +241,8 @@ fn cached_owned_reads(
     let parts = staged::parts(answers.get("oc_parts")?, routines.len()).ok()?;
     let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone() };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
-    Some((has_program, has_pres, (lowered, params, results, places, staging)))
+    let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
+    Some((has_program, has_pres, (lowered, params, results, places, staging, stack)))
 }
 
 fn compile_in(
@@ -356,9 +357,9 @@ fn compile_in(
         Ok(())
     };
 
-    let (defs, lowered, params, results, signature, certificate_text, cert_voucher, cert_vouched) =
+    let (defs, lowered, params, results, stack, signature, certificate_text, cert_voucher, cert_vouched) =
         match cached {
-            Some((has_program, Some(has_pres), (lowered, params, results, places, staging)))
+            Some((has_program, Some(has_pres), (lowered, params, results, places, staging, stack)))
                 if o.certify =>
             {
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
@@ -371,20 +372,20 @@ fn compile_in(
                     staging: Some(staging),
                     pres: has_pres.then(|| format!("{f}_pres_total")),
                 };
-                let signature = image::signature(&o.function, &params, &results);
+                let signature = image::signature(&o.function, visible(&params, &stack), &results);
                 let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
                 let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
                 let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
                 if vouched_only && !vouched {
                     return Err(crate::native::FAST_LANE_MISS.into());
                 }
-                (defs, lowered, params, results, signature, certificate_text, Some(vouchers.0), vouched)
+                (defs, lowered, params, results, stack, signature, certificate_text, Some(vouchers.0), vouched)
             }
             cached => {
             if vouched_only {
                 return Err(crate::native::FAST_LANE_MISS.into());
             }
-            let (mut defs, lowered, params, results, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging))) = cached {
+            let (mut defs, lowered, params, results, stack, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging, stack))) = cached {
                 // Ensure the source closure itself is loaded & checked even on
                 // `--no-certify` or when the voucher did not apply.
                 load_world(&mut world, err)?;
@@ -398,7 +399,7 @@ fn compile_in(
                     staging: Some(staging),
                     pres: None,
                 };
-                (defs, lowered, params, results, has_pres)
+                (defs, lowered, params, results, stack, has_pres)
             } else {
                 load_world(&mut world, err)?;
                 let (elab, _) = world.as_mut().unwrap();
@@ -415,6 +416,8 @@ fn compile_in(
                         o.function, root.name));
                 }
                 let has_program = names_it("List<body::Func>", &format!("{f}::program"));
+                // Its stack arrays (owned_stack.hthr), published only where it has some.
+                let has_stack = names_it("List<Nat>", &format!("{f}::stack"));
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None };
 
@@ -423,6 +426,8 @@ fn compile_in(
                 probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
                 let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
                 let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
+                    let stack = if has_stack { reads.numbers(&format!("{f}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
+                    answers.record("oc_stack", stack.clone());
                     let stage = read(reads, "oc_stage")?;
                     if stage.first() != Some(&0) { return Ok(Err(stage)); }
                     let layout = read(reads, "oc_layout")?;
@@ -464,13 +469,13 @@ fn compile_in(
                         answers.record("oc_guards", raw_guards);
                         answers.record("oc_rooms", rooms);
                     }
-                    Ok(Ok((lowered, params, results, places, staging)))
+                    Ok(Ok((lowered, params, results, places, staging, stack)))
                 })?;
-                let (lowered, params, results) = match read_out {
-                    Ok((lowered, params, results, places, staging)) => {
+                let (lowered, params, results, stack) = match read_out {
+                    Ok((lowered, params, results, places, staging, stack)) => {
                         defs.places = Some(places.join(", "));
                         defs.staging = Some(staging);
-                        (lowered, params, results)
+                        (lowered, params, results, stack)
                     }
                     Err(stage) => {
                         let said = refusal(&o.function, &stage, &names, o.budget);
@@ -487,7 +492,7 @@ fn compile_in(
                         return Err(said + &report);
                     }
                 };
-                (defs, lowered, params, results, None)
+                (defs, lowered, params, results, stack, None)
             };
             // The precondition in closed form: a theorem `<function>_pres_total` of
             // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
@@ -514,16 +519,20 @@ fn compile_in(
             } else {
                 None
             };
-            let signature = image::signature(&o.function, &params, &results);
+            let signature = image::signature(&o.function, visible(&params, &stack), &results);
             let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
             let vouchers = o
                 .certify
                 .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
             let vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
-            (defs, lowered, params, results, signature, certificate_text, vouchers.map(|v| v.0), vouched)
+            (defs, lowered, params, results, stack, signature, certificate_text, vouchers.map(|v| v.0), vouched)
             }
         };
     let _ = &defs;
+    // The stack arrays: the entry's last parameters, which no caller passes.
+    let arrays = stack_arrays(&params, &stack)?;
+    let mut params = params;
+    for (k, p) in params.iter_mut().rev().take(stack.len()).rev().enumerate() { p.name = format!("stack{k}"); }
     let routines = lowered.labels.len();
     let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
         o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
@@ -538,17 +547,20 @@ fn compile_in(
             if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
             }
-            let declaration = image::c_declaration(&symbol, &params, &results)
+            let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
                 .ok_or_else(|| format!("`{}` answers more than two words, which System V returns in memory: the `.s` shim does not say that", o.function))?;
             Some((path, &symbol, declaration))
         }
     };
     let elf_args = if o.elf.is_some() || o.run {
-        if o.args.len() != params.len() {
-            return Err(format!("`{}` takes {} argument{} ({signature}): --arg gave {}", o.function, params.len(),
-                if params.len() == 1 { "" } else { "s" }, o.args.len()));
+        let given = visible(&params, &stack);
+        if o.args.len() != given.len() {
+            return Err(format!("`{}` takes {} argument{} ({signature}): --arg gave {}", o.function, given.len(),
+                if given.len() == 1 { "" } else { "s" }, o.args.len()));
         }
-        Some(params.iter().zip(&o.args).map(|(p, a)| image::parse_arg(p, a)).collect::<Result<Vec<Arg>, String>>()?)
+        let mut parsed = given.iter().zip(&o.args).map(|(p, a)| image::parse_arg(p, a)).collect::<Result<Vec<Arg>, String>>()?;
+        parsed.extend(arrays.args());
+        Some(parsed)
     } else {
         None
     };
@@ -618,10 +630,10 @@ fn compile_in(
             },
             // The symbol's signature, as `crates/linked` reads it
             // (`heather_cli::linked::OwnedSignature::read`).
-            format!("signature: {}", image::signature(symbol, &params, &results)),
+            format!("signature: {}", image::signature(symbol, visible(&params, &stack), &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            image::stack_line(&lowered),
+            image::stack_line_with(&lowered, &arrays),
             // Whether the certificate states the precondition in closed form,
             // as `crates/linked` reads it (`OwnedSignature::read`).
             match (&defs.pres, &certificate_path) {
@@ -630,7 +642,12 @@ fn compile_in(
                 _ => format!("precondition: open: no `{}_pres_total` (`SpecTotal`) states `spec_pres` in closed form; the caller meets it", o.function),
             },
         ];
-        let text = image::assembly(symbol, &lowered, &image::narrow_words(&params), &about);
+        let mut about = about;
+        if !arrays.0.is_empty() {
+            about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the certified code fills each before reading it",
+                arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
+        }
+        let text = image::assembly_with(symbol, &lowered, &image::narrow_words(&params), &arrays, &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         let _ = writeln!(out, "wrote {} (`{symbol}`: {declaration})", path.display());
     }
@@ -686,6 +703,21 @@ fn compile_in(
 }
 
 fn results_words(lowered: &Lowered) -> usize { lowered.results.len() }
+
+/// The parameters a caller passes: all but the stack arrays, the last.
+fn visible<'a>(params: &'a [Param], stack: &[u64]) -> &'a [Param] { &params[..params.len().saturating_sub(stack.len())] }
+
+/// The stack arrays' elements and counts, from the entry's last
+/// parameters and `<function>::stack`.
+fn stack_arrays(params: &[Param], stack: &[u64]) -> Result<image::StackArrays, String> {
+    let defect = || "the stack arrays did not read back as the entry's last parameters (a defect of `compile-owned`)".to_string();
+    if stack.len() > params.len() { return Err(defect()); }
+    let hidden = &params[params.len() - stack.len()..];
+    hidden.iter().zip(stack).map(|(p, &n)| match (&p.layout, p.mode) {
+        (image::Layout::Seq(e), image::Mode::Write) => Ok((*e, n)),
+        _ => Err(defect()),
+    }).collect::<Result<Vec<_>, _>>().map(image::StackArrays)
+}
 
 /// Whether `stage` is a refusal the library's report explains: the
 /// planner's (but not an entry past eight words, which `refusal` says

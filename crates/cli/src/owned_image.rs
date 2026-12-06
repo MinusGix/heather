@@ -460,19 +460,52 @@ pub fn shim_stack(lowered: &Lowered) -> u64 {
     8 * (6 + lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len()) as u64 + 1)
 }
 
+/// The entry's stack arrays (lib/lang/ownership/owned_stack.hthr): its
+/// last parameters, each a sequence the shim carves out of its own frame
+/// and lends, as `(element bytes, count)`, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StackArrays(pub Vec<(u8, u64)>);
+
+impl StackArrays {
+    /// Each array's offset in the carve, each at a 16-byte boundary, and
+    /// the carve's size (a multiple of 16, so the stack keeps its parity).
+    pub fn layout(&self) -> (Vec<u64>, u64) {
+        let mut at = Vec::new();
+        let mut size = 0;
+        for &(elem, count) in &self.0 {
+            at.push(size);
+            size += (elem as u64 * count).div_ceil(16) * 16;
+        }
+        (at, size)
+    }
+
+    pub fn carve(&self) -> u64 { self.layout().1 }
+
+    /// Zero-filled buffers for the ELF harnesses, which lend them from the
+    /// data segment.
+    pub fn args(&self) -> Vec<Arg> {
+        self.0.iter().map(|&(elem, count)| Arg::Buffer { bytes: vec![0; elem as usize * count as usize], count }).collect()
+    }
+}
+
 /// The `.s` file's line on the stack, as `crates/linked` reads it
 /// (`heather_cli::linked::OwnedSignature::read`): the bytes below the
 /// symbol's return address the call takes, where the shim puts the floor,
 /// and whether any call is guarded, which is the only way the code exits
 /// the process.
-pub fn stack_line(lowered: &Lowered) -> String {
+pub fn stack_line(lowered: &Lowered) -> String { stack_line_with(lowered, &StackArrays::default()) }
+
+/// `stack_line` for an entry with stack arrays: the shim's carve is part
+/// of the shim's bytes.
+pub fn stack_line_with(lowered: &Lowered, arrays: &StackArrays) -> String {
     let guarded = if lowered.guarded {
         format!("some, and one with no room left above the floor exits the process with status {}", SPENT_STATUS)
     } else {
         "none".to_string()
     };
+    let shim = shim_stack(lowered) + arrays.carve();
     format!("stack: {} bytes below the return address (the shim's {} and the entry's room {}); the floor {} bytes below the stack pointer; guarded calls: {guarded}",
-        shim_stack(lowered) + lowered.room, shim_stack(lowered), lowered.room, lowered.budget)
+        shim + lowered.room, shim, lowered.room, lowered.budget)
 }
 
 // ---------------------------------------------------------------------------
@@ -514,6 +547,17 @@ fn register_at(reg: u8, bytes: u8) -> String {
 }
 
 pub fn assembly(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], about: &[String]) -> String {
+    assembly_with(symbol, lowered, narrow, &StackArrays::default(), about)
+}
+
+/// `assembly`, the shim also carving `arrays` (the entry's last
+/// parameters) out of its own frame: below its saved registers, above the
+/// entry's return address, so apart from the entry's stack and from the
+/// caller's. Each array is lent as its address and count, in the register
+/// or stack word the entry reads it from. Outside the proof, as the rest of
+/// the shim is: the certified code takes the arrays as it takes any lent
+/// buffer, and fills each before reading it.
+pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], arrays: &StackArrays, about: &[String]) -> String {
     let mut out = String::new();
     for line in about { writeln!(out, "# {line}").unwrap(); }
     out.push_str("\t.intel_syntax noprefix\n\t.text\n");
@@ -521,8 +565,33 @@ pub fn assembly(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], about: 
     for reg in [5, 3, 12, 13, 14, 15] { writeln!(out, "\tpush {}", REGISTER_NAMES[reg]).unwrap(); }
     // Six saved registers and the return address are below the caller's
     // seventh word: the last word first, each push moving the rest up.
-    let stacked = lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len());
-    for _ in 0..stacked { writeln!(out, "\tpush qword ptr [rsp + {}]", 48 + 8 * stacked).unwrap(); }
+    let words = lowered.parameters.len();
+    let stacked = words.saturating_sub(ARGUMENT_REGISTERS.len());
+    let (offsets, carve) = arrays.layout();
+    // The arrays' words are the entry's last: `(word index, what)`, the
+    // address (`Some(offset)` into the carve) then the count.
+    let first_array_word = words - 2 * arrays.0.len();
+    let array_word = |w: usize| -> Option<(Option<u64>, u64)> {
+        let k = w.checked_sub(first_array_word)?;
+        let (_, count) = arrays.0[k / 2];
+        Some((if k % 2 == 0 { Some(offsets[k / 2]) } else { None }, count))
+    };
+    if carve > 0 { writeln!(out, "\tsub rsp, {carve}").unwrap(); }
+    for (pushed, w) in (ARGUMENT_REGISTERS.len()..words).rev().enumerate() {
+        let pushed = 8 * pushed as u64;
+        match array_word(w) {
+            None => writeln!(out, "\tpush qword ptr [rsp + {}]", carve + 56 + 8 * (w - ARGUMENT_REGISTERS.len()) as u64 + pushed).unwrap(),
+            Some((Some(at), _)) => writeln!(out, "\tlea rax, [rsp + {}]\n\tpush rax", at + pushed).unwrap(),
+            Some((None, count)) => writeln!(out, "\tpush {count}").unwrap(),
+        }
+    }
+    for (w, &reg) in ARGUMENT_REGISTERS.iter().enumerate().take(words) {
+        match array_word(w) {
+            None => {}
+            Some((Some(at), _)) => writeln!(out, "\tlea {}, [rsp + {}]", REGISTER_NAMES[reg as usize], at + 8 * stacked as u64).unwrap(),
+            Some((None, count)) => writeln!(out, "\tmov {}, {count}", REGISTER_NAMES[reg as usize]).unwrap(),
+        }
+    }
     for &(word, bytes) in narrow {
         let (ext, ptr) = match bytes { 4 => ("mov", "dword"), 2 => ("movzx", "word"), _ => ("movzx", "byte") };
         match ARGUMENT_REGISTERS.get(word) {
@@ -535,7 +604,7 @@ pub fn assembly(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], about: 
     }
     writeln!(out, "\tmovabs rax, {}\n\tmov rbp, rsp\n\tsub rbp, rax", lowered.budget).unwrap();
     writeln!(out, "\tcall .L{symbol}_entry").unwrap();
-    if stacked > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked).unwrap(); }
+    if stacked > 0 || carve > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve).unwrap(); }
     for reg in [15, 14, 13, 12, 3, 5] { writeln!(out, "\tpop {}", REGISTER_NAMES[reg]).unwrap(); }
     out.push_str("\tret\n");
     writeln!(out, "\t.p2align 4\n.L{symbol}_program:").unwrap();
@@ -651,6 +720,37 @@ mod tests {
         lowered.parameters = vec![false; 7];
         let text = assembly("f", &lowered, &[], &[]);
         assert!(text.contains("\tpush qword ptr [rsp + 56]\n") && text.contains("\tadd rsp, 8\n"), "{text}");
+    }
+
+    // Stack arrays (owned_stack.hthr): carved below the saved registers,
+    // each at a 16-byte boundary, lent as address and count in the words
+    // the entry reads them from, and given back after the call.
+    #[test]
+    fn the_shim_carves_and_lends_stack_arrays() {
+        let arrays = StackArrays(vec![(4, 256)]);
+        assert_eq!(arrays.layout(), (vec![0], 1024));
+        assert_eq!(arrays.args(), [Arg::Buffer { bytes: vec![0; 1024], count: 256 }]);
+        // `crc32(crc, s, s_len)` and its table: all in registers.
+        let mut lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 5], results: vec![false], budget: 4096, guarded: false, room: 64 };
+        let text = assembly_with("f", &lowered, &[], &arrays, &[]);
+        for line in ["\tsub rsp, 1024\n", "\tlea rcx, [rsp + 0]\n", "\tmov r8, 256\n", "\tadd rsp, 1024\n"] {
+            assert!(text.contains(line), "missing {line:?}:\n{text}");
+        }
+        assert!(stack_line_with(&lowered, &arrays).contains("the shim's 1080 "), "{}", stack_line_with(&lowered, &arrays));
+        // Two arrays after five words: the first's address in R9, the rest
+        // pushed last word first, each `lea` past the pushes before it.
+        let arrays = StackArrays(vec![(1, 10), (8, 3)]);
+        assert_eq!(arrays.layout(), (vec![0, 16], 48));
+        lowered.parameters = vec![false; 9];
+        let text = assembly_with("f", &lowered, &[], &arrays, &[]);
+        let pushes = "\tsub rsp, 48\n\tpush 3\n\tlea rax, [rsp + 24]\n\tpush rax\n\tpush 10\n\tlea r9, [rsp + 24]\n";
+        assert!(text.contains(pushes) && text.contains("\tadd rsp, 72\n"), "{text}");
+        // A caller's seventh word is read past the carve.
+        let arrays = StackArrays(vec![(2, 8)]);
+        let text = assembly_with("f", &lowered, &[], &arrays, &[]);
+        assert!(text.contains("\tsub rsp, 16\n\tpush 8\n\tlea rax, [rsp + 8]\n\tpush rax\n\tpush qword ptr [rsp + 88]\n"), "{text}");
+        // No arrays: the shim is `assembly`'s.
+        assert_eq!(assembly_with("f", &lowered, &[], &StackArrays::default(), &[]), assembly("f", &lowered, &[], &[]));
     }
 
     // A narrow word is cleared above its width, in its register or in the

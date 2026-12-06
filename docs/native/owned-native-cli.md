@@ -274,6 +274,17 @@ Everything around the certified bytes is plain Rust, outside the proof:
   whether any call is guarded), which `crates/linked` reads (§7). The
   certificate is named by its file name, beside the `.s`, so the text does
   not depend on where it was written.
+- **Stack arrays** (`let mut t = List::on_stack(v, N);` at the head of
+  the body, lib/lang/ownership/owned_stack.hthr): each is the entry's
+  last parameters to the certificate, a lent buffer the certified code
+  fills with `v` before it reads it, and none to C. The `.s` shim carves
+  them out of its own frame, below the saved registers and above the
+  entry's return address, at 16-byte boundaries (`sub rsp`, counted in
+  `# stack:`), and passes their addresses and counts. `--elf` and
+  `--report` lend zeroed buffers from the data segment, and `--arg` takes
+  only the source's own parameters. That carving is the shim's, outside
+  the proof; `crc32` (examples/owned-native/crc.hthr) carves its 1 KiB
+  table so.
 
 `--stack` (default 1 MiB) is both the static check's budget
 (`routine_rooms(entry) + 8 <= budget`, refused otherwise) and where the

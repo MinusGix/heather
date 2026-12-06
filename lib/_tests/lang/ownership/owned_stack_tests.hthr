@@ -1,0 +1,131 @@
+// Small fixed arrays in an `owned fn`'s stack frame
+// (issues/owned-div-rem-and-stack-arrays.md, part 2;
+// lib/lang/ownership/owned_stack.hthr): `let mut t = List::on_stack(v, N);`
+// at the head of the body reflects as one more `&mut` parameter, after the
+// source's own, which the body first fills with `v` (a call of
+// `owned_stack::stack_fill_uW`) and returns written; the counts are
+// published as `<f>::stack`. The program is checked and placed as any lent
+// buffer. Its lowering and its bytes-level run are past a `refl`'s fuel
+// here; crates/cli/tests/native_dropin.rs compiles `crc32`
+// (examples/owned-native/crc.hthr), carving its table, and runs it against
+// C. The refusals name their reasons.
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+import owned_stack;
+import body;
+
+// ---------------------------------------------------------------------------
+// 1. An array of eight `u64`s: written under a test, read at two places.
+
+owned fn squares(n: u64) → u64 {
+    let mut t = List::on_stack(0u64, 8);
+    for i in 0..n {
+        if i < 8 { t[i.toNat()] := i * i; }
+    }
+    t.nth(2).unwrap_or(0) + t.nth(3).unwrap_or(0)
+}
+
+// Its meaning is an ordinary list's: `List::replicate(0, 8)`, written.
+theorem squares_val(): squares(8) = 13 { refl }
+theorem squares_short(): squares(3) = 4 { refl }
+theorem on_stack_is_replicate(): List::on_stack(7u8, 3) = [7, 7, 7] { refl }
+
+// One array, of eight words; the C caller does not pass it.
+theorem squares_stack(): squares::stack = [8] { refl }
+
+theorem squares_checked(): owned::check_prog_ok(squares::schema, squares::program, [True, True, True]) = True { squares::checked }
+theorem squares_placed(): owned::place_prog_ok(squares::schema, squares::program) = True { squares::placed }
+
+// The array is one more parameter, written, after the source's own; the
+// body fills it first (`stack_fill_u64`, the program's function 1), then
+// runs the loop (function 3), and answers it written.
+theorem squares_sig(): squares::ir.sig = Sig([Param(SWord(WBits(64)), ByTake), Param(SNamed(0), ByWrite)], [Result(SWord(WBits(64)), OFresh)]) { refl }
+
+fn first_two(b: Body) → List<Stmt> { match b { Do(s1, r) => match r { Do(s2, _) => [s1, s2], _ => [s1] }, _ => Nil } }
+
+theorem squares_fills_first(): first_two(squares::ir.body) = [Stmt::Lit(WBits(64), 0), Stmt::Call(1, [Arg(1), Loc(0)], 1)] { refl }
+
+// A write the reflector guards yields the array out of its join: the leaf
+// answers the local holding it there (`REnv::holder`), not the parameter
+// the join took it from.
+owned fn direct() → u64 {
+    let mut a = List::on_stack(0u32, 4);
+    a[1] := 40;
+    (a.nth(1).unwrap_or(0)).as_u64()
+}
+
+theorem direct_val(): direct() = 40 { refl }
+
+theorem direct_ir(): direct::ir.body =
+    Do(Stmt::Lit(WBits(32), 0), Do(Stmt::Call(1, [Arg(0), Loc(0)], 1), Do(Stmt::Back(Place(Arg(0), Nil), Loc(0)), Do(Stmt::Death(Place(Loc(0), Nil)),
+    Do(Stmt::Lit(WBits(64), 1), Do(Stmt::Lit(WBits(32), 40), Do(Stmt::Len(Place(Arg(0), Nil), WBits(64)),
+    Join(TLt(Loc(2), Loc(0)), Do(Stmt::Write(Place(Arg(0), [SElem(Var(3))]), Loc(1)), Yield([Arg(0)])), Yield([Arg(0)]),
+    Do(Stmt::Lit(WBits(64), 1), Do(Stmt::Len(Place(Loc(1), Nil), WBits(64)),
+    Join(TLt(Loc(1), Loc(0)), Do(Stmt::Read(Place(Loc(2), [SElem(Var(2))])), Yield([Loc(0)])), Do(Stmt::Lit(WBits(32), 0), Yield([Loc(0)])),
+    Do(Stmt::Cast(Loc(0), WBits(64)), Ret([Loc(0), Loc(4)]))))))))))))) { refl }
+
+theorem direct_checked(): owned::check_prog_ok(direct::schema, direct::program, [True, True]) = True { direct::checked }
+theorem direct_placed(): owned::place_prog_ok(direct::schema, direct::program) = True { direct::placed }
+
+// ---------------------------------------------------------------------------
+// 2. Two arrays of different widths, beside a parameter of the source.
+
+owned fn two_arrays(s: List<u8>) → u64 {
+    let mut a = List::on_stack(1u8, 16);
+    let mut b = List::on_stack(0u32, 4);
+    let n: u64 = s.len_u64();
+    for i in 0..n {
+        if i < 16 { a[i.toNat()] := s.nth(i.toNat()).unwrap_or(0); }
+    }
+    b[1] := 40;
+    (a.nth(0).unwrap_or(0)).as_u64() + (a.nth(15).unwrap_or(0)).as_u64() + (b.nth(1).unwrap_or(0)).as_u64()
+}
+
+theorem two_arrays_val(): two_arrays([5]) = 46 { refl }
+theorem two_arrays_stack(): two_arrays::stack = [16, 4] { refl }
+theorem two_arrays_placed(): owned::place_prog_ok(two_arrays::schema, two_arrays::program) = True { two_arrays::placed }
+
+// ---------------------------------------------------------------------------
+// 3. Refusals, each naming its reason.
+
+// expect-error: a length known only when it runs is refused
+owned fn bad_len(n: Nat) → u64 {
+    let mut t = List::on_stack(0u64, n);
+    t.nth(0).unwrap_or(0)
+}
+
+// expect-error: owned_stack::stack_array_max_bytes
+owned fn bad_big() → u64 {
+    let mut t = List::on_stack(0u64, 1024);
+    t.nth(0).unwrap_or(0)
+}
+
+// expect-error: a stack array's element is a word of 8, 16, 32 or 64 bits
+owned fn bad_elem() → u64 {
+    let mut t = List::on_stack(True, 4);
+    if t.nth(0).unwrap_or(False) { 1 } else { 0 }
+}
+
+// expect-error: is declared at the head of an `owned fn`'s body
+owned fn bad_place(x: u64) → u64 {
+    let y: u64 = x + 1;
+    let mut t = List::on_stack(0u64, 4);
+    t.nth(0).unwrap_or(y)
+}
+
+// expect-error: so it is an entry only
+owned fn bad_caller(n: u64) → u64 { squares(n) }
+
+// expect-error: a recursive function holds no stack arrays
+owned fn bad_rec(n: u64) → u64 decreases n.toNat() {
+    let mut t = List::on_stack(0u64, 4);
+    if 0 < n { bad_rec(n - 1) } else { t.nth(0).unwrap_or(0) }
+}

@@ -10,7 +10,10 @@
 //! calls `memchr` (built with `-fno-builtin`, so the call is a call), and the
 //! executable's definition interposes on libc's. A counter in the adapter
 //! shows the calls reached it. `sort_u64` (examples/owned-native/nested.hthr)
-//! links beside it and sorts against `qsort`.
+//! links beside it and sorts against `qsort`. `crc32`
+//! (examples/owned-native/crc.hthr) builds its table in a stack array its
+//! shim carves, and goes behind zlib's `crc32_z` signature against a bitwise
+//! reference.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -52,7 +55,7 @@ fn object(dir: &Path, file: &str, function: &str, declaration: &str) -> PathBuf 
 #[test]
 fn dropin_spec_has_no_axioms() {
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-        .args(["check", "--deny-axioms", "examples/owned-native/dropin.hthr"])
+        .args(["check", "--deny-axioms", "examples/owned-native/dropin.hthr", "examples/owned-native/crc.hthr"])
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out));
 }
@@ -134,5 +137,63 @@ int main(void) {
     assert!(built.status.success(), "{}", text(&built));
     let out = Command::new(&binary).output().unwrap();
     assert!(out.status.success() && text(&out).contains("drop-in objects agree with C"), "{}", text(&out));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn crc32_with_a_stack_table_links_behind_zlibs_signature() {
+    let dir = scratch("crc32");
+    let crc32 = object(&dir, "examples/owned-native/crc.hthr", "crc32", "uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);");
+    // The table is no parameter of the C function: the `.s` file's shim
+    // carves it from its own frame.
+    let assembly = std::fs::read_to_string(dir.join("crc32.s")).unwrap();
+    assert!(assembly.contains("sub rsp, 1024") && assembly.contains("stack arrays"), "{assembly}");
+    let client = dir.join("client.c");
+    std::fs::write(&client, r#"
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);
+/* zlib's signature, over the verified core. */
+static unsigned long crc32_z(unsigned long crc, const unsigned char *buf, size_t len) {
+    return crc32((uint32_t)crc, buf, len);
+}
+
+static uint64_t state = 11;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407); return state >> 11; }
+
+static uint32_t crc32_ref(uint32_t crc, const unsigned char *p, size_t n) {
+    crc = ~crc;
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; ++k) crc = crc & 1 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+    }
+    return ~crc;
+}
+
+int main(void) {
+    if (crc32_z(0, (const unsigned char *)"123456789", 9) != 0xCBF43926u) { puts("crc32 check value"); return 1; }
+    if (crc32_z(0, (const unsigned char *)"", 0) != 0) { puts("crc32 empty"); return 2; }
+    unsigned char buf[600];
+    for (unsigned round = 0; round < 3000; ++round) {
+        size_t n = next() % 601;
+        for (size_t i = 0; i < n; ++i) buf[i] = (unsigned char)next();
+        uint32_t seed = round % 4 ? (uint32_t)next() : 0;
+        if (crc32_z(seed, buf, n) != crc32_ref(seed, buf, n)) { printf("crc32 %u\n", round); return 3; }
+        /* Chained over a split, as zlib's callers do. */
+        size_t cut = n ? next() % n : 0;
+        if (crc32_z(crc32_z(seed, buf, cut), buf + cut, n - cut) != crc32_ref(seed, buf, n)) { printf("crc32 chained %u\n", round); return 4; }
+    }
+    puts("crc32 agrees with C");
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("client");
+    let built = Command::new("cc").args(["-std=c11", "-O2", "-fno-builtin", "-Wall", "-Wextra", "-Werror"])
+        .arg(&client).arg(&crc32).arg("-o").arg(&binary).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success() && text(&out).contains("crc32 agrees with C"), "{}", text(&out));
     std::fs::remove_dir_all(dir).unwrap();
 }
