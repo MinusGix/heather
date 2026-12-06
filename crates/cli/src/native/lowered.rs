@@ -18,7 +18,7 @@ pub(crate) struct Reader<'a> {
 }
 
 // `Operation`'s constructors in the order `Operation::code` numbers them.
-const OPERATIONS: &[&str] = &["Mul", "ShlBy", "ShrBy", "UDiv", "URem"];
+const OPERATIONS: &[&str] = &["Mul", "ShlBy", "ShrBy", "UDiv", "URem", "Ctz", "Clz", "Popcount"];
 
 impl Reader<'_> {
     pub fn next(&mut self) -> Result<u64, String> {

@@ -2458,6 +2458,10 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
                             let op = *["OpShl", "OpShr", "OpSar"].get(take()? as usize).ok_or_else(bad)?;
                             format!("ShiftCl({op}, {})", gpr(take()?)?)
                         }
+                        27 => {
+                            let op = *["CountTrailing", "CountLeading", "CountOnes"].get(take()? as usize).ok_or_else(bad)?;
+                            format!("BitCount({op}, {}, {})", gpr(take()?)?, gpr(take()?)?)
+                        }
                         _ => return Err(bad()),
                     };
                     instructions.push(instruction);

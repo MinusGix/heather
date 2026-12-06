@@ -1,0 +1,67 @@
+// TZCNT, LZCNT and POPCNT between 64-bit registers (`BitCount`), x86_64:
+// the bytes the model writes are the assembler's, the decoders read them
+// back, and the model's results are the processor's. Tests, not library
+// (docs/test-value-audit.md §4.5).
+//
+// The encodings are `as` (GNU Binutils 2.42), disassembled by `objdump`, for
+// all 768 forms (three operations, every destination and source); the
+// theorems below restate a source row and a destination row of each. The
+// processor's results are from running the bytes inline on the x86-64
+// machine these tests were written on (an Intel Xeon, a C harness): the 9
+// edge operands below, every single-bit word, then 3,000,000 random
+// operands (some thinned to few set bits) against reference loops. Zero
+// gives 64, 64 and 0. The model leaves the flags undefined (as IMUL's), so
+// no flag is compared. Neither run is repeated by the suite.
+import x86_64; import x86_64_step_forms;
+import bitvec; import bitvec_count; import bool; import list; import logic; import nat; import option;
+
+fn b(n: Nat) → BitVec(8) { BitVec::ofNat(n) }
+fn w(n: Nat) → BitVec(64) { BitVec::ofNat(n) }
+fn encodings(xs: List<List<BitVec(8)>>) → List<List<BitVec(8)>> { xs }
+fn words(xs: List<BitVec(64)>) → List<BitVec(64)> { xs }
+
+// ---------------------------------------------------------------------------
+// The encodings
+
+// `tzcnt %r11, %r64` into every register.
+theorem tzcnt_into_encodings(): encodings([bit_count_bytes(CountTrailing, Rax, R11), bit_count_bytes(CountTrailing, Rcx, R11), bit_count_bytes(CountTrailing, Rdx, R11), bit_count_bytes(CountTrailing, Rbx, R11), bit_count_bytes(CountTrailing, Rsp, R11), bit_count_bytes(CountTrailing, Rbp, R11), bit_count_bytes(CountTrailing, Rsi, R11), bit_count_bytes(CountTrailing, Rdi, R11), bit_count_bytes(CountTrailing, R8, R11), bit_count_bytes(CountTrailing, R9, R11), bit_count_bytes(CountTrailing, R10, R11), bit_count_bytes(CountTrailing, R11, R11), bit_count_bytes(CountTrailing, R12, R11), bit_count_bytes(CountTrailing, R13, R11), bit_count_bytes(CountTrailing, R14, R11), bit_count_bytes(CountTrailing, R15, R11)]) =
+    [[b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xc3)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xcb)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xd3)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xdb)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xe3)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xeb)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xfb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xc3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xcb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xd3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xdb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xe3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xeb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xf3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbc), b(0xfb)]] { refl }
+// `tzcnt %r64, %rsi` from every register.
+theorem tzcnt_from_encodings(): encodings([bit_count_bytes(CountTrailing, Rsi, Rax), bit_count_bytes(CountTrailing, Rsi, Rcx), bit_count_bytes(CountTrailing, Rsi, Rdx), bit_count_bytes(CountTrailing, Rsi, Rbx), bit_count_bytes(CountTrailing, Rsi, Rsp), bit_count_bytes(CountTrailing, Rsi, Rbp), bit_count_bytes(CountTrailing, Rsi, Rsi), bit_count_bytes(CountTrailing, Rsi, Rdi), bit_count_bytes(CountTrailing, Rsi, R8), bit_count_bytes(CountTrailing, Rsi, R9), bit_count_bytes(CountTrailing, Rsi, R10), bit_count_bytes(CountTrailing, Rsi, R11), bit_count_bytes(CountTrailing, Rsi, R12), bit_count_bytes(CountTrailing, Rsi, R13), bit_count_bytes(CountTrailing, Rsi, R14), bit_count_bytes(CountTrailing, Rsi, R15)]) =
+    [[b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf0)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf1)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf2)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf3)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf4)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf5)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf6)], [b(0xf3), b(0x48), b(0x0f), b(0xbc), b(0xf7)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf0)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf1)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf2)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf4)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf5)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf6)], [b(0xf3), b(0x49), b(0x0f), b(0xbc), b(0xf7)]] { refl }
+// `lzcnt %r11, %r64` into every register.
+theorem lzcnt_into_encodings(): encodings([bit_count_bytes(CountLeading, Rax, R11), bit_count_bytes(CountLeading, Rcx, R11), bit_count_bytes(CountLeading, Rdx, R11), bit_count_bytes(CountLeading, Rbx, R11), bit_count_bytes(CountLeading, Rsp, R11), bit_count_bytes(CountLeading, Rbp, R11), bit_count_bytes(CountLeading, Rsi, R11), bit_count_bytes(CountLeading, Rdi, R11), bit_count_bytes(CountLeading, R8, R11), bit_count_bytes(CountLeading, R9, R11), bit_count_bytes(CountLeading, R10, R11), bit_count_bytes(CountLeading, R11, R11), bit_count_bytes(CountLeading, R12, R11), bit_count_bytes(CountLeading, R13, R11), bit_count_bytes(CountLeading, R14, R11), bit_count_bytes(CountLeading, R15, R11)]) =
+    [[b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xc3)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xcb)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xd3)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xdb)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xe3)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xeb)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xfb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xc3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xcb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xd3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xdb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xe3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xeb)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xf3)], [b(0xf3), b(0x4d), b(0x0f), b(0xbd), b(0xfb)]] { refl }
+// `lzcnt %r64, %rsi` from every register.
+theorem lzcnt_from_encodings(): encodings([bit_count_bytes(CountLeading, Rsi, Rax), bit_count_bytes(CountLeading, Rsi, Rcx), bit_count_bytes(CountLeading, Rsi, Rdx), bit_count_bytes(CountLeading, Rsi, Rbx), bit_count_bytes(CountLeading, Rsi, Rsp), bit_count_bytes(CountLeading, Rsi, Rbp), bit_count_bytes(CountLeading, Rsi, Rsi), bit_count_bytes(CountLeading, Rsi, Rdi), bit_count_bytes(CountLeading, Rsi, R8), bit_count_bytes(CountLeading, Rsi, R9), bit_count_bytes(CountLeading, Rsi, R10), bit_count_bytes(CountLeading, Rsi, R11), bit_count_bytes(CountLeading, Rsi, R12), bit_count_bytes(CountLeading, Rsi, R13), bit_count_bytes(CountLeading, Rsi, R14), bit_count_bytes(CountLeading, Rsi, R15)]) =
+    [[b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf0)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf1)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf2)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf3)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf4)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf5)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf6)], [b(0xf3), b(0x48), b(0x0f), b(0xbd), b(0xf7)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf0)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf1)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf2)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf4)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf5)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf6)], [b(0xf3), b(0x49), b(0x0f), b(0xbd), b(0xf7)]] { refl }
+// `popcnt %r11, %r64` into every register.
+theorem popcnt_into_encodings(): encodings([bit_count_bytes(CountOnes, Rax, R11), bit_count_bytes(CountOnes, Rcx, R11), bit_count_bytes(CountOnes, Rdx, R11), bit_count_bytes(CountOnes, Rbx, R11), bit_count_bytes(CountOnes, Rsp, R11), bit_count_bytes(CountOnes, Rbp, R11), bit_count_bytes(CountOnes, Rsi, R11), bit_count_bytes(CountOnes, Rdi, R11), bit_count_bytes(CountOnes, R8, R11), bit_count_bytes(CountOnes, R9, R11), bit_count_bytes(CountOnes, R10, R11), bit_count_bytes(CountOnes, R11, R11), bit_count_bytes(CountOnes, R12, R11), bit_count_bytes(CountOnes, R13, R11), bit_count_bytes(CountOnes, R14, R11), bit_count_bytes(CountOnes, R15, R11)]) =
+    [[b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xc3)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xcb)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xd3)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xdb)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xe3)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xeb)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xfb)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xc3)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xcb)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xd3)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xdb)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xe3)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xeb)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xf3)], [b(0xf3), b(0x4d), b(0x0f), b(0xb8), b(0xfb)]] { refl }
+// `popcnt %r64, %rsi` from every register.
+theorem popcnt_from_encodings(): encodings([bit_count_bytes(CountOnes, Rsi, Rax), bit_count_bytes(CountOnes, Rsi, Rcx), bit_count_bytes(CountOnes, Rsi, Rdx), bit_count_bytes(CountOnes, Rsi, Rbx), bit_count_bytes(CountOnes, Rsi, Rsp), bit_count_bytes(CountOnes, Rsi, Rbp), bit_count_bytes(CountOnes, Rsi, Rsi), bit_count_bytes(CountOnes, Rsi, Rdi), bit_count_bytes(CountOnes, Rsi, R8), bit_count_bytes(CountOnes, Rsi, R9), bit_count_bytes(CountOnes, Rsi, R10), bit_count_bytes(CountOnes, Rsi, R11), bit_count_bytes(CountOnes, Rsi, R12), bit_count_bytes(CountOnes, Rsi, R13), bit_count_bytes(CountOnes, Rsi, R14), bit_count_bytes(CountOnes, Rsi, R15)]) =
+    [[b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf0)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf1)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf2)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf3)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf4)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf5)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf6)], [b(0xf3), b(0x48), b(0x0f), b(0xb8), b(0xf7)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf0)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf1)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf2)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf3)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf4)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf5)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf6)], [b(0xf3), b(0x49), b(0x0f), b(0xb8), b(0xf7)]] { refl }
+
+// ---------------------------------------------------------------------------
+// Read back: the instruction decoder and the step-form decoder. Without the
+// F3 prefix the same bytes are BSF/BSR (zero-undefined), which the model
+// does not have; without REX.W they are the 32-bit forms, also refused.
+
+theorem tzcnt_decodes(): decode_instruction(bit_count_bytes(CountTrailing, R13, Rdx)) = Some(decoded_canonical(BitCount(CountTrailing, R13, Rdx))) { refl }
+theorem lzcnt_decodes(): decode_instruction(bit_count_bytes(CountLeading, Rax, R9)) = Some(decoded_canonical(BitCount(CountLeading, Rax, R9))) { refl }
+theorem popcnt_decodes(): decode_instruction(bit_count_bytes(CountOnes, R15, R15)) = Some(decoded_canonical(BitCount(CountOnes, R15, R15))) { refl }
+theorem tzcnt_step_form(): decode_step_form(bit_count_bytes(CountTrailing, Rsi, Rdi)) = Some(FormEmitted(EmitOrdinary(BitCount(CountTrailing, Rsi, Rdi)))) { refl }
+theorem popcnt_step_form(): decode_step_form(bit_count_bytes(CountOnes, R8, Rbx)) = Some(FormEmitted(EmitOrdinary(BitCount(CountOnes, R8, Rbx)))) { refl }
+theorem bsf_refused(): decode_instruction([b(0x48), b(0x0f), b(0xbc), b(0xc1)]) = None { refl }
+theorem tzcnt32_refused(): decode_instruction([b(0xf3), b(0x0f), b(0xbc), b(0xc1)]) = None { refl }
+theorem endbr64_still_decodes(): decode_instruction([b(0xf3), b(0x0f), b(0x1e), b(0xfa)]) = Some(decoded_canonical(Endbr64)) { refl }
+
+// ---------------------------------------------------------------------------
+// The processor's results
+
+theorem tzcnt_on_the_cpu(): words([CountTrailing.value(w(0x0000000000000000)), CountTrailing.value(w(0xffffffffffffffff)), CountTrailing.value(w(0x0000000080000000)), CountTrailing.value(w(0x00000000ffffffff)), CountTrailing.value(w(0xffffffff00000000)), CountTrailing.value(w(0x0123456789abcdef)), CountTrailing.value(w(0x0000000000000001)), CountTrailing.value(w(0x8000000000000001)), CountTrailing.value(w(0x8000000000000000))]) =
+    [w(64), w(0), w(31), w(0), w(32), w(0), w(0), w(0), w(63)] { refl }
+theorem lzcnt_on_the_cpu(): words([CountLeading.value(w(0x0000000000000000)), CountLeading.value(w(0xffffffffffffffff)), CountLeading.value(w(0x0000000080000000)), CountLeading.value(w(0x00000000ffffffff)), CountLeading.value(w(0xffffffff00000000)), CountLeading.value(w(0x0123456789abcdef)), CountLeading.value(w(0x0000000000000001)), CountLeading.value(w(0x8000000000000001)), CountLeading.value(w(0x8000000000000000))]) =
+    [w(64), w(0), w(32), w(32), w(0), w(7), w(63), w(0), w(0)] { refl }
+theorem popcnt_on_the_cpu(): words([CountOnes.value(w(0x0000000000000000)), CountOnes.value(w(0xffffffffffffffff)), CountOnes.value(w(0x0000000080000000)), CountOnes.value(w(0x00000000ffffffff)), CountOnes.value(w(0xffffffff00000000)), CountOnes.value(w(0x0123456789abcdef)), CountOnes.value(w(0x0000000000000001)), CountOnes.value(w(0x8000000000000001)), CountOnes.value(w(0x8000000000000000))]) =
+    [w(0), w(64), w(1), w(32), w(32), w(32), w(1), w(2), w(1)] { refl }
