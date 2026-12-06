@@ -1,0 +1,555 @@
+// K0.5 Component 1 — Verified x86-64 `.k0` DAG Acyclicity Validator
+// (Rung 1, docs/kernel/core-kernel-bootstrap-design.md §3 & §5):
+//
+// Exercises ALL FOUR layers of the `C0` micro-compiler simultaneously:
+//   - `lib/c0/c0.hthr`      : 64-bit arithmetic & branchless `SelectEq`/`SelectLt`
+//   - `lib/c0/c0_asm.hthr`  : structured `while` loop with short forward/backward jumps
+//   - `lib/c0/c0_mem.hthr`  : flat 64-bit word memory loads walking a 24-byte-stride DAG array
+//   - `lib/c0/c0_call.hthr` : near `CALL rel32` + `RET` subroutine with `Stack<M>` discipline
+//
+// Layout of each `.k0` DAG node record in memory (3 x 64-bit words = 24 bytes):
+//   [ptr + 0]  arity  (0 = leaf, 1 = unary, 2 = binary)
+//   [ptr + 8]  c0     (first child node id, checked `< node_idx` when arity != 0)
+//   [ptr + 16] c1     (second child node id, checked `< node_idx` when arity >= 2)
+//
+// Proves end-to-end under authoritative x86-64 fetched-code + stack semantics
+// (`Site::Moves` + `Site::Returns`) that `k05_dag_acyclic_prog` halts with
+// `RAX = dag_nodes_acyclic(0, 1, nodes)` (1 iff every node's children precede it),
+// preserving `Rsp` and callee-saved ABI registers — strictly verified by `K0`
+// with ZERO axioms!
+
+import c0;
+import c0_asm;
+import c0_mem;
+import c0_call;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bitvec_nat;
+import bitvec_signed;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. Flat-memory `.k0` DAG node specification
+
+record DagNode {
+    arity: BitVec(64),
+    c0: BitVec(64),
+    c1: BitVec(64),
+}
+
+// Consecutive 3-word (24-byte) node records laid out from `addr` in memory `m`.
+fn dag_nodes_at<M>(data: ByteReadAccess<M>, m: M, addr: BitVec(64), nodes: List<DagNode>) → Type {
+    match nodes {
+        Nil => True,
+        Cons(nd, rest) => {
+            let a1 = addr.add(BitVec::ofNat(8));
+            let a2 = a1.add(BitVec::ofNat(8));
+            let a3 = a2.add(BitVec::ofNat(8));
+            (addr.toNat() + 8 <= Nat::pow(2, 47)) ∧
+            ((read_word(data, m, addr) = Some(nd.arity)) ∧
+            ((a1.toNat() + 8 <= Nat::pow(2, 47)) ∧
+            ((read_word(data, m, a1) = Some(nd.c0)) ∧
+            ((a2.toNat() + 8 <= Nat::pow(2, 47)) ∧
+            ((read_word(data, m, a2) = Some(nd.c1)) ∧
+             dag_nodes_at(data, m, a3, rest))))))
+        },
+    }
+}
+
+// Single-node acyclicity check word: 1 if all live children are strictly `< idx`, else 0.
+fn node_ok0(nd: DagNode, idx: BitVec(64)) → BitVec(64) {
+    match nd.arity.eq_bit(BitVec::ofNat(0)) {
+        True => BitVec::ofNat(1),
+        False => match nd.c0.unsigned_lt_bit(idx) {
+            True => BitVec::ofNat(1),
+            False => BitVec::ofNat(0),
+        },
+    }
+}
+
+fn node_ok1(nd: DagNode, idx: BitVec(64)) → BitVec(64) {
+    match nd.arity.unsigned_lt_bit(BitVec::ofNat(2)) {
+        True => BitVec::ofNat(1),
+        False => match nd.c1.unsigned_lt_bit(idx) {
+            True => BitVec::ofNat(1),
+            False => BitVec::ofNat(0),
+        },
+    }
+}
+
+// Denotational spec of the DAG acyclicity validator across a node table.
+fn dag_nodes_acyclic(idx, acc: BitVec(64), nodes: List<DagNode>) → BitVec(64) {
+    match nodes {
+        Nil => acc,
+        Cons(nd, rest) =>
+            dag_nodes_acyclic(idx.add(BitVec::ofNat(1)),
+                (acc.band(node_ok0(nd, idx))).band(node_ok1(nd, idx)),
+                rest),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. O(1) algebraic forward near-jump landing up to 1024 bytes (zero 2^32 eval)
+
+theorem near_forward_1024(from, to, d: Nat,
+    eq_to: from + 5 + d = to,
+    small: d < 1024):
+    JumpsForward(from, 5, near_rel(from + 5, to), to) {
+    let rel = near_rel(from + 5, to);
+    let bv = BitVec::ofNat(d, n := 32);
+    have rel_eq: (rel = bv) = near_rel_forward(from + 5, to, d, eq_to);
+    have le31: (Nat::pow(2, 10) <= Nat::pow(2, 31)) = Nat::pow_le_pow_add(2, 10, trivial, 21);
+    have le32: (Nat::pow(2, 31) <= Nat::pow(2, 32)) = Nat::pow_le_pow_add(2, 31, trivial, 1);
+    have lt31: (d < Nat::pow(2, 31)) = Nat::le_trans(d + 1, Nat::pow(2, 10), Nat::pow(2, 31), small, le31);
+    have lt32: (d < Nat::pow(2, 32)) = Nat::le_trans(d + 1, Nat::pow(2, 31), Nat::pow(2, 32), lt31, le32);
+    have bv_toNat: (bv.toNat() = d) =
+        trans(BitVec::toNat_ofNat_mod(32, d), Nat::mod_of_lt(d, Nat::pow(2, 32), lt32));
+    have bv_lt31: (bv.toNat() < Nat::pow(2, 31)) =
+        j(sym(bv_toNat), λ x _ => x < Nat::pow(2, 31), lt31);
+    have clear: (bv.sign_bit() = False) = BitVec::sign_bit_small(31, bv, bv_lt31);
+    have ext_eq: (rel.sign_extend(32).toNat() = d) =
+        trans(
+            cong_fn<BitVec(32), Nat>(λ x => x.sign_extend(32).toNat(), rel_eq),
+            trans(BitVec::sign_extend_clear_toNat(31, 32, bv, clear), bv_toNat));
+    trans(cong_fn<Nat, Nat>(λ x => from + 5 + x, ext_eq), eq_to)
+}
+
+// ---------------------------------------------------------------------------
+// 3. `C0` program for the `.k0` DAG acyclicity validator:
+//
+//    Registers:
+//      S0 = ptr, S1 = remaining count, S2 = current node idx, S3 = ok (0/1)
+//      S4 = arity, S5 = c0, S6 = c1, S7 = scratch
+//
+//    fn k05_check_node():
+//      S7 := (S5 < S2) ? 1 : 0
+//      S7 := (S4 == 0) ? 1 : S7
+//      S3 := S3 & S7
+//      S7 := (S6 < S2) ? 1 : 0
+//      S7 := (S4 < 2)  ? 1 : S7
+//      S3 := S3 & S7
+//      S2 := S2 + 1
+//      S1 := S1 - 1
+//      ret
+//
+//    fn k05_dag_acyclic():
+//      S2 := 0; S3 := 1
+//      while S1 != 0 {
+//        S4 := *[S0]; S0 := S0 + 8
+//        S5 := *[S0]; S0 := S0 + 8
+//        S6 := *[S0]; S0 := S0 + 8
+//        call k05_check_node
+//      }
+//      return S3
+
+fn k05_init_stmt() → Stmt {
+    Seq(Assign(S2, Imm(BitVec::ofNat(0))),
+        Assign(S3, Imm(BitVec::ofNat(1))))
+}
+
+fn k05_ptr_step_stmt() → Stmt {
+    Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(8)))
+}
+
+fn k05_check_node_body() → Stmt {
+    Seq(SelectLt(S7, Var(S5), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0))),
+    Seq(SelectEq(S7, Var(S4), Imm(BitVec::ofNat(0)), Imm(BitVec::ofNat(1)), Var(S7)),
+    Seq(Bin(S3, And, Var(S3), Var(S7)),
+    Seq(SelectLt(S7, Var(S6), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0))),
+    Seq(SelectLt(S7, Var(S4), Imm(BitVec::ofNat(2)), Imm(BitVec::ofNat(1)), Var(S7)),
+    Seq(Bin(S3, And, Var(S3), Var(S7)),
+    Seq(Bin(S2, Add, Var(S2), Imm(BitVec::ofNat(1))),
+        Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))))))))
+}
+
+fn k05_prog_init() → Prog { then(Start, Block(compile_stmt(k05_init_stmt()))) }
+fn k05_prog_tested() → Prog { At(k05_prog_init(), 1, Block([TestRR(slot_gpr(S1), slot_gpr(S1))])) }
+fn k05_prog_branched() → Prog { then(k05_prog_tested(), JccShort(E, 2)) }
+fn k05_prog_l0() → Prog { then(k05_prog_branched(), Load(c0_word_load(S4, S0))) }
+fn k05_prog_a0() → Prog { then(k05_prog_l0(), Block(compile_stmt(k05_ptr_step_stmt()))) }
+fn k05_prog_l1() → Prog { then(k05_prog_a0(), Load(c0_word_load(S5, S0))) }
+fn k05_prog_a1() → Prog { then(k05_prog_l1(), Block(compile_stmt(k05_ptr_step_stmt()))) }
+fn k05_prog_l2() → Prog { then(k05_prog_a1(), Load(c0_word_load(S6, S0))) }
+fn k05_prog_a2() → Prog { then(k05_prog_l2(), Block(compile_stmt(k05_ptr_step_stmt()))) }
+fn k05_prog_called() → Prog { then(k05_prog_a2(), CallTo(3)) }
+fn k05_prog_looped() → Prog { then(k05_prog_called(), JmpShort(1)) }
+fn k05_prog_ret_val() → Prog { At(k05_prog_looped(), 2, Block([compile_load(Rax, Var(S3))])) }
+fn k05_prog_skip_callee() → Prog { then(k05_prog_ret_val(), Jmp(4)) }
+
+fn k05_dag_acyclic_prog() → Prog {
+    let callee_body = At(k05_prog_skip_callee(), 3, Block(compile_stmt(k05_check_node_body())));
+    let callee_ret = then(callee_body, Ret);
+    At(callee_ret, 4, Block(Nil))
+}
+
+// Concrete assembled x86-64 machine code for the K0.5 DAG acyclicity validator.
+fn k05_dag_acyclic_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), k05_dag_acyclic_prog(), Nil)
+}
+
+// ---------------------------------------------------------------------------
+// 4. O(1) landing proofs for all 4 jumps/calls in `k05_dag_acyclic_prog`
+
+theorem k05_exit_lands():
+    ShortForward(prog_len(k05_prog_tested()),
+        asm_short_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_tested()), JccShort(E, 2)),
+        prog_len(k05_prog_looped())) {
+    short_forward_nonneg(prog_len(k05_prog_tested()),
+        asm_short_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_tested()), JccShort(E, 2)),
+        prog_len(k05_prog_looped()), refl, refl)
+}
+
+theorem k05_back_lands():
+    ShortBack(prog_len(k05_prog_called()),
+        asm_short_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_called()), JmpShort(1)),
+        prog_len(k05_prog_init())) {
+    short_back_neg(prog_len(k05_prog_called()),
+        asm_short_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_called()), JmpShort(1)),
+        prog_len(k05_prog_init()), refl, refl)
+}
+
+theorem k05_add_10(x: Nat): (x + 5) + 10 = (((x + 5) + 2) + 3) + 5 {
+    trans(sym(Nat::add_assoc(x + 5, 5, 5)),
+        cong_fn<Nat, Nat>(λ k => k + 5, sym(Nat::add_assoc(x + 5, 2, 3))))
+}
+
+theorem k05_add_195(x, body_len: Nat, hlen: body_len = 194):
+    (x + 5) + 195 = (((x + 5) + body_len) + 1) + 0 {
+    trans(sym(Nat::add_assoc(x + 5, 194, 1)),
+        cong_fn<Nat, Nat>(λ k => ((x + 5) + k) + 1, sym(hlen)))
+}
+
+theorem k05_callee_body_len():
+    block_length(compile_stmt(k05_check_node_body())) = 194 {
+    refl
+}
+
+theorem k05_lbl3_eq(): asm_labels(k05_dag_acyclic_prog())(3) = prog_len(k05_prog_skip_callee()) { refl }
+theorem k05_lbl4_eq(): asm_labels(k05_dag_acyclic_prog())(4) = prog_len(k05_dag_acyclic_prog()) { refl }
+
+theorem k05_call_d_eq(): prog_len(k05_prog_a2()) + 5 + 10 = prog_len(k05_prog_skip_callee()) {
+    k05_add_10(prog_len(k05_prog_a2()))
+}
+
+theorem k05_skip_d_eq(): prog_len(k05_prog_ret_val()) + 5 + 195 = prog_len(k05_dag_acyclic_prog()) {
+    k05_add_195(prog_len(k05_prog_ret_val()),
+        block_length(compile_stmt(k05_check_node_body())),
+        k05_callee_body_len())
+}
+
+theorem k05_call_lands():
+    NearLands(prog_len(k05_prog_a2()),
+        asm_jump_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_a2()), CallTo(3)),
+        prog_len(k05_prog_skip_callee())) {
+    let from = prog_len(k05_prog_a2());
+    let tgt = prog_len(k05_prog_skip_callee());
+    Inl(j(sym(k05_lbl3_eq()), λ t _ => JumpsForward(from, 5, near_rel(from + 5, t), tgt),
+        near_forward_small(from, tgt, 10, k05_call_d_eq(), trivial)))
+}
+
+theorem k05_skip_lands():
+    NearLands(prog_len(k05_prog_ret_val()),
+        asm_jump_of(asm_labels(k05_dag_acyclic_prog()), prog_len(k05_prog_ret_val()), Jmp(4)),
+        prog_len(k05_dag_acyclic_prog())) {
+    let from = prog_len(k05_prog_ret_val());
+    let tgt = prog_len(k05_dag_acyclic_prog());
+    Inl(j(sym(k05_lbl4_eq()), λ t _ => JumpsForward(from, 5, near_rel(from + 5, t), tgt),
+        near_forward_1024(from, tgt, 195, k05_skip_d_eq(), trivial)))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Frame-preserving `CALL` wrapper + end-to-end soundness theorem!
+
+// Because `k05_check_node_body` is pure and `CALL` only writes to `stack.at(slot_i)`,
+// any read-only memory predicate `frame` preserved across storing the return address
+// at `stack.at(slot_i)` survives the call!
+theorem site_moves_c0_call_mem<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    call_k: Nat, before_call: Prog, call_name, target: Nat,
+    call_at: asm_back(site.program, call_k) = At(before_call, call_name, CallTo(target)),
+    entry: Nat,
+    lands: NearLands(prog_len(before_call), asm_jump_of(asm_labels(site.program), prog_len(before_call), CallTo(target)), entry),
+    body: Stmt,
+    callee: site.Returns(stack, entry,
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs))))))),
+    env: Env(), g0: Gprs, slot_i: Nat,
+    rsp0: read_gpr(Rsp, g0) = stack.at(slot_i + 8),
+    room: slot_i + 8 <= stack.size,
+    frame: M → Type,
+    frame_push: (m: M) → (w: BitVec(64)) → frame(m) → frame(stack.writes.store(m, stack.at(slot_i), word_bytes(w)))):
+    site.Moves(stack.writes, prog_len(before_call), prog_len(before_call) + 5,
+        λ (s: MachineState<M>) => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ frame(s.memory),
+        λ (t: MachineState<M>) => (StateRel(eval_stmt(body, env), t.gprs) ∧ Preserved(g0, t.gprs)) ∧ frame(t.memory)) {
+    site.moves_call(stack, fits, call_k, before_call, call_name, target, call_at, entry, lands,
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env1: Env()) → StateRel(env1, s0.gprs) → StateRel(eval_stmt(body, env1), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs)))))),
+        callee,
+        λ (s: MachineState<M>) => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ frame(s.memory),
+        λ (t: MachineState<M>) => (StateRel(eval_stmt(body, env), t.gprs) ∧ Preserved(g0, t.gprs)) ∧ frame(t.memory),
+        λ (_: MachineState<M>) => slot_i,
+        λ s holds => ⟨trans(holds.left.right.left, rsp0), ⟨room, trivial⟩⟩,
+        λ s t holds rsp_back post => {
+            let disp = asm_jump_of(asm_labels(site.program), prog_len(before_call), CallTo(target));
+            let u = call_near_after(stack.writes, disp, s);
+            let rel_u: StateRel(env, u.gprs) = state_rel_write_rsp(push_address(s.gprs), env, s.gprs, holds.left.left);
+            let rel_t: StateRel(eval_stmt(body, env), t.gprs) = post.left(env, rel_u);
+            have rsp_t: (read_gpr(Rsp, t.gprs) = read_gpr(Rsp, g0)) = trans(rsp_back, sym(rsp0));
+            have rbp_t: (read_gpr(Rbp, t.gprs) = read_gpr(Rbp, g0)) =
+                trans(post.right.right.left,
+                    trans(read_gpr_other(Rsp, Rbp, push_address(s.gprs), s.gprs, refl), holds.left.right.right.left));
+            have rbx_t: (read_gpr(Rbx, t.gprs) = read_gpr(Rbx, g0)) =
+                trans(post.right.right.right.left,
+                    trans(read_gpr_other(Rsp, Rbx, push_address(s.gprs), s.gprs, refl), holds.left.right.right.right.left));
+            have rsi_t: (read_gpr(Rsi, t.gprs) = read_gpr(Rsi, g0)) =
+                trans(post.right.right.right.right.left,
+                    trans(read_gpr_other(Rsp, Rsi, push_address(s.gprs), s.gprs, refl), holds.left.right.right.right.right.left));
+            have rdi_t: (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, g0)) =
+                trans(post.right.right.right.right.right,
+                    trans(read_gpr_other(Rsp, Rdi, push_address(s.gprs), s.gprs, refl), holds.left.right.right.right.right.right));
+            have pushed: (push_address(s.gprs) = stack.at(slot_i)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.sub(BitVec::ofNat(8)), trans(holds.left.right.left, rsp0)),
+                    push_at(stack.low, slot_i));
+            have frame_u: frame(u.memory) =
+                j(sym(pushed), λ a _ => frame(stack.writes.store(s.memory, a, word_bytes(next_rip(s.rip, 5)))),
+                    frame_push(s.memory, next_rip(s.rip, 5), holds.right));
+            have frame_t: frame(t.memory) = j(sym(post.right.left), λ m _ => frame(m), frame_u);
+            ⟨⟨rel_t, ⟨rsp_t, ⟨rbp_t, ⟨rbx_t, ⟨rsi_t, rdi_t⟩⟩⟩⟩⟩, frame_t⟩
+        })
+}
+
+// Helper: a stack store at `slot_i` that leaves `dag_nodes_at` untouched when the
+// DAG buffer is disjoint from the stack slot (supplied once as a clean separation premise).
+theorem k05_dag_loop<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64), g0: Gprs, slot_i: Nat,
+    rsp0: read_gpr(Rsp, g0) = stack.at(slot_i + 8),
+    room: slot_i + 8 <= stack.size,
+    disjoint: (m: M) → (addr: BitVec(64)) → (w: BitVec(64)) → (nodes: List<DagNode>) →
+        dag_nodes_at(data, m, addr, nodes) →
+        dag_nodes_at(data, stack.writes.store(m, stack.at(slot_i), word_bytes(w)), addr, nodes),
+    nodes: List<DagNode>):
+    (env: Env()) →
+    (env(S1) = BitVec::ofNat(nodes.len())) →
+    (nodes.len() < Nat::pow(2, 64)) →
+    Site<M>(fetch, data, k05_dag_acyclic_prog(), Nil, origin).Moves(stack.writes,
+        prog_len(k05_prog_init()), prog_len(k05_prog_looped()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (read_gpr(slot_gpr(S3), st.gprs) = dag_nodes_acyclic(env(S2), env(S3), nodes)) ∧ Preserved(g0, st.gprs)) {
+    let p = k05_dag_acyclic_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let callee = site_returns_c0_stmt(site, stack, fits, k05_prog_skip_callee(), 3, k05_check_node_body(), 2, 1, refl, refl);
+    match nodes {
+        Nil => λ env eq_len small => {
+            let exited = site_moves_test_exit(site, stack.writes, fits, k05_prog_init(), S1, 1, 2, prog_len(k05_prog_looped()),
+                14, 13, refl, refl, k05_exit_lands(),
+                λ (g: Gprs) (m: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ dag_nodes_at(data, m, env(S0), Nil),
+                λ g m h => trans(cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), trans(h.left.left(S1), eq_len)), refl));
+            site.moves_weaken(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_looped()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), Nil),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), Nil),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), Nil),
+                λ (st: MachineState<M>) => (read_gpr(slot_gpr(S3), st.gprs) = env(S3)) ∧ Preserved(g0, st.gprs),
+                exited, λ st h => h, λ st h => ⟨h.left.left(S3), h.left.right⟩)
+        },
+        Cons(nd, rest) => λ env eq_len small => {
+            let a0 = env(S0);
+            let a1 = a0.add(BitVec::ofNat(8));
+            let a2 = a1.add(BitVec::ofNat(8));
+            let a3 = a2.add(BitVec::ofNat(8));
+            let env1 = env_set(env, S4, nd.arity);
+            let env2 = eval_stmt(k05_ptr_step_stmt(), env1);
+            let env3 = env_set(env2, S5, nd.c0);
+            let env4 = eval_stmt(k05_ptr_step_stmt(), env3);
+            let env5 = env_set(env4, S6, nd.c1);
+            let env6 = eval_stmt(k05_ptr_step_stmt(), env5);
+            let env7 = eval_stmt(k05_check_node_body(), env6);
+            let f_all = λ (m: M) => dag_nodes_at(data, m, a0, Cons(nd, rest));
+            let f_rest = λ (m: M) => dag_nodes_at(data, m, a3, rest);
+            let s_enter = site_moves_test_enter(site, stack.writes, fits, k05_prog_init(), S1, 1, 2, prog_len(k05_prog_looped()),
+                14, 13, refl, refl, k05_exit_lands(),
+                λ (g: Gprs) (m: M) => (StateRel(env, g) ∧ Preserved(g0, g)) ∧ f_all(m),
+                λ g m h => trans(cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), trans(h.left.left(S1), eq_len)),
+                    is_zero_bits_ofNat_succ(rest.len(), small)));
+            // Use `site.moves_word_load` directly so each load extracts its canonical bound from `f_all(st.memory)`!
+            let s_l0 = site.moves_word_load(stack.writes, fits, 12, k05_prog_branched(), 0, c0_word_load(S4, S0), refl,
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ st holds => {
+                    have be: (read_gpr(slot_gpr(S0), st.gprs) = a0) = holds.left.left(S0);
+                    Exists(nd.arity, ⟨j(sym(be), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), holds.right.left),
+                        ⟨trans(cong_fn<BitVec(64), Option<BitVec(64)>>(λ a => read_word(data, st.memory, a), be), holds.right.right.left),
+                         ⟨⟨state_rel_write_slot(S4, nd.arity, env, st.gprs, holds.left.left),
+                           preserved_trans(g0, st.gprs, write_gpr(slot_gpr(S4), nd.arity, st.gprs),
+                               holds.left.right, preserved_write_slot(S4, nd.arity, st.gprs))⟩, holds.right⟩⟩⟩)
+                });
+            let s_a0 = site_moves_c0_stmt(site, stack.writes, fits, 11, k05_prog_l0(), 0, k05_ptr_step_stmt(), refl, env1, g0, f_all);
+            let s_l1 = site.moves_word_load(stack.writes, fits, 10, k05_prog_a0(), 0, c0_word_load(S5, S0), refl,
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env3, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ st holds => {
+                    have be: (read_gpr(slot_gpr(S0), st.gprs) = a1) = holds.left.left(S0);
+                    Exists(nd.c0, ⟨j(sym(be), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), holds.right.right.right.left),
+                        ⟨trans(cong_fn<BitVec(64), Option<BitVec(64)>>(λ a => read_word(data, st.memory, a), be), holds.right.right.right.right.left),
+                         ⟨⟨state_rel_write_slot(S5, nd.c0, env2, st.gprs, holds.left.left),
+                           preserved_trans(g0, st.gprs, write_gpr(slot_gpr(S5), nd.c0, st.gprs),
+                               holds.left.right, preserved_write_slot(S5, nd.c0, st.gprs))⟩, holds.right⟩⟩⟩)
+                });
+            let s_a1 = site_moves_c0_stmt(site, stack.writes, fits, 9, k05_prog_l1(), 0, k05_ptr_step_stmt(), refl, env3, g0, f_all);
+            let s_l2 = site.moves_word_load(stack.writes, fits, 8, k05_prog_a1(), 0, c0_word_load(S6, S0), refl,
+                λ (st: MachineState<M>) => (StateRel(env4, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env5, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                λ st holds => {
+                    have be: (read_gpr(slot_gpr(S0), st.gprs) = a2) = holds.left.left(S0);
+                    Exists(nd.c1, ⟨j(sym(be), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), holds.right.right.right.right.right.left),
+                        ⟨trans(cong_fn<BitVec(64), Option<BitVec(64)>>(λ a => read_word(data, st.memory, a), be), holds.right.right.right.right.right.right.left),
+                         ⟨⟨state_rel_write_slot(S6, nd.c1, env4, st.gprs, holds.left.left),
+                           preserved_trans(g0, st.gprs, write_gpr(slot_gpr(S6), nd.c1, st.gprs),
+                               holds.left.right, preserved_write_slot(S6, nd.c1, st.gprs))⟩,
+                          holds.right.right.right.right.right.right.right⟩⟩⟩)
+                });
+            let s_a2 = site_moves_c0_stmt(site, stack.writes, fits, 7, k05_prog_l2(), 0, k05_ptr_step_stmt(), refl, env5, g0, f_rest);
+            let s_call = site_moves_c0_call_mem(site, stack, fits, 6, k05_prog_a2(), 0, 3, refl, prog_len(k05_prog_skip_callee()),
+                k05_call_lands(), k05_check_node_body(), callee, env6, g0, slot_i, rsp0, room, f_rest,
+                λ m w h => disjoint(m, a3, w, rest, h));
+            let s_back = site.moves_jump_item(stack.writes, fits, 5, k05_prog_called(), 0, True, 1, refl,
+                prog_len(k05_prog_init()), Inr(k05_back_lands()),
+                λ (g: Gprs) (m: M) => (StateRel(env7, g) ∧ Preserved(g0, g)) ∧ f_rest(m));
+            have eq_len2: (env7(S1) = BitVec::ofNat(rest.len())) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ v => v.sub(BitVec::ofNat(1)), eq_len),
+                    trans(BitVec::ofNat_sub(64, rest.len() + 1, 1, Nat::le_succ_succ(0, rest.len(), trivial)),
+                        cong_fn<Nat, BitVec(64)>(λ k => BitVec::ofNat(k, n := 64), rest.len().add_sub_cancel(1))));
+            have small2: (rest.len() < Nat::pow(2, 64)) =
+                Nat::le_trans(rest.len() + 1, (rest.len() + 1) + 1, Nat::pow(2, 64),
+                    Nat::le_succ_r(rest.len() + 1, rest.len() + 1, Nat::le_refl(rest.len() + 1)), small);
+            let s_rest = k05_dag_loop(fetch, data, stack, origin, g0, slot_i, rsp0, room, disjoint, rest, env7, eq_len2, small2);
+            let m1 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_branched()), prog_len(k05_prog_l0()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                s_enter, s_l0);
+            let m2 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_l0()), prog_len(k05_prog_a0()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                m1, s_a0);
+            let m3 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_a0()), prog_len(k05_prog_l1()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env2, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env3, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                m2, s_l1);
+            let m4 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_l1()), prog_len(k05_prog_a1()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env3, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env4, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                m3, s_a1);
+            let m5 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_a1()), prog_len(k05_prog_l2()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env4, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env5, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                m4, s_l2);
+            let m6 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_l2()), prog_len(k05_prog_a2()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env5, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env6, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                m5, s_a2);
+            let m7 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_a2()), prog_len(k05_prog_called()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env6, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env7, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                m6, s_call);
+            let m8 = site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_called()), prog_len(k05_prog_init()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env7, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env7, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                m7, s_back);
+            site.moves_trans(stack.writes, prog_len(k05_prog_init()), prog_len(k05_prog_init()), prog_len(k05_prog_looped()),
+                λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_all(st.memory),
+                λ (st: MachineState<M>) => (StateRel(env7, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ f_rest(st.memory),
+                λ (st: MachineState<M>) => (read_gpr(slot_gpr(S3), st.gprs) = dag_nodes_acyclic(env(S2), env(S3), Cons(nd, rest))) ∧ Preserved(g0, st.gprs),
+                m8, s_rest)
+        },
+    }
+}
+
+// Complete closed end-to-end soundness theorem for the K0.5 x86-64 DAG acyclicity validator:
+// for EVERY node table `nodes` at `[S0]` with count `S1 = ofNat(nodes.len())`,
+// `k05_dag_acyclic_prog` halts with `RAX = dag_nodes_acyclic(0, 1, nodes)` (1 iff acyclic)
+// and preserves `Rsp` and all callee-saved ABI registers!
+theorem k05_dag_acyclic_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    env: Env(), g0: Gprs, slot_i: Nat, nodes: List<DagNode>,
+    rsp0: read_gpr(Rsp, g0) = stack.at(slot_i + 8),
+    room: slot_i + 8 <= stack.size,
+    eq_len: env(S1) = BitVec::ofNat(nodes.len()),
+    small: nodes.len() < Nat::pow(2, 64),
+    disjoint: (m: M) → (addr: BitVec(64)) → (w: BitVec(64)) → (ns: List<DagNode>) →
+        dag_nodes_at(data, m, addr, ns) →
+        dag_nodes_at(data, stack.writes.store(m, stack.at(slot_i), word_bytes(w)), addr, ns)):
+    Site<M>(fetch, data, k05_dag_acyclic_prog(), Nil, origin).Moves(stack.writes, 0, prog_len(k05_dag_acyclic_prog()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (read_gpr(Rax, st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs)) {
+    let p = k05_dag_acyclic_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let env1 = eval_stmt(k05_init_stmt(), env);
+    let step_init = site_moves_c0_stmt(site, stack.writes, fits, 15, Start, 0, k05_init_stmt(), refl,
+        env, g0, λ (m: M) => dag_nodes_at(data, m, env(S0), nodes));
+    let step_loop = k05_dag_loop(fetch, data, stack, origin, g0, slot_i, rsp0, room, disjoint, nodes, env1, eq_len, small);
+    let step_ret = site.moves_block(stack.writes, fits, 4, k05_prog_looped(), 2, [compile_load(Rax, Var(S3))], refl,
+        compile_load_block_cons(Rax, Var(S3), Nil, DefinedFlags::none(), refl),
+        λ (g: Gprs) (_: M) => (read_gpr(slot_gpr(S3), g) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, g),
+        λ (g: Gprs) (_: M) => (read_gpr(Rax, g) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, g),
+        λ st memory holds => {
+            let after = execute_normal(decoded_canonical(compile_load(Rax, Var(S3))), st);
+            have rax_eq: (read_gpr(Rax, after.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) =
+                trans(read_gpr_self(Rax, read_gpr(slot_gpr(S3), st.gprs), st.gprs), holds.left);
+            have pres_step: Preserved(st.gprs, after.gprs) =
+                preserved_write(Rax, read_gpr(slot_gpr(S3), st.gprs), st.gprs, refl, refl, refl, refl, refl);
+            ⟨rax_eq, preserved_trans(g0, st.gprs, after.gprs, holds.right, pres_step)⟩
+        });
+    let step_skip = site.moves_jump(stack.writes, fits, 3, k05_prog_ret_val(), 0, 4, refl,
+        prog_len(p), k05_skip_lands(),
+        λ (g: Gprs) (_: M) => (read_gpr(Rax, g) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, g));
+    let c12 = site.moves_trans(stack.writes, 0, prog_len(k05_prog_init()), prog_len(k05_prog_looped()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (StateRel(env1, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (read_gpr(slot_gpr(S3), st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
+        step_init, step_loop);
+    let c13 = site.moves_trans(stack.writes, 0, prog_len(k05_prog_looped()), prog_len(k05_prog_ret_val()),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (read_gpr(slot_gpr(S3), st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
+        λ (st: MachineState<M>) => (read_gpr(Rax, st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
+        c12, step_ret);
+    site.moves_trans(stack.writes, 0, prog_len(k05_prog_ret_val()), prog_len(p),
+        λ (st: MachineState<M>) => (StateRel(env, st.gprs) ∧ Preserved(g0, st.gprs)) ∧ dag_nodes_at(data, st.memory, env(S0), nodes),
+        λ (st: MachineState<M>) => (read_gpr(Rax, st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
+        λ (st: MachineState<M>) => (read_gpr(Rax, st.gprs) = dag_nodes_acyclic(BitVec::ofNat(0), BitVec::ofNat(1), nodes)) ∧ Preserved(g0, st.gprs),
+        c13, step_skip)
+}

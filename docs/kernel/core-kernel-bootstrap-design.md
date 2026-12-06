@@ -154,9 +154,13 @@ d <name> <ty_id> <body_id|->
   `conv`, and `infer`. `subst.rs` preserves DAG sharing via
   `map_children_if_changed`, cutting `kernel_model.k0` check time from 0.65s to
   0.24s.
-- **Standalone CLI**: `crates/core-kernel/src/bin/k0_check.rs` (zero
-  dependencies) checks `.k0` files directly (`--fuel`, `--strict`,
-  `--print-verified`).
+- **Standalone CLIs**:
+  - `crates/core-kernel/src/bin/k0_check.rs` (zero dependencies) checks `.k0`
+    files directly (`--fuel`, `--strict`, `--print-verified`).
+  - `heather export-k0` (`crates/cli/src/export_k0.rs`) promotes the untrusted
+    Ψ→`K0` bridge into a first-class CLI subcommand (`-L`, `--cache`, `--root`,
+    `-o`, `--check`, `--strict`, `--fuel`, `--allow-refused`) while keeping
+    `crates/core-kernel` strictly zero-dependency.
 
 ### 4.3 Sound fuel-skipping and Rust vs. Lean 4 cross-check results
 
@@ -168,24 +172,31 @@ budget (`CheckConfig { fuel_per_decl, allow_axioms }`, default
   stays `None` (never admitted as an axiom).
 - Any later declaration transitively mentioning a skipped/rejected slot is
   marked `SkippedDependsOn(...)` and never checked.
-- `crates/core-kernel/tests/core_tests.rs` (9 tests) pins substitution laws,
+- `crates/core-kernel/tests/core_tests.rs` (10 tests) pins substitution laws,
   β/ι/η, `Wf` open-tuple children η, `Sigma` δ-head chasing before η,
   wire/runtime depth limits, structural hash-consing, cone pruning,
-  fuel-skipping poison propagation, and 7 negative soundness controls.
+  fuel-skipping poison propagation, metered `subst`, and 7 negative soundness
+  controls.
 
 Real Heather certificates round-tripped through `.k0` and verified with
 `allow_axioms = false` by **both** Rust `k0_check` and Lean 4 `k0_lean`
-(100% identical `--print-verified` output on all seven `--strict` certificates):
+(**100% identical `--print-verified` output across all 12 `--strict`
+certificates**, 5M fuel on stdlib / 20M fuel on `C0`/`K0.5` in Lean):
 
 | Certificate | Source / formers exercised | Decls | Wire | Rust `k0_check` | Lean 4 `k0_lean` |
 |---|---|---:|---:|---|---|
-| `std_list.k0` | `lib/std/data/list.hthr` (full closure: `Nat`, `Bool`, `Option`, `Pair`, `List`/`Wf`, `SEq`) | 870 | 632 KB | **870/870** (0.14s) | **870/870** (0.21s) |
-| `kernel_model.k0` | `lib/kernel_model/kernel_runs.hthr` pruned to all 5 headline theorems | 242 | 431 KB | **242/242** (0.13s) | **242/242** (0.63s) |
-| `std_itree.k0` | `lib/std/itree/itree.hthr` pruned to `bind_ret_r`, `bind_assoc`, `map_id` (tier-2 `W`) | 15 | 141 KB | **15/15** (4.37s) | **15/15** (1.16s) |
+| `std_list.k0` | `lib/std/data/list.hthr` (full closure: `Nat`, `Bool`, `Option`, `Pair`, `List`/`Wf`, `SEq`) | 870 | 632 KB | **870/870** (0.14s) | **870/870** (0.19s) |
+| `kernel_model.k0` | `lib/kernel_model/kernel_runs.hthr` pruned to all 5 headline theorems | 242 | 431 KB | **242/242** (0.12s) | **242/242** (0.46s) |
+| `std_itree.k0` | `lib/std/itree/itree.hthr` pruned to `bind_ret_r`, `bind_assoc`, `map_id` (tier-2 `W`) | 15 | 141 KB | **15/15** (0.63s) | **15/15** (0.41s) |
 | `std_world.k0` | `lib/std/core/world.hthr` pruned to `Squash::exit`, `Trunc::exit_dec` (`Squash`, `UnsquashEmpty`) | 18 | 2.7 KB | **18/18** (0.01s) | **18/18** (0.01s) |
-| `std_semiring.k0` | `lib/std/algebra/semiring.hthr` pruned to `Semiring::mul_sum_l`, `Ring::neg_mul_neg`, `Ring::int_cast_mul` | 37 | 46 KB | **37/37** (0.10s) | **37/37** (0.06s) |
-| `std_utf8.k0` | `lib/std/text/utf8.hthr` pruned to `decode_step`, `encode_2_of` (bitvectors + `2^11 = 2048` iterative `Nat` conv) | 155 | 55 KB | **155/155** (0.02s) | **155/155** (0.05s) |
-| `std_x86_64_asm_runs.k0` | `lib/std/arch/x86_64/x86_64_asm_runs.hthr` pruned to `Site::runs_jump`, `Test::jcc_reads`, `ConditionCode::negate_holds` | 851 | 391 KB | **851/851** (0.11s) | **851/851** (0.28s) |
+| `std_semiring.k0` | `lib/std/algebra/semiring.hthr` pruned to `Semiring::mul_sum_l`, `Ring::neg_mul_neg`, `Ring::int_cast_mul` | 37 | 46 KB | **37/37** (0.10s) | **37/37** (0.05s) |
+| `std_utf8.k0` | `lib/std/text/utf8.hthr` pruned to `decode_step`, `encode_2_of` (bitvectors + `2^11 = 2048` iterative `Nat` conv) | 155 | 55 KB | **155/155** (0.02s) | **155/155** (0.04s) |
+| `x86_64_full_branch.k0` | `lib/std/arch/x86_64/x86_64_asm_runs.hthr` pruned to `Site::runs_block`, `Site::runs_jump`, `Site::runs_branch` | 915 | 558 KB | **915/915** (0.14s) | **915/915** (0.30s) |
+| `c0.k0` | `lib/c0/c0.hthr` (`compile_prog_sound`, `sample_abs_diff_sound`, 46 B machine code) | 755 | 526 KB | **755/755** (0.28s) | **755/755** (0.47s) |
+| `c0_asm.k0` | `lib/c0/c0_asm.hthr` (`if_nz`, `while_nz`, `sample_branch_prog_runs` 34 B, `sample_sum_prog_runs` 51 B) | 1,244 | 1.02 MB | **1,244/1,244** (1.06s) | **1,244/1,244** (3.79s) |
+| `c0_mem.k0` | `lib/c0/c0_mem.hthr` (`Load64`/`Store64`, `site_moves_c0_while_nz`, `sample_mem_inc_runs` 21 B, `sample_mem_sum_runs` 73 B) | 1,387 | 1.13 MB | **1,387/1,387** (0.92s) | **1,387/1,387** (3.63s) |
+| `c0_call.k0` | `lib/c0/c0_call.hthr` (`CallTo`/`Ret`, O(1) `near_forward_small`/`c0_pop_at`, `sample_call_prog_moves` 62 B) | 1,336 | 1.03 MB | **1,336/1,336** (0.79s) | **1,336/1,336** (2.05s) |
+| `k0_5_dag.k0` | `lib/c0/k0_5_dag.hthr` (K0.5 `.k0` DAG acyclicity validator: arithmetic + `Select` + `while` + loads + `CALL`/`RET`, 301 B) | 1,456 | 1.23 MB | **1,456/1,456** (1.34s) | **1,456/1,456** (4.87s) |
 | `std_itree` (unpruned, 500k fuel) | Full `itree.hthr` closure | 3,415 | 3.0 MB | 3,361 ok, 0 rej (18.3s) | 3,356 ok, 0 rej (8.2s) |
 | `std_creal` (unpruned, 200k fuel) | Full `creal.hthr` real-number tower (`SEmpty`, `Squash`, `Rat`, `CReal`) | 6,449 | 5.9 MB | **5,600 ok**, 0 rej (10.9s) | **5,600 ok**, 0 rej (77.4s) |
 
@@ -252,70 +263,70 @@ dependencies, compiles to native `k0_lean` via `lake build`):
 - **No pointer-equality shortcut in Lean 4 `K0` yet**: `CoreKernel/Check.lean`
   uses `sameLeaf` (O(1) leaf equality) rather than `withPtrEq`.
 
-### 4.6 Mechanized `Spec`, confluence, conservativity, metatheory, and checker soundness (`CoreKernel/Spec/`)
+### 4.6 Mechanized `Spec`, Scott $D_\infty$ domain model, definitional inversion, and **unconditional** checker soundness (`CoreKernel/Spec/`)
 
-Added a 9,679-LOC mechanized specification, confluence, conservativity,
-metatheory, and checker soundness suite in
-`crates/core-kernel/lean/CoreKernel/Spec/` targeting the exact executable Lean 4
-`K0` twin — **zero `sorry`, zero warnings, zero extra axioms** (audited via
-`#print axioms`: all 26 headline theorems depend only on Lean's standard
+Added a **40,839-LOC** mechanized specification, domain model, definitional
+inversion, conservativity, metatheory, and **zero-hypothesis** checker
+soundness suite in `crates/core-kernel/lean/CoreKernel/Spec/` targeting the
+exact executable Lean 4 `K0` twin — **zero `sorry`, zero warnings, zero extra
+axioms** (59-job `lake build` green; audited via `#print axioms`: every
+headline theorem depends only on Lean's standard
 `[propext, Classical.choice, Quot.sound]`):
 
 | Module | LOC | What it proves |
 |---|---:|---|
-| `CoreKernel/Spec/Reduction.lean` | 468 | Declarative `Step` / `Reduces`; unconditional `unfoldHeadOnce_sound` and `whnf_sound` (all 11 redex rules); derived `Vec`/`Fin` reduction laws (`mkVec_zero_reduces`, `mkFin_zero_reduces`, `mkFin_succ_reduces`). |
-| `CoreKernel/Spec/NatLitConservativity.lean` | 289 | Syntactic desugaring `desugar : Expr → Expr` (`natLit n ↦ succ^n zero`); proves `desugar_natLitFree`, commutation with `lift`/`subst`/`subst2`/`subst3`/`mkVec`/`mkFin`/`mkNth`, `desugar_step`, `desugar_reduces`, and `desugar_whnf_sound`. |
-| `CoreKernel/Spec/Declarative.lean` | 638 | Human-auditable mutual inductive `HasType` (all 38 AST forms) and `DefEq` (β/ι/δ, `natLit` equations, `Unit`/`Pi`/`Sigma` η, `SEq`/`SEmpty`/`Squash` irrelevance, full congruences); proves `reduces_to_defEq`, full typing & conversion conservativity `desugar_hasType` / `desugar_defEq`, and `natLit_empty_conservative` (`NatLit` adds zero logical strength). |
-| `CoreKernel/Spec/DeBruijn.lean` | 840 | `looseBvars : Expr → Nat` (mirror of Rust's `node_loose_bvars`) and `EnvClosed`; unconditional `lift_noop` / `substAt_noop` (formally proving Rust's O(1) `loose_bvars` short-circuit sound); full unconditional `lift`/`substAt` algebra (`lift_lift`, `lift_lift_comm`, `lift_substAt_le`/`ge`, `substAt_lift_same`/`ge`/`var`, `substAt_substAt`), discharging all 5 de Bruijn laws (`etaCancel`, `substLift3Var2`, `liftComposeW`, `liftComposeWf`, `substLift1`); derived-former (`mkVec`/`mkFin`/`mkNth`) and `Step`/`Reduces` equivariance under `EnvClosed`. |
-| `CoreKernel/Spec/Metatheory.lean` | 1,585 | Unconditional free-variable scoping (`hasType_looseBvars`); generalized weakening & lift-congruence (`weaken_hasType`, `weaken_defEq`, discharging `weaken`, `weakenUnder1`, `liftCong`, `liftUnder1Cong`); context conversion (`ctxConv_hasType`, `ctxConv_defEq`); generalized substitution typing & fixed-value body-congruence (`substAt_hasType`, `substAt_defEq`, `subst3_hasType`); `extCtx_empty`; `EnvWellTyped` and `EnvWellTyped.envClosed`. |
-| `CoreKernel/Spec/Confluence.lean` | 1,077 | Full unconditional βιδ Church-Rosser confluence for `K0` via parallel reduction (`ParRed`, all 38 constructors + all β/ι/δ/`natLit` redexes) and Takahashi's complete development (`dev`): proves `parRed_lift`, `parRed_substAt`, `parRed_triangle`, `parRed_diamond`, `parRedStar_confluence`, `convPar_churchRosser`, `reduces_confluence`, head-preservation for every type former, and unconditional βιδ type-former injectivity & disjointness (`convPar_sort_inj`..`convPar_wf_inj`, `convPar_sort_ne_pi`). |
-| `CoreKernel/Spec/Soundness.lean` | 4,196 | **Part 1 (unconditional, zero hypotheses)**: `checkEnv_sizes`, `checkEnv_non_accepted_absent` (sound fuel-skipping), `checkEnv_no_axioms`, and `checkEnv_accepted_verified`. **Part 2 (relative to minimal 13-field semantic `SoundnessMeta env`)**: full 38-constructor unconditional `HasType` inversion (`hasType_inv`), proved `envClosed`, `typeUniqueness`, `subjectReduction_step` (all 26 `Step` rules including `iotaW`/`iotaWf`) and `subjectReduction`, mechanized typing of all three derived formers (`hasType_mkVec`, `hasType_mkFin`, `hasType_mkNth`), `subst2Cong`, strong-induction soundness of all 10 mutually recursive functions in `Check.lean` (`isDefEqTy_sound`, `isDefEq_sound`, `eqNeutral_sound`, `inferSort_sound`, `check_sound`, `infer_sound`, `checkDecl_sound`), `checkDecl_closed`, and `infer_desugar_sound` / `checkDecl_desugar_sound`. |
-| `CoreKernel/Spec/SEqConservativity.lean` | 586 | Unconditional syntactic conservativity of `SEq` / `SRefl` / `sEqIrr` via `elimSEq` (`SEq T a b ↦ Squash (Id T a b)`, `SRefl T a ↦ MkSquash (Id T a a) (Refl T a)`, `sEqIrr ↦ squashIrr`) with **zero `SoundnessMeta` hypotheses**: proves `elimSEq_hasType`, `elimSEq_defEq`, `sEq_empty_conservative`, combined `NatLit`+`SEq` conservativity (`pureExpr := elimSEq ∘ desugar`, `natLit_sEq_conservative`), and end-to-end `checkDecl_pure_sound`. |
+| `CoreKernel/Spec/Reduction.lean` | 468 | Declarative `Step` / `Reduces`; unconditional `unfoldHeadOnce_sound` and `whnf_sound` (all 11 redex rules); derived `Vec`/`Fin` reduction laws. |
+| `CoreKernel/Spec/NatLitConservativity.lean` | 289 | Syntactic desugaring `desugar : Expr → Expr` (`natLit n ↦ succ^n zero`), commutation with `lift`/`subst`/`mkVec`/`mkFin`/`mkNth`, `desugar_whnf_sound`. |
+| `CoreKernel/Spec/Declarative.lean` | 1,074 | Human-auditable mutual typed specification (`CtxWF`, `HasType`, `DefEqTy`, `DefEq`, all 38 AST forms, β/ι/δ, `natLit`, `Unit`/`Pi`/`Sigma` η, `SEq`/`SEmpty`/`Squash` irrelevance); full `desugar_*` conservativity (`natLit_empty_conservative`). |
+| `CoreKernel/Spec/DeBruijn.lean` | 840 | `looseBvars : Expr → Nat` (mirror of Rust's `node_loose_bvars`) and `EnvClosed`; unconditional `lift_noop` / `substAt_noop`; full `lift`/`substAt` algebra and derived-former equivariance. |
+| `CoreKernel/Spec/Metatheory.lean` | 3,550 | Unconditional free-variable scoping, weakening, context conversion, `DefEq` regularity, `HasType` inversions, `DefEqTy`↔`DefEq` at `Sort l`, and full `substValCong` / `substCong` under `EnvClosed`. |
+| `CoreKernel/Spec/Confluence.lean` | 1,077 | Full unconditional βιδ Church-Rosser confluence (`ParRed`, Takahashi complete development `dev`, `convPar_churchRosser`, `reduces_confluence`). |
+| `CoreKernel/Spec/DomainModel.lean` | 9,198 | Total Scott $D_\infty$ inverse-limit domain model (`DInf`, finite approximations `D n`, continuous operations, DAG environment unfolding `deltaInf`); semantic evaluation soundness (`eval_sound_*`), explicit **non-vacuity / consistency** (`not_defEqTy_sort0_sort1`, `not_defEq_zero_succ_zero`), and all level-indexed injectivities (`defEqTy_sort_inj`, `defEqTy_empty_inj`, `defEqTy_sEmpty_inj`, `defEqTy_unit_inj`, `defEqTy_wf_level_inj`). |
+| `CoreKernel/Spec/Inversion.lean` | 8,333 | Carneiro et al. staged logical relation over $D_\infty$ (`RelTy`, `RelTm`, `RelSubst`, closure under reduction/conversion/weakening, semantic type formers, head-discrimination/extraction). |
+| `CoreKernel/Spec/Fundamental.lean` | 10,187 | DAG-ordered well-typed environments `EnvWF`; 3-way mutual Fundamental Lemma (`fund_hasType`, `fund_defEqTy`, `fund_defEq`); discharges all 7 structural type-former injectivities under full typed `DefEqTy` (`defEqTy_pi_inj`, `defEqTy_sigma_inj`, `defEqTy_sum_inj`, `defEqTy_id_inj`, `defEqTy_squash_inj`, `defEqTy_w_inj`, `defEqTy_wf_inj`). |
+| `CoreKernel/Spec/Soundness.lean` | 5,097 | **Zero semantic metatheory axioms** (`SoundnessMeta` shrunk 27 → 14 → 13 → 1 field `envWF`, with `soundnessMeta_empty` witness); derives `validity`, `typeUniqueness`, `subjectReduction`, and all 10 checker-function soundness proofs (including upgraded `tryMeetLoop`). **Unconditional end-to-end `checkEnv` soundness with ZERO hypotheses**: `checkEnv_sound (decls : Array Decl) (cfg : CheckConfig := {}) : Fundamental.EnvWF (checkEnv decls cfg).env` and `checkEnv_wellTyped`. |
+| `CoreKernel/Spec/SEqConservativity.lean` | 726 | Unconditional syntactic conservativity of `SEq`/`SRefl`/`sEqIrr` into `Squash (Id ...)`, combined `NatLit`+`SEq` conservativity (`natLit_sEq_conservative`), and `checkDecl_pure_sound`. |
 
-**Two subtle edge cases caught by the proofs:**
+**Subtle bugs and edge cases caught by the proofs:**
 1. Proving `hasType_mkVec` caught that `Wf(u64::MAX, ...)` synthesized
    `mkVec(u64::MAX, ...)` whose `ElimNat` motive `Sort(u64::MAX)` has no
-   successor sort under 64-bit levels. Added the `l == u64::MAX` /
-   `LevelOverflow` guard in both `crates/core-kernel/src/check.rs` and
-   `CoreKernel/Check.lean` (plus `HasType.wf`/`HasType.supf`).
-2. Discharging the de Bruijn and weakening laws surfaced that `UInt32`-wrapping
-   `lift`/`substAt` in `CoreKernel/Subst.lean` could wrap on terms with binder
-   nesting $\ge 2^{32}$, making unrestricted weakening mathematically false for
-   `UInt32` indices. Switched `CoreKernel.Expr.var`, `lift`, and `substAt` in
-   Lean to `Nat` (retaining `parseU32` validation in `Wire.lean` for identical
-   wire acceptance; Lean small `Nat`s remain unboxed immediates), eliminating
-   wraparound and making all de Bruijn algebra and structural metatheory
-   unconditional.
-
-**Minimal semantic `SoundnessMeta env` (shrunk from 27 → 14 → 13 fields)**:
-All 15 structural/syntactic premises, `envClosed`, `typeUniqueness`, and
-`subjectReduction` are now mechanized theorems. `SoundnessMeta env` isolates
-only the 13 genuine semantic metatheory premises: `envWellTyped` (maintained
-inductively by `checkDecl_sound`), `validity`, single-argument `substValCong`,
-and the 10 type-former injectivities under full typed `DefEq` (including η and
-proof-irrelevance: `sortInj`, `piInj`..`sEmptyInj`), whose untyped βιδ
-counterparts are proved unconditionally in `Confluence.lean`.
+   successor sort under 64-bit levels. Fixed across both Rust `K0` and Lean `K0`.
+2. Discharging de Bruijn weakening surfaced `UInt32`-wrapping indices on
+   depth $\ge 2^{32}$ in Lean `Subst.lean`; switched `Expr.var`/`lift`/`substAt`
+   to `Nat` while preserving `Wire.lean`'s `parseU32` validation.
+3. Auditing `Declarative.lean` caught that an **untyped** `DefEq` judgment
+   collapsed to the universal relation via 4 independent routes (`unitEta`+`piEta`+
+   untyped `congApp`/`betaApp`, untyped `congElimSquash`, and `squashIrr`+
+   `iotaSquash`/`iotaUnsquashEmpty`); refactored `Declarative.lean` to full
+   typed conversion (`CtxWF`, `HasType`, `DefEqTy`, `DefEq`) matching executable
+   `Check.lean` and proved explicit non-vacuity (`Sort 0 ≢ Sort 1`,
+   `0 ≢ 1 : Nat`) via the Scott $D_\infty$ domain model.
 
 ---
 
-## 5. `C0` micro-compiler sketch (for Rung 1, kept intentionally tiny)
+## 5. Rung 1 `C0` micro-compiler and first `K0.5` native component (`lib/c0/`)
 
-To avoid needing `lib/native/`'s ~148k LOC just to get the first trusted x86-64
-binary, `C0` trades all code quality for proof simplicity:
+Status: **implemented, strictly verified by BOTH Rust `k0_check` and Lean 4
+`k0_lean` (zero axioms), and executed on real x86-64 hardware (2026-12-05)**
+(`lib/c0/`, **3,101 LOC** of 100% layer-free Heather across 5 modules):
 
-- **Source IR**: minimal first-order structured language over 64-bit words + a
-  single flat pre-allocated byte/word array (bump allocation in `.bss` / one
-  fixed `mmap`, no GC).
-- **Codegen**: zero register allocation — every local variable lives at a fixed
-  stack slot `[rbp - 8*i]`, expressions use 2–3 fixed scratch registers (`rax`,
-  `rcx`, `rdx`). The state invariant between IR and x86-64 is essentially
-  `mem[rbp - 8*(i+1)] = locals[i]` plus heap agreement.
-- **Target x86-64 subset**: ~15–20 instructions (`mov`, `add`, `sub`, `and`,
-  `or`, `xor`, `shl`, `shr`, `cmp`, `jcc`, `jmp`, `call`, `ret`, `push`, `pop`,
-  `syscall` for `read`/`write`/`exit`) + a fixed ~120-byte static ELF64 header.
-- **Per-function compilation + tiny verified linker**: compiles each function of
-  `K0.5` independently so `K0` never reduces a huge whole-program term at once.
-  Target size: ~2k–4k LOC of layer-free Heather including soundness proof.
+| Module | LOC | Role & verified x86-64 artifacts | Strict `K0` (Rust / Lean) |
+|---|---:|---|---|
+| `lib/c0/c0.hthr` | 842 | Straight-line 64-bit word IR (`S0..S7 ↦ R8..R15`, `Add`/`Sub`/`And`/`Or`/`Xor`/`Mul`, branchless `SelectEq`/`SelectLt`), `compile_prog_sound` against `ExecuteBlock` + `CanonicalBlockDecodes` + ABI preservation (`Rsp`/`Rbp`/`Rbx`/`Rsi`/`Rdi`), concrete `sample_abs_diff` (**46 B**). | **755/755** (0.28s / 0.47s) |
+| `lib/c0/c0_asm.hthr` | 627 | Structured short-branch `if_nz` and `while_nz` loops over `x86_64_asm::Prog` / `Site::Runs`, O(1) `sign_extend_nonneg_toNat` & `short_back_neg` (avoiding $2^{64}$ eval in `K0`); closed `sample_branch_prog` (**34 B**) & looping `sample_sum_prog` (**51 B**, `sum(1000)=500500` on CPU). | **1,244/1,244** (1.06s / 3.79s) |
+| `lib/c0/c0_mem.hthr` | 601 | Flat 64-bit word loads/stores (`MOV r64, [base]` / `MOV [base], r64`) + composable `Site::Moves` loop combinator (`site_moves_c0_while_nz`); closed `sample_mem_inc_prog` (**21 B**) & pointer-walking array-sum `sample_mem_sum_prog` (**73 B**, live CPU verified). | **1,387/1,387** (0.92s / 3.63s) |
+| `lib/c0/c0_call.hthr` | 476 | Near `CALL rel32`/`RET` subroutines over `Stack<M>` (`Site::Returns`, `Site::moves_call`), O(1) algebraic `near_forward_small` (zero $2^{32}$ eval) & `c0_pop_at`; closed two-call multi-function `sample_call_prog` (**62 B**, `6x + 4`, live CPU verified). | **1,336/1,336** (0.79s / 2.05s) |
+| `lib/c0/k0_5_dag.hthr` | 555 | **First verified `K0.5` x86-64 component**: `.k0` DAG acyclicity validator exercising all 4 `C0` layers together (`SelectEq`/`SelectLt` + `while` loop + 24-byte-stride memory loads + `CALL`/`RET` per-node validator), emitting **301 B** (`k05_dag_acyclic_bytes`). Validated its own **65,578-node** `k0_5_dag.k0` certificate on bare-metal x86-64 (`1` valid, `0` on injected cycle). | **1,456/1,456** (1.34s / 4.87s) |
+
+**Key `K0` conversion improvement unlocked by `C0`:**
+Checking `MachineState<M>` proofs (1,100-field `Sigma` records) exposed that
+`try_meet_before_eta` fell through to `Sigma` η-expansion on identical neutral
+`Case`/`ElimWf` terms. Extending `try_meet_before_eta` (in both Rust `conv.rs`
+and Lean `Check.lean`, proved sound in `Soundness.lean`) to unfold same-head
+and neutral-vs-defined heads and attempt `eq_neutral` on non-`Lam`/non-`Pair`
+neutrals before η unlocked `x86_64_asm_runs` (`Site::runs_block`/`runs_jump`/
+`runs_branch`, 915/915 in 138ms), all 5 `C0`/`K0.5` modules, and cut
+`std_itree.k0` check time 3.4× (4.37s → 0.63s Rust, 1.16s → 0.41s Lean).
 
 ---
 
@@ -421,3 +432,32 @@ binary, `C0` trades all code quality for proof simplicity:
   `Spec/`), proved `hasType_mkFin`/`hasType_mkNth` and `checkDecl_closed`, and
   shrunk `SoundnessMeta` from **27 fields → 14 pure semantic fields** (44-job
   `lake build` green, zero `sorry`/warnings, `#print axioms` clean).
+- **2026-12-05**: Landed all three parallel tracks — **unconditional zero-axiom
+  Lean soundness**, standalone **`heather export-k0` CLI**, and **Rung 1 `C0`
+  micro-compiler + first `K0.5` x86-64 component**:
+  - **Lean 4 unconditional soundness (40,839 LOC in `CoreKernel/Spec/`)**: fixed
+    the untyped-`DefEq` spec collapse bug by refactoring `Declarative.lean` to
+    mutual typed conversion (`CtxWF`/`HasType`/`DefEqTy`/`DefEq`); built a total
+    Scott $D_\infty$ domain model (`DomainModel.lean`, 9,198 LOC) proving
+    non-vacuity (`Sort 0 ≢ Sort 1`, `0 ≢ 1 : Nat`) and all level injectivities;
+    built Carneiro et al.'s staged logical relation (`Inversion.lean`, 8,333
+    LOC) + 3-way Fundamental Lemma (`Fundamental.lean`, 10,187 LOC) discharging
+    all 7 structural type-former injectivities; collapsed `SoundnessMeta` to 0
+    semantic axioms and proved **unconditional `checkEnv_sound` /
+    `checkEnv_wellTyped` with ZERO hypotheses** (59-job `lake build` green,
+    zero `sorry`/warnings, `#print axioms` clean).
+  - **Standalone `heather export-k0` CLI (`crates/cli/src/export_k0.rs`)**:
+    promoted the Ψ→`K0` bridge out of `tests/library_sweep.rs` into
+    `heather export-k0` (27/27 unit + 5/5 integration tests) while keeping
+    `crates/core-kernel` strictly zero-dependency.
+  - **Rung 1 `C0` micro-compiler + `K0.5` DAG validator (`lib/c0/`, 3,101 LOC
+    layer-free Heather)** + **`try_meet_before_eta` upgrade** (Rust `conv.rs` &
+    Lean `Check.lean`/`Soundness.lean`): straight-line 64-bit arithmetic &
+    branchless `SelectEq`/`SelectLt` (`c0.hthr`, 46 B), structured `if_nz` &
+    `while_nz` loops (`c0_asm.hthr`, 34 B / 51 B), flat 64-bit word loads/stores
+    & memory-walking loops (`c0_mem.hthr`, 21 B / 73 B), near `CALL`/`RET`
+    subroutines (`c0_call.hthr`, 62 B), and `k0_5_dag.hthr` (301 B verified
+    x86-64 `.k0` DAG acyclicity validator, self-checked on its own 65,578-node
+    `k0_5_dag.k0` certificate on bare-metal x86-64). **100% `--strict
+    --print-verified` parity** (diff = 0) between Rust `k0_check` and Lean 4
+    `k0_lean` across all **12 strict certificates**.

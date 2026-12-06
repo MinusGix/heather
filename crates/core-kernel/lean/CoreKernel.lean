@@ -10,5 +10,8 @@ import CoreKernel.Spec.Declarative
 import CoreKernel.Spec.DeBruijn
 import CoreKernel.Spec.Metatheory
 import CoreKernel.Spec.Confluence
+import CoreKernel.Spec.DomainModel
+import CoreKernel.Spec.Inversion
+import CoreKernel.Spec.Fundamental
 import CoreKernel.Spec.Soundness
 import CoreKernel.Spec.SEqConservativity

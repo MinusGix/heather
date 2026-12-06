@@ -44,6 +44,11 @@ def Ctx.lookup (ctx : Ctx) (i : Nat) : Option Expr :=
   | .natLit a, .natLit b => a == b
   | _, _ => false
 
+/-- True when `e` is an intro form for an η-expanded type (`Lam` or `Pair`). -/
+@[inline] def isEtaIntro : Expr → Bool
+  | .lam _ _ | .pair _ _ _ _ => true
+  | _ => false
+
 mutual
 
 /-- Compare two well-typed types `a` and `b` for definitional equality. -/
@@ -218,7 +223,13 @@ def tryMeetLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
     | some ca, some cb =>
       if ca == cb then
         bindF ne, r1 ← eqNeutral env ctx a b fuel';
-        if ne.isSome then okFuel none r1 else okFuel (some (a, b)) r1
+        if ne.isSome then okFuel none r1 else
+        match unfoldHeadOnce env a, unfoldHeadOnce env b with
+        | some aNext, some bNext =>
+          bindF a1, r2 ← whnf env aNext false r1;
+          bindF b1, r3 ← whnf env bNext false r2;
+          tryMeetLoop env ctx a1 b1 r3
+        | _, _ => okFuel (some (a, b)) r1
       else if ca > cb then
         match unfoldHeadOnce env a with
         | some aNext =>
@@ -231,7 +242,27 @@ def tryMeetLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
           bindF b1, r1 ← whnf env bNext false fuel';
           tryMeetLoop env ctx a b1 r1
         | none => okFuel (some (a, b)) fuel'
-    | _, _ => okFuel (some (a, b)) fuel'
+    | some _, none =>
+      if !isEtaIntro b then
+        match unfoldHeadOnce env a with
+        | some aNext =>
+          bindF a1, r1 ← whnf env aNext false fuel';
+          tryMeetLoop env ctx a1 b r1
+        | none => okFuel (some (a, b)) fuel'
+      else okFuel (some (a, b)) fuel'
+    | none, some _ =>
+      if !isEtaIntro a then
+        match unfoldHeadOnce env b with
+        | some bNext =>
+          bindF b1, r1 ← whnf env bNext false fuel';
+          tryMeetLoop env ctx a b1 r1
+        | none => okFuel (some (a, b)) fuel'
+      else okFuel (some (a, b)) fuel'
+    | none, none =>
+      if !isEtaIntro a && !isEtaIntro b then
+        bindF ne, r1 ← eqNeutral env ctx a b fuel';
+        if ne.isSome then okFuel none r1 else okFuel (some (a, b)) r1
+      else okFuel (some (a, b)) fuel'
 termination_by fuel
 
 /-- δ-lazy reduction loop: attempts same-head structural meets before unfolding,

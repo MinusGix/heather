@@ -1,0 +1,476 @@
+// C0 near function calls (`CallTo` / `Ret`) over Heather's authoritative
+// stack + fetched-code machine semantics (`x86_64_stack::Stack`,
+// `x86_64_stack_runs::Site::Returns`, `Site::moves_call`).
+//
+// Provides:
+// 1. O(1) algebraic forward-call landing proof (`near_forward_small`) — proves
+//    `JumpsForward` for any `CALL rel32` without ever evaluating `2^32` or `2^64`.
+// 2. Direct `site_returns_of_moves` (closing a callee `Site::Moves` body with
+//    `Ret` without pulling in `Kernel`/`Running`).
+// 3. `site_returns_c0_stmt` — lifts any pure `C0` statement followed by `Ret`
+//    into a reusable `Site::Returns` callee contract.
+// 4. Concrete multi-function verified x86-64 program (`sample_call_prog`):
+//    `caller` invokes `callee` (`S0 := 2*S0 + 1`) TWICE via `CALL rel32` + `RET`,
+//    computing `6*x + 4` in `RAX`, preserving `Rsp` and callee-saved ABI regs.
+//
+// Everything is 100% layer-free and verifies strictly under `K0` (zero axioms).
+
+import c0;
+import c0_asm;
+import c0_mem;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bitvec_nat;
+import bitvec_signed;
+import bool;
+import list;
+import logic;
+import nat;
+import omega;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. O(1) algebraic forward near-call landing (zero evaluation of 2^32 or 2^64)
+
+theorem add_sub_shift(p, end, d: Nat): (p + (end + d)) - end = p + d {
+    omega
+}
+
+theorem near_rel_forward(end, to, d: Nat, eq_to: end + d = to):
+    near_rel(end, to) = BitVec::ofNat(d, n := 32) {
+    let p32 = Nat::pow(2, 32);
+    have sub_eq: ((p32 + to) - end = p32 + d) =
+        trans(cong_fn<Nat, Nat>(λ x => (p32 + x) - end, sym(eq_to)),
+            add_sub_shift(p32, end, d));
+    trans(
+        cong_fn<Nat, BitVec(32)>(λ n => BitVec::ofNat(n, n := 32), sub_eq),
+        trans(
+            sym(BitVec::ofNat_add(32, p32, d)),
+            trans(
+                cong_fn<BitVec(32), BitVec(32)>(λ x => x.add(BitVec::ofNat(d, n := 32)),
+                    BitVec::ofNat_pow_two(32)),
+                trans(
+                    BitVec::ofNat_add(32, 0, d),
+                    cong_fn<Nat, BitVec(32)>(λ n => BitVec::ofNat(n, n := 32), Nat::add_left_zero(d))))))
+}
+
+theorem near_forward_small(from, to, d: Nat,
+    eq_to: from + 5 + d = to,
+    small: d < 256):
+    JumpsForward(from, 5, near_rel(from + 5, to), to) {
+    let rel = near_rel(from + 5, to);
+    let bv = BitVec::ofNat(d, n := 32);
+    have rel_eq: (rel = bv) = near_rel_forward(from + 5, to, d, eq_to);
+    have le31: (Nat::pow(2, 8) <= Nat::pow(2, 31)) = Nat::pow_le_pow_add(2, 8, trivial, 23);
+    have le32: (Nat::pow(2, 31) <= Nat::pow(2, 32)) = Nat::pow_le_pow_add(2, 31, trivial, 1);
+    have lt31: (d < Nat::pow(2, 31)) = Nat::le_trans(d + 1, Nat::pow(2, 8), Nat::pow(2, 31), small, le31);
+    have lt32: (d < Nat::pow(2, 32)) = Nat::le_trans(d + 1, Nat::pow(2, 31), Nat::pow(2, 32), lt31, le32);
+    have bv_toNat: (bv.toNat() = d) =
+        trans(BitVec::toNat_ofNat_mod(32, d), Nat::mod_of_lt(d, Nat::pow(2, 32), lt32));
+    have bv_lt31: (bv.toNat() < Nat::pow(2, 31)) =
+        j(sym(bv_toNat), λ x _ => x < Nat::pow(2, 31), lt31);
+    have clear: (bv.sign_bit() = False) = BitVec::sign_bit_small(31, bv, bv_lt31);
+    have ext_eq: (rel.sign_extend(32).toNat() = d) =
+        trans(
+            cong_fn<BitVec(32), Nat>(λ x => x.sign_extend(32).toNat(), rel_eq),
+            trans(BitVec::sign_extend_clear_toNat(31, 32, bv, clear), bv_toNat));
+    trans(cong_fn<Nat, Nat>(λ x => from + 5 + x, ext_eq), eq_to)
+}
+
+// O(1) algebraic proof of `pop_at` (avoids call-by-name 64-bit `toNat()` on `ofNat(8)`).
+theorem c0_pop_at(low: BitVec(64), i: Nat):
+    next_rip(low, i).add(BitVec::ofNat(8)) = next_rip(low, i + 8) {
+    have le64: (Nat::pow(2, 4) <= Nat::pow(2, 64)) = Nat::pow_le_pow_add(2, 4, trivial, 60);
+    have lt64: (8 < Nat::pow(2, 64)) = Nat::le_trans(9, Nat::pow(2, 4), Nat::pow(2, 64), trivial, le64);
+    have eight_toNat: (BitVec::ofNat(8, n := 64).toNat() = 8) =
+        trans(BitVec::toNat_ofNat_mod(64, 8), Nat::mod_of_lt(8, Nat::pow(2, 64), lt64));
+    trans(
+        sym(BitVec::iter_add_eq_add(64, next_rip(low, i), BitVec::ofNat(8))),
+        trans(
+            rip_count(next_rip(low, i), eight_toNat),
+            rip_compose(low, i, 8)))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Direct `Site::Returns` constructor for a `Ret`-terminated `Site::Moves` body
+
+theorem site_returns_of_moves<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    entry: Nat, k: Nat, before: Prog, name: Nat,
+    at: asm_back(site.program, k) = At(before, name, Ret),
+    pre: Nat → MachineState<M> → Type,
+    post: Nat → MachineState<M> → MachineState<M> → Type,
+    body: (s0: MachineState<M>) → (i: Nat) → (ret: BitVec(64)) →
+        site.Moves(stack.writes, entry, prog_len(before),
+            λ (s: MachineState<M>) => (s = s0) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧
+                (i + 8 <= stack.size ∧ (pre(i, s0) ∧ read_word(site.data, s0.memory, stack.at(i)) = Some(ret)))),
+            λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(i)) ∧
+                ((read_word(site.data, t.memory, stack.at(i)) = Some(ret)) ∧
+                 post(i, s0, return_near_after(ret, t))))):
+    site.Returns(stack, entry, pre, post) {
+    λ s0 here resident i rsp room holds ret saved => {
+        let ran = body(s0, i, ret, s0, here, resident, ⟨refl, ⟨rsp, ⟨room, ⟨holds, saved⟩⟩⟩⟩);
+        let t = ran.witness;
+        let t_rip = ran.proof.right.left;
+        let t_res = ran.proof.right.right.left;
+        let t_rsp = ran.proof.right.right.right.left;
+        let t_saved = ran.proof.right.right.right.right.left;
+        let t_post = ran.proof.right.right.right.right.right;
+        let after = return_near_after(ret, t);
+        have canon_t: WordCanonical(read_gpr(Rsp, t.gprs)) =
+            j(sym(t_rsp), λ a _ => WordCanonical(a), stack.canonical(i, room));
+        have read_t: (read_word(site.data, t.memory, read_gpr(Rsp, t.gprs)) = Some(ret)) =
+            j(sym(t_rsp), λ a _ => read_word(site.data, t.memory, a) = Some(ret), t_saved);
+        let exec_ret: StackForm::Executes(ReturnNear, site.data, stack.writes, t, after) =
+            ⟨canon_t, Exists(ret, ⟨read_t, refl⟩)⟩;
+        let ret_step = stack_step_machine(site.fetch, site.data, stack.writes, ReturnNear, t, after,
+            site.item_fetched(fits, t, t_res, k, before, name, Ret, at, t_rip), exec_ret);
+        have after_rsp: (read_gpr(Rsp, after.gprs) = stack.at(i + 8)) =
+            trans(
+                read_gpr_after_write(Rsp, read_gpr(Rsp, t.gprs).add(BitVec::ofNat(8)), t.gprs),
+                trans(
+                    cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(BitVec::ofNat(8)), t_rsp),
+                    c0_pop_at(stack.low, i)));
+        Exists(after, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, s0, t, after, ran.proof.left, ret_step),
+            ⟨refl, ⟨t_res, ⟨after_rsp, t_post⟩⟩⟩⟩)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Lifting a pure `C0` statement + `Ret` into a reusable `Site::Returns` callee
+
+theorem state_rel_write_rsp(v: BitVec(64), env: Env(), g: Gprs, rel: StateRel(env, g)):
+    StateRel(env, write_gpr(Rsp, v, g)) {
+    state_rel_write_scratch(Rsp, v, env, g, rel,
+        λ s => match s {
+            S0 => refl, S1 => refl, S2 => refl, S3 => refl,
+            S4 => refl, S5 => refl, S6 => refl, S7 => refl,
+        })
+}
+
+theorem preserved_same_except_rsp(g0, g1: Gprs, v: BitVec(64),
+    p: Preserved(g0, g1),
+    rsp_eq: read_gpr(Rsp, g0) = v):
+    Preserved(g0, write_gpr(Rsp, v, g1)) {
+    ⟨trans(read_gpr_self(Rsp, v, g1), sym(rsp_eq)),
+     ⟨trans(read_gpr_other(Rsp, Rbp, v, g1, refl), p.right.left),
+      ⟨trans(read_gpr_other(Rsp, Rbx, v, g1, refl), p.right.right.left),
+       ⟨trans(read_gpr_other(Rsp, Rsi, v, g1, refl), p.right.right.right.left),
+        trans(read_gpr_other(Rsp, Rdi, v, g1, refl), p.right.right.right.right)⟩⟩⟩⟩
+}
+
+// A pure C0 statement followed by `Ret` satisfies a clean callee contract:
+// given `StateRel(env, s.gprs)` on entry, it returns with `StateRel(eval_stmt(body, env), t.gprs)`,
+// memory unchanged, and `Rbp`/`Rbx`/`Rsi`/`Rdi` unchanged (while `Rsp` is bumped +8 by `Ret`).
+theorem site_returns_c0_stmt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    before_body: Prog, entry_name: Nat, body: Stmt,
+    body_k, ret_k: Nat,
+    body_at: asm_back(site.program, body_k) = At(before_body, entry_name, Block(compile_stmt(body))),
+    ret_at: asm_back(site.program, ret_k) = then(At(before_body, entry_name, Block(compile_stmt(body))), Ret)):
+    site.Returns(stack, prog_len(before_body),
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs))))))) {
+    let body_end = At(before_body, entry_name, Block(compile_stmt(body)));
+    site_returns_of_moves(site, stack, fits, prog_len(before_body), ret_k, body_end, 0, ret_at,
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs)))))),
+        λ s0 i ret => {
+            let m = site.moves_of_pure(stack.writes, prog_len(before_body), prog_len(body_end),
+                λ (g: Gprs) (m: M) => (g = s0.gprs) ∧ ((m = s0.memory) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧ (read_word(site.data, s0.memory, stack.at(i)) = Some(ret)))),
+                λ (g: Gprs) (m: M) => (read_gpr(Rsp, g) = stack.at(i)) ∧ ((read_word(site.data, m, stack.at(i)) = Some(ret)) ∧
+                    (((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g))) ∧
+                     ((m = s0.memory) ∧
+                      ((read_gpr(Rbp, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rbp, s0.gprs)) ∧
+                       ((read_gpr(Rbx, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rbx, s0.gprs)) ∧
+                        ((read_gpr(Rsi, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rsi, s0.gprs)) ∧
+                         (read_gpr(Rdi, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rdi, s0.gprs)))))))),
+                λ memory => site.runs_block(fits, body_k, before_body, entry_name, compile_stmt(body), body_at,
+                    compile_stmt_reads(body),
+                    λ (g: Gprs) => (g = s0.gprs) ∧ ((memory = s0.memory) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧ (read_word(site.data, s0.memory, stack.at(i)) = Some(ret)))),
+                    λ (g: Gprs) => (read_gpr(Rsp, g) = stack.at(i)) ∧ ((read_word(site.data, memory, stack.at(i)) = Some(ret)) ∧
+                        (((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g))) ∧
+                         ((memory = s0.memory) ∧
+                          ((read_gpr(Rbp, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rbp, s0.gprs)) ∧
+                           ((read_gpr(Rbx, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rbx, s0.gprs)) ∧
+                            ((read_gpr(Rsi, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rsi, s0.gprs)) ∧
+                             (read_gpr(Rdi, write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g)) = read_gpr(Rdi, s0.gprs)))))))),
+                    λ st holds => {
+                        let g_after = execute_block_normal(compile_stmt(body), st).gprs;
+                        let new_rsp = read_gpr(Rsp, g_after).add(BitVec::ofNat(8));
+                        let env_st = λ (q: Slot) => read_gpr(slot_gpr(q), st.gprs);
+                        let res0 = compile_stmt_gprs_sound(body, env_st, st, λ _ => refl);
+                        let pres_st = res0.right;
+                        have rsp_eq: (read_gpr(Rsp, g_after) = stack.at(i)) =
+                            trans(pres_st.left, trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), holds.left), holds.right.right.left));
+                        have read_m: (read_word(site.data, memory, stack.at(i)) = Some(ret)) =
+                            j(sym(holds.right.left), λ m _ => read_word(site.data, m, stack.at(i)) = Some(ret), holds.right.right.right);
+                        let rel_fn = λ (env: Env()) (rel0: StateRel(env, s0.gprs)) => {
+                            let rel_st: StateRel(env, st.gprs) = j(sym(holds.left), λ g _ => StateRel(env, g), rel0);
+                            let r = compile_stmt_gprs_sound(body, env, st, rel_st);
+                            state_rel_write_rsp(new_rsp, eval_stmt(body, env), g_after, r.left)
+                        };
+                        have rbp_eq: (read_gpr(Rbp, write_gpr(Rsp, new_rsp, g_after)) = read_gpr(Rbp, s0.gprs)) =
+                            trans(read_gpr_other(Rsp, Rbp, new_rsp, g_after, refl),
+                                trans(pres_st.right.left, cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rbp, g), holds.left)));
+                        have rbx_eq: (read_gpr(Rbx, write_gpr(Rsp, new_rsp, g_after)) = read_gpr(Rbx, s0.gprs)) =
+                            trans(read_gpr_other(Rsp, Rbx, new_rsp, g_after, refl),
+                                trans(pres_st.right.right.left, cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rbx, g), holds.left)));
+                        have rsi_eq: (read_gpr(Rsi, write_gpr(Rsp, new_rsp, g_after)) = read_gpr(Rsi, s0.gprs)) =
+                            trans(read_gpr_other(Rsp, Rsi, new_rsp, g_after, refl),
+                                trans(pres_st.right.right.right.left, cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsi, g), holds.left)));
+                        have rdi_eq: (read_gpr(Rdi, write_gpr(Rsp, new_rsp, g_after)) = read_gpr(Rdi, s0.gprs)) =
+                            trans(read_gpr_other(Rsp, Rdi, new_rsp, g_after, refl),
+                                trans(pres_st.right.right.right.right, cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rdi, g), holds.left)));
+                        ⟨rsp_eq, ⟨read_m, ⟨rel_fn, ⟨holds.right.left, ⟨rbp_eq, ⟨rbx_eq, ⟨rsi_eq, rdi_eq⟩⟩⟩⟩⟩⟩⟩
+                    }));
+            site.moves_weaken(stack.writes, prog_len(before_body), prog_len(body_end),
+                λ (s: MachineState<M>) => (s.gprs = s0.gprs) ∧ ((s.memory = s0.memory) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧ (read_word(site.data, s0.memory, stack.at(i)) = Some(ret)))),
+                λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(i)) ∧ ((read_word(site.data, t.memory, stack.at(i)) = Some(ret)) ∧
+                    (((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), return_near_after(ret, t).gprs)) ∧
+                     ((return_near_after(ret, t).memory = s0.memory) ∧
+                      ((read_gpr(Rbp, return_near_after(ret, t).gprs) = read_gpr(Rbp, s0.gprs)) ∧
+                       ((read_gpr(Rbx, return_near_after(ret, t).gprs) = read_gpr(Rbx, s0.gprs)) ∧
+                        ((read_gpr(Rsi, return_near_after(ret, t).gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                         (read_gpr(Rdi, return_near_after(ret, t).gprs) = read_gpr(Rdi, s0.gprs)))))))),
+                λ (s: MachineState<M>) => (s = s0) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧
+                    (i + 8 <= stack.size ∧ (True ∧ read_word(site.data, s0.memory, stack.at(i)) = Some(ret)))),
+                λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(i)) ∧
+                    ((read_word(site.data, t.memory, stack.at(i)) = Some(ret)) ∧
+                     (((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), return_near_after(ret, t).gprs)) ∧
+                      ((return_near_after(ret, t).memory = s0.memory) ∧
+                       ((read_gpr(Rbp, return_near_after(ret, t).gprs) = read_gpr(Rbp, s0.gprs)) ∧
+                        ((read_gpr(Rbx, return_near_after(ret, t).gprs) = read_gpr(Rbx, s0.gprs)) ∧
+                         ((read_gpr(Rsi, return_near_after(ret, t).gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                          (read_gpr(Rdi, return_near_after(ret, t).gprs) = read_gpr(Rdi, s0.gprs)))))))),
+                m,
+                λ s h => ⟨cong_fn<MachineState<M>, Gprs>(λ x => x.gprs, h.left),
+                    ⟨cong_fn<MachineState<M>, M>(λ x => x.memory, h.left), ⟨h.right.left, h.right.right.right.right⟩⟩⟩,
+                λ t h => h)
+        })
+}
+
+// Convenience wrapper: invoke a `site_returns_c0_stmt` callee at a `CallTo` site!
+theorem site_moves_c0_call<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fits: FillsFit(site.program, no_fills()),
+    call_k: Nat, before_call: Prog, call_name, target: Nat,
+    call_at: asm_back(site.program, call_k) = At(before_call, call_name, CallTo(target)),
+    entry: Nat,
+    lands: NearLands(prog_len(before_call), asm_jump_of(asm_labels(site.program), prog_len(before_call), CallTo(target)), entry),
+    body: Stmt,
+    callee: site.Returns(stack, entry,
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env: Env()) → StateRel(env, s0.gprs) → StateRel(eval_stmt(body, env), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs))))))),
+    env: Env(), g0: Gprs, slot_i: Nat,
+    rsp0: read_gpr(Rsp, g0) = stack.at(slot_i + 8),
+    room: slot_i + 8 <= stack.size):
+    site.Moves(stack.writes, prog_len(before_call), prog_len(before_call) + 5,
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (t: MachineState<M>) => StateRel(eval_stmt(body, env), t.gprs) ∧ Preserved(g0, t.gprs)) {
+    site.moves_call(stack, fits, call_k, before_call, call_name, target, call_at, entry, lands,
+        λ (_: Nat) (_: MachineState<M>) => True,
+        λ (_: Nat) (s0: MachineState<M>) (t: MachineState<M>) =>
+            ((env1: Env()) → StateRel(env1, s0.gprs) → StateRel(eval_stmt(body, env1), t.gprs)) ∧
+            ((t.memory = s0.memory) ∧
+             ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, s0.gprs)) ∧
+              ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, s0.gprs)) ∧
+               ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, s0.gprs)) ∧
+                (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, s0.gprs)))))),
+        callee,
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (t: MachineState<M>) => StateRel(eval_stmt(body, env), t.gprs) ∧ Preserved(g0, t.gprs),
+        λ (_: MachineState<M>) => slot_i,
+        λ s holds => ⟨trans(holds.right.left, rsp0), ⟨room, trivial⟩⟩,
+        λ s t holds rsp_back post => {
+            let u = call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before_call), CallTo(target)), s);
+            let rel_u: StateRel(env, u.gprs) = state_rel_write_rsp(push_address(s.gprs), env, s.gprs, holds.left);
+            let rel_t: StateRel(eval_stmt(body, env), t.gprs) = post.left(env, rel_u);
+            have rsp_t: (read_gpr(Rsp, t.gprs) = read_gpr(Rsp, g0)) = trans(rsp_back, sym(rsp0));
+            have rbp_t: (read_gpr(Rbp, t.gprs) = read_gpr(Rbp, g0)) =
+                trans(post.right.right.left,
+                    trans(read_gpr_other(Rsp, Rbp, push_address(s.gprs), s.gprs, refl), holds.right.right.left));
+            have rbx_t: (read_gpr(Rbx, t.gprs) = read_gpr(Rbx, g0)) =
+                trans(post.right.right.right.left,
+                    trans(read_gpr_other(Rsp, Rbx, push_address(s.gprs), s.gprs, refl), holds.right.right.right.left));
+            have rsi_t: (read_gpr(Rsi, t.gprs) = read_gpr(Rsi, g0)) =
+                trans(post.right.right.right.right.left,
+                    trans(read_gpr_other(Rsp, Rsi, push_address(s.gprs), s.gprs, refl), holds.right.right.right.right.left));
+            have rdi_t: (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, g0)) =
+                trans(post.right.right.right.right.right,
+                    trans(read_gpr_other(Rsp, Rdi, push_address(s.gprs), s.gprs, refl), holds.right.right.right.right.right));
+            ⟨rel_t, ⟨rsp_t, ⟨rbp_t, ⟨rbx_t, ⟨rsi_t, rdi_t⟩⟩⟩⟩⟩
+        })
+}
+
+// ---------------------------------------------------------------------------
+// 4. Concrete verified multi-function x86-64 program (`CALL` twice + `RET`):
+//
+//    fn callee(): S0 := (S0 + S0) + 1; ret
+//    fn caller(): call callee; S1 := S0; call callee; S0 := S0 + S1; return S0
+//                 (computes 6*x + 4 = (2*(2*x+1)+1) + (2*x+1))
+
+fn sample_callee_body() → Stmt {
+    Seq(Bin(S0, Add, Var(S0), Var(S0)),
+        Bin(S0, Add, Var(S0), Imm(BitVec::ofNat(1))))
+}
+
+fn sample_save_stmt() → Stmt { Assign(S1, Var(S0)) }
+fn sample_combine_stmt() → Stmt { Bin(S0, Add, Var(S0), Var(S1)) }
+
+fn sample_call_prog() → Prog {
+    let p1 = then(Start, CallTo(1));
+    let p2 = then(p1, Block(compile_stmt(sample_save_stmt())));
+    let p3 = then(p2, CallTo(1));
+    let p4 = then(p3, Block(compile_stmt(sample_combine_stmt())));
+    let p5 = then(p4, Block([compile_load(Rax, Var(S0))]));
+    let p6 = then(p5, JmpShort(2));
+    let p7 = At(p6, 1, Block(compile_stmt(sample_callee_body())));
+    let p8 = then(p7, Ret);
+    At(p8, 2, Block(Nil))
+}
+
+// Concrete assembled multi-function x86-64 machine code (2 near CALLs + RET).
+fn sample_call_bytes() → List<BitVec(8)> {
+    assemble(no_fills(), sample_call_prog(), Nil)
+}
+
+// Both forward `CALL callee` landings proved in O(1) algebraically (zero 2^32 eval).
+theorem sample_call1_lands():
+    NearLands(0,
+        asm_jump_of(asm_labels(sample_call_prog()), 0, CallTo(1)),
+        prog_len(then(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))])), JmpShort(2)))) {
+    let target_off = prog_len(then(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))])), JmpShort(2)));
+    Inl(near_forward_small(0, target_off, target_off - 5, refl, trivial))
+}
+
+theorem sample_call2_lands():
+    NearLands(
+        prog_len(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt())))),
+        asm_jump_of(asm_labels(sample_call_prog()),
+            prog_len(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt())))),
+            CallTo(1)),
+        prog_len(then(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))])), JmpShort(2)))) {
+    let from2 = prog_len(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))));
+    let target_off = prog_len(then(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))])), JmpShort(2)));
+    Inl(near_forward_small(from2, target_off, target_off - (from2 + 5), refl, trivial))
+}
+
+theorem sample_call_done_lands():
+    ShortLands(
+        prog_len(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))]))),
+        asm_short_of(asm_labels(sample_call_prog()),
+            prog_len(then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))]))),
+            JmpShort(2)),
+        prog_len(sample_call_prog())) {
+    let p5 = then(then(then(then(then(Start, CallTo(1)), Block(compile_stmt(sample_save_stmt()))), CallTo(1)), Block(compile_stmt(sample_combine_stmt()))), Block([compile_load(Rax, Var(S0))]));
+    Inl(short_forward_nonneg(prog_len(p5),
+        asm_short_of(asm_labels(sample_call_prog()), prog_len(p5), JmpShort(2)),
+        prog_len(sample_call_prog()),
+        refl, refl))
+}
+
+// Complete closed multi-function fetched-code + stack soundness theorem:
+// proves `callee` ONCE via `site_returns_c0_stmt`, invokes it TWICE via `site_moves_c0_call`,
+// and delivers `RAX = ((2*x + 1) + (2*x + 1) + 1) + (2*x + 1)` (= 6*x + 4) with `Rsp` and
+// all callee-saved ABI registers preserved!
+theorem sample_call_prog_moves<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    env: Env(), g0: Gprs, slot_i: Nat,
+    rsp0: read_gpr(Rsp, g0) = stack.at(slot_i + 8),
+    room: slot_i + 8 <= stack.size):
+    Site<M>(fetch, data, sample_call_prog(), Nil, origin).Moves(stack.writes, 0, prog_len(sample_call_prog()),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (t: MachineState<M>) =>
+            (read_gpr(Rax, t.gprs) =
+                ((env(S0).add(env(S0)).add(BitVec::ofNat(1))).add(env(S0).add(env(S0)).add(BitVec::ofNat(1))).add(BitVec::ofNat(1)))
+                    .add(env(S0).add(env(S0)).add(BitVec::ofNat(1)))) ∧
+            Preserved(g0, t.gprs)) {
+    let p = sample_call_prog();
+    let site = Site<M>(fetch, data, p, Nil, origin);
+    let p1 = then(Start, CallTo(1));
+    let p2 = then(p1, Block(compile_stmt(sample_save_stmt())));
+    let p3 = then(p2, CallTo(1));
+    let p4 = then(p3, Block(compile_stmt(sample_combine_stmt())));
+    let p5 = then(p4, Block([compile_load(Rax, Var(S0))]));
+    let p6 = then(p5, JmpShort(2));
+    let fits: FillsFit(p, no_fills()) = trivial;
+    // 1. Prove the callee's reusable `Site::Returns` contract ONCE.
+    let callee = site_returns_c0_stmt(site, stack, fits, p6, 1, sample_callee_body(), 2, 1, refl, refl);
+    // 2. Step through caller, invoking `callee` twice!
+    let env1 = eval_stmt(sample_callee_body(), env);
+    let env2 = eval_stmt(sample_save_stmt(), env1);
+    let env3 = eval_stmt(sample_callee_body(), env2);
+    let env4 = eval_stmt(sample_combine_stmt(), env3);
+    let s1 = site_moves_c0_call(site, stack, fits, 8, Start, 0, 1, refl, prog_len(p6),
+        sample_call1_lands(), sample_callee_body(), callee, env, g0, slot_i, rsp0, room);
+    let s2 = site.moves_of_pure(stack.writes, prog_len(p1), prog_len(p2),
+        λ (g: Gprs) (_: M) => StateRel(env1, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) (_: M) => StateRel(env2, g) ∧ Preserved(g0, g),
+        λ _ => site_runs_c0_stmt(site, fits, 7, p1, 0, sample_save_stmt(), refl, env1, g0));
+    let s3 = site_moves_c0_call(site, stack, fits, 6, p2, 0, 1, refl, prog_len(p6),
+        sample_call2_lands(), sample_callee_body(), callee, env2, g0, slot_i, rsp0, room);
+    let s4 = site.moves_of_pure(stack.writes, prog_len(p3), prog_len(p4),
+        λ (g: Gprs) (_: M) => StateRel(env3, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) (_: M) => StateRel(env4, g) ∧ Preserved(g0, g),
+        λ _ => site_runs_c0_stmt(site, fits, 5, p3, 0, sample_combine_stmt(), refl, env3, g0));
+    let s5 = site.moves_of_pure(stack.writes, prog_len(p4), prog_len(p5),
+        λ (g: Gprs) (_: M) => StateRel(env4, g) ∧ Preserved(g0, g),
+        λ (g: Gprs) (_: M) => (read_gpr(Rax, g) = env4(S0)) ∧ Preserved(g0, g),
+        λ _ => site_runs_c0_ret(site, fits, 4, p4, 0, Var(S0), refl, env4, g0));
+    let s6 = site.moves_jump_item(stack.writes, fits, 3, p5, 0, True, 2, refl,
+        prog_len(p), sample_call_done_lands(),
+        λ (g: Gprs) (_: M) => (read_gpr(Rax, g) = env4(S0)) ∧ Preserved(g0, g));
+    let c12 = site.moves_trans(stack.writes, 0, prog_len(p1), prog_len(p2),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env1, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env2, s.gprs) ∧ Preserved(g0, s.gprs),
+        s1, s2);
+    let c13 = site.moves_trans(stack.writes, 0, prog_len(p2), prog_len(p3),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env2, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env3, s.gprs) ∧ Preserved(g0, s.gprs),
+        c12, s3);
+    let c14 = site.moves_trans(stack.writes, 0, prog_len(p3), prog_len(p4),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env3, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env4, s.gprs) ∧ Preserved(g0, s.gprs),
+        c13, s4);
+    let c15 = site.moves_trans(stack.writes, 0, prog_len(p4), prog_len(p5),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => StateRel(env4, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => (read_gpr(Rax, s.gprs) = env4(S0)) ∧ Preserved(g0, s.gprs),
+        c14, s5);
+    site.moves_trans(stack.writes, 0, prog_len(p5), prog_len(p),
+        λ (s: MachineState<M>) => StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => (read_gpr(Rax, s.gprs) = env4(S0)) ∧ Preserved(g0, s.gprs),
+        λ (s: MachineState<M>) => (read_gpr(Rax, s.gprs) = env4(S0)) ∧ Preserved(g0, s.gprs),
+        c15, s6)
+}

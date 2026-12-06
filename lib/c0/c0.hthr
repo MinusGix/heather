@@ -1,0 +1,842 @@
+// C0 micro-compiler (Rung 1 kick-off, docs/kernel/core-kernel-bootstrap-design.md §5):
+//
+// A minimal, 100% layer-free verified compiler from a first-order 64-bit word IR
+// (`Slot`, `Atom`, `BinOp`, `Stmt`, `Prog`) into x86-64 `Instruction` blocks and
+// canonical machine-code bytes (`canonical_block_bytes`), proved sound against
+// Heather's authoritative x86-64 semantics (`x86_64_block::ExecuteBlock` and
+// `x86_64_block::CanonicalBlockDecodes`) and designed to verify strictly under
+// `K0` (both Rust `k0_check` and Lean 4 `k0_lean`, zero axioms).
+//
+// Register convention:
+//   - Local slots `S0..S7` live in `R8..R15` (bijective, disjoint from scratch & ABI).
+//   - Scratch registers: `Rax`, `Rcx`, `Rdx`.
+//   - Caller-preserved registers (`Rsp`, `Rbp`, `Rbx`, `Rsi`, `Rdi`) and memory
+//     are untouched by every compiled statement and program.
+//   - Return value of `Prog` is delivered in `Rax` (System V AMD64 ABI).
+
+import x86_64;
+import x86_64_block;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 1. Source IR: local slots, atoms, binary ops, statements, and programs
+
+inductive Slot { S0, S1, S2, S3, S4, S5, S6, S7 }
+
+fn Slot::same(self a, b: Slot) → Bool {
+    match a {
+        S0 => match b { S0 => True, _ => False },
+        S1 => match b { S1 => True, _ => False },
+        S2 => match b { S2 => True, _ => False },
+        S3 => match b { S3 => True, _ => False },
+        S4 => match b { S4 => True, _ => False },
+        S5 => match b { S5 => True, _ => False },
+        S6 => match b { S6 => True, _ => False },
+        S7 => match b { S7 => True, _ => False },
+    }
+}
+
+fn slot_gpr(s: Slot) → Gpr {
+    match s {
+        S0 => R8,  S1 => R9,  S2 => R10, S3 => R11,
+        S4 => R12, S5 => R13, S6 => R14, S7 => R15,
+    }
+}
+
+inductive Atom {
+    Imm(value: BitVec(64)),
+    Var(slot: Slot),
+}
+
+inductive BinOp { Add, Sub, And, Or, Xor, Mul }
+
+inductive Stmt {
+    Nop,
+    Assign(dst: Slot, src: Atom),
+    Bin(dst: Slot, op: BinOp, lhs: Atom, rhs: Atom),
+    // Branchless conditional select: `dst := if lhs == rhs then if_eq else if_ne`.
+    SelectEq(dst: Slot, lhs: Atom, rhs: Atom, if_eq: Atom, if_ne: Atom),
+    // Branchless unsigned comparison: `dst := if lhs <u rhs then if_lt else if_ge`.
+    SelectLt(dst: Slot, lhs: Atom, rhs: Atom, if_lt: Atom, if_ge: Atom),
+    Seq(first: Stmt, second: Stmt),
+}
+
+record C0Prog {
+    body: Stmt,
+    ret: Atom,
+}
+
+// ---------------------------------------------------------------------------
+// 2. Denotational semantics of C0
+
+fn Env() → Type { Slot → BitVec(64) }
+
+fn env_set(env: Env(), dst: Slot, val: BitVec(64)) → Env() {
+    λ q => match dst.same(q) { True => val, False => env(q) }
+}
+
+fn eval_atom(a: Atom, env: Env()) → BitVec(64) {
+    match a {
+        Imm(v) => v,
+        Var(s) => env(s),
+    }
+}
+
+fn eval_op(op: BinOp, x, y: BitVec(64)) → BitVec(64) {
+    match op {
+        Add => x.add(y),
+        Sub => x.sub(y),
+        And => x.band(y),
+        Or  => x.bor(y),
+        Xor => x.bxor(y),
+        Mul => x.mul(y),
+    }
+}
+
+fn eval_stmt(s: Stmt, env: Env()) → Env() {
+    match s {
+        Nop => env,
+        Assign(dst, src) => env_set(env, dst, eval_atom(src, env)),
+        Bin(dst, op, lhs, rhs) =>
+            env_set(env, dst, eval_op(op, eval_atom(lhs, env), eval_atom(rhs, env))),
+        SelectEq(dst, lhs, rhs, if_eq, if_ne) =>
+            env_set(env, dst,
+                match eval_atom(lhs, env).eq_bit(eval_atom(rhs, env)) {
+                    True => eval_atom(if_eq, env),
+                    False => eval_atom(if_ne, env),
+                }),
+        SelectLt(dst, lhs, rhs, if_lt, if_ge) =>
+            env_set(env, dst,
+                match eval_atom(lhs, env).borrow_sub_bit(eval_atom(rhs, env)) {
+                    True => eval_atom(if_lt, env),
+                    False => eval_atom(if_ge, env),
+                }),
+        Seq(first, second) => eval_stmt(second, eval_stmt(first, env)),
+    }
+}
+
+fn eval_prog(p: C0Prog, env: Env()) → BitVec(64) {
+    eval_atom(p.ret, eval_stmt(p.body, env))
+}
+
+// ---------------------------------------------------------------------------
+// 3. C0 → x86-64 compiler
+
+fn compile_load(dst: Gpr, a: Atom) → Instruction {
+    match a {
+        Imm(v) => MovRI(dst, v),
+        Var(s) => MovRR(dst, slot_gpr(s)),
+    }
+}
+
+fn compile_op(op: BinOp, dst, src: Gpr) → Instruction {
+    match op {
+        Add => AddRR(dst, src),
+        Sub => SubRR(dst, src),
+        And => AndRR(dst, src),
+        Or  => OrRR(dst, src),
+        Xor => XorRR(dst, src),
+        Mul => ImulRR(dst, src),
+    }
+}
+
+fn compile_stmt(s: Stmt) → List<Instruction> {
+    match s {
+        Nop => Nil,
+        Assign(dst, src) => [compile_load(slot_gpr(dst), src)],
+        Bin(dst, op, lhs, rhs) => [
+            compile_load(Rax, lhs),
+            compile_load(Rcx, rhs),
+            compile_op(op, Rax, Rcx),
+            MovRR(slot_gpr(dst), Rax),
+        ],
+        SelectEq(dst, lhs, rhs, if_eq, if_ne) => [
+            compile_load(Rax, lhs),
+            compile_load(Rcx, rhs),
+            compile_load(Rdx, if_eq),
+            compile_load(slot_gpr(dst), if_ne),
+            CmpRR(Rax, Rcx),
+            Cmov(E, slot_gpr(dst), Rdx),
+        ],
+        SelectLt(dst, lhs, rhs, if_lt, if_ge) => [
+            compile_load(Rax, lhs),
+            compile_load(Rcx, rhs),
+            compile_load(Rdx, if_lt),
+            compile_load(slot_gpr(dst), if_ge),
+            CmpRR(Rax, Rcx),
+            Cmov(B, slot_gpr(dst), Rdx),
+        ],
+        Seq(first, second) => compile_stmt(first) ++ compile_stmt(second),
+    }
+}
+
+fn compile_prog(p: C0Prog) → List<Instruction> {
+    compile_stmt(p.body) ++ [compile_load(Rax, p.ret)]
+}
+
+// Actual x86-64 machine-code bytes for a C0 program.
+fn compile_bytes(p: C0Prog) → List<BitVec(8)> {
+    canonical_block_bytes(compile_prog(p))
+}
+
+// ---------------------------------------------------------------------------
+// 4. Register disjointness and state-agreement invariants
+
+theorem slot_gpr_same(a, b: Slot): slot_gpr(a).same(slot_gpr(b)) = a.same(b) {
+    match a {
+        S0 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S1 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S2 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S3 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S4 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S5 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S6 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+        S7 => match b { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl },
+    }
+}
+
+theorem rax_ne_slot(s: Slot): Rax.same(slot_gpr(s)) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem rcx_ne_slot(s: Slot): Rcx.same(slot_gpr(s)) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem rdx_ne_slot(s: Slot): Rdx.same(slot_gpr(s)) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rax(s: Slot): slot_gpr(s).same(Rax) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rcx(s: Slot): slot_gpr(s).same(Rcx) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rdx(s: Slot): slot_gpr(s).same(Rdx) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rsp(s: Slot): slot_gpr(s).same(Rsp) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rbp(s: Slot): slot_gpr(s).same(Rbp) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rbx(s: Slot): slot_gpr(s).same(Rbx) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rsi(s: Slot): slot_gpr(s).same(Rsi) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+theorem slot_ne_rdi(s: Slot): slot_gpr(s).same(Rdi) = False {
+    match s { S0 => refl, S1 => refl, S2 => refl, S3 => refl, S4 => refl, S5 => refl, S6 => refl, S7 => refl }
+}
+
+// Machine registers agree with a C0 environment on every local slot.
+fn StateRel(env: Env(), g: Gprs) → Type {
+    (s: Slot) → read_gpr(slot_gpr(s), g) = env(s)
+}
+
+// Caller-reserved ABI / frame registers are preserved.
+fn Preserved(before, after: Gprs) → Type {
+    (read_gpr(Rsp, after) = read_gpr(Rsp, before)) ∧
+    ((read_gpr(Rbp, after) = read_gpr(Rbp, before)) ∧
+    ((read_gpr(Rbx, after) = read_gpr(Rbx, before)) ∧
+    ((read_gpr(Rsi, after) = read_gpr(Rsi, before)) ∧
+     (read_gpr(Rdi, after) = read_gpr(Rdi, before)))))
+}
+
+theorem preserved_refl(g: Gprs): Preserved(g, g) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩
+}
+
+theorem preserved_trans(g1, g2, g3: Gprs, h1: Preserved(g1, g2), h2: Preserved(g2, g3)):
+    Preserved(g1, g3) {
+    ⟨trans(h2.left, h1.left),
+     ⟨trans(h2.right.left, h1.right.left),
+      ⟨trans(h2.right.right.left, h1.right.right.left),
+       ⟨trans(h2.right.right.right.left, h1.right.right.right.left),
+        trans(h2.right.right.right.right, h1.right.right.right.right)⟩⟩⟩⟩
+}
+
+theorem preserved_write(r: Gpr, v: BitVec(64), g: Gprs,
+    h_rsp: r.same(Rsp) = False, h_rbp: r.same(Rbp) = False,
+    h_rbx: r.same(Rbx) = False, h_rsi: r.same(Rsi) = False,
+    h_rdi: r.same(Rdi) = False):
+    Preserved(g, write_gpr(r, v, g)) {
+    ⟨read_gpr_other(r, Rsp, v, g, h_rsp),
+     ⟨read_gpr_other(r, Rbp, v, g, h_rbp),
+      ⟨read_gpr_other(r, Rbx, v, g, h_rbx),
+       ⟨read_gpr_other(r, Rsi, v, g, h_rsi),
+        read_gpr_other(r, Rdi, v, g, h_rdi)⟩⟩⟩⟩
+}
+
+theorem preserved_write_slot(dst: Slot, v: BitVec(64), g: Gprs):
+    Preserved(g, write_gpr(slot_gpr(dst), v, g)) {
+    preserved_write(slot_gpr(dst), v, g,
+        slot_ne_rsp(dst), slot_ne_rbp(dst), slot_ne_rbx(dst),
+        slot_ne_rsi(dst), slot_ne_rdi(dst))
+}
+
+theorem state_rel_write_scratch(r: Gpr, v: BitVec(64), env: Env(), g: Gprs,
+    rel: StateRel(env, g), disj: (s: Slot) → r.same(slot_gpr(s)) = False):
+    StateRel(env, write_gpr(r, v, g)) {
+    λ s => trans(read_gpr_other(r, slot_gpr(s), v, g, disj(s)), rel(s))
+}
+
+theorem state_rel_write_slot(dst: Slot, v: BitVec(64), env: Env(), g: Gprs,
+    rel: StateRel(env, g)):
+    StateRel(env_set(env, dst, v), write_gpr(slot_gpr(dst), v, g)) {
+    λ q =>
+        trans(read_gpr_write(slot_gpr(dst), slot_gpr(q), v, g),
+            trans(
+                j(slot_gpr_same(dst, q),
+                    λ b _ => (match slot_gpr(dst).same(slot_gpr(q)) { False => read_gpr(slot_gpr(q), g), True => v }) =
+                             (match b { False => read_gpr(slot_gpr(q), g), True => v }),
+                    refl),
+                j(rel(q),
+                    λ old _ => (match dst.same(q) { False => read_gpr(slot_gpr(q), g), True => v }) =
+                               (match dst.same(q) { False => old, True => v }),
+                    refl)))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Single-instruction and block-composition helper lemmas
+
+theorem compile_load_effect(dst: Gpr, a: Atom, env: Env(), g: Gprs, f: Flags,
+    rel: StateRel(env, g)):
+    execute_register(compile_load(dst, a), g, f) =
+        RegisterEffect(gprs := write_gpr(dst, eval_atom(a, env), g), flags := f) {
+    match a {
+        Imm(v) => refl,
+        Var(s) =>
+            j(rel(s),
+                λ val _ =>
+                    RegisterEffect(gprs := write_gpr(dst, read_gpr(slot_gpr(s), g), g), flags := f) =
+                    RegisterEffect(gprs := write_gpr(dst, val, g), flags := f),
+                refl),
+    }
+}
+
+theorem compile_load_admitted(dst: Gpr, a: Atom, d: DefinedFlags):
+    compile_load(dst, a).admitted(d) = True {
+    match a { Imm(_) => refl, Var(_) => refl }
+}
+
+theorem compile_load_defines(dst: Gpr, a: Atom, d: DefinedFlags):
+    compile_load(dst, a).defines(d) = d {
+    match a { Imm(_) => refl, Var(_) => refl }
+}
+
+theorem compile_op_admitted(op: BinOp, dst, src: Gpr, d: DefinedFlags):
+    compile_op(op, dst, src).admitted(d) = True {
+    match op { Add => refl, Sub => refl, And => refl, Or => refl, Xor => refl, Mul => refl }
+}
+
+theorem compile_op_gprs(op: BinOp, dst, src: Gpr, g: Gprs, f: Flags):
+    execute_register(compile_op(op, dst, src), g, f).gprs =
+        write_gpr(dst, eval_op(op, read_gpr(dst, g), read_gpr(src, g)), g) {
+    match op {
+        Add => refl, Sub => refl, And => refl, Or => refl, Xor => refl, Mul => refl,
+    }
+}
+
+theorem block_reads_append_from_none(first, second: List<Instruction>):
+    (d: DefinedFlags) →
+    block_reads(first, d) = True →
+    block_reads(second, DefinedFlags::none()) = True →
+    block_reads(first ++ second, d) = True {
+    match first {
+        Nil => λ d _ ok2 => block_reads_from_none(second, ok2, d),
+        Cons(instr, rest) => λ d ok1 ok2 =>
+            and_true_intro(and_true_left(ok1),
+                block_reads_append_from_none(rest, second, instr.defines(d),
+                    and_true_right(ok1), ok2)),
+    }
+}
+
+theorem execute_block_normal_memory<M>(code: List<Instruction>):
+    (s: MachineState<M>) → execute_block_normal(code, s).memory = s.memory {
+    match code {
+        Nil => λ s => refl,
+        Cons(instr, rest) => λ s =>
+            execute_block_normal_memory(rest, execute_normal(decoded_canonical(instr), s)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Flag-safety of C0 codegen (`block_reads`)
+
+theorem compile_load_block_cons(dst: Gpr, a: Atom, rest: List<Instruction>, d: DefinedFlags,
+    ok: block_reads(rest, d) = True):
+    block_reads(Cons(compile_load(dst, a), rest), d) = True {
+    and_true_intro(compile_load_admitted(dst, a, d),
+        j(sym(compile_load_defines(dst, a, d)), λ d1 _ => block_reads(rest, d1) = True, ok))
+}
+
+theorem compile_stmt_reads(s: Stmt):
+    block_reads(compile_stmt(s), DefinedFlags::none()) = True {
+    match s {
+        Nop => refl,
+        Assign(dst, src) =>
+            compile_load_block_cons(slot_gpr(dst), src, Nil, DefinedFlags::none(), refl),
+        Bin(dst, op, lhs, rhs) =>
+            compile_load_block_cons(Rax, lhs,
+                [compile_load(Rcx, rhs), compile_op(op, Rax, Rcx), MovRR(slot_gpr(dst), Rax)],
+                DefinedFlags::none(),
+                compile_load_block_cons(Rcx, rhs,
+                    [compile_op(op, Rax, Rcx), MovRR(slot_gpr(dst), Rax)],
+                    DefinedFlags::none(),
+                    and_true_intro(compile_op_admitted(op, Rax, Rcx, DefinedFlags::none()), refl))),
+        SelectEq(dst, lhs, rhs, if_eq, if_ne) =>
+            compile_load_block_cons(Rax, lhs,
+                [compile_load(Rcx, rhs), compile_load(Rdx, if_eq),
+                 compile_load(slot_gpr(dst), if_ne), CmpRR(Rax, Rcx), Cmov(E, slot_gpr(dst), Rdx)],
+                DefinedFlags::none(),
+                compile_load_block_cons(Rcx, rhs,
+                    [compile_load(Rdx, if_eq), compile_load(slot_gpr(dst), if_ne),
+                     CmpRR(Rax, Rcx), Cmov(E, slot_gpr(dst), Rdx)],
+                    DefinedFlags::none(),
+                    compile_load_block_cons(Rdx, if_eq,
+                        [compile_load(slot_gpr(dst), if_ne), CmpRR(Rax, Rcx), Cmov(E, slot_gpr(dst), Rdx)],
+                        DefinedFlags::none(),
+                        compile_load_block_cons(slot_gpr(dst), if_ne,
+                            [CmpRR(Rax, Rcx), Cmov(E, slot_gpr(dst), Rdx)],
+                            DefinedFlags::none(),
+                            refl)))),
+        SelectLt(dst, lhs, rhs, if_lt, if_ge) =>
+            compile_load_block_cons(Rax, lhs,
+                [compile_load(Rcx, rhs), compile_load(Rdx, if_lt),
+                 compile_load(slot_gpr(dst), if_ge), CmpRR(Rax, Rcx), Cmov(B, slot_gpr(dst), Rdx)],
+                DefinedFlags::none(),
+                compile_load_block_cons(Rcx, rhs,
+                    [compile_load(Rdx, if_lt), compile_load(slot_gpr(dst), if_ge),
+                     CmpRR(Rax, Rcx), Cmov(B, slot_gpr(dst), Rdx)],
+                    DefinedFlags::none(),
+                    compile_load_block_cons(Rdx, if_lt,
+                        [compile_load(slot_gpr(dst), if_ge), CmpRR(Rax, Rcx), Cmov(B, slot_gpr(dst), Rdx)],
+                        DefinedFlags::none(),
+                        compile_load_block_cons(slot_gpr(dst), if_ge,
+                            [CmpRR(Rax, Rcx), Cmov(B, slot_gpr(dst), Rdx)],
+                            DefinedFlags::none(),
+                            refl)))),
+        Seq(first, second) =>
+            block_reads_append_from_none(compile_stmt(first), compile_stmt(second),
+                DefinedFlags::none(), compile_stmt_reads(first), compile_stmt_reads(second)),
+    }
+}
+
+theorem compile_prog_reads(p: C0Prog):
+    block_reads(compile_prog(p), DefinedFlags::none()) = True {
+    block_reads_append_from_none(compile_stmt(p.body), [compile_load(Rax, p.ret)],
+        DefinedFlags::none(),
+        compile_stmt_reads(p.body),
+        compile_load_block_cons(Rax, p.ret, Nil, DefinedFlags::none(), refl))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Semantic soundness of C0 statement & program compilation
+
+// Register-level postcondition for a single `compile_load` step.
+theorem step_compile_load_gprs<M>(dst: Gpr, a: Atom, env: Env(), st: MachineState<M>,
+    rel: StateRel(env, st.gprs)):
+    execute_normal(decoded_canonical(compile_load(dst, a)), st).gprs =
+        write_gpr(dst, eval_atom(a, env), st.gprs) {
+    cong_fn<RegisterEffect, Gprs>(λ e => e.gprs,
+        compile_load_effect(dst, a, env, st.gprs, st.flags, rel))
+}
+
+theorem compile_stmt_gprs_sound<M>(s: Stmt):
+    (env: Env()) → (st: MachineState<M>) → StateRel(env, st.gprs) →
+    StateRel(eval_stmt(s, env), execute_block_normal(compile_stmt(s), st).gprs) ∧
+    Preserved(st.gprs, execute_block_normal(compile_stmt(s), st).gprs) {
+    match s {
+        Nop => λ env st rel => ⟨rel, preserved_refl(st.gprs)⟩,
+
+        Assign(dst, src) => λ env st rel => {
+            let eq_g = step_compile_load_gprs(slot_gpr(dst), src, env, st, rel);
+            let rel1 = state_rel_write_slot(dst, eval_atom(src, env), env, st.gprs, rel);
+            let pres1 = preserved_write_slot(dst, eval_atom(src, env), st.gprs);
+            ⟨j(sym(eq_g), λ g _ => StateRel(env_set(env, dst, eval_atom(src, env)), g), rel1),
+             j(sym(eq_g), λ g _ => Preserved(st.gprs, g), pres1)⟩
+        },
+
+        Bin(dst, op, lhs, rhs) => λ env st rel => {
+            let vl = eval_atom(lhs, env);
+            let vr = eval_atom(rhs, env);
+            let s1 = execute_normal(decoded_canonical(compile_load(Rax, lhs)), st);
+            let s2 = execute_normal(decoded_canonical(compile_load(Rcx, rhs)), s1);
+            let s3 = execute_normal(decoded_canonical(compile_op(op, Rax, Rcx)), s2);
+            let s4 = execute_normal(decoded_canonical(MovRR(slot_gpr(dst), Rax)), s3);
+
+            have eq1: (s1.gprs = write_gpr(Rax, vl, st.gprs)) =
+                step_compile_load_gprs(Rax, lhs, env, st, rel);
+            have rel1: StateRel(env, s1.gprs) =
+                j(sym(eq1), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rax, vl, env, st.gprs, rel, rax_ne_slot));
+            have pres1: Preserved(st.gprs, s1.gprs) =
+                j(sym(eq1), λ g _ => Preserved(st.gprs, g),
+                    preserved_write(Rax, vl, st.gprs, refl, refl, refl, refl, refl));
+
+            have eq2: (s2.gprs = write_gpr(Rcx, vr, s1.gprs)) =
+                step_compile_load_gprs(Rcx, rhs, env, s1, rel1);
+            have rel2: StateRel(env, s2.gprs) =
+                j(sym(eq2), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rcx, vr, env, s1.gprs, rel1, rcx_ne_slot));
+            have pres2: Preserved(s1.gprs, s2.gprs) =
+                j(sym(eq2), λ g _ => Preserved(s1.gprs, g),
+                    preserved_write(Rcx, vr, s1.gprs, refl, refl, refl, refl, refl));
+
+            have rax2: (read_gpr(Rax, s2.gprs) = vl) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq2),
+                    trans(read_gpr_other(Rcx, Rax, vr, s1.gprs, refl),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq1),
+                            read_gpr_self(Rax, vl, st.gprs))));
+            have rcx2: (read_gpr(Rcx, s2.gprs) = vr) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq2),
+                    read_gpr_self(Rcx, vr, s1.gprs));
+
+            have eq3_raw: (s3.gprs = write_gpr(Rax, eval_op(op, read_gpr(Rax, s2.gprs), read_gpr(Rcx, s2.gprs)), s2.gprs)) =
+                compile_op_gprs(op, Rax, Rcx, s2.gprs, s2.flags);
+            have eq3: (s3.gprs = write_gpr(Rax, eval_op(op, vl, vr), s2.gprs)) =
+                trans(eq3_raw,
+                    trans(cong_fn<BitVec(64), Gprs>(λ x => write_gpr(Rax, eval_op(op, x, read_gpr(Rcx, s2.gprs)), s2.gprs), rax2),
+                        cong_fn<BitVec(64), Gprs>(λ y => write_gpr(Rax, eval_op(op, vl, y), s2.gprs), rcx2)));
+            have rel3: StateRel(env, s3.gprs) =
+                j(sym(eq3), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rax, eval_op(op, vl, vr), env, s2.gprs, rel2, rax_ne_slot));
+            have pres3: Preserved(s2.gprs, s3.gprs) =
+                j(sym(eq3), λ g _ => Preserved(s2.gprs, g),
+                    preserved_write(Rax, eval_op(op, vl, vr), s2.gprs, refl, refl, refl, refl, refl));
+
+            have rax3: (read_gpr(Rax, s3.gprs) = eval_op(op, vl, vr)) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq3),
+                    read_gpr_self(Rax, eval_op(op, vl, vr), s2.gprs));
+            have eq4: (s4.gprs = write_gpr(slot_gpr(dst), eval_op(op, vl, vr), s3.gprs)) =
+                cong_fn<BitVec(64), Gprs>(λ v => write_gpr(slot_gpr(dst), v, s3.gprs), rax3);
+            have rel4: StateRel(env_set(env, dst, eval_op(op, vl, vr)), s4.gprs) =
+                j(sym(eq4), λ g _ => StateRel(env_set(env, dst, eval_op(op, vl, vr)), g),
+                    state_rel_write_slot(dst, eval_op(op, vl, vr), env, s3.gprs, rel3));
+            have pres4: Preserved(s3.gprs, s4.gprs) =
+                j(sym(eq4), λ g _ => Preserved(s3.gprs, g),
+                    preserved_write_slot(dst, eval_op(op, vl, vr), s3.gprs));
+
+            ⟨rel4, preserved_trans(st.gprs, s1.gprs, s4.gprs, pres1,
+                preserved_trans(s1.gprs, s2.gprs, s4.gprs, pres2,
+                    preserved_trans(s2.gprs, s3.gprs, s4.gprs, pres3, pres4)))⟩
+        },
+
+        SelectEq(dst, lhs, rhs, if_eq, if_ne) => λ env st rel => {
+            let vl = eval_atom(lhs, env);
+            let vr = eval_atom(rhs, env);
+            let vt = eval_atom(if_eq, env);
+            let vf = eval_atom(if_ne, env);
+            let s1 = execute_normal(decoded_canonical(compile_load(Rax, lhs)), st);
+            let s2 = execute_normal(decoded_canonical(compile_load(Rcx, rhs)), s1);
+            let s3 = execute_normal(decoded_canonical(compile_load(Rdx, if_eq)), s2);
+            let s4 = execute_normal(decoded_canonical(compile_load(slot_gpr(dst), if_ne)), s3);
+            let s5 = execute_normal(decoded_canonical(CmpRR(Rax, Rcx)), s4);
+            let s6 = execute_normal(decoded_canonical(Cmov(E, slot_gpr(dst), Rdx)), s5);
+
+            have eq1: (s1.gprs = write_gpr(Rax, vl, st.gprs)) =
+                step_compile_load_gprs(Rax, lhs, env, st, rel);
+            have rel1: StateRel(env, s1.gprs) =
+                j(sym(eq1), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rax, vl, env, st.gprs, rel, rax_ne_slot));
+            have pres1: Preserved(st.gprs, s1.gprs) =
+                j(sym(eq1), λ g _ => Preserved(st.gprs, g),
+                    preserved_write(Rax, vl, st.gprs, refl, refl, refl, refl, refl));
+
+            have eq2: (s2.gprs = write_gpr(Rcx, vr, s1.gprs)) =
+                step_compile_load_gprs(Rcx, rhs, env, s1, rel1);
+            have rel2: StateRel(env, s2.gprs) =
+                j(sym(eq2), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rcx, vr, env, s1.gprs, rel1, rcx_ne_slot));
+            have pres2: Preserved(s1.gprs, s2.gprs) =
+                j(sym(eq2), λ g _ => Preserved(s1.gprs, g),
+                    preserved_write(Rcx, vr, s1.gprs, refl, refl, refl, refl, refl));
+
+            have eq3: (s3.gprs = write_gpr(Rdx, vt, s2.gprs)) =
+                step_compile_load_gprs(Rdx, if_eq, env, s2, rel2);
+            have rel3: StateRel(env, s3.gprs) =
+                j(sym(eq3), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rdx, vt, env, s2.gprs, rel2, rdx_ne_slot));
+            have pres3: Preserved(s2.gprs, s3.gprs) =
+                j(sym(eq3), λ g _ => Preserved(s2.gprs, g),
+                    preserved_write(Rdx, vt, s2.gprs, refl, refl, refl, refl, refl));
+
+            have eq4: (s4.gprs = write_gpr(slot_gpr(dst), vf, s3.gprs)) =
+                step_compile_load_gprs(slot_gpr(dst), if_ne, env, s3, rel3);
+            have pres4: Preserved(s3.gprs, s4.gprs) =
+                j(sym(eq4), λ g _ => Preserved(s3.gprs, g),
+                    preserved_write_slot(dst, vf, s3.gprs));
+
+            // Scratch registers survive through s4 (= s5.gprs).
+            have rax4: (read_gpr(Rax, s4.gprs) = vl) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rax, vf, s3.gprs, slot_ne_rax(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq3),
+                            trans(read_gpr_other(Rdx, Rax, vt, s2.gprs, refl),
+                                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq2),
+                                    trans(read_gpr_other(Rcx, Rax, vr, s1.gprs, refl),
+                                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq1),
+                                            read_gpr_self(Rax, vl, st.gprs))))))));
+            have rcx4: (read_gpr(Rcx, s4.gprs) = vr) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rcx, vf, s3.gprs, slot_ne_rcx(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq3),
+                            trans(read_gpr_other(Rdx, Rcx, vt, s2.gprs, refl),
+                                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq2),
+                                    read_gpr_self(Rcx, vr, s1.gprs))))));
+            have rdx4: (read_gpr(Rdx, s4.gprs) = vt) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rdx, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rdx, vf, s3.gprs, slot_ne_rdx(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rdx, g), eq3),
+                            read_gpr_self(Rdx, vt, s2.gprs))));
+            have dst4: (read_gpr(slot_gpr(dst), s4.gprs) = vf) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(slot_gpr(dst), g), eq4),
+                    read_gpr_self(slot_gpr(dst), vf, s3.gprs));
+
+            have cond_eq: (condition_holds(E, s5.flags) = vl.eq_bit(vr)) =
+                trans(
+                    trans(cong_fn<BitVec(64), Bool>(λ x => is_zero_bits(64, x.sub(read_gpr(Rcx, s4.gprs))), rax4),
+                        cong_fn<BitVec(64), Bool>(λ y => is_zero_bits(64, vl.sub(y)), rcx4)),
+                    zero_bits_sub(64, vl, vr));
+            let res = match vl.eq_bit(vr) { True => vt, False => vf };
+            have cmov_eq: (cmov_value(condition_holds(E, s5.flags), read_gpr(Rdx, s4.gprs), read_gpr(slot_gpr(dst), s4.gprs)) = res) =
+                trans(cong_fn<Bool, BitVec(64)>(λ c => cmov_value(c, read_gpr(Rdx, s4.gprs), read_gpr(slot_gpr(dst), s4.gprs)), cond_eq),
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ x => cmov_value(vl.eq_bit(vr), x, read_gpr(slot_gpr(dst), s4.gprs)), rdx4),
+                        cong_fn<BitVec(64), BitVec(64)>(λ y => cmov_value(vl.eq_bit(vr), vt, y), dst4)));
+            have eq6: (s6.gprs = write_gpr(slot_gpr(dst), res, s4.gprs)) =
+                cong_fn<BitVec(64), Gprs>(λ v => write_gpr(slot_gpr(dst), v, s4.gprs), cmov_eq);
+            have rel4: StateRel(env_set(env, dst, vf), s4.gprs) =
+                j(sym(eq4), λ g _ => StateRel(env_set(env, dst, vf), g),
+                    state_rel_write_slot(dst, vf, env, s3.gprs, rel3));
+            have rel6_raw: StateRel(env_set(env_set(env, dst, vf), dst, res), s6.gprs) =
+                j(sym(eq6), λ g _ => StateRel(env_set(env_set(env, dst, vf), dst, res), g),
+                    state_rel_write_slot(dst, res, env_set(env, dst, vf), s4.gprs, rel4));
+            have rel6: StateRel(env_set(env, dst, res), s6.gprs) =
+                λ q => trans(rel6_raw(q),
+                    match dst.same(q) as λ b =>
+                        (match b { True => res, False => match b { True => vf, False => env(q) } }) =
+                        (match b { True => res, False => env(q) }) {
+                        True => refl, False => refl,
+                    });
+            have pres6: Preserved(s4.gprs, s6.gprs) =
+                j(sym(eq6), λ g _ => Preserved(s4.gprs, g),
+                    preserved_write_slot(dst, res, s4.gprs));
+
+            ⟨rel6, preserved_trans(st.gprs, s1.gprs, s6.gprs, pres1,
+                preserved_trans(s1.gprs, s2.gprs, s6.gprs, pres2,
+                    preserved_trans(s2.gprs, s3.gprs, s6.gprs, pres3,
+                        preserved_trans(s3.gprs, s4.gprs, s6.gprs, pres4, pres6))))⟩
+        },
+
+        SelectLt(dst, lhs, rhs, if_lt, if_ge) => λ env st rel => {
+            let vl = eval_atom(lhs, env);
+            let vr = eval_atom(rhs, env);
+            let vt = eval_atom(if_lt, env);
+            let vf = eval_atom(if_ge, env);
+            let s1 = execute_normal(decoded_canonical(compile_load(Rax, lhs)), st);
+            let s2 = execute_normal(decoded_canonical(compile_load(Rcx, rhs)), s1);
+            let s3 = execute_normal(decoded_canonical(compile_load(Rdx, if_lt)), s2);
+            let s4 = execute_normal(decoded_canonical(compile_load(slot_gpr(dst), if_ge)), s3);
+            let s5 = execute_normal(decoded_canonical(CmpRR(Rax, Rcx)), s4);
+            let s6 = execute_normal(decoded_canonical(Cmov(B, slot_gpr(dst), Rdx)), s5);
+
+            have eq1: (s1.gprs = write_gpr(Rax, vl, st.gprs)) =
+                step_compile_load_gprs(Rax, lhs, env, st, rel);
+            have rel1: StateRel(env, s1.gprs) =
+                j(sym(eq1), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rax, vl, env, st.gprs, rel, rax_ne_slot));
+            have pres1: Preserved(st.gprs, s1.gprs) =
+                j(sym(eq1), λ g _ => Preserved(st.gprs, g),
+                    preserved_write(Rax, vl, st.gprs, refl, refl, refl, refl, refl));
+
+            have eq2: (s2.gprs = write_gpr(Rcx, vr, s1.gprs)) =
+                step_compile_load_gprs(Rcx, rhs, env, s1, rel1);
+            have rel2: StateRel(env, s2.gprs) =
+                j(sym(eq2), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rcx, vr, env, s1.gprs, rel1, rcx_ne_slot));
+            have pres2: Preserved(s1.gprs, s2.gprs) =
+                j(sym(eq2), λ g _ => Preserved(s1.gprs, g),
+                    preserved_write(Rcx, vr, s1.gprs, refl, refl, refl, refl, refl));
+
+            have eq3: (s3.gprs = write_gpr(Rdx, vt, s2.gprs)) =
+                step_compile_load_gprs(Rdx, if_lt, env, s2, rel2);
+            have rel3: StateRel(env, s3.gprs) =
+                j(sym(eq3), λ g _ => StateRel(env, g),
+                    state_rel_write_scratch(Rdx, vt, env, s2.gprs, rel2, rdx_ne_slot));
+            have pres3: Preserved(s2.gprs, s3.gprs) =
+                j(sym(eq3), λ g _ => Preserved(s2.gprs, g),
+                    preserved_write(Rdx, vt, s2.gprs, refl, refl, refl, refl, refl));
+
+            have eq4: (s4.gprs = write_gpr(slot_gpr(dst), vf, s3.gprs)) =
+                step_compile_load_gprs(slot_gpr(dst), if_ge, env, s3, rel3);
+            have pres4: Preserved(s3.gprs, s4.gprs) =
+                j(sym(eq4), λ g _ => Preserved(s3.gprs, g),
+                    preserved_write_slot(dst, vf, s3.gprs));
+
+            have rax4: (read_gpr(Rax, s4.gprs) = vl) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rax, vf, s3.gprs, slot_ne_rax(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq3),
+                            trans(read_gpr_other(Rdx, Rax, vt, s2.gprs, refl),
+                                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq2),
+                                    trans(read_gpr_other(Rcx, Rax, vr, s1.gprs, refl),
+                                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq1),
+                                            read_gpr_self(Rax, vl, st.gprs))))))));
+            have rcx4: (read_gpr(Rcx, s4.gprs) = vr) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rcx, vf, s3.gprs, slot_ne_rcx(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq3),
+                            trans(read_gpr_other(Rdx, Rcx, vt, s2.gprs, refl),
+                                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rcx, g), eq2),
+                                    read_gpr_self(Rcx, vr, s1.gprs))))));
+            have rdx4: (read_gpr(Rdx, s4.gprs) = vt) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rdx, g), eq4),
+                    trans(read_gpr_other(slot_gpr(dst), Rdx, vf, s3.gprs, slot_ne_rdx(dst)),
+                        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rdx, g), eq3),
+                            read_gpr_self(Rdx, vt, s2.gprs))));
+            have dst4: (read_gpr(slot_gpr(dst), s4.gprs) = vf) =
+                trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(slot_gpr(dst), g), eq4),
+                    read_gpr_self(slot_gpr(dst), vf, s3.gprs));
+
+            have cond_eq: (condition_holds(B, s5.flags) = vl.borrow_sub_bit(vr)) =
+                trans(cong_fn<BitVec(64), Bool>(λ x => x.borrow_sub_bit(read_gpr(Rcx, s4.gprs)), rax4),
+                    cong_fn<BitVec(64), Bool>(λ y => vl.borrow_sub_bit(y), rcx4));
+            let res = match vl.borrow_sub_bit(vr) { True => vt, False => vf };
+            have cmov_eq: (cmov_value(condition_holds(B, s5.flags), read_gpr(Rdx, s4.gprs), read_gpr(slot_gpr(dst), s4.gprs)) = res) =
+                trans(cong_fn<Bool, BitVec(64)>(λ c => cmov_value(c, read_gpr(Rdx, s4.gprs), read_gpr(slot_gpr(dst), s4.gprs)), cond_eq),
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ x => cmov_value(vl.borrow_sub_bit(vr), x, read_gpr(slot_gpr(dst), s4.gprs)), rdx4),
+                        cong_fn<BitVec(64), BitVec(64)>(λ y => cmov_value(vl.borrow_sub_bit(vr), vt, y), dst4)));
+            have eq6: (s6.gprs = write_gpr(slot_gpr(dst), res, s4.gprs)) =
+                cong_fn<BitVec(64), Gprs>(λ v => write_gpr(slot_gpr(dst), v, s4.gprs), cmov_eq);
+            have rel4: StateRel(env_set(env, dst, vf), s4.gprs) =
+                j(sym(eq4), λ g _ => StateRel(env_set(env, dst, vf), g),
+                    state_rel_write_slot(dst, vf, env, s3.gprs, rel3));
+            have rel6_raw: StateRel(env_set(env_set(env, dst, vf), dst, res), s6.gprs) =
+                j(sym(eq6), λ g _ => StateRel(env_set(env_set(env, dst, vf), dst, res), g),
+                    state_rel_write_slot(dst, res, env_set(env, dst, vf), s4.gprs, rel4));
+            have rel6: StateRel(env_set(env, dst, res), s6.gprs) =
+                λ q => trans(rel6_raw(q),
+                    match dst.same(q) as λ b =>
+                        (match b { True => res, False => match b { True => vf, False => env(q) } }) =
+                        (match b { True => res, False => env(q) }) {
+                        True => refl, False => refl,
+                    });
+            have pres6: Preserved(s4.gprs, s6.gprs) =
+                j(sym(eq6), λ g _ => Preserved(s4.gprs, g),
+                    preserved_write_slot(dst, res, s4.gprs));
+
+            ⟨rel6, preserved_trans(st.gprs, s1.gprs, s6.gprs, pres1,
+                preserved_trans(s1.gprs, s2.gprs, s6.gprs, pres2,
+                    preserved_trans(s2.gprs, s3.gprs, s6.gprs, pres3,
+                        preserved_trans(s3.gprs, s4.gprs, s6.gprs, pres4, pres6))))⟩
+        },
+
+        Seq(first, second) => λ env st rel => {
+            let mid = execute_block_normal(compile_stmt(first), st);
+            let h1 = compile_stmt_gprs_sound(first, env, st, rel);
+            let h2 = compile_stmt_gprs_sound(second, eval_stmt(first, env), mid, h1.left);
+            let app_eq = execute_block_append(compile_stmt(first), compile_stmt(second), st);
+            ⟨j(sym(app_eq), λ after _ => StateRel(eval_stmt(second, eval_stmt(first, env)), after.gprs), h2.left),
+             j(sym(app_eq), λ after _ => Preserved(st.gprs, after.gprs),
+                preserved_trans(st.gprs, mid.gprs, execute_block_normal(compile_stmt(second), mid).gprs,
+                    h1.right, h2.right))⟩
+        },
+    }
+}
+
+// End-to-end soundness of C0 statement compilation against authoritative
+// `x86_64_block::ExecuteBlock` and `CanonicalBlockDecodes`.
+theorem compile_stmt_sound<M>(s: Stmt, env: Env(), st: MachineState<M>,
+    rel: StateRel(env, st.gprs)):
+    CanonicalBlockDecodes(compile_stmt(s), st.rip) ∧
+    (ExecuteBlock(compile_stmt(s), st, execute_block_normal(compile_stmt(s), st)) ∧
+     (StateRel(eval_stmt(s, env), execute_block_normal(compile_stmt(s), st).gprs) ∧
+      ((execute_block_normal(compile_stmt(s), st).memory = st.memory) ∧
+       Preserved(st.gprs, execute_block_normal(compile_stmt(s), st).gprs)))) {
+    let code = compile_stmt(s);
+    let g_ok = compile_stmt_gprs_sound(s, env, st, rel);
+    ⟨canonical_block_decodes(code, st.rip),
+     ⟨canonical_block_executes_normal(code, st,
+        block_reads_from_none(code, compile_stmt_reads(s), st.flags.defined)),
+      ⟨g_ok.left, ⟨execute_block_normal_memory(code, st), g_ok.right⟩⟩⟩⟩
+}
+
+// End-to-end soundness of C0 program compilation:
+// Every compiled `C0Prog` decodes cleanly from `compile_bytes(p)` at `st.rip`,
+// executes under `ExecuteBlock` to a state with `Rax = eval_prog(p, env)`,
+// leaves memory untouched, and preserves `Rsp`/`Rbp`/`Rbx`/`Rsi`/`Rdi`.
+theorem compile_prog_sound<M>(p: C0Prog, env: Env(), st: MachineState<M>,
+    rel: StateRel(env, st.gprs)):
+    CanonicalBlockDecodes(compile_prog(p), st.rip) ∧
+    (ExecuteBlock(compile_prog(p), st, execute_block_normal(compile_prog(p), st)) ∧
+     ((read_gpr(Rax, execute_block_normal(compile_prog(p), st).gprs) = eval_prog(p, env)) ∧
+      ((execute_block_normal(compile_prog(p), st).memory = st.memory) ∧
+       Preserved(st.gprs, execute_block_normal(compile_prog(p), st).gprs)))) {
+    let code = compile_prog(p);
+    let body_code = compile_stmt(p.body);
+    let mid = execute_block_normal(body_code, st);
+    let body_ok = compile_stmt_gprs_sound(p.body, env, st, rel);
+    let env1 = eval_stmt(p.body, env);
+    let fin = execute_normal(decoded_canonical(compile_load(Rax, p.ret)), mid);
+    have app_eq: (execute_block_normal(code, st) = fin) =
+        execute_block_append(body_code, [compile_load(Rax, p.ret)], st);
+    have eq_fin: (fin.gprs = write_gpr(Rax, eval_atom(p.ret, env1), mid.gprs)) =
+        step_compile_load_gprs(Rax, p.ret, env1, mid, body_ok.left);
+    have rax_fin: (read_gpr(Rax, fin.gprs) = eval_atom(p.ret, env1)) =
+        trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rax, g), eq_fin),
+            read_gpr_self(Rax, eval_atom(p.ret, env1), mid.gprs));
+    have pres_fin: Preserved(mid.gprs, fin.gprs) =
+        j(sym(eq_fin), λ g _ => Preserved(mid.gprs, g),
+            preserved_write(Rax, eval_atom(p.ret, env1), mid.gprs, refl, refl, refl, refl, refl));
+    ⟨canonical_block_decodes(code, st.rip),
+     ⟨canonical_block_executes_normal(code, st,
+        block_reads_from_none(code, compile_prog_reads(p), st.flags.defined)),
+      ⟨j(sym(app_eq), λ a _ => read_gpr(Rax, a.gprs) = eval_prog(p, env), rax_fin),
+       ⟨execute_block_normal_memory(code, st),
+        j(sym(app_eq), λ a _ => Preserved(st.gprs, a.gprs),
+            preserved_trans(st.gprs, mid.gprs, fin.gprs, body_ok.right, pres_fin))⟩⟩⟩⟩
+}
+
+// ---------------------------------------------------------------------------
+// 8. Sample compiled C0 program: unsigned absolute difference `|S0 - S1|`
+
+fn sample_abs_diff() → C0Prog {
+    C0Prog(
+        body := Seq(
+            Bin(S2, Sub, Var(S0), Var(S1)),
+            Seq(
+                Bin(S3, Sub, Var(S1), Var(S0)),
+                SelectLt(S4, Var(S0), Var(S1), Var(S3), Var(S2)),
+            ),
+        ),
+        ret := Var(S4),
+    )
+}
+
+theorem sample_abs_diff_spec(env: Env()):
+    eval_prog(sample_abs_diff(), env) =
+        match env(S0).borrow_sub_bit(env(S1)) {
+            True => env(S1).sub(env(S0)),
+            False => env(S0).sub(env(S1)),
+        } {
+    refl
+}
+
+theorem sample_abs_diff_sound<M>(env: Env(), st: MachineState<M>,
+    rel: StateRel(env, st.gprs)):
+    CanonicalBlockDecodes(compile_prog(sample_abs_diff()), st.rip) ∧
+    (ExecuteBlock(compile_prog(sample_abs_diff()), st, execute_block_normal(compile_prog(sample_abs_diff()), st)) ∧
+     ((read_gpr(Rax, execute_block_normal(compile_prog(sample_abs_diff()), st).gprs) =
+        match env(S0).borrow_sub_bit(env(S1)) {
+            True => env(S1).sub(env(S0)),
+            False => env(S0).sub(env(S1)),
+        }) ∧
+      ((execute_block_normal(compile_prog(sample_abs_diff()), st).memory = st.memory) ∧
+       Preserved(st.gprs, execute_block_normal(compile_prog(sample_abs_diff()), st).gprs)))) {
+    compile_prog_sound(sample_abs_diff(), env, st, rel)
+}

@@ -294,20 +294,30 @@ theorem elimSEq_reduces {env : Env} {a b : Expr} (h : Reduces env a b) :
 
 mutual
 
+/-- Unconditional context well-formedness preservation under `SEq`/`SRefl` elimination. -/
+theorem elimSEq_ctxWF {env : Env} {ctx : Ctx}
+    (h : CtxWF env ctx) :
+    CtxWF (elimSEqEnv env) (elimSEqCtx ctx) :=
+  match h with
+  | .nil => by simp only [elimSEqCtx, Array.map_empty]; exact .nil
+  | .cons hwf ha => by
+    rw [elimSEqCtx_push]
+    exact .cons (elimSEq_ctxWF hwf) (elimSEq_hasType ha)
+
 /-- Unconditional typing preservation under `SEq`/`SRefl` elimination
     (zero `SoundnessMeta` assumptions). -/
 theorem elimSEq_hasType {env : Env} {ctx : Ctx} {e ty : Expr}
     (h : HasType env ctx e ty) :
     HasType (elimSEqEnv env) (elimSEqCtx ctx) (elimSEq e) (elimSEq ty) :=
   match h with
-  | .var hLk => by
-    apply HasType.var
+  | .var hwf hLk => by
+    apply HasType.var (elimSEq_ctxWF hwf)
     rw [elimSEqCtx_lookup, hLk]; rfl
-  | @HasType.const _ _ id d hGet => by
+  | @HasType.const _ _ id d hwf hGet => by
     have hGet' : (elimSEqEnv env).get id = some (elimSEqDecl d) := by
       rw [elimSEqEnv_get, hGet]; rfl
-    exact .const hGet'
-  | .sort hl => .sort hl
+    exact .const (elimSEq_ctxWF hwf) hGet'
+  | .sort hwf hl => .sort (elimSEq_ctxWF hwf) hl
   | .pi h1 h2 => by
     have ih1 := elimSEq_hasType h1
     have ih2 := elimSEq_hasType h2
@@ -337,9 +347,9 @@ theorem elimSEq_hasType {env : Env} {ctx : Ctx} {e ty : Expr}
   | .snd h1 => by
     rw [elimSEq_subst]
     exact .snd (elimSEq_hasType h1)
-  | .unit => .unit
-  | .triv => .triv
-  | .empty => .empty
+  | .unit hwf => .unit (elimSEq_ctxWF hwf)
+  | .triv hwf => .triv (elimSEq_ctxWF hwf)
+  | .empty hwf => .empty (elimSEq_ctxWF hwf)
   | .elimEmpty h1 h2 => by
     have ih1 := elimSEq_hasType h1
     have ih2 := elimSEq_hasType h2
@@ -355,9 +365,9 @@ theorem elimSEq_hasType {env : Env} {ctx : Ctx} {e ty : Expr}
     have ih4 := elimSEq_hasType h4
     simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih2 ih3 ih4 ⊢
     exact .case ih1 ih2 ih3 ih4
-  | .nat => .nat
-  | .zero => .zero
-  | .natLit => .natLit
+  | .nat hwf => .nat (elimSEq_ctxWF hwf)
+  | .zero hwf => .zero (elimSEq_ctxWF hwf)
+  | .natLit hwf => .natLit (elimSEq_ctxWF hwf)
   | .succ h1 => .succ (elimSEq_hasType h1)
   | .elimNat h1 h2 h3 h4 => by
     have ih1 := elimSEq_hasType h1
@@ -380,7 +390,7 @@ theorem elimSEq_hasType {env : Env} {ctx : Ctx} {e ty : Expr}
     let ih1 := elimSEq_hasType h1
     let ih2 := elimSEq_hasType h2
     .mkSquash (.id ih1 ih2 ih2) (.refl ih1 ih2)
-  | .sEmpty => .sEmpty
+  | .sEmpty hwf => .sEmpty (elimSEq_ctxWF hwf)
   | .elimSEmpty h1 h2 => by
     have ih1 := elimSEq_hasType h1
     have ih2 := elimSEq_hasType h2
@@ -430,101 +440,231 @@ theorem elimSEq_hasType {env : Env} {ctx : Ctx} {e ty : Expr}
     simp only [elimSEqCtx_push, elimSEq, elimSEq_mkVec, elimSEq_mkFin, elimSEq_mkNth,
       elimSEq_subst, elimSEq_lift] at ih2 ih3 ⊢
     exact .elimWf ih1 ih2 ih3
-  | .conv h1 h2 => .conv (elimSEq_hasType h1) (elimSEq_defEq h2)
+  | .conv h1 h2 => .conv (elimSEq_hasType h1) (elimSEq_defEqTy h2)
+
+/-- Unconditional type-conversion preservation under `SEq`/`SRefl` elimination. -/
+theorem elimSEq_defEqTy {env : Env} {ctx : Ctx} {a b : Expr}
+    (h : DefEqTy env ctx a b) :
+    DefEqTy (elimSEqEnv env) (elimSEqCtx ctx) (elimSEq a) (elimSEq b) :=
+  match h with
+  | .ofSort h1 => .ofSort (elimSEq_defEq h1)
+  | .topSort hwf => .topSort (elimSEq_ctxWF hwf)
+  | .topPi h1 h2 h3 => by
+    have ih1 := elimSEq_defEq h1
+    have ih2 := elimSEq_defEqTy h2
+    have ih3 := elimSEq_defEqTy h3
+    rw [elimSEqCtx_push] at ih2 ih3
+    exact .topPi ih1 ih2 ih3
+  | .symm h1 => .symm (elimSEq_defEqTy h1)
+  | .trans h1 h2 => .trans (elimSEq_defEqTy h1) (elimSEq_defEqTy h2)
 
 /-- Unconditional definitional-equality preservation under `SEq`/`SRefl` elimination
     (mapping `sEqIrr` directly to `squashIrr`). -/
-theorem elimSEq_defEq {env : Env} {ctx : Ctx} {a b : Expr}
-    (h : DefEq env ctx a b) :
-    DefEq (elimSEqEnv env) (elimSEqCtx ctx) (elimSEq a) (elimSEq b) :=
+theorem elimSEq_defEq {env : Env} {ctx : Ctx} {ty a b : Expr}
+    (h : DefEq env ctx ty a b) :
+    DefEq (elimSEqEnv env) (elimSEqCtx ctx) (elimSEq ty) (elimSEq a) (elimSEq b) :=
   match h with
-  | .refl _ => .refl _
+  | .refl h1 => .refl (elimSEq_hasType h1)
   | .symm h1 => .symm (elimSEq_defEq h1)
   | .trans h1 h2 => .trans (elimSEq_defEq h1) (elimSEq_defEq h2)
-  | .step hs => .step (elimSEq_step hs)
-  | .natLitZero => .natLitZero
-  | @DefEq.natLitSucc _ _ n hn => by
-    have h1 := DefEq.natLitSucc (env := elimSEqEnv env) (ctx := elimSEqCtx ctx) hn
+  | .conv h1 h2 => .conv (elimSEq_defEq h1) (elimSEq_defEqTy h2)
+  | @DefEq.delta _ _ id d body hwf hGet hBody hWT => by
+    have hGet' : (elimSEqEnv env).get id = some (elimSEqDecl d) := by
+      rw [elimSEqEnv_get, hGet]; rfl
+    have hBody' : (elimSEqDecl d).body = some (elimSEq body) := by
+      simp [elimSEqDecl, hBody]
+    have hWT' := elimSEq_hasType hWT
+    simp only [elimSEqCtx, Array.map_empty] at hWT'
+    exact .delta (elimSEq_ctxWF hwf) hGet' hBody' hWT'
+  | .betaApp h1 h2 h3 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih2 ⊢
+    exact .betaApp ih1 ih2 ih3
+  | .betaFst h1 h2 h3 h4 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih2 ih4 ⊢
+    exact .betaFst ih1 ih2 ih3 ih4
+  | .betaSnd h1 h2 h3 h4 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih2 ih4 ⊢
+    exact .betaSnd ih1 ih2 ih3 ih4
+  | .natLitZero hwf => .natLitZero (elimSEq_ctxWF hwf)
+  | @DefEq.natLitSucc _ _ n hn hwf => by
+    have h1 := DefEq.natLitSucc (env := elimSEqEnv env) (ctx := elimSEqCtx ctx) hn (elimSEq_ctxWF hwf)
     by_cases h1eq : (n == 1) = true
     · simpa [h1eq, elimSEq] using h1
     · simpa [h1eq, elimSEq] using h1
+  | .iotaNatZero h1 h2 h3 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih1 ih2 ih3 ⊢
+    exact .iotaNatZero ih1 ih2 ih3
+  | .iotaNatLitZero h1 h2 h3 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih1 ih2 ih3 ⊢
+    exact .iotaNatLitZero ih1 ih2 ih3
+  | @DefEq.iotaNatLitSucc _ _ m b st lm n hn h1 h2 h3 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih1 ih2 ih3
+    have hRes := DefEq.iotaNatLitSucc hn ih1 ih2 ih3
+    by_cases h1eq : (n == 1) = true
+    · simpa [h1eq, elimSEq, elimSEq_subst, elimSEq_subst2] using hRes
+    · simpa [h1eq, elimSEq, elimSEq_subst, elimSEq_subst2] using hRes
+  | .iotaNatSucc h1 h2 h3 h4 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_subst2, elimSEq_lift] at ih1 ih2 ih3 ⊢
+    exact .iotaNatSucc ih1 ih2 ih3 ih4
+  | .iotaCaseInl h1 h2 h3 h4 h5 h6 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    have ih5 := elimSEq_hasType h5
+    have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih4 ih5 ih6 ⊢
+    exact .iotaCaseInl ih1 ih2 ih3 ih4 ih5 ih6
+  | .iotaCaseInr h1 h2 h3 h4 h5 h6 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    have ih5 := elimSEq_hasType h5
+    have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih4 ih5 ih6 ⊢
+    exact .iotaCaseInr ih1 ih2 ih3 ih4 ih5 ih6
+  | .iotaJ h1 h2 h3 h4 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst2, elimSEq_lift] at ih3 ih4 ⊢
+    exact .iotaJ ih1 ih2 ih3 ih4
+  | .iotaUnsquashEmpty h1 => .iotaUnsquashEmpty (elimSEq_hasType h1)
+  | .iotaW h1 h2 h3 h4 h5 h6 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    have ih5 := elimSEq_hasType h5
+    have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_subst3, elimSEq_lift] at ih2 ih4 ih5 ih6 ⊢
+    exact .iotaW ih1 ih2 ih3 ih4 ih5 ih6
+  | .iotaWf hl h1 h2 h3 h4 h5 h6 => by
+    have ih1 := elimSEq_hasType h1
+    have ih2 := elimSEq_hasType h2
+    have ih3 := elimSEq_hasType h3
+    have ih4 := elimSEq_hasType h4
+    have ih5 := elimSEq_hasType h5
+    have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_mkVec, elimSEq_mkFin, elimSEq_mkNth,
+      elimSEq_subst, elimSEq_subst3, elimSEq_lift] at ih2 ih4 ih5 ih6 ⊢
+    exact .iotaWf hl ih1 ih2 ih3 ih4 ih5 ih6
   | .unitEta h1 h2 => .unitEta (elimSEq_hasType h1) (elimSEq_hasType h2)
   | .sEqIrr h1 h2 => .squashIrr (elimSEq_hasType h1) (elimSEq_hasType h2)
   | .sEmptyIrr h1 h2 => .sEmptyIrr (elimSEq_hasType h1) (elimSEq_hasType h2)
   | .squashIrr h1 h2 => .squashIrr (elimSEq_hasType h1) (elimSEq_hasType h2)
-  | .piEta h1 h2 h3 => by
-    have ih3 := elimSEq_defEq h3
-    simp only [elimSEqCtx_push, elimSEq, elimSEq_lift] at ih3
-    exact .piEta (elimSEq_hasType h1) (elimSEq_hasType h2) ih3
-  | .sigmaEta h1 h2 h3 h4 =>
-    .sigmaEta (elimSEq_hasType h1) (elimSEq_hasType h2) (elimSEq_defEq h3) (elimSEq_defEq h4)
-  | .congPi h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congPi (elimSEq_defEq h1) ih2
-  | .congLam h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congLam (elimSEq_defEq h1) ih2
-  | .congSigma h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congSigma (elimSEq_defEq h1) ih2
-  | .congW h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congW (elimSEq_defEq h1) ih2
+  | .piEta h1 h2 h3 h4 => by
+    have ih4 := elimSEq_defEq h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_lift] at ih4
+    exact .piEta (elimSEq_hasType h1) (elimSEq_hasType h2) (elimSEq_hasType h3) ih4
+  | .sigmaEta h1 h2 h3 h4 h5 h6 => by
+    have ih2 := elimSEq_hasType h2
+    have ih6 := elimSEq_defEq h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih2 ih6
+    exact .sigmaEta (elimSEq_hasType h1) ih2 (elimSEq_hasType h3) (elimSEq_hasType h4)
+      (elimSEq_defEq h5) ih6
+  | .congPi h1 h2 h3 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_hasType h3
+    rw [elimSEqCtx_push] at ih2 ih3
+    exact .congPi (elimSEq_defEq h1) ih2 ih3
+  | .congSigma h1 h2 h3 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_hasType h3
+    rw [elimSEqCtx_push] at ih2 ih3
+    exact .congSigma (elimSEq_defEq h1) ih2 ih3
+  | .congW h1 h2 h3 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_hasType h3
+    rw [elimSEqCtx_push] at ih2 ih3
+    exact .congW (elimSEq_defEq h1) ih2 ih3
   | .congSum h1 h2 => .congSum (elimSEq_defEq h1) (elimSEq_defEq h2)
   | .congId h1 h2 h3 => .congId (elimSEq_defEq h1) (elimSEq_defEq h2) (elimSEq_defEq h3)
   | .congSEq h1 h2 h3 => .congSquash (.congId (elimSEq_defEq h1) (elimSEq_defEq h2) (elimSEq_defEq h3))
   | .congSquash h1 => .congSquash (elimSEq_defEq h1)
-  | .congWf h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congWf (elimSEq_defEq h1) ih2
-  | .congApp h1 h2 => .congApp (elimSEq_defEq h1) (elimSEq_defEq h2)
+  | .congWf hl h1 h2 h3 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_hasType h3
+    rw [elimSEqCtx_push] at ih2 ih3
+    exact .congWf hl (elimSEq_defEq h1) ih2 ih3
+  | .congApp h1 h2 h3 => by
+    have ih3 := elimSEq_defEqTy h3
+    simp only [elimSEq_subst] at ih3 ⊢
+    exact .congApp (elimSEq_defEq h1) (elimSEq_defEq h2) ih3
   | .congFst h1 => .congFst (elimSEq_defEq h1)
-  | .congSnd h1 => .congSnd (elimSEq_defEq h1)
+  | .congSnd h1 h2 => by
+    have ih2 := elimSEq_defEqTy h2
+    simp only [elimSEq, elimSEq_subst] at ih2 ⊢
+    exact .congSnd (elimSEq_defEq h1) ih2
   | .congSucc h1 => .congSucc (elimSEq_defEq h1)
   | .congInl h1 h2 h3 => .congInl (elimSEq_defEq h1) (elimSEq_hasType h2) (elimSEq_hasType h3)
   | .congInr h1 h2 h3 => .congInr (elimSEq_defEq h1) (elimSEq_hasType h2) (elimSEq_hasType h3)
   | .congRefl h1 h2 h3 => .congRefl (elimSEq_defEq h1) (elimSEq_hasType h2) (elimSEq_hasType h3)
-  | .congSup h1 h2 h3 h4 =>
-    .congSup (elimSEq_defEq h1) (elimSEq_defEq h2) (elimSEq_hasType h3) (elimSEq_hasType h4)
-  | .congSupf h1 h2 h3 h4 =>
-    .congSupf (elimSEq_defEq h1) (elimSEq_defEq h2) (elimSEq_hasType h3) (elimSEq_hasType h4)
-  | .congElimEmpty h1 h2 => by
-    have ih2 := elimSEq_defEq h2; rw [elimSEqCtx_push] at ih2
-    exact .congElimEmpty (elimSEq_defEq h1) ih2
-  | .congElimSEmpty h1 h2 h3 => by
-    have ih3 := elimSEq_defEq h3; rw [elimSEqCtx_push] at ih3
-    exact .congElimSEmpty (elimSEq_hasType h1) (elimSEq_hasType h2) ih3
-  | .congElimSquash h1 h2 h3 h4 => by
-    have ih4 := elimSEq_defEq h4; rw [elimSEqCtx_push] at ih4
-    exact .congElimSquash (elimSEq_hasType h1) (elimSEq_hasType h2) (elimSEq_defEq h3) ih4
+  | .congSup h1 h2 h3 h4 => by
+    have ih2 := elimSEq_defEq h2
+    simp only [elimSEq, elimSEq_subst, elimSEq_lift] at ih2
+    exact .congSup (elimSEq_defEq h1) ih2 (elimSEq_hasType h3) (elimSEq_hasType h4)
+  | .congSupf h1 h2 h3 h4 => by
+    have ih2 := elimSEq_defEq h2
+    simp only [elimSEq, elimSEq_mkVec, elimSEq_subst] at ih2
+    exact .congSupf (elimSEq_defEq h1) ih2 (elimSEq_hasType h3) (elimSEq_hasType h4)
+  | .congElimEmpty h1 h2 h3 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_defEqTy h3
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih2 ih3 ⊢
+    exact .congElimEmpty (elimSEq_defEq h1) ih2 ih3
+  | .congElimSEmpty h1 h2 h3 h4 => by
+    have ih3 := elimSEq_defEq h3; have ih4 := elimSEq_defEqTy h4
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst] at ih3 ih4 ⊢
+    exact .congElimSEmpty (elimSEq_hasType h1) (elimSEq_hasType h2) ih3 ih4
   | .congUnsquashEmpty h1 h2 =>
     .congUnsquashEmpty (elimSEq_hasType h1) (elimSEq_hasType h2)
-  | .congCase h1 h2 h3 h4 => by
-    have ih2 := elimSEq_defEq h2
-    have ih3 := elimSEq_defEq h3
-    have ih4 := elimSEq_defEq h4
-    simp only [elimSEqCtx_push, elimSEq] at ih2 ih3 ih4
-    exact .congCase (elimSEq_defEq h1) ih2 ih3 ih4
-  | .congElimNat h1 h2 h3 h4 => by
-    have ih2 := elimSEq_defEq h2
-    have ih4 := elimSEq_defEq h4
-    simp only [elimSEqCtx_push, elimSEq] at ih2 ih4
-    exact .congElimNat (elimSEq_defEq h1) ih2 (elimSEq_defEq h3) ih4
-  | .congJ h1 h2 h3 => by
-    have ih2 := elimSEq_defEq h2
-    simp only [elimSEqCtx_push, elimSEq, elimSEq_lift] at ih2
-    exact .congJ (elimSEq_defEq h1) ih2 (elimSEq_defEq h3)
-  | .congElimW h1 h2 h3 => by
-    have ih2 := elimSEq_defEq h2
-    have ih3 := elimSEq_defEq h3
-    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih2 ih3
-    exact .congElimW (elimSEq_defEq h1) ih2 ih3
-  | .congElimWf h1 h2 h3 => by
-    have ih2 := elimSEq_defEq h2
-    have ih3 := elimSEq_defEq h3
+  | .congCase h1 h2 h3 h4 h5 h6 h7 => by
+    have ih4 := elimSEq_defEq h4; have ih5 := elimSEq_defEq h5
+    have ih6 := elimSEq_defEq h6; have ih7 := elimSEq_hasType h7
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih4 ih5 ih6 ih7 ⊢
+    exact .congCase (elimSEq_hasType h1) (elimSEq_hasType h2) (elimSEq_defEq h3) ih4 ih5 ih6 ih7
+  | .congElimNat h1 h2 h3 h4 h5 => by
+    have ih2 := elimSEq_defEq h2; have ih3 := elimSEq_defEq h3
+    have ih4 := elimSEq_defEq h4; have ih5 := elimSEq_hasType h5
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih2 ih3 ih4 ih5 ⊢
+    exact .congElimNat (elimSEq_defEq h1) ih2 ih3 ih4 ih5
+  | .congJ h1 h2 h3 h4 h5 h6 => by
+    have ih4 := elimSEq_defEq h4; have ih5 := elimSEq_defEq h5; have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst2, elimSEq_lift] at ih4 ih5 ih6 ⊢
+    exact .congJ (elimSEq_hasType h1) (elimSEq_hasType h2) (elimSEq_defEq h3) ih4 ih5 ih6
+  | .congElimW h1 h2 h3 h4 h5 h6 => by
+    have ih2 := elimSEq_hasType h2; have ih4 := elimSEq_defEq h4
+    have ih5 := elimSEq_defEq h5; have ih6 := elimSEq_hasType h6
+    simp only [elimSEqCtx_push, elimSEq, elimSEq_subst, elimSEq_lift] at ih2 ih4 ih5 ih6 ⊢
+    exact .congElimW (elimSEq_hasType h1) ih2 (elimSEq_defEq h3) ih4 ih5 ih6
+  | .congElimWf hl h1 h2 h3 h4 h5 h6 => by
+    have ih2 := elimSEq_hasType h2; have ih4 := elimSEq_defEq h4
+    have ih5 := elimSEq_defEq h5; have ih6 := elimSEq_hasType h6
     simp only [elimSEqCtx_push, elimSEq, elimSEq_mkVec, elimSEq_mkFin, elimSEq_mkNth,
-      elimSEq_subst, elimSEq_lift] at ih2 ih3
-    exact .congElimWf (elimSEq_defEq h1) ih2 ih3
+      elimSEq_subst, elimSEq_lift] at ih2 ih4 ih5 ih6 ⊢
+    exact .congElimWf hl (elimSEq_hasType h1) ih2 (elimSEq_defEq h3) ih4 ih5 ih6
 
 end
 

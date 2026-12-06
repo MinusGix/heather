@@ -289,9 +289,10 @@ fn is_def_eq_inner(
     }
 }
 
-/// Before η-expanding `Pi` or `Sigma`, chase newer defined heads when both
-/// sides are δ-stuck so wrappers meet their callees without projecting.
-/// Stops as soon as one side has no defined head or a same-head meet fails.
+/// Before η-expanding `Pi` or `Sigma`, chase newer defined heads and attempt a
+/// neutral structural meet so identical neutrals or wrappers of large record
+/// types (`MachineState`, nested `Sigma`) meet directly without projecting
+/// every field through η.
 fn try_meet_before_eta(
     env: &Env,
     ctx: &mut Ctx,
@@ -311,7 +312,10 @@ fn try_meet_before_eta(
                 if eq_neutral(env, ctx, &a, &b, budget)?.is_some() {
                     return Ok(None);
                 }
-                return Ok(Some((a, b)));
+                let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
+                let b_next = unfold_head_once(env, &b).expect("delta_head was Some");
+                a = whnf(env, &a_next, false, budget)?;
+                b = whnf(env, &b_next, false, budget)?;
             }
             (Some(ca), Some(cb)) if ca > cb => {
                 let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
@@ -320,6 +324,23 @@ fn try_meet_before_eta(
             (Some(_), Some(_)) => {
                 let b_next = unfold_head_once(env, &b).expect("delta_head was Some");
                 b = whnf(env, &b_next, false, budget)?;
+            }
+            (Some(_), None) if !matches!(&*b, Node::Lam(..) | Node::Pair(..)) => {
+                let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
+                a = whnf(env, &a_next, false, budget)?;
+            }
+            (None, Some(_)) if !matches!(&*a, Node::Lam(..) | Node::Pair(..)) => {
+                let b_next = unfold_head_once(env, &b).expect("delta_head was Some");
+                b = whnf(env, &b_next, false, budget)?;
+            }
+            (None, None)
+                if !matches!(&*a, Node::Lam(..) | Node::Pair(..))
+                    && !matches!(&*b, Node::Lam(..) | Node::Pair(..)) =>
+            {
+                if eq_neutral(env, ctx, &a, &b, budget)?.is_some() {
+                    return Ok(None);
+                }
+                return Ok(Some((a, b)));
             }
             _ => return Ok(Some((a, b))),
         }
