@@ -16,8 +16,12 @@ const MODULES: &[(&str, &str)] = &[
     ("algebra", include_str!("../../../lib/std/algebra/algebra.hthr")),
     ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
     ("int", include_str!("../../../lib/std/num/int.hthr")),
+    ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
     ("bitvec", include_str!("../../../lib/std/bitvec/bitvec.hthr")),
     ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
+    ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
+    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
+    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
     ("location", include_str!("../../../lib/std/machine/location.hthr")),
     (
         "certified_lookup",
