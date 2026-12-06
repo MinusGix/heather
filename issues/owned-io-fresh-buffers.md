@@ -6,7 +6,7 @@ area: heather-in-heather
 milestone: [nh-ownership]
 code: lib/lang/ownership/placement_fresh.hthr:1
 created: 2026-12-03
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 An I/O `owned fn` takes its buffer from the caller: `heather
@@ -234,8 +234,23 @@ for the stage-2 invariant before its proof.
     every lowered program reads `alloc = False` and no public statement
     changed. The refusal (`Program::refusal`, `compile-owned`'s stage
     report) now names the allocation.
+  - *The bump lowered and proved at the leaf* (items 1–2 below, in part).
+    `CallGuards` carries `arena: Option<ArenaCode>`. A leaf of one
+    `Alloc` (`leaf_alloc`) is emitted by `emit_leaf_by`: the moves, then
+    `emit_alloc` at the arena (`alloc_at`: the fill the known zero, the
+    output and a scratch from the placement, the length held,
+    `AllocCode::fits`). `alloc_emits` proves it meets `Leaf([Alloc])`'s
+    meaning at `MayEmitNow`: the output's register the block's address,
+    the bump stored past it, `Injected`'s arena clause re-established
+    (`Loan::arena_alloc`), or the exhausted arena's JCC to the stop, which
+    `ArenaEscape` (stop laid, the spans' arena this code's, a spent exit
+    within the escape) turns into the ceiling's escape. `Body::emit_emits`
+    and `emit_stops` carry `ArenaEscape`; the routine layer still
+    supplies it from `g.arena = None` (`arena_escape_quiet`), so every
+    lowered program is unchanged. The planner places an `Alloc` at its
+    output and a scratch register (`plan_at`), its fill folded.
   - **Remaining** (each its own PR, in this order):
-    1. *The arena's escape.* The lowering's only stop today is the
+    1. *The arena's escape.* (Done to the routine boundary, above.) The lowering's only stop today is the
        guarded call's `OutOfRoom` (`StopLaid`, `spent`/`spent_stop` in
        `Body::emit_emits`/`emit_stops`, `routine_body`,
        `Site::Tracks`/`Tracked`, `EndClause`). An exhausted arena needs a

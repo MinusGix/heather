@@ -912,7 +912,7 @@ fn oc_routines() → List<Nat> {
 fn oc_emit_one(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
     match oc_cyclic() {
         False => r.emit(Start, k, oc_q().routines.len(), placement, names),
-        True => r.emit_by(CallGuards(guards_at(oc_prog_guards(), k), oc_prog_rooms(), oc_q().routines.len() + 1), Start, k,
+        True => r.emit_by(CallGuards(guards_at(oc_prog_guards(), k), oc_prog_rooms(), oc_q().routines.len() + 1, None), Start, k,
             oc_q().routines.len(), placement, names),
     }
 }
@@ -966,7 +966,7 @@ fn oc_scope(r: bytes_level::Routine) → List<Nat> {
 fn oc_guard(k: Nat) → CallGuards {
     match oc_cyclic() {
         False => CallGuards::none(),
-        True => CallGuards(guards_at(oc_prog_guards(), k), oc_prog_rooms(), oc_q().routines.len() + 1),
+        True => CallGuards(guards_at(oc_prog_guards(), k), oc_prog_rooms(), oc_q().routines.len() + 1, None),
     }
 }
 fn oc_part(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
