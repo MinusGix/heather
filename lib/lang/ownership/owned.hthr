@@ -704,30 +704,46 @@ record REnv {
     // The lifted loops' calls reflected on this path, by spelling
     // (`reflect_lifted_call`).
     loops: List<LoopSeen>,
+    // Which of the source function's parameters are reflected (an erased
+    // proof parameter's is `False`; `Nil` keeps them all): a self call's
+    // arguments are picked by it (`keep_args`).
+    keep: List<Bool>,
+}
+
+// A self call's arguments, the erased parameters' dropped (`keep`, by
+// position; past it, kept).
+fn keep_args<A>(keep: List<Bool>, xs: List<A>) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match keep {
+            Nil => xs,
+            Cons(k, krest) => match k { True => Cons(x, keep_args(krest, rest)), False => keep_args(krest, rest) },
+        },
+    }
 }
 
 fn REnv::start(args: List<BLocal>, callees: List<Unit>, tbl: List<TypeEntry>, ih: Option<Nat>, me_ret: Option<Shape>, me_nret: Nat, sub: Sub()) → REnv {
-    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, Nil, sub, Nil)
+    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, Nil, sub, Nil, Nil)
 }
 
 fn REnv::with_loops(self e: REnv, ls: List<LoopSeen>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, ls)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, ls, e.keep)
 }
 
 fn REnv::with_items(self e: REnv, items: List<Item>) → REnv {
-    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 fn REnv::with_callees(self e: REnv, cs: List<Unit>) → REnv {
-    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 fn REnv::with_lets(self e: REnv, m: List<LetBind>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 fn REnv::item(self e: REnv, it: Item) → REnv {
-    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 // The body emitted so far, then `last`.
@@ -759,7 +775,7 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::push(self e: REnv, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
@@ -769,11 +785,11 @@ fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
 // `emit`, the value bound to the source local `id` (a `for` step's element).
 fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
     let e1 = e.item(IStmt(st));
-    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.facts, e1.sub, e1.loops)
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.facts, e1.sub, e1.loops, e1.keep)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
@@ -1126,11 +1142,69 @@ fn unplanned(tbl: List<TypeEntry>, ps: List<body::Param>, cs: List<TupleComponen
 // ---------------------------------------------------------------------------
 // Callee signature inspection & `&mut` write-back emission
 
-record OpenedTy { params: List<body::Param>, ret: Handle, tbl: List<TypeEntry> }
+fn is_proof_name(bn: String) → Bool {
+    str_same(bn, "Squash") || str_same(bn, "Lt") || str_same(bn, "Le") || str_same(bn, "unsigned_lt")
+        || str_same(bn, "unsigned_le") || str_same(bn, "And") || str_same(bn, "Or") || str_same(bn, "Not")
+        || str_same(bn, "True") || str_same(bn, "False") || str_same(bn, "Iff") || str_same(bn, "Ne")
+}
 
-fn open_ty_params(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>, tbl: List<TypeEntry>) → Tac<OpenedTy> {
+fn is_proof_ty(fuel: Nat, ty: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => {
+            let v <- view(ty);
+            match v {
+                HEq(_, _) => pure(True),
+                HGlobal(_, gn, _) => pure(is_proof_name(base_name(gn))),
+                HOther => whnf(ty).bind(λ cw => match cw {
+                    Refused(_) => pure(False),
+                    Accepted(tw) => view(tw).bind(λ vw => match vw {
+                        HOther => pure(False),
+                        _ => is_proof_ty(f, tw),
+                    }),
+                }),
+                _ => pure(False),
+            }
+        },
+    }
+}
+
+// A parameter index in the source signature (`Modes`' numbering) as the
+// reflected one, its erased proof parameters dropped (`keep`, by position;
+// an index past it, a return tuple's component, past them all).
+fn kept_index(keep: List<Bool>, i: Nat) → Nat {
+    match keep {
+        Nil => i,
+        Cons(k, rest) => match i {
+            Zero => 0,
+            Succ(j) => (match k { True => 1, False => 0 }) + kept_index(rest, j),
+        },
+    }
+}
+
+fn ViewAtom::kept(self a: ViewAtom, keep: List<Bool>) → ViewAtom { match a { VLit(_) => a, VParam(i) => VParam(kept_index(keep, i)) } }
+
+fn ViewStep::kept(self st: ViewStep, keep: List<Bool>) → ViewStep {
+    match st {
+        VField(n) => VField(n),
+        VElem(ix) => VElem(ix.kept(keep)),
+        VSlice(lo, hi) => VSlice(lo.map(λ a => a.kept(keep)), hi.map(λ a => a.kept(keep))),
+    }
+}
+
+// A returned view renumbered past the erased parameters.
+fn rv_kept(keep: List<Bool>, rv: ReturnViewInfo) → ReturnViewInfo {
+    match rv {
+        RVPlaces(pls) => RVPlaces(pls.map(λ pl => ViewPlace(kept_index(keep, pl.root), pl.steps.map(λ st => st.kept(keep))))),
+        _ => rv,
+    }
+}
+
+record OpenedTy { params: List<body::Param>, ret: Handle, tbl: List<TypeEntry>, keep: List<Bool> }
+
+fn open_ty_params_go(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>, tbl: List<TypeEntry>, keep: List<Bool>) → Tac<OpenedTy> {
     match ms {
-        Nil => pure(OpenedTy(rev_acc(ps, Nil), th, tbl)),
+        Nil => pure(OpenedTy(rev_acc(ps, Nil), th, tbl, rev_acc(keep, Nil))),
         Cons(m, mrest) => {
             let cw <- whnf(th);
             match cw {
@@ -1140,10 +1214,16 @@ fn open_ty_params(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<
                     match co {
                         Refused(why) => fail("`owned`: callee type " ++ why, []),
                         Accepted(op) => {
-                            let oi <- intern_ty(8, tbl, op.local.ty);
-                            match oi {
-                                Some(it) => open_ty_params(gn, mrest, op.body, Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps), it.tbl),
-                                None => fail("`owned`: `" ++ gn ++ "`'s parameter `" ++ op.local.name ++ "` has an unsupported type", []),
+                            let pf <- is_proof_ty(8, op.local.ty);
+                            match pf {
+                                True => open_ty_params_go(gn, mrest, op.body, ps, tbl, Cons(False, keep)),
+                                False => {
+                                    let oi <- intern_ty(8, tbl, op.local.ty);
+                                    match oi {
+                                        Some(it) => open_ty_params_go(gn, mrest, op.body, Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps), it.tbl, Cons(True, keep)),
+                                        None => fail("`owned`: `" ++ gn ++ "`'s parameter `" ++ op.local.name ++ "` has an unsupported type", []),
+                                    }
+                                },
                             }
                         },
                     }
@@ -1151,6 +1231,12 @@ fn open_ty_params(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<
             }
         },
     }
+}
+
+// A callee's parameters from its type; a proof parameter (`is_proof_ty`)
+// is erased, as the callee's own reflection erases it (`keep` says which).
+fn open_ty_params(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>, tbl: List<TypeEntry>) → Tac<OpenedTy> {
+    open_ty_params_go(gn, ms, th, ps, tbl, Nil)
 }
 
 fn written_params(ps: List<body::Param>, i: Nat) → List<Nat> {
@@ -1205,7 +1291,9 @@ fn peel_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
     }
 }
 
-record CalleeSig { sig: Sig, tbl: List<TypeEntry> }
+// `keep`: which of the callee's arguments are passed (its erased proof
+// parameters' are not).
+record CalleeSig { sig: Sig, tbl: List<TypeEntry>, keep: List<Bool> }
 
 fn callee_sig_of(tbl: List<TypeEntry>, g: GlobalRef, gn: String) → Tac<CalleeSig> {
     let cm <- modes(g);
@@ -1225,16 +1313,16 @@ fn callee_sig_of(tbl: List<TypeEntry>, g: GlobalRef, gn: String) → Tac<CalleeS
                             let inner_ty <- peel_mutated_ty(nw, ot.ret);
                             let is_void <- is_true_ty(inner_ty);
                             match is_void {
-                                True => pure(CalleeSig(Sig(ot.params, Nil), ot.tbl)),
+                                True => pure(CalleeSig(Sig(ot.params, Nil), ot.tbl, ot.keep)),
                                 False => {
                                     let oi <- intern_ty(8, ot.tbl, inner_ty);
                                     match oi {
                                         Some(ir) => {
-                                            let orig = match origin_of_rv(ir.tbl, ot.params, rv) {
+                                            let orig = match origin_of_rv(ir.tbl, ot.params, rv_kept(ot.keep, rv)) {
                                                 Some(o) => o,
                                                 None => OFresh,
                                             };
-                                            pure(CalleeSig(Sig(ot.params, [Result(ir.shape, orig)]), ir.tbl))
+                                            pure(CalleeSig(Sig(ot.params, [Result(ir.shape, orig)]), ir.tbl, ot.keep))
                                         },
                                         None => fail("`owned`: callee `" ++ gn ++ "` has unsupported return type", []),
                                     }
@@ -1655,7 +1743,7 @@ fn AVar::same(self a: AVar, b: AVar) → Bool {
 fn REnv::know(self e: REnv, f: Option<Inside>) → REnv {
     match f {
         None => e,
-        Some(fi) => REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, Cons(fi, e.facts), e.sub, e.loops),
+        Some(fi) => REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, Cons(fi, e.facts), e.sub, e.loops, e.keep),
     }
 }
 
@@ -1877,7 +1965,7 @@ fn call_whole(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: Glob
     Succ(_) => io_whole(go, e, kind, gn, args),
     Zero => {
     let cs <- callee_sig_of(e.tbl, callee_g, gn);
-    let ra <- reflect_expr_args(go, e.with_tbl(cs.tbl), args);
+    let ra <- reflect_expr_args(go, e.with_tbl(cs.tbl), keep_args(cs.keep, args));
     let ce <- callee_of(ra.env, callee_g, gn, cs.sig);
     let csig = ce.sig;
     let co = emit_call(ce.env, ce.cid, csig, ra.vars);
@@ -3007,7 +3095,7 @@ fn match_arms(h, scrut: Handle) → Tac<Arms> {
 
 // Recognize a tail-recursive call `ih(y_0, ..., y_{n-1}, proof)` (directly or
 // wrapped in `Mutated(ih(...).after, ih(...).value)` for `&mut` loops).
-fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<List<Handle>>> {
+fn as_self_call_args(oih: Option<Nat>, keep: List<Bool>, n_args: Nat, h: Handle) → Tac<Option<List<Handle>>> {
     match oih {
         None => pure(None),
         Some(ih_id) => {
@@ -3015,7 +3103,7 @@ fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<Li
             let v <- view(mp.target);
             match v {
                 HLocal(x, args) => match x.id.same(ih_id) {
-                    True => pure(Some(args.take(n_args))),
+                    True => pure(Some(keep_args(keep, args).take(n_args))),
                     False => pure(None),
                 },
                 _ => pure(None),
@@ -3383,7 +3471,7 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
         RSurface(n_writes, has_res, wparams, hidden) => {
             let peeled <- peel_mutated(n_writes, h);
             let probe = match has_res { True => peeled.inner, False => match peeled.written { Cons(w0, _) => w0, Nil => peeled.inner } };
-            let oj_mut <- as_self_call_args(e.ih, e.args.len(), probe);
+            let oj_mut <- as_self_call_args(e.ih, e.keep, e.args.len(), probe);
             match oj_mut {
                 Some(jargs) => {
                     let rm <- reflect_list(go, e, jargs);
@@ -3858,7 +3946,7 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
                 // A `let` of the tail self-call (`let #path = f(&mut x, …)`,
                 // then `Mutated(#path.after, #path.value)`): the recursion
                 // read as a `Jump` where it is projected, as it was written.
-                let sc <- as_self_call_args(e.ih, e.args.len(), ri.value);
+                let sc <- as_self_call_args(e.ih, e.keep, e.args.len(), ri.value);
                 match sc {
                     Some(_) => {
                         let ch <- whnf(h).or_fail("`owned`: the tail call's `let`: ");
@@ -3879,7 +3967,7 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
                     pure(br.rb)
                 },
                 _ => {
-                    let oj_direct <- as_self_call_args(e.ih, e.args.len(), h);
+                    let oj_direct <- as_self_call_args(e.ih, e.keep, e.args.len(), h);
                     match oj_direct {
                         Some(jargs) => {
                             let rm <- reflect_list(go, e, jargs);
@@ -3895,12 +3983,16 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
     }
 }
 
-// Peel parameters in lockstep with `ParamMode`s.
+// Peel parameters in lockstep with `ParamMode`s. `keep` is, per source
+// parameter, whether it is reflected (an erased proof parameter's is
+// `False`), and `known` the bounds the erased ones state, over `args`.
 record OpenedFn {
     params: List<body::Param>,
     args: List<BLocal>,
     body: Handle,
     tbl: List<TypeEntry>,
+    keep: List<Bool>,
+    known: List<Inside>,
 }
 
 // A lifted loop's fact parameters (`__invN_k: ∥P∥`, its invariant's, and
@@ -3913,30 +4005,162 @@ record OpenedFn {
 // are not read (`args.take(sig.params.len())`, `as_self_call_args`).
 fn is_fact_param(name: String) → Bool { chars_prefix("__inv".chars, name.chars) || chars_prefix("__free".chars, name.chars) }
 
-fn fact_params(g: GlobalRef) → Tac<List<Bool>> {
+// The names `g` gave its parameters (none where they are not to be had).
+fn param_name_list(g: GlobalRef) → Tac<List<String>> {
     let cn <- param_names(g);
-    match cn { Refused(_) => pure(Nil), Accepted(ns) => pure(ns.map(is_fact_param)) }
+    match cn { Refused(_) => pure(Nil), Accepted(ns) => pure(ns) }
 }
 
+// ---------------------------------------------------------------------------
+// Erased proof parameters (issues/owned-erased-proof-params.md).
+//
+// An `owned fn`'s parameter whose type is a proposition — `∥P∥`, a
+// comparison, an equation, `True`/`False`/`¬P`, a conjunction or disjunction
+// of them — has no layout and no run-time content: it is a precondition the
+// caller proves. The reflected function takes no word for it (its `schema`,
+// `ir`, the bytes level and `compile-owned`'s ABI all lack it), and each
+// call of it drops the matching argument (`keep_args`). A body that reads
+// such a parameter as a value would meet a local out of scope, which is
+// refused; a proof argument (`xs.at(i, h)`) is never reflected. Any other
+// type with no layout (an arbitrary inductive) is still refused, named.
+
+// A bound an erased parameter states, by the source locals: index `ix`
+// below sequence `seq`'s length.
+record IdBound { ix: Nat, seq: Nat }
+
+// The local a side of a bound names: `i`, or a word's `i.toNat()`.
+fn bound_index_local(h: Handle) → Tac<Option<Nat>> {
+    let v <- view(h);
+    match v {
+        HLocal(x, Nil) => pure(Some(x.id)),
+        HGlobal(_, gn, args) => match str_same(base_name(gn), "toNat") {
+            True => match args {
+                Cons(inner, Nil) => view(inner).bind(λ vi => pure(match vi as λ _ => Option<Nat> { HLocal(x, Nil) => Some(x.id), _ => None })),
+                _ => pure(None),
+            },
+            False => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// `i < xs.len()` / `i.toNat() < xs.len()` / `i < xs.len_u64()`.
+fn lt_bound(ah, bh: Handle) → Tac<List<IdBound>> {
+    let oi <- bound_index_local(ah);
+    let ox <- len_operand(bh);
+    match oi {
+        None => pure(Nil),
+        Some(i) => match ox {
+            None => pure(Nil),
+            Some(xh) => view(xh).bind(λ vx => pure(match vx as λ _ => List<IdBound> { HLocal(x, Nil) => [IdBound(i, x.id)], _ => Nil })),
+        },
+    }
+}
+
+// The bounds a proof parameter's type states: through `∥…∥` and `∧`, each
+// `<` of an index below a sequence's length (a natural's `a < b` arrives
+// as `a + 1 <= b`, read back as `reflect_cond_prop` does).
+fn proof_bounds(fuel: Nat, ty: Handle) → Tac<List<IdBound>> {
+    match fuel {
+        Zero => pure(Nil),
+        Succ(f) => {
+            let v <- view(ty);
+            match v {
+                HGlobal(_, gn, args) => {
+                    let bn = base_name(gn);
+                    match str_same(bn, "Squash") {
+                        True => match args { Cons(p, Nil) => proof_bounds(f, p), _ => pure(Nil) },
+                        False => match str_same(bn, "And") {
+                            True => match args.rev() {
+                                Cons(b, Cons(a, _)) => proof_bounds(f, a).bind(λ xs => proof_bounds(f, b).bind(λ ys => pure(xs ++ ys))),
+                                _ => pure(Nil),
+                            },
+                            False => {
+                                let is_lt = str_same(bn, "Lt") || str_same(bn, "unsigned_lt");
+                                let is_le = str_same(bn, "Le") || str_same(bn, "unsigned_le");
+                                match args {
+                                    Cons(ah, Cons(bh, Nil)) => match is_lt {
+                                        True => lt_bound(ah, bh),
+                                        False => match is_le {
+                                            True => strip_succ(ah).bind(λ os => match os { Some(ah1) => lt_bound(ah1, bh), None => pure(Nil) }),
+                                            False => pure(Nil),
+                                        },
+                                    },
+                                    _ => pure(Nil),
+                                }
+                            },
+                        },
+                    }
+                },
+                HOther => whnf(ty).bind(λ cw => match cw {
+                    Refused(_) => pure(Nil),
+                    Accepted(tw) => view(tw).bind(λ vw => match vw { HOther => pure(Nil), _ => proof_bounds(f, tw) }),
+                }),
+                _ => pure(Nil),
+            }
+        },
+    }
+}
+
+// The bounds, over the reflected parameters: those whose locals are both
+// among them.
+fn bounds_inside(args: List<BLocal>, bs: List<IdBound>) → List<Inside> {
+    match bs {
+        Nil => Nil,
+        Cons(b, rest) => match find_id_from(args, b.ix, 0) {
+            Some(i) => match find_id_from(args, b.seq, 0) {
+                Some(x) => Cons(Inside(AArg(i), AArg(x)), bounds_inside(args, rest)),
+                None => bounds_inside(args, rest),
+            },
+            None => bounds_inside(args, rest),
+        },
+    }
+}
+
+fn REnv::with_keep(self e: REnv, keep: List<Bool>) → REnv {
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, keep)
+}
+
+// `e` knowing each of `fs` (an erased parameter's bounds, at entry).
+fn REnv::know_all(self e: REnv, fs: List<Inside>) → REnv {
+    match fs { Nil => e, Cons(f, rest) => e.know(Some(f)).know_all(rest) }
+}
+
+// `e` started for the opened function `ofn`: its erased parameters'
+// bounds known, and its self calls' arguments picked by `keep`.
+fn REnv::opened(self e: REnv, ofn: OpenedFn) → REnv { e.with_keep(ofn.keep).know_all(ofn.known) }
+
 // Peel parameters in lockstep with `ParamMode`s; a fact parameter (`facts`,
-// by position) whose type has no layout is opened and not reflected.
-fn open_params_erasing(ms: List<tactic::ParamMode>, facts: List<Bool>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
+// by position) whose type has no layout is opened and not reflected, and so
+// is a proof parameter (`is_proof_ty`) where `props`. `keep` and `known`
+// are accumulated (reversed, and by source locals).
+fn open_params_go(props: Bool, names: List<String>, ms: List<tactic::ParamMode>, facts: List<Bool>, h: Handle, ps: List<body::Param>, bs: List<BLocal>,
+        tbl: List<TypeEntry>, keep: List<Bool>, known: List<IdBound>) → Tac<OpenedFn> {
     match ms {
-        Nil => pure(OpenedFn(rev_acc(ps, Nil), rev_acc(bs, Nil), h, tbl)),
+        Nil => {
+            let args = rev_acc(bs, Nil);
+            pure(OpenedFn(rev_acc(ps, Nil), args, h, tbl, rev_acc(keep, Nil), bounds_inside(args, known)))
+        },
         Cons(m, mrest) => {
             let co <- open(h, "p");
             match co {
                 Refused(why) => fail("`owned`: " ++ why, []),
                 Accepted(op) => {
-                    let oi <- intern_ty(8, tbl, op.local.ty);
+                    let pf <- match props { True => is_proof_ty(8, op.local.ty), False => pure(False) };
+                    let oi <- match pf as λ _ => Tac<Option<Interned>> { True => pure(None), False => intern_ty(8, tbl, op.local.ty) };
                     match oi {
-                        Some(it) => open_params_erasing(mrest, facts.drop(1), op.body,
+                        Some(it) => open_params_go(props, names, mrest, facts.drop(1), op.body,
                             Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps),
                             Cons(BLocal(Some(op.local.ref.id), it.shape), bs),
-                            it.tbl),
-                        None => match facts.nth(0).unwrap_or(False) {
-                            True => open_params_erasing(mrest, facts.drop(1), op.body, ps, bs, tbl),
-                            False => fail("`owned`: parameter " ++ nat_key(1 + ps.len()) ++ " has an unsupported type (words, `List<T>`, and records of them are reflected)", []),
+                            it.tbl, Cons(True, keep), known),
+                        None => {
+                            match facts.nth(0).unwrap_or(False) || pf {
+                                True => {
+                                    let nb <- proof_bounds(16, op.local.ty);
+                                    open_params_go(props, names, mrest, facts.drop(1), op.body, ps, bs, tbl, Cons(False, keep), known ++ nb)
+                                },
+                                False => fail("`owned`: parameter " ++ nat_key(1 + keep.len()) ++ names.nth(keep.len()).map(λ n => " (`" ++ n ++ "`)").unwrap_or("") ++ " has an unsupported type (words, `List<T>`, and records of them are reflected; a proposition, `∥P∥` or `P`, is erased)", []),
+                            }
                         },
                     }
                 },
@@ -3945,8 +4169,14 @@ fn open_params_erasing(ms: List<tactic::ParamMode>, facts: List<Bool>, h: Handle
     }
 }
 
+fn open_params_erasing(ms: List<tactic::ParamMode>, names: List<String>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
+    open_params_go(True, names, ms, names.map(is_fact_param), h, ps, bs, tbl, Nil, Nil)
+}
+
+// A `for` step's parameters, positional (its captures, then its element
+// and state): none erased.
 fn open_params(ms: List<tactic::ParamMode>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
-    open_params_erasing(ms, Nil, h, ps, bs, tbl)
+    open_params_go(False, Nil, ms, Nil, h, ps, bs, tbl, Nil, Nil)
 }
 
 // Open either a `decreases` step (`<name>::body` = `λ k g x… h => …`) or a plain
@@ -3973,8 +4203,8 @@ fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>, tbl: Lis
                             match og {
                                 Refused(why) => fail("`owned`: step recursion: " ++ why, []),
                                 Accepted(o2) => {
-                                    let facts <- fact_params(g);
-                                    let ofn <- open_params_erasing(ms, facts, o2.body, Nil, Nil, tbl);
+                                    let names <- param_name_list(g);
+                                    let ofn <- open_params_erasing(ms, names, o2.body, Nil, Nil, tbl);
                                     let oh <- open(ofn.body, "h");
                                     match oh {
                                         Refused(why) => fail("`owned`: step measure proof: " ++ why, []),
@@ -3992,8 +4222,8 @@ fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>, tbl: Lis
             match cb {
                 Refused(why) => fail("`owned`: body `" ++ name ++ "` failed: " ++ why, []),
                 Accepted(bh) => {
-                    let facts <- fact_params(g);
-                    let ofn <- open_params_erasing(ms, facts, bh, Nil, Nil, tbl);
+                    let names <- param_name_list(g);
+                    let ofn <- open_params_erasing(ms, names, bh, Nil, Nil, tbl);
                     pure(OpenedTarget(ofn, ofn.body, None))
                 },
             }
@@ -4079,7 +4309,7 @@ fn reflect_lifted_loop(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), fu
                             };
                             let idx = match reserve { True => 1 + outer.len(), False => 0 };
                             let cs0 = match reserve { True => outer ++ [placeholder_unit()], False => Nil };
-                            let env = REnv::start(ot.ofn.args, cs0, rs.tbl, ot.ih, None, 0, sub);
+                            let env = REnv::start(ot.ofn.args, cs0, rs.tbl, ot.ih, None, 0, sub).opened(ot.ofn);
                             let rb <- reflect_body_with(go, fuel, env, RLoop(multi), ot.body);
                             let ps = loop_params_go(rb.state, rb.splain, 0, ot.ofn.params);
                             let sshapes = rb.state.map(λ i => (ps.nth(i).map(λ p => p.code)).unwrap_or(nat_s()));
@@ -4536,7 +4766,7 @@ fn reflect_steps_once(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, args: 
                                 let own_alias: List<Alias> = match multi { True => [Alias(ot.local.ref.id, svars, shs)], False => Nil };
                                 let alias = own_alias ++ sc.alias;
                                 let idx = 1 + eh.callees.len();
-                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, Nil, eh.sub, Nil);
+                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, Nil, eh.sub, Nil, Nil);
                                 let tv <- view(ot.body);
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
@@ -4637,7 +4867,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                         let i_ix = nc + 1 + ns;
                                         let largs = ofn.args.take(nc) ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
                                         let idx = 1 + e.callees.len();
-                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub, Nil);
+                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub, Nil, Nil);
                                         let e1 = lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s());
                                         let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
                                         let e2 = e1.with_items(Nil).emit_as(rd, el_local.shape, el_local.id.unwrap_or(0));
@@ -4919,7 +5149,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                     Cons(_, _) => match e.ih {
                         Some(ih_id) => match x.id.same(ih_id) {
                             True => {
-                                let ra <- reflect_expr_args(go, e, args.take(e.args.len()));
+                                let ra <- reflect_expr_args(go, e, keep_args(e.keep, args).take(e.args.len()));
                                 match ra.env.me_ret {
                                     Some(rsh) => pure(rv_plain(ra.env.emit(Stmt::Call(0, ra.vars, ra.env.me_nret), rsh), Loc(0), rsh)),
                                     None => fail("`owned`: non-tail recursive call of void function", []),
@@ -5822,7 +6052,7 @@ fn reflect_tuple_decl(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), nam
                         "` is a view of a parameter not lent to read (a returned view names a parameter lent to read, which the caller still holds; a `move` or `&mut` one it does not)", []),
                     None => {
                         let plan = TuplePlan(plan0.comps, plan0.results, name);
-                        let env = REnv::start(ofn.args, Nil, it.tbl, ot.ih, Some(it.shape), plan.results.len(), sub);
+                        let env = REnv::start(ofn.args, Nil, it.tbl, ot.ih, Some(it.shape), plan.results.len(), sub).opened(ofn);
                         let rb <- reflect_body_with(go, 128, env, RTuple(plan), ot.body);
                         pure(Reflected(Func(Sig(ofn.params, plan.results), rb.body), rb.callees, rb.tbl, plan.parts(), Nil))
                     },
@@ -5864,7 +6094,7 @@ fn reflect_decl_with(sub: Sub(), name: String, g: GlobalRef, tbl: List<TypeEntry
                                     match one_mut_tuple {
                                     True => fail("`owned fn " ++ name ++ "` refused: a return tuple beside a `&mut` parameter (its answer inside `Mutated`) is not reflected yet: return the tuple from a function that lends its buffers to read", []),
                                     False => match otup {
-                                    Some(cs) => reflect_tuple_decl(go, sub, name, ot, inner_ty, cs),
+                                    Some(cs) => reflect_tuple_decl(go, sub, name, ot, inner_ty, cs.map(λ (c: TupleComponent) => TupleComponent(c.name, rv_kept(ofn.keep, c.view)))),
                                     None => {
                                     let is_void <- is_true_ty(inner_ty);
                                     let ores <- match is_void as λ _ => Tac<OptRes> {
@@ -5884,10 +6114,10 @@ fn reflect_decl_with(sub: Sub(), name: String, g: GlobalRef, tbl: List<TypeEntry
                                     let hidden = nat_range(sp.arrays.len()).map(λ k => np + k);
                                     let hps = sp.arrays.map(λ (a: StackArr) => body::Param(a.shape, ByWrite));
                                     let me_nret = (match ores.shape { Some(_) => 1, None => 0 }) + nw + sp.arrays.len();
-                                    let env0 = REnv::start(ofn.args ++ sp.arrays.map(λ (a: StackArr) => BLocal(Some(a.id), a.shape)), Nil, sp.tbl, ot.ih, ores.shape, me_nret, sub);
+                                    let env0 = REnv::start(ofn.args ++ sp.arrays.map(λ (a: StackArr) => BLocal(Some(a.id), a.shape)), Nil, sp.tbl, ot.ih, ores.shape, me_nret, sub).opened(ofn);
                                     let env <- emit_stack_fills(go, env0, sp.arrays, np);
                                     let rb <- reflect_body_with(go, 128, env, RSurface(nw, ores.shape.is_some(), written_params(ofn.params, 0), hidden), sp.body);
-                                    match resolve_func(rb.tbl, ofn.params ++ hps, ores.shape, rv, rb.body, units_sigs(rb.callees)) {
+                                    match resolve_func(rb.tbl, ofn.params ++ hps, ores.shape, rv_kept(ofn.keep, rv), rb.body, units_sigs(rb.callees)) {
                                         None => fail("`owned fn " ++ name ++ "`: unsupported returned-view region", []),
                                         Some(f) => pure(Reflected(f, rb.callees, rb.tbl, Nil, sp.arrays.map(λ (a: StackArr) => a.count))),
                                     }

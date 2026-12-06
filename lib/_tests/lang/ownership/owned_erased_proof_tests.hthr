@@ -1,0 +1,163 @@
+// Erased proof parameters on `owned fn`s (issues/owned-erased-proof-params.md):
+// a parameter whose type is a proposition — `∥P∥` or a plain `P` such as
+// `i.toNat() < xs.len()` — has no layout, so the reflected function takes
+// no word for it (`schema`/`ir`, the bytes level and `compile-owned`'s ABI
+// all lack it), and each bound it states (through `∥…∥` and `∧`) is known
+// at entry: a total read or write at that index reflects to a plain load or
+// store, with no length read and no join. Tests, not library: nothing
+// outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+import bytes_memory;
+import bytes_level;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a body's joins and length reads, and a bytes-level run.
+
+fn joins(b: body::Body) → Nat {
+    match b { Ret(_) => 0, Yield(_) => 0, Jump(_) => 0, Do(_, rest) => joins(rest), Join(_, y, n, rest) => 1 + joins(y) + joins(n) + joins(rest) }
+}
+
+fn lens(b: body::Body) → Nat {
+    match b {
+        Ret(_) => 0, Yield(_) => 0, Jump(_) => 0,
+        Do(s, rest) => match s { Len(_, _) => 1 + lens(rest), _ => lens(rest) },
+        Join(_, y, n, rest) => lens(y) + lens(n) + lens(rest),
+    }
+}
+
+fn arity(f: body::Func) → Nat { f.sig.params.len() }
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// The words a one-function program answers, and the blocks it leaves.
+fn answer(ds: List<owned::TypeDesc>, f: body::Func, writable: Nat → Bool, args: List<x86_64_call_contract::Value>,
+        blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, [f]).unwrap_or(Program(Nil)), Blocks(writable), 8, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// `[10, 20, 30]` as three little-endian `u64` words.
+fn words3() → List<u8> { [10, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0] }
+
+fn out(n: Nat, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+fn run1(ds: List<owned::TypeDesc>, f: body::Func, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    answer(ds, f, λ _ => False, args, [words3()])
+}
+
+// ---------------------------------------------------------------------------
+// A squashed bound: the reflected function takes the list and the index
+// only, and the total read at the bounded index is a plain load (no length
+// read, no join).
+
+owned fn get_unchecked(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len()∥) → u64 { xs.nth(i.toNat()).unwrap_or(0) }
+
+theorem get_unchecked_value(h: ∥(2: u64).toNat() < [10, 20, 30].len()∥): get_unchecked([10, 20, 30], 2, h) = 30 { refl }
+theorem get_unchecked_arity(): arity(get_unchecked::ir) = 2 { refl }
+theorem get_unchecked_joins(): joins(get_unchecked::ir.body) = 0 { refl }
+theorem get_unchecked_lens(): lens(get_unchecked::ir.body) = 0 { refl }
+theorem get_unchecked_checked(): owned::check_ok(get_unchecked::schema, get_unchecked::ir) = True { get_unchecked::checked }
+theorem get_unchecked_placed(): owned::place_ok(get_unchecked::schema, get_unchecked::ir) = True { refl }
+theorem get_unchecked_runs(): run1(get_unchecked::schema, get_unchecked::ir, [block(0), word(3), word(1)]) = out(20, [words3()]) { refl }
+
+// The bound as a word compare, `i < xs.len_u64()`: the same program.
+owned fn get_word_bound(xs: List<u64>, i: u64, h: ∥i < xs.len_u64()∥) → u64 { xs.nth(i.toNat()).unwrap_or(0) }
+
+theorem get_word_bound_arity(): arity(get_word_bound::ir) = 2 { refl }
+theorem get_word_bound_plain(): joins(get_word_bound::ir.body) = 0 ∧ lens(get_word_bound::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem get_word_bound_checked(): owned::check_ok(get_word_bound::schema, get_word_bound::ir) = True { get_word_bound::checked }
+
+// The proven read, its proof the squash recovered (`Squash::recover`; the
+// proof argument is never reflected).
+owned fn get_recovered(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len()∥) → u64 { xs.at(i.toNat(), h := Squash::recover(h)) }
+
+theorem get_recovered_arity(): arity(get_recovered::ir) = 2 { refl }
+theorem get_recovered_plain(): joins(get_recovered::ir.body) = 0 ∧ lens(get_recovered::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem get_recovered_checked(): owned::check_ok(get_recovered::schema, get_recovered::ir) = True { get_recovered::checked }
+
+// ---------------------------------------------------------------------------
+// A plain proposition: `xs[i]` at a word index finds its bound in the
+// parameter (`:= infer`), and the parameter is erased all the same.
+
+owned fn get_plain(xs: List<u64>, i: u64, h: i.toNat() < xs.len()) → u64 { xs[i] }
+
+theorem get_plain_arity(): arity(get_plain::ir) = 2 { refl }
+theorem get_plain_plain(): joins(get_plain::ir.body) = 0 ∧ lens(get_plain::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem get_plain_checked(): owned::check_ok(get_plain::schema, get_plain::ir) = True { get_plain::checked }
+theorem get_plain_runs(): run1(get_plain::schema, get_plain::ir, [block(0), word(3), word(2)]) = out(30, [words3()]) { refl }
+
+// An erased parameter between reflected ones: the words after it shift
+// down (`k` is the third reflected parameter, not the fourth).
+owned fn get_plus(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len()∥, k: u64) → u64 { xs.nth(i.toNat()).unwrap_or(0) + k }
+
+theorem get_plus_arity(): arity(get_plus::ir) = 3 { refl }
+theorem get_plus_plain(): joins(get_plus::ir.body) = 0 ∧ lens(get_plus::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem get_plus_checked(): owned::check_ok(get_plus::schema, get_plus::ir) = True { get_plus::checked }
+theorem get_plus_runs(): run1(get_plus::schema, get_plus::ir, [block(0), word(3), word(0), word(5)]) = out(15, [words3()]) { refl }
+
+// ---------------------------------------------------------------------------
+// Two `&mut` lists under one conjunction: each conjunct bounds its own
+// list, so the total read and both total writes are plain.
+
+owned fn copy_at(dst: &mut List<u64>, src: &mut List<u64>, i: u64, h: ∥i.toNat() < dst.len() ∧ i.toNat() < src.len()∥) {
+    dst[i.toNat()] := src.nth(i.toNat()).unwrap_or(0);
+    src[i.toNat()] := 0;
+}
+
+theorem copy_at_arity(): arity(copy_at::ir) = 3 { refl }
+theorem copy_at_plain(): joins(copy_at::ir.body) = 0 ∧ lens(copy_at::ir.body) = 0 { ⟨refl, refl⟩ }
+theorem copy_at_checked(): owned::check_ok(copy_at::schema, copy_at::ir) = True { copy_at::checked }
+
+// One conjunct only: the list it does not bound keeps its guard.
+owned fn copy_half(dst: &mut List<u64>, src: List<u64>, i: u64, h: ∥i.toNat() < src.len()∥) {
+    dst[i.toNat()] := src.nth(i.toNat()).unwrap_or(0);
+}
+
+theorem copy_half_shape(): joins(copy_half::ir.body) = 1 ∧ lens(copy_half::ir.body) = 1 { ⟨refl, refl⟩ }
+theorem copy_half_checked(): owned::check_ok(copy_half::schema, copy_half::ir) = True { copy_half::checked }
+
+// ---------------------------------------------------------------------------
+// Calls: a caller passes no argument for an erased parameter (here a plain
+// bound the callee finds by `:= infer`, and the caller's test proves).
+
+owned fn get_dflt(xs: List<u64>, i: u64, h: i.toNat() < xs.len() := infer) → u64 { xs[i] }
+
+owned fn get_or_zero(xs: List<u64>, i: u64) → u64 { if i < xs.len_u64() { get_dflt(xs, i) } else { 0 } }
+
+theorem get_or_zero_value(): get_or_zero([10, 20, 30], 1) = 20 ∧ get_or_zero([10, 20, 30], 3) = 0 { ⟨refl, refl⟩ }
+theorem get_or_zero_checked(): owned::check_prog_ok(get_or_zero::schema, get_or_zero::program, [True, True]) = True { get_or_zero::checked }
+
+// A self call passes no argument for its erased parameter either.
+owned fn count_down(n: u64, h: ∥True∥, acc: u64) → u64 decreases n.toNat() {
+    if n = 0 { acc } else { count_down(n - 1, h, acc + 1) }
+}
+
+theorem count_down_arity(): arity(count_down::ir) = 2 { refl }
+theorem count_down_checked(): owned::check_ok(count_down::schema, count_down::ir) = True { count_down::checked }
+
+// ---------------------------------------------------------------------------
+// A type with no layout that is not a proposition is still refused, named.
+
+// expect-error: parameter 1 (`f`) has an unsupported type
+owned fn takes_fn(f: u64 → u64, x: u64) → u64 { x }
+
+// expect-error: parameter 1 (`t`) has an unsupported type
+owned fn takes_type(t: Type, x: u64) → u64 { x }

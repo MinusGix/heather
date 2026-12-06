@@ -19,6 +19,7 @@ const ARITH: &str = "examples/owned-native/arith.hthr";
 const BITCOUNT: &str = "examples/owned-native/bitcount.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
+const ERASED: &str = "examples/owned-native/erased.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -277,6 +278,27 @@ fn owned_nested_loops_compile_certify_and_run() {
     }
     let stdout = compiled_in(NESTED, "count_up", &["--report", "--run", "--arg", "6"]);
     assert!(stdout.contains("ran: answer [6]"), "{stdout}");
+}
+
+// Erased proof parameters (examples/owned-native/erased.hthr,
+// issues/owned-erased-proof-params.md): a bound stated as a `∥…∥`
+// parameter takes no register (the signature lacks it), and the read or
+// write it bounds is a plain load or store; each certified and run.
+#[test]
+fn owned_erased_proof_params_compile_certify_and_run() {
+    let stdout = compiled_in(ERASED, "get_unchecked", &["--report", "--run", "--arg", "10,20,30", "--arg", "2"]);
+    assert!(stdout.contains("signature: get_unchecked(p1: &[u64], p2: u64) -> u64"), "{stdout}");
+    assert!(stdout.contains("ran: answer [30]"), "{stdout}");
+    // `x` = 5 is a member (`sparse[5]` = 2, `dense[2]` = 5, below `n`); 4 is not.
+    for (x, want) in [("5", "ran: answer [1]"), ("4", "ran: answer [0]")] {
+        let stdout = compiled_in(ERASED, "sparse_member", &["--report", "--run", "--arg", "7,3,5", "--arg", "0,0,0,1,0,2,0,0", "--arg", "3", "--arg", x]);
+        assert!(stdout.contains("signature: sparse_member(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64"), "{stdout}");
+        assert!(stdout.contains(want), "x = {x}: missing `{want}` in:\n{stdout}");
+    }
+    let stdout = compiled_in(ERASED, "swap_at", &["--report", "--run", "--arg", "1,2,3", "--arg", "7,8,9", "--arg", "1"]);
+    for line in ["signature: swap_at(a: &mut [u64], b: &mut [u64], i: u64)", "ran: a = [1, 8, 3]", "ran: b = [7, 2, 9]"] {
+        assert!(stdout.contains(line), "missing `{line}` in:\n{stdout}");
+    }
 }
 
 // Tokens as records and kinds as an enum (examples/owned-native/records.hthr,
