@@ -65,10 +65,10 @@ struct Sigma<'v> {
 }
 
 impl<'v> Sigma<'v> {
-    fn proj(&self, first: bool) -> Elim<'v> {
+    fn proj(&self, arena: &'v crate::value::ValueArena<'v>, first: bool) -> Elim<'v> {
         let (fst_level, snd_level) = (self.level.clone(), self.level.clone());
         let (fst_ty, snd_ty) = (self.fst, self.snd);
-        let ann = Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty });
+        let ann = Some(arena.sig_ann(SigAnn { fst_level, snd_level, fst_ty, snd_ty }));
         if first { Elim::Fst { ann } } else { Elim::Snd { ann } }
     }
 }
@@ -363,8 +363,8 @@ impl<'v> Eval<'_, 'v> {
                 (self.force(fst)?, self.force(snd)?)
             }
             _ => {
-                let head = self.elim(v, sigma.proj(true))?;
-                let rest = self.elim(v, sigma.proj(false))?;
+                let head = self.elim(v, sigma.proj(self.arena, true))?;
+                let rest = self.elim(v, sigma.proj(self.arena, false))?;
                 (head, rest)
             }
         };

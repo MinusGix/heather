@@ -64,12 +64,12 @@ impl<'a, 'v> Eval<'a, 'v> {
         if arity == 0 || args.len() != arity {
             return None;
         }
-        let mut work: Vec<Item<'v>> = subst.terms.iter().map(|v| Item::Val(*v)).collect();
+        let mut work: Vec<Item<'v>> = subst.terms().iter().map(|v| Item::Val(*v)).collect();
         work.extend(args.iter().map(|a| Item::Clo(*a)));
         if !self.closed(work) {
             return None;
         }
-        if !self.defs.fits(*var, subst.terms.len()) {
+        if !self.defs.fits(*var, subst.terms().len()) {
             return None;
         }
         let body = crate::rc::Rc::clone(self.defs.withheld_body_unshifted(*var)?);
@@ -183,7 +183,7 @@ fn parts<'v>(arena: &'v ValueArena<'v>, v: &'v Val<'v>, work: &mut Vec<Item<'v>>
             // withheld call that stayed withheld. Closed when its universe
             // substitution and its arguments are.
             Head::Global { subst, .. } => {
-                work.extend(subst.terms.iter().map(|t| Item::Val(*t)));
+                work.extend(subst.terms().iter().map(|t| Item::Val(*t)));
                 for e in n.spine.iter_rev() {
                     match e {
                         Elim::App { arg, .. } => work.push(Item::Clo(*arg)),

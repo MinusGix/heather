@@ -423,13 +423,13 @@ impl<'a, 'v> Agree<'a, 'v> {
         // The value's tail drops a weakening's δ̂, because a machine that
         // substitutes nothing cannot renormalize it; see [`VTail`].
         // Everything the tail still distinguishes is compared.
-        if a.tail != VTail::of(b.tail, 0) || a.terms.len() != b.terms.len() {
+        if a.tail() != VTail::of(b.tail, 0) || a.terms().len() != b.terms.len() {
             return bad("δ tail/arity");
         }
         if depth == 0 {
             return ok();
         }
-        for (va, tb) in a.terms.iter().zip(&b.terms) {
+        for (va, tb) in a.terms().iter().zip(&b.terms) {
             let v = self
                 .ev
                 .delta_whnf(*va)
@@ -701,7 +701,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 let levels = vec![Level::Zero; *a as usize];
                 let vb = self
                     .ev
-                    .elim(v, Elim::UApp { levels: levels.clone() })
+                    .elim(v, Elim::UApp { levels: levels.clone().into_boxed_slice() })
                     .map_err(|_| "evaluator out of fuel".to_string())?;
                 let vb =
                     self.ev.delta_whnf(vb).map_err(|_| "evaluator out of fuel".to_string())?;
@@ -860,13 +860,13 @@ impl<'a, 'v> Agree<'a, 'v> {
             (Elim::Fst { ann: None }, Term::FstAt { pair })
             | (Elim::Snd { ann: None }, Term::SndAt { pair }) => self.ne(&prefix, pair, gamma, depth),
             (
-                Elim::ElimNat { level: a, motive, base, step },
+                Elim::ElimNat(en),
                 Term::ElimNat { level: b, motive: m2, base: z2, step: s2, scrut },
             ) => {
-                self.lev(a, b, "elim_Nat level")?;
-                self.under_ty(motive, m2, gamma, 1, d)?;
-                self.lazy_tm(base, z2, gamma, d)?;
-                self.under_tm(step, s2, gamma, 2, d)?;
+                self.lev(&en.level, b, "elim_Nat level")?;
+                self.under_ty(en.motive, m2, gamma, 1, d)?;
+                self.lazy_tm(en.base, z2, gamma, d)?;
+                self.under_tm(en.step, s2, gamma, 2, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
@@ -887,16 +887,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::Case {
-                    lhs_level: a1,
-                    rhs_level: a2,
-                    motive_level: a3,
-                    lhs,
-                    rhs,
-                    motive,
-                    case_l,
-                    case_r,
-                },
+                Elim::Case(c),
                 Term::Case {
                     lhs_level: b1,
                     rhs_level: b2,
@@ -909,27 +900,18 @@ impl<'a, 'v> Agree<'a, 'v> {
                     scrut,
                 },
             ) => {
-                self.lev(a1, b1, "case lhs level")?;
-                self.lev(a2, b2, "case rhs level")?;
-                self.lev(a3, b3, "case motive level")?;
-                self.lazy_ty(lhs, l2, gamma, d)?;
-                self.lazy_ty(rhs, r2, gamma, d)?;
-                self.under_ty(motive, m2, gamma, 1, d)?;
-                self.under_tm(case_l, cl2, gamma, 1, d)?;
-                self.under_tm(case_r, cr2, gamma, 1, d)?;
+                self.lev(&c.lhs_level, b1, "case lhs level")?;
+                self.lev(&c.rhs_level, b2, "case rhs level")?;
+                self.lev(&c.motive_level, b3, "case motive level")?;
+                self.lazy_ty(c.lhs, l2, gamma, d)?;
+                self.lazy_ty(c.rhs, r2, gamma, d)?;
+                self.under_ty(c.motive, m2, gamma, 1, d)?;
+                self.under_tm(c.case_l, cl2, gamma, 1, d)?;
+                self.under_tm(c.case_r, cr2, gamma, 1, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::ElimW {
-                    shape_level: a1,
-                    pos_level: a2,
-                    motive_level: a3,
-                    shape,
-                    pos,
-                    motive,
-                    step,
-                    ..
-                },
+                Elim::ElimW(ew),
                 Term::ElimW {
                     shape_level: b1,
                     pos_level: b2,
@@ -941,17 +923,17 @@ impl<'a, 'v> Agree<'a, 'v> {
                     scrut,
                 },
             ) => {
-                self.lev(a1, b1, "elim_W shape level")?;
-                self.lev(a2, b2, "elim_W pos level")?;
-                self.lev(a3, b3, "elim_W motive level")?;
-                self.lazy_ty(shape, s2, gamma, d)?;
-                self.under_ty(pos, p2, gamma, 1, d)?;
-                self.under_ty(motive, m2, gamma, 1, d)?;
-                self.under_tm(step, st2, gamma, 3, d)?;
+                self.lev(&ew.shape_level, b1, "elim_W shape level")?;
+                self.lev(&ew.pos_level, b2, "elim_W pos level")?;
+                self.lev(&ew.motive_level, b3, "elim_W motive level")?;
+                self.lazy_ty(ew.shape, s2, gamma, d)?;
+                self.under_ty(ew.pos, p2, gamma, 1, d)?;
+                self.under_ty(ew.motive, m2, gamma, 1, d)?;
+                self.under_tm(ew.step, st2, gamma, 3, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::ElimWf { level: a1, motive_level: a2, shape, arity, motive, step, .. },
+                Elim::ElimWf(ewf),
                 Term::ElimWf {
                     level: b1,
                     motive_level: b2,
@@ -962,23 +944,23 @@ impl<'a, 'v> Agree<'a, 'v> {
                     scrut,
                 },
             ) => {
-                self.lev(a1, b1, "elim_Wf level")?;
-                self.lev(a2, b2, "elim_Wf motive level")?;
-                self.lazy_ty(shape, s2, gamma, d)?;
-                self.under_tm(arity, n2, gamma, 1, d)?;
-                self.under_ty(motive, m2, gamma, 1, d)?;
-                self.under_tm(step, st2, gamma, 3, d)?;
+                self.lev(&ewf.level, b1, "elim_Wf level")?;
+                self.lev(&ewf.motive_level, b2, "elim_Wf motive level")?;
+                self.lazy_ty(ewf.shape, s2, gamma, d)?;
+                self.under_tm(ewf.arity, n2, gamma, 1, d)?;
+                self.under_ty(ewf.motive, m2, gamma, 1, d)?;
+                self.under_tm(ewf.step, st2, gamma, 3, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::ElimIWf { sig, motive_level: a3, motive, step, index, .. },
+                Elim::ElimIWf(eiwf),
                 Term::ElimIWf { sig: sig2, motive_level: b3, motive: m2, step: st2, index: i2, scrut },
             ) => {
-                self.iwf_sig(sig, sig2, gamma, d)?;
-                self.lev(a3, b3, "elim_IWf motive level")?;
-                self.under_ty(motive, m2, gamma, 2, d)?;
-                self.under_tm(step, st2, gamma, 3, d)?;
-                self.lazy_tm(index, i2, gamma, d)?;
+                self.iwf_sig(&eiwf.sig, sig2, gamma, d)?;
+                self.lev(&eiwf.motive_level, b3, "elim_IWf motive level")?;
+                self.under_ty(eiwf.motive, m2, gamma, 2, d)?;
+                self.under_tm(eiwf.step, st2, gamma, 3, d)?;
+                self.lazy_tm(eiwf.index, i2, gamma, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (Elim::Out { sig, index }, Term::Out { sig: sig2, index: i2, scrut }) => {
@@ -987,7 +969,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::J { ty_level: a1, motive_level: a2, ty, lhs, motive, case, rhs },
+                Elim::J(j),
                 Term::J {
                     ty_level: b1,
                     motive_level: b2,
@@ -999,17 +981,17 @@ impl<'a, 'v> Agree<'a, 'v> {
                     proof,
                 },
             ) => {
-                self.lev(a1, b1, "J type level")?;
-                self.lev(a2, b2, "J motive level")?;
-                self.lazy_ty(ty, t2, gamma, d)?;
-                self.lazy_tm(lhs, l2, gamma, d)?;
-                self.under_ty(motive, m2, gamma, 2, d)?;
-                self.lazy_tm(case, c2, gamma, d)?;
-                self.lazy_tm(rhs, r2, gamma, d)?;
+                self.lev(&j.ty_level, b1, "J type level")?;
+                self.lev(&j.motive_level, b2, "J motive level")?;
+                self.lazy_ty(j.ty, t2, gamma, d)?;
+                self.lazy_tm(j.lhs, l2, gamma, d)?;
+                self.under_ty(j.motive, m2, gamma, 2, d)?;
+                self.lazy_tm(j.case, c2, gamma, d)?;
+                self.lazy_tm(j.rhs, r2, gamma, d)?;
                 self.ne(&prefix, proof, gamma, depth)
             }
             (
-                Elim::LetBoxTy { motive_level: a1, code_level: a2, ctx: ca, motive, .. },
+                Elim::LetBoxTy(lb),
                 Term::LetBoxTy {
                     motive_level: b1,
                     code_level: b2,
@@ -1019,23 +1001,16 @@ impl<'a, 'v> Agree<'a, 'v> {
                     ..
                 },
             ) => {
-                self.lev(a1, b1, "letbox motive level")?;
-                self.lev(a2, b2, "letbox code level")?;
-                if ca != cb {
+                self.lev(&lb.motive_level, b1, "letbox motive level")?;
+                self.lev(&lb.code_level, b2, "letbox code level")?;
+                if &lb.ctx != cb {
                     return bad("letbox context");
                 }
-                self.under_ty(motive, m2, gamma, 1, d)?;
+                self.under_ty(lb.motive, m2, gamma, 1, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::LetBoxTm {
-                    motive_level: a1,
-                    code_level: a2,
-                    ctx: ca,
-                    ty: ta,
-                    motive,
-                    ..
-                },
+                Elim::LetBoxTm(lb),
                 Term::LetBoxTm {
                     motive_level: b1,
                     code_level: b2,
@@ -1046,24 +1021,16 @@ impl<'a, 'v> Agree<'a, 'v> {
                     ..
                 },
             ) => {
-                self.lev(a1, b1, "letbox motive level")?;
-                self.lev(a2, b2, "letbox code level")?;
-                if ca != cb || ta != tb {
+                self.lev(&lb.motive_level, b1, "letbox motive level")?;
+                self.lev(&lb.code_level, b2, "letbox code level")?;
+                if &lb.ctx != cb || &lb.ty != tb {
                     return bad("letbox context/type");
                 }
-                self.under_ty(motive, m2, gamma, 1, d)?;
+                self.under_ty(lb.motive, m2, gamma, 1, d)?;
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::ElimCodeTy {
-                    ty_motive_level: a1,
-                    tm_motive_level: a2,
-                    motives: ma,
-                    branches: ba,
-                    code_level: a3,
-                    ctx: ca,
-                    ..
-                },
+                Elim::ElimCodeTy(ec),
                 Term::ElimCodeTy {
                     ty_motive_level: b1,
                     tm_motive_level: b2,
@@ -1074,26 +1041,17 @@ impl<'a, 'v> Agree<'a, 'v> {
                     scrut,
                 },
             ) => {
-                self.lev(a1, b1, "elim^Typ ty motive level")?;
-                self.lev(a2, b2, "elim^Typ tm motive level")?;
-                self.lev(a3, b3, "elim^Typ code level")?;
-                let _ = (ma, mb, ba, bb); // see the note above `head`
-                if ca != cb {
+                self.lev(&ec.ty_motive_level, b1, "elim^Typ ty motive level")?;
+                self.lev(&ec.tm_motive_level, b2, "elim^Typ tm motive level")?;
+                self.lev(&ec.code_level, b3, "elim^Typ code level")?;
+                let _ = (&ec.motives, mb, &ec.branches, bb); // see the note above `head`
+                if &ec.ctx != cb {
                     return bad("elim^Typ context");
                 }
                 self.ne(&prefix, scrut, gamma, depth)
             }
             (
-                Elim::ElimCodeTm {
-                    ty_motive_level: a1,
-                    tm_motive_level: a2,
-                    motives: ma,
-                    branches: ba,
-                    code_level: a3,
-                    ctx: ca,
-                    ty: ta,
-                    ..
-                },
+                Elim::ElimCodeTm(ec),
                 Term::ElimCodeTm {
                     ty_motive_level: b1,
                     tm_motive_level: b2,
@@ -1105,11 +1063,11 @@ impl<'a, 'v> Agree<'a, 'v> {
                     scrut,
                 },
             ) => {
-                self.lev(a1, b1, "elim^Trm ty motive level")?;
-                self.lev(a2, b2, "elim^Trm tm motive level")?;
-                self.lev(a3, b3, "elim^Trm code level")?;
-                let _ = (ma, mb, ba, bb); // see the note above `head`
-                if ca != cb || ta != tb {
+                self.lev(&ec.ty_motive_level, b1, "elim^Trm ty motive level")?;
+                self.lev(&ec.tm_motive_level, b2, "elim^Trm tm motive level")?;
+                self.lev(&ec.code_level, b3, "elim^Trm code level")?;
+                let _ = (&ec.motives, mb, &ec.branches, bb); // see the note above `head`
+                if &ec.ctx != cb || &ec.ty != tb {
                     return bad("elim^Trm context/annotation");
                 }
                 self.ne(&prefix, scrut, gamma, depth)

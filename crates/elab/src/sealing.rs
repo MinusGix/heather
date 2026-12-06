@@ -200,8 +200,8 @@ impl<'v> Family<'_, '_, 'v> {
             VTy::Unit { .. } | VTy::Empty { .. } => true,
             VTy::Neutral(VNeTy::El { level, tm }) => {
                 let Val::Neutral(n) = &**tm else { return false };
-                let Some(Elim::Case { case_l, case_r, .. }) = n.spine.last() else { return false };
-                [*case_l, *case_r].into_iter().all(|arm| {
+                let Some(Elim::Case(c)) = n.spine.last() else { return false };
+                [c.case_l, c.case_r].into_iter().all(|arm| {
                     let x = self.arena.tm(TmClo::val(self.arena.val(Val::var(self.arena, heather_kernel::term::LocalLevel::fresh(depth)))));
                     let Ok(code) = self.ev.apply(arm, &[x]) else { return false };
                     let at = self.arena.ty_el(level.clone(), self.arena.tm(TmClo::val(code)));

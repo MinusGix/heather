@@ -497,6 +497,14 @@ pub struct ValueArena<'v> {
     types: Region<TyClo<'v>>,
     sig_anns: Region<SigAnn<'v>>,
     sum_anns: Region<SumAnn<'v>>,
+    pi_anns: Region<PiAnn<'v>>,
+    elim_nats: Region<ElimNatElim<'v>>,
+    elim_squashes: Region<ElimSquashElim<'v>>,
+    elim_cases: Region<CaseElim<'v>>,
+    elim_ws: Region<ElimWElim<'v>>,
+    elim_wfs: Region<ElimWfElim<'v>>,
+    elim_iwfs: Region<ElimIWfElim<'v>>,
+    elim_js: Region<JElim<'v>>,
 }
 
 /// One of a [`ValueArena`]'s typed regions: a `typed_arena::Arena` made at
@@ -1012,6 +1020,14 @@ impl<'v> ValueArena<'v> {
             types: Region::new(),
             sig_anns: Region::new(),
             sum_anns: Region::new(),
+            pi_anns: Region::new(),
+            elim_nats: Region::new(),
+            elim_squashes: Region::new(),
+            elim_cases: Region::new(),
+            elim_ws: Region::new(),
+            elim_wfs: Region::new(),
+            elim_iwfs: Region::new(),
+            elim_js: Region::new(),
         }
     }
 
@@ -1052,6 +1068,14 @@ impl<'v> ValueArena<'v> {
                 types: Region::new(),
                 sig_anns: Region::new(),
                 sum_anns: Region::new(),
+                pi_anns: Region::new(),
+                elim_nats: Region::new(),
+                elim_squashes: Region::new(),
+                elim_cases: Region::new(),
+                elim_ws: Region::new(),
+                elim_wfs: Region::new(),
+                elim_iwfs: Region::new(),
+                elim_js: Region::new(),
             }
         }
         #[cfg(not(feature = "value-metrics"))]
@@ -1267,6 +1291,47 @@ impl<'v> ValueArena<'v> {
     #[inline]
     pub fn sum_ann(&'v self, ann: SumAnn<'v>) -> &'v SumAnn<'v> {
         self.sum_anns.alloc(&self.tally, ann)
+    }
+
+    /// A Π annotation for an annotated application elimination, born in this region.
+    #[inline]
+    pub fn pi_ann(&'v self, ann: PiAnn<'v>) -> &'v PiAnn<'v> {
+        self.pi_anns.alloc(&self.tally, ann)
+    }
+
+    #[inline]
+    pub fn elim_nat(&'v self, e: ElimNatElim<'v>) -> Elim<'v> {
+        Elim::ElimNat(self.elim_nats.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_squash(&'v self, e: ElimSquashElim<'v>) -> Elim<'v> {
+        Elim::ElimSquash(self.elim_squashes.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_case(&'v self, e: CaseElim<'v>) -> Elim<'v> {
+        Elim::Case(self.elim_cases.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_w(&'v self, e: ElimWElim<'v>) -> Elim<'v> {
+        Elim::ElimW(self.elim_ws.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_wf(&'v self, e: ElimWfElim<'v>) -> Elim<'v> {
+        Elim::ElimWf(self.elim_wfs.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_iwf(&'v self, e: ElimIWfElim<'v>) -> Elim<'v> {
+        Elim::ElimIWf(self.elim_iwfs.alloc(&self.tally, e))
+    }
+
+    #[inline]
+    pub fn elim_j(&'v self, e: JElim<'v>) -> Elim<'v> {
+        Elim::J(self.elim_js.alloc(&self.tally, e))
     }
 
     #[inline]
@@ -1759,10 +1824,55 @@ pub enum VTail {
 /// pointwise when the neutral is built — because a `δ` of unforced syntax is
 /// the defect class reintroduced by the domain (design §3.4, the subtlest
 /// correctness point in it).
+///
+/// Stored behind `Option<Box<...>>` so the overwhelming majority of global
+/// references (empty tail, empty terms) occupy one null word (8 B) with zero
+/// heap allocation, shrinking `Head` from 40 B -> 16 B and `VNeutral` from
+/// 56 B -> 32 B.
 #[derive(Clone)]
-pub struct VSubst<'v> {
-    pub tail: VTail,
-    pub terms: Vec<&'v Val<'v>>,
+pub struct VSubst<'v>(Option<Box<VSubstData<'v>>>);
+
+#[derive(Clone)]
+struct VSubstData<'v> {
+    tail: VTail,
+    terms: Vec<&'v Val<'v>>,
+}
+
+impl<'v> VSubst<'v> {
+    #[inline]
+    pub fn empty() -> Self {
+        Self(None)
+    }
+
+    #[inline]
+    pub fn new(tail: VTail, terms: Vec<&'v Val<'v>>) -> Self {
+        if tail == VTail::Empty && terms.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Box::new(VSubstData { tail, terms })))
+        }
+    }
+
+    #[inline]
+    pub fn tail(&self) -> VTail {
+        match &self.0 {
+            None => VTail::Empty,
+            Some(d) => d.tail,
+        }
+    }
+
+    #[inline]
+    pub fn terms(&self) -> &[&'v Val<'v>] {
+        match &self.0 {
+            None => &[],
+            Some(d) => &d.terms,
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 impl VTail {
@@ -2595,6 +2705,121 @@ pub struct PiAnn<'v> {
     pub cod: &'v TyClo<'v>,
 }
 
+#[derive(Clone)]
+pub struct ElimNatElim<'v> {
+    pub level: Level,
+    pub motive: &'v TyClo<'v>,
+    pub base: &'v TmClo<'v>,
+    pub step: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimSquashElim<'v> {
+    pub src_level: Level,
+    pub dst_level: Level,
+    pub src_ty: &'v TyClo<'v>,
+    pub motive: &'v TyClo<'v>,
+    pub case: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct CaseElim<'v> {
+    pub lhs_level: Level,
+    pub rhs_level: Level,
+    pub motive_level: Level,
+    pub lhs: &'v TyClo<'v>,
+    pub rhs: &'v TyClo<'v>,
+    pub motive: &'v TyClo<'v>,
+    pub case_l: &'v TmClo<'v>,
+    pub case_r: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimWElim<'v> {
+    pub shape_level: Level,
+    pub pos_level: Level,
+    pub motive_level: Level,
+    pub shape: &'v TyClo<'v>,
+    pub pos: &'v TyClo<'v>,
+    pub motive: &'v TyClo<'v>,
+    pub step: &'v TmClo<'v>,
+    pub env: Env<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimWfElim<'v> {
+    pub level: Level,
+    pub motive_level: Level,
+    pub shape: &'v TyClo<'v>,
+    pub arity: &'v TmClo<'v>,
+    pub motive: &'v TyClo<'v>,
+    pub step: &'v TmClo<'v>,
+    pub env: Env<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimIWfElim<'v> {
+    pub sig: Rc<VIWfSig<'v>>,
+    pub motive_level: Level,
+    pub motive: &'v TyClo<'v>,
+    pub step: &'v TmClo<'v>,
+    pub index: &'v TmClo<'v>,
+    pub env: Env<'v>,
+}
+
+#[derive(Clone)]
+pub struct JElim<'v> {
+    pub ty_level: Level,
+    pub motive_level: Level,
+    pub ty: &'v TyClo<'v>,
+    pub lhs: &'v TmClo<'v>,
+    pub motive: &'v TyClo<'v>,
+    pub case: &'v TmClo<'v>,
+    pub rhs: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct LetBoxTyElim<'v> {
+    pub motive_level: Level,
+    pub code_level: Level,
+    pub ctx: LocalCtx,
+    pub motive: &'v TyClo<'v>,
+    pub body: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct LetBoxTmElim<'v> {
+    pub motive_level: Level,
+    pub code_level: Level,
+    pub ctx: LocalCtx,
+    pub ty: Rc<Type>,
+    pub motive: &'v TyClo<'v>,
+    pub body: &'v TmClo<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimCodeTyElim<'v> {
+    pub ty_motive_level: Level,
+    pub tm_motive_level: Level,
+    pub motives: Rc<Motives>,
+    pub branches: Rc<Branches>,
+    pub code_level: Level,
+    pub ctx: LocalCtx,
+    pub env: Env<'v>,
+}
+
+#[derive(Clone)]
+pub struct ElimCodeTmElim<'v> {
+    pub ty_motive_level: Level,
+    pub tm_motive_level: Level,
+    pub motives: Rc<Motives>,
+    pub branches: Rc<Branches>,
+    pub code_level: Level,
+    pub ctx: LocalCtx,
+    pub ty: Rc<Type>,
+    pub env: Env<'v>,
+}
+
 /// One elimination of a neutral spine, with the eliminator's annotations
 /// evaluated (or held as closures) exactly as the corresponding [`Term`]
 /// carries them. Conversion compares them where required; for application it
@@ -2604,13 +2829,17 @@ pub struct PiAnn<'v> {
 /// The four forms whose β needs to rebuild *syntax* (`ElimW`, `ElimWf`, and
 /// the two code recursors) carry the environment they were built in; the
 /// others reach everything they need through their closures.
+///
+/// Kept at 24 bytes (so `ElimNode` is 32 B and `Eval`'s elimination stack
+/// copies 24 B per frame instead of 72 B) by keeping large eliminators behind
+/// arena pointers (`&'v ...`) or `Box` for meta-only forms.
 #[derive(Clone)]
 pub enum Elim<'v> {
     App {
-        ann: Option<PiAnn<'v>>,
+        ann: Option<&'v PiAnn<'v>>,
         arg: &'v TmClo<'v>,
     },
-    UApp { levels: Vec<Level> },
+    UApp { levels: Box<[Level]> },
     /// The argument is a local context, syntax by construction.
     CtxApp { ctx: LocalCtx },
     /// The argument is a type in the binding's Δ — a *different* local scope
@@ -2620,14 +2849,9 @@ pub enum Elim<'v> {
     /// annotation at all (design §2.1). The only reader is the neutral
     /// view's `levels`, which is `Option` because the syntax domain has
     /// nothing to put there either.
-    Fst { ann: Option<SigAnn<'v>> },
-    Snd { ann: Option<SigAnn<'v>> },
-    ElimNat {
-        level: Level,
-        motive: &'v TyClo<'v>,
-        base: &'v TmClo<'v>,
-        step: &'v TmClo<'v>,
-    },
+    Fst { ann: Option<&'v SigAnn<'v>> },
+    Snd { ann: Option<&'v SigAnn<'v>> },
+    ElimNat(&'v ElimNatElim<'v>),
     ElimEmpty {
         level: Level,
         scrut_level: Level,
@@ -2638,105 +2862,28 @@ pub enum Elim<'v> {
         scrut_level: Level,
         motive: &'v TyClo<'v>,
     },
-    ElimSquash {
-        src_level: Level,
-        dst_level: Level,
-        src_ty: &'v TyClo<'v>,
-        motive: &'v TyClo<'v>,
-        case: &'v TmClo<'v>,
-    },
+    ElimSquash(&'v ElimSquashElim<'v>),
     /// `unsquash_empty^l(·)` — no closure: the result type is `Empty^l`.
     UnsquashEmpty {
         level: Level,
     },
-    Case {
-        lhs_level: Level,
-        rhs_level: Level,
-        motive_level: Level,
-        lhs: &'v TyClo<'v>,
-        rhs: &'v TyClo<'v>,
-        motive: &'v TyClo<'v>,
-        case_l: &'v TmClo<'v>,
-        case_r: &'v TmClo<'v>,
-    },
-    ElimW {
-        shape_level: Level,
-        pos_level: Level,
-        motive_level: Level,
-        shape: &'v TyClo<'v>,
-        pos: &'v TyClo<'v>,
-        motive: &'v TyClo<'v>,
-        step: &'v TmClo<'v>,
-        env: Env<'v>,
-    },
-    ElimWf {
-        level: Level,
-        motive_level: Level,
-        shape: &'v TyClo<'v>,
-        arity: &'v TmClo<'v>,
-        motive: &'v TyClo<'v>,
-        step: &'v TmClo<'v>,
-        env: Env<'v>,
-    },
+    Case(&'v CaseElim<'v>),
+    ElimW(&'v ElimWElim<'v>),
+    ElimWf(&'v ElimWfElim<'v>),
     /// The signature's closures as [`VTy::IWf`]'s; `motive` has two pending
     /// binders (`j, z`), `step` three. Its β rebuilds syntax
     /// (`term::iwf_ih`), so it carries its environment as `ElimWf` does.
-    ElimIWf {
-        sig: Rc<VIWfSig<'v>>,
-        motive_level: Level,
-        motive: &'v TyClo<'v>,
-        step: &'v TmClo<'v>,
-        index: &'v TmClo<'v>,
-        env: Env<'v>,
-    },
+    ElimIWf(&'v ElimIWfElim<'v>),
     /// `out` at index `index`: neutral on a neutral tree, β on a
     /// [`Val::Corec`].
     Out { sig: Rc<VMSig<'v>>, index: &'v TmClo<'v> },
-    J {
-        ty_level: Level,
-        motive_level: Level,
-        ty: &'v TyClo<'v>,
-        lhs: &'v TmClo<'v>,
-        motive: &'v TyClo<'v>,
-        case: &'v TmClo<'v>,
-        rhs: &'v TmClo<'v>,
-    },
-    LetBoxTy {
-        motive_level: Level,
-        code_level: Level,
-        ctx: LocalCtx,
-        motive: &'v TyClo<'v>,
-        body: &'v TmClo<'v>,
-    },
-    LetBoxTm {
-        motive_level: Level,
-        code_level: Level,
-        ctx: LocalCtx,
-        ty: Rc<Type>,
-        motive: &'v TyClo<'v>,
-        body: &'v TmClo<'v>,
-    },
-    ElimCodeTy {
-        ty_motive_level: Level,
-        tm_motive_level: Level,
-        motives: Rc<Motives>,
-        branches: Rc<Branches>,
-        code_level: Level,
-        ctx: LocalCtx,
-        env: Env<'v>,
-    },
+    J(&'v JElim<'v>),
+    LetBoxTy(Box<LetBoxTyElim<'v>>),
+    LetBoxTm(Box<LetBoxTmElim<'v>>),
+    ElimCodeTy(Box<ElimCodeTyElim<'v>>),
     /// `ty` is the recursor's type annotation, **already in WHNF** and
     /// scoped in Δ (ch. 06 fixes the type-then-term reduction order).
-    ElimCodeTm {
-        ty_motive_level: Level,
-        tm_motive_level: Level,
-        motives: Rc<Motives>,
-        branches: Rc<Branches>,
-        code_level: Level,
-        ctx: LocalCtx,
-        ty: Rc<Type>,
-        env: Env<'v>,
-    },
+    ElimCodeTm(Box<ElimCodeTmElim<'v>>),
 }
 
 impl Elim<'_> {
@@ -2830,8 +2977,8 @@ impl fmt::Debug for TyClo<'_> {
 impl fmt::Debug for VSubst<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         node(f, |f| {
-            write!(f, "^{:?}[", self.tail)?;
-            for (i, t) in self.terms.iter().enumerate() {
+            write!(f, "^{:?}[", self.tail())?;
+            for (i, t) in self.terms().iter().enumerate() {
                 if i > 0 {
                     f.write_str(", ")?;
                 }
@@ -3001,7 +3148,10 @@ impl fmt::Debug for Val<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Elim, ElimSpine, Env, EnvNode, TmClo, TyClo, VTy, Val, ValueArena, ValueMetrics};
+    use super::{
+        Elim, ElimNode, ElimSpine, Env, EnvNode, Head, TmClo, TyClo, VNeTy, VNeutral, VSubst, VTy,
+        Val, ValueArena, ValueMetrics,
+    };
     use crate::rc::Rc;
 
     #[test]
@@ -3009,6 +3159,10 @@ mod tests {
     fn hot_value_handles_stay_four_words_or_smaller() {
         assert_eq!(std::mem::size_of::<Env<'_>>(), 16);
         assert_eq!(std::mem::size_of::<EnvNode<'_>>(), 16);
+        assert_eq!(std::mem::size_of::<VSubst<'_>>(), 8);
+        assert_eq!(std::mem::size_of::<Head<'_>>(), 16);
+        assert_eq!(std::mem::size_of::<VNeTy<'_>>(), 16);
+        assert_eq!(std::mem::size_of::<VNeutral<'_>>(), 32);
         assert_eq!(std::mem::size_of::<TmClo<'_>>(), 40);
         assert_eq!(std::mem::size_of::<TyClo<'_>>(), 40);
         // The bitvector run (`docs/kernel/native-bitvector-values-design.md` §11.1)
@@ -3021,7 +3175,8 @@ mod tests {
         // pointer (`VIWfSig`) instead of growing every one. A `Level` is
         // four bytes (`crates/kernel/src/level.rs`).
         assert_eq!(std::mem::size_of::<VTy<'_>>(), 40);
-        assert_eq!(std::mem::size_of::<Elim<'_>>(), 72);
+        assert_eq!(std::mem::size_of::<Elim<'_>>(), 24);
+        assert_eq!(std::mem::size_of::<ElimNode<'_>>(), 32);
     }
 
     #[test]
@@ -3039,7 +3194,7 @@ mod tests {
         let arena = ValueArena::new();
         let mut spine = ElimSpine::empty();
         for _ in 0..100_000 {
-            spine = arena.elim(spine, Elim::UApp { levels: Vec::new() });
+            spine = arena.elim(spine, Elim::UApp { levels: Box::new([]) });
         }
         assert_eq!(spine.iter_rev().count(), 100_000);
         for _ in 0..100_000 {

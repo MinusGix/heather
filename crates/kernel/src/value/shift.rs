@@ -30,8 +30,10 @@ use crate::level::Level;
 use crate::term::{Branches, LocalCtx, Motives, Term, Type};
 
 use super::{
-    BitTy, Elim, Env, Head, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VCorec,
-    VIWfSig, VMSig, VNeTy, VNeutral, VSubst, VTmIWf, VTmM, VTy, Val, ValueArena,
+    BitTy, CaseElim, Elim, ElimCodeTmElim, ElimCodeTyElim, ElimIWfElim, ElimNatElim,
+    ElimSquashElim, ElimWElim, ElimWfElim, Env, Head, JElim, LetBoxTmElim, LetBoxTyElim, PairAnn,
+    PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VCorec, VIWfSig, VMSig, VNeTy, VNeutral,
+    VSubst, VTmIWf, VTmM, VTy, Val, ValueArena,
 };
 
 /// How far to weaken: `univs` new universe variables, `globals` new global
@@ -88,13 +90,8 @@ fn m_sig<'v>(sig: &VMSig<'v>, o: Outer<'v>) -> Rc<VMSig<'v>> {
     })
 }
 
-fn sig_ann<'v>(a: &Option<SigAnn<'v>>, o: Outer<'v>) -> Option<SigAnn<'v>> {
-    a.as_ref().map(|a| SigAnn {
-        fst_level: level(&a.fst_level, o),
-        snd_level: level(&a.snd_level, o),
-        fst_ty: ty_clo(a.fst_ty, o),
-        snd_ty: ty_clo(a.snd_ty, o),
-    })
+fn sig_ann<'v>(a: &Option<&'v SigAnn<'v>>, o: Outer<'v>) -> Option<&'v SigAnn<'v>> {
+    a.map(|a| shift_sig_ann(a, o))
 }
 
 fn shift_sig_ann<'v>(a: &'v SigAnn<'v>, o: Outer<'v>) -> &'v SigAnn<'v> {
@@ -253,10 +250,13 @@ pub fn reenv_tm<'v>(c: &'v TmClo<'v>, o: Outer<'v>) -> &'v TmClo<'v> {
 }
 
 fn vsubst<'v>(d: &VSubst<'v>, o: Outer<'v>) -> VSubst<'v> {
-    VSubst {
-        tail: d.tail,
-        terms: d.terms.iter().map(|t| val(t, o)).collect(),
+    if d.is_empty() {
+        return VSubst::empty();
     }
+    VSubst::new(
+        d.tail(),
+        d.terms().iter().map(|t| val(t, o)).collect(),
+    )
 }
 
 fn head<'v>(h: &Head<'v>, o: Outer<'v>) -> Head<'v> {
@@ -278,27 +278,27 @@ fn head<'v>(h: &Head<'v>, o: Outer<'v>) -> Head<'v> {
 fn elimination<'v>(e: &Elim<'v>, o: Outer<'v>) -> Elim<'v> {
     match e {
         Elim::App { ann, arg } => Elim::App {
-            ann: ann.as_ref().map(|a| PiAnn {
+            ann: ann.map(|a| o.arena.pi_ann(PiAnn {
                 dom_level: level(&a.dom_level, o),
                 cod_level: level(&a.cod_level, o),
                 dom: ty_clo(a.dom, o),
                 cod: ty_clo(a.cod, o),
-            }),
+            })),
             arg: tm_clo(arg, o),
         },
         Elim::UApp { levels } => Elim::UApp {
-            levels: levels.iter().map(|l| level(l, o)).collect(),
+            levels: levels.iter().map(|l| level(l, o)).collect::<Vec<_>>().into_boxed_slice(),
         },
         Elim::CtxApp { ctx } => Elim::CtxApp { ctx: ctx_syn(ctx, o) },
         Elim::TyApp { arg } => Elim::TyApp { arg: ty_syn(arg, o) },
         Elim::Fst { ann } => Elim::Fst { ann: sig_ann(ann, o) },
         Elim::Snd { ann } => Elim::Snd { ann: sig_ann(ann, o) },
-        Elim::ElimNat { level: l, motive, base, step } => Elim::ElimNat {
-            level: level(l, o),
-            motive: ty_clo(motive, o),
-            base: tm_clo(base, o),
-            step: tm_clo(step, o),
-        },
+        Elim::ElimNat(en) => o.arena.elim_nat(ElimNatElim {
+            level: level(&en.level, o),
+            motive: ty_clo(en.motive, o),
+            base: tm_clo(en.base, o),
+            step: tm_clo(en.step, o),
+        }),
         Elim::ElimEmpty { level: l, scrut_level, motive } => Elim::ElimEmpty {
             level: level(l, o),
             scrut_level: level(scrut_level, o),
@@ -309,141 +309,100 @@ fn elimination<'v>(e: &Elim<'v>, o: Outer<'v>) -> Elim<'v> {
             scrut_level: level(scrut_level, o),
             motive: ty_clo(motive, o),
         },
-        Elim::ElimSquash { src_level, dst_level, src_ty, motive, case } => {
-            Elim::ElimSquash {
-                src_level: level(src_level, o),
-                dst_level: level(dst_level, o),
-                src_ty: ty_clo(src_ty, o),
-                motive: ty_clo(motive, o),
-                case: tm_clo(case, o),
-            }
-        }
+        Elim::ElimSquash(es) => o.arena.elim_squash(ElimSquashElim {
+            src_level: level(&es.src_level, o),
+            dst_level: level(&es.dst_level, o),
+            src_ty: ty_clo(es.src_ty, o),
+            motive: ty_clo(es.motive, o),
+            case: tm_clo(es.case, o),
+        }),
         Elim::UnsquashEmpty { level: l } => Elim::UnsquashEmpty { level: level(l, o) },
-        Elim::Case {
-            lhs_level,
-            rhs_level,
-            motive_level,
-            lhs,
-            rhs,
-            motive,
-            case_l,
-            case_r,
-        } => Elim::Case {
-            lhs_level: level(lhs_level, o),
-            rhs_level: level(rhs_level, o),
-            motive_level: level(motive_level, o),
-            lhs: ty_clo(lhs, o),
-            rhs: ty_clo(rhs, o),
-            motive: ty_clo(motive, o),
-            case_l: tm_clo(case_l, o),
-            case_r: tm_clo(case_r, o),
-        },
-        Elim::ElimW {
-            shape_level,
-            pos_level,
-            motive_level,
-            shape,
-            pos,
-            motive,
-            step,
-            env: e,
-        } => Elim::ElimW {
-            shape_level: level(shape_level, o),
-            pos_level: level(pos_level, o),
-            motive_level: level(motive_level, o),
-            shape: ty_clo(shape, o),
-            pos: ty_clo(pos, o),
-            motive: ty_clo(motive, o),
-            step: tm_clo(step, o),
-            env: env(e, o),
-        },
-        Elim::ElimWf { level: l, motive_level, shape, arity, motive, step, env: e } => {
-            Elim::ElimWf {
-                level: level(l, o),
-                motive_level: level(motive_level, o),
-                shape: ty_clo(shape, o),
-                arity: tm_clo(arity, o),
-                motive: ty_clo(motive, o),
-                step: tm_clo(step, o),
-                env: env(e, o),
-            }
-        }
-        Elim::ElimIWf { sig, motive_level, motive, step, index, env: e } => Elim::ElimIWf {
-            sig: iwf_sig(sig, o),
-            motive_level: level(motive_level, o),
-            motive: ty_clo(motive, o),
-            step: tm_clo(step, o),
-            index: tm_clo(index, o),
-            env: env(e, o),
-        },
+        Elim::Case(c) => o.arena.elim_case(CaseElim {
+            lhs_level: level(&c.lhs_level, o),
+            rhs_level: level(&c.rhs_level, o),
+            motive_level: level(&c.motive_level, o),
+            lhs: ty_clo(c.lhs, o),
+            rhs: ty_clo(c.rhs, o),
+            motive: ty_clo(c.motive, o),
+            case_l: tm_clo(c.case_l, o),
+            case_r: tm_clo(c.case_r, o),
+        }),
+        Elim::ElimW(ew) => o.arena.elim_w(ElimWElim {
+            shape_level: level(&ew.shape_level, o),
+            pos_level: level(&ew.pos_level, o),
+            motive_level: level(&ew.motive_level, o),
+            shape: ty_clo(ew.shape, o),
+            pos: ty_clo(ew.pos, o),
+            motive: ty_clo(ew.motive, o),
+            step: tm_clo(ew.step, o),
+            env: env(&ew.env, o),
+        }),
+        Elim::ElimWf(ewf) => o.arena.elim_wf(ElimWfElim {
+            level: level(&ewf.level, o),
+            motive_level: level(&ewf.motive_level, o),
+            shape: ty_clo(ewf.shape, o),
+            arity: tm_clo(ewf.arity, o),
+            motive: ty_clo(ewf.motive, o),
+            step: tm_clo(ewf.step, o),
+            env: env(&ewf.env, o),
+        }),
+        Elim::ElimIWf(eiwf) => o.arena.elim_iwf(ElimIWfElim {
+            sig: iwf_sig(&eiwf.sig, o),
+            motive_level: level(&eiwf.motive_level, o),
+            motive: ty_clo(eiwf.motive, o),
+            step: tm_clo(eiwf.step, o),
+            index: tm_clo(eiwf.index, o),
+            env: env(&eiwf.env, o),
+        }),
         Elim::Out { sig, index } => Elim::Out { sig: m_sig(sig, o), index: tm_clo(index, o) },
-        Elim::J { ty_level, motive_level, ty, lhs, motive, case, rhs } => Elim::J {
-            ty_level: level(ty_level, o),
-            motive_level: level(motive_level, o),
-            ty: ty_clo(ty, o),
-            lhs: tm_clo(lhs, o),
-            motive: ty_clo(motive, o),
-            case: tm_clo(case, o),
-            rhs: tm_clo(rhs, o),
-        },
-        Elim::LetBoxTy { motive_level, code_level, ctx, motive, body } => Elim::LetBoxTy {
-            motive_level: level(motive_level, o),
-            code_level: level(code_level, o),
-            ctx: ctx_syn(ctx, o),
-            motive: ty_clo(motive, o),
-            body: tm_clo(body, o),
-        },
-        Elim::LetBoxTm { motive_level, code_level, ctx, ty, motive, body } => {
-            Elim::LetBoxTm {
-                motive_level: level(motive_level, o),
-                code_level: level(code_level, o),
-                ctx: ctx_syn(ctx, o),
-                ty: ty_syn(ty, o),
-                motive: ty_clo(motive, o),
-                body: tm_clo(body, o),
-            }
-        }
-        Elim::ElimCodeTy {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            env: e,
-        } => {
-            let (m, b) = tables(motives, branches, o);
-            Elim::ElimCodeTy {
-                ty_motive_level: level(ty_motive_level, o),
-                tm_motive_level: level(tm_motive_level, o),
+        Elim::J(j) => o.arena.elim_j(JElim {
+            ty_level: level(&j.ty_level, o),
+            motive_level: level(&j.motive_level, o),
+            ty: ty_clo(j.ty, o),
+            lhs: tm_clo(j.lhs, o),
+            motive: ty_clo(j.motive, o),
+            case: tm_clo(j.case, o),
+            rhs: tm_clo(j.rhs, o),
+        }),
+        Elim::LetBoxTy(lb) => Elim::LetBoxTy(Box::new(LetBoxTyElim {
+            motive_level: level(&lb.motive_level, o),
+            code_level: level(&lb.code_level, o),
+            ctx: ctx_syn(&lb.ctx, o),
+            motive: ty_clo(lb.motive, o),
+            body: tm_clo(lb.body, o),
+        })),
+        Elim::LetBoxTm(lb) => Elim::LetBoxTm(Box::new(LetBoxTmElim {
+            motive_level: level(&lb.motive_level, o),
+            code_level: level(&lb.code_level, o),
+            ctx: ctx_syn(&lb.ctx, o),
+            ty: ty_syn(&lb.ty, o),
+            motive: ty_clo(lb.motive, o),
+            body: tm_clo(lb.body, o),
+        })),
+        Elim::ElimCodeTy(ec) => {
+            let (m, b) = tables(&ec.motives, &ec.branches, o);
+            Elim::ElimCodeTy(Box::new(ElimCodeTyElim {
+                ty_motive_level: level(&ec.ty_motive_level, o),
+                tm_motive_level: level(&ec.tm_motive_level, o),
                 motives: m,
                 branches: b,
-                code_level: level(code_level, o),
-                ctx: ctx_syn(ctx, o),
-                env: env(e, o),
-            }
+                code_level: level(&ec.code_level, o),
+                ctx: ctx_syn(&ec.ctx, o),
+                env: env(&ec.env, o),
+            }))
         }
-        Elim::ElimCodeTm {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            ty,
-            env: e,
-        } => {
-            let (m, b) = tables(motives, branches, o);
-            Elim::ElimCodeTm {
-                ty_motive_level: level(ty_motive_level, o),
-                tm_motive_level: level(tm_motive_level, o),
+        Elim::ElimCodeTm(ec) => {
+            let (m, b) = tables(&ec.motives, &ec.branches, o);
+            Elim::ElimCodeTm(Box::new(ElimCodeTmElim {
+                ty_motive_level: level(&ec.ty_motive_level, o),
+                tm_motive_level: level(&ec.tm_motive_level, o),
                 motives: m,
                 branches: b,
-                code_level: level(code_level, o),
-                ctx: ctx_syn(ctx, o),
-                ty: ty_syn(ty, o),
-                env: env(e, o),
-            }
+                code_level: level(&ec.code_level, o),
+                ctx: ctx_syn(&ec.ctx, o),
+                ty: ty_syn(&ec.ty, o),
+                env: env(&ec.env, o),
+            }))
         }
     }
 }

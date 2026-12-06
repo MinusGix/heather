@@ -290,8 +290,8 @@ impl<'a, 'v> Eval<'a, 'v> {
             elims.push(match elim {
                 Elim::Fst { .. } => ReadElim::Proj(Proj::Fst),
                 Elim::Snd { .. } => ReadElim::Proj(Proj::Snd),
-                Elim::ElimNat { base, step, .. } => {
-                    let (base, step) = (*base, *step);
+                Elim::ElimNat(en) => {
+                    let (base, step) = (en.base, en.step);
                     let class = self.classify_step(step)?;
                     let FoldClass::Affine { tree, uniform } = &*class else { return Ok(None) };
                     let b = self.force(base)?;
@@ -542,7 +542,8 @@ impl<'a, 'v> Eval<'a, 'v> {
             // `(q, r)`, innermost fold first.
             let mut acc: (Increment, Increment) = (Some(ContextProgram::run((), ONE)), None);
             for elim in rest {
-                let Elim::ElimNat { base, step: inner, .. } = elim else { return Ok(None) };
+                let Elim::ElimNat(en) = elim else { return Ok(None) };
+                let (base, inner) = (en.base, en.step);
                 let class = self.classify_step(inner)?;
                 let FoldClass::Affine { tree: AffineTree::Leaf { inc, path }, uniform: true } =
                     &*class
@@ -818,12 +819,12 @@ impl<'a, 'v> Eval<'a, 'v> {
     fn dummy_app(&self, arg: &'v TmClo<'v>) -> Elim<'v> {
         let nat = self.arena.ty(TyClo::new(Env::empty(), Rc::new(Type::Nat)));
         Elim::App {
-            ann: Some(PiAnn {
+            ann: Some(self.arena.pi_ann(PiAnn {
                 dom_level: Level::Zero,
                 cod_level: Level::Zero,
                 dom: nat,
                 cod: nat,
-            }),
+            })),
             arg,
         }
     }
@@ -1031,14 +1032,13 @@ impl<'a, 'v> Eval<'a, 'v> {
             let VTy::Sigma { fst_level, snd_level, fst, snd } = &*w else { return Ok(None) };
             let (fst_level, snd_level, fst_ty, snd_ty) =
                 (fst_level.clone(), snd_level.clone(), *fst, *snd);
-            let fst_elim = Elim::Fst {
-                ann: Some(SigAnn {
-                    fst_level: fst_level.clone(),
-                    snd_level: snd_level.clone(),
-                    fst_ty,
-                    snd_ty,
-                }),
-            };
+            let sig = Some(self.arena.sig_ann(SigAnn {
+                fst_level,
+                snd_level,
+                fst_ty,
+                snd_ty,
+            }));
+            let fst_elim = Elim::Fst { ann: sig };
             let next_ty = match step {
                 Proj::Fst => fst_ty,
                 Proj::Snd => {
@@ -1049,9 +1049,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             };
             let elim = match step {
                 Proj::Fst => fst_elim,
-                Proj::Snd => Elim::Snd {
-                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
-                },
+                Proj::Snd => Elim::Snd { ann: sig },
             };
             cur = self.arena.tm(TmClo::elim(cur, self.arena.elim_cell(elim)));
             ty = next_ty;
@@ -1292,9 +1290,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         tail: &'v TmClo<'v>,
         e: &Elim<'v>,
     ) -> Res<Option<Work<'v>>> {
-        let Elim::ElimNat { motive, step, .. } = e else {
+        let Elim::ElimNat(en) = e else {
             unreachable!("fold_transduce is given a Nat eliminator")
         };
+        let (motive, step) = (en.motive, en.step);
         // A fold whose motive is written `Nat` has no vector to read and
         // none to produce, whatever its step does: it is an ordinary `Nat`
         // fold that `probe.rs` has just declined, and the memo lookup below
@@ -1348,10 +1347,10 @@ impl<'a, 'v> Eval<'a, 'v> {
         // read back. Take the ordinary outer step and replay the
         // applications on its result: exactly the path this value stood in
         // for, and the one a fold that never classified takes.
-        let Elim::ElimNat { step, .. } = &*elim else {
+        let Elim::ElimNat(en) = &*elim else {
             unreachable!("a waiting fold stores a Nat eliminator")
         };
-        let step = *step;
+        let step = en.step;
         let pred = Val::nat_run_pred(self.arena, &program, tail);
         let ih = self.arena.tm(TmClo::elim(pred, elim));
         for app in collected.iter().rev() {
@@ -1374,8 +1373,8 @@ impl<'a, 'v> Eval<'a, 'v> {
         class: &Rc<Transducer>,
         apps: &[&'v Elim<'v>],
     ) -> Res<Option<Work<'v>>> {
-        let Elim::ElimNat { motive, .. } = e else { unreachable!() };
-        let motive = *motive;
+        let Elim::ElimNat(en) = e else { unreachable!() };
+        let motive = en.motive;
         // -- how many bits this run holds, and what is left over
         let cap = u64::from(BIT_RUN_WIDTH_CAP);
         let (width, residual) = match ContextProgram::repetition_count_up_to(program, cap) {
@@ -1558,7 +1557,8 @@ impl<'a, 'v> Eval<'a, 'v> {
                 }
                 ArgMode::Carried => carried_end.unwrap_or(args[j]),
             };
-            residual_apps.push(self.arena.elim_cell(Elim::App { ann: Some(PiAnn { dom_level, cod_level, dom, cod }), arg }));
+            let ann = Some(self.arena.pi_ann(PiAnn { dom_level, cod_level, dom, cod }));
+            residual_apps.push(self.arena.elim_cell(Elim::App { ann, arg }));
             cur = self.apply_ty(cod, &[arg])?;
             cur = self.delta_whnf_ty(cur)?;
         }
@@ -2160,12 +2160,12 @@ mod tests {
         args: &[Rc<Term>],
     ) -> &'v Val<'v> {
         let mut ev = Eval::new(FUEL, Defs::opaque(), CtxBase::Nil, arena);
-        let elim = Elim::ElimNat {
+        let elim = arena.elim_nat(crate::value::ElimNatElim {
             level: Level::Zero,
             motive: arena.ty(TyClo::new(Env::empty(), motive_ty)),
             base: arena.tm(TmClo::syn(Env::empty(), base)),
             step: arena.tm(TmClo::syn(Env::empty(), step)),
-        };
+        });
         let zero = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let scrut = arena.val(match std::num::NonZeroU64::new(width) {
             None => Val::Zero,
@@ -2175,12 +2175,12 @@ mod tests {
         for arg in args {
             let a = arena.tm(TmClo::syn(Env::empty(), Rc::clone(arg)));
             let app = Elim::App {
-                ann: Some(PiAnn {
+                ann: Some(arena.pi_ann(PiAnn {
                     dom_level: Level::Zero,
                     cod_level: Level::Zero,
                     dom: dummy_ty(arena),
                     cod: dummy_ty(arena),
-                }),
+                })),
                 arg: a,
             };
             v = ev.elim(v, app).expect("fuel");
