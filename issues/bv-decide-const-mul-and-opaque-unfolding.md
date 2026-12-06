@@ -1,6 +1,6 @@
 ---
 title: bv_decide: constant-multiplier shift-and-add, opaque unfolding guard, and BitVec mux/alias shapes
-status: open
+status: closed
 labels: [bitvec,solver,tactics,perf]
 area: tactics
 created: 2026-12-06
@@ -42,3 +42,14 @@ four concrete `bv_decide` scaling and completeness gaps (complementing
   manual abstraction of `swiss_hash`.
 - `if c { a } else { b }` at `BitVec(n)` and simple `BitVec` predicate aliases
   are handled directly by `bv_decide`.
+
+## Log
+
+- 2026-12-06: Landed all four parts (`docs/tactics/bv-decide-design.md`, "Multiplication by a constant" through "Shared words"):
+
+  1. `Circ::mul_words` puts a constant operand on the row side, and `Circ::mul_row` skips a row whose multiplier bit is constant false (`Circ::multiplier_makes` proves both branches). Gates for one 64-bit multiply, excluding inputs: broadcast `0x0101010101010101` goes from 7,224 to 1,981, and Fibonacci `0x9e3779b97f4a7c15` goes from 13,047 to 9,796; a variable × variable multiply is 19,909. The cost model counts only the set constant bits (`bv_mul_bits`). `(b & 0xff) * 0x0101… = splat_or(b)` now decides, and `swar_splat_mul_eq_or` is `by bv_decide()`.
+  2. `bv_decide_tiers` tries three readings in order: helper calls as opaque word atoms, then one level opened, then the plain reading. A `Satisfiable` opaque reading falls through to the next tier instead of reporting a counterexample. `(swiss_hash(k) & 0x7f) < 0x80` decides directly; `low7_lt_80` and `low7_mask_ff` are gone.
+  3. When the plain reading is over budget, a reading with `share` makes each opened call and each repeated memo hit a def atom: its equation is one hypothesis, and the bridge discharges it by `same`. The finding is in [[bv-decide-shared-subcircuits]].
+  4. A statement head that is not a recognized proposition is unfolded, with a whnf fallback (`bv_alias`). `IsCtrlMask`-style aliases decide as goals and as hypotheses. `if` at `BitVec(n)` decides through the existing `SIte` reading and split (tests `pick_word`, `mux_mask`, `mux_halves`, `mux_inline`). The bitwise-mux circuit itself is deferred: it needs Boolean term atoms with read-back lemmas, which is noted under Open in the design doc.
+
+  Remaining limit: a full Fibonacci-multiply blast still passes the gate but exceeds kernel fuel when checked (29,390 clauses; the piece obligation needs 3.4× the budget). That is [[bv-decide-literal-cost]] territory.
