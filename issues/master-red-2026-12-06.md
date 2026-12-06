@@ -1,0 +1,43 @@
+---
+title: Master red 2026-12-06 — library.rs every_library_module_checks
+status: open
+labels: [testing, sentinel]
+area: infrastructure
+created: 2026-12-06
+updated: 2026-12-06
+---
+
+Nightly sentinel on master `4abdc7f37` (Merge pull request #936).
+
+Suite line: `== suite: 4310 passed, 1 failed, 3 ignored ==` in 1531 s (fresh box, exact images).
+(An earlier run of the same head, whose bisect was cut off by the background time limit, read `== suite: 4329 passed, 1 failed, 3 ignored ==`; same single failure.)
+
+## Failing targets
+
+- `crates/cli/tests/library.rs` (`every_library_module_checks`)
+
+Failure from `target/sentinel/suite.log`:
+
+```
+build: real_log_tests (failed):
+error: this declaration is refused, but not as `expect-error: this has type `exp(log_rat(1, omega)) ≈ 1`, but `exp(log_rat(1, omega)) ≈ 2` is expected here` says; the refusal was:
+44:5: the kernel rejected `exp_log_one_wrong`: OutOfFuel. Deciding whether this, of type `(x: Nat) -> Exists<…>(λ (y: Nat) => (z: Nat) -> y <= z -> abs(at(exp(log_rat(1, omega)), z) - at(1, z)) <= inv_succ(x))`, has the type `(x: Nat) -> Exists<…>(λ (y: Nat) => (z: Nat) -> y <= z -> abs(at(exp(log_rat(1, omega)), z) - at(2, z)) <= inv_succ(x))` expected here, which differs at `1` against `2`; with 8 times the budget the kernel computes both sides and finds them different: the claim is false
+  --> lib/_tests/std/analysis/real/real_log_tests.hthr:44:5
+   |
+44 |     CReal::exp_log_rat(1, omega)
+lib/_tests/std/analysis/real/real_log_tests.hthr: 1 error
+```
+
+## Bisect
+
+First failing commit since the last green run (c20d70183960), per `target/sentinel/report.md`:
+
+- `crates/cli/tests/library.rs`: 97c0357a9 perf(kernel): iterate AffineTree directly in Numeral arithmetic with O(leaves) cycle-skipping (5.9x on exp_one_64)
+
+That commit entered master through the merge of PR #926 (`4ca9a1963`, the earliest merge on the first-parent ancestry path containing it); the commit itself has no PR number in its subject.
+
+The report also notes: relocation audit from c20d70183960 failed to run a library check (`target/sentinel/relocation-audit/check.log`: `module `bool` is in two search directories … remove one copy or drop one `-L``).
+
+## Assessment
+
+One cause: a single failing target with a single failing test file (`real_log_tests.hthr`), and the bisect names one commit. The log shows the `expect-error` declaration hit `OutOfFuel` (refusal text differs from the expected message) rather than the expected mismatch; I have not investigated why beyond that.
