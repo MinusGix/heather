@@ -1640,9 +1640,40 @@ pub(crate) fn nat_term_source(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Resu
             ));
         }
     }
-    elab.spell_term_source(cx, tm)
-        .or_else(|| elab.spell_term_source_aliased(cx, tm))
-        .ok_or_else(|| format!("Omega could not spell a natural expression: `{}` has no source spelling here; bind it with a `let` it can be named by", elab.display_rough_term(cx, tm, &[])))
+    if let Some(s) = elab.spell_term_source(cx, tm).or_else(|| elab.spell_term_source_aliased(cx, tm)) {
+        return Ok(s);
+    }
+    // A term no source names, left by instantiating a motive at an arm
+    // (`match Inl(le) { Inl(_) => 1, … }`, `if True { f(k) } else { 0 }`):
+    // the `case` on a constructor is its arm, spelled as that, and a closed
+    // numeral is that numeral, whatever produced it
+    // (issues/omega-reduced-literal-spelling.md). Only the redex is
+    // contracted: a weak head would unfold the calls the arm makes, which
+    // `omega` reads as atoms. The certificate is checked as any other, so a
+    // spelling the kernel does not convert to the term is refused there.
+    if let Some(arm) = case_on_constructor(cx, tm) {
+        return nat_term_source(elab, cx, &arm);
+    }
+    if let Some(n) = elab.goal_oracle().nat_value(&cx.gamma, tm, ATOM_COMPUTATION_STEPS)
+    {
+        return Ok(n.to_string());
+    }
+    Err(format!("Omega could not spell a natural expression: `{}` has no source spelling here; bind it with a `let` it can be named by", elab.display_rough_term(cx, tm, &[])))
+}
+
+/// `case inl(v) { l => a, r => b }` contracted to `a[v]` (and `inr` to `b`),
+/// as often as the result is another such `case`: what a `match`'s motive
+/// leaves at an arm once its scrutinee is the arm's constructor.
+fn case_on_constructor(cx: &Cx, tm: &Rc<Term>) -> Option<Rc<Term>> {
+    let mut tm = Rc::clone(tm);
+    let mut contracted = false;
+    while let Term::Case { case_l, case_r, scrut, .. } = &*tm {
+        let Some((left, val)) = crate::spelling::inj_of(scrut) else { break };
+        let body = if left { case_l } else { case_r };
+        tm = Rc::new(body.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(val))));
+        contracted = true;
+    }
+    contracted.then_some(tm)
 }
 
 /// The arithmetic a projection out of a value computes to
@@ -4173,10 +4204,19 @@ fn split_connective(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<O
                 Some(GoalConnective::Or(..)) => {
                     (format!("omega::not_or_elim_false({name}, {a} {b} ⊢ {branch})"), "omega::not_or_elim_false")
                 }
-                Some(GoalConnective::And(left, _)) => {
+                Some(GoalConnective::And(left, right)) => {
                     let Some(em) = excluded_middle(elab, cx, &left, 0)? else { continue };
+                    // Each branch's assumption typed where its conjunct
+                    // spells, so neither of the lemma's implicits rests on
+                    // reading `{name}`'s type back through `¬`, `∧` and the
+                    // definitions around them
+                    // (issues/omega-not-and-and-bv-omega-induct-shadow.md).
+                    let typed = |binder: &str, side: &Type| match elab.spell_type_source(cx, side) {
+                        Some(spelled) => format!("({binder}: ¬({spelled}))"),
+                        None => binder.to_string(),
+                    };
                     (
-                        format!("omega::not_and_elim_false({em}, {name}, {a} ⊢ {branch}, {b} ⊢ {branch})"),
+                        format!("omega::not_and_elim_false({em}, {name}, {} ⊢ {branch}, {} ⊢ {branch})", typed(&a, &left), typed(&b, &right)),
                         "omega::not_and_elim_false",
                     )
                 }
