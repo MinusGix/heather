@@ -1,0 +1,232 @@
+// Composable data structure API typeclasses over `When<T, P>` and squashed
+// preconditions (docs/library/data-structures-api-design.md).
+//
+// Layer 0 — Orthogonal read/measurement atoms:
+//   - `HasKey<C, K>`: membership predicate `Has(c, k) : Type`.
+//   - `Len<C>`: logical cardinality `len(c) : Nat` (1-param: dispatches `c.len()`).
+//   - `Cap<C>` extends `Len<C>`: fixed capacity `cap(c)` with `len(c) <= cap(c)`
+//     (1-param: dispatches `c.cap()`).
+//   - `Lookup<C, K, V>` extends `HasKey<C, K>`: associative lookup returning
+//     `When<V, Has(c, k)>` (test is the work).
+//   - `SeqRead<C, V>` extends `Len<C>`: random-access read taking `∥i < len(c)∥`
+//     (test is separate from the read).
+//
+// Layer 1 — Orthogonal capabilities via plain `extends` (Heather's `extends`
+// flattens and deduplicates diamonds automatically and auto-fills parent fields
+// from canonical parent instances):
+//   - `HasEmpty<C, K>` extends `HasKey<C, K>` (factored out so fixed-capacity /
+//     read-only structures never have to fake a parameterless `empty`).
+//   - `Clear<C, K>` extends `HasKey<C, K>`.
+//   - `MapSet<C, K, V>` extends `Lookup<C, K, V>`.
+//   - `MapSetBounded<C, K, V>` extends `Lookup<C, K, V>, Cap<C>`.
+//   - `MapRemove<C, K, V>` extends `Lookup<C, K, V>`.
+//   - `Map<C, K, V>` extends `MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K>`.
+//   - `SetInsertBounded<C, K>` extends `HasKey<C, K>, Cap<C>`.
+//   - `SetRemove<C, K>` extends `HasKey<C, K>`.
+//   - `SeqPush<C, V>` extends `SeqRead<C, V>`.
+//   - `SeqPushBounded<C, V>` extends `SeqRead<C, V>, Cap<C>`.
+//   - `SeqPut<C, V>` extends `SeqRead<C, V>`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import when;
+import solver_laws;
+
+// ---------------------------------------------------------------------------
+// Layer 0: Read-only core classes
+
+class HasKey<C, K> {
+    Has: C → K → Type,
+}
+
+class Len<C> {
+    len: C → Nat,
+}
+
+class Cap<C> extends Len<C> {
+    cap: C → Nat,
+    len_le_cap: (c: C) → len(c) <= cap(c),
+}
+
+class Lookup<C, K, V> extends HasKey<C, K> {
+    at: (c: C) → (k: K) → When<V, Has(c, k)>,
+}
+
+class SeqRead<C, V> extends Len<C> {
+    seq_at: (c: C) → (i: Nat) → ∥i < len(c)∥ → V,
+}
+
+// Generic helper with `:= known` default over any `SeqRead`.
+fn seq_get<C, V>(c: C, i: Nat, R: SeqRead<C, V> := infer, inside: ∥i < R.len(c)∥ := known) → V {
+    R.seq_at(c, i, inside)
+}
+
+// ---------------------------------------------------------------------------
+// Layer 1: Construction, mutation, and boundedness (plain `extends`)
+
+class HasEmpty<C, K> extends HasKey<C, K> {
+    empty: C,
+    not_has_empty: (k: K) → ¬Has(empty, k),
+}
+
+class Clear<C, K> extends HasKey<C, K> {
+    clear: C → C,
+    not_has_clear: (c: C) → (k: K) → ¬Has(clear(c), k),
+}
+
+class MapSet<C, K, V> extends Lookup<C, K, V> {
+    set: C → K → V → C,
+    has_set_same: (m: C) → (k: K) → (v: V) → Has(set(m, k, v), k),
+    has_set_other: (m: C) → (k, k2: K) → (v: V) → k2 ≠ k → (Has(set(m, k, v), k2) ↔ Has(m, k2)),
+    get_set_same: (m: C) → (k: K) → (v: V) → (h: ∥Has(set(m, k, v), k)∥) →
+        at(set(m, k, v), k).val(holds := h) = v,
+    get_set_other: (m: C) → (k, k2: K) → (v: V) → (ne: k2 ≠ k) →
+        (h1: ∥Has(set(m, k, v), k2)∥) → (h2: ∥Has(m, k2)∥) →
+        at(set(m, k, v), k2).val(holds := h1) = at(m, k2).val(holds := h2),
+}
+
+class MapSetBounded<C, K, V> extends Lookup<C, K, V>, Cap<C> {
+    set: (m: C) → (k: K) → (v: V) → ∥Has(m, k) ∨ len(m) < cap(m)∥ → C,
+    has_set_same: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        Has(set(m, k, v, room), k),
+    has_set_other: (m: C) → (k, k2: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        k2 ≠ k → (Has(set(m, k, v, room), k2) ↔ Has(m, k2)),
+    get_set_same: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        (h: ∥Has(set(m, k, v, room), k)∥) →
+        at(set(m, k, v, room), k).val(holds := h) = v,
+    get_set_other: (m: C) → (k, k2: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        (ne: k2 ≠ k) → (h1: ∥Has(set(m, k, v, room), k2)∥) → (h2: ∥Has(m, k2)∥) →
+        at(set(m, k, v, room), k2).val(holds := h1) = at(m, k2).val(holds := h2),
+    cap_set: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        cap(set(m, k, v, room)) = cap(m),
+    len_set_fresh: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        ¬Has(m, k) → len(set(m, k, v, room)) = len(m) + 1,
+    len_set_upd: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
+        Has(m, k) → len(set(m, k, v, room)) = len(m),
+}
+
+class MapRemove<C, K, V> extends Lookup<C, K, V> {
+    remove: C → K → C,
+    not_has_remove_same: (m: C) → (k: K) → ¬Has(remove(m, k), k),
+    has_remove_other: (m: C) → (k, k2: K) → k2 ≠ k → (Has(remove(m, k), k2) ↔ Has(m, k2)),
+    get_remove_other: (m: C) → (k, k2: K) → (ne: k2 ≠ k) →
+        (h1: ∥Has(remove(m, k), k2)∥) → (h2: ∥Has(m, k2)∥) →
+        at(remove(m, k), k2).val(holds := h1) = at(m, k2).val(holds := h2),
+}
+
+// Combined dynamic map bundle (`Lookup` and `HasKey` shared once by diamond flattening).
+class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K> {}
+
+// Key-set mutation (for sets like Briggs–Torczon Sparse Set without a separate value).
+class SetInsertBounded<C, K> extends HasKey<C, K>, Cap<C> {
+    insert: (s: C) → (k: K) → ∥Has(s, k) ∨ len(s) < cap(s)∥ → C,
+    has_insert_same: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
+        Has(insert(s, k, room), k),
+    has_insert_other: (s: C) → (k, k2: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
+        k2 ≠ k → (Has(insert(s, k, room), k2) ↔ Has(s, k2)),
+    cap_insert: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
+        cap(insert(s, k, room)) = cap(s),
+    len_insert_fresh: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
+        ¬Has(s, k) → len(insert(s, k, room)) = len(s) + 1,
+    len_insert_dup: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
+        Has(s, k) → len(insert(s, k, room)) = len(s),
+}
+
+class SetRemove<C, K> extends HasKey<C, K> {
+    remove: C → K → C,
+    not_has_remove_same: (s: C) → (k: K) → ¬Has(remove(s, k), k),
+    has_remove_other: (s: C) → (k, k2: K) → k2 ≠ k → (Has(remove(s, k), k2) ↔ Has(s, k2)),
+}
+
+class SeqPush<C, V> extends SeqRead<C, V> {
+    push: C → V → C,
+    len_push: (c: C) → (v: V) → len(push(c, v)) = len(c) + 1,
+    at_push_last: (c: C) → (v: V) → (h: ∥len(c) < len(push(c, v))∥) →
+        seq_at(push(c, v), len(c), h) = v,
+    at_push_prior: (c: C) → (v: V) → (i: Nat) → (h1: ∥i < len(push(c, v))∥) → (h2: ∥i < len(c)∥) →
+        seq_at(push(c, v), i, h1) = seq_at(c, i, h2),
+}
+
+class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> {
+    push: (c: C) → (v: V) → ∥len(c) < cap(c)∥ → C,
+    len_push: (c: C) → (v: V) → (room: ∥len(c) < cap(c)∥) →
+        len(push(c, v, room)) = len(c) + 1,
+    cap_push: (c: C) → (v: V) → (room: ∥len(c) < cap(c)∥) →
+        cap(push(c, v, room)) = cap(c),
+    at_push_last: (c: C) → (v: V) → (room: ∥len(c) < cap(c)∥) →
+        (h: ∥len(c) < len(push(c, v, room))∥) →
+        seq_at(push(c, v, room), len(c), h) = v,
+    at_push_prior: (c: C) → (v: V) → (room: ∥len(c) < cap(c)∥) →
+        (i: Nat) → (h1: ∥i < len(push(c, v, room))∥) → (h2: ∥i < len(c)∥) →
+        seq_at(push(c, v, room), i, h1) = seq_at(c, i, h2),
+}
+
+class SeqPut<C, V> extends SeqRead<C, V> {
+    put: (c: C) → (i: Nat) → (v: V) → ∥i < len(c)∥ → C,
+    len_put: (c: C) → (i: Nat) → (v: V) → (inside: ∥i < len(c)∥) →
+        len(put(c, i, v, inside)) = len(c),
+    at_put_same: (c: C) → (i: Nat) → (v: V) → (inside: ∥i < len(c)∥) →
+        (h: ∥i < len(put(c, i, v, inside))∥) →
+        seq_at(put(c, i, v, inside), i, h) = v,
+    at_put_other: (c: C) → (i, j: Nat) → (v: V) → (inside: ∥i < len(c)∥) →
+        (ne: j ≠ i) → (h1: ∥j < len(put(c, i, v, inside))∥) → (h2: ∥j < len(c)∥) →
+        seq_at(put(c, i, v, inside), j, h1) = seq_at(c, j, h2),
+}
+
+// ---------------------------------------------------------------------------
+// Derived generic operations & theorems over ANY implementing structure
+
+// Generic lookup-with-fallback built directly on `Lookup<C, K, V>` + `When`.
+fn lookup_or<C, K, V>(m: C, k: K, fallback: V, L: Lookup<C, K, V> := infer) → V {
+    L.at(m, k).unwrap_or(fallback)
+}
+
+// Generic two-key update: works on ANY `MapSet<C, K, V>` without passing functions.
+fn set_two<C, K, V>(m: C, k1: K, v1: V, k2: K, v2: V, M: MapSet<C, K, V> := infer) → C {
+    M.set(M.set(m, k1, v1), k2, v2)
+}
+
+theorem set_two_first<C, K, V>(m: C, k1, k2: K, v1, v2: V, ne: k1 ≠ k2,
+    M: MapSet<C, K, V> := infer, h: ∥M.Has(set_two(m, k1, v1, k2, v2, M := M), k1)∥):
+    M.at(set_two(m, k1, v1, k2, v2, M := M), k1).val(holds := h) = v1 {
+    let h1: ∥M.Has(M.set(m, k1, v1), k1)∥ = squash(M.has_set_same(m, k1, v1));
+    trans(M.get_set_other(M.set(m, k1, v1), k2, k1, v2, ne, h, h1), M.get_set_same(m, k1, v1, h1))
+}
+
+theorem MapSet::at_set_other_rw<C, K, V>(M: MapSet<C, K, V>, m: C, k, k2: K, v: V, ne: k2 ≠ k,
+    h1: ∥M.Has(M.set(m, k, v), k2)∥):
+    M.at(M.set(m, k, v), k2).val(holds := h1) =
+        M.at(m, k2).val(holds := squash_map(h1, (M.has_set_other(m, k, k2, v, ne)).mp)) {
+    M.get_set_other(m, k, k2, v, ne, h1, squash_map(h1, (M.has_set_other(m, k, k2, v, ne)).mp))
+}
+
+theorem MapRemove::at_remove_other_rw<C, K, V>(R: MapRemove<C, K, V>, m: C, k, k2: K, ne: k2 ≠ k,
+    h1: ∥R.Has(R.remove(m, k), k2)∥):
+    R.at(R.remove(m, k), k2).val(holds := h1) =
+        R.at(m, k2).val(holds := squash_map(h1, (R.has_remove_other(m, k, k2, ne)).mp)) {
+    R.get_remove_other(m, k, k2, ne, h1, squash_map(h1, (R.has_remove_other(m, k, k2, ne)).mp))
+}
+
+// ---------------------------------------------------------------------------
+// Primitive `List<V>` instances (`list.hthr` sits below `when`/`solver_laws` in the DAG).
+
+instance<V> Len<List<V>> {
+    len := List::len,
+}
+
+instance<V> SeqRead<List<V>, V> {
+    len := List::len,
+    seq_at := List::at_squashed,
+}
+
+instance<V> SeqPush<List<V>, V> {
+    len := List::len,
+    seq_at := List::at_squashed,
+    push := λ xs v => xs ++ [v],
+    len_push := λ xs v => xs.len_append([v]),
+    at_push_last := λ xs v h => List::at_squashed_snoc_last(xs, v, h),
+    at_push_prior := λ xs v i h1 h2 => List::at_squashed_append_left(xs, [v], i, h1, h2),
+}

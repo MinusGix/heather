@@ -1,0 +1,33 @@
+// `owned fn`s taking erased proof parameters, compiled to native code by
+// `heather compile-owned` (crates/cli/tests/native_owned.rs,
+// issues/owned-erased-proof-params.md): a bound stated as a parameter,
+// `∥i.toNat() < xs.len()∥` or a plain `i.toNat() < xs.len()`, has no layout,
+// so the compiled function takes no register for it, and each read or write
+// it bounds is a plain load or store with no length compare. The caller
+// owes the bound: the native entry trusts it as C's `get_unchecked` does.
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+
+// One element, its index bounded by the caller.
+owned fn get_unchecked(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len()∥) → u64 { xs.nth(i.toNat()).unwrap_or(0) }
+
+// A Briggs–Torczon sparse set's membership test: `x` is in the set when
+// its slot in `sparse` names a live position of `dense` holding `x`. The
+// caller bounds `x` by the universe (`sparse`'s length); the slot read back
+// is checked, as any word read from memory must be.
+owned fn sparse_member(dense: List<u64>, sparse: List<u64>, n: u64, x: u64, in_range: ∥x.toNat() < sparse.len()∥) → u64 {
+    let k = sparse.nth(x.toNat()).unwrap_or(0);
+    if k < n && k < dense.len_u64() { if dense[k] = x { 1 } else { 0 } } else { 0 }
+}
+
+// Two buffers written under one conjunction of bounds.
+owned fn swap_at(a: &mut List<u64>, b: &mut List<u64>, i: u64, h: ∥i.toNat() < a.len() ∧ i.toNat() < b.len()∥) {
+    let t = a.nth(i.toNat()).unwrap_or(0);
+    a[i.toNat()] := b.nth(i.toNat()).unwrap_or(0);
+    b[i.toNat()] := t;
+}

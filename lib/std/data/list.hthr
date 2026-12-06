@@ -1309,6 +1309,37 @@ theorem List::at_nth<A>(self xs: List<A>): (i: Nat) → (h: i < xs.len()) → xs
     }
 }
 
+// Squashed-bound read (`SeqRead` carrier): proof-irrelevant by definition.
+fn List::at_squashed<A>(self xs: List<A>) → (i: Nat) → ∥i < xs.len()∥ → A {
+    match xs {
+        Nil => λ _ q => false_elim(unsquash_empty(q)),
+        Cons(head, tail) => λ i => match i {
+            Zero => λ _ => head,
+            Succ(k) => λ q => tail.at_squashed(k, q),
+        },
+    }
+}
+
+theorem List::at_squashed_append_left<A>(xs, ys: List<A>):
+    (i: Nat) → (h1: ∥i < (xs ++ ys).len()∥) → (h2: ∥i < xs.len()∥) →
+    (xs ++ ys).at_squashed(i, h1) = xs.at_squashed(i, h2) {
+    match xs {
+        Nil => λ _ _ h2 => false_elim(unsquash_empty(h2)),
+        Cons(_, tail) => λ i => match i {
+            Zero => λ _ _ => refl,
+            Succ(k) => λ h1 h2 => List::at_squashed_append_left(tail, ys, k, h1, h2),
+        },
+    }
+}
+
+theorem List::at_squashed_snoc_last<A>(xs: List<A>, v: A):
+    (h: ∥xs.len() < (xs ++ [v]).len()∥) → (xs ++ [v]).at_squashed(xs.len(), h) = v {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(_, tail) => λ h => List::at_squashed_snoc_last(tail, v, h),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Membership through `map`, duplicate-freedom, Bool quantifiers and products:
 // what an enumeration of a finite type is made of (lib/std/data/fintype.hthr).

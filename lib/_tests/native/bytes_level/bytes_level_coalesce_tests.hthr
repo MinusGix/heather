@@ -1,0 +1,102 @@
+// Probes of the bytes level's code for copies and constants
+// (issues/bytes-level-passes.md, round 3): the planner's coalescing
+// (`plan_coalesced`, bytes_level_plan.hthr) and FunctionIR's immediates for a
+// known constant added or subtracted (`File::add_known`, `File::sub`,
+// function_ir_lower.hthr). Each program is planned, lowered and run two ways
+// as bytes_level_plan_tests runs them, and its code's length is compared with
+// a program's whose code is known.
+//
+// - A copy whose source is read no later costs no code: a routine answering
+//   a copy of its parameter is as long as one answering the parameter.
+// - A known zero added costs no code either (a reference offset by zero is
+//   lowered as this ADD), and is as long as the copy.
+// - A known constant subtracted is the ADD of its negation: `a - 1` is as
+//   long as `a + 1`, its constant folded, and `1 - a` folds its constant
+//   too (the left operand is moved into the destination). Control: `a & 1`
+//   keeps its constant in a register (`AND` reads its right operand from
+//   one), and `a - b` runs from two registers.
+// - A loop counting up by one writes its count in place: its pass is as
+//   long as the one whose next count is written straight into the state's
+//   register.
+import bytes_level::{run};
+import bytes_level_lower;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_plan_tests;
+import function_ir;
+import function_ir_lower;
+import x86_64_asm;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// The code's length in bytes, planned as `compile-owned` plans it.
+fn code_len(r: Routine) → Option<Nat> { Program([r]).lower_planned().map(λ (p: Prog) => prog_len(p)) }
+
+fn one_word(body: Body, result: Nat) → Routine { Routine([word_id(0)], body, [word_id(result)]) }
+
+fn two_words(body: Body, result: Nat) → Routine { Routine([word_id(0), word_id(1)], body, [word_id(result)]) }
+
+fn ident() → Routine { one_word(Leaf([]), 0) }
+
+fn copied() → Routine { one_word(Leaf([Compute(Move(64, 1, 0))]), 1) }
+
+fn add_zero() → Routine { one_word(Leaf([Compute(Const(64, 1, 0)), Compute(Add(64, 2, 0, 1))]), 2) }
+
+fn inc() → Routine { one_word(Leaf([Compute(Const(64, 1, 1)), Compute(Add(64, 2, 0, 1))]), 2) }
+
+fn dec() → Routine { one_word(Leaf([Compute(Const(64, 1, 1)), Compute(Sub(64, 2, 0, 1))]), 2) }
+
+fn sub_words() → Routine { two_words(Leaf([Compute(Sub(64, 2, 0, 1))]), 2) }
+
+fn one_less() → Routine { one_word(Leaf([Compute(Const(64, 1, 1)), Compute(Sub(64, 2, 1, 0))]), 2) }
+
+fn low_bit() → Routine { one_word(Leaf([Compute(Const(64, 1, 1)), Compute(BitAnd(64, 2, 0, 1))]), 2) }
+
+theorem ident_runs(): agrees(Program([ident()]), 0, [7]) = True { refl }
+theorem copied_runs(): agrees(Program([copied()]), 0, [7]) = True { refl }
+theorem add_zero_runs(): agrees(Program([add_zero()]), 0, [7]) = True { refl }
+theorem inc_runs(): agrees(Program([inc()]), 0, [7]) = True { refl }
+theorem dec_runs(): agrees(Program([dec()]), 0, [7]) = True { refl }
+theorem dec_wraps(): agrees(Program([dec()]), 0, [0]) = True { refl }
+theorem sub_words_runs(): agrees(Program([sub_words()]), 0, [9, 4]) = True { refl }
+theorem one_less_runs(): agrees(Program([one_less()]), 0, [0]) = True { refl }
+theorem low_bit_runs(): agrees(Program([low_bit()]), 0, [7]) = True { refl }
+
+// A copy and a zero added are no code.
+theorem copy_free(): code_len(copied()) = code_len(ident()) { refl }
+theorem add_zero_free(): code_len(add_zero()) = code_len(ident()) { refl }
+
+// A constant subtracted is an immediate, as one added is, and folded.
+theorem dec_as_inc(): code_len(dec()) = code_len(inc()) { refl }
+theorem dec_folds(): folds(Program([dec()])) = Some(1) { refl }
+theorem one_less_folds(): folds(Program([one_less()])) = Some(1) { refl }
+theorem low_bit_kept(): folds(Program([low_bit()])) = Some(0) { refl }
+
+// ---------------------------------------------------------------------------
+// A loop counting to its bound: the state (i, n), the pass `i + 1` then
+// the exit bit `n <= i + 1`; `counted` writes the next count through a copy
+// of the sum (as placement's copies into a pass's next ids do), `direct`
+// straight from the sum.
+
+fn copy_of(copy: Bool) → List<Instr> { match copy { True => [Compute(Move(64, 14, 13))], False => [] } }
+
+fn next_count(copy: Bool) → Nat { match copy { True => 14, False => 13 } }
+
+fn count_pass(copy: Bool) → Body {
+    Leaf([Compute(Const(64, 12, 1)), Compute(Add(64, 13, 10, 12))] ++ copy_of(copy) ++
+        [Compute(UnsignedLessThan(64, 15, next_count(copy), 11)), Compute(Const(1, 16, 1)), Compute(BitXor(1, 17, 15, 16))])
+}
+
+fn count_loop(copy: Bool) → Routine {
+    two_words(Loop([word_id(0), word_id(1)], [word_id(10), word_id(11)], count_pass(copy), 17, [word_id(next_count(copy)), word_id(11)],
+        [word_id(20), word_id(21)]), 20)
+}
+
+theorem counted_runs(): agrees(Program([count_loop(True)]), 0, [2, 9]) = True { refl }
+theorem direct_runs(): agrees(Program([count_loop(False)]), 0, [2, 9]) = True { refl }
+
+// The copy into the next id costs nothing: the sum is written in place.
+theorem counted_in_place(): code_len(count_loop(True)) = code_len(count_loop(False)) { refl }

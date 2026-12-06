@@ -170,7 +170,7 @@ impl Operators<'_> {
                         AppUnify(self).is_checking_only(cx, leaf)
                     }))
                     .find_map(|arg| {
-                        self.op_carrier_head(cx, std::slice::from_ref(arg), span)
+                        self.op_carrier_head(cx, sym, fixity, std::slice::from_ref(arg), span)
                             .filter(|h| self.designated(sym, fixity, &h.key).is_some())
                     })
                     .map(|h| (h, "the carrier of its first non-numeral operand"))
@@ -197,7 +197,7 @@ impl Operators<'_> {
                     .and_then(|t| self.expected_carrier_head(cx, t, span))
                     .map(|h| (h, Elaborator::FROM_EXPECTED))
             } else {
-                self.op_carrier_head(cx, args, span)
+                self.op_carrier_head(cx, sym, fixity, args, span)
                     .map(|h| (h, Elaborator::FROM_OPERAND))
             };
             if let Some((head, from)) = probed {
@@ -577,7 +577,7 @@ impl Operators<'_> {
     /// wrong term. Each probe is an [`Elaborator::probe`], so goals and
     /// diagnostics cannot leak from a failed candidate, including an indirect
     /// checking-only call.
-    fn op_carrier_head(&self, cx: &Cx, args: &[Expr], span: Span) -> Option<Carrier> {
+    fn op_carrier_head(&self, cx: &Cx, sym: &str, fixity: OpFixity, args: &[Expr], span: Span) -> Option<Carrier> {
         let mut carrier = None;
         // An operand that fails to infer only because a tactic in it (a
         // parameter's default search) wants a goal slot this attempt has not
@@ -600,12 +600,25 @@ impl Operators<'_> {
                 return true;
             }
             let Some(found) = self.probe(|| {
-                let Ok((_, ty, _)) = self.elab_infer(cx, leaf) else {
+                let Ok((_, ty, lvl)) = self.elab_infer(cx, leaf) else {
                     wanted = self.attempt.goal_arena.requested_base().max(wanted);
                     wanted_eqs.extend(self.attempt.match_eq_wanted.borrow().iter().copied());
                     return None;
                 };
-                Some(Carriers(self).carrier_of_ty(cx, &ty, span))
+                let carrier = Carriers(self).carrier_of_ty(cx, &ty, span);
+                // If the operand is `When<T, P>` and the operator has no
+                // designation on `When`, pick `T`'s carrier so Stage 5 coercion
+                // can unwrap `When<T, P>` to `T` via `known` (`m[k] + 1`).
+                let carrier = match carrier {
+                    Some(ref c) if self.designated(sym, fixity, &c.key).is_none() => {
+                        match crate::tested::Tested(self).value_type_of_when(cx, &ty, &lvl) {
+                            Some(inner) => Carriers(self).carrier_of_ty(cx, &inner, span).or(carrier),
+                            None => carrier,
+                        }
+                    }
+                    other => other,
+                };
+                Some(carrier)
             }) else {
                 self.attempt.goal_arena.request_base(wanted);
                 let mut kept = self.attempt.match_eq_wanted.borrow_mut();

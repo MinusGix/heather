@@ -1,5 +1,7 @@
 //! How fast the code our compiler emits runs, against Rust references:
-//! the linked SHA-256 and the linked scanner (`crates/linked`). Run through
+//! the linked SHA-256, the linked scanner, and the linked `owned fn` data
+//! structures over several workloads each (`data_structures.rs`;
+//! `crates/linked`). Run through
 //! `scripts/bench-native`, never bare `cargo bench` (the script builds both
 //! profiles and enters the caps); `docs/native/native-benchmarking.md` says how to
 //! read the table and when to re-record the snapshot.
@@ -7,17 +9,20 @@
 //! The binary has three modes, and the script drives them:
 //!
 //! - `time`: every timed case of this build, one TSV row each. Built twice,
-//!   at the release profile (opt-level 3) and the dev profile (opt-level 0),
-//!   so the Rust references are measured at both; the linked code is
-//!   assembly and the same in both.
+//!   at the release profile (opt-level 3) and the `bench-o0` profile
+//!   (opt-level 0), so the Rust references are measured at both; the linked
+//!   code is assembly and the same in both. `--ds-only` and `--ds-filter
+//!   <text>` take only the data-structure cases (or those whose id contains
+//!   the text).
 //! - `count <case>`: the work callgrind counts, nothing else.
-//! - `report`: the release binary's own times, the dev binary's (a file),
+//! - `report`: the release binary's own times, the `bench-o0` binary's (a file),
 //!   the instruction counts (callgrind over `count`), the compile times
 //!   (`heather compile-x86`), printed as one table; `--save` records it,
 //!   `--check` compares against the record.
 
 mod callgrind;
 mod compile;
+mod data_structures;
 mod mirror;
 mod report;
 mod textbook;
@@ -38,14 +43,14 @@ fn main() {
     let quick = args.iter().any(|a| a == "--quick");
     match args.first().map(String::as_str) {
         Some("time") => {
-            for row in time_all(quick) {
+            for row in time_all(quick, &Select::parse(&args)) {
                 println!("{}", row.tsv());
             }
         }
         Some("count") => count(args.get(1).map(String::as_str).unwrap_or(""), args.get(2).and_then(|n| n.parse().ok()).unwrap_or(200)),
         Some("report") => report::main(&args[1..]),
         _ => {
-            eprintln!("usage: scripts/bench-native [--quick] [--no-compile] [--no-count] [--save | --check]");
+            eprintln!("usage: scripts/bench-native [--quick] [--no-compile] [--no-count] [--data-structures | --ds <filter>] [--save | --check]");
             std::process::exit(2);
         }
     }
@@ -72,6 +77,8 @@ impl Timed {
         let unit = match f.next()? {
             "ns/block" => "ns/block",
             "MB/s" => "MB/s",
+            "ns/op" => "ns/op",
+            "ns/elem" => "ns/elem",
             _ => return None,
         };
         Some(Timed { case, min, median, unit })
@@ -215,9 +222,51 @@ fn lex_all(corpus: &[String]) -> usize {
     corpus.iter().map(|s| heather_syntax::lexer::lex_rust(s).map_or(0, |t| t.len())).sum()
 }
 
-fn time_all(quick: bool) -> Vec<Timed> {
-    check();
+/// Which cases a run takes: the SHA-256 and scanner cases (`core`), and the
+/// data-structure cases whose id contains `filter` (all with none).
+/// `--ds-only` drops the first, `--ds-filter <text>` narrows the second
+/// (and drops the first too: it is how one structure is iterated on).
+pub struct Select {
+    pub core: bool,
+    pub filter: Option<String>,
+}
+
+impl Select {
+    pub fn parse(args: &[String]) -> Select {
+        let filter = args.iter().position(|a| a == "--ds-filter").and_then(|i| args.get(i + 1)).cloned();
+        let core = !args.iter().any(|a| a == "--ds-only") && filter.is_none();
+        Select { core, filter }
+    }
+}
+
+fn time_all(quick: bool, select: &Select) -> Vec<Timed> {
     let mut rows = Vec::new();
+    if select.core {
+        time_core(quick, &mut rows);
+    }
+    time_data_structures(quick, select.filter.as_deref(), &mut rows);
+    rows
+}
+
+/// Every data-structure case selected, ns per unit, each run resetting the
+/// buffer from the workload's start (in the time of every implementation
+/// alike).
+fn time_data_structures(quick: bool, filter: Option<&str>, rows: &mut Vec<Timed>) {
+    let all = data_structures::generated();
+    data_structures::check(&all, filter);
+    for case in data_structures::cases(&all, filter) {
+        let w = case.workload;
+        let mut buffer = w.buffer.clone();
+        let (min, median) = ns_per_unit(w.units as f64, quick, || {
+            black_box(data_structures::ds_measured(case.imp.run, black_box(&mut buffer), &w.buffer, black_box(&w.ops)));
+        });
+        let unit = if case.structure.unit == "elem" { "ns/elem" } else { "ns/op" };
+        rows.push(Timed { case: case.id(), min, median, unit });
+    }
+}
+
+fn time_core(quick: bool, rows: &mut Vec<Timed>) {
+    check();
 
     let one = message(64);
     let block_array: [u8; 64] = one.as_slice().try_into().expect("a block");
@@ -261,15 +310,16 @@ fn time_all(quick: bool) -> Vec<Timed> {
     rows.push(bytes_case("scanner/lib/lexer", bytes, quick, || {
         black_box(lex_all(black_box(&corpus)));
     }));
-    rows
 }
 
 /// The work callgrind counts: `sha256-block` runs the linked compression
 /// `n` times over one context (callgrind collects inside `sha256_compress`);
 /// `scanner` and `lexer` read the corpus and cut it once, and `corpus` only
-/// reads it, so the difference is the cutting.
+/// reads it, so the difference is the cutting; `ds:<id>` runs that
+/// data-structure case once (`data_structures::count`).
 fn count(case: &str, n: u64) {
     match case {
+        id if id.starts_with("ds:") => data_structures::count(&id[3..]),
         "sha256-block" => {
             let one = message(64);
             let mut context = [0u8; block::CONTEXT];
@@ -288,7 +338,7 @@ fn count(case: &str, n: u64) {
             black_box(corpus());
         }
         _ => {
-            eprintln!("count: sha256-block | scanner | lexer | corpus");
+            eprintln!("count: sha256-block | scanner | lexer | corpus | ds:<case>");
             std::process::exit(2);
         }
     }

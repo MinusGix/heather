@@ -25,14 +25,20 @@ pub struct Counted {
 }
 
 /// Run `count <case> <n>` under callgrind. With `toggle`, only what runs
-/// inside that function (and what it calls) is counted; without, all of it.
-pub fn run(case: &str, n: u64, toggle: Option<&str>, work: &Path) -> Option<Counted> {
+/// inside those functions (and what they call) is counted; without, all of
+/// it. The functions must not call one another (a toggle is a flip, so a
+/// nested one would stop the count).
+pub fn run(case: &str, n: u64, toggle: &[&str], work: &Path) -> Option<Counted> {
     let exe = std::env::current_exe().ok()?;
-    let out = work.join(format!("callgrind.{case}.{n}.out"));
+    let file: String = case.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let out = work.join(format!("callgrind.{file}.{n}.out"));
     let mut command = Command::new("valgrind");
     command.args(["--tool=callgrind", "--dump-instr=yes", "--dump-line=no"]);
-    if let Some(function) = toggle {
-        command.arg("--collect-atstart=no").arg(format!("--toggle-collect={function}"));
+    if !toggle.is_empty() {
+        command.arg("--collect-atstart=no");
+    }
+    for function in toggle {
+        command.arg(format!("--toggle-collect={function}"));
     }
     command.arg(format!("--callgrind-out-file={}", out.display()));
     command.arg(&exe).args(["count", case, &n.to_string()]);

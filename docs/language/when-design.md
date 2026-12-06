@@ -495,3 +495,31 @@ every type, every field).
   (`if let h: …`), because binding it is a convoy, which changes the term;
   `issues/if-let-negative-evidence.md` owns the `¬Matches` form.
 
+## 12. 2026-12-06 Ergonomics & Tactics Round (Data Structure APIs)
+
+Recorded alongside [`docs/library/data-structures-api-design.md`](../library/data-structures-api-design.md)
+and [`docs/tactics/goal-merging-design.md`](../tactics/goal-merging-design.md):
+
+- **Squashed proof parameter on `When::val`:** `When::val<T, P>(self w: When<T, P>, holds: ∥P∥ := known) → T`,
+  using the kernel's `unsquash_empty(squash_map(holds, fails))` bridge
+  ([`strict-conditions-design.md`](strict-conditions-design.md) §4.2). Caller syntax
+  is unchanged (`w.val()` and `w.val(holds := h)` with `h: P` auto-wrap into `∥P∥`),
+  `Present(value, holds: P)` stays unsquashed for `match` arms, and
+  `w.val(holds := h1) = w.val(holds := h2)` is now definitionally `refl` in the kernel
+  for every `w` and every `P`.
+- **`cs_grind` & `grind` support:**
+  - `When`'s core laws (`val_present`, `map_val`, `restate_val`, `of_val`,
+    `present_of_holds`, `holds_of_present`) are registered as `GrindRule`s.
+  - `blackboard.rs` (`cs_grind`'s congruence graph) and `grind.hthr` unify nodes of
+    convertible `Type::Squash` types via definitional equality (`Just::Defn` / `refl`),
+    so `f(a, h1)` and `f(b, h2)` merge automatically by congruence whenever `a = b`
+    across `When::val`, `Vec::at`, `SeqRead::at`, and bounded mutation APIs.
+- **Operator carrier unwrapping:** `Operators::op_carrier_head` unwraps `When<T, P>`
+  to `T` when the operator has no designation on `When`, closing the Stage 5 caveat
+  so expressions like `m[k] + 1` coerce `m[k]` to `T` via `known`.
+- **Accumulative checking:** Deferred bounds in a `When`-returning scope are handled
+  via scope-tagged sidegoals and dominance goal merging
+  ([`docs/tactics/goal-merging-design.md`](../tactics/goal-merging-design.md)),
+  hoisting a single entry check without a separate `when { ... }` surface keyword.
+
+

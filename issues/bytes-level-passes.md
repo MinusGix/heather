@@ -95,3 +95,27 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
     - The facts cap (16, `facts_kept`) drops a fact across a long arm; the meet after it then loses it.
     - Rewriting a branch's condition to an equal earlier bit (so the second compare goes dead) has no edit: a branch is not a node.
 
+- 2026-12-06: Round 3: short jumps, immediates for known constants, and coalescing. Every certificate stays zero-axiom; `search_sound`, `search_accepted` and `owned_end_to_end_replayed` are untouched (no replayer edit this round), and `compile-x86`'s output is byte-for-byte unchanged (`scripts/linked`: only `uf_find.s`/`uf_union.s` rewritten).
+  - **Short jumps** (`crates/cli/src/owned.rs`): the probe plans with `Program::plan_short` (every label whose jumps all reach takes the two-byte `jcc`/`jmp rel8`), falling back to `plan` where it does not lower and for an allocating program (lowered at the arena). The certificate reads the places as a literal, so the kernel never runs the double lowering. This was the largest single move: before it every branch of an `owned fn` took the 6-byte `jcc rel32` and the 5-byte `jmp rel32`.
+  - **A known zero added is a copy** (`File::add_known`, function_ir_lower): no code where the operand is already in the destination. A reference copied by `Offset(dst, src, zero)` (placement's `copy_into`, into a loop's next state or a written parameter's answer) was an `add r, 0`; it is now nothing, or one `mov`.
+  - **A known constant subtracted is the negated `ADD` immediate** (`File::sub`): `fuel - 1` was `mov r11d, 1; mov rax, rdx; sub rax, r11`, now `add rdx, -1`. The planner folds a 64-bit `SUB`'s right constant (`node_hard`).
+  - **Coalescing** (`plan_coalesced`, bytes_level_plan): a copy, an offset or a 64-bit two-operand node whose first operand is read no later takes that operand's register first (unless the value is hinted elsewhere, is read after a call, or is kept out of the register). A copy chain `parent → p2 → next_parent` costs nothing, and `i + 1` into the next state is one `add r8, 1` where it was `mov r10, r8; add r10, 1; …; mov r8, r10`.
+  - Probes and controls: `lib/_tests/native/bytes_level/bytes_level_coalesce_tests.hthr` (a copy and a zero added are as long as the identity, `a - 1` as long as `a + 1` and folded, `a & 1` keeps its constant in a register, a loop's count copied into its next id is as long as one written straight; each run against the meaning).
+  - Measured (bytes of code; callgrind Ir inside the function on a fixed C driver, the answers identical):
+
+    | function | round 2 bytes | round 3 bytes | round 2 Ir | round 3 Ir |
+    |---|---|---|---|---|
+    | `uf_find` | 224 | 143 | 4,103,300 | 3,303,900 |
+    | `uf_union` | 439 | 314 | 3,249,766 | 2,896,423 |
+    | `sort_u64` (nested) | 461 | 347 | 10,062,308 | 7,181,300 |
+    | `lex_toks` (records) | 1211 | 980 | 6,609,980 | 6,382,880 |
+    | `wc_c` (filters) | 969 | 839 | 2,648 | 2,290 |
+    | `memchr8` (dropin) | 134 | 84 | 4,033,100 | 3,396,700 |
+
+    A Briggs–Torczon `sparse_has` (four guards, each answering 0 on a miss) is 82 bytes.
+  - Not yet, and why:
+    - **Shared exit arms and jump threading.** `sparse_has` still writes `mov eax, 0` once per guard, each arm's `jmp` landing on the join of the arm around it, which is another `jmp`. The bytes level is a tree, so the arms cannot share code there; sharing them, or jumping straight to the outermost join, needs the structured lowering (`emit_branch_by`, function_ir_lower_calls's `branch_emits_claim`) to take a continuation label, with the arm's postcondition proved at it. Likewise an empty `no` arm still costs the `yes` arm's `jmp` to the next byte (`eb 00`): an if-then emission with no else needs its own claim beside `branch_emits_claim`, through the emits, stops and staged chains.
+    - **The loop exit test.** A pass ends `cmp flag, 1; je done; jmp head` after arms that each set the flag to a constant. One `jne head`, or each arm jumping where its constant flag goes, needs `plain_close`'s claims (`plain_step`, `plain_pass_stops`) reworked.
+    - **LICM / facts into loop bodies.** Still needs a `Loop` invariant lemma beside `loop_alike` (a relation on the state each pass keeps). In these six kernels coalescing already removed what the invariant state cost (the reference and length copied out and back each pass); the packed-count divide in `score`/`empty_words` is the case it would win.
+    - **Constants read after a loop** stay in registers (`plan_loop_crossed`): `sort_u64`'s outer pass still materializes a zero for `Offset(.., zero)` after the inner loop.
+    - A `mov r32, imm32` to RAX–RDI carries a REX byte it does not need; the encoder is shared with `compile-x86`.
