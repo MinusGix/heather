@@ -1287,8 +1287,8 @@ fn tm_clo_to_ambient_term(c: &crate::value::TmClo<'_>, depth: u32, fuel: u8) -> 
     if fuel == 0 {
         return None;
     }
-    match c {
-        crate::value::TmClo::Syn { env, body, .. } => {
+    match c.view() {
+        crate::value::TmCloView::Syn { env, body } => {
             if env.gshift() == 0 && crate::bounds::skip_term(body, 0) {
                 return Some(Rc::clone(body));
             }
@@ -1306,7 +1306,7 @@ fn tm_clo_to_ambient_term(c: &crate::value::TmClo<'_>, depth: u32, fuel: u8) -> 
             }
             None
         }
-        crate::value::TmClo::Elim { head, elim, .. } => {
+        crate::value::TmCloView::Elim { head, elim } => {
             let base = tm_clo_to_ambient_term(head, depth, fuel - 1)?;
             match elim {
                 crate::value::Elim::Fst { ann: None } => Some(Rc::new(Term::FstAt { pair: base })),
@@ -1318,7 +1318,7 @@ fn tm_clo_to_ambient_term(c: &crate::value::TmClo<'_>, depth: u32, fuel: u8) -> 
                 _ => None,
             }
         }
-        crate::value::TmClo::Val(v) => match v {
+        crate::value::TmCloView::Val(v) => match v {
             crate::value::Val::Neutral(n) => neutral_to_ambient_term(n, depth, fuel - 1),
             _ => None,
         },
@@ -1371,8 +1371,8 @@ fn vty_to_ity(v: &VTy<'_>, depth: u32) -> Option<ITy> {
 /// or `El(Var(i))` whose bound variable reconstructs to an ambient projection
 /// spine). Zero substitution cost; keeps the decoded spelling verbatim.
 fn ty_clo_to_ity(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
-    match c {
-        crate::value::TyClo::Syn { env, body, .. } => {
+    match c.view() {
+        crate::value::TyCloView::Syn { env, body } => {
             if env.gshift() == 0 && crate::bounds::skip_type(body, 0) {
                 Some(ITy::Syn(Rc::clone(body)))
             } else if env.is_ambient_identity() {
@@ -1400,15 +1400,15 @@ fn ty_clo_to_ity(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
                 None
             }
         }
-        crate::value::TyClo::Val(v) => vty_to_ity(v, depth),
+        crate::value::TyCloView::Val(v) => vty_to_ity(v, depth),
         _ => None,
     }
 }
 
 /// Extract a direct [`ITy`] for a 1-binder codomain (`Π`) scoped at `depth + 1`.
 fn ty_clo_to_ity_cod(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
-    match c {
-        crate::value::TyClo::Syn { env, body, .. } => {
+    match c.view() {
+        crate::value::TyCloView::Syn { env, body } => {
             if env.gshift() == 0 && crate::bounds::skip_type(body, 0) {
                 Some(ITy::Syn(Rc::clone(body)))
             } else if env.is_ambient_identity() && env.len() == depth {
@@ -1425,8 +1425,8 @@ fn ty_clo_to_ity_cod(c: &crate::value::TyClo<'_>, depth: u32) -> Option<ITy> {
 /// bound variable or any outer local variable, so instantiation is an O(1)
 /// no-op).
 fn ty_clo_to_closed_snd(c: &crate::value::TyClo<'_>) -> Option<Rc<Type>> {
-    match c {
-        crate::value::TyClo::Syn { env, body, .. }
+    match c.view() {
+        crate::value::TyCloView::Syn { env, body }
             if env.gshift() == 0 && crate::bounds::skip_type(body, 0) =>
         {
             Some(Rc::clone(body))
@@ -1768,7 +1768,7 @@ pub(crate) fn app_heads_cached(
                 // Try direct ambient extraction of the final codomain without
                 // forcing it further: first closed/ambient syntax, or El(Var)
                 // resolved through the applied environment.
-                result = if let crate::value::TyClo::Syn { env: cenv, body, .. } = cod {
+                result = if let Some((cenv, body)) = cod.as_syn() {
                     if cenv.gshift() == 0 && crate::bounds::skip_type(body, 0) {
                         Some(ITy::Syn(Rc::clone(body)))
                     } else if cenv.gshift() == 0

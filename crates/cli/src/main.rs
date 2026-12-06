@@ -55,6 +55,7 @@ mod eval;
 mod fmt;
 mod limits;
 mod lift_obj;
+mod audit_obj;
 mod native;
 mod owned;
 mod sat;
@@ -217,6 +218,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "compile-owned" => owned::run(rest),
         Some((cmd, rest)) if cmd == "linked-exports" => native::linked_exports(rest),
         Some((cmd, rest)) if cmd == "lift-obj" => lift_obj::run(rest),
+        Some((cmd, rest)) if cmd == "audit-obj" => audit_obj::run(rest),
         _ => usage(),
     }
 }
@@ -236,6 +238,7 @@ pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon 
                      \x20      heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]\n\
                      \x20      heather linked-exports <generated dir> [--check | --rows | --owned-rows]\n\
                      \x20      heather lift-obj <file.o> <symbol> [-o <output.hthr>] [--name <prefix>]\n\
+                     \x20      heather audit-obj <file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check] [--work <dir>] [--cache-dir <dir>] [--accept-stale-images]\n\
                      \n\
                      \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\
                      \x20      resource limits for development runs, off unless asked for (`dev` is memory=8G,cpu=120,core=0).";

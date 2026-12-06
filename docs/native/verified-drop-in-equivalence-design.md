@@ -1,6 +1,6 @@
 # Verified Drop-In `.o` Replacements & Binary Equivalence Design
 
-Status: **design; stages D0 and D1 landed** (2026-12-05, §6.1).
+Status: **stages D0–D3, D2b and D3-loops landed; D5's explorer (`heather audit-obj`) landed** (2026-12-06, §6.1); D4 open.
 Builds on: `docs/surveys/foreign-binaries-survey.md` (2026-11-11, owner
 `issues/foreign-binary-contracts.md`), `docs/native/owned-native-cli.md`, and
 `docs/native/owned-ergonomics-and-magick-roadmap.md`.
@@ -205,6 +205,14 @@ Running Mode 1 / Mode 2 across a directory of compiled `.o`s (e.g. `linux/lib/`,
 That "Gray opcode census" closes the feedback loop: every x86-64 form you add
 to unblock 30 gray Linux functions simultaneously upgrades Heather's own
 compiler backend.
+
+What `heather audit-obj` (§6.1, D5) implements of this table today: **Green**
+as *Proved drop-in* (a declared proof module checked with `--deny-axioms`
+over the bytes; Yellow is the same class, its precondition read off the
+claim), **Gray** with its census, and a class the table above lacks,
+*Lifted (bytes only)*: the encoder check holds, so the model steps the
+bytes, and nothing is proved of what they compute. Red waits for
+concrete-run witnesses on loops.
 
 ---
 
@@ -479,6 +487,94 @@ and the negative control is refused structurally rather than with a
 concrete run that differs (a witness needs the machine run on an input,
 which no evaluator states as a theorem yet). The Heather side's object is
 related to `sum_bytes` through `EndToEnd` as in D3.
+
+**D3-loops, the second loop and the leaf layer (landed 2026-12-06).** The
+`sum_bytes` proof restated, for its own bytes, what every System V leaf's
+proof needs: the callee-saved registers kept, the frame (memory as entered,
+RSP at the return address), the goal at each RET, a JCC one of whose arms
+the state rules out (`absurd` by hand), and `finishes_after` with both
+offsets and the middle predicate written out. `x86_64_loop_runs.hthr` now
+says each once:
+
+- `callee_kept`, `LeafFrame`, `Site::LeafGoal` (an answer in RAX) and
+  `Site::leaf_returns`, which turns a body that finishes at its RETs into
+  the leaf's `Site::Returns` contract;
+- `Site::finishes_leaf_ret`, any RET of a leaf from the frame and its answer;
+- `Site::finishes_block` / `Site::finishes_memory`: one item, then what
+  finishes where it ends, with no offset restated (the kernel computes it
+  from `prog_len(before)`);
+- `Site::finishes_jcc_taken` / `Site::finishes_jcc_falls`: a JCC whose
+  condition the state decides, only that arm proved;
+- the arithmetic GCC's loops keep needing: `word_index_address` (an index
+  register's address is the span's offset), `word_counts_differ` (two counts
+  below 2^64 compare as numbers), `word_count_nonzero` (TEST of a nonzero
+  length), `xor32_self_zero` (`xor eax, eax`).
+
+With it, `crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr` proves GCC
+13's `-O2` code for `size_t first_index(const uint8_t *p, size_t n, uint8_t
+c)` (memchr's scan: `while (i < n && p[i] != c) i++`), which GCC rotates and
+enters in the middle (`test; jne L2; ret; L1: add rcx, 1; cmp rax, rcx; je
+L3; L2: cmp [rdi + rcx], dl; jne L1; mov rax, rcx; L3: ret`): two exits, an
+indexed byte compare (`SibPlain`) and a counter compared against the length.
+`c_find_returns`: entered with `xs` readable at RDI, its length in RSI and
+the byte in DL, it returns `first_index(xs, c)` (`dropin.hthr`'s D0
+specification) in RAX, RBX, RBP and R12–R15 kept and memory untouched;
+`c_find_refines` restates it as D0's `owned fn memchr8(xs, c, len)`
+(`memchr8_span`, from `memchr8_found`/`memchr8_absent`; the length bound
+comes from the precondition, so the theorem has no extra hypothesis).
+`dropin.hthr` gains `first_index_cons_hit`/`_miss`, the specification one
+byte at a time as a compare decides it. The proof is the invariant
+(`c_find_head`: RCX the index, RAX/RDI/RDX as entered), one step lemma and
+an induction on the remaining bytes; every frame, RET and JCC arm is the
+library's. `lift_obj_mode1_second_loop_meets_memchr8` checks it with
+`--deny-axioms`; the negative control keeps scanning while the byte *is*
+`c` (one byte differs, JE for JNE): it lifts and its encoder check holds,
+and the proof is refused at the JNE item it steps (`c_find_step`).
+
+What this does not give yet. The proof still names each item by its
+position from the back of the program and the loop's invariant by hand:
+another layout of the same C is another (shorter) proof, until D4 infers
+invariants; the leaf layer is lemmas, not a tactic that walks the program.
+The negative control is refused structurally, not with a concrete run that
+differs. `adler32`'s GCC code needs `imul`-free reduction or ADC/SBB and the
+64-bit modulo idioms, which are still gray.
+
+**D5, the verification explorer (landed 2026-12-06).** `heather audit-obj
+<file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check]`
+(`crates/cli/src/audit_obj.rs`) reads every function an ELF object defines
+(`STT_FUNC` with a size, in an executable section) and puts each in exactly
+one class:
+
+| Class | What the kernel established |
+|---|---|
+| **Proved drop-in** | A proof module under `--proofs` declares the symbol (`// audit-obj: symbol=… name=… contract=… paths=…`, with an `// audit-obj-claim:` line saying what the contract states), and `heather check --deny-axioms` accepts it over the module `lift-obj` writes for *these* bytes. The report names the theorem and the claim; whether the statement is the one a reader wants is still the reader's to judge. |
+| **Lifted (bytes only)** | `assemble(no_fills(), prog, Nil) = bytes` checked by the kernel: the model steps exactly these bytes. No functional contract: the report says so on every row (a one-block leaf's register-effect `Site::Returns` restates the block, not a specification). A declared proof the kernel refused leaves the symbol here, with the refusal. |
+| **Gray** | Not lifted: every relocation (a placeholder the linker fills, so the code that runs is not the object's, named by type and target, section symbols by their section), and the decoder's first refusal (an x86 instruction's length is unknown without modelling it, so bytes after it are not examined). |
+
+`--no-check` runs no kernel and calls the decoder's verdict *decoded (not
+checked)*, never lifted. The gray census groups blockers by kind and form,
+most functions first: `unmodelled-opcode` (mnemonic hint and opcode bytes,
+REX dropped), `non-canonical-encoding`, `relocation`, `external-jump` (a
+CALL/JMP leaving the symbol, a tail call or a call to a sibling), `indirect-jump`,
+`jump-into-instruction`, and the ABI features the model lacks:
+`abi-stack-frame` (PUSH/POP/LEAVE, `sub rsp, imm`), `abi-sse`,
+`abi-string-op` (reads DF), `abi-concurrency` (LOCK, CMPXCHG/XADD). Every
+report ends with the model and trust boundary: what is modelled, what
+*lifted* and *proved* mean, what is assumed (the audited bytes are the ones
+that run, the caller meets the precondition), and what is outside the model
+(System V's 16-byte alignment, the red zone, SSE/x87 state, x86-TSO,
+relocations, the C-ABI shim; and that equivalence with a Heather `.o` is the
+contract composed with `EndToEnd`, not one stated theorem).
+
+`audit_obj_separates_lifted_from_proved_and_names_the_gray` pins it on a
+ten-function GCC 13 `-O2` object (`fixtures/lift_obj/audit.c`): `sum_bytes`
+and `first_index` proved (their fixtures carry the header), `mix`,
+`max_u64` and a static `helper` lifted bytes-only, and `scale` (SSE),
+`call_strlen` (PLT32 relocation, `sub rsp`), `uses_helper` (a CALL out of the
+symbol), `keep_regs` (IMUL from memory) and `classify` (a PC32 table read)
+gray with those reasons; the buggy search's object in the same directory is
+lifted with its proof refused, not proved. The JSON and TSV forms are
+pinned to the same verdicts.
 
 ---
 

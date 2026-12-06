@@ -1169,8 +1169,8 @@ fn Instr::emit(self instr: Instr, saves: Nat, prog: Prog, file: File, placement:
         StoreRef(place, value) => emit_store_ref_at(prog, file, place, value, placement, names),
         Offset(output, place, amount) => emit_word_nodes(saves, prog, file, [Add(64, output, place, amount)], placement, names),
         Copy(_, _, _) => None,
-        // A new block is not lowered yet: the lowering's spans are fixed at
-        // entry (issues/owned-io-fresh-buffers.md, Stage 5).
+        // A new block is lowered only alone in its leaf, where the lowering
+        // has an arena (`emit_leaf_by`, bytes_level_frame.hthr).
         Alloc(_, _, _) => None,
     }
 }
@@ -1790,11 +1790,17 @@ fn AnswersExtend(answers: RoutineAnswers()) → Type {
     (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(f, args, heap, io, a) → Extends(a.io.past, io.past)
 }
 
-// The guarded callees of the routine being emitted, the room by routine,
-// and the stop's label.
-record CallGuards { at: List<Nat>, rooms: Nat → Nat, stop: Nat }
+// The arena a program's `Alloc`s bump (issues/owned-io-fresh-buffers.md
+// Stage 5): the bump word's address and the arena's end, fixed where the
+// program is lowered.
+record ArenaCode { head: BitVec(64), end: BitVec(64) }
 
-fn CallGuards::none() → CallGuards { CallGuards([], λ (_: Nat) => 0, 0) }
+// The guarded callees of the routine being emitted, the room by routine,
+// the stop's label, and the arena where the program allocates (its `Alloc`
+// leaves jump to the same stop when the arena is spent).
+record CallGuards { at: List<Nat>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode> }
+
+fn CallGuards::none() → CallGuards { CallGuards([], λ (_: Nat) => 0, 0, None) }
 
 fn among(ids: List<Nat>, id: Nat) → Bool { match ids { Nil => False, Cons(x, rest) => x.same(id) || among(rest, id) } }
 

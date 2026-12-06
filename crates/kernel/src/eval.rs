@@ -58,10 +58,11 @@ use crate::term::{
     Motives, Term, Type,
 };
 use crate::value::{
-    CaseElim, Elim, ElimCodeTmElim, ElimCodeTyElim, ElimIWfElim, ElimNatElim, ElimSpine,
+    CaseElim, CorecVal, Elim, ElimCodeTmElim, ElimCodeTyElim, ElimIWfElim, ElimNatElim, ElimSpine,
     ElimSquashElim, ElimWElim, ElimWfElim, Env, Head, JElim, LetBoxTmElim, LetBoxTyElim, Lookup,
-    PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VCorec, VIWfSig, VMSig, VNeTy,
-    VNeutral, VSubst, VTail, VTmIWf, VTmM, VTy, Val, ValueArena, WIhSyntax,
+    PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, SupVal, SupfVal, TmClo, TmCloView, TyClo, TyCloView,
+    VCorec, VIWfSig, VMSig, VNeTy, VNeutral, VSubst, VTail, VTmIWf, VTmM, VTy, Val, ValueArena,
+    WIhSyntax,
 };
 use crate::value::algebra::{AffineTree, FoldClass};
 use crate::value::program::ContextProgram;
@@ -556,9 +557,9 @@ impl<'a, 'v> Eval<'a, 'v> {
                     let e = self.owned_elims.pop().expect("ElimOwned pairs with owned_elims");
                     self.step_elim(head, e)
                 }
-                Work::Apply1(c, arg) => Ok(match c {
-                    TmClo::Syn { env, body, .. } => Work::EvalRef(body, env.push(self.arena, arg)),
-                    _ => Work::Force(c),
+                Work::Apply1(c, arg) => Ok(match c.as_syn() {
+                    Some((env, body)) => Work::EvalRef(body, env.push(self.arena, arg)),
+                    None => Work::Force(c),
                 }),
                 Work::Apply2(c, a, b) => Ok(self.step_apply(c, &[a, b])),
                 Work::Apply3(c, a, b, d) => Ok(self.step_apply(c, &[a, b, d])),
@@ -597,11 +598,11 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// environment extended by `args`.
     #[inline(never)]
     fn step_apply(&mut self, c: &'v TmClo<'v>, args: &[&'v TmClo<'v>]) -> Work<'v> {
-        match c {
-            TmClo::Syn { env, body, .. } => Work::EvalRef(body, env.extend(self.arena, args)),
+        match c.as_syn() {
+            Some((env, body)) => Work::EvalRef(body, env.extend(self.arena, args)),
             // A closure position holding a computed value has no pending
             // binders; it ignores them.
-            _ => Work::Force(c),
+            None => Work::Force(c),
         }
     }
 
@@ -615,9 +616,9 @@ impl<'a, 'v> Eval<'a, 'v> {
         if let Some(v) = self.arena.memo_tm(c) {
             return Work::Val(v);
         }
-        match c {
-            TmClo::Val(v) => Work::Val(*v),
-            TmClo::Syn { env, body, .. } => {
+        match c.view() {
+            TmCloView::Val(v) => Work::Val(v),
+            TmCloView::Syn { env, body } => {
                 if let Some(v) = self.arena.memo_closed(c) {
                     return Work::Val(v);
                 }
@@ -625,10 +626,10 @@ impl<'a, 'v> Eval<'a, 'v> {
                 self.frames.push(Frame::Memo(c));
                 w
             }
-            TmClo::Elim { head, elim, .. } => {
+            TmCloView::Elim { head, elim } => {
                 let w = Work::Force(head);
                 self.frames.push(Frame::Memo(c));
-                self.frames.push(Frame::Elim(*elim));
+                self.frames.push(Frame::Elim(elim));
                 w
             }
         }
@@ -694,16 +695,16 @@ impl<'a, 'v> Eval<'a, 'v> {
         if let Some(v) = self.arena.memo_ty(c) {
             return Ok(v);
         }
-        let v = match c {
-            TyClo::Val(v) => *v,
-            TyClo::Syn { env, body, .. } => self.eval_ty(body, env)?,
-            TyClo::Vec { level, elem, len, .. } => {
-                let (level, elem, len) = (*level, *elem, *len);
+        let v = match c.view() {
+            TyCloView::Val(v) => v,
+            TyCloView::Syn { env, body } => self.eval_ty(body, env)?,
+            TyCloView::Vec { level, elem, len } => {
+                let level = level.clone();
                 let lv = self.force(len)?;
                 self.vec_ty(&level, elem, &lv)?
             }
-            TyClo::El { level, tm, .. } => {
-                let (level, tm) = (*level, *tm);
+            TyCloView::El { level, tm } => {
+                let level = level.clone();
                 let v = self.force(tm)?;
                 self.decode(&level, &v)?
             }
@@ -732,12 +733,12 @@ impl<'a, 'v> Eval<'a, 'v> {
         if args.is_empty() {
             return self.force_ty(c);
         }
-        match c {
-            TyClo::Syn { env, body, .. } => {
+        match c.as_syn() {
+            Some((env, body)) => {
                 let env = env.extend(self.arena, args);
                 self.eval_ty(body, &env)
             }
-            _ => self.force_ty(c),
+            None => self.force_ty(c),
         }
     }
 
@@ -1007,16 +1008,16 @@ impl<'a, 'v> Eval<'a, 'v> {
                 body: under_binder_ty(self.arena, env, body),
             },
             Type::TyPi { ctx, arg_level, body_level, body } => VTy::TyPi {
-                ctx: amb_ctx(env, ctx),
+                ctx: Box::new(amb_ctx(env, ctx)),
                 arg_level: arg_level.clone(),
                 body_level: body_level.clone(),
                 body: under_binder_ty(self.arena, env, body),
             },
             Type::CodeTy { ctx, level } => {
-                VTy::CodeTy { ctx: amb_ctx(env, ctx), level: level.clone() }
+                VTy::CodeTy { ctx: Box::new(amb_ctx(env, ctx)), level: level.clone() }
             }
             Type::CodeTm { ctx, ty, level } => VTy::CodeTm {
-                ctx: amb_ctx(env, ctx),
+                ctx: Box::new(amb_ctx(env, ctx)),
                 ty: amb_ty(env, ty),
                 level: level.clone(),
             },
@@ -1300,7 +1301,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             Val::NatRun { program, tail } => Val::nat_run_pred(self.arena, program, tail),
             _ => return stuck(),
         };
-        let TyClo::Syn { env: fenv, body, .. } = fam else { return stuck() };
+        let Some((fenv, body)) = fam.as_syn() else { return stuck() };
         let (fenv, body) = (*fenv, Rc::clone(body));
         self.spend()?;
         let k = Env::empty().push(self.arena, pred);
@@ -1781,12 +1782,12 @@ impl<'a, 'v> Eval<'a, 'v> {
                 tm: tclo(env, tm),
             },
             Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => Val::Pair {
-                ann: PairAnn::Components(self.arena.sig_ann(SigAnn {
+                ann: Some(self.arena.pair_ann(PairAnn::Components(SigAnn {
                     fst_level: fst_level.clone(),
                     snd_level: snd_level.clone(),
                     fst_ty: yclo(env, fst_ty),
                     snd_ty: yclo(env, snd_ty),
-                })),
+                }))),
                 fst: tclo(env, fst),
                 snd: tclo(env, snd),
             },
@@ -1841,8 +1842,8 @@ impl<'a, 'v> Eval<'a, 'v> {
             // verbatim.
             Term::PairAt { ty, fst, snd } => Val::Pair {
                 ann: match ty {
-                    None => PairAnn::None,
-                    Some(ty) => PairAnn::Checked(yclo(env, ty)),
+                    None => None,
+                    Some(ty) => Some(self.arena.pair_ann(PairAnn::Checked(yclo(env, ty)))),
                 },
                 fst: tclo(env, fst),
                 snd: tclo(env, snd),
@@ -1858,22 +1859,22 @@ impl<'a, 'v> Eval<'a, 'v> {
             }
 
             Term::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => {
-                Val::Sup {
+                self.arena.sup(SupVal {
                     shape_level: shape_level.clone(),
                     pos_level: pos_level.clone(),
                     shape_ty: yclo(env, shape_ty),
                     pos_ty: yclo(env, pos_ty),
                     label: tclo(env, label),
                     children: tclo(env, children),
-                }
+                })
             }
-            Term::Supf { level, shape, arity, label, children } => Val::Supf {
+            Term::Supf { level, shape, arity, label, children } => self.arena.supf(SupfVal {
                 level: level.clone(),
                 shape: yclo(env, shape),
                 arity: tclo(env, arity),
                 label: tclo(env, label),
                 children: tclo(env, children),
-            },
+            }),
             Term::Supi { sig, label, children } => Val::Supi {
                 sig: Rc::new(VIWfSig {
                     level: sig.level.clone(),
@@ -1888,7 +1889,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 children: tclo(env, children),
             },
 
-            Term::Corec { sig, carrier_level, carrier, step, index, seed } => Val::Corec {
+            Term::Corec { sig, carrier_level, carrier, step, index, seed } => self.arena.corec(CorecVal {
                 sig: vm_sig(self.arena, env, sig),
                 coalg: Rc::new(VCorec {
                     carrier_level: carrier_level.clone(),
@@ -1898,7 +1899,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 }),
                 index: tclo(env, index),
                 seed: tclo(env, seed),
-            },
+            }),
 
             // -- functions --
             Term::Lam { dom_level, cod_level, dom, body } => Val::Lam {
@@ -1917,7 +1918,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 body: under_binder_tm(self.arena, env, body),
             },
             Term::TyLam { ctx, arg_level, body_level, body } => Val::TyLam {
-                ctx: amb_ctx(env, ctx),
+                ctx: Box::new(amb_ctx(env, ctx)),
                 arg_level: arg_level.clone(),
                 body_level: body_level.clone(),
                 body: under_binder_tm(self.arena, env, body),
@@ -2519,11 +2520,11 @@ impl<'a, 'v> Eval<'a, 'v> {
             // and let the ordinary pair arms fire on it. Costing one step
             // per projection is what keeps `Fst`/`Snd` on a word O(1).
             (
-                Val::BitRun { level, ty, width, bits, tail_len, tail },
+                Val::BitRun(br),
                 Elim::Fst { .. } | Elim::Snd { .. },
             ) => {
                 let pair = Val::bit_run_unpack(
-                    self.arena, level, ty, *width, *bits, tail_len, tail,
+                    self.arena, &br.level, br.ty, br.width, br.bits, br.tail_len, br.tail,
                 );
                 let v = self.arena.val(pair);
                 Ok(self.elim_owned(v, e))
@@ -2548,17 +2549,17 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let (val, case_r) = (*val, c.case_r);
                 Ok(Work::Apply1(case_r, val))
             }
-            (Val::Sup { label, children, .. }, Elim::ElimW { .. }) => {
+            (Val::Sup(s), Elim::ElimW { .. }) => {
                 self.spend()?;
-                let (label, children) = (*label, *children);
+                let (label, children) = (s.label, s.children);
                 match self.fire_elim_w(label, children, &e)? {
                     Some(v) => Ok(v),
                     None => Ok(Work::Val(stuck(self.arena, &head, &e))),
                 }
             }
-            (Val::Supf { label, children, .. }, Elim::ElimWf { .. }) => {
+            (Val::Supf(s), Elim::ElimWf { .. }) => {
                 self.spend()?;
-                let (label, children) = (*label, *children);
+                let (label, children) = (s.label, s.children);
                 match self.fire_elim_wf(label, children, &e)? {
                     Some(v) => Ok(v),
                     None => Ok(Work::Val(stuck(self.arena, &head, &e))),
@@ -2574,9 +2575,9 @@ impl<'a, 'v> Eval<'a, 'v> {
                 }
             }
             // One step, only under `out` (docs/kernel/kernel-coinduction-design.md §1.4).
-            (Val::Corec { sig, coalg, index, seed }, Elim::Out { .. }) => {
+            (Val::Corec(c), Elim::Out { .. }) => {
                 self.spend()?;
-                match self.fire_out(sig, coalg, index, seed) {
+                match self.fire_out(&c.sig, &c.coalg, c.index, c.seed) {
                     Some(w) => Ok(w),
                     None => Ok(Work::Val(stuck(self.arena, &head, &e))),
                 }
@@ -3529,7 +3530,7 @@ fn nat_lit_program(n: &crate::term::Numeral) -> Rc<ContextProgram<()>> {
 fn bound_root<'v>(arena: &'v ValueArena<'v>, env: &Env<'v>, t: &Term) -> Option<&'v TmClo<'v>> {
     let Term::Var(x) = t else { return None };
     let Lookup::Bound(mut c) = env.lookup(arena, x.0) else { return None };
-    while let TmClo::Syn { env, body, .. } = c {
+    while let Some((env, body)) = c.as_syn() {
         let Term::Var(x) = &**body else { break };
         let Lookup::Bound(next) = env.lookup(arena, x.0) else { break };
         c = next;
@@ -3646,7 +3647,7 @@ mod tests {
         let tail = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let program = two_to_64();
         let pred = Val::nat_run_pred(&arena, &program, tail);
-        assert!(matches!(pred, TmClo::Val(v) if matches!(&**v, Val::NatRun { .. })));
+        assert!(matches!(pred.as_val(), Some(Val::NatRun { .. })));
     }
 
     #[test]
@@ -3659,7 +3660,7 @@ mod tests {
             Val::NatRun { program, tail }
                 if matches!(&**program,
                     ContextProgram::Run { count, .. } if count.get() == u64::MAX)
-                && matches!(tail, TmClo::Val(z) if matches!(&**z, Val::Zero))));
+                && matches!(tail.as_val(), Some(Val::Zero))));
     }
 
     /// A literal past a machine word (docs/language/wide-numerals-design.md) denotes
@@ -3672,7 +3673,7 @@ mod tests {
             let mut ev = Eval::new(1, Defs::opaque(), CtxBase::Nil, &arena);
             let value = ev.eval_tm_ref(&Term::NatLit(crate::term::Numeral::from_u128(n)), &env).unwrap();
             let Val::NatRun { program, tail } = &*value else { panic!("{n}: not a run: {value:?}") };
-            assert!(matches!(tail, TmClo::Val(z) if matches!(&**z, Val::Zero)), "{n}");
+            assert!(matches!(tail.as_val(), Some(Val::Zero)), "{n}");
             assert_eq!(exact_count(program), n, "{n}");
         }
     }
@@ -4113,7 +4114,7 @@ mod tests {
         let inl_at = Rc::new(Term::InlAt { ty: Some(Rc::clone(&open_ty)), val: Rc::new(Term::Zero) });
         let inr_at = Rc::new(Term::InrAt { ty: Some(open_ty), val: Rc::new(Term::Zero) });
         let before = ev.fuel();
-        assert!(matches!(ev.eval_tm_ref(&pair_at, &env).unwrap(), Val::Pair { ann: crate::value::PairAnn::Checked(_), .. }));
+        assert!(matches!(ev.eval_tm_ref(&pair_at, &env).unwrap(), Val::Pair { ann: Some(crate::value::PairAnn::Checked(_)), .. }));
         assert!(matches!(ev.eval_tm_ref(&inl_at, &env).unwrap(), Val::Inl { ann: crate::value::SumAnnRef::Checked(_), .. }));
         assert!(matches!(ev.eval_tm_ref(&inr_at, &env).unwrap(), Val::Inr { ann: crate::value::SumAnnRef::Checked(_), .. }));
         assert_eq!(ev.fuel(), before);

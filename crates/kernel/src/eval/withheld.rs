@@ -155,12 +155,13 @@ fn parts<'v>(arena: &'v ValueArena<'v>, v: &'v Val<'v>, work: &mut Vec<Item<'v>>
         Val::TmId { ty, lhs, rhs, .. } | Val::TmSEq { ty, lhs, rhs, .. } => push!(ty, lhs, rhs),
         Val::Succ(p) => push!(p),
         Val::NatRun { tail, .. } => push!(tail),
-        Val::BitRun { tail, tail_len, .. } => push!(tail, tail_len),
+        Val::BitRun(b) => push!(b.tail, b.tail_len),
         Val::Refl { tm, .. } | Val::SRefl { tm, .. } | Val::Squash { tm, .. } => push!(tm),
         Val::Pair { fst, snd, .. } => push!(fst, snd),
         Val::Inl { val, .. } | Val::Inr { val, .. } => push!(val),
-        Val::Sup { label, children, .. } | Val::Supi { label, children, .. } => push!(label, children),
-        Val::Supf { arity, label, children, .. } => push!(arity, label, children),
+        Val::Sup(s) => push!(s.label, s.children),
+        Val::Supi { label, children, .. } => push!(label, children),
+        Val::Supf(s) => push!(s.arity, s.label, s.children),
         // Universe and context binders bind no local variable.
         Val::ULam { body, .. } | Val::CtxLam { body, .. } | Val::TyLam { body, .. } => push!(body),
         // A term binder's body cannot be forced: its syntax decides.
@@ -206,8 +207,8 @@ fn parts<'v>(arena: &'v ValueArena<'v>, v: &'v Val<'v>, work: &mut Vec<Item<'v>>
 /// work list to be forced like any argument. `false` when it reads a base
 /// variable or is of a form the walk does not open.
 fn binder<'v>(arena: &'v ValueArena<'v>, c: &'v TmClo<'v>, pending: u32, work: &mut Vec<Item<'v>>) -> bool {
-    match c {
-        TmClo::Syn { env, body, .. } => {
+    match c.view() {
+        crate::value::TmCloView::Syn { env, body } => {
             // Every `u^δ` carries a substitution tail, so a tail is no sign
             // of a variable: an empty tail reads none. A `wk_g` tail
             // reads a context variable's prefix, which an elaborator's Γ
@@ -230,11 +231,11 @@ fn binder<'v>(arena: &'v ValueArena<'v>, c: &'v TmClo<'v>, pending: u32, work: &
             })
         }
         // A value under a binder ignores it: values are ambient.
-        TmClo::Val(v) => {
+        crate::value::TmCloView::Val(v) => {
             work.push(Item::Val(v));
             true
         }
-        TmClo::Elim { .. } => false,
+        crate::value::TmCloView::Elim { .. } => false,
     }
 }
 

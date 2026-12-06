@@ -87,19 +87,19 @@ tracked in `issues/foreign-binary-contracts.md`.
              [Equivalence & Bug-Finding]
                ├── Mode 1 (Spec-in-the-Middle):
                │     ├── Straight-line leaf (D3 ✓: max_u64 closed in 1 line by bv_decide + auto counterexample witness, PR #927)
-               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes + p[i+1] control, PR #929; next memchr/adler32 + loop-proof tactic)
+               │     ├── Looping buffer functions (D3-loops ✓: GCC sum_bytes, PR #929; GCC's rotated memchr-shaped first_index meets D0 memchr8 over the x86_64_loop_runs leaf layer; next adler32, invariant inference)
                │     └── Automated counterexamples (✓ straight-line via bv_decide; next concrete-run loop witnesses)
                ├── Mode 2 (DDEC / Semantic Program Alignment, D4):
                │     └── Trace-guided cutpoint invariants + CEGAR for complex C functions without hand-written specs
-               └── Verification Explorer (D5 — strictly honest trust-boundary census):
-                     └── Proved Drop-in / Lifted (bytes only, no contract) / Bug-Refuted / Gray (exact unmodeled opcodes/ABI)
+               └── Verification Explorer (D5 ✓ `heather audit-obj` — strictly honest trust-boundary census):
+                     └── Proved Drop-in / Lifted (bytes only, no contract) / Gray (relocations, unmodeled opcodes/ABI) ✓; Bug-Refuted (concrete-run witnesses) next
 ```
 
 ### Status Snapshot
-- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929).
+- **Done:** D0 (`memchr` interposed on libc + `sort_u64`), D1 (`heather lift-obj` checked through `assemble` by `refl`), D2 (94 x86 forms), D3 straight-line (`mode1.hthr` closed via `by bv_decide()` + automatic counterexample refutation, PR #927), D2b (byte-memory operands, `Alu32Rex`, NOPs: GCC byte-scan loops lift, PR #929), D3-loops (GCC's looping `sum_bytes` meets `owned fn sum_bytes`, PR #929; then GCC's rotated two-exit `first_index` meets D0's `owned fn memchr8` through `x86_64_loop_runs.hthr`'s reusable leaf layer, zero axioms, inverted-compare control refused), D5 explorer (`heather audit-obj <file.o | dir>`: proved only where a declared proof checks with `--deny-axioms` over the bytes, lifted reported as bytes only, a gray census of relocations / unmodelled opcodes / ABI features / external jumps, and a model & trust-boundary footer; table, `--json`, `--tsv`).
 - **Next unlocks:**
-  - Reusable Heather tactic/helper for looping `Site::Finishes` proofs + second real GCC `-O2` loop (`memchr` / `strlen` / `adler32`).
-  - Honest D5 Verification Explorer CLI (`heather audit-obj`) explicitly encapsulating what is modeled vs assumed vs unmodeled (never overstating proofs).
+  - Invariant inference for the leaf layer (D4), so a new layout needs no hand-written loop proof; `adler32` (needs ADC-free GCC output or ADC/SBB) and 64-bit IMUL/memory ALU forms (`audit-obj`'s census ranks them).
+  - Concrete-run counterexamples for loops (the explorer's Bug-Refuted class: a buggy loop is refused structurally today, not with a witness).
   - Composing Anchor A's `EndToEnd` with Anchor B's `Site::Returns`/`Wp` into a single byte-to-byte theorem, and scaling to real Linux `lib/` & `crypto/` `.o`s.
 
 ---
@@ -156,6 +156,6 @@ Work advancing **multiple** trees simultaneously right now:
 
 1. **Finish `Fresh` Stage 5** (`issues/owned-io-fresh-buffers.md`: `OutOfArena` escape, `Alloc` emission, `alloc = True` `EndToEnd`, ELF `.bss` `--arena`, certified self-allocating filter) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
 2. **Wire `bytes_level` proved optimizer into `compile-owned` + widen moves** (`bytes_level_replay.hthr` / `bytes_level_search.hthr`: narrow forwarding, dead loads, cross-branch/LICM hoisting, instruction-count measurements, plus `FunctionIR` cutover prep) — makes `bytes_level` a real optimizing backend for every `owned fn`.
-3. **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — reusable `Site::Finishes` loop-proof helper (second GCC `-O2` loop `memchr`/`adler32`) + honest symbol-by-symbol ELF census explicitly encapsulating modeled vs assumed vs unmodeled x86/ABI boundaries.
+3. ✓ **Drop-in D3-loops automation + strictly honest D5 `audit-obj` Explorer** — landed: `x86_64_loop_runs.hthr`'s leaf layer (frame, RETs, decided JCCs, item-then-rest steps) proves GCC's rotated `first_index` meets `memchr8`; `heather audit-obj` reports Proved / Lifted (bytes only) / Gray with a census and the model's trust boundary. Next here: D4 invariant inference and loop counterexamples.
 4. ✓ **Small fixed stack arrays + verified pure-`owned fn` checksum drop-in `.o`** (`issues/owned-div-rem-and-stack-arrays.md` Part 2): `List::on_stack(v, N)` heading an entry's body, carved by the `.s` shim; `crc32` (examples/owned-native/crc.hthr) proved against the bitwise CRC-32 with no axioms and linked behind zlib's signature. Next: arrays in callees and recursion, SHA-256's schedule on the stack.
 5. *(Queued right after #1 & #2)* **Move `blackboard`/`grind` onto `Snapshot` + reflected solver cores compiled via `crates/linked`**, alongside **intricate verified high-performance data structures & algorithms**.

@@ -25,6 +25,7 @@ import x86_64_stack;
 import x86_64_asm;
 import x86_64_asm_runs;
 import x86_64_stack_runs;
+import x86_64_memory_operand;
 import memory;
 import bitvec;
 import bool;
@@ -194,6 +195,183 @@ theorem span_offsets_differ(a: BitVec(64), m, n: Nat, fits: a.toNat() + n <= Nat
             let eq: (next_rip(a, m) = next_rip(a, n)) = BitVec::eq_of_eq_bit(64, next_rip(a, m), next_rip(a, n), same);
             let nats: (next_rip(a, m).toNat() = next_rip(a, n).toNat()) = cong_fn<BitVec(64), Nat>(λ v => v.toNat(), eq);
             false_elim(omega(nats, at_m, at_n, below))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A leaf's proof, item by item (stage D3-loops, the second loop): what every
+// proof of a System V leaf restates is said once here, so a proof over a
+// lifted function names only its own invariant and its own arithmetic.
+//
+// - `callee_kept` / `LeafFrame` / `Site::LeafGoal`: the registers a leaf
+//   keeps, the frame it runs in (memory as entered, RSP at the return
+//   address), and its promise at RET, an answer in RAX.
+// - `Site::leaf_returns`: a body that finishes at its RETs with the goal is
+//   the leaf's `Site::Returns` contract.
+// - `Site::finishes_leaf_ret`: any RET of a leaf, from the frame and the
+//   answer.
+// - `Site::finishes_block` / `Site::finishes_memory`: one item, then what
+//   finishes after it, with no offsets restated.
+// - `Site::finishes_jcc_taken` / `Site::finishes_jcc_falls`: a JCC whose
+//   condition the state decides, so only the arm it takes is proved.
+// - `word_index_address`, `word_counts_differ`: an index register's address
+//   is the span's offset, and two counts below 2^64 compare as numbers.
+
+// System V's callee-saved registers, kept: RBX, RBP, R12–R15.
+fn callee_kept(s, t: Gprs) → Type {
+    (read_gpr(Rbx, t) = read_gpr(Rbx, s)) ∧ ((read_gpr(Rbp, t) = read_gpr(Rbp, s)) ∧ ((read_gpr(R12, t) = read_gpr(R12, s)) ∧
+        ((read_gpr(R13, t) = read_gpr(R13, s)) ∧ ((read_gpr(R14, t) = read_gpr(R14, s)) ∧ (read_gpr(R15, t) = read_gpr(R15, s))))))
+}
+
+theorem callee_kept_refl(g: Gprs): callee_kept(g, g) { ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩⟩ }
+
+// While a leaf's body runs: memory as entered, the stack pointer at the
+// return address, the callee-saved registers kept.
+fn LeafFrame<M>(s0: MachineState<M>, top: BitVec(64), g: Gprs, m: M) → Type {
+    (m = s0.memory) ∧ ((read_gpr(Rsp, g) = top) ∧ callee_kept(s0.gprs, g))
+}
+
+theorem leaf_frame_entry<M>(s0: MachineState<M>, top: BitVec(64), rsp: read_gpr(Rsp, s0.gprs) = top): LeafFrame(s0, top, s0.gprs, s0.memory) {
+    ⟨refl, ⟨rsp, callee_kept_refl(s0.gprs)⟩⟩
+}
+
+// What a leaf promises where it returns: at the return address, the code
+// still resident, the stack pointer popped, `answer` in RAX, the
+// callee-saved registers kept and memory untouched.
+fn Site::LeafGoal<M>(self site: Site<M>, top8, ret: BitVec(64), s0: MachineState<M>, answer: BitVec(64), t: MachineState<M>) → Type {
+    (t.rip = ret) ∧ (site.Resident(t.memory) ∧ ((read_gpr(Rsp, t.gprs) = top8) ∧
+        ((read_gpr(Rax, t.gprs) = answer) ∧ (callee_kept(s0.gprs, t.gprs) ∧ (t.memory = s0.memory)))))
+}
+
+// A leaf's contract from its body: entered with `pre`, the body finishes at
+// a RET with `answer(s0)` in RAX.
+theorem Site::leaf_returns<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), entry: Nat,
+    pre: MachineState<M> → Type, answer: MachineState<M> → BitVec(64),
+    body: (s0: MachineState<M>) → (i: Nat) → (ret: BitVec(64)) → i + 8 <= stack.size → read_gpr(Rsp, s0.gprs) = stack.at(i) → pre(s0) →
+        read_word(site.data, s0.memory, stack.at(i)) = Some(ret) →
+        site.Finishes(stack.writes, entry, λ (s: MachineState<M>) => s = s0,
+            λ (t: MachineState<M>) => site.LeafGoal(stack.at(i + 8), ret, s0, answer(s0), t))):
+    site.Returns(stack, entry, λ _ s => pre(s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = answer(s)) ∧ (callee_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))) {
+    site.returns_by_finishing(stack, entry, λ _ s => pre(s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = answer(s)) ∧ (callee_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory)),
+        λ s0 i ret room s here resident held => {
+            let rsp: (read_gpr(Rsp, s0.gprs) = stack.at(i)) = held.right.left;
+            body(s0, i, ret, room, rsp, held.right.right.left, held.right.right.right, s, here, resident, held.left)
+        })
+}
+
+// Either RET of a leaf: from the frame and its answer in RAX, the goal.
+theorem Site::finishes_leaf_ret<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, at: asm_back(site.program, k) = At(before, name, Ret), i: Nat, room: i + 8 <= stack.size,
+    ret: BitVec(64), s0: MachineState<M>, saved: read_word(site.data, s0.memory, stack.at(i)) = Some(ret), answer: BitVec(64)):
+    site.Finishes(stack.writes, prog_len(before),
+        λ (t: MachineState<M>) => LeafFrame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = answer),
+        λ (t: MachineState<M>) => site.LeafGoal(stack.at(i + 8), ret, s0, answer, t)) {
+    site.finishes_ret(stack, fits, k, before, name, at, i, room, ret,
+        λ (t: MachineState<M>) => LeafFrame(s0, stack.at(i), t.gprs, t.memory) ∧ (read_gpr(Rax, t.gprs) = answer),
+        λ (u: MachineState<M>) => (read_gpr(Rax, u.gprs) = answer) ∧ (callee_kept(s0.gprs, u.gprs) ∧ (u.memory = s0.memory)),
+        λ t held => {
+            let frame = held.left;
+            ⟨frame.right.left, ⟨j(sym(frame.left), λ m _ => read_word(site.data, m, stack.at(i)) = Some(ret), saved),
+                ⟨held.right, ⟨frame.right.right, frame.left⟩⟩⟩⟩
+        })
+}
+
+// A pure block, then what finishes where it ends.
+theorem Site::finishes_block<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, instructions: List<Instruction>, at: asm_back(site.program, k) = At(before, name, Block(instructions)),
+    reads: block_reads(instructions, DefinedFlags::none()) = True,
+    pre, post, goal: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → post(execute_block_normal(instructions, s)),
+    rest: site.Finishes(writes, prog_len(before) + block_length(instructions), post, goal)):
+    site.Finishes(writes, prog_len(before), pre, goal) {
+    site.finishes_after(writes, prog_len(before), prog_len(before) + block_length(instructions), pre, post, goal,
+        site.moves_block_state(writes, fits, k, before, name, instructions, at, reads, pre, post, step), rest)
+}
+
+// A byte memory operand (MOVZX/MOVSX or CMP of a byte), then what finishes
+// after it.
+theorem Site::finishes_memory<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, form: MemoryForm, at: asm_back(site.program, k) = At(before, name, asm_memory(form)),
+    pre, post, goal: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(8)>(λ byte =>
+        (form.address().value(s.gprs).toNat() + 1 <= Nat::pow(2, 47)) ∧
+        ((site.data.read(s.memory, form.address().value(s.gprs)) = Some(byte)) ∧ post(memory_after(form, byte, s)))),
+    rest: site.Finishes(writes, prog_len(before) + form.bytes().len(), post, goal)):
+    site.Finishes(writes, prog_len(before), pre, goal) {
+    site.finishes_after(writes, prog_len(before), prog_len(before) + form.bytes().len(), pre, post, goal,
+        site.moves_memory(writes, fits, k, before, name, form, at, pre, post, step), rest)
+}
+
+// A short JCC the state decides taken: only its target is proved.
+theorem Site::finishes_jcc_taken<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, cc: ConditionCode, target: Nat, at: asm_back(site.program, k) = At(before, name, JccShort(cc, target)), to: Nat,
+    lands: ShortLands(prog_len(before), asm_short_of(asm_labels(site.program), prog_len(before), JccShort(cc, target)), to),
+    pre: Gprs → Flags → M → Type, goal: MachineState<M> → Type,
+    reads: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_defined(cc, f.defined) = True,
+    holds: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_holds(cc, f) = True,
+    taken: site.Finishes(writes, to, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal)):
+    site.Finishes(writes, prog_len(before), λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal) {
+    site.finishes_jcc_short(writes, fits, k, before, name, cc, target, at, to, lands, pre, goal, reads,
+        λ s here resident held => taken(s, here, resident, held.left),
+        λ s here resident held => absurd(trans(sym(holds(s.gprs, s.flags, s.memory, held.left)), held.right)))
+}
+
+// A short JCC the state decides not taken: only the item after it.
+theorem Site::finishes_jcc_falls<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, cc: ConditionCode, target: Nat, at: asm_back(site.program, k) = At(before, name, JccShort(cc, target)), to: Nat,
+    lands: ShortLands(prog_len(before), asm_short_of(asm_labels(site.program), prog_len(before), JccShort(cc, target)), to),
+    pre: Gprs → Flags → M → Type, goal: MachineState<M> → Type,
+    reads: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_defined(cc, f.defined) = True,
+    fails: (g: Gprs) → (f: Flags) → (m: M) → pre(g, f, m) → condition_holds(cc, f) = False,
+    falls: site.Finishes(writes, prog_len(before) + 2, λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal)):
+    site.Finishes(writes, prog_len(before), λ (s: MachineState<M>) => pre(s.gprs, s.flags, s.memory), goal) {
+    site.finishes_jcc_short(writes, fits, k, before, name, cc, target, at, to, lands, pre, goal, reads,
+        λ s here resident held => absurd(trans(sym(held.right), fails(s.gprs, s.flags, s.memory, held.left))),
+        λ s here resident held => falls(s, here, resident, held.left))
+}
+
+// An index register's address: the base plus a count below 2^64 is the
+// span's offset by that count.
+theorem word_index_address(p: BitVec(64), i: Nat, below: i < Nat::pow(2, 64)): p.add(BitVec::ofNat(i)) = next_rip(p, i) {
+    let count: (BitVec::ofNat(i, n := 64).toNat() = i) = BitVec::toNat_ofNat(64, i, below);
+    trans(sym(BitVec::iter_add_eq_add(64, p, BitVec::ofNat(i))), rip_count(p, count))
+}
+
+// Two different counts below 2^64 are different words.
+theorem word_counts_differ(m, n: Nat, below_m: m < Nat::pow(2, 64), below_n: n < Nat::pow(2, 64), differ: (m = n) → False):
+    BitVec::ofNat(m, n := 64).eq_bit(BitVec::ofNat(n)) = False {
+    let at_m: (BitVec::ofNat(m, n := 64).toNat() = m) = BitVec::toNat_ofNat(64, m, below_m);
+    let at_n: (BitVec::ofNat(n, n := 64).toNat() = n) = BitVec::toNat_ofNat(64, n, below_n);
+    match same: BitVec::ofNat(m, n := 64).eq_bit(BitVec::ofNat(n)) {
+        False => refl,
+        True => {
+            let eq: (BitVec::ofNat(m, n := 64) = BitVec::ofNat(n)) = BitVec::eq_of_eq_bit(64, BitVec::ofNat(m), BitVec::ofNat(n), same);
+            let nats: (BitVec::ofNat(m, n := 64).toNat() = BitVec::ofNat(n, n := 64).toNat()) = cong_fn<BitVec(64), Nat>(λ v => v.toNat(), eq);
+            false_elim(differ(omega(nats, at_m, at_n)))
+        },
+    }
+}
+
+// GCC's zeroing idiom, XOR r32, r32: the register cleared.
+theorem xor32_self_zero(v: BitVec(64)): widen32(low32(v).bxor(low32(v))) = BitVec::ofNat(0) {
+    j(sym(BitVec::xor_self(32, low32(v))), λ y _ => widen32(y) = BitVec::ofNat(0), refl)
+}
+
+// TEST r, r of a count below 2^64 that is not zero: ZF clear.
+theorem word_count_nonzero(n: Nat, pos: 0 < n, below: n < Nat::pow(2, 64)): is_zero_bits(64, BitVec::ofNat(n, n := 64).band(BitVec::ofNat(n))) = False {
+    let v: BitVec(64) = BitVec::ofNat(n);
+    let value: (v.toNat() = n) = BitVec::toNat_ofNat(64, n, below);
+    let same: (v.band(v) = v) = BitVec::band_self(64, v);
+    match zero: is_zero_bits(64, v.band(v)) {
+        False => refl,
+        True => {
+            let gone: (v = BitVec::zero()) = zero_of_zero_bits(64, v, j(same, λ y _ => is_zero_bits(64, y) = True, zero));
+            let nats: (v.toNat() = BitVec::zero(n := 64).toNat()) = cong_fn<BitVec(64), Nat>(λ y => y.toNat(), gone);
+            let at_zero: (BitVec::zero(n := 64).toNat() = 0) = refl;
+            false_elim(omega(nats, value, at_zero, pos))
         },
     }
 }

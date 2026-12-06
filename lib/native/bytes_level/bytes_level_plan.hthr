@@ -104,6 +104,7 @@ import bytes_level_lower;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_alloc;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;
@@ -221,7 +222,8 @@ fn instr_hard(i: Instr) → List<Nat> {
         StoreRef(place, value) => [place, value],
         Offset(_, place, _) => [place],
         Copy(target, source, length) => [target, source, length],
-        Alloc(_, length, fill) => [length, fill],
+        // The fill is a known zero (`alloc_at`), folded; the length is held.
+        Alloc(_, length, _) => [length],
     }
 }
 
@@ -418,14 +420,37 @@ fn plan_candidates(cx: PlanCx, id: Nat) → List<Gpr> {
 // The plan so far and the file after it.
 record Plan { places: List<Place>, file: File }
 
+// An `Alloc` takes two places: its output's register and a scratch, each
+// writable and apart (`alloc_at`); the arena's addresses do not change the
+// file, so the code is tried at any.
+fn plan_alloc_temp(saves: Nat, file: File, output, length, fill: Nat, after: Reads(), r: Gpr, temps: List<Gpr>) → Option<Plan> {
+    match temps {
+        Nil => None,
+        Cons(t, rest) => match !t.same(r) && plan_writable(file, t, after, saves) {
+            False => plan_alloc_temp(saves, file, output, length, fill, after, r, rest),
+            True => match emit_alloc_in(Some(ArenaCode::planning()), 0, saves, Start, file, output, length, fill, [Into(r), Into(t)], 0) {
+                None => plan_alloc_temp(saves, file, output, length, fill, after, r, rest),
+                Some(out) => Some(Plan([Into(r), Into(t)], out.file)),
+            },
+        },
+    }
+}
+
+fn plan_at(saves: Nat, file: File, i: Instr, after: Reads(), r: Gpr) → Option<Plan> {
+    match i {
+        Alloc(output, length, fill) => plan_alloc_temp(saves, file, output, length, fill, after, r, plan_pool()),
+        _ => emit_instrs(saves, Start, file, [i], [Into(r)], 0).map(λ (out: Emitted) => Plan([Into(r)], out.file)),
+    }
+}
+
 fn plan_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>) → Option<Plan> {
     match cands {
         Nil => None,
         Cons(r, rest) => match plan_writable(file, r, after, saves) {
             False => plan_try(saves, file, i, after, rest),
-            True => match emit_instrs(saves, Start, file, [i], [Into(r)], 0) {
+            True => match plan_at(saves, file, i, after, r) {
                 None => plan_try(saves, file, i, after, rest),
-                Some(out) => Some(Plan([Into(r)], out.file)),
+                Some(p) => Some(p),
             },
         },
     }
