@@ -1,0 +1,66 @@
+// Small fixed arrays in an `owned fn`'s stack frame
+// (issues/owned-div-rem-and-stack-arrays.md, part 2): a scratch buffer of a
+// constant number of words, declared and written inside the function,
+// which its caller does not pass.
+//
+// - **The surface.** `let mut t = List::on_stack(v, N);` at the head of an
+//   `owned fn`'s body, before any other statement: `N` copies of the word
+//   `v` (`u8`, `u16`, `u32` or `u64`), `N` a literal and the array at most
+//   `stack_array_max_bytes()` bytes. Its meaning is `List::replicate(v, N)`,
+//   so every proof about the function reads an ordinary list.
+// - **What it reflects to** (owned.hthr's `peel_stack`): one more parameter
+//   of the program, written (`&mut`, `ByWrite`), after the source's own; the
+//   source local reads and writes it in place, as an `&mut` parameter, and
+//   the body first fills it with `v` by calling `stack_fill_uW` below, so
+//   the program's answers do not depend on what the lent bytes held. The
+//   counts are published as `<f>::stack`. Everything after reflection is
+//   the existing pipeline: the checker, placement and the lowering see a
+//   lent buffer, and the certificate's `EndToEnd` covers every lending of
+//   it, so no new theorem is needed and none is assumed.
+// - **Where the bytes are.** A caller of the compiled code does not see
+//   the parameter: `compile-owned`'s System V shim carves the arrays out of
+//   its own stack frame, above the entry's return address and apart from
+//   the entry's stack, and passes their addresses and counts; the ELF
+//   harnesses lend them from the data segment. That carving is the shim's
+//   job, as its argument moves are, and is outside the proof
+//   (docs/native/owned-native-cli.md §4). A function with stack arrays is
+//   an entry: one called by another `owned fn`, or recursive, is refused,
+//   since its scratch would have to be the caller's.
+// - **Refusals** (each `owned`'s, naming the reason): a count that is not a
+//   literal, an array over the size cap, an element that is not a word, and
+//   an `on_stack` anywhere but the head of the body.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+
+// `n` copies of `v`, held in the function's stack frame when compiled.
+fn List::on_stack<A>(v: A, n: Nat) → List<A> { List::replicate(v, n) }
+
+// The size cap: an array of at most this many bytes.
+fn stack_array_max_bytes() → Nat { 4096 }
+
+// The fills the reflector calls first: every element `v`.
+owned fn stack_fill_u8(w: &mut List<u8>, v: u8) {
+    let n: u64 = w.len_u64();
+    for i in 0..n { w[i.toNat()] := v; }
+}
+
+owned fn stack_fill_u16(w: &mut List<u16>, v: u16) {
+    let n: u64 = w.len_u64();
+    for i in 0..n { w[i.toNat()] := v; }
+}
+
+owned fn stack_fill_u32(w: &mut List<u32>, v: u32) {
+    let n: u64 = w.len_u64();
+    for i in 0..n { w[i.toNat()] := v; }
+}
+
+owned fn stack_fill_u64(w: &mut List<u64>, v: u64) {
+    let n: u64 = w.len_u64();
+    for i in 0..n { w[i.toNat()] := v; }
+}
