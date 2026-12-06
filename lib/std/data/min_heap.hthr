@@ -1,0 +1,590 @@
+// Leftist binary min-heap (`MinHeap`):
+// - O(1) `peek_min` (gated on `∥0 < h.len()∥`, proved `<=` every member)
+// - O(log n) `push`, `pop_min`, and `merge` (meld)
+// - O(1) `empty` and `clear`
+//
+// Instantiated on `collection_api.hthr`:
+//   `Member`, `Emptiness`, `HasEmpty`, `Clear`, `Len`, `MinQueue`
+// plus `merge` laws (`len_merge`, `mem_merge_iff`) and `GrindRule`s.
+//
+// Property contrast with all other structures:
+//   - Genuinely **keyless** (no `HasKey`, no `Lookup`, no positional `SeqRead`),
+//     yet seamlessly shares `Member`, `Len`, `Emptiness`, `HasEmpty`, and
+//     1-parameter `Clear`.
+
+import logic;
+import bool;
+import nat;
+import world;
+import solver_laws;
+import collection_api;
+
+// ---------------------------------------------------------------------------
+// Leftist binary heap tree & invariants
+
+inductive HeapTree {
+    HEmpty,
+    HNode(rank: Nat, val: Nat, left: HeapTree, right: HeapTree),
+}
+
+fn HeapTree::rank(self t: HeapTree) → Nat {
+    match t {
+        HEmpty => 0,
+        HNode(rk, _, _, _) => rk,
+    }
+}
+
+fn HeapTree::size(self t: HeapTree) → Nat {
+    match t {
+        HEmpty => 0,
+        HNode(_, _, l, r) => l.size() + r.size() + 1,
+    }
+}
+
+fn HeapTree::Mem(self t: HeapTree, x: Nat) → Type {
+    match t {
+        HEmpty => False,
+        HNode(_, v, l, r) => x = v ∨ l.Mem(x) ∨ r.Mem(x),
+    }
+}
+
+fn HeapAllGe(v: Nat, t: HeapTree) → Type {
+    match t {
+        HEmpty => True,
+        HNode(_, w, l, r) => v <= w ∧ HeapAllGe(v, l) ∧ HeapAllGe(v, r),
+    }
+}
+
+fn HeapValid(t: HeapTree) → Type {
+    match t {
+        HEmpty => True,
+        HNode(rk, v, l, r) =>
+            rk = r.rank() + 1 ∧
+            r.rank() <= l.rank() ∧
+            HeapAllGe(v, l) ∧
+            HeapAllGe(v, r) ∧
+            HeapValid(l) ∧
+            HeapValid(r),
+    }
+}
+
+theorem heap_all_ge_weaken(a, b: Nat, t: HeapTree, le: a <= b, h: HeapAllGe(b, t)):
+    HeapAllGe(a, t) {
+    match t {
+        HEmpty => trivial,
+        HNode(_, w, l, r) =>
+            And({ let _ = w; let _ = h.left; omega },
+                And(heap_all_ge_weaken(a, b, l, le, h.right.left),
+                    heap_all_ge_weaken(a, b, r, le, h.right.right))),
+    }
+}
+
+theorem heap_all_ge_mem(v, x: Nat, t: HeapTree, h: HeapAllGe(v, t), m: t.Mem(x)): v <= x {
+    match t {
+        HEmpty => false_elim(m),
+        HNode(_, w, l, r) => match m {
+            Inl(eq) => { let _ = eq; let _ = w; let _ = h.left; omega },
+            Inr(mr) => match mr {
+                Inl(ml) => heap_all_ge_mem(v, x, l, h.right.left, ml),
+                Inr(mrr) => heap_all_ge_mem(v, x, r, h.right.right, mrr),
+            },
+        },
+    }
+}
+
+fn make_node(v: Nat, a, b: HeapTree) → HeapTree {
+    match b.rank().le_dec(a.rank()) {
+        Inl(_) => HNode(b.rank() + 1, v, a, b),
+        Inr(_) => HNode(a.rank() + 1, v, b, a),
+    }
+}
+
+theorem make_node_size(v: Nat, a, b: HeapTree):
+    make_node(v, a, b).size() = a.size() + b.size() + 1 {
+    match b.rank().le_dec(a.rank()) {
+        Inl(_) => refl,
+        Inr(_) => @cong(λ n => n + 1, b.size() + a.size(), a.size() + b.size(), b.size().add_comm(a.size())),
+    }
+}
+
+theorem make_node_all_ge(u, v: Nat, a, b: HeapTree, le: u <= v,
+    ha: HeapAllGe(u, a), hb: HeapAllGe(u, b)):
+    HeapAllGe(u, make_node(v, a, b)) {
+    match b.rank().le_dec(a.rank()) {
+        Inl(_) => And(le, And(ha, hb)),
+        Inr(_) => And(le, And(hb, ha)),
+    }
+}
+
+theorem make_node_valid(v: Nat, a, b: HeapTree,
+    ha: HeapAllGe(v, a), hb: HeapAllGe(v, b), va: HeapValid(a), vb: HeapValid(b)):
+    HeapValid(make_node(v, a, b)) {
+    match b.rank().le_dec(a.rank()) {
+        Inl(le) => And(refl, And(le, And(ha, And(hb, And(va, vb))))),
+        Inr(nle) => {
+            let le_ab: (a.rank() <= b.rank()) = { let _ = nle; omega };
+            And(refl, And(le_ab, And(hb, And(ha, And(vb, va)))))
+        },
+    }
+}
+
+theorem make_node_mem_iff(v, x: Nat, a, b: HeapTree):
+    make_node(v, a, b).Mem(x) ↔ (x = v ∨ a.Mem(x) ∨ b.Mem(x)) {
+    match b.rank().le_dec(a.rank()) {
+        Inl(_) => Iff(λ m => m, λ m => m),
+        Inr(_) => Iff(
+            λ m => match m {
+                Inl(eq) => Inl(eq),
+                Inr(mr) => match mr { Inl(mb) => Inr(Inr(mb)), Inr(ma) => Inr(Inl(ma)) },
+            },
+            λ m => match m {
+                Inl(eq) => Inl(eq),
+                Inr(mr) => match mr { Inl(ma) => Inr(Inr(ma)), Inr(mb) => Inr(Inl(mb)) },
+            },
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// O(log n) leftist meld (`heap_merge_fuel`)
+
+fn heap_merge_fuel(a, b: HeapTree, fuel: Nat) → HeapTree {
+    match fuel {
+        Zero => a,
+        Succ(f) => match a {
+            HEmpty => b,
+            HNode(_, x, l1, r1) => match b {
+                HEmpty => HNode(a.rank(), x, l1, r1),
+                HNode(_, y, l2, r2) => match x.le_dec(y) {
+                    Inl(_) => make_node(x, l1, heap_merge_fuel(r1, b, f)),
+                    Inr(_) => make_node(y, l2, heap_merge_fuel(a, r2, f)),
+                },
+            },
+        },
+    }
+}
+
+theorem heap_merge_fuel_size(fuel: Nat): (a, b: HeapTree) → a.size() + b.size() <= fuel →
+    heap_merge_fuel(a, b, fuel).size() = a.size() + b.size() {
+    match fuel {
+        Zero => λ a b fit => match a {
+            HEmpty => match b {
+                HEmpty => refl,
+                HNode(_, _, lb, rb) => {
+                    let f0: (0 + (lb.size() + rb.size() + 1) <= 0) = fit;
+                    let ff: False = omega;
+                    false_elim(ff)
+                },
+            },
+            HNode(_, _, la, ra) => {
+                let f0: ((la.size() + ra.size() + 1) + b.size() <= 0) = fit;
+                let ff: False = omega;
+                false_elim(ff)
+            },
+        },
+        Succ(f) => λ a b fit => match a {
+            HEmpty => sym(b.size().add_left_zero()),
+            HNode(rk1, x, l1, r1) => match b {
+                HEmpty => {
+                    let s1 = l1.size() + r1.size() + 1;
+                    let e0: (s1 = s1 + 0) = { omega };
+                    e0
+                },
+                HNode(rk2, y, l2, r2) => {
+                    let f1: ((l1.size() + r1.size() + 1) + (l2.size() + r2.size() + 1) <= f + 1) = fit;
+                    match x.le_dec(y) {
+                        Inl(_) => {
+                            let b2 = HNode(rk2, y, l2, r2);
+                            let sb2: (b2.size() = l2.size() + r2.size() + 1) = refl;
+                            let e1 = make_node_size(x, l1, heap_merge_fuel(r1, b2, f));
+                            let ih = heap_merge_fuel_size(f, r1, b2, { omega });
+                            let sa: (HNode(rk1, x, l1, r1).size() = l1.size() + r1.size() + 1) = refl;
+                            let rhs: (make_node(x, l1, heap_merge_fuel(r1, b2, f)).size() = HNode(rk1, x, l1, r1).size() + b2.size()) = { omega };
+                            rhs
+                        },
+                        Inr(_) => {
+                            let a2 = HNode(rk1, x, l1, r1);
+                            let sa2: (a2.size() = l1.size() + r1.size() + 1) = refl;
+                            let e1 = make_node_size(y, l2, heap_merge_fuel(a2, r2, f));
+                            let ih = heap_merge_fuel_size(f, a2, r2, { omega });
+                            let sb: (HNode(rk2, y, l2, r2).size() = l2.size() + r2.size() + 1) = refl;
+                            let rhs: (make_node(y, l2, heap_merge_fuel(a2, r2, f)).size() = a2.size() + HNode(rk2, y, l2, r2).size()) = { omega };
+                            rhs
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem heap_merge_fuel_all_ge(fuel: Nat): (u: Nat) → (a, b: HeapTree) → a.size() + b.size() <= fuel →
+    HeapAllGe(u, a) → HeapAllGe(u, b) → HeapAllGe(u, heap_merge_fuel(a, b, fuel)) {
+    match fuel {
+        Zero => λ _ a _ _ ha _ => ha,
+        Succ(f) => λ u a b fit ha hb => match a {
+            HEmpty => hb,
+            HNode(rk1, x, l1, r1) => match b {
+                HEmpty => ha,
+                HNode(rk2, y, l2, r2) => {
+                    let f1: ((l1.size() + r1.size() + 1) + (l2.size() + r2.size() + 1) <= f + 1) = fit;
+                    match x.le_dec(y) {
+                        Inl(_) => {
+                            let b2 = HNode(rk2, y, l2, r2);
+                            let sb2: (b2.size() = l2.size() + r2.size() + 1) = refl;
+                            make_node_all_ge(u, x, l1, heap_merge_fuel(r1, b2, f),
+                                ha.left, ha.right.left,
+                                heap_merge_fuel_all_ge(f, u, r1, b2, { omega }, ha.right.right, hb))
+                        },
+                        Inr(_) => {
+                            let a2 = HNode(rk1, x, l1, r1);
+                            let sa2: (a2.size() = l1.size() + r1.size() + 1) = refl;
+                            make_node_all_ge(u, y, l2, heap_merge_fuel(a2, r2, f),
+                                hb.left, hb.right.left,
+                                heap_merge_fuel_all_ge(f, u, a2, r2, { omega }, ha, hb.right.right))
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem heap_merge_fuel_valid(fuel: Nat): (a, b: HeapTree) → a.size() + b.size() <= fuel →
+    HeapValid(a) → HeapValid(b) → HeapValid(heap_merge_fuel(a, b, fuel)) {
+    match fuel {
+        Zero => λ a _ _ va _ => va,
+        Succ(f) => λ a b fit va vb => match a {
+            HEmpty => vb,
+            HNode(rk1, x, l1, r1) => match b {
+                HEmpty => va,
+                HNode(rk2, y, l2, r2) => {
+                    let f1: ((l1.size() + r1.size() + 1) + (l2.size() + r2.size() + 1) <= f + 1) = fit;
+                    match x.le_dec(y) {
+                        Inl(le_xy) => {
+                            let b2 = HNode(rk2, y, l2, r2);
+                            let sb2: (b2.size() = l2.size() + r2.size() + 1) = refl;
+                            let b_ge_x: HeapAllGe(x, b2) =
+                                And(le_xy, And(heap_all_ge_weaken(x, y, l2, le_xy, vb.right.right.left),
+                                    heap_all_ge_weaken(x, y, r2, le_xy, vb.right.right.right.left)));
+                            let mr = heap_merge_fuel(r1, b2, f);
+                            make_node_valid(x, l1, mr, va.right.right.left,
+                                heap_merge_fuel_all_ge(f, x, r1, b2, { omega }, va.right.right.right.left, b_ge_x),
+                                va.right.right.right.right.left,
+                                heap_merge_fuel_valid(f, r1, b2, { omega }, va.right.right.right.right.right, vb))
+                        },
+                        Inr(nle_xy) => {
+                            let a2 = HNode(rk1, x, l1, r1);
+                            let sa2: (a2.size() = l1.size() + r1.size() + 1) = refl;
+                            let le_yx: (y <= x) = { let _ = nle_xy; omega };
+                            let a_ge_y: HeapAllGe(y, a2) =
+                                And(le_yx, And(heap_all_ge_weaken(y, x, l1, le_yx, va.right.right.left),
+                                    heap_all_ge_weaken(y, x, r1, le_yx, va.right.right.right.left)));
+                            let mr = heap_merge_fuel(a2, r2, f);
+                            make_node_valid(y, l2, mr, vb.right.right.left,
+                                heap_merge_fuel_all_ge(f, y, a2, r2, { omega }, a_ge_y, vb.right.right.right.left),
+                                vb.right.right.right.right.left,
+                                heap_merge_fuel_valid(f, a2, r2, { omega }, va, vb.right.right.right.right.right))
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem heap_merge_fuel_mem(fuel: Nat): (a, b: HeapTree) → a.size() + b.size() <= fuel →
+    (z: Nat) → (heap_merge_fuel(a, b, fuel).Mem(z) ↔ (a.Mem(z) ∨ b.Mem(z))) {
+    match fuel {
+        Zero => λ a b fit z => match a {
+            HEmpty => match b {
+                HEmpty => Iff(λ f => Inl(f), λ o => match o { Inl(f) => f, Inr(f) => f }),
+                HNode(_, _, lb, rb) => {
+                    let f0: (0 + (lb.size() + rb.size() + 1) <= 0) = fit;
+                    let ff: False = omega;
+                    false_elim(ff)
+                },
+            },
+            HNode(_, _, la, ra) => {
+                let f0: ((la.size() + ra.size() + 1) + b.size() <= 0) = fit;
+                let ff: False = omega;
+                false_elim(ff)
+            },
+        },
+        Succ(f) => λ a b fit z => match a {
+            HEmpty => Iff(λ mb => Inr(mb), λ o => match o { Inl(fl) => false_elim(fl), Inr(mb) => mb }),
+            HNode(rk1, x, l1, r1) => match b {
+                HEmpty => Iff(λ ma => Inl(ma), λ o => match o { Inl(ma) => ma, Inr(fr) => false_elim(fr) }),
+                HNode(rk2, y, l2, r2) => {
+                    let f1: ((l1.size() + r1.size() + 1) + (l2.size() + r2.size() + 1) <= f + 1) = fit;
+                    match x.le_dec(y) {
+                        Inl(_) => {
+                            let b2 = HNode(rk2, y, l2, r2);
+                            let sb2: (b2.size() = l2.size() + r2.size() + 1) = refl;
+                            let mn = make_node_mem_iff(x, z, l1, heap_merge_fuel(r1, b2, f));
+                            let ih = heap_merge_fuel_mem(f, r1, b2, { omega }, z);
+                            Iff(
+                                λ m => match mn.mp(m) {
+                                    Inl(eq) => Inl(Inl(eq)),
+                                    Inr(mr) => match mr {
+                                        Inl(ml) => Inl(Inr(Inl(ml))),
+                                        Inr(mm) => match ih.mp(mm) {
+                                            Inl(mr1) => Inl(Inr(Inr(mr1))),
+                                            Inr(mb) => Inr(mb),
+                                        },
+                                    },
+                                },
+                                λ o => mn.mpr(match o {
+                                    Inl(ma) => match ma {
+                                        Inl(eq) => Inl(eq),
+                                        Inr(mr) => match mr {
+                                            Inl(ml) => Inr(Inl(ml)),
+                                            Inr(mr1) => Inr(Inr(ih.mpr(Inl(mr1)))),
+                                        },
+                                    },
+                                    Inr(mb) => Inr(Inr(ih.mpr(Inr(mb)))),
+                                }),
+                            )
+                        },
+                        Inr(_) => {
+                            let a2 = HNode(rk1, x, l1, r1);
+                            let sa2: (a2.size() = l1.size() + r1.size() + 1) = refl;
+                            let mn = make_node_mem_iff(y, z, l2, heap_merge_fuel(a2, r2, f));
+                            let ih = heap_merge_fuel_mem(f, a2, r2, { omega }, z);
+                            Iff(
+                                λ m => match mn.mp(m) {
+                                    Inl(eq) => Inr(Inl(eq)),
+                                    Inr(mr) => match mr {
+                                        Inl(ml) => Inr(Inr(Inl(ml))),
+                                        Inr(mm) => match ih.mp(mm) {
+                                            Inl(ma) => Inl(ma),
+                                            Inr(mr2) => Inr(Inr(Inr(mr2))),
+                                        },
+                                    },
+                                },
+                                λ o => mn.mpr(match o {
+                                    Inl(ma) => Inr(Inr(ih.mpr(Inl(ma)))),
+                                    Inr(mb) => match mb {
+                                        Inl(eq) => Inl(eq),
+                                        Inr(mr) => match mr {
+                                            Inl(ml) => Inr(Inl(ml)),
+                                            Inr(mr2) => Inr(Inr(ih.mpr(Inr(mr2)))),
+                                        },
+                                    },
+                                }),
+                            )
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `MinHeap` record, operations & `collection_api` instances
+
+record MinHeap {
+    root: HeapTree,
+    valid: ∥HeapValid(root)∥,
+}
+
+fn MinHeap::empty() → MinHeap {
+    MinHeap(root := HEmpty, valid := squash(trivial))
+}
+
+fn MinHeap::clear(self _: MinHeap) → MinHeap {
+    MinHeap::empty()
+}
+
+fn MinHeap::len(self h: MinHeap) → Nat { h.root.size() }
+
+fn MinHeap::Mem(self h: MinHeap, x: Nat) → Type { h.root.Mem(x) }
+
+fn MinHeap::merge(self a, b: MinHeap) → MinHeap {
+    let r = heap_merge_fuel(a.root, b.root, a.root.size() + b.root.size());
+    let nv: ∥HeapValid(r)∥ = within Squash {
+        let va <- a.valid;
+        let vb <- b.valid;
+        heap_merge_fuel_valid(a.root.size() + b.root.size(), a.root, b.root, { omega }, va, vb)
+    };
+    MinHeap(root := r, valid := nv)
+}
+
+fn MinHeap::singleton(x: Nat) → MinHeap {
+    MinHeap(
+        root := HNode(1, x, HEmpty, HEmpty),
+        valid := squash(And(refl, And(trivial, And(trivial, And(trivial, And(trivial, trivial)))))),
+    )
+}
+
+fn MinHeap::push(self h: MinHeap, x: Nat) → MinHeap {
+    h.merge(MinHeap::singleton(x))
+}
+
+fn heap_peek_go(t: HeapTree, ne: ∥0 < t.size()∥) → Nat {
+    match t {
+        HEmpty => false_elim(unsquash_empty(ne)),
+        HNode(_, v, _, _) => v,
+    }
+}
+
+fn MinHeap::peek_min(self h: MinHeap, ne: ∥0 < h.len()∥ := known) → Nat {
+    heap_peek_go(h.root, ne)
+}
+
+fn min_heap_pop_go(t: HeapTree, valid: ∥HeapValid(t)∥, ne: ∥0 < t.size()∥) → MinHeap {
+    match t {
+        HEmpty => false_elim(unsquash_empty(ne)),
+        HNode(_, _, l, r) => {
+            let m = heap_merge_fuel(l, r, l.size() + r.size());
+            let nv: ∥HeapValid(m)∥ = within Squash {
+                let vt <- valid;
+                heap_merge_fuel_valid(l.size() + r.size(), l, r, { omega },
+                    vt.right.right.right.right.left, vt.right.right.right.right.right)
+            };
+            MinHeap(root := m, valid := nv)
+        },
+    }
+}
+
+fn MinHeap::pop_min(self h: MinHeap, ne: ∥0 < h.len()∥ := known) → MinHeap {
+    min_heap_pop_go(h.root, h.valid, ne)
+}
+
+// ---------------------------------------------------------------------------
+// Specification theorems
+
+theorem MinHeap::len_empty(): MinHeap::empty().len() = 0 { refl }
+theorem MinHeap::len_clear(h: MinHeap): h.clear().len() = 0 { refl }
+
+theorem MinHeap::len_merge(a, b: MinHeap): a.merge(b).len() = a.len() + b.len() {
+    heap_merge_fuel_size(a.root.size() + b.root.size(), a.root, b.root, { omega })
+}
+
+theorem MinHeap::mem_merge_iff(a, b: MinHeap, x: Nat):
+    a.merge(b).Mem(x) ↔ (a.Mem(x) ∨ b.Mem(x)) {
+    heap_merge_fuel_mem(a.root.size() + b.root.size(), a.root, b.root, { omega }, x)
+}
+
+theorem MinHeap::len_push(h: MinHeap, x: Nat): h.push(x).len() = h.len() + 1 {
+    MinHeap::len_merge(h, MinHeap::singleton(x))
+}
+
+theorem MinHeap::mem_push_same(h: MinHeap, x: Nat): h.push(x).Mem(x) {
+    MinHeap::mem_merge_iff(h, MinHeap::singleton(x), x).mpr(Inr(Inl(refl)))
+}
+
+theorem MinHeap::mem_push_other(h: MinHeap, x, y: Nat, m: h.Mem(y)): h.push(x).Mem(y) {
+    MinHeap::mem_merge_iff(h, MinHeap::singleton(x), y).mpr(Inl(m))
+}
+
+theorem heap_peek_mem_go(t: HeapTree, ne: ∥0 < t.size()∥):
+    t.Mem(heap_peek_go(t, ne)) {
+    match t {
+        HEmpty => false_elim(unsquash_empty(ne)),
+        HNode(_, _, _, _) => Inl(refl),
+    }
+}
+
+theorem MinHeap::peek_min_mem(h: MinHeap, ne: ∥0 < h.len()∥):
+    h.Mem(h.peek_min(ne := ne)) {
+    heap_peek_mem_go(h.root, ne)
+}
+
+theorem heap_peek_le_go(t: HeapTree, valid: ∥HeapValid(t)∥, ne: ∥0 < t.size()∥, x: Nat, m: t.Mem(x)):
+    heap_peek_go(t, ne) <= x {
+    match t {
+        HEmpty => false_elim(unsquash_empty(ne)),
+        HNode(_, v, l, r) => match m {
+            Inl(eq) => j(sym(eq), λ a _ => v <= a, v.le_refl()),
+            Inr(mr) => {
+                let h_sq: ∥v <= x∥ = within Squash {
+                    let vt <- valid;
+                    match mr {
+                        Inl(ml) => heap_all_ge_mem(v, x, l, vt.right.right.left, ml),
+                        Inr(mrr) => heap_all_ge_mem(v, x, r, vt.right.right.right.left, mrr),
+                    }
+                };
+                let res: (v <= x) = { omega };
+                res
+            },
+        },
+    }
+}
+
+theorem MinHeap::peek_min_le(h: MinHeap, ne: ∥0 < h.len()∥, x: Nat, m: h.Mem(x)):
+    h.peek_min(ne := ne) <= x {
+    heap_peek_le_go(h.root, h.valid, ne, x, m)
+}
+
+theorem heap_pop_len_go(t: HeapTree, valid: ∥HeapValid(t)∥, ne: ∥0 < t.size()∥):
+    min_heap_pop_go(t, valid, ne).len() + 1 = t.size() {
+    match t {
+        HEmpty => false_elim(unsquash_empty(ne)),
+        HNode(_, _, l, r) => {
+            let e = heap_merge_fuel_size(l.size() + r.size(), l, r, { omega });
+            @cong(λ n => n + 1, heap_merge_fuel(l, r, l.size() + r.size()).size(), l.size() + r.size(), e)
+        },
+    }
+}
+
+theorem MinHeap::len_pop_min(h: MinHeap, ne: ∥0 < h.len()∥):
+    h.pop_min(ne := ne).len() + 1 = h.len() {
+    heap_pop_len_go(h.root, h.valid, ne)
+}
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances & `GrindRule`s (keyless: NO `HasKey`, NO `Lookup`!)
+
+instance Member<MinHeap, Nat> {
+    Mem := MinHeap::Mem,
+}
+
+instance Emptiness<MinHeap> {
+    IsEmpty := λ h => h.len() = 0,
+}
+
+instance HasEmpty<MinHeap> {
+    IsEmpty := λ h => h.len() = 0,
+    empty := MinHeap::empty(),
+    empty_is_empty := refl,
+}
+
+instance Clear<MinHeap> {
+    IsEmpty := λ h => h.len() = 0,
+    clear := MinHeap::clear,
+    clear_is_empty := MinHeap::len_clear,
+}
+
+instance Len<MinHeap> {
+    len := MinHeap::len,
+}
+
+instance MinQueue<MinHeap, Nat> {
+    Mem := MinHeap::Mem,
+    len := MinHeap::len,
+    Le := Nat::Le,
+    peek_min := λ h ne => h.peek_min(ne := ne),
+    push := MinHeap::push,
+    pop_min := λ h ne => h.pop_min(ne := ne),
+    peek_min_mem := MinHeap::peek_min_mem,
+    peek_min_le := MinHeap::peek_min_le,
+    len_push := MinHeap::len_push,
+    mem_push_same := MinHeap::mem_push_same,
+    mem_push_other := MinHeap::mem_push_other,
+    len_pop_min := MinHeap::len_pop_min,
+}
+
+register def min_heap_rules: GrindRule = grind_rule(name_of(MinHeap::push), Rewrite, [
+    name_of(MinHeap::len_push),
+    name_of(MinHeap::mem_push_same),
+]);
+
+register def min_heap_merge_rules: GrindRule = grind_rule(name_of(MinHeap::merge), Rewrite, [
+    name_of(MinHeap::len_merge),
+]);
+
+register def min_heap_pop_rules: GrindRule = grind_rule(name_of(MinHeap::pop_min), Rewrite, [
+    name_of(MinHeap::len_pop_min),
+]);

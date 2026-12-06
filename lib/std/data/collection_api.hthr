@@ -2,7 +2,10 @@
 // preconditions (docs/library/data-structures-api-design.md).
 //
 // Layer 0 — Orthogonal read/measurement atoms:
-//   - `HasKey<C, K>`: membership predicate `Has(c, k) : Type`.
+//   - `Member<C, E>`: element containment `Mem(c, e) : Type` (sets, bags, heaps, sequences).
+//   - `HasKey<C, K>`: key/index domain `Has(c, k) : Type` (maps, slot maps, indexed sequences).
+//   - `Emptiness<C>`: 1-param emptiness predicate `IsEmpty(c) : Type` (reduces
+//     definitionally to `len(c) = 0`, `∀ k, ¬Has(c, k)`, or `∀ e, ¬Mem(c, e)`).
 //   - `Len<C>`: logical cardinality `len(c) : Nat` (1-param: dispatches `c.len()`).
 //   - `Cap<C>` extends `Len<C>`: fixed capacity `cap(c)` with `len(c) <= cap(c)`
 //     (1-param: dispatches `c.cap()`).
@@ -11,21 +14,21 @@
 //   - `SeqRead<C, V>` extends `Len<C>`: random-access read taking `∥i < len(c)∥`
 //     (test is separate from the read).
 //
-// Layer 1 — Orthogonal capabilities via plain `extends` (Heather's `extends`
-// flattens and deduplicates diamonds automatically and auto-fills parent fields
-// from canonical parent instances):
-//   - `HasEmpty<C, K>` extends `HasKey<C, K>` (factored out so fixed-capacity /
-//     read-only structures never have to fake a parameterless `empty`).
-//   - `Clear<C, K>` extends `HasKey<C, K>`.
+// Layer 1 — Orthogonal capabilities via plain `extends`:
+//   - `HasEmpty<C>` extends `Emptiness<C>` (1-param: parameterless `empty`).
+//   - `Clear<C>` extends `Emptiness<C>` (1-param: dispatches `c.clear()` across
+//     maps, sets, sequences, and keyless heaps alike).
 //   - `MapSet<C, K, V>` extends `Lookup<C, K, V>`.
 //   - `MapSetBounded<C, K, V>` extends `Lookup<C, K, V>, Cap<C>`.
 //   - `MapRemove<C, K, V>` extends `Lookup<C, K, V>`.
-//   - `Map<C, K, V>` extends `MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K>`.
-//   - `SetInsertBounded<C, K>` extends `HasKey<C, K>, Cap<C>`.
-//   - `SetRemove<C, K>` extends `HasKey<C, K>`.
+//   - `Map<C, K, V>` extends `MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C>`.
+//   - `SetInsertBounded<C, E>` extends `Member<C, E>, Cap<C>`.
+//   - `SetRemove<C, E>` extends `Member<C, E>`.
 //   - `SeqPush<C, V>` extends `SeqRead<C, V>`.
 //   - `SeqPushBounded<C, V>` extends `SeqRead<C, V>, Cap<C>`.
 //   - `SeqPut<C, V>` extends `SeqRead<C, V>`.
+//   - `QueuePop<C, V>` extends `SeqRead<C, V>`.
+//   - `HandleAlloc<C, H, V>` extends `Lookup<C, H, V>`.
 
 import logic;
 import bool;
@@ -39,8 +42,19 @@ import solver_laws;
 // ---------------------------------------------------------------------------
 // Layer 0: Read-only core classes
 
+// Element containment (sets, bags, heaps, sequences).
+class Member<C, E> {
+    Mem: C → E → Type,
+}
+
+// Key/index domain (maps, slot maps, indexed sequences).
 class HasKey<C, K> {
     Has: C → K → Type,
+}
+
+// 1-parameter emptiness predicate (reduces definitionally per container).
+class Emptiness<C> {
+    IsEmpty: C → Type,
 }
 
 class Len<C> {
@@ -68,14 +82,14 @@ fn seq_get<C, V>(c: C, i: Nat, R: SeqRead<C, V> := infer, inside: ∥i < R.len(c
 // ---------------------------------------------------------------------------
 // Layer 1: Construction, mutation, and boundedness (plain `extends`)
 
-class HasEmpty<C, K> extends HasKey<C, K> {
+class HasEmpty<C> extends Emptiness<C> {
     empty: C,
-    not_has_empty: (k: K) → ¬Has(empty, k),
+    empty_is_empty: IsEmpty(empty),
 }
 
-class Clear<C, K> extends HasKey<C, K> {
+class Clear<C> extends Emptiness<C> {
     clear: C → C,
-    not_has_clear: (c: C) → (k: K) → ¬Has(clear(c), k),
+    clear_is_empty: (c: C) → IsEmpty(clear(c)),
 }
 
 class MapSet<C, K, V> extends Lookup<C, K, V> {
@@ -119,27 +133,27 @@ class MapRemove<C, K, V> extends Lookup<C, K, V> {
 }
 
 // Combined dynamic map bundle (`Lookup` and `HasKey` shared once by diamond flattening).
-class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K> {}
+class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C> {}
 
-// Key-set mutation (for sets like Briggs–Torczon Sparse Set without a separate value).
-class SetInsertBounded<C, K> extends HasKey<C, K>, Cap<C> {
-    insert: (s: C) → (k: K) → ∥Has(s, k) ∨ len(s) < cap(s)∥ → C,
-    has_insert_same: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
-        Has(insert(s, k, room), k),
-    has_insert_other: (s: C) → (k, k2: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
-        k2 ≠ k → (Has(insert(s, k, room), k2) ↔ Has(s, k2)),
-    cap_insert: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
-        cap(insert(s, k, room)) = cap(s),
-    len_insert_fresh: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
-        ¬Has(s, k) → len(insert(s, k, room)) = len(s) + 1,
-    len_insert_dup: (s: C) → (k: K) → (room: ∥Has(s, k) ∨ len(s) < cap(s)∥) →
-        Has(s, k) → len(insert(s, k, room)) = len(s),
+// Element-set mutation (sets have `Member`, not separate lookup keys).
+class SetInsertBounded<C, E> extends Member<C, E>, Cap<C> {
+    insert: (s: C) → (e: E) → ∥Mem(s, e) ∨ len(s) < cap(s)∥ → C,
+    mem_insert_same: (s: C) → (e: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
+        Mem(insert(s, e, room), e),
+    mem_insert_other: (s: C) → (e, e2: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
+        e2 ≠ e → (Mem(insert(s, e, room), e2) ↔ Mem(s, e2)),
+    cap_insert: (s: C) → (e: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
+        cap(insert(s, e, room)) = cap(s),
+    len_insert_fresh: (s: C) → (e: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
+        ¬Mem(s, e) → len(insert(s, e, room)) = len(s) + 1,
+    len_insert_dup: (s: C) → (e: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
+        Mem(s, e) → len(insert(s, e, room)) = len(s),
 }
 
-class SetRemove<C, K> extends HasKey<C, K> {
-    remove: C → K → C,
-    not_has_remove_same: (s: C) → (k: K) → ¬Has(remove(s, k), k),
-    has_remove_other: (s: C) → (k, k2: K) → k2 ≠ k → (Has(remove(s, k), k2) ↔ Has(s, k2)),
+class SetRemove<C, E> extends Member<C, E> {
+    remove: C → E → C,
+    not_mem_remove_same: (s: C) → (e: E) → ¬Mem(remove(s, e), e),
+    mem_remove_other: (s: C) → (e, e2: E) → e2 ≠ e → (Mem(remove(s, e), e2) ↔ Mem(s, e2)),
 }
 
 class SeqPush<C, V> extends SeqRead<C, V> {
@@ -224,6 +238,32 @@ theorem HandleAlloc::alloc_two_first<C, H, V>(c: C, v1, v2: V, A: HandleAlloc<C,
     trans(A.get_alloc_other(p1.fst, v2, p1.snd, ne, ok, h1), A.get_alloc_fresh(c, v1, h1))
 }
 
+// Sorted / ordered sequence with binary-search `lower_bound` (SortedVec, Eytzinger).
+class OrderedSeq<C, E> extends SeqRead<C, E> {
+    Le: E → E → Type,
+    Lt: E → E → Type,
+    lower_bound: C → E → Nat,
+    lower_bound_le: (c: C) → (x: E) → lower_bound(c, x) <= len(c),
+    lower_bound_below: (c: C) → (x: E) → (i: Nat) → i < lower_bound(c, x) →
+        (h: ∥i < len(c)∥) → Lt(seq_at(c, i, h), x),
+    lower_bound_above: (c: C) → (x: E) → (i: Nat) → lower_bound(c, x) <= i →
+        (h: ∥i < len(c)∥) → Le(x, seq_at(c, i, h)),
+}
+
+// Keyless min-priority queue (MinHeap / BinaryHeap): NO `HasKey` / `Lookup`.
+class MinQueue<C, E> extends Member<C, E>, Len<C> {
+    Le: E → E → Type,
+    peek_min: (c: C) → ∥0 < len(c)∥ → E,
+    push: C → E → C,
+    pop_min: (c: C) → ∥0 < len(c)∥ → C,
+    peek_min_mem: (c: C) → (ne: ∥0 < len(c)∥) → Mem(c, peek_min(c, ne)),
+    peek_min_le: (c: C) → (ne: ∥0 < len(c)∥) → (x: E) → Mem(c, x) → Le(peek_min(c, ne), x),
+    len_push: (c: C) → (x: E) → len(push(c, x)) = len(c) + 1,
+    mem_push_same: (c: C) → (x: E) → Mem(push(c, x), x),
+    mem_push_other: (c: C) → (x, y: E) → Mem(c, y) → Mem(push(c, x), y),
+    len_pop_min: (c: C) → (ne: ∥0 < len(c)∥) → len(pop_min(c, ne)) + 1 = len(c),
+}
+
 // ---------------------------------------------------------------------------
 // Derived generic operations & theorems over ANY implementing structure
 
@@ -260,6 +300,30 @@ theorem MapRemove::at_remove_other_rw<C, K, V>(R: MapRemove<C, K, V>, m: C, k, k
 
 // ---------------------------------------------------------------------------
 // Primitive `List<V>` instances (`list.hthr` sits below `when`/`solver_laws` in the DAG).
+
+instance<V> Member<List<V>, V> {
+    Mem := λ xs e => list::Mem(e, xs),
+}
+
+instance<V> HasKey<List<V>, Nat> {
+    Has := λ xs i => i < xs.len(),
+}
+
+instance<V> Emptiness<List<V>> {
+    IsEmpty := λ xs => xs.len() = 0,
+}
+
+instance<V> HasEmpty<List<V>> {
+    IsEmpty := λ xs => xs.len() = 0,
+    empty := Nil<V>,
+    empty_is_empty := refl,
+}
+
+instance<V> Clear<List<V>> {
+    IsEmpty := λ xs => xs.len() = 0,
+    clear := λ _ => Nil<V>,
+    clear_is_empty := λ _ => refl,
+}
 
 instance<V> Len<List<V>> {
     len := List::len,

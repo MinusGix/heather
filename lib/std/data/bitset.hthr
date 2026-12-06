@@ -471,27 +471,31 @@ instance SetReflects<BitSet, Nat>(BitSet::has, BitSet::Mem) {
 // ---------------------------------------------------------------------------
 // `collection_api` instances & `GrindRule`s
 
-instance HasKey<BitSet, Nat> {
-    Has := BitSet::Has,
+instance Member<BitSet, Nat> {
+    Mem := BitSet::Has,
 }
 
-instance HasEmpty<BitSet, Nat> {
-    Has := BitSet::Has,
+instance Emptiness<BitSet> {
+    IsEmpty := λ s => (x: Nat) → ¬s.Has(x),
+}
+
+instance HasEmpty<BitSet> {
+    IsEmpty := λ s => (x: Nat) → ¬s.Has(x),
     empty := BitSet::empty(),
-    not_has_empty := BitSet::not_has_empty,
+    empty_is_empty := BitSet::not_has_empty,
 }
 
-instance Clear<BitSet, Nat> {
-    Has := BitSet::Has,
+instance Clear<BitSet> {
+    IsEmpty := λ s => (x: Nat) → ¬s.Has(x),
     clear := BitSet::clear,
-    not_has_clear := BitSet::not_has_clear,
+    clear_is_empty := BitSet::not_has_clear,
 }
 
 instance SetRemove<BitSet, Nat> {
-    Has := BitSet::Has,
+    Mem := BitSet::Has,
     remove := BitSet::remove,
-    not_has_remove_same := BitSet::not_has_remove_same,
-    has_remove_other := BitSet::Has_remove_other,
+    not_mem_remove_same := BitSet::not_has_remove_same,
+    mem_remove_other := BitSet::Has_remove_other,
 }
 
 register def bitset_rules: GrindRule = grind_rule(name_of(BitSet::has), Rewrite, [

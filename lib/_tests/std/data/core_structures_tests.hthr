@@ -2,6 +2,8 @@
 //   - `RingBuffer<V>` (`ring_buffer.hthr`): FIFO wrap-around, `QueuePop`, `SeqPushBounded`, `SeqPut`, `len_pop_lt_cap`, `cs_grind`
 //   - `SlotMap<V>` (`slot_map.hthr`): `HandleAlloc` (`HandleStable`), free-list slot reuse, generational ABA-safety (`Stale`), `MapRemove`, `cs_grind`
 //   - `BitSet` (`bitset.hthr`): multi-word `> 64` bit ops, `DecSet` + `by sets()` Boolean set algebra (De Morgan, distributivity, absorption), `collection_api`, `cs_grind`
+//   - `SortedVec` (`sorted_vec.hthr`): O(log n) binary-search `lower_bound` & `has_reflects`, `OrderedSeq`, order-preserving `insert`/`remove` (relocating suffix without alloc)
+//   - `MinHeap` (`min_heap.hthr`): keyless Leftist binary min-heap, `MinQueue` (`peek_min_le`, `push`, `pop_min`), O(log n) `merge`, and 1-parameter `Clear<C>` across all 5 structures!
 
 import logic;
 import bool;
@@ -23,6 +25,8 @@ import collection_api;
 import ring_buffer;
 import slot_map;
 import bitset;
+import sorted_vec;
+import min_heap;
 import tactics for tactics;
 
 // ---------------------------------------------------------------------------
@@ -157,3 +161,73 @@ theorem bs_sets_adjoin_elim(x, y: Nat, a: BitSet, h: BitSet::Mem(x, BitSet::adjo
 theorem bs_grind_insert_same(s: BitSet, x: Nat): s.insert(x).has(x) = True {
     by cs_grind()
 }
+
+// ---------------------------------------------------------------------------
+// 4. SortedVec: binary-search `lower_bound`, `OrderedSeq`, element relocation
+
+def sv_demo: SortedVec =
+    SortedVec::empty().insert(30).insert(10).insert(50).insert(20).insert(30); // deduped: [10, 20, 30, 50]
+
+theorem sv_demo_len(): sv_demo.len() = 4 { refl }
+theorem sv_demo_at0(): sv_demo.at(0, inside := squash(trivial)) = 10 { refl }
+theorem sv_demo_at2(): sv_demo.at(2, inside := squash(trivial)) = 30 { refl }
+theorem sv_demo_lb_25(): sv_demo.lower_bound(25) = 2 { refl }
+theorem sv_demo_lb_30(): sv_demo.lower_bound(30) = 2 { refl }
+theorem sv_demo_lb_99(): sv_demo.lower_bound(99) = 4 { refl }
+theorem sv_demo_has_20(): sv_demo.has(20) = True { refl }
+theorem sv_demo_has_25(): sv_demo.has(25) = False { refl }
+theorem sv_demo_remove_20(): sv_demo.remove(20).has(20) = False { refl }
+theorem sv_demo_remove_keeps_30(): sv_demo.remove(20).has(30) = True { refl }
+
+// Inserting 15 shifts 20 from index 1 -> index 2 (relocation without allocation!).
+theorem sv_insert_relocates():
+    sv_demo.at(1, inside := squash(trivial)) = 20 ∧
+    sv_demo.insert(15).at(2, inside := squash(trivial)) = 20 { And(refl, refl) }
+
+theorem sv_generic_lb_le<C, E>(c: C, x: E, O: OrderedSeq<C, E> := infer):
+    O.lower_bound(c, x) <= O.len(c) {
+    O.lower_bound_le(c, x)
+}
+
+theorem sv_ordered_check(s: SortedVec, x: Nat): s.lower_bound(x) <= s.len() {
+    sv_generic_lb_le<SortedVec, Nat>(s, x)
+}
+
+// ---------------------------------------------------------------------------
+// 5. MinHeap: keyless `MinQueue` + O(log n) `merge` + universal 1-param `Clear<C>`
+
+def mh_demo: MinHeap =
+    MinHeap::empty().push(42).push(7).push(19).push(3).push(12);
+
+theorem mh_demo_len(): mh_demo.len() = 5 { refl }
+theorem mh_demo_min1(): mh_demo.peek_min(ne := squash(trivial)) = 3 { refl }
+theorem mh_demo_min2(): mh_demo.pop_min(ne := squash(trivial)).peek_min(ne := squash(trivial)) = 7 { refl }
+theorem mh_demo_min3():
+    mh_demo.pop_min(ne := squash(trivial)).pop_min(ne := squash(trivial)).peek_min(ne := squash(trivial)) = 12 { refl }
+
+def mh_merged: MinHeap =
+    MinHeap::empty().push(25).push(8).merge(MinHeap::empty().push(14).push(2));
+
+theorem mh_merged_len(): mh_merged.len() = 4 { refl }
+theorem mh_merged_min(): mh_merged.peek_min(ne := squash(trivial)) = 2 { refl }
+
+theorem mh_generic_min_le<C, E>(c: C, x: E, Q: MinQueue<C, E> := infer, ne: ∥0 < Q.len(c)∥, m: Q.Mem(c, x)):
+    Q.Le(Q.peek_min(c, ne), x) {
+    Q.peek_min_le(c, ne, x, m)
+}
+
+theorem mh_grind_len_push(h: MinHeap, a, b: Nat): h.push(a).push(b).len() = h.len() + 2 {
+    by cs_grind()
+}
+
+// ONE 1-parameter `Clear<C>` works identically across ALL 5 structures:
+// sequence (`RingBuffer`), handle map (`SlotMap`), set (`BitSet`), sorted seq (`SortedVec`), keyless heap (`MinHeap`)!
+theorem universal_clear<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(Cl.clear(c)) {
+    Cl.clear_is_empty(c)
+}
+
+theorem clear_ring(r: RingBuffer<Nat>): r.clear().len() = 0 { universal_clear(r) }
+theorem clear_slot(s: SlotMap<Nat>, k: SlotKey): ¬s.clear().Has(k) { let h = universal_clear(s); h(k) }
+theorem clear_bits(s: BitSet, x: Nat): ¬s.clear().Has(x) { let h = universal_clear(s); h(x) }
+theorem clear_svec(s: SortedVec): s.clear().len() = 0 { universal_clear(s) }
+theorem clear_heap(h: MinHeap): h.clear().len() = 0 { universal_clear(h) }

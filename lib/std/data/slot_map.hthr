@@ -874,16 +874,20 @@ instance<V> Lookup<SlotMap<V>, SlotKey, V> {
     at := SlotMap::at,
 }
 
-instance<V> HasEmpty<SlotMap<V>, SlotKey> {
-    Has := SlotMap::Has,
-    empty := SlotMap::empty(),
-    not_has_empty := SlotMap::not_has_empty,
+instance<V> Emptiness<SlotMap<V>> {
+    IsEmpty := λ s => (k: SlotKey) → ¬s.Has(k),
 }
 
-instance<V> Clear<SlotMap<V>, SlotKey> {
-    Has := SlotMap::Has,
+instance<V> HasEmpty<SlotMap<V>> {
+    IsEmpty := λ s => (k: SlotKey) → ¬s.Has(k),
+    empty := SlotMap::empty(),
+    empty_is_empty := SlotMap::not_has_empty,
+}
+
+instance<V> Clear<SlotMap<V>> {
+    IsEmpty := λ s => (k: SlotKey) → ¬s.Has(k),
     clear := SlotMap::clear,
-    not_has_clear := SlotMap::not_has_clear,
+    clear_is_empty := SlotMap::not_has_clear,
 }
 
 instance<V> MapRemove<SlotMap<V>, SlotKey, V> {

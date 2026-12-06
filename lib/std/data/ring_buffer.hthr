@@ -492,6 +492,28 @@ theorem RingBuffer::at_put_other<V>(r: RingBuffer<V>, i, j_idx: Nat, v: V, ne: j
 // ---------------------------------------------------------------------------
 // `collection_api` instances & `GrindRule`s
 
+fn RingBuffer::Mem<V>(self r: RingBuffer<V>, e: V) → Type {
+    ∃ i: Nat, ∃ h: i < r.len(), r.at(i, inside := squash(h)) = e
+}
+
+instance<V> Member<RingBuffer<V>, V> {
+    Mem := RingBuffer::Mem,
+}
+
+instance<V> HasKey<RingBuffer<V>, Nat> {
+    Has := λ r i => i < r.len(),
+}
+
+instance<V> Emptiness<RingBuffer<V>> {
+    IsEmpty := λ r => r.len() = 0,
+}
+
+instance<V> Clear<RingBuffer<V>> {
+    IsEmpty := λ r => r.len() = 0,
+    clear := RingBuffer::clear,
+    clear_is_empty := RingBuffer::len_clear,
+}
+
 instance<V> Len<RingBuffer<V>> {
     len := RingBuffer::len,
 }

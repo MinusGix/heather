@@ -34,7 +34,7 @@ import owned_laws;
 import when;
 import world;
 import solver_laws;
-import collection_api::{HasKey, Len, Cap, Clear, SetRemove, SeqRead};
+import collection_api::{Member, Emptiness, Len, Cap, Clear, SetRemove, SeqRead};
 
 // ===========================================================================
 // 1. Native `owned fn` kernels (compile to certified x86-64 via compile-owned)
@@ -1303,8 +1303,12 @@ theorem SparseSet::has_iff_Has(s: SparseSet, x: u64): (s.has(x) = True) ↔ s.Ha
 // ---------------------------------------------------------------------------
 // Composable `collection_api.hthr` typeclass instances + `cs_grind` rules
 
-instance HasKey<SparseSet, u64> {
-    Has := SparseSet::Has,
+instance Member<SparseSet, u64> {
+    Mem := SparseSet::Has,
+}
+
+instance Emptiness<SparseSet> {
+    IsEmpty := λ s => s.len() = 0,
 }
 
 instance Len<SparseSet> {
@@ -1317,17 +1321,17 @@ instance Cap<SparseSet> {
     len_le_cap := SparseSet::len_le_cap,
 }
 
-instance Clear<SparseSet, u64> {
-    Has := SparseSet::Has,
+instance Clear<SparseSet> {
+    IsEmpty := λ s => s.len() = 0,
     clear := SparseSet::clear,
-    not_has_clear := SparseSet::not_has_clear,
+    clear_is_empty := SparseSet::len_clear,
 }
 
 instance SetRemove<SparseSet, u64> {
-    Has := SparseSet::Has,
+    Mem := SparseSet::Has,
     remove := SparseSet::remove,
-    not_has_remove_same := SparseSet::not_has_remove_same,
-    has_remove_other := SparseSet::has_remove_other,
+    not_mem_remove_same := SparseSet::not_has_remove_same,
+    mem_remove_other := SparseSet::has_remove_other,
 }
 
 instance SeqRead<SparseSet, u64> {

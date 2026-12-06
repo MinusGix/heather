@@ -31,9 +31,20 @@ Instances and `GrindRule`s are co-located in each structure's own module (`nat_m
 ### 2.2 Layer 0 — Read-Only Core
 
 ```heather
-// Membership / domain predicate. Bridges to `DecSet` (`sets` tactic) via `SetReflects`.
+// Element containment (sets, bags, heaps, sequences).
+class Member<C, E> {
+    Mem: C → E → Type,
+}
+
+// Key/index domain (maps, slot maps, indexed sequences where `Has(c, i) := i < len(c)`).
 class HasKey<C, K> {
     Has: C → K → Type,
+}
+
+// 1-parameter emptiness predicate (reduces definitionally per container:
+// `len(c) = 0`, `∀ k, ¬Has(c, k)`, or `∀ e, ¬Mem(c, e)`).
+class Emptiness<C> {
+    IsEmpty: C → Type,
 }
 
 // Logical cardinality (`Nat` so `omega`/`cs_grind` never need wrapping guards;
@@ -47,12 +58,12 @@ class Cap<C> extends Len<C> {
     len_le_cap: (c: C) → len(c) <= cap(c),
 }
 
-// Associative read (test is the work): maps, hash tables, trees, sparse maps.
+// Associative read (test is the work): maps, hash tables, trees, slot maps.
 class Lookup<C, K, V> extends HasKey<C, K> {
     at: (c: C) → (k: K) → When<V, Has(c, k)>,
 }
 
-// Random-access sequence read (test is separate from the read): Vec, List, fixed arrays.
+// Random-access sequence read (test is separate from the read): Vec, List, RingBuffer, SortedVec.
 class SeqRead<C, V> extends Len<C> {
     seq_at: (c: C) → (i: Nat) → ∥i < len(c)∥ → V,
 }
@@ -64,15 +75,15 @@ class SeqRead<C, V> extends Len<C> {
 ### 2.3 Layer 1 — Construction, Mutation, and Boundedness (Plain `extends`)
 
 ```heather
-// Parameterless empty collection & O(1) clear (orthogonal to read/write).
-class HasEmpty<C, K> extends HasKey<C, K> {
+// 1-parameter empty & O(1) clear (works uniformly across maps, sets, sequences, and keyless heaps).
+class HasEmpty<C> extends Emptiness<C> {
     empty: C,
-    not_has_empty: (k: K) → ¬Has(empty, k),
+    empty_is_empty: IsEmpty(empty),
 }
 
-class Clear<C, K> extends HasKey<C, K> {
+class Clear<C> extends Emptiness<C> {
     clear: C → C,
-    not_has_clear: (c: C) → (k: K) → ¬Has(clear(c), k),
+    clear_is_empty: (c: C) → IsEmpty(clear(c)),
 }
 
 // Unbounded and capacity-bounded map insertion/update, removal, and combined bundle.
@@ -98,14 +109,18 @@ class MapRemove<C, K, V> extends Lookup<C, K, V> {
 }
 
 // Diamond bundle: `Lookup` and `HasKey` appear once by `extends` flattening.
-class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K> {}
+class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C> {}
 
-// Key-set mutation and sequence push/put.
-class SetInsertBounded<C, K> extends HasKey<C, K>, Cap<C> { ... }
-class SetRemove<C, K> extends HasKey<C, K> { ... }
+// Element-set mutation (`Member`), sequence push/put/queue, stable handle alloc, ordered & priority queues.
+class SetInsertBounded<C, E> extends Member<C, E>, Cap<C> { ... }
+class SetRemove<C, E> extends Member<C, E> { ... }
 class SeqPush<C, V> extends SeqRead<C, V> { ... }
 class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> { ... }
 class SeqPut<C, V> extends SeqRead<C, V> { ... }
+class QueuePop<C, V> extends SeqRead<C, V> { ... }
+class HandleAlloc<C, H, V> extends Lookup<C, H, V> { ... }
+class OrderedSeq<C, E> extends SeqRead<C, E> { ... }
+class MinQueue<C, E> extends Member<C, E>, Len<C> { ... }
 ```
 
 Boundedness is kept out of the caller's way by two orthogonal mechanisms:
