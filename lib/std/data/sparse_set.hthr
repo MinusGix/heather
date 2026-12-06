@@ -1,0 +1,1354 @@
+// Briggs–Torczon Sparse Set (1993): O(1) membership, O(1) insert, O(1)
+// swap-with-last remove, O(1) clear, and O(1) initialization over arbitrary
+// uninitialized backing arrays, backed by verified `owned fn` kernels
+// (`sparse_has`, `sparse_insert`, `sparse_remove`) and instantiated on
+// `collection_api.hthr` (`HasKey`, `Len`, `Cap`, `Clear`, `SetRemove`,
+// `SeqRead`).
+//
+// Representation:
+//   - `dense: List<u64>` of length `cap < 2^64` (active elements in `0..n`),
+//   - `sparse: List<u64>` of length `cap` (back-pointers for active elements),
+//   - `n: u64` with `n.toNat() <= cap`.
+//
+// Invariant (`SparseValid`):
+//   For every `i < n.toNat()`, `dense.nth(i) = Some(x)` with `x.toNat() < cap`
+//   and `sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))`. Nothing is assumed
+//   about `dense[n..cap]` or about `sparse` entries of non-members, which is
+//   why initialization from arbitrary garbage arrays and `clear` (`n := 0`)
+//   are both O(1).
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import list_words;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import owned;
+import owned_laws;
+import when;
+import solver_laws;
+import collection_api::{HasKey, Len, Cap, Clear, SetRemove, SeqRead};
+
+// ===========================================================================
+// 1. Native `owned fn` kernels (compile to certified x86-64 via compile-owned)
+
+// O(1) membership: 1 if `x` is in the set, 0 otherwise.
+owned fn sparse_has(dense: List<u64>, sparse: List<u64>, n, x: u64) → u64 {
+    if x < sparse.len_u64() {
+        let idx = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx < n {
+            if idx < dense.len_u64() {
+                if dense.nth(idx.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+// O(1) insert: mutates `dense` and `sparse` in place, returns updated `n`.
+// No-op when `x` is already present, out of universe range, or set is full.
+owned fn sparse_insert(dense: &mut List<u64>, sparse: &mut List<u64>, n, x: u64) → u64 {
+    if x < sparse.len_u64() {
+        let idx = sparse.nth(x.toNat()).unwrap_or(0);
+        let present: u64 = if idx < n {
+            if idx < dense.len_u64() {
+                if dense.nth(idx.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        if present == 1 {
+            n
+        } else {
+            if n < dense.len_u64() {
+                dense[n.toNat()] := x;
+                sparse[x.toNat()] := n;
+                n + 1
+            } else {
+                n
+            }
+        }
+    } else {
+        n
+    }
+}
+
+// O(1) swap-with-last remove: mutates `dense` and `sparse` in place, returns updated `n`.
+// Works uniformly whether `idx < n - 1` or `idx == n - 1` (`last == x`).
+owned fn sparse_remove(dense: &mut List<u64>, sparse: &mut List<u64>, n, x: u64) → u64 {
+    if x < sparse.len_u64() {
+        let idx = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx < n {
+            if idx < dense.len_u64() {
+                if dense.nth(idx.toNat()).unwrap_or(0) == x {
+                    let last_idx = n - 1;
+                    if last_idx < dense.len_u64() {
+                        let last = dense.nth(last_idx.toNat()).unwrap_or(0);
+                        dense[idx.toNat()] := last;
+                        if last < sparse.len_u64() {
+                            sparse[last.toNat()] := idx;
+                            last_idx
+                        } else {
+                            last_idx
+                        }
+                    } else {
+                        n
+                    }
+                } else {
+                    n
+                }
+            } else {
+                n
+            }
+        } else {
+            n
+        }
+    } else {
+        n
+    }
+}
+
+// Ownership checker certificates for all three kernels.
+theorem sparse_has_checked(): owned::check_ok(sparse_has::schema, sparse_has::ir) = True {
+    sparse_has::checked
+}
+
+theorem sparse_insert_checked(): owned::check_ok(sparse_insert::schema, sparse_insert::ir) = True {
+    sparse_insert::checked
+}
+
+theorem sparse_remove_checked(): owned::check_ok(sparse_remove::schema, sparse_remove::ir) = True {
+    sparse_remove::checked
+}
+
+// ===========================================================================
+// 2. Small `u64` / `Option` arithmetic bridges
+
+theorem u64_lt_bit_true(a, b: u64, h: a.toNat() < b.toNat()): a.unsigned_lt_bit(b) = True {
+    match a.unsigned_lt_bit(b) as λ c => (a.unsigned_lt_bit(b) = c) → c = True {
+        True => λ _ => refl,
+        False => λ f => false_elim(BitVec::reflects_lt(64, a, b).right(f, h)),
+    }(refl)
+}
+
+theorem u64_lt_of_bit_true(a, b: u64, h: a.unsigned_lt_bit(b) = True): a.toNat() < b.toNat() {
+    BitVec::reflects_lt(64, a, b).left(h)
+}
+
+theorem u64_lt_bit_false(a, b: u64, h: b.toNat() <= a.toNat()): a.unsigned_lt_bit(b) = False {
+    match a.unsigned_lt_bit(b) as λ c => (a.unsigned_lt_bit(b) = c) → c = False {
+        False => λ _ => refl,
+        True => λ t => {
+            let lt: (a.toNat() < b.toNat()) = BitVec::reflects_lt(64, a, b).left(t);
+            false_elim({ omega })
+        },
+    }(refl)
+}
+
+theorem u64_sub_one_toNat(n: u64, pos: 0 < n.toNat()): (n - 1).toNat() = n.toNat() - 1 {
+    toNat_sub(64, n, 1, { omega })
+}
+
+theorem u64_add_one_toNat(n: u64, fits: n.toNat() + 1 < Nat::pow(2, 64)): (n + 1).toNat() = n.toNat() + 1 {
+    BitVec::toNat_add_of_lt(64, n, 1, fits)
+}
+
+theorem u64_ofNat_inj(i, j: Nat, hi: i < Nat::pow(2, 64), hj: j < Nat::pow(2, 64),
+    eq: BitVec::ofNat(i, n := 64) = BitVec::ofNat(j, n := 64)): i = j {
+    let e1: (BitVec::ofNat(i, n := 64).toNat() = i) = BitVec::toNat_ofNat(64, i, hi);
+    let e2: (BitVec::ofNat(j, n := 64).toNat() = j) = BitVec::toNat_ofNat(64, j, hj);
+    trans(sym(e1), trans(cong_fn(λ (w: u64) => w.toNat(), eq), e2))
+}
+
+theorem u64_one_ne_zero(): (1: u64) ≠ 0 {
+    λ e => {
+        let en: ((1: u64).toNat() = (0: u64).toNat()) = cong_fn(λ (w: u64) => w.toNat(), e);
+        omega
+    }
+}
+
+theorem option_some_inj<A>({a, b: A}, eq: Some(a) = Some(b)): a = b {
+    j(eq, λ o _ => match o as λ _ => Type { Some(v) => a = v, None => True }, refl)
+}
+
+theorem bool_cases<P>(b: Bool, t: (b = True) → P, f: (b = False) → P): P {
+    match b as λ c => (b = c) → P {
+        True => t,
+        False => f,
+    }(refl)
+}
+
+theorem unwrap_or_some<A>(o: Option<A>, v, d: A, eq: o = Some(v)): o.unwrap_or(d) = v {
+    j(sym(eq), λ x _ => x.unwrap_or(d) = v, refl)
+}
+
+// Fast definitional evaluator for `sparse_has` (zero tactic overhead!).
+theorem sparse_has_eval(dense, sparse: List<u64>, n, x: u64,
+    c1, c2, c3, c4: Bool,
+    h1: x.unsigned_lt_bit(sparse.len_u64()) = c1,
+    h2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = c2,
+    h3: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) = c3,
+    h4: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0).eq_bit(x) = c4):
+    sparse_has(dense, sparse, n, x) =
+        (if c1 { if c2 { if c3 { if c4 { (1: u64) } else { 0 } } else { 0 } } else { 0 } } else { 0 }) {
+    j(h1, λ b1 _ => sparse_has(dense, sparse, n, x) =
+        (if b1 { if c2 { if c3 { if c4 { (1: u64) } else { 0 } } else { 0 } } else { 0 } } else { 0 }),
+    j(h2, λ b2 _ => sparse_has(dense, sparse, n, x) =
+        (if x.unsigned_lt_bit(sparse.len_u64()) { if b2 { if c3 { if c4 { (1: u64) } else { 0 } } else { 0 } } else { 0 } } else { 0 }),
+    j(h3, λ b3 _ => sparse_has(dense, sparse, n, x) =
+        (if x.unsigned_lt_bit(sparse.len_u64()) { if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) { if b3 { if c4 { (1: u64) } else { 0 } } else { 0 } } else { 0 } } else { 0 }),
+    j(h4, λ b4 _ => sparse_has(dense, sparse, n, x) =
+        (if x.unsigned_lt_bit(sparse.len_u64()) { if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) { if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) { if b4 { (1: u64) } else { 0 } } else { 0 } } else { 0 } } else { 0 }),
+        refl))))
+}
+
+theorem sparse_has_hit(dense, sparse: List<u64>, n, x, idx: u64,
+    b1: x.unsigned_lt_bit(sparse.len_u64()) = True,
+    e_idx: sparse.nth(x.toNat()).unwrap_or(0) = idx,
+    b2: idx.unsigned_lt_bit(n) = True,
+    b3: idx.unsigned_lt_bit(dense.len_u64()) = True,
+    b4: dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x) = True):
+    sparse_has(dense, sparse, n, x) = 1 {
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    let b2p: (idx0.unsigned_lt_bit(n) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(n) = True, b2);
+    let b3p: (idx0.unsigned_lt_bit(dense.len_u64()) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(dense.len_u64()) = True, b3);
+    let b4p: (dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_idx), λ k _ => dense.nth(k.toNat()).unwrap_or(0).eq_bit(x) = True, b4);
+    sparse_has_eval(dense, sparse, n, x, True, True, True, True, b1, b2p, b3p, b4p)
+}
+
+theorem sparse_has_f1(dense, sparse: List<u64>, n, x: u64,
+    b1: x.unsigned_lt_bit(sparse.len_u64()) = False): sparse_has(dense, sparse, n, x) = 0 {
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    sparse_has_eval(dense, sparse, n, x, False,
+        idx0.unsigned_lt_bit(n), idx0.unsigned_lt_bit(dense.len_u64()), dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+        b1, refl, refl, refl)
+}
+
+theorem sparse_has_f2(dense, sparse: List<u64>, n, x: u64,
+    b1: x.unsigned_lt_bit(sparse.len_u64()) = True,
+    b2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = False): sparse_has(dense, sparse, n, x) = 0 {
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    sparse_has_eval(dense, sparse, n, x, True, False,
+        idx0.unsigned_lt_bit(dense.len_u64()), dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+        b1, b2, refl, refl)
+}
+
+theorem sparse_has_f3(dense, sparse: List<u64>, n, x: u64,
+    b1: x.unsigned_lt_bit(sparse.len_u64()) = True,
+    b2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = True,
+    b3: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) = False): sparse_has(dense, sparse, n, x) = 0 {
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    sparse_has_eval(dense, sparse, n, x, True, True, False,
+        dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+        b1, b2, b3, refl)
+}
+
+theorem sparse_has_f4(dense, sparse: List<u64>, n, x: u64,
+    b1: x.unsigned_lt_bit(sparse.len_u64()) = True,
+    b2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = True,
+    b3: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) = True,
+    b4: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0).eq_bit(x) = False): sparse_has(dense, sparse, n, x) = 0 {
+    sparse_has_eval(dense, sparse, n, x, True, True, True, False, b1, b2, b3, b4)
+}
+
+// ===========================================================================
+// 3. Invariant (`SparseValid`) and semantic membership (`SparseMem`)
+
+record SparseValid(dense: List<u64>, sparse: List<u64>, n: u64) {
+    same_len: dense.len() = sparse.len(),
+    fits64: dense.len() < Nat::pow(2, 64),
+    n_le: n.toNat() <= dense.len(),
+    biject: (i: Nat) → i < n.toNat() →
+        Exists<u64>(λ x => dense.nth(i) = Some(x) ∧ x.toNat() < sparse.len() ∧ sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))),
+}
+
+fn SparseMem(dense: List<u64>, n, x: u64) → Type {
+    Exists<Nat>(λ i => i < n.toNat() ∧ dense.nth(i) = Some(x))
+}
+
+// Under `SparseValid`, `dense[0..n]` has no duplicates.
+theorem sparse_valid_inj(dense, sparse: List<u64>, n: u64, v: SparseValid(dense, sparse, n),
+    i, j: Nat, x: u64, hi: i < n.toNat(), hj: j < n.toNat(),
+    di: dense.nth(i) = Some(x), dj: dense.nth(j) = Some(x)): i = j {
+    let bi = v.biject(i, hi);
+    let bj = v.biject(j, hj);
+    let exi: (bi.witness = x) = option_some_inj(trans(sym(bi.proof.left), di));
+    let exj: (bj.witness = x) = option_some_inj(trans(sym(bj.proof.left), dj));
+    let spi: (sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))) =
+        j(exi, λ y _ => sparse.nth(y.toNat()) = Some(BitVec::ofNat(i)), bi.proof.right.right);
+    let spj: (sparse.nth(x.toNat()) = Some(BitVec::ofNat(j))) =
+        j(exj, λ y _ => sparse.nth(y.toNat()) = Some(BitVec::ofNat(j)), bj.proof.right.right);
+    let of_eq: (BitVec::ofNat(i, n := 64) = BitVec::ofNat(j, n := 64)) =
+        option_some_inj(trans(sym(spi), spj));
+    let hi64: (i < Nat::pow(2, 64)) = {
+        let nl = v.n_le;
+        let fl = v.fits64;
+        omega
+    };
+    let hj64: (j < Nat::pow(2, 64)) = {
+        let nl = v.n_le;
+        let fl = v.fits64;
+        omega
+    };
+    u64_ofNat_inj(i, j, hi64, hj64, of_eq)
+}
+
+// ===========================================================================
+// 4. `sparse_has` exact specification (`sparse_has = 1 ↔ SparseMem`)
+
+theorem sparse_has_of_mem(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    mem: SparseMem(dense, n, x)): sparse_has(dense, sparse, n, x) = 1 {
+    let i = mem.witness;
+    let hi: (i < n.toNat()) = mem.proof.left;
+    let di: (dense.nth(i) = Some(x)) = mem.proof.right;
+    let bi = v.biject(i, hi);
+    let ex: (bi.witness = x) = option_some_inj(trans(sym(bi.proof.left), di));
+    let x_lt_sp: (x.toNat() < sparse.len()) = j(ex, λ y _ => y.toNat() < sparse.len(), bi.proof.right.left);
+    let sp_x: (sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))) =
+        j(ex, λ y _ => sparse.nth(y.toNat()) = Some(BitVec::ofNat(i)), bi.proof.right.right);
+    let sl_fits: (sparse.len() < Nat::pow(2, 64)) = j(v.same_len, λ l _ => l < Nat::pow(2, 64), v.fits64);
+    let sp_len_eq: (sparse.len_u64().toNat() = sparse.len()) = sparse.len_u64_toNat(sl_fits);
+    let dn_len_eq: (dense.len_u64().toNat() = dense.len()) = dense.len_u64_toNat(v.fits64);
+    let i_fits: (i < Nat::pow(2, 64)) = { let nl = v.n_le; let fl = v.fits64; omega };
+    let idx: u64 = BitVec::ofNat(i);
+    let idx_toNat: (idx.toNat() = i) = BitVec::toNat_ofNat(64, i, i_fits);
+    let b1: (x.unsigned_lt_bit(sparse.len_u64()) = True) =
+        u64_lt_bit_true(x, sparse.len_u64(), j(sym(sp_len_eq), λ l _ => x.toNat() < l, x_lt_sp));
+    let b2: (idx.unsigned_lt_bit(n) = True) =
+        u64_lt_bit_true(idx, n, j(sym(idx_toNat), λ k _ => k < n.toNat(), hi));
+    let i_lt_dn: (i < dense.len()) = { let nl = v.n_le; omega };
+    let b3: (idx.unsigned_lt_bit(dense.len_u64()) = True) =
+        u64_lt_bit_true(idx, dense.len_u64(), j(sym(idx_toNat), λ k _ => k < dense.len_u64().toNat(),
+            j(sym(dn_len_eq), λ l _ => i < l, i_lt_dn)));
+    let d_idx: (dense.nth(idx.toNat()) = Some(x)) = j(sym(idx_toNat), λ k _ => dense.nth(k) = Some(x), di);
+    let e_idx: (sparse.nth(x.toNat()).unwrap_or(0) = idx) = unwrap_or_some(sparse.nth(x.toNat()), idx, 0, sp_x);
+    let e_dx: (dense.nth(idx.toNat()).unwrap_or(0) = x) = unwrap_or_some(dense.nth(idx.toNat()), x, 0, d_idx);
+    let b4: (dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_dx), λ u _ => u.eq_bit(x) = True, BitVec::eq_bit_self(64, x));
+    sparse_has_hit(dense, sparse, n, x, idx, b1, e_idx, b2, b3, b4)
+}
+
+theorem sparse_mem_of_has(dense, sparse: List<u64>, n, x: u64,
+    hit: sparse_has(dense, sparse, n, x) = 1): SparseMem(dense, n, x) {
+    bool_cases(x.unsigned_lt_bit(sparse.len_u64()),
+        λ c1 => {
+            let idx = sparse.nth(x.toNat()).unwrap_or(0);
+            bool_cases(idx.unsigned_lt_bit(n),
+                λ c2 => bool_cases(idx.unsigned_lt_bit(dense.len_u64()),
+                    λ c3 => {
+                        let lt_dn: (idx.toNat() < dense.len()) = {
+                            let h1: (idx.toNat() < dense.len_u64().toNat()) = u64_lt_of_bit_true(idx, dense.len_u64(), c3);
+                            let h2: (dense.len_u64().toNat() <= dense.len()) = dense.len_u64_le();
+                            omega
+                        };
+                        let some_d: (dense.nth(idx.toNat()) = Some(dense.at(idx.toNat(), h := lt_dn))) =
+                            dense.at_nth(idx.toNat(), lt_dn);
+                        let y = dense.at(idx.toNat(), h := lt_dn);
+                        let e_y: (dense.nth(idx.toNat()).unwrap_or(0) = y) = unwrap_or_some(dense.nth(idx.toNat()), y, 0, some_d);
+                        bool_cases(dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x),
+                            λ c4 => {
+                                let yx: (y = x) = BitVec::eq_of_eq_bit(64, y, x, j(e_y, λ u _ => u.eq_bit(x) = True, c4));
+                                Exists(idx.toNat(), And(u64_lt_of_bit_true(idx, n, c2),
+                                    trans(some_d, cong_fn(λ v => Some(v), yx))))
+                            },
+                            λ c4 => false_elim(u64_one_ne_zero(trans(sym(hit), sparse_has_f4(dense, sparse, n, x, c1, c2, c3, c4)))))
+                    },
+                    λ c3 => false_elim(u64_one_ne_zero(trans(sym(hit), sparse_has_f3(dense, sparse, n, x, c1, c2, c3))))),
+                λ c2 => false_elim(u64_one_ne_zero(trans(sym(hit), sparse_has_f2(dense, sparse, n, x, c1, c2)))))
+        },
+        λ c1 => false_elim(u64_one_ne_zero(trans(sym(hit), sparse_has_f1(dense, sparse, n, x, c1)))))
+}
+
+theorem sparse_has_iff_mem(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n)):
+    sparse_has(dense, sparse, n, x) = 1 ↔ SparseMem(dense, n, x) {
+    Iff(mp := λ h => sparse_mem_of_has(dense, sparse, n, x, h),
+        mpr := λ m => sparse_has_of_mem(dense, sparse, n, x, v, m))
+}
+
+theorem sparse_has_zero_of_not_mem(dense, sparse: List<u64>, n, x: u64,
+    v: SparseValid(dense, sparse, n), nm: ¬SparseMem(dense, n, x)):
+    sparse_has(dense, sparse, n, x) = 0 {
+    bool_cases(x.unsigned_lt_bit(sparse.len_u64()),
+        λ c1 => {
+            let idx = sparse.nth(x.toNat()).unwrap_or(0);
+            bool_cases(idx.unsigned_lt_bit(n),
+                λ c2 => bool_cases(idx.unsigned_lt_bit(dense.len_u64()),
+                    λ c3 => {
+                        let lt_dn: (idx.toNat() < dense.len()) = {
+                            let h1: (idx.toNat() < dense.len_u64().toNat()) = u64_lt_of_bit_true(idx, dense.len_u64(), c3);
+                            let h2: (dense.len_u64().toNat() <= dense.len()) = dense.len_u64_le();
+                            omega
+                        };
+                        let some_d: (dense.nth(idx.toNat()) = Some(dense.at(idx.toNat(), h := lt_dn))) =
+                            dense.at_nth(idx.toNat(), lt_dn);
+                        let y = dense.at(idx.toNat(), h := lt_dn);
+                        let e_y: (dense.nth(idx.toNat()).unwrap_or(0) = y) = unwrap_or_some(dense.nth(idx.toNat()), y, 0, some_d);
+                        bool_cases(dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x),
+                            λ c4 => {
+                                let yx: (y = x) = BitVec::eq_of_eq_bit(64, y, x, j(e_y, λ u _ => u.eq_bit(x) = True, c4));
+                                false_elim(nm(Exists(idx.toNat(), And(u64_lt_of_bit_true(idx, n, c2),
+                                    trans(some_d, cong_fn(λ u => Some(u), yx))))))
+                            },
+                            λ c4 => sparse_has_f4(dense, sparse, n, x, c1, c2, c3, c4))
+                    },
+                    λ c3 => sparse_has_f3(dense, sparse, n, x, c1, c2, c3)),
+                λ c2 => sparse_has_f2(dense, sparse, n, x, c1, c2))
+        },
+        λ c1 => sparse_has_f1(dense, sparse, n, x, c1))
+}
+
+// ===========================================================================
+// 5. `sparse_insert` exact specification & invariant preservation
+
+// Fast definitional evaluator for `sparse_insert`.
+theorem sparse_insert_eval(dense, sparse: List<u64>, n, x: u64,
+    c1, c2, c3, c4, cn: Bool,
+    h1: x.unsigned_lt_bit(sparse.len_u64()) = c1,
+    h2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = c2,
+    h3: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) = c3,
+    h4: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0).eq_bit(x) = c4,
+    hn: n.unsigned_lt_bit(dense.len_u64()) = cn):
+    sparse_insert(dense, sparse, n, x) = (if c1 {
+        let present: u64 = if c2 { if c3 { if c4 { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if cn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }) {
+    j(h1, λ b1 _ => sparse_insert(dense, sparse, n, x) = (if b1 {
+        let present: u64 = if c2 { if c3 { if c4 { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if cn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }),
+    j(h2, λ b2 _ => sparse_insert(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let present: u64 = if b2 { if c3 { if c4 { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if cn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }),
+    j(h3, λ b3 _ => sparse_insert(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let present: u64 = if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) { if b3 { if c4 { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if cn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }),
+    j(h4, λ b4 _ => sparse_insert(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let present: u64 = if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) { if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) { if b4 { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if cn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }),
+    j(hn, λ bn _ => sparse_insert(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let present: u64 = if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) { if sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) { if dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0).eq_bit(x) { 1 } else { 0 } } else { 0 } } else { 0 };
+        if present == 1 { (dense, sparse, n) }
+        else { if bn { (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) } else { (dense, sparse, n) } }
+    } else { (dense, sparse, n) }),
+        refl)))))
+}
+
+theorem sparse_insert_present_eq(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    mem: SparseMem(dense, n, x)):
+    sparse_insert(dense, sparse, n, x).dense = dense ∧
+    sparse_insert(dense, sparse, n, x).sparse = sparse ∧
+    sparse_insert(dense, sparse, n, x).value = n {
+    let i = mem.witness;
+    let hi: (i < n.toNat()) = mem.proof.left;
+    let di: (dense.nth(i) = Some(x)) = mem.proof.right;
+    let bi = v.biject(i, hi);
+    let ex: (bi.witness = x) = option_some_inj(trans(sym(bi.proof.left), di));
+    let x_lt_sp: (x.toNat() < sparse.len()) = j(ex, λ y _ => y.toNat() < sparse.len(), bi.proof.right.left);
+    let sp_x: (sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))) =
+        j(ex, λ y _ => sparse.nth(y.toNat()) = Some(BitVec::ofNat(i)), bi.proof.right.right);
+    let sl_fits: (sparse.len() < Nat::pow(2, 64)) = j(v.same_len, λ l _ => l < Nat::pow(2, 64), v.fits64);
+    let sp_len_eq: (sparse.len_u64().toNat() = sparse.len()) = sparse.len_u64_toNat(sl_fits);
+    let dn_len_eq: (dense.len_u64().toNat() = dense.len()) = dense.len_u64_toNat(v.fits64);
+    let i_fits: (i < Nat::pow(2, 64)) = { let nl = v.n_le; let fl = v.fits64; omega };
+    let idx: u64 = BitVec::ofNat(i);
+    let idx_toNat: (idx.toNat() = i) = BitVec::toNat_ofNat(64, i, i_fits);
+    let b1: (x.unsigned_lt_bit(sparse.len_u64()) = True) =
+        u64_lt_bit_true(x, sparse.len_u64(), j(sym(sp_len_eq), λ l _ => x.toNat() < l, x_lt_sp));
+    let e_idx: (sparse.nth(x.toNat()).unwrap_or(0) = idx) = unwrap_or_some(sparse.nth(x.toNat()), idx, 0, sp_x);
+    let b2: (idx.unsigned_lt_bit(n) = True) =
+        u64_lt_bit_true(idx, n, j(sym(idx_toNat), λ k _ => k < n.toNat(), hi));
+    let i_lt_dn: (i < dense.len()) = { let nl = v.n_le; omega };
+    let b3: (idx.unsigned_lt_bit(dense.len_u64()) = True) =
+        u64_lt_bit_true(idx, dense.len_u64(), j(sym(idx_toNat), λ k _ => k < dense.len_u64().toNat(),
+            j(sym(dn_len_eq), λ l _ => i < l, i_lt_dn)));
+    let d_idx: (dense.nth(idx.toNat()) = Some(x)) = j(sym(idx_toNat), λ k _ => dense.nth(k) = Some(x), di);
+    let e_dx: (dense.nth(idx.toNat()).unwrap_or(0) = x) = unwrap_or_some(dense.nth(idx.toNat()), x, 0, d_idx);
+    let b4: (dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_dx), λ u _ => u.eq_bit(x) = True, BitVec::eq_bit_self(64, x));
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    let b2p: (idx0.unsigned_lt_bit(n) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(n) = True, b2);
+    let b3p: (idx0.unsigned_lt_bit(dense.len_u64()) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(dense.len_u64()) = True, b3);
+    let b4p: (dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_idx), λ k _ => dense.nth(k.toNat()).unwrap_or(0).eq_bit(x) = True, b4);
+    let r_eq: (sparse_insert(dense, sparse, n, x) = (dense, sparse, n)) =
+        sparse_insert_eval(dense, sparse, n, x, True, True, True, True, n.unsigned_lt_bit(dense.len_u64()),
+            b1, b2p, b3p, b4p, refl);
+    And(cong_fn(λ r => r.dense, r_eq), And(cong_fn(λ r => r.sparse, r_eq), cong_fn(λ r => r.value, r_eq)))
+}
+
+theorem sparse_insert_fresh_eq(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    in_range: x.toNat() < dense.len(), room: n.toNat() < dense.len(), nm: ¬SparseMem(dense, n, x)):
+    sparse_insert(dense, sparse, n, x).dense = dense.put(n.toNat(), x) ∧
+    sparse_insert(dense, sparse, n, x).sparse = sparse.put(x.toNat(), n) ∧
+    sparse_insert(dense, sparse, n, x).value = n + 1 {
+    let x_lt_sp: (x.toNat() < sparse.len()) = j(v.same_len, λ l _ => x.toNat() < l, in_range);
+    let sl_fits: (sparse.len() < Nat::pow(2, 64)) = j(v.same_len, λ l _ => l < Nat::pow(2, 64), v.fits64);
+    let sp_len_eq: (sparse.len_u64().toNat() = sparse.len()) = sparse.len_u64_toNat(sl_fits);
+    let dn_len_eq: (dense.len_u64().toNat() = dense.len()) = dense.len_u64_toNat(v.fits64);
+    let b1: (x.unsigned_lt_bit(sparse.len_u64()) = True) =
+        u64_lt_bit_true(x, sparse.len_u64(), j(sym(sp_len_eq), λ l _ => x.toNat() < l, x_lt_sp));
+    let bn: (n.unsigned_lt_bit(dense.len_u64()) = True) =
+        u64_lt_bit_true(n, dense.len_u64(), j(sym(dn_len_eq), λ l _ => n.toNat() < l, room));
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    let r_eq: (sparse_insert(dense, sparse, n, x) = (dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1)) =
+        match c2: idx0.unsigned_lt_bit(n) {
+            False => sparse_insert_eval(dense, sparse, n, x, True, False,
+                idx0.unsigned_lt_bit(dense.len_u64()), dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x), True,
+                b1, c2, refl, refl, bn),
+            True => match c3: idx0.unsigned_lt_bit(dense.len_u64()) {
+                False => sparse_insert_eval(dense, sparse, n, x, True, True, False,
+                    dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x), True,
+                    b1, c2, c3, refl, bn),
+                True => {
+                    let lt_dn: (idx0.toNat() < dense.len()) = {
+                        let h1: (idx0.toNat() < dense.len_u64().toNat()) = u64_lt_of_bit_true(idx0, dense.len_u64(), c3);
+                        let h2: (dense.len_u64().toNat() <= dense.len()) = dense.len_u64_le();
+                        omega
+                    };
+                    let some_d: (dense.nth(idx0.toNat()) = Some(dense.at(idx0.toNat(), h := lt_dn))) =
+                        dense.at_nth(idx0.toNat(), lt_dn);
+                    let y = dense.at(idx0.toNat(), h := lt_dn);
+                    let e_y: (dense.nth(idx0.toNat()).unwrap_or(0) = y) = unwrap_or_some(dense.nth(idx0.toNat()), y, 0, some_d);
+                    match c4: dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) {
+                        False => sparse_insert_eval(dense, sparse, n, x, True, True, True, False, True,
+                            b1, c2, c3, c4, bn),
+                        True => {
+                            let yx: (y = x) = BitVec::eq_of_eq_bit(64, y, x, j(e_y, λ u _ => u.eq_bit(x) = True, c4));
+                            false_elim(nm(Exists(idx0.toNat(), And(u64_lt_of_bit_true(idx0, n, c2),
+                                trans(some_d, cong_fn(λ u => Some(u), yx))))))
+                        },
+                    }
+                },
+            },
+        };
+    And(cong_fn(λ r => r.dense, r_eq), And(cong_fn(λ r => r.sparse, r_eq), cong_fn(λ r => r.value, r_eq)))
+}
+
+theorem sparse_insert_fresh_valid(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    in_range: x.toNat() < dense.len(), room: n.toNat() < dense.len(), nm: ¬SparseMem(dense, n, x)):
+    SparseValid(dense.put(n.toNat(), x), sparse.put(x.toNat(), n), n + 1) {
+    let dn_len: (dense.put(n.toNat(), x).len() = dense.len()) = dense.len_put(n.toNat(), x);
+    let sp_len: (sparse.put(x.toNat(), n).len() = sparse.len()) = sparse.len_put(x.toNat(), n);
+    let n1_fits: (n.toNat() + 1 < Nat::pow(2, 64)) = { let fl = v.fits64; omega };
+    let n1_toNat: ((n + 1).toNat() = n.toNat() + 1) = u64_add_one_toNat(n, n1_fits);
+    let x_lt_sp: (x.toNat() < sparse.len()) = j(v.same_len, λ l _ => x.toNat() < l, in_range);
+    SparseValid(
+        same_len := trans(dn_len, trans(v.same_len, sym(sp_len))),
+        fits64 := j(sym(dn_len), λ l _ => l < Nat::pow(2, 64), v.fits64),
+        n_le := j(sym(dn_len), λ l _ => (n + 1).toNat() <= l, j(sym(n1_toNat), λ k _ => k <= dense.len(), { omega })),
+        biject := λ i hi => {
+            let i_lt_n1: (i < n.toNat() + 1) = j(n1_toNat, λ k _ => i < k, hi);
+            match i.eq_dec(n.toNat()) {
+                Inl(eq_n) => {
+                    let d_at: (dense.put(n.toNat(), x).nth(i) = Some(x)) =
+                        j(sym(eq_n), λ k _ => dense.put(n.toNat(), x).nth(k) = Some(x),
+                            dense.nth_put_same(n.toNat(), x, room));
+                    let sp_at: (sparse.put(x.toNat(), n).nth(x.toNat()) = Some(n)) =
+                        sparse.nth_put_same(x.toNat(), n, x_lt_sp);
+                    let n_eq_of: (n = BitVec::ofNat(i)) =
+                        j(sym(eq_n), λ k _ => n = BitVec::ofNat(k), sym(BitVec::ofNat_toNat(64, n)));
+                    Exists(x, And(d_at, And(j(sym(sp_len), λ l _ => x.toNat() < l, x_lt_sp),
+                        trans(sp_at, cong_fn(λ w => Some(w), n_eq_of)))))
+                },
+                Inr(ne_n) => {
+                    let i_lt_n: (i < n.toNat()) = { omega };
+                    let bi = v.biject(i, i_lt_n);
+                    let y = bi.witness;
+                    let y_ne_x: (y.toNat() ≠ x.toNat()) = λ e => {
+                        let yx: (y = x) = BitVec::toNat_inj(64, e);
+                        nm(Exists(i, And(i_lt_n, trans(bi.proof.left, cong_fn(λ w => Some(w), yx)))))
+                    };
+                    let d_at: (dense.put(n.toNat(), x).nth(i) = Some(y)) =
+                        trans(dense.nth_put_other(n.toNat(), x, i, ne_n), bi.proof.left);
+                    let sp_at: (sparse.put(x.toNat(), n).nth(y.toNat()) = Some(BitVec::ofNat(i))) =
+                        trans(sparse.nth_put_other(x.toNat(), n, y.toNat(), y_ne_x), bi.proof.right.right);
+                    Exists(y, And(d_at, And(j(sym(sp_len), λ l _ => y.toNat() < l, bi.proof.right.left), sp_at)))
+                },
+            }
+        },
+    )
+}
+
+// ===========================================================================
+// 6. `sparse_remove` exact specification & invariant preservation
+
+// Fast definitional evaluator for `sparse_remove`.
+theorem sparse_remove_eval(dense, sparse: List<u64>, n, x: u64,
+    c1, c2, c3, c4, c5, c6: Bool,
+    h1: x.unsigned_lt_bit(sparse.len_u64()) = c1,
+    h2: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(n) = c2,
+    h3: sparse.nth(x.toNat()).unwrap_or(0).unsigned_lt_bit(dense.len_u64()) = c3,
+    h4: dense.nth(sparse.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0).eq_bit(x) = c4,
+    h5: (n - 1).unsigned_lt_bit(dense.len_u64()) = c5,
+    h6: dense.nth((n - 1).toNat()).unwrap_or(0).unsigned_lt_bit(sparse.len_u64()) = c6):
+    sparse_remove(dense, sparse, n, x) = (if c1 {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if c2 { if c3 { if c4 { if c5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }) {
+    j(h1, λ b1 _ => sparse_remove(dense, sparse, n, x) = (if b1 {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if c2 { if c3 { if c4 { if c5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+    j(h2, λ b2 _ => sparse_remove(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if b2 { if c3 { if c4 { if c5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+    j(h3, λ b3 _ => sparse_remove(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx0.unsigned_lt_bit(n) { if b3 { if c4 { if c5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+    j(h4, λ b4 _ => sparse_remove(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx0.unsigned_lt_bit(n) { if idx0.unsigned_lt_bit(dense.len_u64()) { if b4 { if c5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+    j(h5, λ b5 _ => sparse_remove(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx0.unsigned_lt_bit(n) { if idx0.unsigned_lt_bit(dense.len_u64()) { if dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) { if b5 {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if c6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+    j(h6, λ b6 _ => sparse_remove(dense, sparse, n, x) = (if x.unsigned_lt_bit(sparse.len_u64()) {
+        let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+        if idx0.unsigned_lt_bit(n) { if idx0.unsigned_lt_bit(dense.len_u64()) { if dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) { if (n - 1).unsigned_lt_bit(dense.len_u64()) {
+            let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+            let d1 = dense.put(idx0.toNat(), last0);
+            if b6 { (d1, sparse.put(last0.toNat(), idx0), n - 1) } else { (d1, sparse, n - 1) }
+        } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) } } else { (dense, sparse, n) }
+    } else { (dense, sparse, n) }),
+        refl))))))
+}
+
+theorem sparse_remove_absent_eq(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    nm: ¬SparseMem(dense, n, x)):
+    sparse_remove(dense, sparse, n, x).dense = dense ∧
+    sparse_remove(dense, sparse, n, x).sparse = sparse ∧
+    sparse_remove(dense, sparse, n, x).value = n {
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    let last0 = dense.nth((n - 1).toNat()).unwrap_or(0);
+    let r_eq: (sparse_remove(dense, sparse, n, x) = (dense, sparse, n)) =
+        bool_cases(x.unsigned_lt_bit(sparse.len_u64()),
+            λ c1 => bool_cases(idx0.unsigned_lt_bit(n),
+                λ c2 => bool_cases(idx0.unsigned_lt_bit(dense.len_u64()),
+                    λ c3 => {
+                        let lt_dn: (idx0.toNat() < dense.len()) = {
+                            let h1: (idx0.toNat() < dense.len_u64().toNat()) = u64_lt_of_bit_true(idx0, dense.len_u64(), c3);
+                            let h2: (dense.len_u64().toNat() <= dense.len()) = dense.len_u64_le();
+                            omega
+                        };
+                        let some_d: (dense.nth(idx0.toNat()) = Some(dense.at(idx0.toNat(), h := lt_dn))) =
+                            dense.at_nth(idx0.toNat(), lt_dn);
+                        let y = dense.at(idx0.toNat(), h := lt_dn);
+                        let e_y: (dense.nth(idx0.toNat()).unwrap_or(0) = y) = unwrap_or_some(dense.nth(idx0.toNat()), y, 0, some_d);
+                        bool_cases(dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+                            λ c4 => {
+                                let yx: (y = x) = BitVec::eq_of_eq_bit(64, y, x, j(e_y, λ u _ => u.eq_bit(x) = True, c4));
+                                false_elim(nm(Exists(idx0.toNat(), And(u64_lt_of_bit_true(idx0, n, c2),
+                                    trans(some_d, cong_fn(λ u => Some(u), yx))))))
+                            },
+                            λ c4 => sparse_remove_eval(dense, sparse, n, x, True, True, True, False,
+                                (n - 1).unsigned_lt_bit(dense.len_u64()), last0.unsigned_lt_bit(sparse.len_u64()),
+                                c1, c2, c3, c4, refl, refl))
+                    },
+                    λ c3 => sparse_remove_eval(dense, sparse, n, x, True, True, False,
+                        dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+                        (n - 1).unsigned_lt_bit(dense.len_u64()), last0.unsigned_lt_bit(sparse.len_u64()),
+                        c1, c2, c3, refl, refl, refl)),
+                λ c2 => sparse_remove_eval(dense, sparse, n, x, True, False,
+                    idx0.unsigned_lt_bit(dense.len_u64()), dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+                    (n - 1).unsigned_lt_bit(dense.len_u64()), last0.unsigned_lt_bit(sparse.len_u64()),
+                    c1, c2, refl, refl, refl, refl)),
+            λ c1 => sparse_remove_eval(dense, sparse, n, x, False,
+                idx0.unsigned_lt_bit(n), idx0.unsigned_lt_bit(dense.len_u64()), dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x),
+                (n - 1).unsigned_lt_bit(dense.len_u64()), last0.unsigned_lt_bit(sparse.len_u64()),
+                c1, refl, refl, refl, refl, refl));
+    And(cong_fn(λ r => r.dense, r_eq), And(cong_fn(λ r => r.sparse, r_eq), cong_fn(λ r => r.value, r_eq)))
+}
+
+theorem sparse_remove_present_eq(dense, sparse: List<u64>, n, x: u64, v: SparseValid(dense, sparse, n),
+    mem: SparseMem(dense, n, x)):
+    Exists<u64>(λ idx => Exists<u64>(λ last =>
+        idx.toNat() < n.toNat() ∧
+        dense.nth(idx.toNat()) = Some(x) ∧
+        dense.nth((n - 1).toNat()) = Some(last) ∧
+        last.toNat() < sparse.len() ∧
+        sparse_remove(dense, sparse, n, x).dense = dense.put(idx.toNat(), last) ∧
+        sparse_remove(dense, sparse, n, x).sparse = sparse.put(last.toNat(), idx) ∧
+        sparse_remove(dense, sparse, n, x).value = n - 1)) {
+    let i = mem.witness;
+    let hi: (i < n.toNat()) = mem.proof.left;
+    let di: (dense.nth(i) = Some(x)) = mem.proof.right;
+    let bi = v.biject(i, hi);
+    let ex: (bi.witness = x) = option_some_inj(trans(sym(bi.proof.left), di));
+    let x_lt_sp: (x.toNat() < sparse.len()) = j(ex, λ y _ => y.toNat() < sparse.len(), bi.proof.right.left);
+    let sp_x: (sparse.nth(x.toNat()) = Some(BitVec::ofNat(i))) =
+        j(ex, λ y _ => sparse.nth(y.toNat()) = Some(BitVec::ofNat(i)), bi.proof.right.right);
+    let sl_fits: (sparse.len() < Nat::pow(2, 64)) = j(v.same_len, λ l _ => l < Nat::pow(2, 64), v.fits64);
+    let sp_len_eq: (sparse.len_u64().toNat() = sparse.len()) = sparse.len_u64_toNat(sl_fits);
+    let dn_len_eq: (dense.len_u64().toNat() = dense.len()) = dense.len_u64_toNat(v.fits64);
+    let i_fits: (i < Nat::pow(2, 64)) = { let nl = v.n_le; let fl = v.fits64; omega };
+    let idx: u64 = BitVec::ofNat(i);
+    let idx_toNat: (idx.toNat() = i) = BitVec::toNat_ofNat(64, i, i_fits);
+    let n_pos: (0 < n.toNat()) = { omega };
+    let last_idx: u64 = n - 1;
+    let last_idx_toNat: (last_idx.toNat() = n.toNat() - 1) = u64_sub_one_toNat(n, n_pos);
+    let last_lt_n: (last_idx.toNat() < n.toNat()) = { omega };
+    let bl = v.biject(last_idx.toNat(), last_lt_n);
+    let last: u64 = bl.witness;
+    let d_last: (dense.nth(last_idx.toNat()) = Some(last)) = bl.proof.left;
+    let last_lt_sp: (last.toNat() < sparse.len()) = bl.proof.right.left;
+    let b1: (x.unsigned_lt_bit(sparse.len_u64()) = True) =
+        u64_lt_bit_true(x, sparse.len_u64(), j(sym(sp_len_eq), λ l _ => x.toNat() < l, x_lt_sp));
+    let e_idx: (sparse.nth(x.toNat()).unwrap_or(0) = idx) = unwrap_or_some(sparse.nth(x.toNat()), idx, 0, sp_x);
+    let b2: (idx.unsigned_lt_bit(n) = True) =
+        u64_lt_bit_true(idx, n, j(sym(idx_toNat), λ k _ => k < n.toNat(), hi));
+    let i_lt_dn: (i < dense.len()) = { let nl = v.n_le; omega };
+    let b3: (idx.unsigned_lt_bit(dense.len_u64()) = True) =
+        u64_lt_bit_true(idx, dense.len_u64(), j(sym(idx_toNat), λ k _ => k < dense.len_u64().toNat(),
+            j(sym(dn_len_eq), λ l _ => i < l, i_lt_dn)));
+    let d_idx: (dense.nth(idx.toNat()) = Some(x)) = j(sym(idx_toNat), λ k _ => dense.nth(k) = Some(x), di);
+    let e_dx: (dense.nth(idx.toNat()).unwrap_or(0) = x) = unwrap_or_some(dense.nth(idx.toNat()), x, 0, d_idx);
+    let b4: (dense.nth(idx.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_dx), λ u _ => u.eq_bit(x) = True, BitVec::eq_bit_self(64, x));
+    let last_lt_dn: (last_idx.toNat() < dense.len()) = { let nl = v.n_le; omega };
+    let b5: (last_idx.unsigned_lt_bit(dense.len_u64()) = True) =
+        u64_lt_bit_true(last_idx, dense.len_u64(), j(sym(dn_len_eq), λ l _ => last_idx.toNat() < l, last_lt_dn));
+    let e_last: (dense.nth(last_idx.toNat()).unwrap_or(0) = last) = unwrap_or_some(dense.nth(last_idx.toNat()), last, 0, d_last);
+    let b6: (last.unsigned_lt_bit(sparse.len_u64()) = True) =
+        u64_lt_bit_true(last, sparse.len_u64(), j(sym(sp_len_eq), λ l _ => last.toNat() < l, last_lt_sp));
+    let idx0 = sparse.nth(x.toNat()).unwrap_or(0);
+    let last0 = dense.nth(last_idx.toNat()).unwrap_or(0);
+    let b2p: (idx0.unsigned_lt_bit(n) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(n) = True, b2);
+    let b3p: (idx0.unsigned_lt_bit(dense.len_u64()) = True) = j(sym(e_idx), λ k _ => k.unsigned_lt_bit(dense.len_u64()) = True, b3);
+    let b4p: (dense.nth(idx0.toNat()).unwrap_or(0).eq_bit(x) = True) =
+        j(sym(e_idx), λ k _ => dense.nth(k.toNat()).unwrap_or(0).eq_bit(x) = True, b4);
+    let b6p: (last0.unsigned_lt_bit(sparse.len_u64()) = True) =
+        j(sym(e_last), λ lv _ => lv.unsigned_lt_bit(sparse.len_u64()) = True, b6);
+    let r_eq0: (sparse_remove(dense, sparse, n, x) = (dense.put(idx0.toNat(), last0), sparse.put(last0.toNat(), idx0), last_idx)) =
+        sparse_remove_eval(dense, sparse, n, x, True, True, True, True, True, True,
+            b1, b2p, b3p, b4p, b5, b6p);
+    let d_eq: (sparse_remove(dense, sparse, n, x).dense = dense.put(idx.toNat(), last)) =
+        trans(cong_fn(λ r => r.dense, r_eq0),
+            j(e_idx, λ k _ => dense.put(idx0.toNat(), last0) = dense.put(k.toNat(), last),
+                j(e_last, λ lv _ => dense.put(idx0.toNat(), last0) = dense.put(idx0.toNat(), lv), refl)));
+    let sp_eq: (sparse_remove(dense, sparse, n, x).sparse = sparse.put(last.toNat(), idx)) =
+        trans(cong_fn(λ r => r.sparse, r_eq0),
+            j(e_idx, λ k _ => sparse.put(last0.toNat(), idx0) = sparse.put(last.toNat(), k),
+                j(e_last, λ lv _ => sparse.put(last0.toNat(), idx0) = sparse.put(lv.toNat(), idx0), refl)));
+    let eqs: (sparse_remove(dense, sparse, n, x).dense = dense.put(idx.toNat(), last) ∧
+              sparse_remove(dense, sparse, n, x).sparse = sparse.put(last.toNat(), idx) ∧
+              sparse_remove(dense, sparse, n, x).value = n - 1) =
+        And(d_eq, And(sp_eq, cong_fn(λ r => r.value, r_eq0)));
+    Exists(idx, Exists(last, And(j(sym(idx_toNat), λ k _ => k < n.toNat(), hi),
+        And(d_idx, And(d_last, And(last_lt_sp, eqs))))))
+}
+
+theorem sparse_remove_present_valid(dense, sparse: List<u64>, n, idx, last: u64,
+    v: SparseValid(dense, sparse, n),
+    idx_lt_n: idx.toNat() < n.toNat(),
+    d_last: dense.nth((n - 1).toNat()) = Some(last),
+    last_lt_sp: last.toNat() < sparse.len()):
+    SparseValid(dense.put(idx.toNat(), last), sparse.put(last.toNat(), idx), n - 1) {
+    let dn_len: (dense.put(idx.toNat(), last).len() = dense.len()) = dense.len_put(idx.toNat(), last);
+    let sp_len: (sparse.put(last.toNat(), idx).len() = sparse.len()) = sparse.len_put(last.toNat(), idx);
+    let n_pos: (0 < n.toNat()) = { omega };
+    let sub_toNat: ((n - 1).toNat() = n.toNat() - 1) = u64_sub_one_toNat(n, n_pos);
+    let idx_lt_dn: (idx.toNat() < dense.len()) = { let nl = v.n_le; omega };
+    SparseValid(
+        same_len := trans(dn_len, trans(v.same_len, sym(sp_len))),
+        fits64 := j(sym(dn_len), λ l _ => l < Nat::pow(2, 64), v.fits64),
+        n_le := j(sym(dn_len), λ l _ => (n - 1).toNat() <= l, j(sym(sub_toNat), λ k _ => k <= dense.len(), { let nl = v.n_le; omega })),
+        biject := λ i hi => {
+            let i_lt_nm1: (i < n.toNat() - 1) = j(sub_toNat, λ k _ => i < k, hi);
+            match i.eq_dec(idx.toNat()) {
+                Inl(eq_idx) => {
+                    let d_at: (dense.put(idx.toNat(), last).nth(i) = Some(last)) =
+                        j(sym(eq_idx), λ k _ => dense.put(idx.toNat(), last).nth(k) = Some(last),
+                            dense.nth_put_same(idx.toNat(), last, idx_lt_dn));
+                    let sp_at: (sparse.put(last.toNat(), idx).nth(last.toNat()) = Some(idx)) =
+                        sparse.nth_put_same(last.toNat(), idx, last_lt_sp);
+                    let idx_eq_of: (idx = BitVec::ofNat(i)) =
+                        j(sym(eq_idx), λ k _ => idx = BitVec::ofNat(k), sym(BitVec::ofNat_toNat(64, idx)));
+                    Exists(last, And(d_at, And(j(sym(sp_len), λ l _ => last.toNat() < l, last_lt_sp),
+                        trans(sp_at, cong_fn(λ w => Some(w), idx_eq_of)))))
+                },
+                Inr(ne_idx) => {
+                    let i_lt_n: (i < n.toNat()) = { omega };
+                    let bi = v.biject(i, i_lt_n);
+                    let y = bi.witness;
+                    // `y ≠ last` by injectivity of `dense[0..n]`, since `i < n - 1` and `dense[n - 1] = last`!
+                    let y_ne_last: (y.toNat() ≠ last.toNat()) = λ e => {
+                        let yl: (y = last) = BitVec::toNat_inj(64, e);
+                        let di_last: (dense.nth(i) = Some(last)) = trans(bi.proof.left, cong_fn(λ w => Some(w), yl));
+                        let eq_last: (i = (n - 1).toNat()) =
+                            sparse_valid_inj(dense, sparse, n, v, i, (n - 1).toNat(), last, i_lt_n, { omega }, di_last, d_last);
+                        omega
+                    };
+                    let d_at: (dense.put(idx.toNat(), last).nth(i) = Some(y)) =
+                        trans(dense.nth_put_other(idx.toNat(), last, i, ne_idx), bi.proof.left);
+                    let sp_at: (sparse.put(last.toNat(), idx).nth(y.toNat()) = Some(BitVec::ofNat(i))) =
+                        trans(sparse.nth_put_other(last.toNat(), idx, y.toNat(), y_ne_last), bi.proof.right.right);
+                    Exists(y, And(d_at, And(j(sym(sp_len), λ l _ => y.toNat() < l, bi.proof.right.left), sp_at)))
+                },
+            }
+        },
+    )
+}
+
+// ===========================================================================
+// 7. Verified `SparseSet` record + `collection_api.hthr` typeclass instances
+
+record SparseSet {
+    dense: List<u64>,
+    sparse: List<u64>,
+    n: u64,
+    ok: ∥SparseValid(dense, sparse, n)∥,
+}
+
+// O(1) initialization from ANY uninitialized backing arrays (never zeroes them!).
+fn SparseSet::from_uninit(dense, sparse: List<u64>,
+    same_len: dense.len() = sparse.len(), fits64: dense.len() < Nat::pow(2, 64)) → SparseSet {
+    SparseSet(dense, sparse, 0, squash(SparseValid(
+        same_len := same_len,
+        fits64 := fits64,
+        n_le := Nat::nonneg(dense.len()),
+        biject := λ i hi => false_elim({ omega }),
+    )))
+}
+
+fn SparseSet::init(cap: Nat, fits64: cap < Nat::pow(2, 64)) → SparseSet {
+    let zero: u64 = 0;
+    let z: List<u64> = List::replicate(zero, cap);
+    let lz: (z.len() = cap) = List::len_replicate(zero, cap);
+    SparseSet::from_uninit(z, z, refl, j(sym(lz), λ l _ => l < Nat::pow(2, 64), fits64))
+}
+
+fn SparseSet::len(self s: SparseSet) → Nat { s.n.toNat() }
+
+fn SparseSet::cap(self s: SparseSet) → Nat { s.dense.len() }
+
+fn SparseSet::has(self s: SparseSet, x: u64) → Bool { sparse_has(s.dense, s.sparse, s.n, x).eq_bit(1) }
+
+fn SparseSet::Has(self s: SparseSet, x: u64) → Type { sparse_has(s.dense, s.sparse, s.n, x) = 1 }
+
+// O(1) clear: resets `n := 0` without touching `dense` or `sparse`.
+fn SparseSet::clear(self s: SparseSet) → SparseSet {
+    SparseSet(s.dense, s.sparse, 0, squash_map(s.ok, λ v => SparseValid(
+        same_len := v.same_len,
+        fits64 := v.fits64,
+        n_le := Nat::nonneg(s.dense.len()),
+        biject := λ i hi => false_elim({ omega }),
+    )))
+}
+
+// O(1) checked dense-prefix read (for O(n) iteration over active elements).
+fn SparseSet::dense_at(self s: SparseSet, i: Nat, inside: ∥i < s.len()∥) → u64 {
+    let i_lt_dn: (i < s.dense.len()) = Squash::recover(squash_bind(s.ok, λ v => squash_map(inside, λ hi => {
+        let hi2: (i < s.n.toNat()) = hi;
+        let nl = v.n_le;
+        omega
+    })));
+    s.dense.at(i, h := i_lt_dn)
+}
+
+// O(1) bounded insert (requires `x.toNat() < s.cap()` and `s.Has(x) ∨ s.len() < s.cap()`).
+fn SparseSet::insert(self s: SparseSet, x: u64,
+    in_range: ∥x.toNat() < s.cap()∥ := known,
+    room: ∥s.Has(x) ∨ s.len() < s.cap()∥ := known) → SparseSet {
+    let r = sparse_insert(s.dense, s.sparse, s.n, x);
+    SparseSet(r.dense, r.sparse, r.value,
+        squash_bind(s.ok, λ v => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+            match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+                Inl(hit) => {
+                    let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, hit);
+                    let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                    j(sym(eqs.left), λ d2 _ => SparseValid(d2, r.sparse, r.value),
+                        j(sym(eqs.right.left), λ sp2 _ => SparseValid(s.dense, sp2, r.value),
+                            j(sym(eqs.right.right), λ n2 _ => SparseValid(s.dense, s.sparse, n2), v)))
+                },
+                Inr(miss) => {
+                    let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                    let has_room: (s.n.toNat() < s.dense.len()) = match rm {
+                        Inl(h) => false_elim(miss(h)),
+                        Inr(lt) => lt,
+                    };
+                    let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                    let v2 = sparse_insert_fresh_valid(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                    j(sym(eqs.left), λ d2 _ => SparseValid(d2, r.sparse, r.value),
+                        j(sym(eqs.right.left), λ sp2 _ => SparseValid(s.dense.put(s.n.toNat(), x), sp2, r.value),
+                            j(sym(eqs.right.right), λ n2 _ => SparseValid(s.dense.put(s.n.toNat(), x), s.sparse.put(x.toNat(), s.n), n2), v2)))
+                },
+            }
+        }))))
+}
+
+// O(1) total remove (works for any `x: u64`, no precondition needed).
+fn SparseSet::remove(self s: SparseSet, x: u64) → SparseSet {
+    let r = sparse_remove(s.dense, s.sparse, s.n, x);
+    SparseSet(r.dense, r.sparse, r.value,
+        squash_map(s.ok, λ v => {
+            match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+                Inl(hit) => {
+                    let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, hit);
+                    let w = sparse_remove_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                    let idx = w.witness;
+                    let w2 = w.proof;
+                    let last = w2.witness;
+                    let p = w2.proof;
+                    let idx_lt = p.left;
+                    let d_last = p.right.right.left;
+                    let last_lt = p.right.right.right.left;
+                    let eqs = p.right.right.right.right;
+                    let v2 = sparse_remove_present_valid(s.dense, s.sparse, s.n, idx, last, v, idx_lt, d_last, last_lt);
+                    j(sym(eqs.left), λ d2 _ => SparseValid(d2, r.sparse, r.value),
+                        j(sym(eqs.right.left), λ sp2 _ => SparseValid(s.dense.put(idx.toNat(), last), sp2, r.value),
+                            j(sym(eqs.right.right), λ n2 _ => SparseValid(s.dense.put(idx.toNat(), last), s.sparse.put(last.toNat(), idx), n2), v2)))
+                },
+                Inr(miss) => {
+                    let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                    let eqs = sparse_remove_absent_eq(s.dense, s.sparse, s.n, x, v, nm);
+                    j(sym(eqs.left), λ d2 _ => SparseValid(d2, r.sparse, r.value),
+                        j(sym(eqs.right.left), λ sp2 _ => SparseValid(s.dense, sp2, r.value),
+                            j(sym(eqs.right.right), λ n2 _ => SparseValid(s.dense, s.sparse, n2), v)))
+                },
+            }
+        }))
+}
+
+// ---------------------------------------------------------------------------
+// Key specification theorems for `SparseSet`
+
+theorem SparseSet::len_le_cap(s: SparseSet): s.len() <= s.cap() {
+    Squash::recover(squash_map(s.ok, λ v => v.n_le))
+}
+
+theorem SparseSet::not_has_clear(s: SparseSet, k: u64): ¬s.clear().Has(k) {
+    λ hit => {
+        let mem = sparse_mem_of_has(s.dense, s.sparse, 0, k, hit);
+        let lt: (mem.witness < (0: u64).toNat()) = mem.proof.left;
+        omega
+    }
+}
+
+theorem SparseSet::not_has_remove_same(s: SparseSet, x: u64): ¬s.remove(x).Has(x) {
+    λ hit => unsquash_empty(squash_map(s.ok, λ v => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let eqs = sparse_remove_absent_eq(s.dense, s.sparse, s.n, x, v, nm);
+                let hit0: (sparse_has(s.dense, s.sparse, s.n, x) = 1) =
+                    j(eqs.left, λ d2 _ => sparse_has(d2, s.sparse, s.n, x) = 1,
+                        j(eqs.right.left, λ sp2 _ => sparse_has(s.remove(x).dense, sp2, s.n, x) = 1,
+                            j(eqs.right.right, λ n2 _ => sparse_has(s.remove(x).dense, s.remove(x).sparse, n2, x) = 1, hit)));
+                miss(hit0)
+            },
+            Inl(was_in) => {
+                let mem_x = sparse_mem_of_has(s.dense, s.sparse, s.n, x, was_in);
+                let w = sparse_remove_present_eq(s.dense, s.sparse, s.n, x, v, mem_x);
+                let idx = w.witness;
+                let w2 = w.proof;
+                let last = w2.witness;
+                let p = w2.proof;
+                let idx_lt = p.left;
+                let d_idx = p.right.left;
+                let d_last = p.right.right.left;
+                let eqs = p.right.right.right.right;
+                let mem_after = sparse_mem_of_has(s.remove(x).dense, s.remove(x).sparse, s.remove(x).n, x, hit);
+                let j_i = mem_after.witness;
+                let n_pos: (0 < s.n.toNat()) = { omega };
+                let sub_toNat: ((s.n - 1).toNat() = s.n.toNat() - 1) = u64_sub_one_toNat(s.n, n_pos);
+                let j_lt_nm1: (j_i < s.n.toNat() - 1) =
+                    j(sub_toNat, λ k _ => j_i < k, j(eqs.right.right, λ n2 _ => j_i < n2.toNat(), mem_after.proof.left));
+                let d_put_j: (s.dense.put(idx.toNat(), last).nth(j_i) = Some(x)) =
+                    j(eqs.left, λ d2 _ => d2.nth(j_i) = Some(x), mem_after.proof.right);
+                match j_i.eq_dec(idx.toNat()) {
+                    Inl(j_eq_idx) => {
+                        let idx_lt_dn: (idx.toNat() < s.dense.len()) = { let nl = v.n_le; omega };
+                        let put_same: (s.dense.put(idx.toNat(), last).nth(j_i) = Some(last)) =
+                            j(sym(j_eq_idx), λ k _ => s.dense.put(idx.toNat(), last).nth(k) = Some(last),
+                                s.dense.nth_put_same(idx.toNat(), last, idx_lt_dn));
+                        let lx: (last = x) = option_some_inj(trans(sym(put_same), d_put_j));
+                        let d_last_x: (s.dense.nth((s.n - 1).toNat()) = Some(x)) =
+                            trans(d_last, cong_fn(λ u => Some(u), lx));
+                        let idx_eq_last: (idx.toNat() = (s.n - 1).toNat()) =
+                            sparse_valid_inj(s.dense, s.sparse, s.n, v, idx.toNat(), (s.n - 1).toNat(), x, idx_lt, { omega }, d_idx, d_last_x);
+                        omega
+                    },
+                    Inr(j_ne_idx) => {
+                        let dj_x: (s.dense.nth(j_i) = Some(x)) =
+                            trans(sym(s.dense.nth_put_other(idx.toNat(), last, j_i, j_ne_idx)), d_put_j);
+                        let j_eq_idx: (j_i = idx.toNat()) =
+                            sparse_valid_inj(s.dense, s.sparse, s.n, v, j_i, idx.toNat(), x, { omega }, idx_lt, dj_x, d_idx);
+                        j_ne_idx(j_eq_idx)
+                    },
+                }
+            },
+        }
+    }))
+}
+
+theorem SparseSet::has_remove_other(s: SparseSet, x, k: u64, ne: k ≠ x):
+    s.remove(x).Has(k) ↔ s.Has(k) {
+    let mp: (s.remove(x).Has(k) → s.Has(k)) = λ hit => Squash::recover(squash_map(s.ok, λ v => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let eqs = sparse_remove_absent_eq(s.dense, s.sparse, s.n, x, v, nm);
+                j(eqs.left, λ d2 _ => sparse_has(d2, s.sparse, s.n, k) = 1,
+                    j(eqs.right.left, λ sp2 _ => sparse_has(s.remove(x).dense, sp2, s.n, k) = 1,
+                        j(eqs.right.right, λ n2 _ => sparse_has(s.remove(x).dense, s.remove(x).sparse, n2, k) = 1, hit)))
+            },
+            Inl(was_in) => {
+                let mem_x = sparse_mem_of_has(s.dense, s.sparse, s.n, x, was_in);
+                let w = sparse_remove_present_eq(s.dense, s.sparse, s.n, x, v, mem_x);
+                let idx = w.witness;
+                let w2 = w.proof;
+                let last = w2.witness;
+                let p = w2.proof;
+                let idx_lt = p.left;
+                let d_last = p.right.right.left;
+                let eqs = p.right.right.right.right;
+                let mem_after = sparse_mem_of_has(s.remove(x).dense, s.remove(x).sparse, s.remove(x).n, k, hit);
+                let j_i = mem_after.witness;
+                let n_pos: (0 < s.n.toNat()) = { omega };
+                let sub_toNat: ((s.n - 1).toNat() = s.n.toNat() - 1) = u64_sub_one_toNat(s.n, n_pos);
+                let j_lt_nm1: (j_i < s.n.toNat() - 1) =
+                    j(sub_toNat, λ t _ => j_i < t, j(eqs.right.right, λ n2 _ => j_i < n2.toNat(), mem_after.proof.left));
+                let d_put_j: (s.dense.put(idx.toNat(), last).nth(j_i) = Some(k)) =
+                    j(eqs.left, λ d2 _ => d2.nth(j_i) = Some(k), mem_after.proof.right);
+                let mem_before: SparseMem(s.dense, s.n, k) = match j_i.eq_dec(idx.toNat()) {
+                    Inl(j_eq_idx) => {
+                        let idx_lt_dn: (idx.toNat() < s.dense.len()) = { let nl = v.n_le; omega };
+                        let put_same: (s.dense.put(idx.toNat(), last).nth(j_i) = Some(last)) =
+                            j(sym(j_eq_idx), λ t _ => s.dense.put(idx.toNat(), last).nth(t) = Some(last),
+                                s.dense.nth_put_same(idx.toNat(), last, idx_lt_dn));
+                        let lk: (last = k) = option_some_inj(trans(sym(put_same), d_put_j));
+                        Exists((s.n - 1).toNat(), And({ omega }, trans(d_last, cong_fn(λ u => Some(u), lk))))
+                    },
+                    Inr(j_ne_idx) => {
+                        let dj_k: (s.dense.nth(j_i) = Some(k)) =
+                            trans(sym(s.dense.nth_put_other(idx.toNat(), last, j_i, j_ne_idx)), d_put_j);
+                        Exists(j_i, And({ omega }, dj_k))
+                    },
+                };
+                sparse_has_of_mem(s.dense, s.sparse, s.n, k, v, mem_before)
+            },
+        }
+    }));
+    let mpr: (s.Has(k) → s.remove(x).Has(k)) = λ hit => Squash::recover(squash_bind(s.ok, λ v => squash_map(s.remove(x).ok, λ v_after => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let eqs = sparse_remove_absent_eq(s.dense, s.sparse, s.n, x, v, nm);
+                j(sym(eqs.left), λ d2 _ => sparse_has(d2, s.remove(x).sparse, s.remove(x).n, k) = 1,
+                    j(sym(eqs.right.left), λ sp2 _ => sparse_has(s.dense, sp2, s.remove(x).n, k) = 1,
+                        j(sym(eqs.right.right), λ n2 _ => sparse_has(s.dense, s.sparse, n2, k) = 1, hit)))
+            },
+            Inl(was_in) => {
+                let mem_x = sparse_mem_of_has(s.dense, s.sparse, s.n, x, was_in);
+                let mem_k = sparse_mem_of_has(s.dense, s.sparse, s.n, k, hit);
+                let w = sparse_remove_present_eq(s.dense, s.sparse, s.n, x, v, mem_x);
+                let idx = w.witness;
+                let w2 = w.proof;
+                let last = w2.witness;
+                let p = w2.proof;
+                let idx_lt = p.left;
+                let d_idx = p.right.left;
+                let d_last = p.right.right.left;
+                let eqs = p.right.right.right.right;
+                let ki = mem_k.witness;
+                let ki_lt = mem_k.proof.left;
+                let d_ki = mem_k.proof.right;
+                let n_pos: (0 < s.n.toNat()) = { omega };
+                let sub_toNat: ((s.n - 1).toNat() = s.n.toNat() - 1) = u64_sub_one_toNat(s.n, n_pos);
+                let ki_ne_idx: (ki ≠ idx.toNat()) = λ e => {
+                    let dk_eq: (Some(k) = Some(x)) = trans(sym(d_ki), trans(cong_fn(λ t => s.dense.nth(t), e), d_idx));
+                    ne(option_some_inj(dk_eq))
+                };
+                let mem_put: SparseMem(s.dense.put(idx.toNat(), last), s.n - 1, k) = match ki.eq_dec((s.n - 1).toNat()) {
+                    Inl(ki_eq_last) => {
+                        let kl: (k = last) = option_some_inj(trans(sym(d_ki), trans(cong_fn(λ t => s.dense.nth(t), ki_eq_last), d_last)));
+                        let idx_lt_nm1: (idx.toNat() < (s.n - 1).toNat()) = { omega };
+                        let idx_lt_dn: (idx.toNat() < s.dense.len()) = { let nl = v.n_le; omega };
+                        Exists(idx.toNat(), And(idx_lt_nm1,
+                            trans(s.dense.nth_put_same(idx.toNat(), last, idx_lt_dn), cong_fn(λ u => Some(u), sym(kl)))))
+                    },
+                    Inr(ki_ne_last) => {
+                        let ki_lt_nm1: (ki < (s.n - 1).toNat()) = { omega(ki_ne_last) };
+                        Exists(ki, And(ki_lt_nm1, trans(s.dense.nth_put_other(idx.toNat(), last, ki, ki_ne_idx), d_ki)))
+                    },
+                };
+                let mem_after: SparseMem(s.remove(x).dense, s.remove(x).n, k) =
+                    j(sym(eqs.left), λ d2 _ => SparseMem(d2, s.remove(x).n, k),
+                        j(sym(eqs.right.right), λ n2 _ => SparseMem(s.dense.put(idx.toNat(), last), n2, k), mem_put));
+                sparse_has_of_mem(s.remove(x).dense, s.remove(x).sparse, s.remove(x).n, k, v_after, mem_after)
+            },
+        }
+    })));
+    Iff(mp := mp, mpr := mpr)
+}
+
+theorem SparseSet::has_insert_same(s: SparseSet, x: u64,
+    in_range: ∥x.toNat() < s.cap()∥, room: ∥s.Has(x) ∨ s.len() < s.cap()∥):
+    s.insert(x, in_range := in_range, room := room).Has(x) {
+    let s2 = s.insert(x, in_range := in_range, room := room);
+    Squash::recover(squash_bind(s.ok, λ v => squash_bind(s2.ok, λ v2 => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inl(hit) => {
+                let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, hit);
+                let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                j(sym(eqs.left), λ d2 _ => sparse_has(d2, s2.sparse, s2.n, x) = 1,
+                    j(sym(eqs.right.left), λ sp2 _ => sparse_has(s.dense, sp2, s2.n, x) = 1,
+                        j(sym(eqs.right.right), λ n2 _ => sparse_has(s.dense, s.sparse, n2, x) = 1, hit)))
+            },
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let has_room: (s.n.toNat() < s.dense.len()) = match rm { Inl(h) => false_elim(miss(h)), Inr(lt) => lt };
+                let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                let n1_fits: (s.n.toNat() + 1 < Nat::pow(2, 64)) = { let fl = v.fits64; omega };
+                let n1_toNat: ((s.n + 1).toNat() = s.n.toNat() + 1) = u64_add_one_toNat(s.n, n1_fits);
+                let mem_put: SparseMem(s.dense.put(s.n.toNat(), x), s.n + 1, x) =
+                    Exists(s.n.toNat(), And({ omega }, s.dense.nth_put_same(s.n.toNat(), x, has_room)));
+                let mem_after: SparseMem(s2.dense, s2.n, x) =
+                    j(sym(eqs.left), λ d2 _ => SparseMem(d2, s2.n, x),
+                        j(sym(eqs.right.right), λ n2 _ => SparseMem(s.dense.put(s.n.toNat(), x), n2, x), mem_put));
+                sparse_has_of_mem(s2.dense, s2.sparse, s2.n, x, v2, mem_after)
+            },
+        }
+    })))))
+}
+
+theorem SparseSet::has_insert_other(s: SparseSet, x, k: u64, ne: k ≠ x,
+    in_range: ∥x.toNat() < s.cap()∥, room: ∥s.Has(x) ∨ s.len() < s.cap()∥):
+    s.insert(x, in_range := in_range, room := room).Has(k) ↔ s.Has(k) {
+    let s2 = s.insert(x, in_range := in_range, room := room);
+    let mp: (s2.Has(k) → s.Has(k)) = λ hit => Squash::recover(squash_bind(s.ok, λ v => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inl(was_in) => {
+                let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, was_in);
+                let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                j(eqs.left, λ d2 _ => sparse_has(d2, s.sparse, s.n, k) = 1,
+                    j(eqs.right.left, λ sp2 _ => sparse_has(s2.dense, sp2, s.n, k) = 1,
+                        j(eqs.right.right, λ n2 _ => sparse_has(s2.dense, s2.sparse, n2, k) = 1, hit)))
+            },
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let has_room: (s.n.toNat() < s.dense.len()) = match rm { Inl(h) => false_elim(miss(h)), Inr(lt) => lt };
+                let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                let mem_after = sparse_mem_of_has(s2.dense, s2.sparse, s2.n, k, hit);
+                let j_i = mem_after.witness;
+                let n1_fits: (s.n.toNat() + 1 < Nat::pow(2, 64)) = { let fl = v.fits64; omega };
+                let n1_toNat: ((s.n + 1).toNat() = s.n.toNat() + 1) = u64_add_one_toNat(s.n, n1_fits);
+                let j_lt_n1: (j_i < s.n.toNat() + 1) =
+                    j(n1_toNat, λ t _ => j_i < t, j(eqs.right.right, λ n2 _ => j_i < n2.toNat(), mem_after.proof.left));
+                let d_put_j: (s.dense.put(s.n.toNat(), x).nth(j_i) = Some(k)) =
+                    j(eqs.left, λ d2 _ => d2.nth(j_i) = Some(k), mem_after.proof.right);
+                match j_i.eq_dec(s.n.toNat()) {
+                    Inl(j_eq_n) => {
+                        let put_same: (s.dense.put(s.n.toNat(), x).nth(j_i) = Some(x)) =
+                            j(sym(j_eq_n), λ t _ => s.dense.put(s.n.toNat(), x).nth(t) = Some(x),
+                                s.dense.nth_put_same(s.n.toNat(), x, has_room));
+                        false_elim(ne(option_some_inj(trans(sym(d_put_j), put_same))))
+                    },
+                    Inr(j_ne_n) => {
+                        let dj_k: (s.dense.nth(j_i) = Some(k)) =
+                            trans(sym(s.dense.nth_put_other(s.n.toNat(), x, j_i, j_ne_n)), d_put_j);
+                        sparse_has_of_mem(s.dense, s.sparse, s.n, k, v, Exists(j_i, And({ omega }, dj_k)))
+                    },
+                }
+            },
+        }
+    }))));
+    let mpr: (s.Has(k) → s2.Has(k)) = λ hit => Squash::recover(squash_bind(s.ok, λ v => squash_bind(s2.ok, λ v2 => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inl(was_in) => {
+                let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, was_in);
+                let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                j(sym(eqs.left), λ d2 _ => sparse_has(d2, s2.sparse, s2.n, k) = 1,
+                    j(sym(eqs.right.left), λ sp2 _ => sparse_has(s.dense, sp2, s2.n, k) = 1,
+                        j(sym(eqs.right.right), λ n2 _ => sparse_has(s.dense, s.sparse, n2, k) = 1, hit)))
+            },
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let has_room: (s.n.toNat() < s.dense.len()) = match rm { Inl(h) => false_elim(miss(h)), Inr(lt) => lt };
+                let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                let mem_k = sparse_mem_of_has(s.dense, s.sparse, s.n, k, hit);
+                let ki = mem_k.witness;
+                let ki_lt = mem_k.proof.left;
+                let d_ki = mem_k.proof.right;
+                let n1_fits: (s.n.toNat() + 1 < Nat::pow(2, 64)) = { let fl = v.fits64; omega };
+                let n1_toNat: ((s.n + 1).toNat() = s.n.toNat() + 1) = u64_add_one_toNat(s.n, n1_fits);
+                let mem_put: SparseMem(s.dense.put(s.n.toNat(), x), s.n + 1, k) =
+                    Exists(ki, And({ omega }, trans(s.dense.nth_put_other(s.n.toNat(), x, ki, λ e => { omega }), d_ki)));
+                let mem_after: SparseMem(s2.dense, s2.n, k) =
+                    j(sym(eqs.left), λ d2 _ => SparseMem(d2, s2.n, k),
+                        j(sym(eqs.right.right), λ n2 _ => SparseMem(s.dense.put(s.n.toNat(), x), n2, k), mem_put));
+                sparse_has_of_mem(s2.dense, s2.sparse, s2.n, k, v2, mem_after)
+            },
+        }
+    })))));
+    Iff(mp := mp, mpr := mpr)
+}
+
+theorem SparseSet::len_clear(s: SparseSet): s.clear().len() = 0 { refl }
+
+theorem SparseSet::cap_clear(s: SparseSet): s.clear().cap() = s.cap() { refl }
+
+theorem SparseSet::cap_insert(s: SparseSet, x: u64,
+    in_range: ∥x.toNat() < s.cap()∥, room: ∥s.Has(x) ∨ s.len() < s.cap()∥):
+    s.insert(x, in_range := in_range, room := room).cap() = s.cap() {
+    let s2 = s.insert(x, in_range := in_range, room := room);
+    Squash::recover(squash_bind(s.ok, λ v => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inl(hit) => {
+                let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, hit);
+                let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                cong_fn(λ (l: List<u64>) => l.len(), eqs.left)
+            },
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let has_room: (s.n.toNat() < s.dense.len()) = match rm { Inl(h) => false_elim(miss(h)), Inr(lt) => lt };
+                let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+                trans(cong_fn(λ (l: List<u64>) => l.len(), eqs.left), s.dense.len_put(s.n.toNat(), x))
+            },
+        }
+    }))))
+}
+
+theorem SparseSet::len_insert_fresh(s: SparseSet, x: u64,
+    in_range: ∥x.toNat() < s.cap()∥, room: ∥s.Has(x) ∨ s.len() < s.cap()∥,
+    absent: ¬s.Has(x)):
+    s.insert(x, in_range := in_range, room := room).len() = s.len() + 1 {
+    Squash::recover(squash_bind(s.ok, λ v => squash_bind(in_range, λ ir => squash_map(room, λ rm => {
+        let nm: ¬SparseMem(s.dense, s.n, x) = λ m => absent(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+        let has_room: (s.n.toNat() < s.dense.len()) = match rm { Inl(h) => false_elim(absent(h)), Inr(lt) => lt };
+        let eqs = sparse_insert_fresh_eq(s.dense, s.sparse, s.n, x, v, ir, has_room, nm);
+        let n1_fits: (s.n.toNat() + 1 < Nat::pow(2, 64)) = { let fl = v.fits64; omega };
+        trans(cong_fn(λ (w: u64) => w.toNat(), eqs.right.right), u64_add_one_toNat(s.n, n1_fits))
+    }))))
+}
+
+theorem SparseSet::len_insert_dup(s: SparseSet, x: u64,
+    in_range: ∥x.toNat() < s.cap()∥, room: ∥s.Has(x) ∨ s.len() < s.cap()∥,
+    present: s.Has(x)):
+    s.insert(x, in_range := in_range, room := room).len() = s.len() {
+    Squash::recover(squash_map(s.ok, λ v => {
+        let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, present);
+        let eqs = sparse_insert_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+        cong_fn(λ (w: u64) => w.toNat(), eqs.right.right)
+    }))
+}
+
+theorem SparseSet::cap_remove(s: SparseSet, x: u64): s.remove(x).cap() = s.cap() {
+    Squash::recover(squash_map(s.ok, λ v => {
+        match d: sparse_has(s.dense, s.sparse, s.n, x).eq_dec(1) {
+            Inr(miss) => {
+                let nm: ¬SparseMem(s.dense, s.n, x) = λ m => miss(sparse_has_of_mem(s.dense, s.sparse, s.n, x, v, m));
+                let eqs = sparse_remove_absent_eq(s.dense, s.sparse, s.n, x, v, nm);
+                cong_fn(λ (l: List<u64>) => l.len(), eqs.left)
+            },
+            Inl(hit) => {
+                let mem = sparse_mem_of_has(s.dense, s.sparse, s.n, x, hit);
+                let w = sparse_remove_present_eq(s.dense, s.sparse, s.n, x, v, mem);
+                let idx = w.witness;
+                let w2 = w.proof;
+                let last = w2.witness;
+                let eqs = w2.proof.right.right.right.right;
+                trans(cong_fn(λ (l: List<u64>) => l.len(), eqs.left), s.dense.len_put(idx.toNat(), last))
+            },
+        }
+    }))
+}
+
+theorem SparseSet::has_iff_Has(s: SparseSet, x: u64): (s.has(x) = True) ↔ s.Has(x) {
+    Iff(mp := λ h => BitVec::eq_of_eq_bit(64, sparse_has(s.dense, s.sparse, s.n, x), 1, h),
+        mpr := λ e => j(sym(e), λ w _ => w.eq_bit(1) = True, BitVec::eq_bit_self(64, 1)))
+}
+
+// ---------------------------------------------------------------------------
+// Composable `collection_api.hthr` typeclass instances + `cs_grind` rules
+
+instance HasKey<SparseSet, u64> {
+    Has := SparseSet::Has,
+}
+
+instance Len<SparseSet> {
+    len := SparseSet::len,
+}
+
+instance Cap<SparseSet> {
+    len := SparseSet::len,
+    cap := SparseSet::cap,
+    len_le_cap := SparseSet::len_le_cap,
+}
+
+instance Clear<SparseSet, u64>(SparseSet::Has, SparseSet::clear) {
+    not_has_clear := SparseSet::not_has_clear,
+}
+
+instance SetRemove<SparseSet, u64>(SparseSet::Has, SparseSet::remove) {
+    not_has_remove_same := SparseSet::not_has_remove_same,
+    has_remove_other := SparseSet::has_remove_other,
+}
+
+instance SeqRead<SparseSet, u64> {
+    len := SparseSet::len,
+    seq_at := SparseSet::dense_at,
+}
+
+register def sparse_set_clear_rules: GrindRule = grind_rule(name_of(SparseSet::clear), Rewrite, [
+    name_of(SparseSet::len_clear),
+    name_of(SparseSet::cap_clear),
+]);
+
+register def sparse_set_insert_rules: GrindRule = grind_rule(name_of(SparseSet::insert), Rewrite, [
+    name_of(SparseSet::cap_insert),
+    name_of(SparseSet::len_insert_fresh),
+    name_of(SparseSet::len_insert_dup),
+]);
+
+register def sparse_set_remove_rules: GrindRule = grind_rule(name_of(SparseSet::remove), Rewrite, [
+    name_of(SparseSet::cap_remove),
+]);

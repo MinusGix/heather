@@ -88,7 +88,7 @@ fn is_call(e: &Expr) -> bool {
         ExprKind::App { head, explicit: false, goal_oriented: false, .. } => {
             matches!(&head.kind, ExprKind::Var(_)) && !is_of_call(head)
         }
-        ExprKind::Dot { args: Some(_), .. } => true,
+        ExprKind::Dot { args: Some(_), .. } | ExprKind::Index { .. } => true,
         _ => false,
     }
 }
@@ -108,6 +108,13 @@ fn with_named(call: &Expr, name: &str, value: Expr) -> Option<Expr> {
             named.push(arg);
             ExprKind::Dot { recv: recv.clone(), name: method.clone(), tyargs: tyargs.clone(), args: args.clone(), named }
         }
+        ExprKind::Index { recv, idx } => ExprKind::Dot {
+            recv: recv.clone(),
+            name: "at".into(),
+            tyargs: vec![],
+            args: Some(vec![(**idx).clone()]),
+            named: vec![arg],
+        },
         _ => return None,
     };
     Some(Expr { kind, span })
