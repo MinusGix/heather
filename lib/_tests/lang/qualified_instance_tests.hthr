@@ -1,0 +1,18 @@
+// `instance m::Class<…>` names the class through its module's qualifier, so
+// two imported classes sharing a name are each instantiable without a rename.
+// Tests, not library.
+import logic; import nat; import qualified_class_left_tests; import qualified_class_right_tests;
+
+record Bin { size: Nat }
+
+instance qualified_class_left_tests::Cap<Bin> { cap := λ b => b.size }
+instance qualified_class_right_tests::Cap<Bin> { room := λ b => b.size + 1 }
+
+// Each instance answers its own class: the members dispatch at the receiver.
+theorem left_cap(): Bin(3).cap() = 3 { refl }
+theorem right_room(): Bin(3).room() = 4 { refl }
+
+// The bare name stays ambiguous, and says so.
+record Box { size: Nat }
+// expect-error: `Cap` is ambiguous
+instance Cap<Box> { cap := λ b => b.size }

@@ -644,6 +644,64 @@ impl AppUnify<'_> {
         clash.seen()
     }
 
+    /// The goal registered instance `global` of the multi-parameter class
+    /// `ind` answers at a receiver of type `first`: its conclusion, each
+    /// leading parameter a fresh slot, with its first class argument unified
+    /// against `first`, and every slot the conclusion mentions solved by that
+    /// alone. What receiver dispatch reaches a `Lookup<C, K, V>` member
+    /// through: the receiver fixes `C`, and the instance at `C` — not the
+    /// call — fixes `K` and `V`, as a functional dependency would
+    /// (docs/language/classes/traits-receiver-dispatch-design.md §2.1).
+    /// `None` when the conclusion cannot be read, its first argument does
+    /// not meet `first`, or a slot is left open.
+    pub(crate) fn conclusion_at_first(
+        &self,
+        cx: &Cx,
+        global: &str,
+        ind: &crate::inductive::Inductive,
+        first: &Type,
+        level: &heather_kernel::level::Level,
+        span: Span,
+    ) -> Option<(Type, heather_kernel::level::Level)> {
+        let GlobalInfo { abs, .. } = self.names.global(global)?;
+        let Some(GlobalBinding::Tm { ty, .. }) = self.psi.bindings.get(*abs as usize) else { return None };
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let ty = ty.apply_local(&empty);
+        let mut n = 0u32;
+        let mut t = &ty;
+        while let Type::Pi { cod, .. } = t {
+            n += 1;
+            t = cod;
+        }
+        let mut doms = Vec::with_capacity(n as usize);
+        let mut conclusion = ty.shift_global(n);
+        for slot in 0..n {
+            let Type::Pi { dom, cod, .. } = conclusion else { return None };
+            doms.push((*dom).clone());
+            let meta = Term::GlobalTm { var: GlobalVar::index(slot), subst: LocalSubst::id(&cx.gamma) };
+            conclusion = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::new(meta)));
+        }
+        let pat = GeneratedDefs(self).unspell_ty_deep(&conclusion).unwrap_or_else(|| conclusion.clone());
+        let (class_level, args) = GeneratedDefs(self).instance_match(cx, ind, &pat, 0, n)?;
+        let head = Type::El { level: level.clone(), tm: Rc::clone(args.first()?) };
+        // The recovered argument is a code in the spelled form; the subject is
+        // compared inline, as the conclusion is in `conclusion_clashes`.
+        let head = GeneratedDefs(self).unspell_ty_deep(&head).unwrap_or(head);
+        let subj = GeneratedDefs(self).unspell_ty_deep(first);
+        let subj = subj.as_ref().unwrap_or(first);
+        let mut sols = vec![Sol::Unsolved; n as usize];
+        // `true` is a refused write; a mismatch is caught by the conversion
+        // below, which also confirms what the unifier learned.
+        if self.unify_checked(cx, &head, subj, n, 0, &mut sols, &doms, None, Guesses::Take, None, span) {
+            return None;
+        }
+        let head = zonked(&head, n, &sols)?;
+        if !self.conv_types(cx, &head, subj, level) {
+            return None;
+        }
+        Some((zonked(&conclusion, n, &sols)?, class_level))
+    }
+
     /// [`Self::unify_root`] for a subject `d` binders past `cx`: the
     /// metavariables are scoped in `cx`, and a solution that mentions one of
     /// the `d` is not learned. The tactic host's holes, made in a scope

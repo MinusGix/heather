@@ -49,20 +49,26 @@ impl Projections<'_> {
     /// (issues/class-parent-names-resolve-in-client-scope.md).
     pub(crate) fn declaring_classes(&self, name: &str) -> Vec<(String, Rc<traits::ClassInfo>)> {
         let owners = self.traits.classes_declaring(name);
-        if owners.iter().all(|(key, info)| self.key_of(&info.name).as_deref() == Some(key.as_str())) {
+        // Visible: its bare name resolves to it, or — where the bare name is
+        // ambiguous between two imported classes (`owned::Cap` and
+        // `collection_api::Cap`) — its qualified one does, which is how its
+        // instances were written (`instance collection_api::Cap<T>`).
+        let visible = |key: &str, info: &traits::ClassInfo| match self.key_of(&info.name) {
+            Some(k) => k == key,
+            None => self.key_of(key).as_deref() == Some(key),
+        };
+        if owners.iter().all(|(key, info)| visible(key, info)) {
             return owners.to_vec();
         }
         let reached: std::collections::HashSet<String> = self
             .traits
             .classes_iter()
-            .filter(|(key, info)| self.key_of(&info.name).as_deref() == Some(key.as_str()))
+            .filter(|(key, info)| visible(key, info))
             .flat_map(|(_, info)| info.ancestors.iter().filter_map(|a| self.key_of(&a.name)).collect::<Vec<_>>())
             .collect();
         owners
             .iter()
-            .filter(|(key, info)| {
-                self.key_of(&info.name).as_deref() == Some(key.as_str()) || reached.contains(key)
-            })
+            .filter(|(key, info)| visible(key, info) || reached.contains(key))
             .cloned()
             .collect()
     }

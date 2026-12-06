@@ -273,18 +273,26 @@ fn a_failed_dispatch_falls_back_to_the_bare_reading() {
     ));
 }
 
-/// A two-parameter class is refused by name rather than mis-dispatched: the
-/// receiver fixes the carrier and nothing fixes the rest (design §2.1).
+/// A two-parameter class dispatches through the instance found at the
+/// receiver: the receiver fixes the carrier, and the instance's conclusion
+/// fixes the rest (design §2.1). A carrier with no instance is refused naming
+/// the class, and the projection spelling still works.
 #[test]
-fn a_two_parameter_class_member_is_not_dispatched() {
-    let e = bad(&format!(
+fn a_two_parameter_class_member_dispatches_through_its_instance() {
+    ok(&format!(
         "{MAG}
          class Act<A, B> {{ act: A -> B -> B }}
          instance Act<Z, Z> {{ fn act(x: Z, y: Z) -> Z {{ y }} }}
-         fn f(a: Z, b: Z) -> Z {{ a.act(b) }}"
+         theorem f(a: Z, b: Z) : a.act(b) = b {{ refl }}"
     ));
-    assert!(e.contains("type parameters"), "{e}");
-    // The projection spelling is what it points at, and it works.
+    let e = bad(&format!(
+        "{MAG}
+         class Act<A, B> {{ act: A -> B -> B }}
+         inductive Y {{ Y0 }}
+         instance Act<Z, Z> {{ fn act(x: Z, y: Z) -> Z {{ y }} }}
+         fn f(a: Y, b: Z) -> Z {{ a.act(b) }}"
+    ));
+    assert!(e.contains("Act<"), "{e}");
     ok(&format!(
         "{MAG}
          class Act<A, B> {{ act: A -> B -> B }}

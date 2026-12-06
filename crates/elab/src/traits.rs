@@ -3528,6 +3528,18 @@ impl ClassesMut<'_> {
             );
         }
         let index = Classes(self).index_spelling(&d.class, &class, d)?;
+        // A class named through its module's qualifier because its bare name
+        // is another class here (`instance collection_api::Cap<T>` beside an
+        // imported `owned::Cap`) owns a canonical name of its own: `T::Cap`
+        // would be both instances' name. The qualifier joins it after `#`,
+        // unwritable like every generated suffix; the instance is reached by
+        // resolution, which never spells it.
+        let headless_suffix = if self.key_of(&class.name).as_deref() == Some(class_key.as_str()) {
+            headless_suffix.to_string()
+        } else {
+            let module = class_key.rsplit_once("::").map_or(class_key.as_str(), |(m, _)| m);
+            format!("{headless_suffix}#{}", module.replace("::", "_"))
+        };
         let prefix = if index.is_empty() {
             format!("{head}::{}{headless_suffix}", class.name)
         } else {
@@ -3927,7 +3939,10 @@ impl ClassesMut<'_> {
         // exactly what checking mode against `class_ty` supplies.
         let lit = span_expr(
             ExprKind::RecordLit {
-                name: class.name.clone(),
+                // As written: a qualified head (`m::Cap<T>`) is the one
+                // spelling that names the class where its bare name is
+                // ambiguous.
+                name: d.class.name.clone(),
                 tyargs: if class.valparams.is_empty() && !class.is_kinded() {
                     d.class.args.clone()
                 } else {
