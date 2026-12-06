@@ -239,7 +239,6 @@ pub(crate) struct SearchMark {
     warnings: usize,
     omega_reports: usize,
     omega_failures: usize,
-    resolve_memo: usize,
 }
 
 impl SearchMark {
@@ -251,7 +250,6 @@ impl SearchMark {
             warnings: e.pass.warnings.borrow().len(),
             omega_reports: e.pass.omega_reports.borrow().len(),
             omega_failures: e.pass.omega_failure_reports.borrow().len(),
-            resolve_memo: e.attempt.resolve_memo.borrow().len(),
         }
     }
 
@@ -262,7 +260,6 @@ impl SearchMark {
         e.pass.warnings.borrow_mut().truncate(self.warnings);
         e.pass.omega_reports.borrow_mut().truncate(self.omega_reports);
         e.pass.omega_failure_reports.borrow_mut().truncate(self.omega_failures);
-        e.attempt.resolve_memo.borrow_mut().truncate(self.resolve_memo);
     }
 }
 
@@ -521,6 +518,7 @@ impl Resolution<'_> {
         }
 
         let dep_mark = self.attempt.direct_dependencies.borrow().mark();
+        let pending_mark = self.pass.pending_derived.borrow().len();
         let notes_mark = self.attempt.check_notes.borrow().len();
         let refl_mark = self.attempt.refl_notes.borrow().len();
         let decide_mark = self.attempt.decide_uses.borrow().len();
@@ -564,6 +562,7 @@ impl Resolution<'_> {
                 term,
                 up.as_ref(),
                 dep_mark,
+                pending_mark,
             );
         }
         out
@@ -1519,7 +1518,7 @@ impl Resolution<'_> {
                             })
                         }))
                 {
-                    found = Some((e.term.clone(), e.up.clone(), e.deps.clone()));
+                    found = Some((e.term.clone(), e.up.clone(), e.deps.clone(), e.pending.clone()));
                     break;
                 }
             }
@@ -1601,15 +1600,16 @@ impl Resolution<'_> {
                             term: term.clone(),
                             up: up_val.clone(),
                             deps: e.deps.clone(),
+                            pending: e.pending.clone(),
                         });
                     }
-                    found = Some((term, up_val, e.deps.clone()));
+                    found = Some((term, up_val, e.deps.clone(), e.pending.clone()));
                     break;
                 }
             }
             found
         };
-        let (term, up_val, deps) = hit?;
+        let (term, up_val, deps, pending) = hit?;
         if let Some(exact) = cache_exact {
             self.attempt.resolve_memo.borrow_mut().push(exact);
         }
@@ -1617,6 +1617,14 @@ impl Resolution<'_> {
             let mut dd = self.attempt.direct_dependencies.borrow_mut();
             for d in deps {
                 dd.insert(d);
+            }
+        }
+        if !pending.is_empty() {
+            let mut queue = self.pass.pending_derived.borrow_mut();
+            for item in pending {
+                if !queue.iter().any(|existing| existing == &item) {
+                    queue.push(item);
+                }
             }
         }
         *up = up_val;
@@ -1637,6 +1645,7 @@ impl Resolution<'_> {
         term: &Term,
         up: Option<&(Term, Type)>,
         dep_mark: usize,
+        pending_mark: usize,
     ) {
         let pad = self.global_padding();
         if pad > 0 {
@@ -1646,11 +1655,14 @@ impl Resolution<'_> {
                     heather_kernel::subst::global_var_bound_tm(&Rc::new(ut.clone())) != 0
                         || heather_kernel::subst::global_var_bound_ty(&Rc::new(uty.clone())) != 0
                 })
+                || cx.gamma.entries.iter().any(|e| heather_kernel::subst::global_var_bound_ty(&e.ty) != 0)
             {
                 return;
             }
         }
         let deps = self.attempt.direct_dependencies.borrow().since(dep_mark);
+        let pending: Vec<crate::lifetimes::PendingDerived> =
+            self.pass.pending_derived.borrow()[pending_mark..].to_vec();
         let n = cx.gamma.entries.len();
         let mut prefix_entry = None;
         if let Some((cind, ckey)) = class_info {
@@ -1700,6 +1712,7 @@ impl Resolution<'_> {
                         term: t,
                         up: u,
                         deps: deps.clone(),
+                        pending: pending.clone(),
                     });
                 }
             } else if !cx.aliases.is_empty()
@@ -1725,6 +1738,7 @@ impl Resolution<'_> {
                     term: term.clone(),
                     up: up.cloned(),
                     deps: deps.clone(),
+                    pending: pending.clone(),
                 });
             }
         }
@@ -1758,6 +1772,7 @@ impl Resolution<'_> {
             term: term.clone(),
             up: up.cloned(),
             deps,
+            pending,
         });
     }
 
@@ -1827,11 +1842,35 @@ impl Resolution<'_> {
                     span,
                 };
             }
+            let mark = SearchMark::of(self);
+            let (acx, recv_expr) = if ancestor.path.is_empty() {
+                (tcx.clone(), source)
+            } else {
+                // Elaborate the ancestor sub-dictionary path once and bind it
+                // as an unspellable alias so every field of `cind` projects
+                // off it directly instead of re-projecting the whole path per field.
+                let Ok((src_tm, src_ty, src_lvl)) = self.elab_infer(&tcx, &source) else {
+                    mark.rollback(self);
+                    continue;
+                };
+                let mut acx = tcx.clone();
+                acx.aliases.push(Rc::new(crate::Alias {
+                    name: "#source".into(),
+                    depth: cx.names.len(),
+                    term: Rc::new(src_tm),
+                    ty: src_ty,
+                    level: src_lvl,
+                    skel: None,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+                (acx, Expr { kind: ExprKind::Var("#source".into()), span })
+            };
             let mut args = Vec::with_capacity(cind.ctors[0].fields.len());
             for (n, _) in &cind.ctors[0].fields {
                 args.push(Expr {
                     kind: ExprKind::Dot {
-                        recv: Box::new(source.clone()),
+                        recv: Box::new(recv_expr.clone()),
                         name: n.clone()?,
                         tyargs: Vec::new(),
                         args: None,
@@ -1840,8 +1879,7 @@ impl Resolution<'_> {
                     span,
                 });
             }
-            let mark = SearchMark::of(self);
-            let Ok(t) = self.build_ctor(&tcx, cind, 0, &args, goal, lvl, span) else {
+            let Ok(t) = self.build_ctor(&acx, cind, 0, &args, goal, lvl, span) else {
                 mark.rollback(self);
                 continue;
             };

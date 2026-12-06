@@ -215,6 +215,7 @@ pub(super) struct ResolveMemoEntry {
     pub(super) term: Term,
     pub(super) up: Option<(Term, Type)>,
     pub(super) deps: Vec<String>,
+    pub(super) pending: Vec<crate::lifetimes::PendingDerived>,
 }
 
 /// [`DeclAttempt::instance_matches`]' key past the subject type: the tag, the
@@ -330,7 +331,11 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
-            resolve_memo,
+            // Pure cache of goal-meta-free kernel-checked resolutions carrying
+            // their own `(prefix_gamma, aliases, dicts, deps, pending)`: kept
+            // across speculative probe rollbacks so repeated probes reuse
+            // already-checked upcasts and class derivations.
+            resolve_memo: _,
         } = self;
         AttemptMark {
             op_fallback_notes: op_fallback_notes.borrow().len(),
@@ -354,7 +359,6 @@ impl DeclAttempt {
             match_eq_carried: match_eq_carried.borrow().len(),
             telescope: telescope.borrow().clone(),
             recursion_decs: recursion_decs.borrow().len(),
-            resolve_memo: resolve_memo.borrow().len(),
         }
     }
 
@@ -408,7 +412,8 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
-            resolve_memo,
+            // Kept across probe rollbacks (see `Self::mark`).
+            resolve_memo: _,
         } = self;
         op_fallback_notes.borrow_mut().truncate(mark.op_fallback_notes);
         op_fallback_uses.borrow_mut().truncate(mark.op_fallback_uses);
@@ -437,7 +442,6 @@ impl DeclAttempt {
         match_eq_carried.borrow_mut().truncate(mark.match_eq_carried);
         *telescope.borrow_mut() = mark.telescope;
         recursion_decs.borrow_mut().truncate(mark.recursion_decs);
-        resolve_memo.borrow_mut().truncate(mark.resolve_memo);
     }
 }
 
@@ -464,7 +468,6 @@ pub(super) struct AttemptMark {
     match_eq_carried: usize,
     telescope: crate::spine::Binders,
     recursion_decs: usize,
-    resolve_memo: usize,
 }
 
 /// [`DeclAttempt::direct_dependencies`]: a set of qualified names that
