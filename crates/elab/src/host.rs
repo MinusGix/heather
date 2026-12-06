@@ -1704,6 +1704,16 @@ fn machine_run(machine: &heather_run::Machine, tree: Term, to_host: std::sync::m
         }
         step = match speaker.values.from_host.recv() {
             Ok(ToMachine::Answer(a)) => {
+                // Only `speaker.tree` survives across host steps; drop dead
+                // intermediate handles and compact the arena when it grows.
+                {
+                    let mut held = speaker.values.held.borrow_mut();
+                    let root = held[speaker.tree];
+                    held.clear();
+                    held.push(root);
+                    speaker.tree = 0;
+                    machine.maybe_compact_roots(&mut held);
+                }
                 machine.allow(MACHINE_STEP_FUEL);
                 speaker.resume(a)
             }
