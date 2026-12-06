@@ -39,6 +39,7 @@ thread_local! {
     /// (`issues/name-lookup-record-cost.md`).
     static QUERIED: std::cell::RefCell<Option<NameSet<String>>> =
         const { std::cell::RefCell::new(None) };
+    static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The last `::` segment of `name`: what follows its last `::`, or all of it.
@@ -55,7 +56,11 @@ fn last_segment(name: &str) -> &str {
     name
 }
 
+#[inline]
 fn note(name: &str) {
+    if !RECORDING.with(|r| r.get()) {
+        return;
+    }
     QUERIED.with(|q| {
         if let Some(set) = q.borrow_mut().as_mut() {
             let last = last_segment(name);
@@ -69,6 +74,7 @@ fn note(name: &str) {
 /// Start recording this thread's name lookups, dropping any earlier record.
 pub fn record_name_lookups() {
     RECORD.with(|r| r.set(r.get() + 1));
+    RECORDING.with(|r| r.set(true));
     QUERIED.with(|q| *q.borrow_mut() = Some(Default::default()));
 }
 
@@ -76,6 +82,7 @@ pub fn record_name_lookups() {
 /// [`record_name_lookups`]; `None` when nothing was recording.
 pub fn take_name_lookups() -> Option<std::collections::BTreeSet<String>> {
     RECORD.with(|r| r.set(r.get() + 1));
+    RECORDING.with(|r| r.set(false));
     QUERIED.with(|q| q.borrow_mut().take()).map(|noted| noted.into_iter().collect())
 }
 
@@ -916,7 +923,7 @@ fn resolve_kinds(
         || qual == PRELUDE_MODULE
         || common_reaches(names, scope, qual)
         || closure_reaches(names, scope, qual);
-    if visible_module && names.declares(qual, base) {
+    if visible_module && let Some(origin) = names.origin(qual, base) {
         // ... unless a visible module also declares the whole string as a
         // member — `f::pos` of a function `f` named like the module `f`
         // (issues/function-owned-members.md). A function shares a module's
@@ -927,14 +934,19 @@ fn resolve_kinds(
         if let NameRes::Found(m) = resolve_bare_kinds(names, scope, name, kinds) {
             return NameRes::Ambiguous(vec![m, qual.to_string()]);
         }
-        return NameRes::Found(names.origin(qual, base).unwrap().to_string());
+        return NameRes::Found(origin.to_string());
     }
     // `Option::None` — a constructor qualified by its *type*. The type name is
     // itself resolved by the same regime, so `Option` may come from an import.
-    if let NameRes::Found(m) = resolve_bare(names, scope, qual)
-        && is_ctor_of(&m, qual, base)
+    // Reused by the facade and closure-member checks below.
+    let qual_origin = match resolve_bare(names, scope, qual) {
+        NameRes::Found(m) => Some(m),
+        _ => None,
+    };
+    if let Some(ref m) = qual_origin
+        && is_ctor_of(m, qual, base)
     {
-        return NameRes::Found(m);
+        return NameRes::Found(qual_origin.unwrap());
     }
     // `List::nth` — a *member* of a type's namespace
     // (issues/type-owned-members-receiver-slice.md). The whole written string
@@ -955,11 +967,11 @@ fn resolve_kinds(
     // materialized at the export, so a member added later is reached without
     // the facade being elaborated again, and the lookup records the member's
     // name as every other lookup does.
-    if let NameRes::Found(origin) = resolve_bare(names, scope, qual)
-        && names.entries(qual).any(|e| e.origin == origin && e.module != origin && scope.imports_module(&e.module))
-        && names.entries(name).any(|e| e.module == origin && e.origin == origin && (kinds.is_empty() || kinds.contains(&e.kind)))
+    if let Some(ref origin) = qual_origin
+        && names.entries(qual).any(|e| e.origin == *origin && e.module != *origin && scope.imports_module(&e.module))
+        && names.entries(name).any(|e| e.module == *origin && e.origin == *origin && (kinds.is_empty() || kinds.contains(&e.kind)))
     {
-        return NameRes::Found(origin);
+        return NameRes::Found(qual_origin.unwrap());
     }
     // `List::byte_within` where `List` is visible and the member is declared
     // in a module only the closure reaches (`rt`, imported by `runtime`): a
@@ -967,23 +979,33 @@ fn resolve_kinds(
     // (docs/language/modules-design.md §3.7). Asked only when no directly
     // visible declaration answered, so nothing that resolved before changes;
     // two closure modules attaching the same member are ambiguous.
-    if CLOSURE_MEMBERS.with(|c| c.get())
-        && let NameRes::Found(_) = resolve_bare(names, scope, qual)
-    {
-        let mut hits: Vec<(String, String)> = Vec::new();
+    if CLOSURE_MEMBERS.with(|c| c.get()) && qual_origin.is_some() {
+        let mut first: Option<(&str, &str)> = None;
+        let mut extra: Vec<(&str, &str)> = Vec::new();
         for e in names.entries(name) {
             if (kinds.is_empty() || kinds.contains(&e.kind))
                 && e.module == e.origin
-                && !hits.iter().any(|(origin, _)| origin == &e.origin)
+                && first.is_none_or(|(o, _)| o != e.origin)
+                && !extra.iter().any(|(o, _)| *o == e.origin)
                 && closure_reaches(names, scope, &e.module)
             {
-                hits.push((e.origin.clone(), e.module.clone()));
+                let pair = (e.origin.as_str(), e.module.as_str());
+                if first.is_none() {
+                    first = Some(pair);
+                } else {
+                    extra.push(pair);
+                }
             }
         }
-        match hits.len() {
-            0 => {}
-            1 => return NameRes::Found(hits.remove(0).0),
-            _ => return NameRes::Ambiguous(hits.into_iter().map(|(_, m)| m).collect()),
+        match first {
+            None => {}
+            Some((origin, _)) if extra.is_empty() => return NameRes::Found(origin.to_string()),
+            Some((_, m)) => {
+                let mut out = Vec::with_capacity(1 + extra.len());
+                out.push(m.to_string());
+                out.extend(extra.into_iter().map(|(_, m)| m.to_string()));
+                return NameRes::Ambiguous(out);
+            }
         }
     }
     if visible_module {
@@ -1119,56 +1141,85 @@ fn resolve_bare(names: &Names, scope: &Scope, name: &str) -> NameRes {
 }
 
 fn resolve_bare_kinds(names: &Names, scope: &Scope, name: &str, kinds: &[NameKind]) -> NameRes {
-    // The filter is applied at each use rather than collected once: this
-    // function is on the hot path of every name in every file, and an
-    // allocation per resolution is not worth saving three predicate calls.
-    // `kinds.is_empty()` is the unfiltered regime, so the closure costs one
-    // branch when nobody is filtering.
-    let of_kind = |e: &NameEntry| kinds.is_empty() || kinds.contains(&e.kind);
-    if !names.entries(name).any(of_kind) {
-        return NameRes::NotFound;
-    }
-    // A listed name is a standing disambiguation and wins outright. Two
-    // imports listing the same name is an error at the import (see
-    // `Elaborator::set_scope`), so at most one survives here.
-    let mut listed: Vec<(String, String)> = scope
-        .imports
-        .iter()
-        .filter(|i| {
-            i.listed.iter().any(|n| n == name)
-                && names
-                    .entries(name)
-                    .any(|e| e.module == i.module && of_kind(e))
-        })
-        .map(|i| (names.origin(&i.module, name).unwrap().to_string(), i.module.clone()))
-        .collect();
-    listed.sort_by(|a, b| a.0.cmp(&b.0));
-    listed.dedup_by(|a, b| a.0 == b.0);
-    if let Some((origin, _)) = listed.first() {
-        if listed.len() > 1 {
-            return NameRes::Ambiguous(listed.into_iter().map(|(_, visible)| visible).collect());
+    // One pass over `names.entries(name)` (issues/name-resolution-reads-entries-four-times.md),
+    // keeping listed, local, and unlisted-visible candidates without heap
+    // allocation on the non-ambiguous fast path.
+    let mut listed_first: Option<(&str, &str)> = None;
+    let mut listed_extra: Vec<(&str, &str)> = Vec::new();
+    let mut local_origin: Option<&str> = None;
+    let mut hit_first: Option<(&str, &str)> = None;
+    let mut hit_extra: Vec<(&str, &str)> = Vec::new();
+
+    for e in names.entries(name) {
+        if !kinds.is_empty() && !kinds.contains(&e.kind) {
+            continue;
         }
-        return NameRes::Found(origin.clone());
-    }
-    // Locals beat unlisted imports: the file you are reading beats the file
-    // you are not. This is the one precedence in the system.
-    if names
-        .entries(name)
-        .any(|e| e.module == scope.module && of_kind(e))
-    {
-        return NameRes::Found(names.origin(&scope.module, name).unwrap().to_string());
-    }
-    let mut hits: Vec<(String, String)> = Vec::new();
-    for e in names.entries(name).filter(|e| of_kind(e)) {
-        let visible = scope.imports_module(&e.module) || e.module == PRELUDE_MODULE;
-        if visible && !hits.iter().any(|(origin, _)| origin == &e.origin) {
-            hits.push((e.origin.clone(), e.module.clone()));
+        let mut imported = false;
+        let mut is_listed = false;
+        for i in &scope.imports {
+            if i.module == e.module {
+                imported = true;
+                if i.listed.iter().any(|n| n == name) {
+                    is_listed = true;
+                    break;
+                }
+            }
+        }
+        if is_listed {
+            let pair = (e.origin.as_str(), e.module.as_str());
+            match listed_first {
+                None => listed_first = Some(pair),
+                Some(first) => {
+                    if first.0 != pair.0 && !listed_extra.iter().any(|(o, _)| *o == pair.0) {
+                        listed_extra.push(pair);
+                    }
+                }
+            }
+            continue;
+        }
+        if listed_first.is_some() {
+            continue;
+        }
+        if e.module == scope.module {
+            local_origin.get_or_insert(e.origin.as_str());
+            continue;
+        }
+        if local_origin.is_some() {
+            continue;
+        }
+        if imported || e.module == PRELUDE_MODULE {
+            let pair = (e.origin.as_str(), e.module.as_str());
+            match hit_first {
+                None => hit_first = Some(pair),
+                Some(first) => {
+                    if first.0 != pair.0 && !hit_extra.iter().any(|(o, _)| *o == pair.0) {
+                        hit_extra.push(pair);
+                    }
+                }
+            }
         }
     }
-    match hits.len() {
-        0 => NameRes::NotFound,
-        1 => NameRes::Found(hits.remove(0).0),
-        _ => NameRes::Ambiguous(hits.into_iter().map(|(_, visible)| visible).collect()),
+
+    if let Some(first) = listed_first {
+        if listed_extra.is_empty() {
+            return NameRes::Found(first.0.to_string());
+        }
+        listed_extra.push(first);
+        listed_extra.sort_by(|a, b| a.0.cmp(&b.0));
+        return NameRes::Ambiguous(listed_extra.into_iter().map(|(_, m)| m.to_string()).collect());
+    }
+    if let Some(origin) = local_origin {
+        return NameRes::Found(origin.to_string());
+    }
+    match hit_first {
+        None => NameRes::NotFound,
+        Some(first) if hit_extra.is_empty() => NameRes::Found(first.0.to_string()),
+        Some(first) => {
+            let mut out = Vec::with_capacity(1 + hit_extra.len());
+            out.push(first.1.to_string());
+            out.extend(hit_extra.into_iter().map(|(_, m)| m.to_string()));
+            NameRes::Ambiguous(out)
+        }
     }
 }
 
