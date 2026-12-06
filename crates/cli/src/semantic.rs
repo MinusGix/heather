@@ -917,6 +917,10 @@ pub struct SemanticSession {
     /// ([`Self::expect_load`]): what each module still to be checked will
     /// need of the finished ones (`docs/infrastructure/module-dag-design.md` §8).
     load: Option<Load>,
+    /// Pre-scanned `(src_len, written_and_path_imports, tactic_imports)` from
+    /// [`Self::expect_modules`] so `check_module` / `prepare_parallel` avoid
+    /// re-running `written_paths` and `leading_imports` over every module source.
+    scanned_imports: HashMap<String, (usize, Vec<String>, Vec<String>)>,
 }
 
 /// What the modules still to be checked need of the finished ones. A
@@ -1011,6 +1015,7 @@ impl SemanticSession {
             hit: None,
             last_world_record: None,
             load: None,
+            scanned_imports: HashMap::new(),
         }
     }
 
@@ -1357,15 +1362,22 @@ impl SemanticSession {
         let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
         let mut seen: HashSet<&str> = HashSet::with_capacity(modules.len());
         let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
+        self.scanned_imports.reserve(modules.len());
         for (i, m) in modules.iter().enumerate() {
-            let mut imps = module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i));
-            for t in tactic_imports(&m.src) {
-                if !imps.contains(&t) {
-                    imps.push(t);
+            let (base_imps, tactics) = scan_module_imports(&m.name, &m.src);
+            let mut imps = base_imps.clone();
+            let common = heather_elab::COMMON_MODULE;
+            if common_at.is_some_and(|c| c < i) && m.name != common && !imps.iter().any(|x| x == common) {
+                imps.push(common.to_string());
+            }
+            for t in &tactics {
+                if !imps.contains(t) {
+                    imps.push(t.clone());
                 }
             }
             imps.retain(|d| seen.contains(d.as_str()));
             imports.push(imps);
+            self.scanned_imports.insert(m.name.clone(), (m.src.len(), base_imps, tactics));
             seen.insert(m.name.as_str());
         }
         self.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
@@ -1686,14 +1698,32 @@ impl SemanticSession {
         if self.base.is_none() {
             self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
-        let mut imports: Vec<String> = match known_imports {
-            Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
-            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
-                .into_iter()
-                .filter(|m| self.done.contains_key(m))
-                .collect(),
+        let cached_scan = self
+            .scanned_imports
+            .remove(&module.name)
+            .filter(|(len, _, _)| *len == module.src.len());
+        let (mut imports, cached_tactics): (Vec<String>, Option<Vec<String>>) = match known_imports {
+            Some(imps) => (
+                imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+                cached_scan.map(|(_, _, t)| t),
+            ),
+            None => {
+                let (mut base_imps, tactics) = match cached_scan {
+                    Some((_, imps, t)) => (imps, t),
+                    None => scan_module_imports(&module.name, &module.src),
+                };
+                let common = heather_elab::COMMON_MODULE;
+                if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
+                    base_imps.push(common.to_string());
+                }
+                base_imps.retain(|m| self.done.contains_key(m));
+                (base_imps, Some(tactics))
+            }
         };
-        let tactics = self.split_tactics(module, &mut imports);
+        let tactics = match cached_tactics {
+            Some(t) => self.split_tactics_from(t, &mut imports),
+            None => self.split_tactics(module, &mut imports),
+        };
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
@@ -1878,11 +1908,15 @@ impl SemanticSession {
         hot: Option<&mut HotCache>,
         worker_kernel_workers: usize,
     ) -> ParallelPlan {
+        let has_tactics = match self.scanned_imports.get(&module.name) {
+            Some((len, _, t)) if *len == module.src.len() => !t.is_empty(),
+            _ => !tactic_imports(&module.src).is_empty(),
+        };
         if self.process_world
             || !self.only.is_empty()
             // A module with tactic-only imports is elaborated over a world
             // wider than its own and moved back (`check_over_tactic_world`).
-            || !tactic_imports(&module.src).is_empty()
+            || has_tactics
             || (self.images_usable
                 && (self.freshness != ImageFreshness::Exact
                     || self.audit.is_some()
@@ -1894,12 +1928,24 @@ impl SemanticSession {
         if self.base.is_none() {
             self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
+        let cached_scan = self
+            .scanned_imports
+            .remove(&module.name)
+            .filter(|(len, _, _)| *len == module.src.len());
         let mut imports: Vec<String> = match known_imports {
             Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
-            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
-                .into_iter()
-                .filter(|m| self.done.contains_key(m))
-                .collect(),
+            None => {
+                let mut base_imps = match cached_scan {
+                    Some((_, imps, _)) => imps,
+                    None => scan_module_imports(&module.name, &module.src).0,
+                };
+                let common = heather_elab::COMMON_MODULE;
+                if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
+                    base_imps.push(common.to_string());
+                }
+                base_imps.retain(|m| self.done.contains_key(m));
+                base_imps
+            }
         };
         imports.sort();
         imports.dedup();
@@ -2092,7 +2138,10 @@ impl SemanticSession {
     /// session has finished, sorted. A tactic-only import is no edge of the
     /// import graph its importers' worlds are built from.
     fn split_tactics(&self, module: &Module, imports: &mut Vec<String>) -> Vec<String> {
-        let tactics = tactic_imports(&module.src);
+        self.split_tactics_from(tactic_imports(&module.src), imports)
+    }
+
+    fn split_tactics_from(&self, tactics: Vec<String>, imports: &mut Vec<String>) -> Vec<String> {
         if tactics.is_empty() {
             return tactics;
         }
@@ -4820,23 +4869,33 @@ impl PreparedModule {
     }
 }
 
+/// Single-pass scan returning `(written_and_path_imports, tactic_imports)`
+/// without running `leading_imports` twice.
+fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
+    let mut imports = Vec::new();
+    let mut tactics = Vec::new();
+    for imp in heather_syntax::leading_imports(src) {
+        if imp.tactic {
+            tactics.push(imp.module);
+        } else if imp.module != heather_elab::PRELUDE_MODULE {
+            imports.push(imp.module);
+        }
+    }
+    for path in heather_syntax::written_paths(src) {
+        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
+            imports.push(path);
+        }
+    }
+    (imports, tactics)
+}
+
 /// The modules module `name` imports: [`written_imports`], plus the common
 /// prelude when `common_earlier` — when the run's order has the common prelude
 /// before this module, which the loader arranges for every module outside
 /// its closure, and the elaborator reads the same way
 /// (issues/std-prelude-facade.md).
 pub fn module_imports(name: &str, src: &str, common_earlier: bool) -> Vec<String> {
-    let mut imports = written_imports(src);
-    let tactics = tactic_imports(src);
-    // The modules its paths name, loaded without an import (§3.8 of
-    // docs/language/modules-design.md). The caller keeps those the run holds
-    // ahead of this module: a path the loader did not load for it (no such
-    // module, or one that imports this one) names none of them.
-    for path in heather_syntax::written_paths(src) {
-        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
-            imports.push(path);
-        }
-    }
+    let (mut imports, _) = scan_module_imports(name, src);
     let common = heather_elab::COMMON_MODULE;
     if common_earlier && name != common && !imports.iter().any(|m| m == common) {
         imports.push(common.to_string());
@@ -5157,13 +5216,16 @@ impl BuildPlan {
         let common_at = at.get(heather_elab::COMMON_MODULE).copied();
         for (i, m) in modules.iter().enumerate() {
             let common_earlier = common_at.is_some_and(|c| c < i);
-            let mut written: Vec<String> =
-                module_imports(&m.name, &m.src, common_earlier).into_iter().filter(|d| at.get(d).is_some_and(|&j| j < i)).collect();
+            let (mut written, mut tactics) = scan_module_imports(&m.name, &m.src);
+            let common = heather_elab::COMMON_MODULE;
+            if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
+                written.push(common.to_string());
+            }
+            written.retain(|d| at.get(d).is_some_and(|&j| j < i));
             written.sort();
             written.dedup();
             let c = canon_over(&written, &|d| &canon[at[d]].order, &|d| &imports[at[d]]);
-            let mut tactics: Vec<String> =
-                tactic_imports(&m.src).into_iter().filter(|d| at.get(d).is_some_and(|&j| j < i)).collect();
+            tactics.retain(|d| at.get(d).is_some_and(|&j| j < i));
             tactics.sort();
             tactics.dedup();
             let w = (!tactics.is_empty()).then(|| {
