@@ -1,7 +1,7 @@
 // Probes of the `omega` tactic (`lib/std/tactic/omega.hthr`,
 // `docs/tactics/omega-measure-reduction-design.md`). Tests, not library: nothing
 // outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
-import logic; import bool; import nat; import int; import omega; import list;
+import logic; import bool; import nat; import int; import omega; import list; import world;
 
 // A field of a call that unfolds to a constructor is read as what was put
 // there, through any number of record fields
@@ -563,5 +563,29 @@ fn pick_below_two(t: Nat) → t < 2 → Nat {
         Zero => λ _ => 0,
         Succ(Zero) => λ _ => 1,
         Succ(Succ(q)) => λ (big: q + 2 < 2) => false_elim(omega(big)),
+    }
+}
+
+// `let v <- e;` binds a generated `#bindN` and aliases `v` to it. Under
+// a second bind and a `match`, an `∃` witness chosen from a term over `v`
+// is an atom spelled through `#bindN`: the certificate cites it by position,
+// so only the certificate's atom list spelled the generated name and did not
+// parse. That list is named on the retry as well.
+record OmegaPos { n: Nat, ok: ∥0 < n∥ }
+theorem omega_below(n: Nat, h: 0 < n): ∃ i: Nat, i < n ∧ i + 1 = n {
+    Exists(n - 1, And({ omega }, { omega }))
+}
+theorem omega_through_bind(p, q: OmegaPos, k: Nat, lt: k < p.n, ne: k ≠ p.n - 1): ∥k < p.n - 1∥ {
+    within Squash {
+        let v <- p.ok;
+        let u <- q.ok;
+        let w = omega_below(p.n, v);
+        let i = w.witness;
+        let hi = w.proof.left;
+        let he = w.proof.right;
+        match k.eq_dec(i) {
+            Inl(e) => { omega(e) },
+            Inr(e) => { omega(e) },
+        }
     }
 }
