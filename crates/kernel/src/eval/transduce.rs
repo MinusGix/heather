@@ -98,6 +98,26 @@ struct Walk<'v> {
     cod: &'v TyClo<'v>,
 }
 
+impl Walk<'_> {
+    /// Whether this walk, at one row's arguments, classifies the motive as
+    /// the representative walk `shape` did: the same mode at every
+    /// argument, **and the same enumeration at every state argument**.
+    ///
+    /// A state is tabulated, and read back at run time, by its position in
+    /// the representative's enumeration, while a row is probed at the value
+    /// in that position of the enumeration of the type *at the row's own
+    /// earlier arguments*. A state argument whose type depends on an
+    /// earlier one (`s₂ : T(s₁)`) can have another enumeration there, of
+    /// another length even, and the row is then probed at one value and
+    /// looked up at another: the machine computes a different word than the
+    /// fold, and `refl` proves a false equation
+    /// (`issues/transducer-dependent-state-enumeration.md`). Such a fold is
+    /// not of the class; it is evaluated as the fold it is.
+    fn agrees_with(&self, shape: &Walk<'_>) -> bool {
+        self.modes == shape.modes && self.state_enums == shape.state_enums
+    }
+}
+
 enum Mode<'v> {
     Peeled(VecAt<'v>),
     State(Vec<EnumVal>),
@@ -364,7 +384,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             let Some(walk) = self.walk_motive(motive, succ_k, *combo, choice)? else {
                 return Ok(None);
             };
-            if walk.modes != shape.modes {
+            if !walk.agrees_with(shape) {
                 return Ok(None);
             }
             let value = self.transduce_apply(step, &walk.args)?;
@@ -451,7 +471,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             let Some(walk) = self.walk_motive(motive, succ_k, *combo, choice)? else {
                 return Ok(None);
             };
-            if walk.modes != shape.modes {
+            if !walk.agrees_with(shape) {
                 return Ok(None);
             }
             // Routing first, with a neutral `ih`: either the recursive call
@@ -529,7 +549,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             let Some(walk) = self.walk_motive(motive, succ_k, *combo, choice)? else {
                 return Ok(None);
             };
-            if walk.modes != shape.modes {
+            if !walk.agrees_with(shape) {
                 return Ok(None);
             }
             let value = self.transduce_apply(step, &walk.args)?;
