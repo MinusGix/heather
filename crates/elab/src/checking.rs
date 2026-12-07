@@ -968,7 +968,7 @@ impl Checking<'_> {
                 arms,
                 eqbind,
                 generated,
-                test: _,
+                test,
             } => (|| {
                 // Stage-2 motive synthesis (issues/elab-stage2-metas.md,
                 // docs/elaborator/goal-motive-synthesis-design.md): abstract the
@@ -998,6 +998,51 @@ impl Checking<'_> {
                         return Err(matching::if_resolution_error(*form, scrut, error));
                     }
                 };
+                // A record field its later fields depend on, under a goal
+                // about the whole record: the later fields ride along as
+                // binders of the goal (`matching::DependentTail`).
+                if let Some(t) = matching::dependent_tail(cx, arms, &scrut_t, expected, lvl) {
+                    let arms = arms
+                        .iter()
+                        .map(|arm| heather_syntax::Arm {
+                            body: Expr {
+                                kind: ExprKind::Lam {
+                                    binders: t
+                                        .names
+                                        .iter()
+                                        .map(|name| heather_syntax::LamBinder { name: name.clone(), ty: None, implicit: false, span: arm.body.span })
+                                        .collect(),
+                                    body: Box::new(arm.body.clone()),
+                                },
+                                span: arm.body.span,
+                            },
+                            ..arm.clone()
+                        })
+                        .collect();
+                    let wrapped = Expr {
+                        kind: ExprKind::Match {
+                            form: *form,
+                            motive: None,
+                            scrut: scrut.clone(),
+                            arms,
+                            eqbind: eqbind.clone(),
+                            generated: *generated,
+                            test: test.clone(),
+                        },
+                        span: e.span,
+                    };
+                    let mut term = self.elab_check_skel_slots(cx, &wrapped, &t.ty, &t.level, hint, skel, capture_slots)?;
+                    let mut ty = t.ty;
+                    for arg in t.args {
+                        let Type::Pi { dom_level, cod_level, dom, cod } = ty else {
+                            unreachable!("dependent_tail built one Π per argument");
+                        };
+                        let arg = Rc::new(arg);
+                        ty = cod.inst_top(0, &arg);
+                        term = crate::spelling::checked_app(Rc::new(term), dom_level, cod_level, dom, cod, arg);
+                    }
+                    return Ok(term);
+                }
                 // A recursion whose self-calls vary a parameter generalizes it
                 // into the motive (docs/tactics/ih-generalization-design.md): the goal
                 // becomes a Π over the varied parameters, the arms are wrapped
