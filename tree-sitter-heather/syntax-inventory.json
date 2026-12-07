@@ -2,7 +2,7 @@
   "keywords": [
     "Code", "Ctx", "TyCode", "Type", "apply", "as", "at", "axiom", "calc", "class", "code", "codata",
     "all_goals", "datarepr", "designation", "else", "evidence", "export", "extends", "fn", "for", "fun", "if",
-    "give", "have", "impl", "import", "inductive", "infer", "instance", "j", "let", "match", "move", "copy", "mut",
+    "give", "have", "impl", "import", "inductive", "infer", "instance", "j", "let", "match", "move", "copy", "mut", "out",
     "meta", "mk", "on", "postfix", "prefix", "record", "refl", "by",
     "requires", "require", "assuming", "section", "self", "split", "split_all", "induct", "cases", "invert", "suffices", "rewrite",
     "theorem", "generate", "def", "break", "continue", "return", "while", "Squash", "squash_ind", "decreases", "depth", "decreasing", "invariant", "with", "within", "varies", "interface", "unfolding", "partial"

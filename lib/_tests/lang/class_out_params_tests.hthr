@@ -1,0 +1,190 @@
+// `out` parameters on multi-parameter classes (issues/class-out-parameters.md):
+// instance search fires once the inputs are known and reads the `out`
+// arguments off the instance; coherence keeps that answer unique; and a class
+// whose only input is its carrier dispatches on a receiver as a one-parameter
+// class does (docs/language/classes/traits-receiver-dispatch-design.md §2.1).
+// Tests, not library.
+import logic; import nat; import bool; import list; import option; import pair;
+
+// ---------------------------------------------------------------------------
+// Search fires on the inputs alone
+
+class Store<C, out H, out V> {
+    put: C → V → Pair<C, H>,
+    get: C → H → Option<V>,
+}
+
+record Slots { vals: List<Nat> }
+record Key { at: Nat }
+
+instance Store<Slots, Key, Nat> {
+    put := λ s v => Pair(Slots(Cons(v, s.vals)), Key(0)),
+    get := λ s k => s.vals.nth(k.at),
+}
+
+fn put_handle<C, H, V>(c: C, v: V, S: Store<C, H, V> := infer) → H { S.put(c, v).snd }
+fn get_with<C, H, V>(c: C, h: H, S: Store<C, H, V> := infer) → Option<V> { S.get(c, h) }
+
+// `C` and `V` come from the arguments; `H = Key` comes from the instance.
+fn first_back(s: Slots) → Option<Nat> {
+    let h = put_handle(s, 3);
+    get_with(Slots([5]), h)
+}
+
+theorem first_back_value(): first_back(Slots([])) = Some(5) { refl }
+
+// Only the carrier is known: both `out` arguments are read off the instance.
+fn store_any<C, H, V>(c: C, S: Store<C, H, V> := infer) → C { c }
+theorem store_any_slots(): store_any(Slots([1])).vals = [1] { refl }
+
+// A generic instance: the carrier's argument fixes the `out` ones.
+record Bag<A> { items: List<A> }
+
+instance<A> Store<Bag<A>, Nat, A> {
+    put := λ b v => Pair(Bag(Cons(v, b.items)), 0),
+    get := λ b i => b.items.nth(i),
+}
+
+theorem bag_handle(): put_handle(Bag<Bool>([]), True) = 0 { refl }
+
+fn bag_roundtrip(b: Bag<Bool>) → Option<Bool> {
+    let h = put_handle(b, False);
+    get_with(Bag<Bool>([True]), h)
+}
+
+theorem bag_roundtrip_value(): bag_roundtrip(Bag([])) = Some(True) { refl }
+
+// A binder in scope answers before the registry, generic carrier and all.
+fn handle_in_scope<C, H, V>(c: C, v: V, S: Store<C, H, V> := infer) → H {
+    put_handle(c, v)
+}
+
+theorem handle_in_scope_slots(): handle_in_scope(Slots([]), 7) = Key(0) { refl }
+
+// Negative control: the same class without `out` waits for `H`, as before.
+class StoreIn<C, H, V> {
+    put: C → V → Pair<C, H>,
+}
+
+instance StoreIn<Slots, Key, Nat> {
+    put := λ s v => Pair(s, Key(v)),
+}
+
+fn put_in<C, H, V>(c: C, v: V, S: StoreIn<C, H, V> := infer) → H { S.put(c, v).snd }
+
+// expect-error: still mentions an implicit that could not be inferred
+fn put_in_needs_h(s: Slots) → Nat {
+    let h = put_in(s, 3);
+    0
+}
+
+// ---------------------------------------------------------------------------
+// Receiver dispatch: the carrier is the only input
+
+fn List::head_opt<A>(xs: List<A>) → Option<A> {
+    match xs {
+        Nil => None,
+        Cons(x, _) => Some(x),
+    }
+}
+
+class Peek<C, out V> {
+    peek: C → Option<V>,
+}
+
+instance<A> Peek<Bag<A>, A> {
+    peek := λ b => b.items.head_opt(),
+}
+
+theorem bag_peek(): Bag<Nat>([3, 4]).peek() = Some(3) { refl }
+
+// Through `Store`: the receiver alone fixes `H` and `V`.
+theorem slots_get(): Slots([8, 9]).get(Key(1)) = Some(9) { refl }
+theorem slots_put(): Slots([]).put(4).fst.vals = [4] { refl }
+
+// Generic carrier: an `:= infer` binder of the class answers the receiver.
+fn peek_generic<C, V>(c: C, P: Peek<C, V> := infer) → Option<V> { c.peek() }
+theorem peek_generic_bag(): peek_generic(Bag<Bool>([False])) = Some(False) { refl }
+
+// The receiver's dispatch is the explicit spelling, at a neutral receiver.
+theorem slots_get_is_projection(s: Slots, k: Key): s.get(k) = Slots::Store.get(s, k) { refl }
+
+// A member of a class whose other parameters are `out` yields to a reading
+// that is no class's: a type-owned member of the same name is what the call
+// means once it exists, as it did before the class was in scope.
+fn Slots::get(s: Slots, k: Key) → Option<Nat> { None }
+
+theorem owned_member_wins(): Slots([1]).get(Key(0)) = None { refl }
+
+// Beside a one-parameter class declaring the same member, it is no first hit
+// either way: both answer, and the call names neither (§4 rule 3).
+class Sized<C> {
+    size: C → Nat,
+}
+
+class SizedAs<C, out N> {
+    size: C → N,
+}
+
+instance Sized<Bag<Nat>> {
+    size := λ b => b.items.len(),
+}
+
+instance SizedAs<Bag<Nat>, Bool> {
+    size := λ _ => True,
+}
+
+// expect-error: and each has an instance here
+fn sized_twice(b: Bag<Nat>) → Nat { b.size() }
+
+// ---------------------------------------------------------------------------
+// Coherence: one answer per input
+
+record Box<A> { items: List<A> }
+
+class Get<C, out K, out V> {
+    get_at: C → K → Option<V>,
+}
+
+class Get2<C, out K, out V> extends Get<C, K, V> {
+    put_at: C → K → V → C,
+}
+
+instance<A> Get<Box<A>, Nat, A> {
+    get_at := λ b i => b.items.nth(i),
+}
+
+// The same input at a different `out` argument is the registry's duplicate.
+// expect-error: one carrier has one instance whatever its `out` arguments
+instance<A> Get<Box<A>, Bool, A> {
+    get_at := λ _ _ => None,
+}
+
+// Through `extends`: `Get2` at `Bool` would answer `Get<Box<A>, ?, ?>` too.
+// expect-error: the two would give one goal two answers
+instance<A> Get2<Box<A>, Bool, A> {
+    get_at := λ _ _ => None,
+    put_at := λ b _ _ => b,
+}
+
+// Agreeing with the parent is fine.
+instance<A> Get2<Box<A>, Nat, A> {
+    get_at := λ b i => b.items.nth(i),
+    put_at := λ b _ _ => b,
+}
+
+theorem box_get(): Box<Nat>([4, 5]).get_at(1) = Some(5) { refl }
+
+// Coverage: an `out` argument may not introduce a variable the inputs omit.
+record Crate { n: Nat }
+
+// expect-error: leaves its type parameter `K` to an `out` argument alone
+instance<K> Get<Crate, K, Nat> {
+    get_at := λ _ _ => None,
+}
+
+// The carrier is always an input.
+// expect-error: cannot be `out`
+class Backwards<out A, B> {
+    back: B → A,
+}

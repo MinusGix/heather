@@ -108,7 +108,7 @@ theorem sm_generic_two_distinct(s: SlotMap<Nat>, a, b: Nat):
 theorem sm_generic_two_first(s: SlotMap<Nat>, a, b: Nat,
     ok: ∥s.alloc(a).fst.alloc(b).fst.Has(s.alloc(a).snd)∥):
     s.alloc(a).fst.alloc(b).fst.at(s.alloc(a).snd).val(holds := ok) = a {
-    HandleAlloc::alloc_two_first<SlotMap<Nat>, SlotKey, Nat>(s, a, b, ok := ok)
+    HandleAlloc::alloc_two_first(s, a, b, ok := ok)
 }
 
 // Generational ABA-safety proof: removing `k`, allocating twice, removing another key,
@@ -190,7 +190,7 @@ theorem sv_generic_lb_le<C, E>(c: C, x: E, O: OrderedSeq<C, E> := infer):
 }
 
 theorem sv_ordered_check(s: SortedVec, x: Nat): s.lower_bound(x) <= s.len() {
-    sv_generic_lb_le<SortedVec, Nat>(s, x)
+    sv_generic_lb_le(s, x)
 }
 
 // ---------------------------------------------------------------------------
