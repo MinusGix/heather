@@ -20,6 +20,7 @@ import algebra;
 import bitvec;
 import bitvec_div;
 import derive;
+import word_repr;
 
 record SInt(n: Nat) { bits: BitVec(n) }
 
@@ -202,11 +203,36 @@ theorem SInt::rem_nonpos(k: Nat, a, d: SInt(k + 1), negative: a.toInt() < OfNat(
 }
 
 // ---------------------------------------------------------------------------
+// Word representations (docs/native/storage-representation-design.md §2.1):
+// a signed integer is its bits, read back as signed; every word is one, so
+// nothing is lost. Registered at the machine widths, for `owned fn` and
+// `runtime fn` to find through `registered(WordReprEntry)`, and a field
+// of a `laid record` through `Stored::of_u64_repr_le(SInt::i64_repr())`.
+
+fn SInt::word_repr(n: Nat) → WordRepr<SInt(n)>(n) {
+    WordRepr(λ (x: SInt(n)) => x.as_unsigned(), λ (b: BitVec(n)) => b.as_signed(), λ x => SInt::as_signed_as_unsigned(n, x))
+}
+
+theorem SInt::word_repr_exact(n: Nat): SInt::word_repr(n).Exact() { λ b => SInt::as_unsigned_as_signed(n, b) }
+
+fn SInt::i8_repr() → WordRepr<SInt(8)>(8) { SInt::word_repr(8) }
+fn SInt::i16_repr() → WordRepr<SInt(16)>(16) { SInt::word_repr(16) }
+fn SInt::i32_repr() → WordRepr<SInt(32)>(32) { SInt::word_repr(32) }
+fn SInt::i64_repr() → WordRepr<SInt(64)>(64) { SInt::word_repr(64) }
+
+register def sint8_word_repr: WordReprEntry = WordReprEntry(SInt(8), 8, SInt::i8_repr(), name_of(SInt::i8_repr));
+register def sint16_word_repr: WordReprEntry = WordReprEntry(SInt(16), 16, SInt::i16_repr(), name_of(SInt::i16_repr));
+register def sint32_word_repr: WordReprEntry = WordReprEntry(SInt(32), 32, SInt::i32_repr(), name_of(SInt::i32_repr));
+register def sint64_word_repr: WordReprEntry = WordReprEntry(SInt(64), 64, SInt::i64_repr(), name_of(SInt::i64_repr));
+
+// ---------------------------------------------------------------------------
 // Machine representations (docs/native/datarepr-design.md, value-parameter specs):
 // a signed integer of a fixed width is held by its bits, `abs` reading them
 // as signed. `runtime fn` (docs/native/runtime-fn-setups-design.md §16.13) finds
 // these through the registry and passes an `i64` in the 64-bit word a `u64`
-// takes, its operations read through their definitions on the word.
+// takes, its operations read through their definitions on the word. Kept
+// until `runtime fn` reads the word representations above (Stage 2 of
+// docs/native/storage-representation-design.md).
 datarepr I8 for SInt(8) { R := BitVec(8), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I16 for SInt(16) { R := BitVec(16), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I32 for SInt(32) { R := BitVec(32), abs := BitVec::as_signed, mk SInt := λ b => b }
