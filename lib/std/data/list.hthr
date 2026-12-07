@@ -1264,9 +1264,51 @@ fn List::list_eq_dec<A: DecEq>(self xs: List<A>) → (ys: List<A>) → xs = ys �
     }
 }
 
-instance<A: DecEq> DecEq<List<A>> { eq_dec := List::list_eq_dec }
+fn List::list_eq_bit<A: DecEq>(self xs: List<A>) → List<A> → Bool {
+    match xs {
+        Nil => λ ys => match ys { Nil => True, Cons(_, _) => False },
+        Cons(h1, t1) => λ ys => match ys {
+            Nil => False,
+            Cons(h2, t2) => A.eq_bit(h1, h2) && t1.list_eq_bit(t2),
+        },
+    }
+}
 
-instance<A: DecEq>(xs, ys: List<A>) Decide<xs = ys> { dec := List::list_eq_dec(xs, ys), bit := or_bit(List::list_eq_dec(xs, ys)), reflects := or_bit_reflects(List::list_eq_dec(xs, ys)) }
+theorem List::list_eq_bit_reflects<A: DecEq>(self xs: List<A>): (ys: List<A>) → Reflects(xs = ys, xs.list_eq_bit(ys)) {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => And(λ _ => refl, λ (no: True = False) => absurd(no)),
+            Cons(h2, t2) => And(λ (no: False = True) => absurd(no), λ _ => t2.nil_ne_cons(h2)),
+        },
+        Cons(h1, t1) => λ ys => match ys {
+            Nil => And(λ (no: False = True) => absurd(no), λ _ => t1.cons_ne_nil(h1)),
+            Cons(h2, t2) => {
+                let rh = A.eq_reflects(h1, h2);
+                let rt = t1.list_eq_bit_reflects(t2);
+                let both = reflects_and(rh, rt);
+                And(
+                    λ e => {
+                        let p = both.left(e);
+                        List::cons_eq(t1, t2, h1, h2, p.left, p.right)
+                    },
+                    λ e eq => both.right(e)(And(List::cong_head(h1, eq), List::cong_tail(eq))),
+                )
+            },
+        },
+    }
+}
+
+instance<A: DecEq> DecEq<List<A>> {
+    eq_dec := List::list_eq_dec,
+    eq_bit := List::list_eq_bit,
+    eq_reflects := List::list_eq_bit_reflects,
+}
+
+instance<A: DecEq>(xs, ys: List<A>) Decide<xs = ys> {
+    dec := List::list_eq_dec(xs, ys),
+    bit := xs.list_eq_bit(ys),
+    reflects := xs.list_eq_bit_reflects(ys),
+}
 
 // ---------------------------------------------------------------------------
 

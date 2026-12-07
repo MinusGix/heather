@@ -977,9 +977,13 @@ theorem Int::not_le_of_leb(self a: Int): (b: Int) → a.leb(b) = False → ¬(a 
     }
 }
 
+theorem Int::leb_reflects(self a, b: Int): Reflects(a <= b, a.leb(b)) {
+    And(a.le_of_leb(b), a.not_le_of_leb(b))
+}
+
 // The order's decision. Its bit is `leb`, the comparison a program writes,
 // so a decided `<=` is that comparison (issues/decide-bit-is-the-comparison.md).
-instance(a, b: Int) Decide<Int::Le(a, b)> { dec := Int::le_dec(a, b), bit := a.leb(b), reflects := And(a.le_of_leb(b), a.not_le_of_leb(b)) }
+instance(a, b: Int) Decide<Int::Le(a, b)> { dec := Int::le_dec(a, b), bit := a.leb(b), reflects := a.leb_reflects(b) }
 
 theorem Int::le_of_not_le(self a, b: Int, h: ¬(a <= b)): b <= a {
     or_resolve(or_swap(a.le_total(b)), h)
@@ -1944,7 +1948,7 @@ fn Int::Divides(self divisor, dividend: Int) → Type {
 instance Default<Int> { default := OfNat(0) }
 instance Numeral<Int> { ofNat := OfNat }
 
-instance Cmp<Int> { le := Int::Le, le_refl := Int::le_refl, le_dec := Int::le_dec }
+instance Cmp<Int> { le := Int::Le, le_refl := Int::le_refl, le_dec := Int::le_dec, le_bit := Int::leb, le_reflects := Int::leb_reflects }
 
 // ---------------------------------------------------------------------------
 // Cancelling a positive factor (issues/cancellative-algebra-api.md): either

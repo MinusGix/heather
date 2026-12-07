@@ -93,6 +93,21 @@ fn Reflects(P: Type, bit: Bool) → Type { ((bit = True) → P) ∧ ((bit = Fals
 
 class Decide<P> { dec: P ∨ ¬P, bit: Bool, reflects: Reflects(P, bit) }
 
+// Build a `P ∨ ¬P` decision directly from a Boolean test and its `Reflects` proof.
+fn dec_of_reflects<P>(b: Bool, r: Reflects(P, b)) → P ∨ ¬P {
+    match h: b { True => Inl(r.left(h)), False => Inr(r.right(h)) }
+}
+
+// Carrier-level decidable equality, carrying its Boolean test `eq_bit` and
+// `Reflects` witness just like `Decide<P>`, so generic code (`List::eq_bit`,
+// `derive`, `Fintype::agree`, `BoundedNat`) branches on a `Bool` directly
+// without constructing intermediate `Inl`/`Inr` sums.
+class DecEq<A> {
+    eq_dec: (a, b: A) → a = b ∨ ¬(a = b),
+    eq_bit: A → A → Bool,
+    eq_reflects: (a, b: A) → Reflects(a = b, eq_bit(a, b)),
+}
+
 // The bit of a decision that has none of its own: the side it took. An
 // instance over a `_dec` function spells its bit and reflection with these.
 fn or_bit<P, Q>(d: P ∨ Q) → Bool { match d { Inl(_) => True, Inr(_) => False } }
@@ -711,9 +726,9 @@ fn Bool::eq_dec(self a, b: Bool) → a = b ∨ a ≠ b {
     }
 }
 
-instance(a, b: Bool) Decide<a = b> { dec := a.eq_dec(b), bit := or_bit(a.eq_dec(b)), reflects := or_bit_reflects(a.eq_dec(b)) }
+instance(a, b: Bool) Decide<a = b> { dec := a.eq_dec(b), bit := a.same(b), reflects := a.same_reflects(b) }
 
-instance DecEq<Bool> { eq_dec := Bool::eq_dec }
+instance DecEq<Bool> { eq_dec := Bool::eq_dec, eq_bit := Bool::same, eq_reflects := Bool::same_reflects }
 
 fn Bool::leb(self a: Bool) → Bool → Bool {
     match a { False => λ (b: Bool) => True, True => λ (b: Bool) => b }
@@ -746,7 +761,17 @@ fn Bool::le_dec(self a, b: Bool) → a <= b ∨ ¬(a <= b) {
     }
 }
 
-instance(a, b: Bool) Decide<Bool::Le(a, b)> { dec := a.le_dec(b), bit := or_bit(a.le_dec(b)), reflects := or_bit_reflects(a.le_dec(b)) }
+theorem Bool::leb_reflects(self a, b: Bool): Reflects(a <= b, a.leb(b)) {
+    match a {
+        False => And(λ _ => trivial, λ (no: True = False) => absurd(no)),
+        True => match b {
+            False => And(λ (no: False = True) => absurd(no), λ _ (h: False) => h),
+            True => And(λ _ => trivial, λ (no: True = False) => absurd(no)),
+        },
+    }
+}
+
+instance(a, b: Bool) Decide<Bool::Le(a, b)> { dec := a.le_dec(b), bit := a.leb(b), reflects := a.leb_reflects(b) }
 
 // A `match h:` on a bit whose
 // value is known takes that arm, at the proof it was given. Each arm is a

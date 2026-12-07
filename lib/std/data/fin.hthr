@@ -5,6 +5,7 @@
 // (docs/language/surface-fin-indexing-design.md §1.2); every recursion here is on `n`.
 
 import logic;
+import bool;
 import nat;
 import list;
 
@@ -78,7 +79,43 @@ fn Fin::eq_dec(n: Nat) → (a, b: Fin(n)) → a = b ∨ ¬(a = b) {
     }
 }
 
-instance(n: Nat) DecEq<Fin(n)> { eq_dec := Fin::eq_dec(n) }
+fn Fin::eq_bit(n: Nat) → Fin(n) → Fin(n) → Bool {
+    match n {
+        Zero => λ a _ => match a {},
+        Succ(k) => λ a b => match a {
+            FZ => match b { FZ => True, FS(_) => False },
+            FS(i) => match b { FZ => False, FS(j) => Fin::eq_bit(k, i, j) },
+        },
+    }
+}
+
+theorem Fin::eq_bit_reflects(n: Nat): (a, b: Fin(n)) → Reflects(a = b, Fin::eq_bit(n, a, b)) {
+    match n {
+        Zero => λ a _ => match a {},
+        Succ(k) => λ a b => match a {
+            FZ => match b {
+                FZ => And(λ _ => refl, λ (no: True = False) => absurd(no)),
+                FS(j) => And(λ (no: False = True) => absurd(no), λ _ => Fin::zero_ne_succ(j)),
+            },
+            FS(i) => match b {
+                FZ => And(λ (no: False = True) => absurd(no), λ _ e => Fin::zero_ne_succ(i, sym(e))),
+                FS(j) => {
+                    let r = Fin::eq_bit_reflects(k, i, j);
+                    And(
+                        λ e => cong_fn(λ (x: Fin(k)) => Fin::succ(x), r.left(e)),
+                        λ e eq => r.right(e)(Fin::succ_inj(i, j, eq)),
+                    )
+                },
+            },
+        },
+    }
+}
+
+instance(n: Nat) DecEq<Fin(n)> {
+    eq_dec := Fin::eq_dec(n),
+    eq_bit := Fin::eq_bit(n),
+    eq_reflects := Fin::eq_bit_reflects(n),
+}
 
 // An index as the number it is.
 fn Fin::to_nat(n: Nat) → Fin(n) → Nat {

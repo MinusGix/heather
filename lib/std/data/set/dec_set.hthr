@@ -88,22 +88,22 @@ theorem set_bit_reflects(b: Bool): Reflects(b = True, b) {
 // Lists
 
 fn List::has<A: DecEq>(self s: List<A>, x: A) → Bool {
-    match s { Nil => False, Cons(y, rest) => or_bit(x.eq_dec(y)) || rest.has(x) }
+    match s { Nil => False, Cons(y, rest) => x.eq_bit(y) || rest.has(x) }
 }
 
 theorem List::has_reflects<A: DecEq>(s: List<A>, x: A): Reflects(Mem(x, s), s.has(x)) {
     match s {
         Nil => And(λ (no: False = True) => absurd(no), λ _ (m: False) => m),
-        Cons(y, rest) => reflects_or(or_bit_reflects(x.eq_dec(y)), List::has_reflects(rest, x)),
+        Cons(y, rest) => reflects_or(A.eq_reflects(x, y), List::has_reflects(rest, x)),
     }
 }
 
 theorem List::has_here<A: DecEq>(e: A, s: List<A>): Cons(e, s).has(e) = True {
-    match d: e.eq_dec(e) { Inl(_) => refl, Inr(n) => false_elim(n(refl)) }
+    match b: e.eq_bit(e) { True => refl, False => false_elim(A.eq_reflects(e, e).right(b)(refl)) }
 }
 
 theorem List::has_other<A: DecEq>(x, e: A, s: List<A>, n: ¬(x = e)): Cons(e, s).has(x) = s.has(x) {
-    match d: x.eq_dec(e) { Inl(q) => false_elim(n(q)), Inr(_) => refl }
+    match b: x.eq_bit(e) { True => false_elim(n(A.eq_reflects(x, e).left(b))), False => refl }
 }
 
 theorem List::has_append<A: DecEq>(a, b: List<A>, x: A): (a ++ b).has(x) = (a.has(x) || b.has(x)) {

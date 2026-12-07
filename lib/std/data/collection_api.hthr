@@ -80,8 +80,8 @@ class SeqRead<C, out V> extends Len<C> {
 }
 
 // Generic helper with `:= known` default over any `SeqRead`.
-fn seq_get<C, V>(c: C, i: Nat, R: SeqRead<C, V> := infer, inside: ∥i < R.len(c)∥ := known) → V {
-    R.seq_at(c, i, inside)
+fn seq_get<C, V>(c: C, i: Nat, R: SeqRead<C, V> := infer, inside: ∥i < c.len()∥ := known) → V {
+    c.seq_at(i, inside)
 }
 
 // ---------------------------------------------------------------------------
@@ -207,8 +207,8 @@ class QueuePop<C, out V> extends SeqRead<C, V> {
 }
 
 // Generic front peek over any `SeqRead`.
-fn queue_front<C, V>(c: C, R: SeqRead<C, V> := infer, ne: ∥0 < R.len(c)∥ := known) → V {
-    R.seq_at(c, 0, ne)
+fn queue_front<C, V>(c: C, R: SeqRead<C, V> := infer, ne: ∥0 < c.len()∥ := known) → V {
+    c.seq_at(0, ne)
 }
 
 // Container-minted stable handles (SlotMap, Slab, Arena, EGraph):
@@ -274,12 +274,12 @@ class MinQueue<C, out E> extends Member<C, E>, Len<C> {
 
 // Generic lookup-with-fallback built directly on `Lookup<C, K, V>` + `When`.
 fn lookup_or<C, K, V>(m: C, k: K, fallback: V, L: Lookup<C, K, V> := infer) → V {
-    L.at(m, k).unwrap_or(fallback)
+    m.at(k).unwrap_or(fallback)
 }
 
 // Generic two-key update: works on ANY `MapSet<C, K, V>` without passing functions.
 fn set_two<C, K, V>(m: C, k1: K, v1: V, k2: K, v2: V, M: MapSet<C, K, V> := infer) → C {
-    M.set(M.set(m, k1, v1), k2, v2)
+    m.set(k1, v1).set(k2, v2)
 }
 
 theorem set_two_first<C, K, V>(m: C, k1, k2: K, v1, v2: V, ne: k1 ≠ k2,

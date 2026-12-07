@@ -618,7 +618,7 @@ fn decidable_eq_source(t: String, ps: List<String>, cs: List<EqCtor>) → String
     ++ "theorem " ++ t ++ "::ne_of_same" ++ gp ++ "(self a, b: " ++ ty ++ ", h: a.same(b) = False): a ≠ b { a.same_reflects(b).right(h) }\n\n"
     ++ "fn " ++ t ++ "::eq_dec" ++ gp ++ "(self a, b: " ++ ty ++ ") → a = b ∨ a ≠ b {\n"
     ++ "    match h: a.same(b) { True => Inl(a.same_reflects(b).left(h)), False => Inr(a.same_reflects(b).right(h)) }\n}\n\n"
-    ++ "instance" ++ gp ++ " DecEq<" ++ ty ++ "> { eq_dec := " ++ t ++ "::eq_dec }\n\n"
+    ++ "instance" ++ gp ++ " DecEq<" ++ ty ++ "> { eq_dec := " ++ t ++ "::eq_dec, eq_bit := " ++ t ++ "::same, eq_reflects := " ++ t ++ "::same_reflects }\n\n"
     ++ "instance" ++ gp ++ "(a, b: " ++ ty ++ ") Decide<a = b> { dec := " ++ t ++ "::eq_dec(a, b), bit := a.same(b), reflects := a.same_reflects(b) }\n"
 }
 
@@ -730,7 +730,7 @@ fn eq_reflection(t: String) → Tac<String> {
 // `Decide<a = b>` at `T`, or at `T<A, …>` given `A: DecEq, …` for a type
 // with parameters.
 fn decidable_eq(t: Expr) → Tac<List<Decl>> {
-    global_named("logic::DecEq").bind(λ deceq =>
+    global_named("bool::DecEq").bind(λ deceq =>
     as_type(t).bind(λ c => match c {
         Accepted(h) => pure(Applied([], h)),
         // A type with parameters stands for its code's function of them.
@@ -756,13 +756,13 @@ fn decidable_eq(t: Expr) → Tac<List<Decl>> {
 // cites for a field compared this way (a type parameter `A: DecEq`, or a
 // field type with an instance and no `same` of its own). A `fn`, so a
 // closed comparison computes.
-fn dec_same<A: DecEq>(x, y: A) → Bool { or_bit(A.eq_dec(x, y)) }
+fn dec_same<A: DecEq>(x, y: A) → Bool { A.eq_bit(x, y) }
 
 theorem dec_same_self<A: DecEq>(x: A): dec_same(x, x) = True {
-    match h: dec_same(x, x) { True => refl, False => false_elim(or_bit_reflects(A.eq_dec(x, x)).right(h)(refl)) }
+    match h: dec_same(x, x) { True => refl, False => false_elim(A.eq_reflects(x, x).right(h)(refl)) }
 }
 
-theorem dec_same_sound<A: DecEq>(x, y: A, e: dec_same(x, y) = True): x = y { or_bit_reflects(A.eq_dec(x, y)).left(e) }
+theorem dec_same_sound<A: DecEq>(x, y: A, e: dec_same(x, y) = True): x = y { A.eq_reflects(x, y).left(e) }
 
 // ---------------------------------------------------------------------------
 // `generate decidable(F);` (issues/derive-decide-instances.md): `Decide` for
