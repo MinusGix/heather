@@ -13,6 +13,7 @@ import nat;
 import list;
 import bitvec;
 import bitvec_nat;
+import solver_laws;
 
 // The length as a word: `ofNat`, which wraps past `2^64`, as a length read
 // at 64 bits does.
@@ -42,3 +43,44 @@ theorem List::len_put_at<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len()): xs
 theorem List::len_eq_put_at<A>({ys, xs: List<A>}, {i: Nat}, {v: A}, {h: i < xs.len()}, e: ys = xs.put_at(i, v, h := h)): ys.len() = xs.len() {
     trans(cong_fn(λ (l: List<A>) => l.len(), e), xs.len_put_at(i, v, h))
 }
+
+// ---------------------------------------------------------------------------
+// Select-after-store for the proven write (Tactic Upgrade 3): what `xs[i]`
+// reads after `xs[i] := v`, through the total read `nth` and the proven read
+// `at`, and the write's delta to a sum over the list. Registered below, so
+// `by cs_grind()` closes a read after a write in one line: it splits an
+// undecided `k = i` (docs/tactics/blackboard-solvers-design.md §3).
+
+theorem List::put_at_eq_update<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len()): xs.put_at(i, v, h := h) = xs.update(i, λ _ => v) { refl }
+
+theorem List::nth_put_at_same<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len()): xs.put_at(i, v, h := h).nth(i) = Some(v) {
+    xs.nth_update_here(i, λ _ => v, xs.at(i, h := h), xs.at_nth(i, h))
+}
+
+theorem List::nth_put_at_other<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len(), k: Nat, ne: k ≠ i): xs.put_at(i, v, h := h).nth(k) = xs.nth(k) {
+    xs.nth_update_other(i, λ _ => v, k, ne)
+}
+
+theorem List::at_put_at_same<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len(), hu: i < xs.put_at(i, v, h := h).len()):
+    xs.put_at(i, v, h := h).at(i, h := hu) = v {
+    xs.update(i, λ _ => v).at_of_nth(i, v, hu, xs.nth_put_at_same(i, v, h))
+}
+
+theorem List::at_put_at_other<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len(), k: Nat, hu: k < xs.put_at(i, v, h := h).len(), hk: k < xs.len(), ne: k ≠ i):
+    xs.put_at(i, v, h := h).at(k, h := hu) = xs.at(k, h := hk) {
+    xs.at_update_other(i, λ _ => v, k, hu, hk, ne)
+}
+
+// A write's delta to a sum over the list.
+theorem List::sum_map_put_at<A>(f: A → Nat, self xs: List<A>, i: Nat, v: A, h: i < xs.len()):
+    xs.put_at(i, v, h := h).sum_map(f) + f(xs.at(i, h := h)) = xs.sum_map(f) + f(v) {
+    List::sum_map_update(f, xs, i, λ _ => v, h)
+}
+
+register def put_at_frame: FrameRule = FrameRule(name_of(List::put_at), [
+    name_of(List::len_put_at),
+    name_of(List::nth_put_at_same),
+    name_of(List::nth_put_at_other),
+    name_of(List::at_put_at_same),
+    name_of(List::at_put_at_other),
+], reads := [FrameRead(name_of(List::nth)), FrameRead(name_of(List::at))], sums := [name_of(List::sum_map_put_at)]);

@@ -577,6 +577,11 @@ inductive Req {
     // what a walk of `View`s asks one node at a time. Refused in a
     // generator's run, which has no goal.
     Snapshot(roots: List<Handle>, depth: Nat, budget: Nat),
+    // A proof of `goal` by `bv_omega`: word arithmetic read as Nat
+    // arithmetic over the words' values (`toNat`), with `facts` beside the
+    // locals, as `Arith` hands them to `omega`. Refused with `bv_omega`'s
+    // own message.
+    BvArith(goal: Handle, facts: List<Expr>),
 }
 
 // What the solver found (`Sat`).
@@ -640,6 +645,7 @@ fn Resp(r: Req) → Type {
         Redex(_) => Checked<RedexInfo>,
         Congruence(_, _) => Checked<Handle>,
         Snapshot(_, _, _) => Checked<SnapInfo>,
+        BvArith(_, _) => Checked<Handle>,
     }
 }
 
@@ -675,6 +681,8 @@ fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
 fn hole_free(e: Expr) → Tac<Bool> { ask(Closed(e)) }
 // A proof of `goal` by `omega` (`Arith`), with `facts` beside the locals.
 fn arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Arith(goal, facts)) }
+// A proof of `goal` by `bv_omega` (`BvArith`), with `facts` beside the locals.
+fn bv_arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(BvArith(goal, facts)) }
 // A proof of the equation `goal` by `ring` (`RingEq`), combining `facts`.
 fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
 // A proof of `goal` by the host's blackboard core (`Congruence`), with
@@ -866,6 +874,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
         Congruence(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
+        BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1308,6 +1317,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Redex(_) => 47,
             Congruence(_, _) => 48,
             Snapshot(_, _, _) => 49,
+            BvArith(_, _) => 50,
         },
     }
 }
@@ -1374,6 +1384,7 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Arith(goal, _) => goal.id,
             RingEq(goal, _) => goal.id,
             Congruence(goal, _) => goal.id,
+            BvArith(goal, _) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
             Unfold(h) => h.id,
@@ -1405,7 +1416,7 @@ fn host_split_id(t: Tac<Expr>) → Nat {
 // `Close`'s proofs, `Simp`'s laws, and `Arith`'s and `RingEq`'s facts, read
 // one at a time.
 fn host_proofs(t: Tac<Expr>) → List<Expr> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, Congruence(_, facts) => facts, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, Congruence(_, facts) => facts, BvArith(_, facts) => facts, _ => [] } }
 }
 
 fn exprs_len(es: List<Expr>) → Nat { match es { Nil => 0, Cons(_, rest) => exprs_len(rest) + 1 } }

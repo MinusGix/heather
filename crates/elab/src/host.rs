@@ -637,6 +637,9 @@ pub enum Request {
     /// hash-consed DAG, to a depth and a node budget
     /// ([`Host::snapshot_request`]).
     Snapshot(Vec<u64>, u64, u64),
+    /// A goal's handle, to be proved by `bv_omega` with the facts beside
+    /// the locals (`solver_bv`'s `bv_mod`; issues/u64-nat-bridge.md).
+    BvArith(u64, Vec<RExpr>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -1543,7 +1546,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 44 | 48) => {
+            kind @ (41 | 44 | 48 | 50) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1554,6 +1557,7 @@ impl<B: Values> Interpreted<B> {
                 Ok(Step::Ask(match kind {
                     41 => Request::Arith(goal, facts),
                     44 => Request::RingEq(goal, facts),
+                    50 => Request::BvArith(goal, facts),
                     _ => Request::Congruence(goal, facts),
                 }))
             }
@@ -3233,6 +3237,7 @@ impl Host<'_> {
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
+                Request::BvArith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::BvOmega, span))?),
                 Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Snapshot(..) if run.generator => {

@@ -1,0 +1,78 @@
+// Probes of the `u64` ↔ `Nat` bridge (issues/u64-nat-bridge.md): the word
+// arithmetic of a packed table index (`lib/std/data/swiss_table.hthr`'s
+// group/lane slots, a ring buffer's step, a bit set's word index) read as
+// Nat arithmetic by `bv_omega` and by `cs_grind` (through `bv_mod`), with no
+// `.toNat()` bridge stated by hand.
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import omega; import bitvec; import bitvec_nat; import bitvec_bounds; import bitvec_omega;
+import bitvec_shift_nat; import list; import list_words; import grind; import blackboard; import solver_bv; import solver_push_inv;
+
+// ---- A slot packed from a group and a lane ----
+
+// `(g << 3) | lane` with `lane < 8`: the or adds, and the shift scales,
+// under a bound on the group stated against `U64_MOD`.
+theorem group_slot_or(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane.toNat() < 8):
+    ((g << 3) | lane).toNat() = 8 * g.toNat() + lane.toNat() { bv_omega }
+theorem group_slot_add(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane.toNat() < 8):
+    ((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat() { bv_omega }
+// The lane bound as the word comparison the code tests.
+theorem group_slot_or_word(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane < 8):
+    ((g << 3) | lane).toNat() = 8 * g.toNat() + lane.toNat() { bv_omega }
+// A shift alone, its fit stated through `Nat::pow(2, 64)`.
+theorem shl_scale(g: u64, h_g: g.toNat() * 8 < Nat::pow(2, 64)): (g << 3).toNat() = 8 * g.toNat() { bv_omega }
+// Through `fits(64)`.
+theorem shl_scale_fits(g: u64, h_g: (16 * g.toNat()).fits(64)): (g << 4).toNat() = 16 * g.toNat() { bv_omega }
+
+// And back: the group and the lane of a slot.
+theorem slot_group(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8): (slot >> 3).toNat() = g { bv_omega }
+theorem slot_lane(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8): (slot & 7).toNat() = lane { bv_omega }
+theorem slot_div8_mod8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
+    (slot >> 3).toNat() = g ∧ (slot & 7).toNat() = lane { ⟨bv_omega, bv_omega⟩ }
+// The round trip.
+theorem slot_round_trip(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane < 8): (((g << 3) | lane) >> 3).toNat() = g.toNat() { bv_omega }
+
+// ---- A step through a table whose length is a word ----
+
+theorem step_succ(ctrl: List<u8>, step, ng_u: u64, ng: Nat, h_u: ng_u = ctrl.len_u64(), h_len: ctrl.len() = ng,
+    fits: 16 * ng < U64_MOD, h_s: step < ng_u): (step + 1).toNat() = step.toNat() + 1 { bv_omega }
+theorem step_below(ctrl: List<u8>, step, ng_u: u64, ng: Nat, h_u: ng_u = ctrl.len_u64(), h_len: ctrl.len() = ng,
+    fits: 16 * ng < U64_MOD, h_s: step < ng_u): step.toNat() < ng { bv_omega }
+theorem step_word(ctrl: List<u8>, step: u64, ng: Nat, h_len: ctrl.len() = ng,
+    fits: 16 * ng < U64_MOD, h_s: step.toNat() < ng): step < ctrl.len_u64() { bv_omega }
+theorem len_u64_value(xs: List<u8>, fits: xs.len().fits(64)): xs.len_u64().toNat() = xs.len() { bv_omega }
+// Without a fit the word is at most the length.
+theorem len_u64_le_len(xs: List<u8>): xs.len_u64().toNat() <= xs.len() { bv_omega }
+
+// ---- Zero, as the test and as the value ----
+
+theorem pos_of_ne_zero(x: u64, nz: x ≠ 0): (0: u64) < x { bv_omega }
+theorem ne_zero_of_pos(x: u64, pos: (0: u64) < x): x ≠ 0 { bv_omega }
+theorem toNat_pos_of_ne_zero(x: u64, nz: x ≠ 0): 0 < x.toNat() { bv_omega }
+theorem ne_zero_of_toNat_pos(x: u64, pos: 0 < x.toNat()): x ≠ 0 { bv_omega }
+theorem sub_one_of_ne_zero(x: u64, nz: x ≠ 0): (x - 1).toNat() = x.toNat() - 1 { bv_omega }
+
+// ---- Power-of-two capacities ----
+
+// `Nat::pow(2, m)` is one atom wherever it appears.
+theorem pow_capacity(m: Nat, x: u64, fits: 16 * Nat::pow(2, m) < U64_MOD, h: x.toNat() < Nat::pow(2, m)): (x + 1).toNat() = x.toNat() + 1 { bv_omega }
+
+// ---- The same goals through `cs_grind` ----
+
+theorem group_slot_grind(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane < 8):
+    ((g << 3) | lane).toNat() = 8 * g.toNat() + lane.toNat() { by cs_grind() }
+theorem slot_lane_grind(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8): (slot & 7).toNat() = lane { by cs_grind() }
+theorem step_succ_grind(ctrl: List<u8>, step, ng_u: u64, ng: Nat, h_u: ng_u = ctrl.len_u64(), h_len: ctrl.len() = ng,
+    fits: 16 * ng < U64_MOD, h_s: step < ng_u): (step + 1).toNat() = step.toNat() + 1 { by cs_grind() }
+theorem pos_of_ne_zero_grind(x: u64, nz: x ≠ 0): 0 < x.toNat() { by cs_grind() }
+theorem ne_zero_grind(x: u64, pos: (0: u64) < x): x ≠ 0 { by cs_grind() }
+
+// ---- Negative controls ----
+
+// The lane may carry into the group.
+// expect-error: bv_omega
+theorem group_slot_wide_lane(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane < 9):
+    ((g << 3) | lane).toNat() = 8 * g.toNat() + lane.toNat() { bv_omega }
+// The shift may push bits out.
+// expect-error: bv_omega
+theorem shl_unbounded(g: u64): (g << 3).toNat() = 8 * g.toNat() { bv_omega }

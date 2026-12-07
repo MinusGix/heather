@@ -121,7 +121,7 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
 | `solver_bool.hthr` | `bool_reflect` | Unpacks `!b`, `a && b = True`, `a || b = False`; reflects `Nat::leb` into `<=`/`¬<=` and `Nat::same` into `=`/`≠`; splits undecided `Nat::leb`/`Nat::same` comparisons syntactically without unfolding `Nat::leb`/`Nat::same` into recursive `Nat` matches. |
 | `solver_adt.hthr` | `adt_invert` | Scans hypotheses for `Ctor1 = Ctor2` contradictions (`absurd_at`), `Ctor(a…) = Ctor(b…)` equalities (`inj_field`), general local equalities (`x = Ctor(...)`, `x = y`, `x = rhs`), goal-side blocking-scrutinee rewrites (`SSubstExpr` checked *before* unfolding hypothesis equations), `e = Ctor(…)` hypothesis inversion (`SSplit`), nested-match/combinator peeling (`Bool::then`, `Option::map`, `Option::and_then`, nested `HMatch`), and forward modus ponens. |
 | `solver_inj.hthr` | `inj_cancel` | Detects 1-binder left-inverse / cancellation laws `(x: A) → g(f(x)) = x` (or reversed) in locals, 1-level record fields (e.g. `Renaming::back_there`), and hints; whenever `h : f(a) = f(b)` appears in locals or hints, directly derives `a = b` via `trans(sym(law(a)), trans(cong_fn(g, h), law(b)))` without inserting `g(f(a))` into `grind`'s E-graph (preventing `back_there`/`there_back` E-matching cycles). |
-| `solver_seq.hthr` | `seq_frame` | Handles `List` (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`), `Option` (`map`, `and_then`, `unwrap_or`), concrete `Cons.nth` reduction with hole-free proofs, and extensible user `FrameRule` records, queuing relevant select-after-store/length lemmas and requesting `k1.same(k2)` splits when key equality is undecided. |
+| `solver_seq.hthr` | `seq_frame` | Handles `List` (`nth`, `at`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`, `sum_map`), `Option` (`map`, `and_then`, `unwrap_or`), concrete `Cons.nth` reduction with hole-free proofs, and extensible user `FrameRule` records, queuing relevant select-after-store/length lemmas. A rule's `reads` name its `(read, write)` pairs (`List::put` / `List::put_at` with `nth` / `at`, registered beside them; a structure's `slot_at` over `List::put`): a key decided by a local or `omega` is a hint, and an undecided `Nat` key is split on `k.same(i)` by `seq_frame` itself, each case closed by the blackboard's closers (else the split is requested). A rule's `sums` give a write's delta to `xs.sum_map(f)` as a hint. |
 | `solver_mem.hthr` | `mem_frame` | Handles `Span` and `SpanSet` (`has`, `Within`, `Disjoint`, `within`, `apart`, `adjacent_disjoint`, `left_within`, `right_within`, `disjoint_within`, `disjoint_symm`, `within_trans`, `packed_*`), discharging endpoint obligations directly via `omega` and extensible with custom memory-frame rules. |
 | `solver_bv.hthr` | `bv_mod` | Bridges `BitVec(w)` terms (`toNat`, `ofNat`, `resize`, `add`/`sub`/`mul`/`band`/`bor`/`bxor`/`shift_right`/`shift_left`, `eq_bit`, `unsigned_lt_bit`) with `omega` and `grind` by contributing `toNat < 2^w` bounds and `bitvec_resize` / `bitvec_nat` lemmas into the blackboard. |
 | `solver_coll.hthr` | `coll_quant` | Collection/quantifier reflection: `xs.all_bit(p) = True` / `xs.any_bit(p) = False` become member facts `p(a) = True` / `False` for every `Mem(a, …)` it knows (and an `any_bit(p) = True` / `all_bit(p) = False` a witness split); `Mem` propagates through `++`, `map`, `filter`, `take`, `drop`, `update`, `Cons`/`Nil` (forwards, with `Mem(a, [])` closing the goal, and backwards on a `Mem` goal); an `all_bit`/`any_bit` goal is proved by introducing a member. Gated on `Mem`, `all_bit` or `any_bit` appearing. |
@@ -301,8 +301,14 @@ written with `name_of`, so a misspelled or not-yet-declared lemma is an error
 where the rule is written. A rule fires only when its `trigger` global appears
 in the goal or a local, so domains do not pay for each other's rules.
 
-- `FrameRule(trigger, lemmas)`: lemmas for `grind`'s E-matching
-  (select-after-store and length laws; read by `seq_frame`).
+- `FrameRule(trigger, lemmas, reads := […], sums := […])`: lemmas for
+  `grind`'s E-matching (select-after-store and length laws; read by
+  `seq_frame`). `reads := [FrameRead(name_of(read))]` names the reads the
+  laws are about, so an undecided key is split (`read_write_frame(read,
+  write, lemmas)` builds the one-pair rule); `sums` names delta lemmas
+  `f → <write's arguments> → [bound] → write(…).sum_map(f) + f(old) =
+  xs.sum_map(f) + f(new)` instantiated at each `sum_map` of the write
+  (lib/_tests/std/tactic/seq_frame_put_tests.hthr).
 - `GrindRule(trigger, use, lemmas)` with `use` one of `EMatch`, `Rewrite`,
   `Forward`, `Backward` (read by `rule_fire`, see §3).
 - `LensRule(rel, symm, monos, frames)`: a disjointness relation for
