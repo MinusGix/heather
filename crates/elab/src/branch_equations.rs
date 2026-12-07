@@ -1010,7 +1010,7 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: false,
-                is_interface: false,
+                is_interface: false, is_spec: false,
                 partial: None,
                 value: false,
                 elaborates: None,

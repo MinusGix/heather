@@ -91,8 +91,8 @@ fn count_pass(copy: Bool) → Body {
 }
 
 fn count_loop(copy: Bool) → Routine {
-    two_words(Loop([word_id(0), word_id(1)], [word_id(10), word_id(11)], count_pass(copy), 17, [word_id(next_count(copy)), word_id(11)],
-        [word_id(20), word_id(21)]), 20)
+    two_words(Loop([word_id(0), word_id(1)], [word_id(10), word_id(11)],
+            Seq(count_pass(copy), Branch(17, Leave([word_id(next_count(copy)), word_id(11)]), Again([word_id(next_count(copy)), word_id(11)]))), [word_id(20), word_id(21)]), 20)
 }
 
 theorem counted_runs(): agrees(Program([count_loop(True)]), 0, [2, 9]) = True { refl }

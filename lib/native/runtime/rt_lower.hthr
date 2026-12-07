@@ -708,8 +708,8 @@ theorem Ty::words_one_all(fs: List<Ty>): Ty::WordsOne(fs) → Ty::Words(fs) {
 }
 
 // A code a function takes or returns in one 64-bit word at its boundary:
-// a 64-bit word, or a record whose one field is (a type held at its
-// `datarepr`'s word carrier, `SInt(64)` as `BitVec(64)`). The word read at
+// a 64-bit word, or a record whose one field is (a type held by its
+// word representation, `SInt(64)` as `BitVec(64)`). The word read at
 // the record is the record built from it (`Ty::convert`), so the record is
 // scalar-replaced into the word's port and its field is the word.
 fn Ty::OneWord(self t: Ty, tys: Table) → Type {

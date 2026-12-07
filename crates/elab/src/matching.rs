@@ -1408,6 +1408,194 @@ fn unannotated_field_rewrap(cx: &Cx, scrutinee: &Term) -> Option<(Term, Term)> {
     Some(((*base).clone(), replacement))
 }
 
+/// A record field whose later fields depend on it, matched under a goal
+/// that mentions the record as a whole
+/// (issues/elab-dependent-record-match-field-swap.md). [`tier0_field_rewrap`]'s
+/// rebuild `⟨fst x, … ⟨z, sndⁿ⁺¹ x⟩⟩` is ill-typed there: `sndⁿ⁺¹ x :
+/// Tail[f]`, where the rebuilt pair needs `Tail[z]`. So the later fields
+/// ride along as binders of the goal instead, the way a dependent alias does
+/// (`Generalize::dependent_aliases`):
+///
+/// `Π(#tail : Unit) (r₁ : A₁[f]) … (r_m : A_m[f, r₁, …]). goal[⟨fst x, … ⟨f, ⟨r₁, … ⟨r_m, ⟨⟩⟩⟩⟩⟩ / x]`
+///
+/// whose motive abstracts `f` in the fields' types too. Each `rᵢ` is named
+/// as the alias the record pattern bound to that field, so an arm that
+/// names the field reads the binder, refined, and agrees with the goal's
+/// rebuilt record. At `rᵢ := fst(sndⁱ⁻¹(sndⁿ⁺¹ x))` the goal is the
+/// original by Σ- and Unit-η. `#tail` only marks the arms as wrapped, so
+/// the match they make does not come here again.
+pub(crate) struct DependentTail {
+    /// The generalized goal and its level.
+    pub(crate) ty: Type,
+    pub(crate) level: Level,
+    /// The binders' names, `#tail` first.
+    pub(crate) names: Vec<String>,
+    /// What the generalized match is applied back to, scoped in `Γ`.
+    pub(crate) args: Vec<Term>,
+}
+
+/// Whether a match's arms are already under [`DependentTail`]'s binders.
+pub(crate) fn tail_wrapped(arms: &[Arm]) -> bool {
+    !arms.is_empty()
+        && arms.iter().all(|arm| {
+            matches!(&arm.body.kind, ExprKind::Lam { binders, .. } if binders.first().is_some_and(|b| b.name == "#tail"))
+        })
+}
+
+/// [`DependentTail`] for `scrutinee` against `expected` at `level`, or
+/// `None` when the scrutinee is not such a field, its tail does not depend
+/// on it, the goal spells the field itself (the motive abstracts it there),
+/// or the goal mentions the record only through its fields up to the
+/// scrutinee (whose abstraction needs no rebuild).
+pub(crate) fn dependent_tail(cx: &Cx, arms: &[Arm], scrutinee: &Term, expected: &Type, level: &Level) -> Option<DependentTail> {
+    let Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair } = scrutinee else { return None };
+    // Only where the field's own rebuild would be used: a goal that spells
+    // the field is abstracted there, and keeps the record as written.
+    if tail_wrapped(arms)
+        || snd_ty.abstract_local(&Term::Var(LocalVar(0))).is_none()
+        || expected.abstract_local(scrutinee).is_some()
+    {
+        return None;
+    }
+    let mut base = Rc::clone(pair);
+    let mut outer: Vec<Term> = Vec::new();
+    while let Term::Snd { fst_level, snd_level, fst_ty, snd_ty, pair } = &*base {
+        outer.push(Term::Fst {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst_ty: Rc::clone(fst_ty),
+            snd_ty: Rc::clone(snd_ty),
+            pair: Rc::clone(pair),
+        });
+        base = Rc::clone(pair);
+    }
+    let Term::Var(x) = &*base else { return None };
+    let root = Term::Var(*x);
+    // The later fields: each one's type over `Γ` and the fields before it,
+    // and its projection in `Γ`. A record's spine ends in `Unit`.
+    let mut fields: Vec<(Level, Level, Rc<Type>, Rc<Type>)> = Vec::new();
+    let mut args: Vec<Term> = Vec::new();
+    let mut ty = snd_ty.inst_top(0, scrutinee);
+    let mut at = Term::Snd {
+        fst_level: fst_level.clone(),
+        snd_level: snd_level.clone(),
+        fst_ty: Rc::clone(fst_ty),
+        snd_ty: Rc::clone(snd_ty),
+        pair: Rc::clone(pair),
+    };
+    let mut concrete = ty.clone();
+    loop {
+        match (&ty, &concrete) {
+            (Type::Sigma { fst_level, snd_level, fst, snd }, Type::Sigma { fst: cfst, snd: csnd, .. }) => {
+                let (cfst, csnd) = (Rc::clone(cfst), Rc::clone(csnd));
+                fields.push((fst_level.clone(), snd_level.clone(), Rc::clone(fst), Rc::clone(snd)));
+                let pair = Rc::new(at);
+                let field = Term::Fst {
+                    fst_level: fst_level.clone(),
+                    snd_level: snd_level.clone(),
+                    fst_ty: Rc::clone(&cfst),
+                    snd_ty: Rc::clone(&csnd),
+                    pair: Rc::clone(&pair),
+                };
+                at = Term::Snd { fst_level: fst_level.clone(), snd_level: snd_level.clone(), fst_ty: cfst, snd_ty: Rc::clone(&csnd), pair };
+                concrete = csnd.inst_top(0, &field);
+                args.push(field);
+                ty = (**snd).clone();
+            }
+            (Type::Unit { .. }, _) => break,
+            _ => return None,
+        }
+    }
+    let Type::Unit { level: unit_level } = ty else { unreachable!("the loop ends at Unit") };
+    let m = fields.len() as u32;
+    // `⟨r₁, … ⟨r_m, ⟨⟩⟩⟩`, scoped in `Γ, r₁ … r_m`: field `i`'s types are
+    // scoped over the `i` before it.
+    let mut tuple = Term::Triv { level: unit_level.clone() };
+    for (i, (fl, sl, a, b)) in fields.iter().enumerate().rev() {
+        let by = m - i as u32;
+        tuple = Term::Pair {
+            fst_level: fl.clone(),
+            snd_level: sl.clone(),
+            fst_ty: Rc::new(a.shift_local(by)),
+            snd_ty: Rc::new(b.shift_local_above(by, 1)),
+            fst: Rc::new(Term::Var(LocalVar(by - 1))),
+            snd: Rc::new(tuple),
+        };
+    }
+    // Every mention of the record but its fields up to the scrutinee is
+    // rebuilt around a tail `t`, scoped in `Γ, t`: `⟨f, t⟩`, then each
+    // enclosing pair `⟨fst p, …⟩`.
+    let mut pats = vec![(scrutinee.clone(), scrutinee.shift_local(1))];
+    let mut rep = Term::Pair {
+        fst_level: fst_level.clone(),
+        snd_level: snd_level.clone(),
+        fst_ty: Rc::new(fst_ty.shift_local(1)),
+        snd_ty: Rc::new(snd_ty.shift_local_above(1, 1)),
+        fst: Rc::new(scrutinee.shift_local(1)),
+        snd: Rc::new(Term::Var(LocalVar(0))),
+    };
+    for field in outer {
+        // Shifting the node shifts its annotations as the binders they are
+        // under: `snd_ty` keeps its own variable.
+        let shifted = field.shift_local(1);
+        pats.push((field, shifted.clone()));
+        let Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair } = shifted else { unreachable!("a shifted projection") };
+        rep = Term::Pair {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst_ty: Rc::clone(&fst_ty),
+            snd_ty: Rc::clone(&snd_ty),
+            fst: Rc::new(Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair }),
+            snd: Rc::new(rep),
+        };
+    }
+    pats.push((root, rep));
+    let over_tail = expected.abstract_local_with_all(&pats)?;
+    if over_tail == expected.shift_local(1) {
+        return None;
+    }
+    // Scoped in `Γ, #tail, r₁ … r_m`: `t := ⟨r₁, … ⟨r_m, ⟨⟩⟩⟩`, each field's
+    // domain weakened past `#tail`, which sits below the fields before it.
+    let body = over_tail.shift_local_above(m + 1, 1).inst_top(0, &tuple.shift_local_above(1, m));
+    let mut goal = body;
+    let mut gen_level = level.clone();
+    for (i, (fl, _, a, _)) in fields.iter().enumerate().rev() {
+        goal = Type::Pi {
+            dom_level: fl.clone(),
+            cod_level: gen_level.clone(),
+            dom: Rc::new(a.shift_local_above(1, i as u32)),
+            cod: Rc::new(goal),
+        };
+        gen_level = Level::max(fl.clone(), gen_level);
+    }
+    let ty = Type::Pi {
+        dom_level: Level::Zero,
+        cod_level: gen_level.clone(),
+        dom: Rc::new(Type::Unit { level: Level::Zero }),
+        cod: Rc::new(goal),
+    };
+    let level = Level::max(Level::Zero, gen_level);
+    // Each field's binder is named as the alias the pattern bound to it.
+    let mut bound: Vec<&str> = Vec::new();
+    arms.iter().for_each(|arm| arm.binders.iter().for_each(|pat| crate::generalize::pattern_names(pat, &mut bound)));
+    let mut names = vec!["#tail".to_string()];
+    for (i, field) in args.iter().enumerate() {
+        let alias = cx.aliases.iter().rev().find(|alias| {
+            alias.depth <= cx.names.len()
+                && !cx.names.iter().rposition(|n| *n == alias.name).is_some_and(|p| alias.depth <= p)
+                && alias.at((cx.names.len() - alias.depth) as u32).0 == *field
+        });
+        names.push(match alias {
+            Some(alias) if bound.contains(&alias.name.as_str()) => format!("#{}", alias.name),
+            Some(alias) => alias.name.clone(),
+            None => format!("#field{i}"),
+        });
+    }
+    let mut all_args = vec![Term::Triv { level: Level::Zero }];
+    all_args.extend(args);
+    Some(DependentTail { ty, level, names, args: all_args })
+}
+
 fn tier0_field_rewrap(cx: &Cx, scrutinee: &Term, indexed: bool) -> Option<(Term, Term)> {
     // A field of an indexed family's value, at an index the route is about to
     // generalize. The annotated rebuild would carry the value's own index in
@@ -1467,13 +1655,13 @@ fn tier0_field_rewrap(cx: &Cx, scrutinee: &Term, indexed: bool) -> Option<(Term,
         fst_level: fst_level.clone(),
         snd_level: snd_level.clone(),
         fst_ty: Rc::new(fst_ty.shift_local(1)),
-        snd_ty: Rc::new(snd_ty.shift_local(1)),
+        snd_ty: Rc::new(snd_ty.shift_local_above(1, 1)),
         fst: Rc::new(Term::Var(LocalVar(0))),
         snd: Rc::new(Term::Snd {
             fst_level: fst_level.clone(),
             snd_level: snd_level.clone(),
             fst_ty: Rc::new(fst_ty.shift_local(1)),
-            snd_ty: Rc::new(snd_ty.shift_local(1)),
+            snd_ty: Rc::new(snd_ty.shift_local_above(1, 1)),
             pair: Rc::new(pair.shift_local(1)),
         }),
     };
@@ -1487,7 +1675,7 @@ fn tier0_field_rewrap(cx: &Cx, scrutinee: &Term, indexed: bool) -> Option<(Term,
     {
         let (fst_ty, snd_ty) = (
             Rc::new(fst_ty.shift_local(1)),
-            Rc::new(snd_ty.shift_local(1)),
+            Rc::new(snd_ty.shift_local_above(1, 1)),
         );
         replacement = Term::Pair {
             fst_level: fst_level.clone(),

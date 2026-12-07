@@ -50,6 +50,12 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   `inv.Frame()` is the parent rebuilt, so a lemma about `Frame` applies to it
   and `inv.Frame().f` is `inv.f` by `refl`. `extends Frame as fr` keeps a
   nested field instead (docs/language/surface-records.md §6.4).
+- **Specification-only helpers:** mark a view, ghost helper or reference
+  implementation `spec fn` (or `spec def`; a class field `spec fn view(a: A) → V`).
+  It checks, computes and unfolds like any `fn` and may appear anywhere in
+  types, theorems and `∥…∥` arguments — including those of a `runtime fn`/`owned fn`,
+  at zero cost — but a compiled body that computes with it is refused, naming
+  the spec (docs/language/spec-functions-design.md).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
   proposition params via locals, computation, and `evidence theorem` rules;
@@ -159,6 +165,11 @@ Prefer these over hand-written `j` motives:
   List index goals: `by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())`
   — `arith()` proves the laws' side conditions (`k ≠ i`, `i < xs.len()`) by
   `omega` over the locals; put a composed list's length equation in a `let`.
+  A read after a write (`xs.put(i, v).nth(k)`, `xs.put_at(i, v).at(k)`, a
+  structure's `slot_at(slots.put(i, s), k)` registered with
+  `read_write_frame(name_of(slot_at), name_of(List::put), [same, other])`)
+  is one `by cs_grind()`, an undecided `k = i` split for you; so is a write's
+  delta to a count `xs.sum_map(f)` (`List::sum_map_put`, `count_eq_sum_map`).
   `by grind_split(names, hints)`: `grind_using`, then `omega`, and where both
   fail, a case split on the `match` the goal is stuck on (up to three deep);
   its failure is the decision tree, one line per case. `grind()` itself
@@ -170,6 +181,15 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
+  unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
+  rebuilds nested `∃` goals from the witnesses a hypothesis carries (across
+  a local `∀`-equation such as `key_same: (i) → f(ys, i).key = f(xs, i).key`),
+  splits `↔`, and uses an invariant record's `∀`-implications backwards
+  (`v.no_dup`), so `v with { moved_field = …, .. := by cs_grind() }` closes
+  the fields that only move along such an equation. The core is costlier
+  per goal than a hand-written `j`/`trans`; keep a field whose proof is a
+  short transport by hand where check time matters.
 - **Reading a failure:** a refused `omega` / `bv_omega` / `by` tactic that
   fails its declaration ends with `counterexample: x = …` when small values
   or an integer model falsify the goal: each hypothesis instance that holds,
@@ -227,7 +247,7 @@ Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
 | `Bool` identities over atoms | `by bool_taut()` | Reflected truth table (zero-axiom `BExpr::sound`) over `&&`/`||`/`!`/`xor`/`same`; any other `Bool` subterm is an atom; a non-identity fails with the falsifying valuation; ≤ 12 atoms |
 | Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
 | `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof`; goals and facts may be `∨`/`∧`/`¬`/`→`/`↔` of relations (`a2 < a ∨ (a2 <= a ∧ b2 < b)`, `x < y ∨ y <= x`) |
-| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |
+| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, constant shifts `x << k` / `x >> k`, packed fields `(g << 3) \| lane` under `lane < 8`, `xs.len_u64()`, `x ≠ 0`, and bounds stated as `n.fits(64)` or against `U64_MOD` (so `cs_grind` closes these too, through `bv_mod`; no hand-written `.toNat()` glue), word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |
 | Polynomials | `ring` / `ring(h₁, …)` | Works on `Nat`, `Int`, `BitVec`, and up to `≈` on `Rat`/`CReal`; `ring(h)` substitutes/cross-multiplies |
 | Ordered fields (`Rat`/`CReal`) | `linarith`, `nlinarith`, `positivity`, `by mono()` | `linarith` clears positive denominators (`0 < d`); `by mono_with([…])` adds facts for monotonicity leaves |
 | Sets & list membership | `by sets()` | Truth-table solver over `DecSet` (`Mem`, `.has`, `++`, `filter`, `SpanSet`, `within`, `disjoint`, inclusions) |

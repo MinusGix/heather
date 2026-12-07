@@ -13,12 +13,12 @@
 //   reference is formed there and its byte loaded back there.
 // - A guard's comparison is folded into its branch.
 // - A loop's registers are the old ones: the state's, then the counter's
-//   and the flag's (the state's last two elements here; `exhausted` is the
-//   flag out). The tail's counter and flag are placed in their registers,
-//   its constants and its `stop` folded.
+//   (the state's last element here); its outputs' the state's, then the
+//   flag's (`exhausted` is the flag out). The tail's counter and flags are
+//   placed in their registers, its other constants and its `stop` folded.
 // - Label numbers shift by two per loop (its bound-zero branch), so the
-//   function's `Short` hints are renumbered. The old loop's fourth label
-//   (the exhausted mark) has no counterpart.
+//   function's `Short` hints are renumbered. The old loop's second label
+//   (its close) and fourth (the exhausted mark) have no counterpart.
 //
 // None of this is trusted: `Program::lower` checks what it is given, and
 // a placement it cannot use is a refusal the report names.
@@ -27,6 +27,7 @@ import bytes_level_lower;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_plan;
 import bytes_level_from_function_ir;
 import function_ir;
 import function_ir_lower;
@@ -167,11 +168,11 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                 let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body0)), e) ++ reads;
                 let inner = Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []);
                 // Old labels H, C, X, J are old + 1 to + 4. The new loop's
-                // H, C, J come after the bound-zero branch's two labels,
+                // H and J come after the bound-zero branch's two labels,
                 // where there is one.
                 let skip = match s.runs_once(bound) { True => 0, False => 2 };
                 let entered = Labels(labels.old + 4, labels.new + skip + 4,
-                    labels.pairs ++ [labels.old + 1, labels.new + skip + 1, labels.old + 2, labels.new + skip + 2, labels.old + 4, labels.new + skip + 3]);
+                    labels.pairs ++ [labels.old + 1, labels.new + skip + 1, labels.old + 4, labels.new + skip + 3]);
                 match placed_region(inner, body0, lp.rest, e + pass_span(parameters0, count0, body0, exit0, later0), pass_reads, entered, spare, e) {
                     None => None,
                     Some(pass) => {
@@ -179,9 +180,12 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                             True => [],
                             False => [Folded, Folded] ++ (into_all(lp.state) ++ [Into(lp.flag)]),
                         };
-                        let front: List<Place> = check ++ (into_all(lp.state) ++ [Into(lp.counter), Into(lp.flag)]);
-                        // The tail's branch: its yes arm, then its no arm.
-                        let tail: List<Place> = [Into(lp.counter), Into(lp.flag), Folded, Into(lp.counter), Into(lp.flag), Folded, Folded];
+                        let front: List<Place> = check ++ (into_all(lp.state) ++ (Cons(Into(lp.counter), into_all(lp.state)) ++ [Into(lp.flag)]));
+                        // The tail's branches: the exit's yes arm (the
+                        // flag 0), its no arm (the counter, `stop`), `stop`'s
+                        // yes arm (the flag 1).
+                        // Each leaf's `Folded` after it (`leaf_marked`).
+                        let tail: List<Place> = [Into(lp.flag), Folded, Folded, Into(lp.counter), Folded, Folded, Into(lp.flag), Folded, Folded];
                         Some(Placed(front ++ (pass.places ++ (tail ++ [Folded, Folded])), pass.rest, pass.next, s.after_loop(inputs, parameters, later, outputs),
                             Labels(pass.labels.old, pass.labels.new + 2, pass.labels.pairs)))
                     },
@@ -240,29 +244,52 @@ record PlacedFunction { places: List<Place>, rest: List<Place>, labels: Labels }
 // The function's places, from the old stream at its start; the registers
 // it leaves unused are read off the whole rest of the stream, which is an
 // over-approximation of its own.
-fn Function::placed(self f: Function, old: List<Place>, labels: Labels) → Option<PlacedFunction> {
+fn Function::placed(self f: Function, old: List<Place>, labels: Labels, shorts: List<Nat>) → Option<PlacedFunction> {
     let s = Scope(f.buffer_homes(), homes_bases(f.buffer_homes()), []);
     let body = placement_body(old);
     match placed_region(s, f.body, body, f.fresh_from(), f.reads(), labels, spare_of(body), 0) {
         None => None,
-        Some(made) => Some(PlacedFunction(renamed_header(header_of(old), made.labels) ++ made.places, made.rest, made.labels)),
+        Some(made) => Some(PlacedFunction(renamed_header(header_of(old), made.labels) ++ shorts.map(λ (n: Nat) => Short(n)) ++ made.places, made.rest,
+            made.labels)),
     }
 }
 
-fn placed_functions(functions: List<Function>, old: List<Place>, labels: Labels) → Option<List<Place>> {
+// `extra`: labels to take short jumps, each with its routine (routine `k`
+// the `k`th function placed), past the old placement's own.
+fn placed_functions(functions: List<Function>, old: List<Place>, labels: Labels, extra: List<Pair<Nat, Nat>>, k: Nat) → Option<List<Place>> {
     match functions {
         Nil => Some([]),
-        Cons(f, rest) => match f.placed(old, labels) {
+        Cons(f, rest) => match f.placed(old, labels, shorts_of(extra, k)) {
             None => None,
-            Some(made) => match placed_functions(rest, made.rest, made.labels) { None => None, Some(more) => Some(made.places ++ more) },
+            Some(made) => match placed_functions(rest, made.rest, made.labels, extra, k + 1) { None => None, Some(more) => Some(made.places ++ more) },
         },
     }
 }
 
+fn translate_placement_with(functions: List<Function>, placement: List<Place>, extra: List<Pair<Nat, Nat>>) → Option<List<Place>> {
+    placed_functions(functions.rev(), placement, Labels(functions.len(), functions.len(), []), extra, 0)
+}
+
 // The placement of the translated program: functions in emission order,
-// function 0 first, labels from the count of functions on.
+// function 0 first, labels from the count of functions on. The old
+// placement's short labels are renamed, and each new label whose jumps all
+// reach short in the program lowered with them takes short ones too, as
+// the planner's `Program::lower_both` decides them (the translation adds
+// labels the old placement has no hint for: a loop's tail).
 fn translate_placement(functions: List<Function>, placement: List<Place>) → Option<List<Place>> {
-    placed_functions(functions.rev(), placement, Labels(functions.len(), functions.len(), []))
+    match translate_placement_with(functions, placement, Nil) {
+        None => None,
+        Some(near) => match translate_program(functions) {
+            None => Some(near),
+            Some(p) => match p.lower(near) {
+                None => Some(near),
+                Some(prog) => match translate_placement_with(functions, placement, short_pairs(prog, p.routines.len(), p.floor())) {
+                    None => Some(near),
+                    Some(short) => match p.lower(short) { None => Some(near), Some(_) => Some(short) },
+                },
+            },
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -410,49 +437,85 @@ fn instrs_refused(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<
     }
 }
 
-fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
-    placement: List<Place>, names: Nat) → List<Nat> {
+// `ends` where a loop's pass ends (`Body::emit_in`): there a leaf, a
+// call, a loop or a system call is refused (19), and a branch has no join.
+fn Body::refused_in(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat, ends: Option<PassEnds>) → List<Nat> {
     let g = CallGuards::none();
     match body {
-        Leaf(instrs) => instrs_refused(saves, slots, prog, file, frame, instrs, placement, names, 0),
+        Leaf(instrs) => match ends {
+            None => instrs_refused(saves, slots, prog, file, frame, instrs, placement, names, 0),
+            Some(_) => [10, 19],
+        },
         Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
-            None => [11, 0] ++ first.refused(saves, slots, short, bound, spare, prog, file, frame, placement, names),
-            Some(done) => [11, 1] ++ rest.refused(saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
-                done.emitted.names),
+            None => [11, 0] ++ first.refused_in(saves, slots, short, bound, spare, prog, file, frame, placement, names, None),
+            Some(done) => [11, 1] ++ rest.refused_in(saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                done.emitted.placement, done.emitted.names, ends),
         },
         Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
             None => [12, 17],
-            Some(moved) => match moved.file.branch_test(condition) {
-                None => [12, 9],
-                Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                    moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
-                    None => [12, 0] ++ yes.refused(saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                        moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2),
-                    Some(left) => [12, 1] ++ no.refused(saves, slots, short, bound, spare,
-                        left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame,
-                        left.emitted.placement, left.emitted.names),
+            Some(moved) => match ends {
+                Some(e) => match moved.file.branch_test(condition) {
+                    None => [12, 9],
+                    Some(tested) => match yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())) {
+                        None => [12, 0] ++ yes.refused_in(saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                            moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())),
+                        Some(left) => [12, 1] ++ no.refused_in(saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])),
+                            moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, Some(e)),
+                    },
                 },
-            },
-        },
-        Call(_, _, _) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [14, 17], Some(_) => [14] },
-        Loop(inputs, parameters, inner, exit, next, outputs) => match frame_moves(saves, slots, prog, file, frame, placement) {
-            None => [13, 17],
-            Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
-                None => [13, 7],
-                Some(taken) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                    None => [13, 8],
-                    Some(entry) => match inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names),
-                        entry.head, [], taken.rest, names + 4) {
-                        None => [13, 0] ++ inner.refused(saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names),
-                            entry.head, [], taken.rest, names + 4),
-                        Some(_) => [13, 9],
+                None => match moved.file.branch_test(condition) {
+                    None => [12, 9],
+                    Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
+                        None => [12, 0] ++ yes.refused_in(saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                            moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, None),
+                        Some(left) => [12, 1] ++ no.refused_in(saves, slots, short, bound, spare,
+                            left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame,
+                            left.emitted.placement, left.emitted.names, None),
                     },
                 },
             },
         },
-        Sys(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [15, 17], Some(_) => [15] },
+        Call(_, _, _) => match ends {
+            Some(_) => [14, 19],
+            None => match frame_moves(saves, slots, prog, file, frame, placement) { None => [14, 17], Some(_) => [14] },
+        },
+        Loop(inputs, parameters, inner, outputs) => match ends { Some(_) => [13, 19], None => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => [13, 17],
+            Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
+                None => [13, 7],
+                Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                    None => [13, 6],
+                    Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                        None => [13, 8],
+                        Some(entry) => [13, 0] ++ inner.refused_in(saves, frame_room(moved.frame, slots), short, bound, spare,
+                            plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
+                            Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))),
+                    },
+                },
+            },
+        } },
+        Sys(_) => match ends {
+            Some(_) => [15, 19],
+            None => match frame_moves(saves, slots, prog, file, frame, placement) { None => [15, 17], Some(_) => [15] },
+        },
         Exit(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [16, 17], Some(_) => [16] },
+        Again(_) => match ends {
+            None => [17, 19],
+            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [17, 17], Some(moved) => match leaf_marked(moved.placement) { None => [17, 20], Some(_) => [17] } },
+        },
+        Leave(_) => match ends {
+            None => [18, 19],
+            Some(_) => match frame_moves(saves, slots, prog, file, frame, placement) { None => [18, 17], Some(moved) => match leaf_marked(moved.placement) { None => [18, 20], Some(_) => [18] } },
+        },
     }
+}
+
+fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat) → List<Nat> {
+    body.refused_in(saves, slots, short, bound, spare, prog, file, frame, placement, names, None)
 }
 
 // Routine `r`'s refusal at its placement (20 its scope, 21 its parameters,
@@ -590,12 +653,14 @@ fn Body::dup(self body: Body, used: List<Nat>) → List<Nat> {
         Seq(first, rest) => match first.fresh(used) { None => first.dup(used), Some(mid) => rest.dup(mid) },
         Branch(_, yes, no) => match yes.fresh(used) { None => yes.dup(used), Some(_) => no.dup(used) },
         Call(_, _, results) => dup_ids(used, typed_ids(results), 2),
-        Loop(_, parameters, inner, _, _, outputs) => match fresh_ids([], typed_ids(parameters)) {
+        Loop(_, parameters, inner, outputs) => match fresh_ids([], typed_ids(parameters)) {
             None => dup_ids([], typed_ids(parameters), 1),
             Some(start) => match inner.fresh(start) { None => inner.dup(start), Some(inside) => dup_ids(inside ++ used, typed_ids(outputs), 1) },
         },
         Sys(_) => [],
         Exit(_) => [],
+        Again(_) => [],
+        Leave(_) => [],
     }
 }
 
@@ -671,9 +736,9 @@ fn Body::invalid(self body: Body, signatures: Nat → Option<Signature>, kinds: 
             },
         },
         Call(callee, arguments, results) => [14, callee],
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
+        Loop(inputs, parameters, inner, outputs) =>
             match has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) &&
-                (same_kinds(kinds_of(next), kinds_of(parameters)) && same_kinds(kinds_of(outputs), kinds_of(parameters)))) {
+                inner.turns_fit(kinds_of(parameters), kinds_of(outputs))) {
                 False => [13, 7],
                 True => match bind_kinds([], parameters) {
                     None => [13, 8],
@@ -685,6 +750,8 @@ fn Body::invalid(self body: Body, signatures: Nat → Option<Signature>, kinds: 
             },
         Sys(_) => [15],
         Exit(_) => [16],
+        Again(_) => [17],
+        Leave(_) => [18],
     }
 }
 

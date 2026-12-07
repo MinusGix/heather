@@ -2321,6 +2321,14 @@ impl Resolution<'_> {
         self.traits.derived().iter().any(|d| d.abs as usize == abs && is_open_head(d.head.as_deref()))
     }
 
+    /// Is `t` any derived class dictionary (either an open derivation `#openN`
+    /// or a closed derived dictionary `#derivedN`)?
+    pub(crate) fn is_derived_app(&self, t: &Term) -> bool {
+        let Term::GlobalTm { var, .. } = crate::spelling::app_spine(t).0 else { return false };
+        let Some(abs) = self.global_abs_of(*var) else { return false };
+        self.traits.derived().iter().any(|d| d.abs as usize == abs)
+    }
+
     /// `t` when it is an open derivation applied to its prefix
     /// ([`Self::open_hit`]): the minted body instantiated at the arguments,
     /// i.e. the record the derivation assembled, read where `t` stands. For a

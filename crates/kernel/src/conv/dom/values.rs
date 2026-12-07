@@ -1129,7 +1129,7 @@ impl<'v> Dom<'v> for Values {
         run(cv, env, |ev| ev.delta_step_ty(w))
     }
 
-    type MemoKey = (usize, u32, u32, usize, u32, u32, usize, u8);
+    type MemoKey = (usize, u32, u32, usize, u32, u32, usize, u8, u64);
     fn tm_memo_key(env: &Env<'v>, a: &TmC<'v>, b: &TmC<'v>) -> Option<Self::MemoKey> {
         // The arena keeps every closure alive for the whole run, so an
         // address names one closure throughout. Ψ is by length: within a
@@ -1138,10 +1138,19 @@ impl<'v> Dom<'v> for Values {
         // along the way, and keying on it makes the same pair miss on
         // nearly every δ-step.
         //
-        // When a closure has no pending binders (`home == sat`), follow
-        // `Term::Var` indirections to the shared non-`Val` closure bound in
-        // its environment (e.g. a redex-bound `let` read at multiple sites in
-        // a body).
+        // The scope is by its id (`Env::scope_id`), and it has to be there:
+        // a closure does **not** name the scope it is read in. A binder
+        // body (`sat > home`) is one closure whatever its binder is typed
+        // at — the type comes from the reader, off a sibling field of the
+        // former (`case`'s two branches, a `λ`'s domain) — and the arena
+        // makes the bodies of two such fields one closure when they are one
+        // shared node (`ValueArena::tm_syn`). A verdict reached at one
+        // binder type (at `Unit`, by irrelevance, without reading either
+        // side) is not a verdict at another; keyed without the scope it is
+        // replayed as one, which gives a closed inhabitant of `Empty`
+        // (`issues/conv-verdict-memo-crosses-scopes.md`). A scope id is
+        // fresh at every binder or telescope push and at every change of Γ,
+        // so one id is one Γ, read under one Ψ.
         Some((
             a.clo as *const TmClo<'v> as usize,
             a.home,
@@ -1151,6 +1160,7 @@ impl<'v> Dom<'v> for Values {
             b.sat,
             env.psi.bindings.len(),
             env.layer as u8,
+            env.scope_id,
         ))
     }
 

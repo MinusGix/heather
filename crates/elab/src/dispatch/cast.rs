@@ -48,10 +48,25 @@ impl Casts<'_> {
                 Some((ind, _)) => names::qkey(&ind.scope.module, &ind.name),
                 None => {
                     let head = Expr { kind: ExprKind::Var(map.clone()), span };
-                    let Ok((_, ty, _)) = self.elab_infer(cx, &head) else { continue };
-                    let Ok(ty) = self.whnf(cx, &ty, span) else { continue };
-                    let Type::Pi { cod, .. } = &ty else { continue };
-                    let Some(target) = Carriers(self).carrier_of_ty(cx, cod, span) else { continue };
+                    let Ok((_, mut ty, _)) = self.elab_infer(cx, &head) else { continue };
+                    // Peel implicit/explicit function binders (e.g. `{n: Nat} → BitVec(n) → Nat`)
+                    // down to the final codomain carrier.
+                    let mut edge_cx = cx.clone();
+                    let mut saw_pi = false;
+                    loop {
+                        let Ok(w) = self.whnf(&edge_cx, &ty, span) else { break };
+                        let Type::Pi { dom, dom_level, cod, .. } = w else {
+                            ty = w;
+                            break;
+                        };
+                        saw_pi = true;
+                        edge_cx.push(String::new(), (*dom).clone(), dom_level);
+                        ty = (*cod).clone();
+                    }
+                    if !saw_pi {
+                        continue;
+                    }
+                    let Some(target) = Carriers(self).carrier_of_ty(&edge_cx, &ty, span) else { continue };
                     target.key
                 }
             };

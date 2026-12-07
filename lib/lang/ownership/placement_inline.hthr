@@ -85,13 +85,15 @@ theorem body_past_ge(b: bytes_level::Body): (t: Nat) → t <= body_past(t, b) {
             body_past_ge(rest, body_past(t, first))),
         Branch(_, yes, no) => λ t => Nat::le_trans(t, body_past(t, yes), body_past(body_past(t, yes), no), body_past_ge(yes, t), body_past_ge(no, body_past(t, yes))),
         bytes_level::Call(_, _, results) => λ t => past_ids_ge(results, t),
-        bytes_level::Loop(_, parameters, inner, _, _, outputs) => λ t => {
+        bytes_level::Loop(_, parameters, inner, outputs) => λ t => {
             let a = past_ids(t, parameters);
             let b2 = body_past(a, inner);
             Nat::le_trans(t, a, past_ids(b2, outputs), past_ids_ge(parameters, t), Nat::le_trans(a, b2, past_ids(b2, outputs), body_past_ge(inner, a), past_ids_ge(outputs, b2)))
         },
         bytes_level::Sys(call) => λ t => sys_past_ge(t, call),
         bytes_level::Exit(_) => λ t => Nat::le_refl(t),
+        bytes_level::Again(_) => λ t => Nat::le_refl(t),
+        bytes_level::Leave(_) => λ t => Nat::le_refl(t),
     }
 }
 
@@ -114,7 +116,7 @@ theorem inline_body_ge(params: List<Typed>, body: bytes_level::Body, res, passed
     match hb: body {
         bytes_level::Seq(first, second) => match hf: first {
             Leaf(zs) => match hs: second {
-                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match hz: zero_ids(zs) {
+                bytes_level::Loop(ins, lps, inner, outs) => match hz: zero_ids(zs) {
                     None => absurd(h),
                     Some(zn) => match hi: inlines(params, zn, ins, outs, passed, rets, next) {
                         False => absurd(h),
@@ -126,7 +128,7 @@ theorem inline_body_ge(params: List<Typed>, body: bytes_level::Body, res, passed
                                 True => match hw: placement::zeros(words_from(base, zn.len())) {
                                     None => absurd(h),
                                     Some(is) => {
-                                        let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ words_from(base, zn.len()), lps, inner, exit, nx, o.fst)), o.snd), p, h);
+                                        let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ words_from(base, zn.len()), lps, inner, o.fst)), o.snd), p, h);
                                         j(same, λ x _ => next <= x.snd,
                                             Nat::le_trans(next, base, o.snd, Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps))),
                                                 Nat::le_trans(base, base + zn.len(), o.snd, omega, outs_into_ge(outs, res, rets, base + zn.len()))))
@@ -786,7 +788,7 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
     match hb: body {
         bytes_level::Seq(first, second) => match hf: first {
             Leaf(zs) => match hs: second {
-                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match hz: zero_ids(zs) {
+                bytes_level::Loop(ins, lps, inner, outs) => match hz: zero_ids(zs) {
                     None => absurd(h),
                     Some(zn) => match hi: inlines(params, zn, ins, outs, passed, rets, next) {
                         False => absurd(h),
@@ -818,7 +820,7 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let dG = k3.right;
                                         let kA = k3.left;
                                         // The routine's call, taken apart.
-                                        let LP = bytes_level::Loop(ins, lps, inner, exit, nx, outs);
+                                        let LP = bytes_level::Loop(ins, lps, inner, outs);
                                         let B = bytes_level::Seq(Leaf(zs), LP);
                                         let K2 = λ (after: Config) => Ran::of(read_values(res, after.locals), after.io).then(λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)));
                                         let K1 = λ (l: Locals) => B.run(blocks, calls, fb, Config(l, c.memory, c.io)).then(K2);
@@ -840,7 +842,7 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let s4 = Ran::then_done<Config, Config>(Ran::of(run_instrs(blocks, zs, C0), C0.io), λ (mid: Config) => LP.run(blocks, calls, fb, mid), after, s2.proof.left);
                                         let c1 = s4.witness;
                                         have ri1: (run_instrs(blocks, zs, C0) = Some(c1)) = Ran::of_done<Config>(run_instrs(blocks, zs, C0), C0.io, c1, s4.proof.left);
-                                        let lr = loop_ran(blocks, calls, fb, ins, lps, inner, exit, nx, outs, c1, after, s4.proof.right);
+                                        let lr = loop_ran(blocks, calls, fb, ins, lps, inner, outs, c1, after, s4.proof.right);
                                         let zl0 = zero_leaf(blocks, zs, zn, hz, C0);
                                         have ec1: (zl0.witness = c1) = Option::some_inj(zl0.witness, c1, trans(sym(zl0.proof.left), ri1));
                                         let z1: ZeroLeaf(C0, c1, zn) = j(ec1, λ q _ => ZeroLeaf(C0, q, zn), zl0.proof.right);
@@ -850,7 +852,8 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let zd: ZeroLeaf(c, d1, typed_id_list(zw)) = zl.proof.right;
                                         have nb: (next <= base) = Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps)));
                                         have same_c: (id: Nat) → id < base → c.locals.Same(d1.locals, id) = λ id lt => zd.right.right.right(id, il_unlisted_below(base, k, id, lt));
-                                        have ag1: Locals::Agree(c.locals, d1.locals, next) = λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb))));
+                                        have ag1: Locals::Agree(c.locals, d1.locals, next) = ⟨λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb)))),
+                                            λ id lt w => sym((same_c(id, Nat::le_trans(Succ(id), next, base, lt, nb))).left(w))⟩;
                                         // One state for both loops.
                                         have pbelow: (t: Typed) → Mem(t, passed) → t.id < next = λ t m => {
                                             let x = Nat::leb_sound(Succ(t.id), next, Bool::is_true_of_eq(List::all_bit_sound(passed, λ (u: Typed) => Succ(u.id).leb(next), pB, t, m)));
@@ -879,18 +882,18 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         have mem1: (d1.memory = c1.memory) = trans(zd.left, sym(z1.left));
                                         have io1: (d1.io = c1.io) = trans(zd.right.left, sym(z1.right.left));
                                         let STEP = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
-                                        have lrun: (bytes_level::loop_run(STEP, lps, exit, nx, fb, cr.args ++ zvals(zw.len()), d1.memory, d1.io) = Done(lr.end)) =
-                                            j(est, λ st _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, st, d1.memory, d1.io) = Done(lr.end),
-                                                j(sym(io1), λ i _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, lr.state, d1.memory, i) = Done(lr.end),
-                                                    j(sym(mem1), λ m _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, lr.state, m, c1.io) = Done(lr.end), lr.looped)));
+                                        have lrun: (bytes_level::loop_run(STEP, lps, λ (w: Valuation()) => inner.turn(w), fb, cr.args ++ zvals(zw.len()), d1.memory, d1.io) = Done(lr.end)) =
+                                            j(est, λ st _ => bytes_level::loop_run(STEP, lps, λ (w: Valuation()) => inner.turn(w), fb, st, d1.memory, d1.io) = Done(lr.end),
+                                                j(sym(io1), λ i _ => bytes_level::loop_run(STEP, lps, λ (w: Valuation()) => inner.turn(w), fb, lr.state, d1.memory, i) = Done(lr.end),
+                                                    j(sym(mem1), λ m _ => bytes_level::loop_run(STEP, lps, λ (w: Valuation()) => inner.turn(w), fb, lr.state, m, c1.io) = Done(lr.end), lr.looped)));
                                         // The region binds the outputs.
                                         let b3 = il_bind_kinds(o.fst, outs, kA, lr.end.state, c1.locals, d1.locals, lr.locals, lr.bound);
                                         let L3 = b3.witness;
                                         let c3 = Config(L3, lr.end.memory, lr.end.io);
-                                        let LI = bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst);
+                                        let LI = bytes_level::Loop(passed ++ zw, lps, inner, o.fst);
                                         have loop_done: (LI.run(blocks, calls, fb, d1) = Done(c3)) =
                                             trans(cong_fn(λ (q: Option<List<Value>>) => Ran::of(q, d1.io).then(λ (state: List<Value>) =>
-                                                    bytes_level::loop_run(STEP, lps, exit, nx, fb, state, d1.memory, d1.io).then(λ (end: Ended) =>
+                                                    bytes_level::loop_run(STEP, lps, λ (w: Valuation()) => inner.turn(w), fb, state, d1.memory, d1.io).then(λ (end: Ended) =>
                                                         Ran::of(bind_values(o.fst, end.state, d1.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))))), rin),
                                                 trans(cong_fn(λ (r: Ran<Ended>) => r.then(λ (end: Ended) =>
                                                         Ran::of(bind_values(o.fst, end.state, d1.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))), lrun),
@@ -939,7 +942,8 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         let ir: InlineRan(blocks, calls, fb, bytes_level::Seq(leaf(is), LI), c, c2, next) = InlineRan(c3 := c3, ran := run_all,
                                             memory := sym(trans(cong_fn(λ (x: Config) => x.memory, cr.lands), e_heap)),
                                             io := sym(trans(cong_fn(λ (x: Config) => x.io, cr.lands), e_io)),
-                                            agree := λ t lt => trans(sym(cr.locals.read_same(L3, t.id, t.kind, alike(t.id, lt))), cong_fn(λ (x: Config) => x.locals.read(t), sym(cr.lands))));
+                                            agree := ⟨λ t lt => trans(sym(cr.locals.read_same(L3, t.id, t.kind, alike(t.id, lt))), cong_fn(λ (x: Config) => x.locals.read(t), sym(cr.lands))),
+                                                λ id lt w => trans(sym((alike(id, lt)).left(w)), cong_fn(λ (x: Config) => x.locals.words(w, id), sym(cr.lands)))⟩);
                                         let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), LI), o.snd), p, h);
                                         j(same, λ q _ => InlineRan(blocks, calls, fb, q.fst, c, c2, next), ir)
                                     },

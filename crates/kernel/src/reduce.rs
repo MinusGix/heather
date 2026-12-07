@@ -147,6 +147,8 @@ pub struct GlobalCache {
     sigs: std::cell::RefCell<Vec<Option<Rc<Sig>>>>,
     /// Closed spellings conversion found convertible under this Ψ.
     pub(crate) closed: std::cell::RefCell<crate::conv::ClosedPairs>,
+    /// [`GlobalCache::binds_prog_type`], once asked.
+    prog_type: std::cell::OnceCell<bool>,
 }
 
 impl GlobalCache {
@@ -157,6 +159,7 @@ impl GlobalCache {
             bodies: Default::default(),
             sigs: Default::default(),
             closed: std::cell::RefCell::new(crate::conv::ClosedPairs::for_psi(psi)),
+            prog_type: std::cell::OnceCell::new(),
         }
     }
 
@@ -164,6 +167,25 @@ impl GlobalCache {
     #[inline]
     pub fn belongs_to(&self, psi: &GlobalCtx) -> bool {
         Rc::ptr_eq(&self.psi, psi.bindings.identity_ref())
+    }
+
+    /// Whether `psi` binds a type variable at layer p: the one binding a
+    /// type can mention that makes it a type at layer p and not at layer c
+    /// (the `U^δ` rule's `i' ≤ i`; a term binding's layer is v or c, and
+    /// every other former is judged alike at c and at p). So where this is
+    /// false, and outside a `box`, `⊢_p T @ l` gives `⊢_c T @ l`, which is
+    /// what lets the checking λ take a domain spelled as the expected
+    /// domain without judging it (`typing.rs`, `Tc::tm_check_lam`;
+    /// `issues/checked-lambda-domain-skips-code-layer.md`). One walk of Ψ
+    /// per cache, the first time it is asked; a cache that is not `psi`'s
+    /// answers by walking.
+    pub(crate) fn binds_prog_type(&self, psi: &GlobalCtx) -> bool {
+        let walk = || {
+            psi.bindings
+                .iter()
+                .any(|b| matches!(b, GlobalBinding::Ty { layer: crate::layer::Layer::Prog, .. }))
+        };
+        if self.belongs_to(psi) { *self.prog_type.get_or_init(walk) } else { walk() }
     }
 
     fn body_or_insert(&self, v: u32, build: impl FnOnce() -> Term) -> Rc<Term> {

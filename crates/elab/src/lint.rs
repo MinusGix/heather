@@ -499,22 +499,28 @@ fn nested_call(e: &Expr, context: ExprContext, out: &mut Vec<Finding>) {
     if *explicit || args.is_empty() || !named.is_empty() {
         return;
     }
-    let ExprKind::App {
+    let mut cur = head.as_ref();
+    let mut layers = 0usize;
+    while let ExprKind::App {
         head: inner_head,
         args: inner_args,
         named: inner_named,
         explicit: inner_explicit,
         ..
-    } = &head.kind
-    else {
-        return;
-    };
-    if *inner_explicit || inner_args.is_empty() || !inner_named.is_empty() {
+    } = &cur.kind
+    {
+        if *inner_explicit || inner_args.is_empty() || !inner_named.is_empty() {
+            return;
+        }
+        layers += 1;
+        cur = inner_head.as_ref();
+    }
+    if layers == 0 {
         return;
     }
     // Keep this a surface-equivalent rewrite, not advice to inline a computed
     // function value. Type applications still have a directly named callee.
-    let mut callee = inner_head.as_ref();
+    let mut callee = cur;
     while let ExprKind::TyApp { head, .. } = &callee.kind {
         callee = head;
     }

@@ -1,8 +1,9 @@
 // Probes of `runtime fn` over signed words (docs/native/runtime-fn-setups-design.md
 // §16.13, issues/sint-native-lowering.md): an `i64` is `SInt(64)`, a record
-// over `BitVec(64)` that `sint.hthr` gives a `datarepr` (`I64`). The
-// generator finds the repr through the registry, holds the type at
-// `Named(0)` with the repr's `abs`/`emb` as its record table entry, reads
+// over `BitVec(64)` that `sint.hthr` registers a word representation for
+// (`sint64_word_repr`, `SInt::i64_repr`). The generator finds it through
+// `registered(WordReprEntry)`, holds the type at `Named(0)` with
+// `WordRepr::value`/`WordRepr::word` as its record table entry, reads
 // `SInt`'s operations through their definitions on the word, and passes an
 // `i64` in the 64-bit word a `u64` takes. Tests, not library: nothing
 // imports this module.
@@ -43,7 +44,7 @@ runtime fn u64_add(a: BitVec(64), b: BitVec(64)) → BitVec(64) { a.add(b) }
 theorem i64_add_params_are_u64s(): i64_add::code.parameters = u64_add::code.parameters { refl }
 
 // The program agrees with the function on every pair of words, read as
-// signed (`I64::abs`) and the result read back (`I64::emb`): here that is
+// signed (`WordRepr::value`) and the result read back (`WordRepr::word`): here that is
 // the unsigned sum, by conversion.
 theorem i64_add_agrees(x, y: BitVec(64)): program_eval(i64_add::program, 0, [x, y]) = x.add(y) { i64_add::agrees(x, y) }
 

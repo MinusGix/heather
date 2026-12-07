@@ -31,9 +31,20 @@ Instances and `GrindRule`s are co-located in each structure's own module (`nat_m
 ### 2.2 Layer 0 — Read-Only Core
 
 ```heather
-// Membership / domain predicate. Bridges to `DecSet` (`sets` tactic) via `SetReflects`.
+// Element containment (sets, bags, heaps, sequences).
+class Member<C, E> {
+    Mem: C → E → Type,
+}
+
+// Key/index domain (maps, slot maps, indexed sequences where `Has(c, i) := i < len(c)`).
 class HasKey<C, K> {
     Has: C → K → Type,
+}
+
+// 1-parameter emptiness predicate (reduces definitionally per container:
+// `len(c) = 0`, `∀ k, ¬Has(c, k)`, or `∀ e, ¬Mem(c, e)`).
+class Emptiness<C> {
+    IsEmpty: C → Type,
 }
 
 // Logical cardinality (`Nat` so `omega`/`cs_grind` never need wrapping guards;
@@ -47,12 +58,12 @@ class Cap<C> extends Len<C> {
     len_le_cap: (c: C) → len(c) <= cap(c),
 }
 
-// Associative read (test is the work): maps, hash tables, trees, sparse maps.
+// Associative read (test is the work): maps, hash tables, trees, slot maps.
 class Lookup<C, K, V> extends HasKey<C, K> {
     at: (c: C) → (k: K) → When<V, Has(c, k)>,
 }
 
-// Random-access sequence read (test is separate from the read): Vec, List, fixed arrays.
+// Random-access sequence read (test is separate from the read): Vec, List, RingBuffer, SortedVec.
 class SeqRead<C, V> extends Len<C> {
     seq_at: (c: C) → (i: Nat) → ∥i < len(c)∥ → V,
 }
@@ -64,15 +75,15 @@ class SeqRead<C, V> extends Len<C> {
 ### 2.3 Layer 1 — Construction, Mutation, and Boundedness (Plain `extends`)
 
 ```heather
-// Parameterless empty collection & O(1) clear (orthogonal to read/write).
-class HasEmpty<C, K> extends HasKey<C, K> {
+// 1-parameter empty & O(1) clear (works uniformly across maps, sets, sequences, and keyless heaps).
+class HasEmpty<C> extends Emptiness<C> {
     empty: C,
-    not_has_empty: (k: K) → ¬Has(empty, k),
+    empty_is_empty: IsEmpty(empty),
 }
 
-class Clear<C, K> extends HasKey<C, K> {
+class Clear<C> extends Emptiness<C> {
     clear: C → C,
-    not_has_clear: (c: C) → (k: K) → ¬Has(clear(c), k),
+    clear_is_empty: (c: C) → IsEmpty(clear(c)),
 }
 
 // Unbounded and capacity-bounded map insertion/update, removal, and combined bundle.
@@ -98,19 +109,63 @@ class MapRemove<C, K, V> extends Lookup<C, K, V> {
 }
 
 // Diamond bundle: `Lookup` and `HasKey` appear once by `extends` flattening.
-class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C, K> {}
+class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C> {}
 
-// Key-set mutation and sequence push/put.
-class SetInsertBounded<C, K> extends HasKey<C, K>, Cap<C> { ... }
-class SetRemove<C, K> extends HasKey<C, K> { ... }
+// Element-set mutation (`Member`), sequence push/put/queue, stable handle alloc, ordered & priority queues.
+class SetInsertBounded<C, E> extends Member<C, E>, Cap<C> { ... }
+class SetRemove<C, E> extends Member<C, E> { ... }
 class SeqPush<C, V> extends SeqRead<C, V> { ... }
 class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> { ... }
 class SeqPut<C, V> extends SeqRead<C, V> { ... }
+class QueuePop<C, V> extends SeqRead<C, V> { ... }
+class HandleAlloc<C, H, V> extends Lookup<C, H, V> { ... }
+class OrderedSeq<C, E> extends SeqRead<C, E> { ... }
+class MinQueue<C, E> extends Member<C, E>, Len<C> { ... }
 ```
 
 Boundedness is kept out of the caller's way by two orthogonal mechanisms:
 1. **Erased squashed proof parameters (`∥...∥ := known`)** — discharged silently when context proves them, zero runtime overhead, definitionally proof-irrelevant.
 2. **Scope-level goal merging** ([`docs/tactics/goal-merging-design.md`](../tactics/goal-merging-design.md)) — collapses sequences of `push`/`at` bounds in one scope into a single minimal guard or proof obligation.
+
+### 2.3.1 Capacity, Preconditions, Allocation, and Stability Are Four Separate Axes
+
+Experience with `BoundedList`, `SparseSet`, and `SwissTable` showed that `Vec`
+misleadingly collapses four orthogonal properties onto a single predicate
+(`len < cap`). Across real data structures these properties diverge sharply:
+
+| Structure | Insert precondition (no fail / no alloc) | Elements stay in place? | Pointers / slots stay valid? | Indices / handles stay valid? |
+|---|---|---|---|---|
+| `Vec` / `BoundedList` | `len < cap` | Yes (iff `len < cap`) | Yes (iff `len < cap`) | Yes on `push`; `swap_remove` moves only `len - 1` |
+| `SwissTable` (fixed) | `Has(k) ∨ 1 < empties` (tombstones consume `empties`!) | Yes (iff no rehash) | Yes (iff no rehash) | Keys always; raw slots iff no rehash |
+| Robin Hood hash table | `Has(k) ∨ len < cap` | **No** (shifts neighbors without alloc) | **No** | Keys always; raw slots no |
+| `ChunkedVec` / `Slab` / `Arena` | Always (allocates chunk) or `free > 0` | **Yes — even across allocation** | **Yes — even across allocation** | **Yes** across inserts (and generational handles across remove) |
+| `SparseSet` / `BitSet` | **`x < cap`** (key-domain bound, not cardinality!) | `SparseSet`: append; `remove` swaps last | Dense pointers: `insert` yes, `remove` moves last | Membership always; dense index `len - 1` moves on `remove` |
+| `SortedVec` / `BTree` | `len < cap` / `free_nodes >= depth` | **No** (shifts suffix/node without alloc) | **No** | Keys always; positional indices no |
+| `RingBuffer` | `len < cap` | Yes (in-place ring slots) | Yes | Logical indices shift on `pop_front` |
+
+Two further axes sit alongside these:
+- **Algorithmic / structural preconditions unrelated to memory:** `SwissTable`'s
+  `1 < empties` is required for probe *termination*, `SparseSet`/`BitSet`'s
+  `x < cap` constrains the *key value*, and static structures (Eytzinger,
+  frozen tries) have no mutation phase at all.
+- **Zero-allocation / real-time guarantees (`NoAllocWhen`):** at the `owned fn`
+  + `Fresh` arena layer, proving an operation does not touch the allocator is
+  stronger than "operation succeeds" for growable structures and weaker than
+  "elements do not relocate" for Robin Hood / `SortedVec`.
+
+**Design rule for `collection_api.hthr`:** Do **not** conflate these into
+`Cap` (or prematurely hardcode `len < cap` vs `growth_left`). Keep `Cap` as
+the minimal static structural bound (`len <= cap`), and add tiny orthogonal
+mixins only as concrete structures exercise them:
+- Abstract insert precondition (`CanInsert(c, k): Type`) + optional scalar
+  batch budget (`HasReserve` / `reserve(c): Nat` with `reserve(insert) + 1 >= reserve`,
+  feeding accumulative goal-merging) only for structures with a scalar budget.
+- Stability mixins (`IndexStablePush`, `HandleStable`, `NoRelocWhen`) separated
+  from allocation/capacity classes.
+- Role-specific algebraic APIs (`Queue`/`Deque`, `HandleAlloc`/`Slab`,
+  `Ordered`/`LowerBound`, `PriorityQueue`, `JoinSemilattice`/`DecSet`) driven
+  by simpler baseline structures first so the full property space is clear
+  before freezing Layer 1–2 classes.
 
 ### 2.4 Layer 2 — Algebraic and Ordered Structure
 

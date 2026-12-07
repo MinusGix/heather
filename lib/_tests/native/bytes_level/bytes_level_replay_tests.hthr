@@ -229,9 +229,11 @@ fn body_instrs(b: Body) → List<Instr> {
         Seq(first, rest) => body_instrs(first) ++ body_instrs(rest),
         Branch(_, yes, no) => body_instrs(yes) ++ body_instrs(no),
         Call(_, _, _) => Nil,
-        Loop(_, _, inner, _, _, _) => body_instrs(inner),
+        Loop(_, _, inner, _) => body_instrs(inner),
         Sys(_) => Nil,
         Exit(_) => Nil,
+        Again(_) => Nil,
+        Leave(_) => Nil,
     }
 }
 
@@ -241,9 +243,11 @@ fn branches(b: Body) → Nat {
         Seq(first, rest) => branches(first) + branches(rest),
         Branch(_, yes, no) => 1 + (branches(yes) + branches(no)),
         Call(_, _, _) => 0,
-        Loop(_, _, inner, _, _, _) => branches(inner),
+        Loop(_, _, inner, _) => branches(inner),
         Sys(_) => 0,
         Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
     }
 }
 

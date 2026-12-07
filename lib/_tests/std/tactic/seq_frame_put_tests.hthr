@@ -1,0 +1,141 @@
+// Tactic Upgrade 3: `seq_frame` (lib/std/tactic/solver_seq.hthr) over the
+// writes real code makes — `List::put` (`xs[i] := v` in an `owned fn`),
+// `List::put_at` (the proven write), and a structure's own `(read, write)`
+// pair registered with `FrameRule::reads` — and a write's delta to an
+// aggregate count (`List::sum_map`, `FrameRule::sums`): each a one-line
+// `by cs_grind()`, the undecided `k = i` split by the solver itself.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import tactics;
+import solver_push_inv;
+import solver_laws;
+import owned;
+import owned_laws;
+
+// ===========================================================================
+// 1. `List::put`: select-after-store, decided either way and undecided.
+
+theorem put_same(xs: List<Nat>, i: Nat, v: Nat, lt: i < xs.len()): xs.put(i, v).nth(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem put_other(xs: List<Nat>, i, k: Nat, v: Nat, lt: k < i): xs.put(i, v).nth(k) = xs.nth(k) {
+    by cs_grind()
+}
+
+theorem put_same_by_eq(xs: List<Nat>, i, k: Nat, v: Nat, lt: i < xs.len(), e: k = i): xs.put(i, v).nth(k) = Some(v) {
+    by cs_grind()
+}
+
+// Undecided: `seq_frame` splits `k.same(i)`; each case's law closes it.
+theorem put_split(xs: List<Nat>, i, k: Nat, v: Nat, lt: i < xs.len(), old: xs.nth(k) = Some(v)): xs.put(i, v).nth(k) = Some(v) {
+    by cs_grind()
+}
+
+// A padded read (an `owned fn`'s `xs[i]`) after a write, undecided.
+theorem put_padded_split(xs: List<Nat>, i, k: Nat, lt: i < xs.len(), z: xs.nth(k).unwrap_or(0) = 0):
+    xs.put(i, 0).nth(k).unwrap_or(0) = 0 {
+    by cs_grind()
+}
+
+theorem put_padded_split_some(xs: List<Nat>, i, k: Nat, lt: i < xs.len(), z: xs.nth(k) = Some(0)):
+    xs.put(i, 0).nth(k).unwrap_or(0) = 0 {
+    by cs_grind()
+}
+
+theorem put_len_ge(xs: List<Nat>, i, v: Nat, big: 4 <= xs.len()): 4 <= xs.put(i, v).len() {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 2. `List::put_at` and `List::at`.
+
+theorem put_at_same(xs: List<Nat>, i: Nat, v: Nat, lt: i < xs.len()): xs.put_at(i, v, h := lt).nth(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem put_at_other(xs: List<Nat>, i, k: Nat, v: Nat, lt: i < xs.len(), ne: k ≠ i): xs.put_at(i, v, h := lt).nth(k) = xs.nth(k) {
+    by cs_grind()
+}
+
+theorem put_at_split(xs: List<Nat>, i, k: Nat, v: Nat, lt: i < xs.len(), old: xs.nth(k) = Some(v)):
+    xs.put_at(i, v, h := lt).nth(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem at_put_other(xs: List<Nat>, i, k: Nat, v: Nat, lt: k < xs.len(), lu: k < xs.put(i, v).len(), ne: k < i):
+    xs.put(i, v).at(k, h := lu) = xs.at(k, h := lt) {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 3. A registered `(read, write)` pair: a structure's padded view over
+//    `List::put`, modeled on `SwissTable`'s `slot_at` / `ctrl_at`.
+
+record Slot { key: Nat, val: Nat }
+
+fn slot_at(slots: List<Slot>, idx: Nat) → Slot { slots.nth(idx).unwrap_or(Slot(0, 0)) }
+
+theorem slot_at_put_same(slots: List<Slot>, idx: Nat, s: Slot, lt: idx < slots.len()): slot_at(slots.put(idx, s), idx) = s {
+    cong_fn(λ o => o.unwrap_or(Slot(0, 0)), slots.nth_put_same(idx, s, lt))
+}
+
+theorem slot_at_put_other(slots: List<Slot>, idx, k: Nat, s: Slot, ne: k ≠ idx): slot_at(slots.put(idx, s), k) = slot_at(slots, k) {
+    cong_fn(λ o => o.unwrap_or(Slot(0, 0)), slots.nth_put_other(idx, s, k, ne))
+}
+
+register def slot_put_frame: FrameRule =
+    read_write_frame(name_of(slot_at), name_of(List::put), [name_of(slot_at_put_same), name_of(slot_at_put_other)]);
+
+theorem slot_decided(slots: List<Slot>, i, k: Nat, s: Slot, lt: i < slots.len(), ki: i < k):
+    slot_at(slots.put(i, s), k) = slot_at(slots, k) {
+    by cs_grind()
+}
+
+// Undecided: split on `k.same(i)`, the registered laws closing each case.
+theorem slot_undecided(slots: List<Slot>, i, k: Nat, s: Slot, lt: i < slots.len(), was: slot_at(slots, k) = s):
+    slot_at(slots.put(i, s), k) = s {
+    by cs_grind()
+}
+
+theorem slot_undecided_some(slots: List<Slot>, i, k: Nat, s: Slot, lt: i < slots.len(), was: slots.nth(k) = Some(s)):
+    slot_at(slots.put(i, s), k) = s {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 4. Aggregate counts across a write: `List::sum_map`'s delta.
+
+fn full_of(s: Slot) → Nat { match s.key.same(0) { True => 0, False => 1 } }
+
+fn count_full(slots: List<Slot>) → Nat { slots.sum_map(full_of) }
+
+theorem sum_map_put_delta(xs: List<Nat>, i, v: Nat, f: Nat → Nat, lt: i < xs.len()):
+    xs.put(i, v).sum_map(f) + f(xs.at(i, h := lt)) = xs.sum_map(f) + f(v) {
+    by cs_grind()
+}
+
+// Filling an empty slot raises the count by one.
+theorem count_full_fill(slots: List<Slot>, i: Nat, s: Slot, lt: i < slots.len(), was: full_of(slots.at(i, h := lt)) = 0, now: full_of(s) = 1):
+    slots.put(i, s).sum_map(full_of) = slots.sum_map(full_of) + 1 {
+    by cs_grind()
+}
+
+theorem count_full_fill_put_at(slots: List<Slot>, i: Nat, s: Slot, lt: i < slots.len(), was: full_of(slots.at(i, h := lt)) = 0, now: full_of(s) = 1):
+    slots.put_at(i, s, h := lt).sum_map(full_of) = slots.sum_map(full_of) + 1 {
+    by cs_grind()
+}
+
+// A positive count has a full slot.
+theorem count_full_witness(slots: List<Slot>, pos: 0 < slots.sum_map(full_of)): ∃ i: Nat, i < slots.len() ∧ (∃ s: Slot, slots.nth(i) = Some(s) ∧ 0 < full_of(s)) {
+    slots.sum_map_pos(full_of, pos)
+}
+
+// The bound by the length.
+theorem count_full_le(slots: List<Slot>): slots.sum_map(full_of) <= 1 * slots.len() {
+    slots.sum_map_le_mul(full_of, 1, λ s _ => match s.key.same(0) as λ b => (match b { True => 0, False => 1 }) <= 1 { True => trivial, False => trivial })
+}

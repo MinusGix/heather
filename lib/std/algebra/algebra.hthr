@@ -128,7 +128,17 @@ class Cmp<A> {
     le: A → A → Type,
     le_refl: (x: A) → le(x, x),
     le_dec: (x, y: A) → Or<le(x, y), Not(le(x, y))>,
+    le_bit: A → A → Bool,
+    le_reflects: (x, y: A) → Reflects(le(x, y), le_bit(x, y)),
 }
+
+// Generic `a <= b` at any `<A: Cmp>` carrier (operator rung 2b, matching
+// `Ring::sub` for `-` in `semiring.hthr`). Concrete carriers keep their own
+// `designation <=` (rung 2 runs before rung 2b); sections with an explicit
+// `<=` constraint symbol keep rung 1.
+fn Cmp::Le<A: Cmp>(a, b: A) → Type { A.le(a, b) }
+
+designation <= at Cmp := Cmp::Le
 
 // ---------------------------------------------------------------------------
 // Instances at the library's carriers.
@@ -217,8 +227,8 @@ instance<A> Default<Option<A>> { default := None }
 
 instance Numeral<Nat> { ofNat := λ (n: Nat) => n }
 
-instance Cmp<Nat> { le := Nat::Le, le_refl := Nat::le_refl, le_dec := Nat::le_dec }
-instance Cmp<Bool> { le := Bool::Le, le_refl := Bool::le_refl, le_dec := Bool::le_dec }
+instance Cmp<Nat> { le := Nat::Le, le_refl := Nat::le_refl, le_dec := Nat::le_dec, le_bit := Nat::leb, le_reflects := Nat::leb_reflects }
+instance Cmp<Bool> { le := Bool::Le, le_refl := Bool::le_refl, le_dec := Bool::le_dec, le_bit := Bool::leb, le_reflects := Bool::leb_reflects }
 
 // ---------------------------------------------------------------------------
 // The consumers: written once against a class, used at every carrier.

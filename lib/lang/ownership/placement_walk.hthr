@@ -469,15 +469,15 @@ theorem run_then(blocks: Blocks, xs, ys: List<Instr>, c, c1, c2: Config, a: run_
 }
 
 theorem agree_mono(l, l2: Locals, n, n2: Nat, a: Locals::Agree(l, l2, n2), le: n <= n2): Locals::Agree(l, l2, n) {
-    λ t lt => a(t, omega(lt, le))
+    Locals::agree_lower(l, l2, n2, n, a, le)
 }
 
 theorem agree_word(l, l2: Locals, n: Nat, a: Locals::Agree(l, l2, n), id: Nat, lt: id < n): l2.word(id) = l.word(id) {
-    cong_fn(λ (o: Option<x86_64_call_contract::Value>) => val_word(o.unwrap_or(x86_64_call_contract::Word(BitVec::zero()))), a(word_id(id), lt))
+    cong_fn(λ (o: Option<x86_64_call_contract::Value>) => val_word(o.unwrap_or(x86_64_call_contract::Word(BitVec::zero()))), a.left(word_id(id), lt))
 }
 
 theorem agree_ref(l, l2: Locals, n: Nat, a: Locals::Agree(l, l2, n), id: Nat, lt: id < n): l2.refs(id) = l.refs(id) {
-    let e: (l2.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = l.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc))) = a(ref_id(id), lt);
+    let e: (l2.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = l.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc))) = a.left(ref_id(id), lt);
     (match l2.refs(id) as λ o2 => o2.map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = l.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) → o2 = l.refs(id) {
         None => λ e1 => sym((match l.refs(id) as λ o1 => o1.map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = None → o1 = None {
             None => λ _ => refl,

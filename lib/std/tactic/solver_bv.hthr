@@ -6,7 +6,12 @@
 //      `BitVec` locals so `omega` automatically knows every word's range.
 //   2. Queues targeted `bitvec_nat` and `bitvec_resize` lemmas only when the
 //      corresponding `BitVec` operations appear in the goal or locals.
-//   3. Bridges `BitVec(n)` equality goals `a = b` into `a.toNat() = b.toNat()`
+//   3. Hands a goal over words (a `toNat`, a word comparison or equation,
+//      `x ≠ 0`) to `bv_omega` (`bv_arith_at`), once per goal: shifts, packed
+//      fields, masks, sums and differences, `len_u64` and `U64_MOD` bounds
+//      read as Nat arithmetic, as `{ bv_omega }` reads them
+//      (issues/u64-nat-bridge.md).
+//   4. Bridges `BitVec(n)` equality goals `a = b` into `a.toNat() = b.toNat()`
 //      via `BitVec::toNat_inj` when arithmetic/congruence closes the `Nat` side.
 import logic;
 import bool;
@@ -123,17 +128,51 @@ fn try_bv_toNat_inj(bb: Blackboard, target: Handle) → Tac<Option<Expr>> {
     }))
 }
 
+// Whether the goal is `bv_omega`'s to try: over words itself, or `False`
+// (a disequation `x ≠ 0` once its hypothesis is introduced), which the
+// words in scope may refute.
+fn goal_over_words(g: GoalInfo) → Tac<Bool> {
+    whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+        HGlobal(_, name, Nil) => pure(str_same(name, "False")),
+        _ => pure(False),
+    })).bind(λ refutes => match refutes {
+        True => pure(True),
+        False => collect_global_ids(24, g.target, []).bind(λ ids => has_any_global(ids, [
+            "BitVec",
+            "BitVec::toNat",
+            "BitVec::unsigned_lt",
+            "BitVec::unsigned_le",
+        ])),
+    })
+}
+
+// `bv_omega` at the goal with the blackboard's hints beside the locals.
+fn try_bv_omega(bb: Blackboard, g: GoalInfo) → Tac<Option<Expr>> {
+    goal_over_words(g).bind(λ over => match over {
+        False => pure(None),
+        True => bv_arith_at(g.target, bb.hints).bind(λ c => match c {
+            Accepted(h) => pure(Some(Hd(h))),
+            Refused(_) => pure(None),
+        }),
+    })
+}
+
 fn bv_step(extra: List<String>, bb: Blackboard) → Tac<SolverStep> {
     goal().bind(λ g => bb_present(bb, g).bind(λ present => has_any_bv(present).bind(λ has_bv => match has_bv {
         False => pure(SUnchanged),
         True => extract_bv_bounds(g.locals, []).bind(λ bounds => bb_add_hints(bb, bounds).bind(λ hadd =>
             bv_lemmas_for(present).bind(λ ls => bb_add_available_names(hadd.bb, ls ++ extra).bind(λ nadd =>
-                try_bv_toNat_inj(nadd.bb, g.target).bind(λ closed => match closed {
+                // `bv_omega` once per goal, on the first visit, when the
+                // bounds and lemmas are new.
+                (match hadd.changed || nadd.changed { True => try_bv_omega(nadd.bb, g), False => pure(None) }).bind(λ by_omega => match by_omega {
                     Some(p) => pure(SClosed(p)),
-                    None => match hadd.changed || nadd.changed {
-                        True => pure(SAdded(bb_add_note(nadd.bb, Tried("bv_mod", "added BitVec bounds and lemmas")))),
-                        False => pure(SUnchanged),
-                    },
+                    None => try_bv_toNat_inj(nadd.bb, g.target).bind(λ closed => match closed {
+                        Some(p) => pure(SClosed(p)),
+                        None => match hadd.changed || nadd.changed {
+                            True => pure(SAdded(bb_add_note(nadd.bb, Tried("bv_mod", "added BitVec bounds and lemmas")))),
+                            False => pure(SUnchanged),
+                        },
+                    }),
                 }))))),
     })))
 }

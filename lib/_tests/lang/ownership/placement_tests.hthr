@@ -514,7 +514,7 @@ fn packed_r(k: Nat) → Func { Func(Sig([word_p()], [word_r()]), seq([Stmt::Lit(
 fn code_size(b: bytes_level::Body) → Nat {
     match b {
         Leaf(is) => is.len(), Seq(a, r) => code_size(a) + code_size(r), Branch(_, y, n) => code_size(y) + code_size(n) + 1,
-        Call(_, _, _) => 1, Loop(_, _, inner, _, _, _) => code_size(inner) + 1, Sys(_) => 1, Exit(_) => 1,
+        Call(_, _, _) => 1, Loop(_, _, inner, _) => code_size(inner) + 1, Sys(_) => 1, Exit(_) => 1, Again(_) => 1, Leave(_) => 1,
     }
 }
 
@@ -708,9 +708,11 @@ fn scaled_word() → Option<BitVec(64)> {
 
 theorem index_scaled(): scaled_word() = Some(BitVec::ofNat(8)) { refl }
 
-// C1 (`PlaceComplete`): a loop answering a view it made is checked, but
-// `place` carries such an answer in the loop's state, zero to start, which
-// a reference cannot be. The fragment leaves it out (`Func::loop_state_words`).
+// C1 (`PlaceComplete`): a loop answering a view it made is checked and,
+// since a loop's leaving arm hands its answer straight to the outputs (no
+// state word zeroed to start carries it), placed too. The fragment still
+// leaves it out (`Func::loop_state_words`), from when `place` carried such
+// an answer in the loop's state, which a reference cannot be zero to start.
 fn loop_view_f() → Func {
     Func(Sig([rd(0), word_p()], [Result(buf_s(), OView(0, Nil))]),
         seq([View(whole(Arg(0)), Reading)], Join(TLt(Arg(1), Arg(1)), Jump([Arg(0), Arg(1)]), Ret([Loc(0)]), Ret([Loc(0)]))))
@@ -721,7 +723,7 @@ fn loop_view_call() → Func { Func(Sig([rd(0), word_p()], [Result(buf_s(), OVie
 
 theorem loop_view_outside(): Pair(why([loop_view_f()], 0), Pair((loop_view_f()).fragment(tys(), strs(), sigs_of([loop_view_f()]), prim_or_past(no_prim(), 1)),
         (placed([loop_view_f(), loop_view_call()])).is_some()))
-    = Pair(None, Pair(False, False)) { refl }
+    = Pair(None, Pair(False, True)) { refl }
 
 // C2 (`PlaceComplete`): a view of a word is checked, but `place` gives a
 // view the slots of a sequence (a reference and its length) or of a record

@@ -58,17 +58,16 @@
 //   placed), and what follows is placed once after the branch, so `k` joins
 //   in a row cost `k` branches (the body's own reason for `Yield`, §20.3).
 //   A join with an arm that leaves (a `Ret` or a `Jump` inside it) copies
-//   what follows into each arm that yields, until the bytes level has
-//   leaves that leave (`issues/bytes-level-loop-exits.md`). A test is an
-//   unsigned comparison at its words' width.
-// - **A `Jump` makes the routine a loop**: the routine's body is one plain
-//   loop whose state is the parameters' slots then the results' slots. A
-//   `Jump` sets the next state to its arguments (the results' slots zero)
-//   and a flag word to zero; a `Ret` keeps the parameters, sets the results
-//   and the flag to one. After every path the pass compares the flag with
-//   one: that comparison is the exit bit, since the lowering tests an exit
-//   bit only where a comparison made it. Level 2 spends a fuel at each `Jump` (a call), and
-//   the bytes level one at each turn back: the same count (§25 on fuel).
+//   what follows into each arm that yields, so every `Ret` and `Jump` ends
+//   its path. A test is an unsigned comparison at its words' width.
+// - **A `Jump` makes the routine a loop**: the routine's body is one loop
+//   whose state is the parameters' slots, its pass ending on each path in
+//   a leaf (`issues/bytes-level-loop-exits.md`): a `Jump` goes on with its
+//   arguments (`Again`), a `Ret` leaves (`Leave`) with the parameters as it
+//   leaves them where every `Ret` answers parameters, else with its values.
+//   No word of the state stands for the results or for leaving. Level 2
+//   spends a fuel at each `Jump` (a call), and the bytes level one at each
+//   turn back: the same count (§25 on fuel).
 // - **A `Ret`** moves its values into the routine's result ids, fixed for
 //   the routine, so every path binds the same ones.
 // - **Codes are compared where level 2 reads two things at one code**
@@ -837,9 +836,11 @@ fn body_past(t: Nat, b: bytes_level::Body) → Nat {
         bytes_level::Seq(first, rest) => body_past(body_past(t, first), rest),
         Branch(_, yes, no) => body_past(body_past(t, yes), no),
         bytes_level::Call(_, _, results) => past_ids(t, results),
-        bytes_level::Loop(_, parameters, inner, _, _, outputs) => past_ids(body_past(past_ids(t, parameters), inner), outputs),
+        bytes_level::Loop(_, parameters, inner, outputs) => past_ids(body_past(past_ids(t, parameters), inner), outputs),
         bytes_level::Sys(call) => sys_past(t, call),
         bytes_level::Exit(_) => t,
+        bytes_level::Again(_) => t,
+        bytes_level::Leave(_) => t,
     }
 }
 
@@ -888,7 +889,7 @@ fn inline_body(params: List<Typed>, body: bytes_level::Body, res, passed, rets: 
     match body {
         bytes_level::Seq(first, second) => match first {
             Leaf(zs) => match second {
-                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match zero_ids(zs) {
+                bytes_level::Loop(ins, lps, inner, outs) => match zero_ids(zs) {
                     None => None,
                     Some(zn) => match inlines(params, zn, ins, outs, passed, rets, next) {
                         False => None,
@@ -900,7 +901,7 @@ fn inline_body(params: List<Typed>, body: bytes_level::Body, res, passed, rets: 
                             let o = outs_into(outs, res, rets, base + zn.len());
                             match outs_ok(outs, res, rets, o.fst, next) {
                                 False => None,
-                                True => zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst)), o.snd)),
+                                True => zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, o.fst)), o.snd)),
                             }
                         },
                     },
@@ -1044,8 +1045,9 @@ fn copies(dsts, srcs: List<Typed>, zero: Nat) → Option<List<Instr>> {
 }
 
 // How a path leaves the routine: into its result ids, or (a loop's pass)
-// into the next state with the exit flag, a word one where the loop ends.
-inductive Leave { TRet(results: List<Typed>), TLoop(params: List<Typed>, results: List<Typed>, next: List<Typed>, flag: Nat) }
+// with the outputs, which are the parameters as the path leaves them where
+// `kept` (every `Ret` answers parameters), else the answer.
+inductive Leave { TRet(results: List<Typed>), TLoop(kept: Bool) }
 
 fn shapes_same(xs, ys: List<Shape>) → Bool {
     match xs { Nil => match ys { Nil => True, Cons(_, _) => False }, Cons(a, xr) => match ys { Nil => False, Cons(b, yr) => a.same(b) && shapes_same(xr, yr) } }
@@ -1075,23 +1077,13 @@ fn zero_for(dsts: List<Typed>, next: Nat) → List<Instr> { match dsts.any_bit(�
 fn Leave::ret(self t: Leave, vals, cur: List<Typed>, next: Nat) → Option<bytes_level::Body> {
     match t {
         TRet(res) => copies(res, vals, next).map(λ is => leaf(zero_for(res, next) ++ is)),
-        // The results first: a parameter's copy is to its own state
-        // register, after which the register holds the next state's id.
-        TLoop(ps, res, nx, exit) => match copies(nx.drop(ps.len()), match res { Nil => Nil, Cons(_, _) => vals }, next) {
-            None => None,
-            Some(rs) => copies(nx.take(ps.len()), cur, next).map(λ is => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, exit, 1))])),
-        },
+        TLoop(kept) => Some(bytes_level::Leave(match kept { True => cur, False => vals })),
     }
 }
 
+// A `Jump` goes on to the next pass with its values.
 fn Leave::jump(self t: Leave, vals: List<Typed>, next: Nat) → Option<bytes_level::Body> {
-    match t {
-        TRet(_) => None,
-        TLoop(ps, res, nx, exit) => match copies(nx.take(ps.len()), vals, next) {
-            None => None,
-            Some(is) => zeros(nx.drop(ps.len())).map(λ zs => leaf(zero_for(nx.take(ps.len()), next) ++ is ++ zs ++ [Compute(Const(64, exit, 0))])),
-        },
-    }
+    match t { TRet(_) => None, TLoop(_) => Some(bytes_level::Again(vals)) }
 }
 
 fn Typed::same(self a, b: Typed) → Bool { a.id.same(b.id) && a.kind.same(b.kind) }
@@ -1332,53 +1324,34 @@ fn Func::place_at(self f: Func, tys: Nat → Type, cx: PCx(tys), base: Nat) → 
                 Some(rs) => match body_jumps(f.body) {
                     False => place_go(fuel, f.body, tys, cx, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next)
                         .map(λ o => Routine(pids, o.code, rs.ids)),
-                    // The loop: inputs the parameters and zero results; a
-                    // pass from its own parameters; the next state; the
-                    // outputs, whose results part the routine answers.
+                    // The loop: inputs the parameters; a pass from its own
+                    // parameters, each path ending in going on with a
+                    // `Jump`'s values or leaving with a `Ret`'s; the
+                    // outputs, the parameters as a `Ret` leaves them where
+                    // every `Ret` answers parameters (the answer is then read
+                    // from the outputs at their positions), else the
+                    // answer's codes.
                     True => {
-                        // The state's results part: none where every `Ret`
-                        // answers parameters (the answer is then read from
-                        // the outputs at their positions), else the codes
-                        // the routine answers, zero to start.
                         let kept: Option<List<Nat>> = match rets_args(f.body, f.sig.results.len()) {
                             Some(o) => match f.sig.placed_codes().len().same(f.sig.results.len()) { True => o, False => None },
                             None => None,
                         };
                         let rcodes = match kept { Some(_) => Nil, None => f.sig.placed_codes() };
-                        match PSlot::fresh_all(tys, strs, rcodes, ps.snd) {
+                        match PSlot::many(tys, strs, f.sig.params, ps.snd) {
                             None => None,
-                            Some(zr) => match zeros(zr.ids) {
+                            Some(qs) => match PSlot::many(tys, strs, f.sig.params, qs.snd) {
                                 None => None,
-                                Some(zs) => match PSlot::many(tys, strs, f.sig.params, zr.next) {
+                                Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
                                     None => None,
-                                    Some(qs) => match PSlot::fresh_all(tys, strs, rcodes, qs.snd) {
-                                        None => None,
-                                        Some(qr) => match PSlot::fresh_all(tys, strs, f.sig.params.map(λ p => p.code) ++ rcodes, qr.next) {
+                                    Some(orr) => {
+                                        let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                                        let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                                        let tail = TLoop(kept.is_some());
+                                        match answer {
                                             None => None,
-                                            // The flag at `nx.next`; the exit bit, the
-                                            // flag's comparison with one after every
-                                            // path, past it.
-                                            Some(nx) => match PSlot::many(tys, strs, f.sig.params, nx.next + 3) {
-                                                None => None,
-                                                Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
-                                                    None => None,
-                                                    Some(orr) => {
-                                                        let qids = PSlot::ids_of(qs.fst);
-                                                        let outs = PSlot::ids_of(op.fst) ++ orr.ids;
-                                                        let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
-                                                        let tail = TLoop(qids, qr.ids, nx.ids, nx.next);
-                                                        let test = leaf([Compute(Const(64, nx.next + 1, 1)), Compute(Equal(64, nx.next + 2, nx.next, nx.next + 1))]);
-                                                        match answer {
-                                                            None => None,
-                                                            Some(res) => place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
-                                                                Routine(pids,
-                                                                    bytes_level::Seq(leaf(zs), bytes_level::Loop(pids ++ zr.ids, qids ++ qr.ids, bytes_level::Seq(o.code, test), nx.next + 2, nx.ids, outs)),
-                                                                    res)),
-                                                        }
-                                                    },
-                                                },
-                                            },
-                                        },
+                                            Some(res) => place_go(fuel, f.body, tys, cx, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                                Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                                        }
                                     },
                                 },
                             },

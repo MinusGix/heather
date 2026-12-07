@@ -245,7 +245,7 @@ theorem equal_true(n: Nat, a, b: BitVec(n), h: a.eq_bit(b) = bool::True): a.toNa
 }
 
 theorem equal_false(n: Nat, a, b: BitVec(n), h: a.eq_bit(b) = bool::False): a.toNat() ≠ b.toNat() {
-    λ same => BitVec::ne_of_eq_bit(n, a, b, h)(word_eq(n, a, b, same))
+    λ same => BitVec::ne_of_eq_bit(n, a, b, h, word_eq(n, a, b, same))
 }
 
 // The same bits as `omega`'s guards (issues/omega-if-bit-word-comparison.md):
@@ -285,6 +285,11 @@ theorem toNat_of_eq(n: Nat, a, b: BitVec(n), h: a = b): a.toNat() = b.toNat() {
 // And a disequation, `d ≠ 0`: the test a divisor's remainder bound reads.
 theorem toNat_ne_of_ne(n: Nat, a, b: BitVec(n), h: a ≠ b): a.toNat() ≠ b.toNat() {
     λ same => h(word_eq(n, a, b, same))
+}
+
+// A disequation of words as a goal, `x ≠ 0`, from their values.
+theorem word_ne(n: Nat, a, b: BitVec(n), h: a.toNat() ≠ b.toNat()): a ≠ b {
+    λ same => h(toNat_of_eq(n, a, b, same))
 }
 
 // A value equation already supplies the range needed for this word equality.

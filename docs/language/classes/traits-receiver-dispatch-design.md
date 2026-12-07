@@ -73,13 +73,31 @@ from the receiver but **read off an instance** (amended 2026-12-06): a
 `requires` binder of the class in scope whose first argument is the
 receiver's type answers outright (scope beats registry, as in layer 2);
 otherwise each registered instance's conclusion, its parameters as slots, is
-unified at its *first* class argument against the receiver's type
-(`AppUnify::conclusion_at_first`), and a conclusion every slot of which that
+unified against the partially known goal `C<recv, ?, …>`
+(`AppUnify::conclusion_against_partial`; amended 2026-12-06 from a match at
+the first argument alone, which could not read an instance whose carrier
+lowers inline, `SlotMap<V>`), and a conclusion every slot of which that
 fixes is a closed goal handed to ordinary resolution. The carrier thus
 determines the remaining arguments the way a functional dependency would;
 two instances at one carrier with different remaining arguments both hit and
 meet rule 3's ambiguity. Indexed and kinded multi-parameter classes keep the
 refusal by name (§4, rule 7).
+
+**Amended 2026-12-06: `out` parameters** (`issues/class-out-parameters.md`).
+A binder of the class in scope whose type meets `C<recv, ?, …>` — an
+`:= infer` parameter, not only a `requires` binder — answers before the
+registry. A class whose *only* input is the carrier (every other parameter
+written `out`) is no longer the reading of last resort: it is a candidate
+beside the one-parameter classes, so two classes declaring the member at one
+carrier are rule 3's ambiguity whichever kind each is. It still **yields** to
+a reading that is no class's (rule 2 is not applied to it): the
+`collection_api` instances are mostly assembled from the carrier's own
+members under `requires` binders (`instance<K: DecEq, V> HasKey<AssocMap<K,
+V>, K> { Has := AssocMap::Has }`), which rule 2's coincidence step refuses to
+see through, so racing would turn every `m.Has(k)` on an `AssocMap` into an
+error without changing a single meaning — and yielding never lets an
+instance reinterpret a call that already had one. A multi-parameter class
+without `out` markers keeps the last-resort order.
 
 ### 2.2 The emitted term is the projection, not the member global
 
@@ -336,6 +354,11 @@ this round is not it.
 
 ## 8. Residue, with owners
 
+- **A class whose other parameters are `out` yields to a non-class
+  reading** (§2.1, amended 2026-12-06) rather than racing it under rule 2.
+  Racing needs rule 2's coincidence step to read through an instance's
+  `requires` binders (a solver dictionary the desugaring resolves afresh);
+  `issues/class-out-parameters.md`.
 - **Multi-parameter classes dispatch only through an instance at the
   receiver** (§2.1). Arguments the instance's conclusion leaves open (an
   instance generic in a parameter its carrier does not mention) are not

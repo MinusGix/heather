@@ -37,6 +37,8 @@ import pair;
 import char;
 import string;
 import tactic;
+import word_repr;
+import word_repr_find;
 import derive;
 import rt;
 import function_ir_operation;
@@ -64,12 +66,16 @@ record PrimEntry { g: Nat, p: Prim }
 // type's global.
 record RecEntry { g: Nat, alts: Bool := False }
 
-// A type the program holds by its `datarepr` (docs/native/runtime-fn-setups-design.md
-// §16.13): the repr's global (what `Repr` answers for the type) and name, the spec
-// type's name (whose own operations the walk reads through), the repr's
-// `abs` and `emb`, and the type itself. Its code is `Named(i)`,
+// A type the program holds by its registered word representation
+// (`WordRepr<T>(w)`, lib/std/machine/word_repr.hthr;
+// docs/native/runtime-fn-setups-design.md §16.13): the representation's
+// global and name, the type's head (`spec`, qualified: its own operations
+// the walk reads through), the word read as the type (`abs`,
+// `WordRepr::value`) and the type as its word (`emb`, `WordRepr::word`), the
+// type itself, and the function `from_bits` applies (`BitVec::as_signed`
+// for `SInt`), also read through its definition. Its code is `Named(i)`,
 // `i` its place among the program's reprs, in the order the walk met them.
-record ReprEntry { repr: Nat, name: String, spec: String, abs: Nat, emb: Nat, ty: Handle }
+record ReprEntry { repr: Nat, name: String, spec: String, abs: Expr, emb: Expr, ty: Handle, abs_head: Option<Nat> := None }
 
 // A call on Linux an effectful body has made (`rt_io_reflect`,
 // docs/language/effects-capabilities-design.md §8.3), as the reflector reads its
@@ -225,8 +231,8 @@ record Known {
     nat: Nat,
     // The recursion the walk is inside, if any.
     recursion: Option<SelfCall>,
-    // The types the program holds by their `datarepr`, after `recs` in the
-    // type table.
+    // The types the program holds by their word representations, before
+    // `recs` in the type table.
     reprs: List<ReprEntry>,
     // How many spans the function being walked is lent (the generator's
     // mode): span `j`'s bytes are the parameter at level `2j`, its length
@@ -250,11 +256,15 @@ record Known {
     // The name of the function being walked: what its loops' reasoning
     // declarations (`f::loop::runs`) are found under.
     own: String := "",
+    // The word representations registered where the program is
+    // (`registered(WordReprEntry)`, lib/std/machine/word_repr.hthr): a type
+    // with one is held by it, an entry of `reprs` as the walk meets it.
+    words: List<WordReprEntry> := [],
 }
 
 fn Known::with_payload(self k: Known, p: PayloadAt) → Known {
     Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, k.consts,
-        Cons(p, k.payloads), k.own)
+        Cons(p, k.payloads), k.own, k.words)
 }
 
 fn Known::payload_at(ps: List<PayloadAt>, x: Nat) → Option<PayloadAt> {
@@ -300,27 +310,27 @@ fn ConstInit::zeroed_handles(placed: List<Pair<Pair<ConstInit, Handle>, Nat>>) �
 }
 
 fn Known::within(self k: Known, sc: SelfCall) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, Some(sc), k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, k.own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, Some(sc), k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, k.own, k.words)
 }
 
 fn Known::with_recs(self k: Known, rs: List<RecEntry>) → Known {
-    Known(k.prims, k.funs, rs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, k.own)
+    Known(k.prims, k.funs, rs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, k.own, k.words)
 }
 
 fn Known::with_reprs(self k: Known, rs: List<ReprEntry>) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, rs, k.lent, k.file, k.named, k.consts, k.payloads, k.own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, rs, k.lent, k.file, k.named, k.consts, k.payloads, k.own, k.words)
 }
 
 fn Known::owning(self k: Known, own: String) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, k.consts, k.payloads, own, k.words)
 }
 
 fn Known::lending(self k: Known, lent: Nat) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, lent, k.file, k.named, k.consts, k.payloads, k.own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, lent, k.file, k.named, k.consts, k.payloads, k.own, k.words)
 }
 
 fn Known::with_consts(self k: Known, consts: List<Pair<List<Nat>, Nat>>) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, consts, k.payloads, k.own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, k.named, consts, k.payloads, k.own, k.words)
 }
 
 // The level of the constant whose bytes are `bs`, if the program has one.
@@ -329,7 +339,7 @@ fn Known::const_level(xs: List<Pair<List<Nat>, Nat>>, bs: List<Nat>) → Option<
 }
 
 fn Known::naming(self k: Known, named: List<FieldTerm>) → Known {
-    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, named, k.consts, k.payloads, k.own)
+    Known(k.prims, k.funs, k.recs, k.discover, k.bitvec, k.boolean, k.list, k.io, k.nat, k.recursion, k.reprs, k.lent, k.file, named, k.consts, k.payloads, k.own, k.words)
 }
 
 // The span a parameter level is the bytes of, if it is one.
@@ -643,35 +653,35 @@ fn rt_is_record(h: Handle) → Tac<Bool> {
     })
 }
 
-// A type held by its `datarepr`: its place among the program's reprs, after
-// its records.
+// The registered word representation of the type `h`, if it has one.
+fn Known::word_of(self k: Known, h: Handle) → Tac<Option<ReprHit>> { repr_hit(k.words, h) }
+
+// A type held by its word representation: its place among the program's
+// reprs, before its records.
 fn Known::repr_ty(self k: Known, h: Handle, name: String) → Tac<Ty> {
     let none = "`" ++ name ++ "` has no runtime layout under the reflected fragment";
     match k.reprs_on() {
         False => rt_refuse(none),
-        True => repr_of(h).bind(λ c => match c {
-            Refused(_) => match k.discover {
+        True => k.word_of(h).bind(λ c => match c {
+            None => match k.discover {
                 False => rt_refuse(none),
                 True => rt_is_record(h).bind(λ r => match r {
                     True => rt_refuse(rt_rec_marker() ++ name),
                     False => rt_is_enum(h).bind(λ e => match e { True => rt_refuse(rt_enum_marker() ++ name), False => rt_refuse(none) }),
                 }),
             },
-            Accepted(r) => view(r).bind(λ v => match v {
-                HGlobal(rg, rname, _) => match Known::repr_at(k.reprs, rg.id, 0) {
-                    Some(i) => pure(Named(i)),
-                    None => match k.discover {
-                        True => rt_needs_repr(rname, name),
-                        False => rt_refuse("`" ++ name ++ "` is held by its datarepr `" ++ rname ++ "`, which the program was not given"),
-                    },
+            Some(hit) => match Known::repr_at(k.reprs, hit.g.id, 0) {
+                Some(i) => pure(Named(i)),
+                None => match k.discover {
+                    True => rt_needs_repr(hit.entry.repr, hit.entry.carrier),
+                    False => rt_refuse("`" ++ name ++ "` is held by its word representation `" ++ hit.entry.repr ++ "`, which the program was not given"),
                 },
-                _ => rt_refuse(none),
-            }),
+            },
         }),
     }
 }
 
-// Whether a node's type is one the program holds by its `datarepr`
+// Whether a node's type is one the program holds by its word representation
 // (failing only to ask for a repr the walk has not met; a node whose type
 // has no layout is not).
 fn Known::is_repr_typed(self k: Known, h: Handle) → Tac<Bool> {
@@ -682,15 +692,12 @@ fn Known::is_repr_typed(self k: Known, h: Handle) → Tac<Bool> {
             Accepted(t) => view(t).bind(λ v => match v {
                 HGlobal(g, tname, _) => match Known::rec(k.recs, g.id, 0) {
                     Some(_) => pure(False),
-                    None => repr_of(t).bind(λ rc => match rc {
-                        Refused(_) => pure(False),
-                        Accepted(r) => view(r).bind(λ rv => match rv {
-                            HGlobal(rg, rname, _) => match Known::repr_at(k.reprs, rg.id, 0) {
-                                Some(_) => pure(True),
-                                None => match k.discover { True => rt_needs_repr(rname, tname), False => pure(False) },
-                            },
-                            _ => pure(False),
-                        }),
+                    None => k.word_of(t).bind(λ rc => match rc {
+                        None => pure(False),
+                        Some(hit) => match Known::repr_at(k.reprs, hit.g.id, 0) {
+                            Some(_) => pure(True),
+                            None => match k.discover { True => rt_needs_repr(hit.entry.repr, hit.entry.carrier), False => pure(False) },
+                        },
                     }),
                 },
                 _ => pure(False),
@@ -736,11 +743,11 @@ fn Known::ty_within(self k: Known, fuel: Nat, h: Handle) → Tac<Ty> {
                         Some(i) => pure(match Known::is_enum_at(k.recs, i) { True => Enum(k.reprs.len() + i), False => Named(k.reprs.len() + i) }),
                         // An erased value met as a node's type: something
                         // computes with it.
-                        None => rt_is_erased_ty(h).bind(λ erased => match erased { True => rt_refuse(rt_erased_used()), False => repr_of(h).bind(λ c => match c {
-                            Accepted(_) => k.repr_ty(h, name),
+                        None => rt_is_erased_ty(h).bind(λ erased => match erased { True => rt_refuse(rt_erased_used()), False => k.word_of(h).bind(λ c => match c {
+                            Some(_) => k.repr_ty(h, name),
                             // An enum is met as itself, not as the sum
                             // its definition unfolds to.
-                            Refused(_) => rt_is_enum(h).bind(λ is_enum => match is_enum {
+                            None => rt_is_enum(h).bind(λ is_enum => match is_enum {
                               True => k.repr_ty(h, name),
                               False => match fuel {
                                 Zero => k.repr_ty(h, name),
@@ -2111,17 +2118,15 @@ fn Known::is_field_of_repr(self k: Known, r: Handle, name: String) → Tac<Bool>
 // type's namespace (`SInt::add`): `Spec::name` names it. Minus decided
 // (2026-11-08) the walk reads only these through their definitions; any
 // other function over the type is one the program must mark `runtime fn`.
-// One repr's: `Spec::name` is `g`, or `g` is the function the repr's `abs`
-// is (`BitVec::as_signed` for `I64`, which builds the type from its word).
+// One repr's: `Spec::name` is `g`, or `g` is the function the repr's
+// `from_bits` applies (`BitVec::as_signed` for `SInt`, which builds the type
+// from its word).
 fn Known::is_own_op(e: ReprEntry, g: Nat, name: String) → Tac<Bool> {
     let c <- lookup(e.spec ++ "::" ++ name);
     let named = match c { Accepted(r) => r.id.same(g), Refused(_) => False };
     match named {
         True => pure(True),
-        False => body(GlobalRef(e.abs)).bind(λ cb => match cb {
-            Refused(_) => pure(False),
-            Accepted(b) => view(b).bind(λ v => match v { HGlobal(bg, _, _) => pure(bg.id.same(g)), _ => pure(False) }),
-        }),
+        False => pure(match e.abs_head { Some(hg) => hg.same(g), None => False }),
     }
 }
 
@@ -3017,7 +3022,7 @@ fn rt_recs(names: List<String>) → Tac<List<RecEntry>> {
 
 // What the reflector knows, for a program of the functions `funs` (by
 // name, in order) reading the records `recs`.
-fn rt_known_in(funs: List<String>, recs: List<String>, discover: Bool) → Tac<Known> {
+fn rt_known_in(funs: List<String>, recs: List<String>, discover: Bool, words: List<WordReprEntry> := []) → Tac<Known> {
     rt_prims(rt_prim_names()).bind(λ base =>
     rt_prims_present(rt_derived_names()).bind(λ derived =>
     rt_globals(funs).bind(λ gs =>
@@ -3026,22 +3031,84 @@ fn rt_known_in(funs: List<String>, recs: List<String>, discover: Bool) → Tac<K
     rt_global(name_of(Bool)).bind(λ bo =>
     rt_global(name_of(List)).bind(λ li =>
     rt_global("Nat").bind(λ na =>
-    pure(Known(base ++ derived, gs, rs, discover, bv, bo, li, None, na, None, [], 0, None, []))))))))))
+    pure(Known(base ++ derived, gs, rs, discover, bv, bo, li, None, na, None, [], 0, None, [], words := words))))))))))
 }
 
 fn rt_known(funs: List<String>, recs: List<String>) → Tac<Known> { rt_known_in(funs, recs, False) }
 
-// A repr's entry, from its name and its spec type's: its global, `abs`,
-// `emb`, and the spec type (`emb`'s domain).
+fn rt_ap(f: Expr, args: List<Expr>) → Expr { args.foldl(λ acc a => App(acc, a), f) }
+
+// A function as a `λ`: as it is, or its weak head normal form.
+fn rt_lam_of(h: Handle) → Tac<Option<Handle>> {
+    view(h).bind(λ v => match v {
+        HLam(_) => pure(Some(h)),
+        _ => whnf(h).bind(λ c => match c {
+            Refused(_) => pure(None),
+            Accepted(w) => view(w).bind(λ v2 => match v2 { HLam(_) => pure(Some(w)), _ => pure(None) }),
+        }),
+    })
+}
+
+// The global a representation's `from_bits` applies to its word, if its
+// body is one (`BitVec::as_signed` for `SInt::word_repr`).
+fn rt_abs_head(r: Nat) → Tac<Option<Nat>> {
+    body(GlobalRef(r)).bind(λ cb => match cb {
+        Refused(_) => pure(None),
+        Accepted(b) => whnf(b).bind(λ cw => match cw {
+            Refused(_) => pure(None),
+            Accepted(bw) => view(bw).bind(λ v => match v {
+                HCtor(_, _, _, cargs) => match cargs.rev().nth(1) {
+                    None => pure(None),
+                    Some(fh) => rt_lam_of(fh).bind(λ ol => match ol {
+                        None => pure(None),
+                        Some(l) => open(l, "b").bind(λ oc => match oc {
+                            Refused(_) => pure(None),
+                            Accepted(o) => view(o.body).bind(λ bv => match bv { HGlobal(hg, _, _) => pure(Some(hg.id)), _ => pure(None) }),
+                        }),
+                    }),
+                },
+                _ => pure(None),
+            }),
+        }),
+    })
+}
+
+// A repr's entry, from its registered word representation's name and its
+// type's head: the representation's global, its word read as the value
+// (`WordRepr::value`) and the value as its word (`WordRepr::word`), and the
+// type. The program's reading states each held value through both, by
+// `refl` (`RecInfo::word_repr`), so a representation is read only where its
+// word and its value each come back definitionally; one that round-trips
+// only by its proof (a record packed by shifts) is refused.
 fn rt_repr_entry(rname: String, spec: String) → Tac<ReprEntry> {
     let r <- rt_global(rname);
-    let abs <- rt_global(rname ++ "::abs");
-    let emb <- rt_global(rname ++ "::emb");
-    let et <- infer(Global(GlobalRef(emb))).bind(λ c => rt_accepted("`" ++ rname ++ "::emb`'s type", c));
-    let ev <- view(et);
-    match ev {
-        HPi(dom) => pure(ReprEntry(r, rname, spec, abs, emb, dom)),
-        _ => rt_refuse("`" ++ rname ++ "::emb` is not a function"),
+    let rt <- infer(Global(GlobalRef(r))).bind(λ c => rt_accepted("`" ++ rname ++ "`'s type", c));
+    let rv <- view(rt);
+    match rv {
+        HGlobal(_, _, targs) => match targs {
+            Cons(ty, Cons(wh, _)) => {
+                let w <- rt_literal(wh);
+                let value <- rt_global(name_of(WordRepr::value));
+                let word <- rt_global(name_of(WordRepr::word));
+                let args: List<Expr> = [Hd(ty), NatLit(w), Global(GlobalRef(r))];
+                let abs = rt_ap(Global(GlobalRef(value)), args);
+                let emb = rt_ap(Global(GlobalRef(word)), args);
+                let bv <- rt_global("bitvec::BitVec");
+                let x <- assume(rt_ap(Global(GlobalRef(bv)), [NatLit(w)]), "w", None).bind(λ c => rt_accepted("a representation's word", c));
+                let round <- defeq(rt_ap(emb, [rt_ap(abs, [Local(x.ref)])]), Local(x.ref));
+                let sv <- assume(Hd(ty), "s", None).bind(λ c => rt_accepted("a represented value", c));
+                let back <- defeq(rt_ap(abs, [rt_ap(emb, [Local(sv.ref)])]), Local(sv.ref));
+                match round && back {
+                    False => rt_refuse("the word representation `" ++ rname ++ "` does not give back its word and its value definitionally, as a program's reading states them (`refl`); a type packed into its word is held by `owned fn`"),
+                    True => {
+                        let head <- rt_abs_head(r);
+                        pure(ReprEntry(r, rname, spec, abs, emb, ty, abs_head := head))
+                    },
+                }
+            },
+            _ => rt_refuse("`" ++ rname ++ "` is not a `WordRepr<T>(w)`"),
+        },
+        _ => rt_refuse("`" ++ rname ++ "` is not a `WordRepr<T>(w)`"),
     }
 }
 

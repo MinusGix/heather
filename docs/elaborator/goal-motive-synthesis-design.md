@@ -454,6 +454,20 @@ the kernel's, and the kernel is asked.
 `None` for anything that is not a `fst` off a chain of `snd`s, which is every
 scrutinee §4.1 already handles.
 
+**A later field that depends on this one.** The rebuild keeps the rest of
+the value as `snd(snd v)`, whose type is the tail's at the *field*, while the
+pair around `z` needs it at `z`: for `record R { a: A, b: B, p: ∥P(a, b)∥ }`
+the rebuild is ill-typed as soon as `P` mentions the matched field. So before
+the ladder runs, `matching::dependent_tail` generalizes the goal over the
+later fields — `Π(#tail : Unit) (r₁ : A₁[f]) … . goal[⟨fst v, … ⟨f, ⟨r₁, …
+⟨⟩⟩⟩⟩ / v]` — the arms go under the matching lambdas, each named as the
+pattern's alias of that field (so an arm's `p` is the binder, refined at the
+arm's constructor), and the match is applied back to the fields. The goal
+then spells the field itself, so §4.1 abstracts it everywhere, the fields'
+types included (issues/elab-dependent-record-match-field-swap.md). It applies
+only where this rebuild would have been used: a goal that spells the field
+keeps the record as written.
+
 ## 6. How it composes with the equation binding
 
 `match h : e { … }` (`docs/language/matching/match-equation-split-design.md`) is a motive

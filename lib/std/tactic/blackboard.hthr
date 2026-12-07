@@ -114,9 +114,24 @@ fn collect_locals_global_ids(ls: List<LocalInfo>, acc: List<Nat>) → Tac<List<N
     }
 }
 
+fn collect_hints_global_ids(hs: List<Expr>, acc: List<Nat>) → Tac<List<Nat>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => infer(h).bind(λ ic => match ic {
+            Refused(_) => collect_hints_global_ids(rest, acc),
+            Accepted(ty) => collect_global_ids(24, ty, acc).bind(λ acc2 => collect_hints_global_ids(rest, acc2)),
+        }),
+    }
+}
+
 // All global IDs appearing in the goal target and its locals' types.
 fn context_global_ids(g: GoalInfo) → Tac<List<Nat>> {
     collect_global_ids(24, g.target, []).bind(λ acc => collect_locals_global_ids(g.locals, acc))
+}
+
+// All global IDs appearing in the goal target, its locals' types, and `hints`' types.
+fn context_global_ids_with_hints(g: GoalInfo, hints: List<Expr>) → Tac<List<Nat>> {
+    context_global_ids(g).bind(λ acc => collect_hints_global_ids(hints, acc))
 }
 
 // Does `name` resolve to a global present in `present`?
@@ -179,7 +194,7 @@ fn bb_invalidate(bb: Blackboard) → Blackboard {
 fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
     match bb.present {
         Some(_) => pure(bb),
-        None => context_global_ids(g).bind(λ ids =>
+        None => context_global_ids_with_hints(g, bb.hints).bind(λ ids =>
             pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids), bb.reflected))),
     }
 }
@@ -187,7 +202,7 @@ fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
 fn bb_present(bb: Blackboard, g: GoalInfo) → Tac<List<Nat>> {
     match bb.present {
         Some(ids) => pure(ids),
-        None => context_global_ids(g),
+        None => context_global_ids_with_hints(g, bb.hints),
     }
 }
 
@@ -219,7 +234,7 @@ fn bb_add_available_names(bb: Blackboard, names: List<String>) → Tac<BBAdd> {
 fn bb_add_hint(bb: Blackboard, h: Expr) → Tac<BBAdd> {
     expr_in(bb.hints, h).bind(λ seen => match seen {
         True => pure(BBAdd(bb, False)),
-        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, bb.reflected), True)),
+        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None, bb.reflected), True)),
     })
 }
 
@@ -643,6 +658,34 @@ fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<E
     apply_subst_expr(Local(var), rhs, eq_proof, var_on_left, sub, fallback)
 }
 
+// A hypothesis whose type is a transparent predicate alias
+// (`h: HasKeyAt(…)`, `h: SwissHas(…)`) restated at the connective or
+// record it unfolds to, as a fresh local of that type (the proof
+// `(λ x => p)(h)`), so `cases` takes the connective apart rather than
+// splitting the alias as an opaque value; any other hypothesis is `k(h)`.
+fn retype_alias_hyp(h: LocalInfo, k: LocalInfo → Tac<Expr>) → Tac<Expr> {
+    view(h.ty).bind(λ v => match v {
+        HGlobal(_, name, _) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ vw => match vw {
+            HGlobal(_, n2, _) => match str_same(name, n2) {
+                True => k(h),
+                False => lookup_opt("blackboard::BBImp").bind(λ lo => match lo {
+                    None => k(h),
+                    Some(imp) => goal().bind(λ g => as_type(App(App(Global(imp), Hd(wt)), Hd(g.target))).bind(λ pc => match pc {
+                        Refused(_) => k(h),
+                        Accepted(pi) => whnf_or(pi).bind(λ wpi => open(wpi, h.name).bind(λ oc => match oc {
+                            Refused(_) => k(h),
+                            Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), k(op.local))
+                                .bind(λ p => pure(App(Lam(op.local.ref, p), Local(h.ref)))),
+                        })),
+                    })),
+                }),
+            },
+            _ => k(h),
+        })),
+        _ => k(h),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Main blackboard fixpoint coordinator
 
@@ -673,9 +716,9 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                             let bb3 = bb_mark_subst_expr(bb2, from, At(from, Tried(sname, why)));
                             apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
                         },
-                        AUnpack(sname, hyp, why) => goal().bind(λ g => {
-                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id));
-                            cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                        AUnpack(sname, hyp, why) => retype_alias_hyp(hyp, λ hyp2 => goal().bind(λ g => {
+                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id), hyp2.ref.id));
+                            cases(Local(hyp2.ref), g.target).bind(λ c => match c {
                                 Refused(_) => solve_loop(f, solvers, bb3),
                                 Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {
                                     True => close(sp.id, bo.proofs).bind(λ cl => match cl {
@@ -685,7 +728,7 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                                     False => fail("blackboard (" ++ sname ++ "): " ++ why ++ ", and not every branch closed", bo.notes),
                                 }),
                             })
-                        }),
+                        })),
                         ASplit(sname, scrut, revs, why) => match bb2.splits_left {
                             Zero => fail("blackboard: split depth exhausted (" ++ why ++ ")", Cons(At(scrut, Tried(sname, "split limit reached")), bb2.notes ++ close_notes)),
                             Succ(_) => goal().bind(λ g => {

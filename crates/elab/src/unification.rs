@@ -2028,7 +2028,7 @@ pub(super) fn zonked(dom: &Type, n: u32, sols: &[Sol]) -> Option<Type> {
 /// Substitute known solutions while keeping unresolved slots in their
 /// original scratch world. This exposes a solved domain's structure to a
 /// partial-subject harvest without disguising its remaining blockers.
-pub(super) fn partially_zonked(dom: &Type, n: u32, sols: &[Sol], gamma: &LocalCtx) -> Type {
+pub(crate) fn partially_zonked(dom: &Type, n: u32, sols: &[Sol], gamma: &LocalCtx) -> Type {
     let entries = (0..n).rev().map(|slot| GlobalEntry::Tm(Rc::new(
         match sols[slot as usize].solved() {
             Some(t) => t.shift_global(n),

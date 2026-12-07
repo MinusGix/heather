@@ -1,0 +1,63 @@
+// `spec fn` (docs/language/spec-functions-design.md): specification-only
+// functions, class `spec` methods and the instance members that fill them.
+// `spec` is phase metadata only, so everything here checks exactly as it
+// would without it: a `spec fn` computes, unfolds and is proved about like
+// any `fn`. What it refuses is a compiled program computing with one
+// (spec_fn_client_tests). Tests, not library: nothing outside lib/_tests
+// imports this module (docs/test-value-audit.md §4.5).
+import program;
+
+// A ghost view of a word as the number it stands for.
+spec fn word_nat(x: u64) → Nat { x.toNat() }
+
+// A specification constant.
+spec def word_limit: Nat = 1000;
+
+// Specs over words: executable in principle, kept out of programs by intent
+// (the reference a faster function is proved against).
+spec fn half_ref(x: u64) → u64 { x / 2 }
+spec def word_cap: u64 = 1000;
+
+// A recursive spec: the `decreases` lowering rebuilds the declaration, and
+// the flag stays on its name.
+spec fn count_ref(n: u64) → u64 decreases n.toNat() {
+    if lt: 0 < n { count_ref(n - 1) + 1 } else { 0 }
+}
+
+// A `spec fn` may call another, and an ordinary `fn` may call one too: only
+// compiled code is policed.
+spec fn word_sum(x, y: u64) → Nat { word_nat(x) + word_nat(y) }
+
+fn word_sum_plain(x, y: u64) → Nat { word_sum(x, y) }
+
+// Specs compute and unfold as written.
+theorem word_nat_seven(): word_nat(7) = 7 { refl }
+theorem word_sum_runs(): word_sum(2, 3) = 5 { refl }
+theorem word_sum_plain_runs(): word_sum_plain(2, 3) = 5 { refl }
+theorem word_limit_is(): word_limit = 1000 { refl }
+theorem half_ref_runs(): half_ref(10) = 5 { refl }
+theorem count_ref_runs(): count_ref(3) = 3 { refl }
+
+// A `spec fn` in a statement and in a proof argument.
+theorem word_nat_bound(x: u64): word_nat(x) < Nat::pow(2, 64) { BitVec::toNat_lt_pow(64, x) }
+
+// A class method written `spec`, in both spellings.
+class Measure<A> {
+    spec fn size(a: A) → Nat,
+    spec weight: A → Nat,
+    tag: A → u64,
+}
+
+// A word in a record of its own, so an instance has a head to attach to.
+record Cell { word: u64 }
+
+// The instance's members filling `size` and `weight` are `spec fn`s, the
+// first without saying so; `tag` stays executable.
+instance Measure<Cell> {
+    fn size(a: Cell) → Nat { a.word.toNat() }
+    spec fn weight(a: Cell) → Nat { a.word.toNat() + 1 }
+    fn tag(a: Cell) → u64 { a.word + 1 }
+}
+
+theorem size_of_cell(): Cell.size(Cell(4)) = 4 { refl }
+theorem weight_of_cell(): Cell.weight(Cell(4)) = 5 { refl }

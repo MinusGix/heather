@@ -2,12 +2,17 @@
 // (docs/tactics/blackboard-solvers-design.md §3).
 //
 // Extensible select-after-store and sequence/map reasoning over `List`
-// (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`) plus
-// user-registered `FrameRule`s for custom map/store types (`frame_at` /
-// `frame_set`, `Locals`, `Env`, etc.). Only queues lemmas whose trigger
-// symbol actually appears in the goal or locals, and requests a `k.same(i)`
-// split when a select-after-store `xs.update(i, f).nth(k)` has undecided key
-// equality.
+// (`nth`, `at`, `update`, `len`, `append`, `map`, `take`, `drop`,
+// `replicate`, `sum_map`) plus user-registered `FrameRule`s for custom
+// map/store types (`frame_at` / `frame_set`, `Locals`, `Env`, `List::put`,
+// `List::put_at`, a structure's `slot_at` over `List::put`, etc.). Only
+// queues lemmas whose trigger symbol actually appears in the goal or locals.
+// A rule's `reads` name the select-after-store pairs `read(write(…, i, …),
+// k)` it is about: where `k = i` or `k ≠ i` is proved by the fast closers it
+// is a hint, and where undecided `seq_frame` splits on `k.same(i)` itself,
+// closing each case with the blackboard's closers once its law fires (else
+// the split is requested). A rule's `sums` are instantiated at
+// `write(…).sum_map(f)` (an aggregate count's delta across the write).
 import logic;
 import bool;
 import nat;
@@ -20,23 +25,18 @@ import grind;
 import blackboard;
 export import solver_laws;
 
-theorem seq_unwrap_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
-theorem seq_unwrap_none<A>(d: A): (None).unwrap_or(d) = d { refl }
-theorem seq_len_cons<A>(x: A, xs: List<A>): Cons(x, xs).len() = xs.len() + 1 { by grind() }
-theorem seq_len_nil<A>(): (Nil<A>).len() = 0 { refl }
-theorem seq_map_cons<A, B>(f: A → B, x: A, xs: List<A>): Cons(x, xs).map(f) = Cons(f(x), xs.map(f)) { refl }
-theorem seq_map_nil<A, B>(f: A → B): (Nil<A>).map(f) = [] { refl }
-
-// Built-in sequence/list rules.
+// Built-in sequence/list rules. All referenced lemmas live in `option` /
+// `list` (never inside `solver_seq`), so proofs produced under
+// `import tactics for tactics;` never cite a tactic-only module.
 fn std_seq_rules() → List<FrameRule> {
     [
         FrameRule(name_of(Option::unwrap_or), [
-            name_of(seq_unwrap_some),
-            name_of(seq_unwrap_none),
+            name_of(Option::unwrap_or_of_some),
+            name_of(Option::unwrap_or_of_none),
         ]),
         FrameRule(name_of(List::len), [
-            name_of(seq_len_cons),
-            name_of(seq_len_nil),
+            name_of(List::len_cons),
+            name_of(List::len_nil),
             name_of(List::len_update),
         ]),
         FrameRule(name_of(List::update), [
@@ -44,6 +44,13 @@ fn std_seq_rules() → List<FrameRule> {
             name_of(List::nth_update_other),
             name_of(List::nth_update_none),
             name_of(List::update_past),
+            name_of(List::at_update_same),
+            name_of(List::at_update_other),
+        ], reads := [FrameRead(name_of(List::nth)), FrameRead(name_of(List::at))], sums := [name_of(List::sum_map_update)]),
+        FrameRule(name_of(List::sum_map), [
+            name_of(List::sum_map_nil),
+            name_of(List::sum_map_cons),
+            name_of(List::sum_map_append),
         ]),
         FrameRule(name_of(List::append), [
             name_of(List::append_nil),
@@ -55,8 +62,8 @@ fn std_seq_rules() → List<FrameRule> {
             name_of(List::nth_append_r),
         ]),
         FrameRule(name_of(List::map), [
-            name_of(seq_map_cons),
-            name_of(seq_map_nil),
+            name_of(List::map_cons),
+            name_of(List::map_nil),
             name_of(List::len_map),
             name_of(List::nth_map),
             name_of(List::nth_map_some),
@@ -538,12 +545,337 @@ fn try_cons_nth_step(bb: Blackboard, g: GoalInfo, fallback: Tac<SolverStep>) →
             Nil => fallback,
             Cons(_, _) => cons_nth_hints(g.locals, bb.hints, cns, []).bind(λ chs =>
                 bb_add_hints(bb, chs).bind(λ cadd => match cadd.changed {
-                    True => bb_add_available_names(cadd.bb, ["solver_seq::seq_unwrap_some", "solver_seq::seq_unwrap_none"]).bind(λ uadd =>
+                    True => bb_add_available_names(cadd.bb, ["Option::unwrap_or_of_some", "Option::unwrap_or_of_none"]).bind(λ uadd =>
                         pure(SAdded(bb_add_note(uadd.bb, Tried("seq_frame", "reduced Cons.nth via omega"))))),
                     False => fallback,
                 })),
         }),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Registered select-after-store pairs (`FrameRule::reads`) and sum deltas
+// (`FrameRule::sums`), for any write: `List::update`, `List::put`,
+// `List::put_at`, a structure's own store.
+
+record RWPair { read: Nat, write: Nat, rk: Nat, wk: Nat }
+
+// A found `read(write(…, i, …), k, …)`.
+record RWHit { i: Handle, k: Handle }
+
+// A found `List::sum_map(write(args), f)` and the rule's lemmas for it.
+record SumHit { wargs: List<Handle>, f: Handle, lemmas: List<String> }
+
+fn rw_pairs_of(write: Nat, rs: List<FrameRead>, present: List<Nat>, acc: List<RWPair>) → Tac<List<RWPair>> {
+    match rs {
+        Nil => pure(acc),
+        Cons(r, rest) => lookup_opt(r.read).bind(λ o => match o {
+            None => rw_pairs_of(write, rest, present, acc),
+            Some(g) => match bb_nat_in(present, g.id) {
+                True => rw_pairs_of(write, rest, present, Cons(RWPair(g.id, write, r.read_key, r.write_key), acc)),
+                False => rw_pairs_of(write, rest, present, acc),
+            },
+        }),
+    }
+}
+
+// The pairs whose write and read both appear.
+fn rw_pairs(rules: List<FrameRule>, present: List<Nat>, acc: List<RWPair>) → Tac<List<RWPair>> {
+    match rules {
+        Nil => pure(acc),
+        Cons(r, rest) => match r.reads {
+            Nil => rw_pairs(rest, present, acc),
+            Cons(_, _) => lookup_opt(r.trigger).bind(λ o => match o {
+                None => rw_pairs(rest, present, acc),
+                Some(g) => match bb_nat_in(present, g.id) {
+                    False => rw_pairs(rest, present, acc),
+                    True => rw_pairs_of(g.id, r.reads, present, acc).bind(λ acc2 => rw_pairs(rest, present, acc2)),
+                },
+            }),
+        },
+    }
+}
+
+record SumRule { write: Nat, lemmas: List<String> }
+
+fn sum_rules(rules: List<FrameRule>, present: List<Nat>, acc: List<SumRule>) → Tac<List<SumRule>> {
+    match rules {
+        Nil => pure(acc),
+        Cons(r, rest) => match r.sums {
+            Nil => sum_rules(rest, present, acc),
+            Cons(_, _) => lookup_opt(r.trigger).bind(λ o => match o {
+                None => sum_rules(rest, present, acc),
+                Some(g) => match bb_nat_in(present, g.id) {
+                    False => sum_rules(rest, present, acc),
+                    True => sum_rules(rest, present, Cons(SumRule(g.id, r.sums), acc)),
+                },
+            }),
+        },
+    }
+}
+
+// `h` as a call of `id`, spelling one step (a record projection over the
+// call, `List::put` as the `List::update` it is): its listed arguments.
+fn as_call_of(id: Nat, h: Handle) → Tac<Option<List<Handle>>> {
+    let spelled: Tac<Option<List<Handle>>> = next_spelling(Hd(h)).bind(λ sc => match sc {
+        Refused(_) => pure(None),
+        Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+            HGlobal(g2, _, args2) => match g2.id.same(id) { True => pure(Some(args2)), False => pure(None) },
+            _ => pure(None),
+        }),
+    });
+    view(h).bind(λ v => match v {
+        HGlobal(g, _, args) => match g.id.same(id) { True => pure(Some(args)), False => spelled },
+        _ => spelled,
+    })
+}
+
+fn rw_hits_at(ps: List<RWPair>, gid: Nat, args: List<Handle>, acc: List<RWHit>) → Tac<List<RWHit>> {
+    match ps {
+        Nil => pure(acc),
+        Cons(p, rest) => match p.read.same(gid) {
+            False => rw_hits_at(rest, gid, args, acc),
+            True => match args {
+                Nil => rw_hits_at(rest, gid, args, acc),
+                Cons(obj, _) => as_call_of(p.write, obj).bind(λ o => match o {
+                    None => rw_hits_at(rest, gid, args, acc),
+                    Some(wargs) => match wargs.nth(p.wk) {
+                        None => rw_hits_at(rest, gid, args, acc),
+                        Some(i_h) => match args.nth(p.rk) {
+                            None => rw_hits_at(rest, gid, args, acc),
+                            Some(k_h) => rw_hits_at(rest, gid, args, Cons(RWHit(i_h, k_h), acc)),
+                        },
+                    },
+                }),
+            },
+        },
+    }
+}
+
+fn sum_hits_at(rs: List<SumRule>, obj, f_h: Handle, acc: List<SumHit>) → Tac<List<SumHit>> {
+    match rs {
+        Nil => pure(acc),
+        Cons(r, rest) => as_call_of(r.write, obj).bind(λ o => match o {
+            None => sum_hits_at(rest, obj, f_h, acc),
+            Some(wargs) => sum_hits_at(rest, obj, f_h, Cons(SumHit(wargs, f_h, r.lemmas), acc)),
+        }),
+    }
+}
+
+record RWFound { reads: List<RWHit>, sums: List<SumHit> }
+
+fn rw_in_handles(hs: List<Handle>, acc: RWFound, go: Handle → RWFound → Tac<RWFound>) → Tac<RWFound> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => rw_in_handles(rest, acc2, go)),
+    }
+}
+
+fn collect_rw(fuel: Nat, ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, h: Handle, acc: RWFound) → Tac<RWFound> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(fl) => {
+            let sub = λ (x: Handle) (a: RWFound) => collect_rw(fl, ps, srs, sum_id, x, a);
+            view(h).bind(λ v => match v {
+                HGlobal(g, _, args) => rw_hits_at(ps, g.id, args, acc.reads).bind(λ rs =>
+                    (match g.id.same(sum_id) {
+                        True => match args {
+                            Cons(obj, Cons(f_h, Nil)) => sum_hits_at(srs, obj, f_h, acc.sums),
+                            _ => pure(acc.sums),
+                        },
+                        False => pure(acc.sums),
+                    }).bind(λ ss => rw_in_handles(args, RWFound(rs, ss), sub))),
+                HEq(l, r) => collect_rw(fl, ps, srs, sum_id, l, acc).bind(λ acc2 => collect_rw(fl, ps, srs, sum_id, r, acc2)),
+                HPi(dom) => collect_rw(fl, ps, srs, sum_id, dom, acc),
+                HCtor(_, _, _, fs) => rw_in_handles(fs, acc, sub),
+                HLocal(_, args) => rw_in_handles(args, acc, sub),
+                HField(of, _, args) => collect_rw(fl, ps, srs, sum_id, of, acc).bind(λ acc2 => rw_in_handles(args, acc2, sub)),
+                HMatch(s) => collect_rw(fl, ps, srs, sum_id, s, acc),
+                _ => pure(acc),
+            })
+        },
+    }
+}
+
+fn collect_rw_locals(ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, ls: List<LocalInfo>, acc: RWFound) → Tac<RWFound> {
+    match ls {
+        Nil => pure(acc),
+        Cons(l, rest) => collect_rw(24, ps, srs, sum_id, l.ty, acc).bind(λ acc2 => collect_rw_locals(ps, srs, sum_id, rest, acc2)),
+    }
+}
+
+// A proof of `prop` by the fast closers: a local, or `omega` over the hints.
+fn rw_decide(bb: Blackboard, prop: Expr) → Tac<Option<Expr>> {
+    as_type(prop).bind(λ tc => match tc {
+        Refused(_) => pure(None),
+        Accepted(ty) => attempt(goal().bind(λ g => focus(GoalInfo(ty, g.locals), first_of<Expr>([
+            complete(assumption()),
+            complete(arith_with(bb.hints)),
+        ])))).bind(λ o => match o {
+            Failed(_, _) => pure(None),
+            Done(p) => pure(Some(p)),
+        }),
+    })
+}
+
+fn is_nat_handle(h: Handle) → Tac<Bool> {
+    infer(Hd(h)).bind(λ ic => match ic {
+        Refused(_) => pure(False),
+        Accepted(ty) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HGlobal(_, name, Nil) => pure(str_same(name, "Nat")),
+            _ => pure(False),
+        })),
+    })
+}
+
+record RWPlan { hints: List<Expr>, test: Option<Expr> }
+
+// Has this key's split been made above (its case a local now)?
+fn rw_split_tried(bb: Blackboard, hit: RWHit) → Tac<Bool> {
+    lookup_opt("Nat::same").bind(λ os => match os {
+        None => pure(False),
+        Some(same_g) => expr_in(bb.tried_splits, App(App(Global(same_g), Hd(hit.k)), Hd(hit.i))),
+    })
+}
+
+// Each hit's key equality: decided, a hint; the first undecided one, a split.
+fn rw_plan(bb: Blackboard, hits: List<RWHit>, plan: RWPlan) → Tac<RWPlan> {
+    match hits {
+        Nil => pure(plan),
+        Cons(hit, rest) => defeq_clean(Hd(hit.k), Hd(hit.i)).bind(λ same => match same {
+            True => rw_plan(bb, rest, plan),
+            False => is_nat_handle(hit.k).bind(λ nat_key => match nat_key {
+                False => rw_plan(bb, rest, plan),
+                True => rw_split_tried(bb, hit).bind(λ tried => match tried {
+                // Under the split this key's case is a local already
+                // (`extract_same_hints` reads it): nothing to decide again.
+                True => rw_plan(bb, rest, plan),
+                False => rw_decide(bb, Equation(Hd(hit.k), Hd(hit.i))).bind(λ oeq => match oeq {
+                    Some(pf) => rw_plan(bb, rest, RWPlan(Cons(pf, plan.hints), plan.test)),
+                    None => lookup_opt("Not").bind(λ onot => match onot {
+                        None => rw_plan(bb, rest, plan),
+                        Some(not_g) => rw_decide(bb, App(Global(not_g), Equation(Hd(hit.k), Hd(hit.i)))).bind(λ one => match one {
+                            Some(pf) => rw_plan(bb, rest, RWPlan(Cons(pf, plan.hints), plan.test)),
+                            None => match plan.test {
+                                Some(_) => rw_plan(bb, rest, plan),
+                                None => lookup_opt("Nat::same").bind(λ os => match os {
+                                    None => rw_plan(bb, rest, plan),
+                                    Some(same_g) => {
+                                        let test = App(App(Global(same_g), Hd(hit.k)), Hd(hit.i));
+                                        expr_in(bb.tried_splits, test).bind(λ seen => match seen {
+                                            True => rw_plan(bb, rest, plan),
+                                            False => rw_plan(bb, rest, RWPlan(plan.hints, Some(test))),
+                                        })
+                                    },
+                                }),
+                            },
+                        }),
+                    }),
+                }),
+                }),
+            }),
+        }),
+    }
+}
+
+fn app_handles(e: Expr, hs: List<Handle>) → Expr {
+    match hs { Nil => e, Cons(h, rest) => app_handles(App(e, Hd(h)), rest) }
+}
+
+// Discharge a lemma instance's remaining premises (`i < xs.len()`): a local
+// first, so a proven read in the instance (`xs.at(i, h := lt)`) is the
+// goal's own, then `omega`.
+fn close_premises(fuel: Nat, locals: List<LocalInfo>, hints: List<Expr>, e: Expr) → Tac<Option<Expr>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(fl) => infer(e).bind(λ ic => match ic {
+            Refused(_) => pure(None),
+            Accepted(ty) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HPi(dom) => attempt(focus(GoalInfo(dom, locals), first_of<Expr>([complete(assumption()), complete(arith_with(hints))]))).bind(λ o => match o {
+                    Done(pf) => close_premises(fl, locals, hints, App(e, pf)),
+                    Failed(_, _) => pure(None),
+                }),
+                _ => pure(Some(e)),
+            })),
+        }),
+    }
+}
+
+fn sum_lemma_hints(locals: List<LocalInfo>, hints: List<Expr>, hit: SumHit, lemmas: List<String>, acc: List<Expr>) → Tac<List<Expr>> {
+    match lemmas {
+        Nil => pure(acc),
+        Cons(n, rest) => lookup_opt(n).bind(λ o => match o {
+            None => sum_lemma_hints(locals, hints, hit, rest, acc),
+            Some(lem) => close_premises(4, locals, hints, app_handles(App(App(Global(lem), Blank), Hd(hit.f)), hit.wargs)).bind(λ oe => match oe {
+                None => sum_lemma_hints(locals, hints, hit, rest, acc),
+                Some(e) => sum_lemma_hints(locals, hints, hit, rest, Cons(e, acc)),
+            }),
+        }),
+    }
+}
+
+fn sum_hints(locals: List<LocalInfo>, hints: List<Expr>, hits: List<SumHit>, acc: List<Expr>) → Tac<List<Expr>> {
+    match hits {
+        Nil => pure(acc),
+        Cons(h, rest) => sum_lemma_hints(locals, hints, h, h.lemmas, acc).bind(λ acc2 => sum_hints(locals, hints, rest, acc2)),
+    }
+}
+
+// The split made here, each case closed by the blackboard's closers with
+// its key's equation or disequation as a hint: a split the coordinator would
+// take only after an earlier solver's (`adt_invert` splitting the stuck
+// `match` a padded read is), whose cases cost a full pass each. Where a case
+// does not close, the coordinator is asked for the split.
+fn rw_eager_split(bb: Blackboard, test: Expr) → Tac<SolverStep> {
+    let fallback: Tac<SolverStep> = pure(SSplit(test, [], "split select-after-store key equality"));
+    lookup_opt("Nat::same").bind(λ os => match os {
+        None => fallback,
+        Some(gs) => goal().bind(λ g => mark().bind(λ m => cases(test, g.target).bind(λ c => match c {
+            Refused(_) => restore(m).bind(λ _ => fallback),
+            Accepted(sp) => {
+                let t: Tac<Expr> = goal().bind(λ gb => extract_same_hints(gs.id, gb.locals, []).bind(λ shs => bb_add_hints(bb, shs).bind(λ add =>
+                    first_of<Expr>([complete(try_fast_close(add.bb)), complete(try_full_close(add.bb))]))));
+                prove_bb_branches(sp.branches, g.locals, 0, t, 0).bind(λ bo => match bo.all {
+                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                        Refused(_) => restore(m).bind(λ _ => fallback),
+                        Accepted(h) => pure(SClosed(Hd(h))),
+                    }),
+                    False => restore(m).bind(λ _ => fallback),
+                })
+            },
+        }))),
+    })
+}
+
+fn rw_found_step(ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, bb: Blackboard, g: GoalInfo) → Tac<SolverStep> {
+    collect_rw(24, ps, srs, sum_id, g.target, RWFound([], [])).bind(λ f1 =>
+    collect_rw_locals(ps, srs, sum_id, g.locals, f1).bind(λ found =>
+    sum_hints(g.locals, bb.hints, found.sums, []).bind(λ shs =>
+    bb_add_hints(bb, shs).bind(λ sadd => match sadd.changed {
+        True => pure(SAdded(bb_add_note(sadd.bb, Tried("seq_frame", "derived a write's sum_map delta")))),
+        False => rw_plan(bb, found.reads, RWPlan([], None)).bind(λ plan =>
+            bb_add_hints(bb, plan.hints).bind(λ hadd => match hadd.changed {
+                True => pure(SAdded(bb_add_note(hadd.bb, Tried("seq_frame", "decided a select-after-store key")))),
+                False => match plan.test {
+                    None => pure(SUnchanged),
+                    Some(test) => rw_eager_split(bb, test),
+                },
+            })),
+    }))))
+}
+
+// The registered pairs' step: sum deltas and decided keys as hints, else a
+// split on the first undecided key.
+fn rw_step(rules: List<FrameRule>, present: List<Nat>, bb: Blackboard, g: GoalInfo) → Tac<SolverStep> {
+    rw_pairs(rules, present, []).bind(λ ps => lookup_opt("List::sum_map").bind(λ osum => {
+        let sum_id = match osum { Some(sg) => sg.id, None => 0 };
+        let sum_present = match osum { Some(sg) => bb_nat_in(present, sg.id), None => False };
+        (match sum_present { True => sum_rules(rules, present, []), False => pure([]) }).bind(λ srs =>
+            match ps {
+                Nil => match srs { Nil => pure(SUnchanged), Cons(_, _) => rw_found_step(ps, srs, sum_id, bb, g) },
+                Cons(_, _) => rw_found_step(ps, srs, sum_id, bb, g),
+            })
+    }))
 }
 
 fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
@@ -577,7 +909,10 @@ fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
                                         }),
                                     }))),
                             },
-                        })),
+                        })).bind(λ st => match st {
+                            SUnchanged => rw_step(rules, present, added.bb, g),
+                            _ => pure(st),
+                        }),
                     })),
             })))))
 }

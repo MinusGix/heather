@@ -1563,7 +1563,7 @@ impl Parser {
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: true,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
             name: format!("{}::pos", d.name),
@@ -2002,7 +2002,7 @@ impl Parser {
         // nothing that used to parse. The modifier keywords are matched first.
         // `laid record T { … }`: a `record` takes a prefix too (§3.5).
         if let TokKind::Ident(w) = self.peek()
-            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface")
+            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface" | "spec")
             && (matches!(self.nth(1), TokKind::LParen)
                 || matches!(self.nth(1), TokKind::Ident(k) if DECL_WORDS.contains(&k.as_str()) || PREFIXED_TYPE_WORDS.contains(&k.as_str()))
                 // `a b fn f`: two prefixes, read as one so it is refused as such.
@@ -2078,7 +2078,7 @@ impl Parser {
             ));
         }
         if let TokKind::Ident(w) = self.peek()
-            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface")
+            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface" | "spec")
         {
             let w = w.clone();
             return self.err(&format!(
@@ -2103,6 +2103,16 @@ impl Parser {
                 span: start.join(decl.span),
             });
         }
+        // `runtime spec fn` asks for code from a function that says it is
+        // never run (docs/language/spec-functions-design.md §1).
+        if decl.is_spec && name == "runtime" {
+            return Err(ParseError {
+                msg: "`runtime` compiles a function and `spec` says it is never compiled: \
+                      drop one (docs/language/spec-functions-design.md §1)"
+                    .into(),
+                span: start.join(decl.span),
+            });
+        }
         let span = start.join(decl.span);
         Ok(Item::Prefixed(PrefixedItem { generator, decl, span }))
     }
@@ -2114,7 +2124,7 @@ impl Parser {
         let start = self.peek_span();
         self.bump(); // `class`
         let (name, _) = self.ident("class name")?;
-        let (params, kinds) = self.class_tyvar_list()?;
+        let (params, kinds, outs) = self.class_tyvar_list()?;
         // `class Monoid<A>(op: A -> A -> A)` — the index list, in the position
         // and with the grammar a `record` head already has
         // (docs/language/classes/operation-indexed-classes-design.md §2.1: there is no second
@@ -2138,8 +2148,30 @@ impl Parser {
         }
         self.expect(&TokKind::LBrace, "`{` (field list)")?;
         let mut fields = Vec::new();
+        let mut spec_fields = Vec::new();
         while !matches!(self.peek(), TokKind::RBrace) {
-            let f = self.field()?;
+            // `spec view: A → V` or `spec fn view(self a: A) → V` — a
+            // specification-only method (docs/language/spec-functions-design.md
+            // §2). The `fn` spelling is the field `view: (a: A) → V`.
+            let f = if self.at_kw("spec") && matches!(self.nth(1), TokKind::Ident(_)) {
+                self.bump();
+                let f = if self.at_kw("fn") && matches!(self.nth(1), TokKind::Ident(_)) {
+                    self.method_field()?
+                } else {
+                    self.field()?
+                };
+                if let Some(n) = &f.name {
+                    spec_fields.push(n.clone());
+                }
+                f
+            } else if self.at_kw("fn") && matches!(self.nth(1), TokKind::Ident(_)) {
+                return self.err(
+                    "a class field is `name: T`; `fn name(…) → T` is its spelling only \
+                     under `spec` (docs/language/spec-functions-design.md §2)",
+                );
+            } else {
+                self.field()?
+            };
             if f.name.is_none() {
                 return Err(ParseError {
                     msg: "a class field needs a name (`unit: A`): the name is what an \
@@ -2155,7 +2187,26 @@ impl Parser {
             self.bump();
         }
         let end = self.expect(&TokKind::RBrace, "`}` (field list)")?;
-        Ok(ClassDecl { name, params, kinds, valparams, extends, fields, span: start.join(end) })
+        Ok(ClassDecl { name, params, kinds, outs, valparams, extends, fields, spec_fields, span: start.join(end) })
+    }
+
+    /// `fn view(self a: A, b: B) → V` in a class body: the field
+    /// `view: (a: A) → (b: B) → V`. A `self` mark is accepted and has nothing
+    /// to mark — a class method is called through its class either way.
+    fn method_field(&mut self) -> R<FieldDecl> {
+        let start = self.bump().span; // `fn`
+        let (name, _) = self.binder_ident("method name")?;
+        let params = self.param_list(Vec::new())?;
+        self.expect(&TokKind::Arrow, "`→` and the method's result type")?;
+        let mut ty = self.ty()?;
+        let span = start.join(ty.span);
+        for p in params.into_iter().rev() {
+            ty = Ty {
+                kind: TyKind::Fn { binder: Some(p.name), implicit: p.implicit, dom: Box::new(p.ty), cod: Box::new(ty) },
+                span,
+            };
+        }
+        Ok(FieldDecl { name: Some(name), ty, default: None, span })
     }
 
     /// A class head's `<A, M: Type → Type>`: [`Self::tyvar_list`] plus an
@@ -2163,12 +2214,25 @@ impl Parser {
     /// kind is any type — what makes it a type constructor is the
     /// elaborator's check — so the grammar is a parameter's own
     /// `name: T`, and an unannotated name keeps meaning a type.
-    fn class_tyvar_list(&mut self) -> R<(Vec<String>, Vec<Option<Ty>>)> {
+    ///
+    /// A parameter may be marked **`out`** (`class Lookup<C, out K, out V>`,
+    /// issues/class-out-parameters.md): `out` is contextual, a marker only
+    /// when another name follows it, so a parameter *named* `out` still
+    /// parses.
+    #[allow(clippy::type_complexity)]
+    fn class_tyvar_list(&mut self) -> R<(Vec<String>, Vec<Option<Ty>>, Vec<bool>)> {
         let mut params = Vec::new();
         let mut kinds = Vec::new();
+        let mut outs = Vec::new();
         if matches!(self.peek(), TokKind::Lt) {
             self.bump();
             loop {
+                let out = self.at_kw("out")
+                    && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(TokKind::Ident(_)));
+                if out {
+                    self.bump();
+                }
+                outs.push(out);
                 params.push(self.binder_ident("type parameter name")?.0);
                 kinds.push(if matches!(self.peek(), TokKind::Colon) {
                     self.bump();
@@ -2183,7 +2247,7 @@ impl Parser {
             }
             self.expect(&TokKind::Gt, "`>` to close the type parameters")?;
         }
-        Ok((params, kinds))
+        Ok((params, kinds, outs))
     }
 
     /// `Monoid<A>` — a class applied to its arguments. The brackets are
@@ -2458,12 +2522,16 @@ impl Parser {
         // One token decides the body form (docs/language/classes/traits-layer1-design.md §1):
         // a member is a declaration, a literal field is an assignment, and one
         // brace never holds both.
-        let is_block =
-            self.at_kw("fn") || self.at_kw("theorem") || self.at_kw("meta");
+        // `spec fn` opens a block too: only a member declaration starts so.
+        let at_member = |p: &Self| {
+            p.at_kw("fn") || p.at_kw("theorem") || p.at_kw("meta")
+                || (p.at_kw("spec") && matches!(p.nth(1), TokKind::Ident(k) if k == "fn"))
+        };
+        let is_block = at_member(self);
         let body = if is_block {
             let mut members = Vec::new();
             while !matches!(self.peek(), TokKind::RBrace) {
-                if !(self.at_kw("fn") || self.at_kw("theorem") || self.at_kw("meta")) {
+                if !at_member(self) {
                     return self.err(
                         "an instance body is either a block of `fn`/`theorem` members or a \
                          list of `field := expr`, never both \
@@ -2859,7 +2927,16 @@ impl Parser {
         // still writes it in the angle brackets (`R<Omega, Nat>(…)`): the
         // elaborator reads angle arguments past the type parameters as these
         // leading values (issues/record-universe-parameters.md).
-        let (named, kinds) = self.class_tyvar_list()?;
+        let (named, kinds, outs) = self.class_tyvar_list()?;
+        if outs.iter().any(|&o| o) {
+            return Err(ParseError {
+                msg: "`out` marks a *class* parameter determined by the others \
+                      (issues/class-out-parameters.md); a record's parameters have no \
+                      instances to determine them"
+                    .into(),
+                span: name_span,
+            });
+        }
         let mut params = Vec::new();
         let mut valparams = Vec::new();
         for (p, kind) in named.into_iter().zip(kinds) {
@@ -3054,7 +3131,7 @@ impl Parser {
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: true,
-                is_interface: false, partial: None,
+                is_interface: false, is_spec: false, partial: None,
             value: false,
                 elaborates: None,
                 name: format!("{name}::{field}_positive"),
@@ -3705,6 +3782,39 @@ impl Parser {
     fn decl(&mut self) -> R<Decl> {
         let propagation_start = self.propagation_count;
         let start = self.peek_span();
+        // `spec fn` / `spec def` — a specification-only function
+        // (docs/language/spec-functions-design.md §1). Contextual: only the
+        // word directly before `fn`, `def` or `interface fn` is the modifier.
+        // A theorem or an axiom is never computed, so `spec` on one says
+        // nothing; a `meta fn` runs in the elaborator, never in a program.
+        if self.at_kw("spec") {
+            match self.nth(1) {
+                TokKind::Ident(k) if k == "fn" || k == "def" || k == "interface" => {
+                    self.bump();
+                    let mut d = self.decl()?;
+                    if d.is_spec {
+                        return Err(ParseError { msg: "`spec` is written once".into(), span: d.span });
+                    }
+                    d.is_spec = true;
+                    d.span = start.join(d.span);
+                    return Ok(d);
+                }
+                TokKind::Ident(k) if matches!(k.as_str(), "theorem" | "axiom" | "evidence" | "meta" | "partial" | "spec") => {
+                    let k = k.clone();
+                    return self.err(&format!(
+                        "`spec` marks a `fn` or a `def`, not `{k}`: {} \
+                         (docs/language/spec-functions-design.md §1)",
+                        match k.as_str() {
+                            "theorem" | "axiom" | "evidence" => "a proof is erased from every program already, so there is nothing to keep out of one",
+                            "meta" => "a `meta fn` runs in the elaborator and never reaches a program",
+                            "partial" => "a `partial fn` is a computation by construction; write the specification as a total `spec fn`",
+                            _ => "`spec` is written once",
+                        }
+                    ));
+                }
+                _ => {}
+            }
+        }
         // `meta fn` — a layer-m declaration (docs/metaprogramming/in-language-map-design.md
         // §3). Only `fn`: a theorem is an opaque Ψ-global, and meta
         // definitions never reach Ψ, so `meta theorem` has no meaning.
@@ -4008,7 +4118,7 @@ impl Parser {
         crate::imperative::reject_residue(&body)?;
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         let span = start.join(body.span);
-        Ok(Decl { kind, is_meta, is_evidence, is_interface, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
+        Ok(Decl { kind, is_meta, is_evidence, is_interface, is_spec: false, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
     }
 
     /// `&{p1, p2}` or `&` before a `fn`'s result type, or a return tuple's
@@ -4191,7 +4301,7 @@ impl Parser {
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: true,
             elaborates: None,
             name,
@@ -9843,6 +9953,26 @@ mod tests {
     }
 
     #[test]
+    fn out_marks_a_class_parameter_only_when_a_name_follows() {
+        // issues/class-out-parameters.md: `out` is contextual. Before another
+        // name it marks that parameter; alone it is a parameter named `out`.
+        let f = parse_file(
+            "class Lookup<C, out K, out V> { at: C -> K -> V }
+             class Plain<C, out> { f: C -> out }",
+        )
+        .unwrap();
+        let Item::Class(c) = &f.items[0] else { panic!("expected a class") };
+        assert_eq!(c.params, ["C", "K", "V"]);
+        assert_eq!(c.outs, [false, true, true]);
+        let Item::Class(c) = &f.items[1] else { panic!("expected a class") };
+        assert_eq!(c.params, ["C", "out"]);
+        assert_eq!(c.outs, [false, false]);
+        // A record has no instances to determine a parameter.
+        let e = parse_file("record R<A, out B> { a: A }").unwrap_err();
+        assert!(e.msg.contains("`out` marks a *class* parameter"), "{}", e.msg);
+    }
+
+    #[test]
     fn as_attaches_a_body_spelling_to_a_declaring_binder() {
         // A class head's index parameter, and a `fn`'s value parameter. In
         // both the *name* is untouched — that is the whole design: the
@@ -11707,6 +11837,75 @@ mod tests {
     }
 
     #[test]
+    fn spec_marks_a_fn_a_def_and_an_interface_fn() {
+        let items = parse_file(
+            "spec fn view(x: Nat) -> Nat { x }\n\
+             spec def cap: Nat = 3;\n\
+             spec interface fn shown(x: Nat) -> Nat { x }\n\
+             fn plain(x: Nat) -> Nat { x }\n\
+             fn spec(x: Nat) -> Nat { x }",
+        )
+        .unwrap()
+        .items;
+        let flags: Vec<_> = items.into_iter().map(|i| {
+            let d = i.into_decl();
+            (d.name, d.is_spec, d.value, d.is_interface)
+        }).collect();
+        assert_eq!(flags, vec![
+            ("view".into(), true, false, false),
+            ("cap".into(), true, true, false),
+            ("shown".into(), true, false, true),
+            ("plain".into(), false, false, false),
+            // `spec` is contextual: a function may still be named so.
+            ("spec".into(), false, false, false),
+        ]);
+    }
+
+    #[test]
+    fn spec_refuses_what_is_never_compiled_or_is_compiled_by_force() {
+        for (src, want) in [
+            ("spec theorem t(): True { trivial }", "not `theorem`"),
+            ("spec axiom a: True;", "not `axiom`"),
+            ("spec evidence theorem t(): True { trivial }", "not `evidence`"),
+            ("spec meta fn m() -> Nat { 0 }", "not `meta`"),
+            ("spec spec fn f() -> Nat { 0 }", "written once"),
+            ("runtime spec fn f(x: u64) -> u64 { x }", "`runtime` compiles a function and `spec`"),
+        ] {
+            let e = parse_file(src).unwrap_err();
+            assert!(e.msg.contains(want), "{src}: {}", e.msg);
+        }
+    }
+
+    #[test]
+    fn a_class_spec_method_is_a_field_marked_spec() {
+        let items = parse_file(
+            "class View<A, out V> { spec fn view(self a: A, n: Nat) -> V, spec size: A -> Nat, tag: A -> Nat }",
+        )
+        .unwrap()
+        .items;
+        let Item::Class(c) = &items[0] else { panic!("{:?}", items[0]) };
+        assert_eq!(c.spec_fields, vec!["view".to_string(), "size".to_string()]);
+        let names: Vec<_> = c.fields.iter().map(|f| f.name.clone().unwrap()).collect();
+        assert_eq!(names, vec!["view", "size", "tag"]);
+        // `fn view(self a: A, n: Nat) -> V` is the field `view: (a: A) -> (n: Nat) -> V`.
+        let TyKind::Fn { binder: Some(a), cod, .. } = &c.fields[0].ty.kind else { panic!("{:?}", c.fields[0].ty) };
+        assert_eq!(a, "a");
+        assert!(matches!(&cod.kind, TyKind::Fn { binder: Some(n), .. } if n == "n"), "{cod:?}");
+        let e = parse_file("class C<A> { fn f(a: A) -> A }").unwrap_err();
+        assert!(e.msg.contains("only under `spec`"), "{}", e.msg);
+    }
+
+    #[test]
+    fn an_instance_block_may_open_with_a_spec_member() {
+        let items = parse_file("instance View<Nat, Nat> { spec fn view(a: Nat) -> Nat { a } fn tag(a: Nat) -> Nat { a } }")
+            .unwrap()
+            .items;
+        let Item::Instance(i) = &items[0] else { panic!("{:?}", items[0]) };
+        let InstanceBody::Block(ms) = &i.body else { panic!("{:?}", i.body) };
+        assert_eq!(ms.iter().map(|m| (m.name.as_str(), m.is_spec)).collect::<Vec<_>>(), vec![("view", true), ("tag", false)]);
+    }
+
+    #[test]
     fn a_member_pos_result_declares_the_members_fact() {
         let items = parse_file("fn Nat::twice(self n: Nat) -> Pos<Nat> { n + n + 1 }").unwrap().items;
         let fact = items.into_iter().nth(1).unwrap().into_decl();
@@ -11816,7 +12015,7 @@ mod tests {
 
 /// The words a declaration (or its modifier) starts with: what may follow a
 /// prefix generator's name ([`Parser::prefixed`]).
-const DECL_WORDS: &[&str] = &["fn", "theorem", "def", "meta", "evidence", "axiom", "interface"];
+const DECL_WORDS: &[&str] = &["fn", "theorem", "def", "meta", "evidence", "axiom", "interface", "spec"];
 /// The type declarations a name may stand before: `record` takes a prefix
 /// generator, and the others are named so that one before them is refused
 /// as a prefix and not as "expected `fn`".

@@ -82,7 +82,7 @@ fn Gpr::eq_dec(self a: Gpr, b: Gpr) → a = b ∨ ¬(a = b) {
     }
 }
 
-instance DecEq<Gpr> { eq_dec := Gpr::eq_dec }
+instance DecEq<Gpr> { eq_dec := Gpr::eq_dec, eq_bit := Gpr::same, eq_reflects := Gpr::same_reflects }
 
 // The register file: a word per register. It is data, so a register file is
 // its sixteen words whatever writes built it: two writes of one register are

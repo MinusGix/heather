@@ -56,6 +56,7 @@ import rt_io;
 import rt_io_lower;
 import rt_io_loop;
 import rt_reflect;
+import word_repr;
 import rt_io_reflect;
 import rt_io_reflect_loop;
 import rt_io_bridge;
@@ -404,8 +405,8 @@ fn runtime_program(name: String, f: GlobalRef) → Tac<List<Decl>> {
 
 // `runtime fn f`: a program when `f` takes the world first, otherwise as
 // `runtime` reads it.
-fn runtime(name: String) → Tac<List<Decl>> {
+fn runtime(name: String, words: List<WordReprEntry> := registered(WordReprEntry)) → Tac<List<Decl>> {
     let f <- runtime_ref(name);
     let io <- program_takes_io(f);
-    match io { True => runtime_program(name, f), False => runtime::runtime(name) }
+    match io { True => runtime_program(name, f), False => runtime::runtime(name, words := words) }
 }

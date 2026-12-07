@@ -27,7 +27,8 @@ use crate::application::ParamMeta;
 use crate::names::qkey;
 use crate::resolve::DerivedInst;
 use crate::{ElabError, Elaborator, R, err};
-use crate::dispatch::Carriers;
+use crate::dispatch::{Carriers, Dictionaries};
+use crate::app_unify::AppUnify;
 use crate::declarations::Declarations;
 use crate::module_delta::DeltasMut;
 use crate::declarations::DeclarationsMut;
@@ -48,6 +49,12 @@ pub(crate) struct ClassInfo {
     /// [`Self::valparams`]; [`Classes::kinded_class_ty`] moves a written
     /// head's argument there.
     pub kinds: Vec<Option<Ty>>,
+    /// Parallel to [`Self::params`]: the parameters written **`out`**
+    /// (`class Lookup<C, out K, out V>`, issues/class-out-parameters.md),
+    /// determined by the others as a functional dependency. Instance search
+    /// at a goal whose only unsolved arguments are `out` ones reads them off
+    /// the one instance its inputs select ([`Self::inputs`]).
+    pub outs: Vec<bool>,
     /// `class Monoid<A>(op: A -> A -> A)` — the declared **value indices**
     /// (docs/language/classes/operation-indexed-classes-design.md §3), types written in terms
     /// of `params`. Empty for an unindexed class. Their names are what a
@@ -65,6 +72,10 @@ pub(crate) struct ClassInfo {
     /// the class's own fields. Used to phrase the collision diagnostic and to
     /// decide which ancestor an inherited field is filled from.
     pub owner: Vec<Option<String>>,
+    /// The fields written `spec` (docs/language/spec-functions-design.md
+    /// §2), this class's own and those its untagged parents flatten in. An
+    /// instance's block member filling one is a `spec fn`.
+    pub spec_fields: Vec<String>,
 }
 
 impl ClassInfo {
@@ -74,6 +85,24 @@ impl ClassInfo {
     /// the expected type, as an indexed class's does.
     pub(crate) fn is_kinded(&self) -> bool {
         self.kinds.iter().any(Option::is_some)
+    }
+
+    /// Does the class mark any parameter `out`?
+    pub(crate) fn has_outs(&self) -> bool {
+        self.outs.iter().any(|&o| o)
+    }
+
+    /// Is parameter `i` an **input** — not written `out`?
+    pub(crate) fn is_input(&self, i: usize) -> bool {
+        !self.outs.get(i).copied().unwrap_or(false)
+    }
+
+    /// Is the carrier, parameter 0, the class's only input, with every
+    /// other parameter `out`? Such a class dispatches on its receiver as a
+    /// one-parameter class does (docs/language/classes/traits-receiver-dispatch-design.md
+    /// §2.1, amended for `out` parameters).
+    pub(crate) fn carrier_is_only_input(&self) -> bool {
+        self.params.len() > 1 && (1..self.params.len()).all(|i| !self.is_input(i))
     }
 }
 
@@ -1743,11 +1772,41 @@ impl ClassesMut<'_> {
                 return err(format!("duplicate type parameter `{p}`"), d.span);
             }
         }
+        // `out` parameters (issues/class-out-parameters.md). The carrier is
+        // what an instance is keyed on and what receiver dispatch reads, so it
+        // is always an input; and an `out` slot is read off an instance's
+        // conclusion by unification, which a kinded or indexed class's slots
+        // are not (their arguments sit in the record's value parameters).
+        if d.outs.iter().any(|&o| o) {
+            if d.outs.first() == Some(&true) {
+                return err(
+                    format!(
+                        "`{}`'s first parameter `{}` cannot be `out`: the carrier is what \
+                         an instance is keyed on and what determines the `out` parameters, \
+                         so it is always an input",
+                        d.name, d.params[0]
+                    ),
+                    d.span,
+                );
+            }
+            if d.kinds.iter().any(Option::is_some) || !d.valparams.is_empty() {
+                return err(
+                    format!(
+                        "`{}` takes a type constructor or a value index, and `out` parameters \
+                         are supported only on a class of plain type parameters \
+                         (issues/class-out-parameters.md)",
+                        d.name
+                    ),
+                    d.span,
+                );
+            }
+        }
         // Untagged parents flatten as before. A tagged parent is instead one
         // dictionary-valued field, which lets one class occur at distinct
         // operation fibers without collapsing either structure.
         let mut fields: Vec<FieldDecl> = Vec::new();
         let mut owner: Vec<Option<String>> = Vec::new();
+        let mut spec_fields: Vec<String> = d.spec_fields.clone();
         let mut ancestors: Vec<ClassRef> = Vec::new();
         // `direct` runs parallel to `ancestors`: whether the entry is one of
         // this class's own written parents rather than something one of them
@@ -1931,6 +1990,11 @@ impl ClassesMut<'_> {
                 continue;
             }
             let pnames: Vec<String> = pinfo.fields.iter().map(|f| f.name.clone().unwrap_or_default()).collect();
+            for n in &pinfo.spec_fields {
+                if !spec_fields.contains(n) {
+                    spec_fields.push(n.clone());
+                }
+            }
             for (k, (f, o)) in pinfo.fields.iter().zip(pinfo.owner.iter()).enumerate() {
                 let from = o.clone().unwrap_or_else(|| pinfo.name.clone());
                 let name = f.name.clone().unwrap_or_default();
@@ -2048,10 +2112,12 @@ impl ClassesMut<'_> {
             name: d.name.clone(),
             params: d.params.clone(),
             kinds,
+            outs: if d.outs.len() == d.params.len() { d.outs.clone() } else { vec![false; d.params.len()] },
             valparams: d.valparams.clone(),
             fields,
             ancestors,
             owner,
+            spec_fields,
         };
         let key = qkey(self.names.module(), &d.name);
         DeltasMut(self).semantic_commit_class(key, info);
@@ -2850,9 +2916,11 @@ impl ClassesMut<'_> {
                     name: name.clone(),
                     params: cparams.clone(),
                     kinds: vec![None; cparams.len()],
+                    outs: vec![false; cparams.len()],
                     valparams,
                     extends,
                     fields: Vec::new(),
+                    spec_fields: Vec::new(),
                     span,
                 })?,
             }
@@ -3566,7 +3634,7 @@ impl ClassesMut<'_> {
                      instance is keyed on its class and its **resolved** carrier, so this \
                      is the same carrier declaration and not merely the same written name \
                      — refused rather than silently overwritten \
-                     (docs/elaborator/instance-resolved-key-design.md §3)",
+                     (docs/elaborator/instance-resolved-key-design.md §3){}",
                     head_key,
                     class_key,
                     if index.is_empty() {
@@ -3575,11 +3643,22 @@ impl ClassesMut<'_> {
                         format!(" at the index `{index}`")
                     },
                     prev.global,
-                    prev.written
+                    prev.written,
+                    if class.has_outs() {
+                        format!(
+                            ". `{}`'s `out` parameters are determined by its inputs, so one \
+                             carrier has one instance whatever its `out` arguments \
+                             (issues/class-out-parameters.md)",
+                            class.name
+                        )
+                    } else {
+                        String::new()
+                    }
                 ),
                 d.class.span,
             );
         }
+        Classes(self).check_out_coherence(d, &class, &head_key)?;
         if let Some(prev) = self.traits.generic_index_overlap(&class_key, &head_key, &index) {
             return err(
                 format!(
@@ -3658,7 +3737,11 @@ impl ClassesMut<'_> {
                     kind: m.kind,
                     is_meta: m.is_meta,
                     is_evidence: m.is_evidence,
-                    is_interface: m.is_interface, partial: None,
+                    is_interface: m.is_interface,
+                    // A member filling a `spec` field is specification-only
+                    // whether or not it says so (docs/language/spec-functions-design.md §2).
+                    is_spec: m.is_spec || class.spec_fields.contains(&m.name),
+                    partial: None,
                     value: m.value,
                     elaborates: m.elaborates.clone(),
                     name: full,
@@ -4479,6 +4562,114 @@ impl Classes<'_> {
         })
     }
 
+    /// **Coherence** of an instance against the `out` parameters its class
+    /// and its ancestors declare (issues/class-out-parameters.md). An `out`
+    /// parameter is a function of the inputs, so:
+    ///
+    /// 1. *Coverage*: every instance type parameter an `out` argument
+    ///    mentions is mentioned by an input argument — otherwise the inputs
+    ///    leave it open, and the instance answers one input at many outputs
+    ///    (`instance<A, K> Get<Box<A>, K, A>`).
+    /// 2. *Agreement through `extends`*: an ancestor with `out` parameters
+    ///    that already has an instance at this carrier must be answered there
+    ///    at the same `out` arguments this instance implies for it — a
+    ///    `Get2<Box<A>, Bool, A>` beside `Get<Box<A>, Nat, A>` would give the
+    ///    goal `Get<Box<A>, ?K, ?V>` two answers, one by upcast.
+    ///
+    /// Two instances of the class itself at one input are already the
+    /// duplicate the registry key refuses: the carrier is an input
+    /// (`elab_class` refuses `out` on it) and the key is its head.
+    pub(crate) fn check_out_coherence(&self, d: &InstanceDecl, class: &ClassInfo, head_key: &str) -> R<()> {
+        if class.has_outs() {
+            for tv in &d.tyvars {
+                let mentioned = |input: bool| {
+                    d.class.args.iter().enumerate().any(|(i, a)| class.is_input(i) == input && ty_mentions(a, &tv.name))
+                };
+                if mentioned(false) && !mentioned(true) {
+                    let outs: Vec<&str> = class
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !class.is_input(*i))
+                        .map(|(_, p)| p.as_str())
+                        .collect();
+                    return err(
+                        format!(
+                            "`instance {}` leaves its type parameter `{}` to an `out` argument \
+                             alone: `{}`'s {} determined by its other parameters, so every \
+                             variable an `out` argument mentions must occur in an input \
+                             argument (issues/class-out-parameters.md)",
+                            class_ref_written(&d.class),
+                            tv.name,
+                            class.name,
+                            if outs.len() == 1 {
+                                format!("`{}` is `out`, i.e.", outs[0])
+                            } else {
+                                format!("`{}` are `out`, i.e.", outs.join("`, `"))
+                            }
+                        ),
+                        d.class.span,
+                    );
+                }
+            }
+        }
+        let mut cx: Option<crate::Cx> = None;
+        for a in &class.ancestors {
+            let Some(akey) = self.key_of(&a.name) else { continue };
+            let Some(ainfo) = self.traits.class(&akey).cloned() else { continue };
+            if !ainfo.has_outs() || !ainfo.valparams.is_empty() || ainfo.is_kinded() || !a.path.is_empty() {
+                continue;
+            }
+            let Some(prev) = self.traits.instance(&instance_key(&akey, head_key, "")).cloned() else {
+                continue;
+            };
+            let Some(aind) = self.types.inductive(&akey).cloned() else { continue };
+            if cx.is_none() {
+                cx = Some(Declarations(self).instance_head_cx(d)?);
+            }
+            let cx = cx.as_ref().expect("set above");
+            let written = ancestor_args_at(class, &d.class.args, &d.class.index, a);
+            let mut args = Vec::with_capacity(written.len());
+            for t in &written {
+                args.push(self.elab_ty(cx, t)?);
+            }
+            let (implied, ilvl) = self.lower_instance(cx, &aind, &args, &[], d.class.span)?;
+            let partial: Vec<_> = args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| ainfo.is_input(i).then(|| a.clone()))
+                .collect();
+            let Some((partial, m, _)) = Dictionaries(self).partial_class_goal(cx, &aind, &partial, d.class.span) else {
+                continue;
+            };
+            let unsolved = vec![crate::Sol::Unsolved; m as usize];
+            let Some(answer) = AppUnify(self).conclusion_against_partial(cx, &prev.global, &partial, m, &unsolved, d.class.span)
+            else {
+                continue;
+            };
+            if !self.conv_types(cx, &answer, &implied, &ilvl) {
+                let shown: Vec<String> = written.iter().map(render_ty).collect();
+                return err(
+                    format!(
+                        "`instance {}` is also an instance of `{}<{}>` through `extends`, but \
+                         `{}` already answers `{}` at this carrier as `{}`: `{}`'s `out` \
+                         parameters are determined by its inputs, so the two would give one \
+                         goal two answers (issues/class-out-parameters.md)",
+                        class_ref_written(&d.class),
+                        ainfo.name,
+                        shown.join(", "),
+                        prev.global,
+                        ainfo.name,
+                        prev.written,
+                        ainfo.name,
+                    ),
+                    d.class.span,
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Structural decrease of the `requires` subgoals against the instance
     /// head (docs/language/classes/traits-layer2-design.md §6, record §6.3): Paterson's
     /// condition, checked at the declaration over the *written* types.
@@ -4567,7 +4758,7 @@ impl ClassesMut<'_> {
             kind,
             is_meta: false,
             is_evidence: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
             name: name.to_string(),

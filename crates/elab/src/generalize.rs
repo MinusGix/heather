@@ -675,7 +675,14 @@ impl Generalize<'_> {
             return Vec::new();
         }
         let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrutinee.clone()) };
+        // A field a record's dependent tail already rebinds in every arm
+        // (`matching::DependentTail`) is that binder there, not the alias.
         let mut seen: Vec<&str> = Vec::new();
+        if crate::matching::tail_wrapped(arms) {
+            if let ExprKind::Lam { binders, .. } = &arms[0].body.kind {
+                seen.extend(binders.iter().map(|b| b.name.as_str()));
+            }
+        }
         let mut out = Vec::new();
         for alias in cx.aliases.iter().rev() {
             let name = alias.name.as_str();

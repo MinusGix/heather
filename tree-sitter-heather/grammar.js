@@ -126,6 +126,8 @@ module.exports = grammar({
     function_declaration: $ => seq(
       // `partial fn`, `partial(E) fn`: a function that may not return
       // (docs/language/partial-functions-design.md §4).
+      // `spec fn`: specification-only (docs/language/spec-functions-design.md).
+      optional('spec'),
       optional(choice('meta', 'interface', seq('partial', optional(seq('(', field('events', $._head_expression), ')'))))),
       'fn', field('name', $._qualified_name),
       optional($.type_parameters), optional($.requires_clause),
@@ -228,7 +230,7 @@ module.exports = grammar({
     // (docs/metaprogramming/value-definitions-design.md §2). The annotation stops at `=`, as
     // a `let`'s does.
     value_declaration: $ => seq(
-      'def', field('name', $._qualified_name), optional($.type_parameters),
+      optional('spec'), 'def', field('name', $._qualified_name), optional($.type_parameters),
       optional(seq(':', field('type', $._annotation_type))), '=', field('value', $._expression), ';',
     ),
 
@@ -261,7 +263,10 @@ module.exports = grammar({
     ),
 
     type_parameters: $ => seq('<', commaSep1($.type_parameter), '>'),
+    // `out K`: a class parameter determined by the others
+    // (issues/class-out-parameters.md). Contextual in the Rust parser.
     type_parameter: $ => seq(
+      optional(field('mode', 'out')),
       field('name', $.identifier),
       optional(seq(':', commaSep1($._expression, '+'))),
     ),
@@ -335,9 +340,16 @@ module.exports = grammar({
     // A constructor's fields may be unnamed: `TNode(TopTree, Nat, TopTree)`.
     field_parameters: $ => seq('(', commaSep(choice($.field, field('type', $._expression))), optional(','), ')'),
     field_list: $ => seq('{', commaSep($.field), optional(','), '}'),
-    field: $ => seq(
-      field('name', choice($.identifier, ...contextualWords($))), ':', field('type', $._expression),
-      optional(seq(':=', field('default', choice($.operator, $._expression)))),
+    field: $ => choice(
+      seq(
+        // `spec view: A → V`: a class's specification-only method.
+        optional('spec'),
+        field('name', choice($.identifier, ...contextualWords($))), ':', field('type', $._expression),
+        optional(seq(':=', field('default', choice($.operator, $._expression)))),
+      ),
+      // `spec fn view(self a: A) → V`: the same field, spelled as a method.
+      seq('spec', 'fn', field('name', $.identifier), field('parameters', $.parameter_list),
+        choice('->', '→'), field('type', $._expression)),
     ),
 
     instance_body: $ => seq('{', choice(

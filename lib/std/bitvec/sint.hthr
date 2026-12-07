@@ -18,8 +18,10 @@ import nat;
 import int;
 import algebra;
 import bitvec;
+import bitvec_signed;
 import bitvec_div;
 import derive;
+import word_repr;
 
 record SInt(n: Nat) { bits: BitVec(n) }
 
@@ -157,6 +159,37 @@ instance(n: Nat, a, b: SInt(n)) Decide<a = b> {
         λ e same => BitVec::ne_of_eq_bit(n, a.bits, b.bits, e, SInt::bits_of_eq(n, a, b, same))),
 }
 
+theorem SInt::eq_of_eq_bit(n: Nat, a, b: SInt(n), h: a.eq_bit(b) = True): a = b {
+    SInt::eq_of_bits(n, a, b, BitVec::eq_of_eq_bit(n, a.bits, b.bits, h))
+}
+
+theorem SInt::ne_of_eq_bit(n: Nat, a, b: SInt(n), h: a.eq_bit(b) = False): a ≠ b {
+    λ eq => BitVec::ne_of_eq_bit(n, a.bits, b.bits, h, SInt::bits_of_eq(n, a, b, eq))
+}
+
+instance(n: Nat) DecEq<SInt(n)> {
+    eq_dec := SInt::eq_dec,
+    eq_bit := SInt::eq_bit,
+    eq_reflects := λ a b => And(λ e => SInt::eq_of_eq_bit(n, a, b, e), λ e => SInt::ne_of_eq_bit(n, a, b, e)),
+}
+
+theorem SInt::toInt_inj(n: Nat, a, b: SInt(n), h: a.toInt() = b.toInt()): a = b {
+    SInt::eq_of_bits(n, a, b, BitVec::toInt_inj(n, h))
+}
+
+theorem SInt::reflects_lt(k: Nat, a, b: SInt(k + 1)):
+    Reflects(a.toInt() < b.toInt(), a.lt_bit(b)) {
+    BitVec::reflects_signed_lt(k, a.bits, b.bits)
+}
+
+instance(k: Nat) Cmp<SInt(k + 1)> {
+    le := SInt::Le,
+    le_refl := λ x => Int::le_refl(x.toInt()),
+    le_dec := λ a b => BitVec::signed_le_dec(a.bits, b.bits),
+    le_bit := SInt::le_bit,
+    le_reflects := λ a b => BitVec::reflects_signed_le(k, a.bits, b.bits),
+}
+
 // ---------------------------------------------------------------------------
 // Laws, carried from the word's through `bits`.
 
@@ -202,11 +235,35 @@ theorem SInt::rem_nonpos(k: Nat, a, d: SInt(k + 1), negative: a.toInt() < OfNat(
 }
 
 // ---------------------------------------------------------------------------
+// Word representations (docs/native/storage-representation-design.md §2.1):
+// a signed integer is its bits, read back as signed; every word is one, so
+// nothing is lost. Registered at the machine widths, for `owned fn` and
+// `runtime fn` to find through `registered(WordReprEntry)`, and a field
+// of a `laid record` through `Stored::of_u64_repr_le(SInt::i64_repr())`.
+
+fn SInt::word_repr(n: Nat) → WordRepr<SInt(n)>(n) {
+    WordRepr(λ (x: SInt(n)) => x.as_unsigned(), λ (b: BitVec(n)) => b.as_signed(), λ x => SInt::as_signed_as_unsigned(n, x))
+}
+
+theorem SInt::word_repr_exact(n: Nat): SInt::word_repr(n).Exact() { λ b => SInt::as_unsigned_as_signed(n, b) }
+
+fn SInt::i8_repr() → WordRepr<SInt(8)>(8) { SInt::word_repr(8) }
+fn SInt::i16_repr() → WordRepr<SInt(16)>(16) { SInt::word_repr(16) }
+fn SInt::i32_repr() → WordRepr<SInt(32)>(32) { SInt::word_repr(32) }
+fn SInt::i64_repr() → WordRepr<SInt(64)>(64) { SInt::word_repr(64) }
+
+register def sint8_word_repr: WordReprEntry = WordReprEntry::of(SInt::i8_repr(), name_of(SInt), name_of(SInt::i8_repr));
+register def sint16_word_repr: WordReprEntry = WordReprEntry::of(SInt::i16_repr(), name_of(SInt), name_of(SInt::i16_repr));
+register def sint32_word_repr: WordReprEntry = WordReprEntry::of(SInt::i32_repr(), name_of(SInt), name_of(SInt::i32_repr));
+register def sint64_word_repr: WordReprEntry = WordReprEntry::of(SInt::i64_repr(), name_of(SInt), name_of(SInt::i64_repr));
+
+// ---------------------------------------------------------------------------
 // Machine representations (docs/native/datarepr-design.md, value-parameter specs):
 // a signed integer of a fixed width is held by its bits, `abs` reading them
-// as signed. `runtime fn` (docs/native/runtime-fn-setups-design.md §16.13) finds
-// these through the registry and passes an `i64` in the 64-bit word a `u64`
-// takes, its operations read through their definitions on the word.
+// as signed. Neither `owned fn` nor `runtime fn` reads these any more: both
+// hold an `i64` by `sint64_word_repr` above (Stage 2 of
+// docs/native/storage-representation-design.md). Kept, with the
+// `datarepr` machinery, until Stage 3 deletes it.
 datarepr I8 for SInt(8) { R := BitVec(8), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I16 for SInt(16) { R := BitVec(16), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I32 for SInt(32) { R := BitVec(32), abs := BitVec::as_signed, mk SInt := λ b => b }

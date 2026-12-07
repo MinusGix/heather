@@ -70,12 +70,6 @@ theorem rt_and(a, b: Bool, e: (a && b) = True): (a = True) ∧ (b = True) {
 // ---------------------------------------------------------------------------
 // Binding values to ids
 
-fn xkind(x: x86_64_call_contract::Value) → ValueKind { match x { Word(_) => WordKind, Ref(_) => RefKind } }
-
-fn kinds_v(xs: List<x86_64_call_contract::Value>) → List<ValueKind> { xs.map(λ (x: x86_64_call_contract::Value) => xkind(x)) }
-
-fn kinds_t(ts: List<Typed>) → List<ValueKind> { ts.map(λ (t: Typed) => t.kind) }
-
 fn rt_tail<A>(xs: List<A>) → List<A> { match xs { Nil => Nil, Cons(_, r) => r } }
 
 theorem rt_drop0<A>(xs: List<A>): xs.drop(0) = xs { match xs { Nil => refl, Cons(_, _) => refl } }
@@ -213,29 +207,6 @@ theorem read_append(l: Locals, ts1: List<Typed>): (xs1: List<x86_64_call_contrac
             trans(eq2(λ (a: Option<x86_64_call_contract::Value>) (b: Option<List<x86_64_call_contract::Value>>) =>
                     a.and_then(λ (y: x86_64_call_contract::Value) => b.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys)))), s1.proof.left, ih),
                 cong_fn(λ (y: List<x86_64_call_contract::Value>) => Some(y ++ xs2), ex))
-        },
-    }
-}
-
-theorem read_kind(l: Locals, id: Nat, kd: ValueKind, y: x86_64_call_contract::Value, e: l.read(Typed(id, kd)) = Some(y)): kd = xkind(y) {
-    (match kd as λ k2 => l.read(Typed(id, k2)) = Some(y) → k2 = xkind(y) {
-        WordKind => λ e2 => cong_fn(λ (z: x86_64_call_contract::Value) => xkind(z), Option::some_inj(x86_64_call_contract::Word(l.word(id)), y, e2)),
-        RefKind => λ e2 => {
-            let m = map_some(l.refs(id), λ (loc: Loc) => x86_64_call_contract::Ref(loc), y, e2);
-            cong_fn(λ (z: x86_64_call_contract::Value) => xkind(z), m.proof.right)
-        },
-    })(e)
-}
-
-theorem read_kinds(l: Locals, ts: List<Typed>): (xs: List<x86_64_call_contract::Value>) → read_values(ts, l) = Some(xs) → kinds_t(ts) = kinds_v(xs) {
-    match ts {
-        Nil => λ xs e => cong_fn(λ (y: List<x86_64_call_contract::Value>) => kinds_v(y), Option::some_inj(Nil, xs, e)),
-        Cons(t, tr) => λ xs e => {
-            let s1 = Option::and_then_some(l.read(t), λ (y: x86_64_call_contract::Value) => read_values(tr, l).and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys))), xs, e);
-            let s2 = Option::and_then_some(read_values(tr, l), λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(s1.witness, ys)), xs, s1.proof.right);
-            let ex: (Cons(s1.witness, s2.witness) = xs) = Option::some_inj(Cons(s1.witness, s2.witness), xs, s2.proof.right);
-            trans(eq2(λ (k: ValueKind) (ks: List<ValueKind>) => Cons(k, ks), read_kind(l, t.id, t.kind, s1.witness, s1.proof.left), read_kinds(l, tr, s2.witness, s2.proof.left)),
-                cong_fn(λ (y: List<x86_64_call_contract::Value>) => kinds_v(y), ex))
         },
     }
 }
@@ -888,17 +859,6 @@ theorem entry_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: 
 // ---------------------------------------------------------------------------
 // A straight routine
 
-record StraightPlaced(tys: Nat → Type, cx: PCx(tys), f: Func, r: Routine) {
-    placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True,
-    ps: Pair<List<PSlot>, Nat>,
-    many: PSlot::many(tys, cx.strs, f.sig.params, 0) = Some(ps),
-    rs: Ids,
-    fresh: PSlot::fresh_all(tys, cx.strs, f.sig.placed_codes(), ps.snd) = Some(rs),
-    o: BOut,
-    go: place_go(body_size(f.body) * body_size(f.body) + 1, f.body, tys, cx, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next) = Some(o),
-    is: r = Routine(PSlot::ids_of(ps.fst), o.code, rs.ids),
-}
-
 // `Func::place`, by its stages.
 fn place_fuel(f: Func) → Nat { body_size(f.body) * body_size(f.body) + 1 }
 
@@ -913,51 +873,32 @@ fn loop_rcodes(f: Func) → List<Shape> { match loop_kept(f) { Some(_) => Nil, N
 
 fn loop_answer(f: Func, op: Pair<List<PSlot>, Nat>, orr: Ids) → Option<List<Typed>> { match loop_kept(f) { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) } }
 
-fn loop_test(n: Nat) → bytes_level::Body { leaf([Compute(Const(64, n + 1, 1)), Compute(Equal(64, n + 2, n, n + 1))]) }
+fn loop_tail(f: Func) → Leave { TLoop(loop_kept(f).is_some()) }
 
-fn loop_tail(qs: Pair<List<PSlot>, Nat>, qr, nx: Ids) → Leave { TLoop(PSlot::ids_of(qs.fst), qr.ids, nx.ids, nx.next) }
+fn loop_outs(f: Func, op: Pair<List<PSlot>, Nat>, orr: Ids) → List<Typed> { match loop_kept(f) { Some(_) => PSlot::ids_of(op.fst), None => orr.ids } }
 
-fn loop_routine(ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>, qr, nx: Ids, op: Pair<List<PSlot>, Nat>, orr: Ids, res: List<Typed>, o: BOut) → Routine {
-    Routine(PSlot::ids_of(ps.fst),
-        bytes_level::Seq(leaf(zs), bytes_level::Loop(PSlot::ids_of(ps.fst) ++ zr.ids, PSlot::ids_of(qs.fst) ++ qr.ids, bytes_level::Seq(o.code, loop_test(nx.next)), nx.next + 2, nx.ids,
-            PSlot::ids_of(op.fst) ++ orr.ids)),
-        res)
+fn loop_routine(f: Func, ps, qs, op: Pair<List<PSlot>, Nat>, orr: Ids, res: List<Typed>, o: BOut) → Routine {
+    Routine(PSlot::ids_of(ps.fst), bytes_level::Seq(leaf(Nil), bytes_level::Loop(PSlot::ids_of(ps.fst), PSlot::ids_of(qs.fst), o.code, loop_outs(f, op, orr))), res)
 }
 
-fn loop_k7(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>, qr, nx: Ids, op: Pair<List<PSlot>, Nat>, orr: Ids) → Option<Routine> {
+fn loop_k3(tys: Nat → Type, cx: PCx(tys), f: Func, ps, qs, op: Pair<List<PSlot>, Nat>, orr: Ids) → Option<Routine> {
     match loop_answer(f, op, orr) {
         None => None,
-        Some(res) => place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(qs, qr, nx), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
-            loop_routine(ps, zr, zs, qs, qr, nx, op, orr, res, o)),
+        Some(res) => place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(f), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+            loop_routine(f, ps, qs, op, orr, res, o)),
     }
 }
 
-fn loop_k6(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>, qr, nx: Ids, op: Pair<List<PSlot>, Nat>) → Option<Routine> {
-    match PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) { None => None, Some(orr) => loop_k7(tys, cx, f, ps, zr, zs, qs, qr, nx, op, orr) }
+fn loop_k2(tys: Nat → Type, cx: PCx(tys), f: Func, ps, qs, op: Pair<List<PSlot>, Nat>) → Option<Routine> {
+    match PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) { None => None, Some(orr) => loop_k3(tys, cx, f, ps, qs, op, orr) }
 }
 
-fn loop_k5(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>, qr, nx: Ids) → Option<Routine> {
-    match PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3) { None => None, Some(op) => loop_k6(tys, cx, f, ps, zr, zs, qs, qr, nx, op) }
-}
-
-fn loop_k4(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>, qr: Ids) → Option<Routine> {
-    match PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) { None => None, Some(nx) => loop_k5(tys, cx, f, ps, zr, zs, qs, qr, nx) }
-}
-
-fn loop_k3(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>, qs: Pair<List<PSlot>, Nat>) → Option<Routine> {
-    match PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) { None => None, Some(qr) => loop_k4(tys, cx, f, ps, zr, zs, qs, qr) }
-}
-
-fn loop_k2(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids, zs: List<Instr>) → Option<Routine> {
-    match PSlot::many(tys, cx.strs, f.sig.params, zr.next) { None => None, Some(qs) => loop_k3(tys, cx, f, ps, zr, zs, qs) }
-}
-
-fn loop_k1(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, zr: Ids) → Option<Routine> {
-    match placement::zeros(zr.ids) { None => None, Some(zs) => loop_k2(tys, cx, f, ps, zr, zs) }
+fn loop_k1(tys: Nat → Type, cx: PCx(tys), f: Func, ps, qs: Pair<List<PSlot>, Nat>) → Option<Routine> {
+    match PSlot::many(tys, cx.strs, f.sig.params, qs.snd) { None => None, Some(op) => loop_k2(tys, cx, f, ps, qs, op) }
 }
 
 fn place_loop(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>) → Option<Routine> {
-    match PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) { None => None, Some(zr) => loop_k1(tys, cx, f, ps, zr) }
+    match PSlot::many(tys, cx.strs, f.sig.params, ps.snd) { None => None, Some(qs) => loop_k1(tys, cx, f, ps, qs) }
 }
 
 fn place_k3(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, rs: Ids) → Option<Routine> {
@@ -1063,8 +1004,8 @@ fn SimAll(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → B
     (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) → hi <= next → EnvAvoids(e, lo, hi) →
     ArgShape(tys, strs, sig, e) → (y, yld: Yld(tys)) → RetsSat(rp, b) → (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) →
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a, c2)) ∨
-            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2)) ∨
+        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a, c2, out.code, c.locals, next)) ∨
+            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2, out.code, c.locals, next)) ∨
                 YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))))
 }
 
@@ -1128,26 +1069,9 @@ theorem leave_in_ret(rs: Ids, n: Nat, asc: Ascend(rs.ids, n), rng: IdsRange(rs, 
         distinct := nascend_distinct(rs.ids.map(λ (x: Typed) => x.id), n, nascend_of(rs.ids, n, asc)))
 }
 
-// A loop's next state and flag: fresh, past the pass's parameters and results.
-theorem leave_in_loop(qs: Pair<List<PSlot>, Nat>, qr, nx: Ids, asc: Ascend(nx.ids, qr.next), rng: IdsRange(nx, qr.next)):
-    LeaveIn(TLoop(PSlot::ids_of(qs.fst), qr.ids, nx.ids, nx.next), qr.next, nx.next + 1)
-{
-    let g = rng.left;
-    LeaveIn(within := λ x m => match List::mem_append(nx.ids.map(λ (t: Typed) => t.id), [nx.next], x, m) {
-            Inl(m1) => {
-                let t = mem_map_id(nx.ids, x, m1);
-                let r = rng.right(t.witness, t.proof.left);
-                let e = t.proof.right;
-                let r1 = r.left;
-                let r2 = r.right;
-                ⟨omega(r1, e), omega(r2, e)⟩
-            },
-            Inr(m2) => match m2 { Inl(e) => ⟨omega(g, e), omega(e)⟩, Inr(f) => false_elim(f) },
-        },
-        distinct := nascend_distinct(nx.ids.map(λ (t: Typed) => t.id) ++ [nx.next], qr.next,
-            nascend_append(nx.ids.map(λ (t: Typed) => t.id), qr.next, nascend_of(nx.ids, qr.next, asc), nx.next, g,
-                λ x m => { let t = mem_map_id(nx.ids, x, m); let r2 = (rng.right(t.witness, t.proof.left)).right; let e = t.proof.right; omega(r2, e) },
-                [nx.next], ⟨Nat::le_refl(nx.next), trivial⟩)))
+// A loop routine's tail leaves no ids.
+theorem leave_in_loop(kept: Bool, lo, hi: Nat): LeaveIn(TLoop(kept), lo, hi) {
+    LeaveIn(within := λ x m => false_elim(m), distinct := refl)
 }
 
 // What a routine's run answers, against level 2's.
@@ -1158,217 +1082,14 @@ fn RoutineGoal(tys: Nat → Type, strs: Strs(tys), sig: Sig, r: Routine, blocks:
 }
 
 // ---------------------------------------------------------------------------
-// A loop routine: `place`'s parts
-
-record LoopPlaced(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine) {
-    zr: Ids,
-    zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>,
-    zs_eq: placement::zeros(zr.ids) = Some(zs),
-    qs: Pair<List<PSlot>, Nat>,
-    qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids,
-    qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr),
-    nx: Ids,
-    nx_eq: PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) = Some(nx),
-    op: Pair<List<PSlot>, Nat>,
-    op_eq: PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3) = Some(op),
-    orr: Ids,
-    orr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) = Some(orr),
-    res: List<Typed>,
-    res_eq: loop_answer(f, op, orr) = Some(res),
-    o: BOut,
-    go: place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(qs, qr, nx), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) = Some(o),
-    is: loop_routine(ps, zr, zs, qs, qr, nx, op, orr, res, o) = r,
-}
-
-theorem lp8(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids, qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr),
-    nx: Ids, nx_eq: PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) = Some(nx),
-    op: Pair<List<PSlot>, Nat>, op_eq: PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3) = Some(op),
-    orr: Ids, orr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) = Some(orr), res: List<Typed>, res_eq: loop_answer(f, op, orr) = Some(res),
-    e: place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(qs, qr, nx), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ (o: BOut) =>
-            loop_routine(ps, zr, zs, qs, qr, nx, op, orr, res, o)) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = map_some(place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(qs, qr, nx), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next), λ (o: BOut) =>
-        loop_routine(ps, zr, zs, qs, qr, nx, op, orr, res, o), r, e);
-    LoopPlaced(zr := zr, zr_eq := zr_eq, zs := zs, zs_eq := zs_eq, qs := qs, qs_eq := qs_eq, qr := qr, qr_eq := qr_eq,
-        nx := nx, nx_eq := nx_eq, op := op, op_eq := op_eq, orr := orr, orr_eq := orr_eq, res := res, res_eq := res_eq,
-        o := s.witness, go := s.proof.left, is := s.proof.right)
-}
-
-theorem lp7(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids, qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr),
-    nx: Ids, nx_eq: PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) = Some(nx),
-    op: Pair<List<PSlot>, Nat>, op_eq: PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3) = Some(op),
-    orr: Ids, orr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) = Some(orr), e: loop_k7(tys, cx, f, ps, zr, zs, qs, qr, nx, op, orr) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s8 = Option::and_then_some(loop_answer(f, op, orr), λ (res: List<Typed>) =>
-        place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(qs, qr, nx), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ (o: BOut) =>
-            loop_routine(ps, zr, zs, qs, qr, nx, op, orr, res, o)), r, e);
-    lp8(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, qs, qs_eq, qr, qr_eq, nx, nx_eq, op, op_eq, orr, orr_eq, s8.witness, s8.proof.left, s8.proof.right)
-}
-
-theorem lp6(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids, qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr),
-    nx: Ids, nx_eq: PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) = Some(nx),
-    op: Pair<List<PSlot>, Nat>, op_eq: PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3) = Some(op), e: loop_k6(tys, cx, f, ps, zr, zs, qs, qr, nx, op) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd), λ (orr: Ids) => loop_k7(tys, cx, f, ps, zr, zs, qs, qr, nx, op, orr), r, e);
-    lp7(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, qs, qs_eq, qr, qr_eq, nx, nx_eq, op, op_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem lp5(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids, qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr),
-    nx: Ids, nx_eq: PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next) = Some(nx), e: loop_k5(tys, cx, f, ps, zr, zs, qs, qr, nx) = Some(r)):
-    LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, nx.next + 3), λ (op: Pair<List<PSlot>, Nat>) => loop_k6(tys, cx, f, ps, zr, zs, qs, qr, nx, op), r, e);
-    lp6(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, qs, qs_eq, qr, qr_eq, nx, nx_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem lp4(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    qr: Ids, qr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd) = Some(qr), e: loop_k4(tys, cx, f, ps, zr, zs, qs, qr) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), qr.next), λ (nx: Ids) => loop_k5(tys, cx, f, ps, zr, zs, qs, qr, nx), r, e);
-    lp5(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, qs, qs_eq, qr, qr_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem lp3(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, cx.strs, f.sig.params, zr.next) = Some(qs),
-    e: loop_k3(tys, cx, f, ps, zr, zs, qs) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), qs.snd), λ (qr: Ids) => loop_k4(tys, cx, f, ps, zr, zs, qs, qr), r, e);
-    lp4(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, qs, qs_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem lp2(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr),
-    zs: List<Instr>, zs_eq: placement::zeros(zr.ids) = Some(zs), e: loop_k2(tys, cx, f, ps, zr, zs) = Some(r)): LoopPlaced(tys, cx, f, ps, r)
-{
-    let s = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, zr.next), λ (qs: Pair<List<PSlot>, Nat>) => loop_k3(tys, cx, f, ps, zr, zs, qs), r, e);
-    lp3(tys, cx, f, ps, r, zr, zr_eq, zs, zs_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem lp1(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, zr: Ids, zr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd) = Some(zr), e: loop_k1(tys, cx, f, ps, zr) = Some(r)): LoopPlaced(tys, cx, f, ps, r) {
-    let s = Option::and_then_some(placement::zeros(zr.ids), λ (zs: List<Instr>) => loop_k2(tys, cx, f, ps, zr, zs), r, e);
-    lp2(tys, cx, f, ps, r, zr, zr_eq, s.witness, s.proof.left, s.proof.right)
-}
-
-theorem loop_placed(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, rs: Ids, r: Routine, e: place_k3(tys, cx, f, ps, rs) = Some(r),
-    jumps: body_jumps(f.body) = True): LoopPlaced(tys, cx, f, ps, r)
-{
-    let e0: (place_loop(tys, cx, f, ps) = Some(r)) = j(jumps, λ b _ => (match b as λ _ => Option<Routine> {
-            False => place_go(place_fuel(f), f.body, tys, cx, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next).map(λ o => Routine(PSlot::ids_of(ps.fst), o.code, rs.ids)),
-            True => place_loop(tys, cx, f, ps),
-        }) = Some(r), e);
-    let s = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), ps.snd), λ (zr: Ids) => loop_k1(tys, cx, f, ps, zr), r, e0);
-    lp1(tys, cx, f, ps, r, s.witness, s.proof.left, s.proof.right)
-}
 
 // ---------------------------------------------------------------------------
 // Kinds of fresh ids
-
-theorem fresh_kinds(tys: Nat → Type, strs: Strs(tys), c: Shape, n, m: Nat, a, b: Ids, fa: PSlot::fresh(tys, strs, c, n) = Some(a), fb: PSlot::fresh(tys, strs, c, m) = Some(b)):
-    kinds_t(a.ids) = kinds_t(b.ids)
-{
-    (match c.word_size() as λ ow =>
-        (match ow as λ _ => Type {
-            Some(_) => a = Ids([word_id(n)], n + 1),
-            None => match Shape::layout(tys, strs, c) as λ _ => Type { LSeq(_, _, _) => a = Ids([ref_id(n), word_id(n + 1)], n + 2), LRecord(_) => a = Ids([ref_id(n)], n + 1), LNone => False },
-        }) →
-        (match ow as λ _ => Type {
-            Some(_) => b = Ids([word_id(m)], m + 1),
-            None => match Shape::layout(tys, strs, c) as λ _ => Type { LSeq(_, _, _) => b = Ids([ref_id(m), word_id(m + 1)], m + 2), LRecord(_) => b = Ids([ref_id(m)], m + 1), LNone => False },
-        }) → kinds_t(a.ids) = kinds_t(b.ids) {
-        Some(_) => λ ea eb => trans(cong_fn(λ (q: Ids) => kinds_t(q.ids), ea), sym(cong_fn(λ (q: Ids) => kinds_t(q.ids), eb))),
-        None => (match Shape::layout(tys, strs, c) as λ L =>
-            (match L as λ _ => Type { LSeq(_, _, _) => a = Ids([ref_id(n), word_id(n + 1)], n + 2), LRecord(_) => a = Ids([ref_id(n)], n + 1), LNone => False }) →
-            (match L as λ _ => Type { LSeq(_, _, _) => b = Ids([ref_id(m), word_id(m + 1)], m + 2), LRecord(_) => b = Ids([ref_id(m)], m + 1), LNone => False }) →
-            kinds_t(a.ids) = kinds_t(b.ids) {
-            LSeq(_, _, _) => λ ea eb => trans(cong_fn(λ (q: Ids) => kinds_t(q.ids), ea), sym(cong_fn(λ (q: Ids) => kinds_t(q.ids), eb))),
-            LRecord(_) => λ ea eb => trans(cong_fn(λ (q: Ids) => kinds_t(q.ids), ea), sym(cong_fn(λ (q: Ids) => kinds_t(q.ids), eb))),
-            LNone => λ f => false_elim(f),
-        }),
-    })(fresh_is(tys, strs, c, n, a, fa), fresh_is(tys, strs, c, m, b, fb))
-}
 
 theorem kinds_append(xs, ys: List<Typed>): kinds_t(xs ++ ys) = kinds_t(xs) ++ kinds_t(ys) { List::map_append(xs, ys, λ (t: Typed) => t.kind) }
 
 theorem kinds_v_append(xs, ys: List<x86_64_call_contract::Value>): kinds_v(xs ++ ys) = kinds_v(xs) ++ kinds_v(ys) {
     List::map_append(xs, ys, λ (x: x86_64_call_contract::Value) => xkind(x))
-}
-
-// Fresh ids of the same codes, from anywhere: the same kinds, both there or neither.
-theorem fresh_all_kinds(tys: Nat → Type, strs: Strs(tys), cs: List<Shape>): (n, m: Nat) → (a, b: Ids) → PSlot::fresh_all(tys, strs, cs, n) = Some(a) →
-    PSlot::fresh_all(tys, strs, cs, m) = Some(b) → kinds_t(a.ids) = kinds_t(b.ids)
-{
-    match cs {
-        Nil => λ n m a b ea eb => trans(cong_fn(λ (q: Ids) => kinds_t(q.ids), sym(Option::some_inj(Ids(Nil, n), a, ea))), cong_fn(λ (q: Ids) => kinds_t(q.ids), Option::some_inj(Ids(Nil, m), b, eb))),
-        Cons(c, rest) => λ n m a b ea eb => {
-            let sa = Option::and_then_some(PSlot::fresh(tys, strs, c, n), λ (a1: Ids) => PSlot::fresh_all(tys, strs, rest, a1.next).map(λ (q: Ids) => Ids(a1.ids ++ q.ids, q.next)), a, ea);
-            let ta = map_some(PSlot::fresh_all(tys, strs, rest, sa.witness.next), λ (q: Ids) => Ids(sa.witness.ids ++ q.ids, q.next), a, sa.proof.right);
-            let sb = Option::and_then_some(PSlot::fresh(tys, strs, c, m), λ (b1: Ids) => PSlot::fresh_all(tys, strs, rest, b1.next).map(λ (q: Ids) => Ids(b1.ids ++ q.ids, q.next)), b, eb);
-            let tb = map_some(PSlot::fresh_all(tys, strs, rest, sb.witness.next), λ (q: Ids) => Ids(sb.witness.ids ++ q.ids, q.next), b, sb.proof.right);
-            let k1 = fresh_kinds(tys, strs, c, n, m, sa.witness, sb.witness, sa.proof.left, sb.proof.left);
-            let k2 = fresh_all_kinds(tys, strs, rest, sa.witness.next, sb.witness.next, ta.witness, tb.witness, ta.proof.left, tb.proof.left);
-            trans(sym(cong_fn(λ (q: Ids) => kinds_t(q.ids), ta.proof.right)),
-                trans(kinds_append(sa.witness.ids, ta.witness.ids),
-                    trans(eq2(λ (x: List<ValueKind>) (y: List<ValueKind>) => x ++ y, k1, k2),
-                        trans(sym(kinds_append(sb.witness.ids, tb.witness.ids)), cong_fn(λ (q: Ids) => kinds_t(q.ids), tb.proof.right)))))
-        },
-    }
-}
-
-// The parameters' slots against fresh ids of their codes: the same kinds.
-theorem many_kinds(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n, m: Nat) → (ps: Pair<List<PSlot>, Nat>) → (a: Ids) → PSlot::many(tys, strs, cs, n) = Some(ps) →
-    PSlot::fresh_all(tys, strs, cs.map(λ p => p.code), m) = Some(a) → kinds_t(PSlot::ids_of(ps.fst)) = kinds_t(a.ids)
-{
-    match cs {
-        Nil => λ n m ps a ea eb => trans(cong_fn(λ (q: Pair<List<PSlot>, Nat>) => kinds_t(PSlot::ids_of(q.fst)), sym(Option::some_inj(Pair(Nil, n), ps, ea))),
-            cong_fn(λ (q: Ids) => kinds_t(q.ids), Option::some_inj(Ids(Nil, m), a, eb))),
-        Cons(c, rest) => λ n m ps a ea eb => {
-            let sa = Option::and_then_some(PSlot::fresh(tys, strs, c.code, n), λ (a1: Ids) =>
-                PSlot::many(tys, strs, rest, a1.next).map(λ (q: Pair<List<PSlot>, Nat>) => Pair(Cons(PSlot(c.code, a1.ids), q.fst), q.snd)), ps, ea);
-            let ta = map_some(PSlot::many(tys, strs, rest, sa.witness.next), λ (q: Pair<List<PSlot>, Nat>) => Pair(Cons(PSlot(c.code, sa.witness.ids), q.fst), q.snd), ps, sa.proof.right);
-            let sb = Option::and_then_some(PSlot::fresh(tys, strs, c.code, m), λ (b1: Ids) => PSlot::fresh_all(tys, strs, rest.map(λ p => p.code), b1.next).map(λ (q: Ids) => Ids(b1.ids ++ q.ids, q.next)), a, eb);
-            let tb = map_some(PSlot::fresh_all(tys, strs, rest.map(λ p => p.code), sb.witness.next), λ (q: Ids) => Ids(sb.witness.ids ++ q.ids, q.next), a, sb.proof.right);
-            let k1 = fresh_kinds(tys, strs, c.code, n, m, sa.witness, sb.witness, sa.proof.left, sb.proof.left);
-            let k2 = many_kinds(tys, strs, rest, sa.witness.next, sb.witness.next, ta.witness, tb.witness, ta.proof.left, tb.proof.left);
-            trans(sym(cong_fn(λ (q: Pair<List<PSlot>, Nat>) => kinds_t(PSlot::ids_of(q.fst)), ta.proof.right)),
-                trans(kinds_append(sa.witness.ids, PSlot::ids_of(ta.witness.fst)),
-                    trans(eq2(λ (x: List<ValueKind>) (y: List<ValueKind>) => x ++ y, k1, k2),
-                        trans(sym(kinds_append(sb.witness.ids, tb.witness.ids)), cong_fn(λ (q: Ids) => kinds_t(q.ids), tb.proof.right)))))
-        },
-    }
-}
-
-// Fresh ids of two lists of codes: the first's, then the second's.
-theorem fresh_all_append(tys: Nat → Type, strs: Strs(tys), cs1: List<Shape>): (cs2: List<Shape>) → (n: Nat) → (a: Ids) → PSlot::fresh_all(tys, strs, cs1 ++ cs2, n) = Some(a) →
-    Exists<Ids>(λ a1 => Exists<Ids>(λ a2 => (PSlot::fresh_all(tys, strs, cs1, n) = Some(a1)) ∧ ((PSlot::fresh_all(tys, strs, cs2, a1.next) = Some(a2)) ∧ ((a.ids = a1.ids ++ a2.ids) ∧ (a.next = a2.next)))))
-{
-    match cs1 {
-        Nil => λ cs2 n a e => Exists(Ids(Nil, n), Exists(a, ⟨refl, ⟨e, ⟨refl, refl⟩⟩⟩)),
-        Cons(c, rest) => λ cs2 n a e => {
-            let s1 = Option::and_then_some(PSlot::fresh(tys, strs, c, n), λ (b1: Ids) => PSlot::fresh_all(tys, strs, rest ++ cs2, b1.next).map(λ (q: Ids) => Ids(b1.ids ++ q.ids, q.next)), a, e);
-            let b1 = s1.witness;
-            let s2 = map_some(PSlot::fresh_all(tys, strs, rest ++ cs2, b1.next), λ (q: Ids) => Ids(b1.ids ++ q.ids, q.next), a, s1.proof.right);
-            let ih = fresh_all_append(tys, strs, rest, cs2, b1.next, s2.witness, s2.proof.left);
-            let r1 = ih.witness;
-            let r2 = ih.proof.witness;
-            let p = ih.proof.proof;
-            Exists(Ids(b1.ids ++ r1.ids, r1.next), Exists(r2, ⟨
-                trans(cong_fn(λ (o: Option<Ids>) => o.and_then(λ (b2: Ids) => PSlot::fresh_all(tys, strs, rest, b2.next).map(λ (q: Ids) => Ids(b2.ids ++ q.ids, q.next))), s1.proof.left),
-                    cong_fn(λ (o: Option<Ids>) => o.map(λ (q: Ids) => Ids(b1.ids ++ q.ids, q.next)), p.left)),
-                ⟨p.right.left,
-                ⟨trans(sym(cong_fn(λ (q: Ids) => q.ids, s2.proof.right)), trans(cong_fn(λ (l: List<Typed>) => b1.ids ++ l, p.right.right.left), sym(List::append_assoc(b1.ids, r1.ids, r2.ids)))),
-                 trans(sym(cong_fn(λ (q: Ids) => q.next, s2.proof.right)), p.right.right.right)⟩⟩⟩))
-        },
-    }
 }
 
 theorem fresh_all_ascend(tys: Nat → Type, strs: Strs(tys), cs: List<Shape>): (n: Nat) → (a: Ids) → PSlot::fresh_all(tys, strs, cs, n) = Some(a) → Ascend(a.ids, n) {
@@ -1387,92 +1108,6 @@ theorem fresh_all_ascend(tys: Nat → Type, strs: Strs(tys), cs: List<Shape>): (
 // ---------------------------------------------------------------------------
 // A loop's pieces of code
 
-// The zero words a loop's state starts its results part at.
-theorem zeros_run(blocks: Blocks, ts: List<Typed>): (zs: List<Instr>) → placement::zeros(ts) = Some(zs) → (c: Config) →
-    Exists<Config>(λ c1 => (run_instrs(blocks, zs, c) = Some(c1)) ∧ ((c1.memory = c.memory) ∧ ((c1.io = c.io) ∧
-        ((u: Typed) → ((t: Typed) → Mem(t, ts) → ¬(u.id = t.id)) → c1.locals.read(u) = c.locals.read(u)))))
-{
-    match ts {
-        Nil => λ zs e c => j(Option::some_inj(Nil, zs, e), λ q _ => Exists<Config>(λ c1 => (run_instrs(blocks, q, c) = Some(c1)) ∧ ((c1.memory = c.memory) ∧ ((c1.io = c.io) ∧
-                ((u: Typed) → ((t: Typed) → Mem(t, Nil) → ¬(u.id = t.id)) → c1.locals.read(u) = c.locals.read(u))))), Exists(c, ⟨refl, ⟨refl, ⟨refl, λ u _ => refl⟩⟩⟩)),
-        Cons(t, rest) => λ zs => (match t.kind as λ kd => (match kd as λ _ => Option<List<Instr>> {
-                    WordKind => placement::zeros(rest).map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None }) = Some(zs) → (c: Config) →
-                Exists<Config>(λ c1 => (run_instrs(blocks, zs, c) = Some(c1)) ∧ ((c1.memory = c.memory) ∧ ((c1.io = c.io) ∧
-                    ((u: Typed) → ((t2: Typed) → Mem(t2, Cons(t, rest)) → ¬(u.id = t2.id)) → c1.locals.read(u) = c.locals.read(u))))) {
-            WordKind => λ e c => {
-                let s = map_some(placement::zeros(rest), λ is => Cons(Compute(Const(64, t.id, 0)), is), zs, e);
-                let c0 = Config(Locals(Valuation::set(c.locals.words, t.id, λ w => BitVec::ofNat(0)), c.locals.refs), c.memory, c.io);
-                let ih = zeros_run(blocks, rest, s.witness, s.proof.left, c0);
-                let c1 = ih.witness;
-                j(s.proof.right, λ q _ => Exists<Config>(λ c3 => (run_instrs(blocks, q, c) = Some(c3)) ∧ ((c3.memory = c.memory) ∧ ((c3.io = c.io) ∧
-                        ((u: Typed) → ((t2: Typed) → Mem(t2, Cons(t, rest)) → ¬(u.id = t2.id)) → c3.locals.read(u) = c.locals.read(u))))),
-                    Exists(c1, ⟨ih.proof.left, ⟨ih.proof.right.left, ⟨ih.proof.right.right.left, λ u apart => trans(ih.proof.right.right.right(u, λ t2 m => apart(t2, Inr(m))),
-                        (match u.kind as λ kd3 =>
-                            (match kd3 as λ _ => Option<x86_64_call_contract::Value> { WordKind => Some(x86_64_call_contract::Word(Valuation::set(c.locals.words, t.id, λ w => BitVec::ofNat(0), 64, u.id))),
-                                RefKind => c.locals.refs(u.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) })
-                            = (match kd3 as λ _ => Option<x86_64_call_contract::Value> { WordKind => Some(x86_64_call_contract::Word(c.locals.words(64, u.id))),
-                                RefKind => c.locals.refs(u.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) }) {
-                            WordKind => cong_fn(λ (y: BitVec(64)) => Some(x86_64_call_contract::Word(y)),
-                                Valuation::set_other(c.locals.words, t.id, λ w => BitVec::ofNat(0), 64, u.id, apart(t, Inl(refl)))),
-                            RefKind => refl,
-                        }))⟩⟩⟩))
-            },
-            RefKind => λ e => absurd(e),
-        }),
-    }
-}
-
-// Word ids read.
-theorem zeros_read(ts: List<Typed>): (zs: List<Instr>) → placement::zeros(ts) = Some(zs) → (l: Locals) → (read_values(ts, l)).is_some() = True {
-    match ts {
-        Nil => λ zs e l => refl,
-        Cons(t, rest) => λ zs => (match tk: t.kind as λ kd => (match kd as λ _ => Option<List<Instr>> {
-                    WordKind => placement::zeros(rest).map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None }) = Some(zs) → (l: Locals) →
-                (read_values(Cons(Typed(t.id, kd), rest), l)).is_some() = True {
-            WordKind => λ e l => {
-                let s = map_some(placement::zeros(rest), λ is => Cons(Compute(Const(64, t.id, 0)), is), zs, e);
-                let ih = rt_is_some(read_values(rest, l), zeros_read(rest, s.witness, s.proof.left, l));
-                cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => (o.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(x86_64_call_contract::Word(l.word(t.id)), ys)))).is_some(), ih.proof)
-            },
-            RefKind => λ e => absurd(e),
-        }),
-    }
-}
-
-// The pass's test: the flag compared with one, into the exit bit.
-theorem test_run(blocks: Blocks, n: Nat, c: Config): Exists<Config>(λ c3 => (run_instrs(blocks, [Compute(Const(64, n + 1, 1)), Compute(Equal(64, n + 2, n, n + 1))], c) = Some(c3)) ∧
-    ((c3.memory = c.memory) ∧ ((c3.io = c.io) ∧ (((u: Typed) → u.id < n + 1 → c3.locals.read(u) = c.locals.read(u)) ∧
-        (c3.locals.words(1, n + 2).head_bit() = c.locals.word(n).eq_bit(BitVec::ofNat(1)))))))
-{
-    let w1 = Valuation::set(c.locals.words, n + 1, λ (w: Nat) => BitVec::ofNat(1));
-    let b = w1(64, n).eq_bit(w1(64, n + 1));
-    let w2 = Valuation::set(w1, n + 2, bit_value(b));
-    let keep: ((u: Typed) → u.id < n + 1 → Locals(w2, c.locals.refs).read(u) = c.locals.read(u)) = λ u lt => (match u.kind as λ kd3 =>
-            (match kd3 as λ _ => Option<x86_64_call_contract::Value> { WordKind => Some(x86_64_call_contract::Word(w2(64, u.id))),
-                RefKind => c.locals.refs(u.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) })
-            = (match kd3 as λ _ => Option<x86_64_call_contract::Value> { WordKind => Some(x86_64_call_contract::Word(c.locals.words(64, u.id))),
-                RefKind => c.locals.refs(u.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) }) {
-        WordKind => cong_fn(λ (y: BitVec(64)) => Some(x86_64_call_contract::Word(y)),
-            trans(Valuation::set_other(w1, n + 2, bit_value(b), 64, u.id, λ e => { omega(lt, e) }),
-                Valuation::set_other(c.locals.words, n + 1, λ (w: Nat) => BitVec::ofNat(1), 64, u.id, λ e => { omega(lt, e) }))),
-        RefKind => refl,
-    });
-    let bit: (w2(1, n + 2).head_bit() = c.locals.word(n).eq_bit(BitVec::ofNat(1))) =
-        trans(cong_fn(λ (x: BitVec(1)) => x.head_bit(), Valuation::set_here(w1, n + 2, bit_value(b), 1)),
-            trans(cong_fn(λ (x: BitVec(1)) => x.head_bit(), bit_value_bit(b)),
-                trans(BitVec::head_bit_ofBool(b),
-                    eq2(λ (x: BitVec(64)) (y: BitVec(64)) => x.eq_bit(y),
-                        Valuation::set_other(c.locals.words, n + 1, λ (w: Nat) => BitVec::ofNat(1), 64, n, λ e => { omega(e) }),
-                        Valuation::set_here(c.locals.words, n + 1, λ (w: Nat) => BitVec::ofNat(1), 64)))));
-    Exists(Config(Locals(w2, c.locals.refs), c.memory, c.io), ⟨refl, ⟨refl, ⟨refl, ⟨keep, bit⟩⟩⟩⟩)
-}
-
-fn word64(n: Nat) → BitVec(64) { BitVec::ofNat(n) }
-
-theorem eq_bit_one(): (word64(1)).eq_bit(word64(1)) = True { refl }
-
-theorem eq_bit_zero(): (word64(0)).eq_bit(word64(1)) = False { refl }
-
 // A call done at the run's calls: one fuel spent, the callee's run done at the rest.
 theorem calls_done(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: body::Callees(tys), prim0: Nat → Bool, k, g: Nat, vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io,
     a1: level2::Answer(tys), np: prim0(g) = False, e: Run::calls(tys, strs, fns, w, prim0, k, g, vs, h, io) = level2::Done(a1)):
@@ -1487,8 +1122,6 @@ theorem calls_done(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: bod
             }) = level2::Done(a1), e0)⟩),
     })(e)
 }
-
-theorem rt_take0<A>(xs: List<A>): xs.take(0) = Nil { match xs { Nil => refl, Cons(_, _) => refl } }
 
 theorem written_pred(ps: List<Param>, i: Nat): ps.nth(i).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False) =
     (ps.nth(i).map(λ (p: Param) => p.code).unwrap_or(SWord(WNat))).word_size().is_some()
@@ -1524,155 +1157,6 @@ theorem written_none(tys: Nat → Type, ps: List<Param>, ws: List<Nat>): (rs: Li
     }
 }
 
-// A signature placing no answer: nothing returned.
-theorem returned_nil(tys: Nat → Type, s: Sig, rs: List<level2::Value(tys)>, e: s.placed_codes() = Nil): s.returned(tys, rs) = Nil {
-    let parts = List::append_nil_parts(s.results.map(λ r => r.code), s.written().map(λ i => s.params.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat))).filter(λ c => c.word_size().is_some()), e);
-    let rn: (s.results.len() = 0) = trans(sym(List::len_map(s.results, λ r => r.code)), cong_fn(λ (l: List<Shape>) => l.len(), parts.left));
-    let f2 = written_none(tys, s.params, s.written(), rs.drop(s.results.len()), parts.right);
-    trans(eq2(λ (a: List<level2::Value(tys)>) (b: List<Pair<Nat, level2::Value(tys)>>) => a ++ b.map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd),
-        trans(cong_fn(λ (k: Nat) => rs.take(k), rn), rt_take0(rs)), f2), refl)
-}
-
-// ---------------------------------------------------------------------------
-// The loop's state: the parameters' part, then the results'
-
-record NxSplit(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, cx, f, ps, r)) {
-    nx1: Ids,
-    nx2: Ids,
-    ids: lp.nx.ids = nx1.ids ++ nx2.ids,
-    k1: kinds_t(PSlot::ids_of(lp.qs.fst)) = kinds_t(nx1.ids),
-    k2: kinds_t(lp.qr.ids) = kinds_t(nx2.ids),
-    ko: kinds_t(PSlot::ids_of(lp.op.fst)) = kinds_t(nx1.ids),
-    kr: kinds_t(lp.orr.ids) = kinds_t(nx2.ids),
-    kz: kinds_t(lp.zr.ids) = kinds_t(nx2.ids),
-}
-
-theorem nx_split(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, cx, f, ps, r)): NxSplit(tys, cx, f, ps, r, lp) {
-    let sp = fresh_all_append(tys, cx.strs, f.sig.params.map(λ p => p.code), loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq);
-    let nx1 = sp.witness;
-    let nx2 = sp.proof.witness;
-    let q = sp.proof.proof;
-    NxSplit(nx1 := nx1, nx2 := nx2, ids := q.right.right.left,
-        k1 := many_kinds(tys, cx.strs, f.sig.params, lp.zr.next, lp.qr.next, lp.qs, nx1, lp.qs_eq, q.left),
-        k2 := fresh_all_kinds(tys, cx.strs, loop_rcodes(f), lp.qs.snd, nx1.next, lp.qr, nx2, lp.qr_eq, q.right.left),
-        ko := many_kinds(tys, cx.strs, f.sig.params, lp.nx.next + 3, lp.qr.next, lp.op, nx1, lp.op_eq, q.left),
-        kr := fresh_all_kinds(tys, cx.strs, loop_rcodes(f), lp.op.snd, nx1.next, lp.orr, nx2, lp.orr_eq, q.right.left),
-        kz := fresh_all_kinds(tys, cx.strs, loop_rcodes(f), ps.snd, nx1.next, lp.zr, nx2, lp.zr_eq, q.right.left))
-}
-
-// One pass, its parts known: the loop ends there, or turns back.
-theorem pass_done(step: Nat → Config → x86_64_call_contract::Ran<Config>, params: List<Typed>, exit: Nat, next: List<Typed>, k: Nat, later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>,
-    st: List<x86_64_call_contract::Value>, m: x86_64_memory_contract::Heap, io: Io, l: Locals, e1: pass_locals(params, st) = Some(l), after: Config, e2: step(k, Config(l, m, io)) = x86_64_call_contract::Done(after),
-    more: List<x86_64_call_contract::Value>, e3: read_values(next, after.locals) = Some(more), b: Bool, e4: after.locals.words(1, exit).head_bit() = b):
-    loop_pass(step, params, exit, next, k, later, st, m, io) = (match b as λ _ => x86_64_call_contract::Ran<Ended> { False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) })
-{
-    let K3 = λ (mo: List<x86_64_call_contract::Value>) => match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
-        False => later(mo, after.memory, after.io), True => x86_64_call_contract::Done(Ended(mo, after.memory, after.io)) };
-    let K2 = λ (af: Config) => Ran::of(read_values(next, af.locals), af.io).then(λ (mo: List<x86_64_call_contract::Value>) => match af.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
-        False => later(mo, af.memory, af.io), True => x86_64_call_contract::Done(Ended(mo, af.memory, af.io)) });
-    let K1 = λ (l1: Locals) => step(k, Config(l1, m, io)).then(K2);
-    trans(cong_fn(λ (o: Option<Locals>) => Ran::of(o, io).then(K1), e1),
-        trans(cong_fn(λ (r: x86_64_call_contract::Ran<Config>) => r.then(K2), e2),
-            trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => Ran::of(o, after.io).then(K3), e3),
-                cong_fn(λ (b2: Bool) => match b2 as λ _ => x86_64_call_contract::Ran<Ended> { False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, e4))))
-}
-
-// A pass's code: the body's, then the test.
-theorem step_done(blocks: Blocks, calls: Calls(), code: bytes_level::Body, n, k: Nat, c, c2: Config, e: bytes_level::Body::run(code, blocks, calls, k, c) = x86_64_call_contract::Done(c2), c3: Config,
-    e2: run_instrs(blocks, [Compute(Const(64, n + 1, 1)), Compute(Equal(64, n + 2, n, n + 1))], c2) = Some(c3)):
-    bytes_level::Body::run(bytes_level::Seq(code, loop_test(n)), blocks, calls, k, c) = x86_64_call_contract::Done(c3)
-{
-    trans(cong_fn(λ (r: x86_64_call_contract::Ran<Config>) => r.then(λ (mid: Config) => bytes_level::Body::run(loop_test(n), blocks, calls, k, mid)), e),
-        cong_fn(λ (o: Option<Config>) => Ran::of(o, c2.io), e2))
-}
-
-// The routine's loop region, its parts known.
-theorem loop_region(blocks: Blocks, calls: Calls(), inputs, params: List<Typed>, inner: bytes_level::Body, exit: Nat, next, outputs: List<Typed>, fuel: Nat, c: Config,
-    st: List<x86_64_call_contract::Value>, e1: read_values(inputs, c.locals) = Some(st), en: Ended,
-    e2: bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), params, exit, next, fuel, st, c.memory, c.io) = x86_64_call_contract::Done(en),
-    l: Locals, e3: bind_values(outputs, en.state, c.locals) = Some(l)):
-    bytes_level::Body::run(bytes_level::Loop(inputs, params, inner, exit, next, outputs), blocks, calls, fuel, c) = x86_64_call_contract::Done(Config(l, en.memory, en.io))
-{
-    let K2 = λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l2: Locals) => x86_64_call_contract::Done(Config(l2, end.memory, end.io)));
-    let K1 = λ (state: List<x86_64_call_contract::Value>) => (bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), params, exit, next, fuel, state, c.memory, c.io)).then(K2);
-    trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => Ran::of(o, c.io).then(K1), e1),
-        trans(cong_fn(λ (r: x86_64_call_contract::Ran<Ended>) => r.then(K2), e2),
-            cong_fn(λ (o: Option<Locals>) => Ran::of(o, en.io).then(λ (l2: Locals) => x86_64_call_contract::Done(Config(l2, en.memory, en.io))), e3)))
-}
-
-theorem seq_leaf(blocks: Blocks, calls: Calls(), zs: List<Instr>, rest: bytes_level::Body, fuel: Nat, c, c1: Config, e1: run_instrs(blocks, zs, c) = Some(c1)):
-    bytes_level::Body::run(bytes_level::Seq(leaf(zs), rest), blocks, calls, fuel, c) = bytes_level::Body::run(rest, blocks, calls, fuel, c1)
-{
-    cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io).then(λ (mid: Config) => bytes_level::Body::run(rest, blocks, calls, fuel, mid)), e1)
-}
-
-// A pass's start: the state bound to the pass's parameters' slots and its
-// results' ids relates level 2's frame to it.
-theorem pass_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, io: Io,
-    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), cs: List<Param>, placed: cs.all_bit(λ (p: Param) => p.placed()) = True,
-    n0: Nat, qs: Pair<List<PSlot>, Nat>, qs_eq: PSlot::many(tys, strs, cs, n0) = Some(qs), qr: List<Typed>, qr_lo: (t: Typed) → Mem(t, qr) → qs.snd <= t.id,
-    next: Nat, le: qs.snd <= next,
-    vs: List<level2::Value(tys)>, args: List<x86_64_call_contract::Value>, low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
-    wl: WritesLent(tys, inj, blocks, cs, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, cs),
-    rz: List<x86_64_call_contract::Value>, kz: kinds_t(qr) = kinds_v(rz)):
-    Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(qs.fst) ++ qr, args ++ rz) = Some(l)) ∧
-        StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, cs, vs), h.len()), PEnv(cs.len(), qs.fst), Mach(h, REnv(Cell::args(tys, cs, vs), Nil), io), Config(l, hb, io), next))
-{
-    let er = entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, cs, placed, n0, qs, qs_eq, next, le, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
-    let l1 = er.witness;
-    let rel1 = er.proof.right.left;
-    let bs = bind_some(qr, rz, kz, l1);
-    let l = bs.witness;
-    let rng = many_range(tys, strs, cs, n0, qs, qs_eq);
-    let ag: Locals::Agree(l1, l, qs.snd) = λ t lt => bs.proof.right(t, λ t2 m eq => { let x = qr_lo(t2, m); omega(x, eq, lt) });
-    let below: slots_below(qs.fst, qs.snd) = λ k s e t m => (rng.right(k, s, e, t, m)).right;
-    Exists(l, ⟨trans(bind_append(PSlot::ids_of(qs.fst), args, Locals::empty(), l1, er.proof.left, qr, rz), bs.proof.left),
-        StageRel(injects := rel1.injects, room := rel1.room, na := rel1.na,
-            holds := holds_agree(tys, strs, inj, h, l1, l, qs.snd, ag, qs.fst, below, Cell::args(tys, cs, vs) ++ (List::rev<Cell(tys)>(Nil)), rel1.holds),
-            io := rel1.io, writes := rel1.writes, below := rel1.below, good := rel1.good, base := rel1.base, args := rel1.args, owners := rel1.owners,
-            fits := slots_fit_agree(tys, strs, qs.fst, l1, l, qs.snd, ag, below, rel1.fits))⟩)
-}
-
-theorem fresh_len(tys: Nat → Type, strs: Strs(tys), c: Shape, n: Nat, a: Ids, fr: PSlot::fresh(tys, strs, c, n) = Some(a)): 1 <= a.ids.len() {
-    (match c.word_size() as λ ow =>
-        (match ow as λ _ => Type {
-            Some(_) => a = Ids([word_id(n)], n + 1),
-            None => match Shape::layout(tys, strs, c) as λ _ => Type { LSeq(_, _, _) => a = Ids([ref_id(n), word_id(n + 1)], n + 2), LRecord(_) => a = Ids([ref_id(n)], n + 1), LNone => False },
-        }) → 1 <= a.ids.len() {
-        Some(_) => λ e => j(sym(e), λ q _ => 1 <= q.ids.len(), { omega }),
-        None => (match Shape::layout(tys, strs, c) as λ L =>
-            (match L as λ _ => Type { LSeq(_, _, _) => a = Ids([ref_id(n), word_id(n + 1)], n + 2), LRecord(_) => a = Ids([ref_id(n)], n + 1), LNone => False }) → 1 <= a.ids.len() {
-            LSeq(_, _, _) => λ e => j(sym(e), λ q _ => 1 <= q.ids.len(), { omega }),
-            LRecord(_) => λ e => j(sym(e), λ q _ => 1 <= q.ids.len(), { omega }),
-            LNone => λ f => false_elim(f),
-        }),
-    })(fresh_is(tys, strs, c, n, a, fr))
-}
-
-theorem fresh_all_len(tys: Nat → Type, strs: Strs(tys), cs: List<Shape>): (n: Nat) → (a: Ids) → PSlot::fresh_all(tys, strs, cs, n) = Some(a) → cs.len() <= a.ids.len() {
-    match cs {
-        Nil => λ n a e => { omega },
-        Cons(c, rest) => λ n a e => {
-            let s1 = Option::and_then_some(PSlot::fresh(tys, strs, c, n), λ (a1: Ids) => PSlot::fresh_all(tys, strs, rest, a1.next).map(λ (q: Ids) => Ids(a1.ids ++ q.ids, q.next)), a, e);
-            let a1 = s1.witness;
-            let s2 = map_some(PSlot::fresh_all(tys, strs, rest, a1.next), λ (q: Ids) => Ids(a1.ids ++ q.ids, q.next), a, s1.proof.right);
-            let x = fresh_len(tys, strs, c, n, a1, s1.proof.left);
-            let y = fresh_all_len(tys, strs, rest, a1.next, s2.witness, s2.proof.left);
-            let z = List::len_append(a1.ids, s2.witness.ids);
-            let la: (Succ(rest.len()) <= (a1.ids ++ s2.witness.ids).len()) = omega(x, y, z);
-            j(s2.proof.right, λ q _ => Succ(rest.len()) <= q.ids.len(), la)
-        },
-    }
-}
-
-theorem kinds_nil(ts: List<Typed>, e: kinds_t(Nil) = kinds_t(ts)): ts = Nil {
-    (match ts as λ t2 => kinds_t(Nil) = kinds_t(t2) → t2 = Nil { Nil => λ _ => refl, Cons(_, _) => λ f => absurd(f) })(e)
-}
-
-theorem kinds_len(xs: List<Typed>, ys: List<Typed>, e: kinds_t(xs) = kinds_t(ys)): xs.len() = ys.len() {
-    trans(sym(List::len_map(xs, λ (t: Typed) => t.kind)), trans(cong_fn(λ (l: List<ValueKind>) => l.len(), e), List::len_map(ys, λ (t: Typed) => t.kind)))
-}
-
 // A pass's heap against the loop's entry heap `h`: every block made since
 // (past `h`'s end) and live the bytes level may write, every block live at
 // entry live.
@@ -1704,289 +1188,6 @@ theorem grown_compose(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, inj: N
 }
 
 // What a loop pass that ends leaves: the state, then the results' part.
-fn LoopEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), en: Ended, nx1, nx2: Ids) → Type {
-    Exists<Nat → Nat>(λ inj2 => (HeapEvolves(tys, strs, inj, h, inj2, a.heap) ∧ Grown(tys, blocks, inj2, h, a.heap)) ∧ ((HeapInjects(tys, strs, inj2, a.heap, en.memory) ∧ RoomPast(blocks, en.memory)) ∧ ((en.io = a.io) ∧
-        (((Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig))) ∧
-        Exists<List<x86_64_call_contract::Value>>(λ s1 => Exists<List<x86_64_call_contract::Value>>(λ wv => (en.state = s1 ++ wv) ∧ ((kinds_v(s1) = kinds_t(nx1.ids)) ∧
-            ((kinds_v(wv) = kinds_t(nx2.ids)) ∧ (values_lower(tys, strs, inj2, a.heap, sig.returned(tys, a.results)) = Some(wv))))))))))
-}
-
-theorem loopend_compose(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, hj: level2::Heap(tys),
-    lent: List<Ref>, ev: HeapEvolves(tys, strs, inj, h, inj2, hj), aw: ActWrites(tys, inj2, blocks, Act(lent, h.len()), hj), st: Stays(tys, h.len(), h, hj),
-    a: level2::Answer(tys), en: Ended, nx1, nx2: Ids, le: LoopEnd(tys, strs, blocks, sig, inj2, hj, a, en, nx1, nx2)):
-    LoopEnd(tys, strs, blocks, sig, inj, h, a, en, nx1, nx2)
-{
-    Exists(le.witness, ⟨⟨heap_evolves_trans(tys, strs, inj, h, inj2, hj, le.witness, a.heap, ev, le.proof.left.left),
-        grown_compose(tys, strs, blocks, inj, h, inj2, hj, le.witness, a.heap, lent, ev, aw, st, le.proof.left.left, le.proof.left.right)⟩, le.proof.right⟩)
-}
-
-// The results' part a `Ret` leaves at a loop's pass.
-theorem ret_results(q: List<Typed>, nx2: List<Typed>, l: Locals, vl: Option<List<x86_64_call_contract::Value>>, rd: List<Typed>, ndrop: rd = nx2,
-    clause: match q as λ _ => Type { Nil => True, Cons(_, _) => (read_values(rd, l) = vl) ∧ (vl.is_some() = True) },
-    k2: kinds_t(q) = kinds_t(nx2), qnil: q = Nil → vl = Some(Nil)):
-    Exists<List<x86_64_call_contract::Value>>(λ wv => (read_values(nx2, l) = Some(wv)) ∧ (vl = Some(wv)))
-{
-    (match q as λ q2 => (match q2 as λ _ => Type { Nil => True, Cons(_, _) => (read_values(rd, l) = vl) ∧ (vl.is_some() = True) }) → kinds_t(q2) = kinds_t(nx2) →
-            (q2 = Nil → vl = Some(Nil)) → Exists<List<x86_64_call_contract::Value>>(λ wv => (read_values(nx2, l) = Some(wv)) ∧ (vl = Some(wv))) {
-        Nil => λ _ k qn => {
-            let n2: (nx2 = Nil) = kinds_nil(nx2, k);
-            Exists(Nil, ⟨j(sym(n2), λ y _ => read_values(y, l) = Some(Nil), refl), qn(refl)⟩)
-        },
-        Cons(_, _) => λ cl _ _ => {
-            let w = rt_is_some(vl, cl.right);
-            Exists(w.witness, ⟨trans(j(ndrop, λ y _ => read_values(y, l) = vl, cl.left), w.proof), w.proof⟩)
-        },
-    })(clause, k2, qnil)
-}
-
-// ---------------------------------------------------------------------------
-// A loop routine's passes, by the run's fuel
-
-fn loop_step(blocks: Blocks, calls: Calls(), o: BOut, n: Nat) → Nat → Config → x86_64_call_contract::Ran<Config> {
-    λ (k: Nat) (pass: Config) => bytes_level::Body::run(bytes_level::Seq(o.code, loop_test(n)), blocks, calls, k, pass)
-}
-
-// What the loop's passes from a state answer, at the loop's fuel `k`.
-fn LoopResult(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys),
-    a: level2::Answer(tys)) → Type
-{
-    Exists<Ended>(λ en => (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io)
-        = x86_64_call_contract::Done(en)) ∧ LoopEnd(tys, strs, blocks, f.sig, inj, h, a, en, nx1, nx2))
-}
-
-// From a pass's state related to level 2's call of the function at fuel
-// `k`, the loop's passes from there end, as level 2's run does.
-fn LoopClaim(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat) → Type {
-    ((k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1)) →
-    (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) →
-    HeapInjects(tys, strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
-    (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) →
-    (rz: List<x86_64_call_contract::Value>) → kinds_t(lp.qr.ids) = kinds_v(rz) →
-    (a: level2::Answer(tys)) → f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a) →
-    LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-}
-
-// The state's split, as ids.
-record NxFacts(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, cx, f, ps, r), nx1, nx2: Ids) {
-    nsplit: lp.nx.ids = nx1.ids ++ nx2.ids,
-    k2: kinds_t(lp.qr.ids) = kinds_t(nx2.ids),
-    ntake: lp.nx.ids.take((PSlot::ids_of(lp.qs.fst)).len()) = nx1.ids,
-    ndrop: lp.nx.ids.drop((PSlot::ids_of(lp.qs.fst)).len()) = nx2.ids,
-    below: (t: Typed) → Mem(t, lp.nx.ids) → t.id < lp.nx.next,
-}
-
-theorem nx_facts(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, cx, f, ps, r), nx1, nx2: Ids,
-    sp: NxSplit(tys, cx, f, ps, r, lp), e1: sp.nx1 = nx1, e2: sp.nx2 = nx2): NxFacts(tys, cx, f, ps, r, lp, nx1, nx2)
-{
-    let qids = PSlot::ids_of(lp.qs.fst);
-    have nxlen: (nx1.ids.len() = qids.len()) = sym(kinds_len(qids, nx1.ids, j(e1, λ q _ => kinds_t(qids) = kinds_t(q.ids), sp.k1)));
-    have nsplit: (lp.nx.ids = nx1.ids ++ nx2.ids) = j(e2, λ q2 _ => lp.nx.ids = nx1.ids ++ q2.ids, j(e1, λ q _ => lp.nx.ids = q.ids ++ sp.nx2.ids, sp.ids));
-    have rn: IdsRange(lp.nx, lp.qr.next) = fresh_all_range(tys, cx.strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq);
-    NxFacts(nsplit := nsplit,
-        k2 := j(e2, λ q _ => kinds_t(lp.qr.ids) = kinds_t(q.ids), sp.k2),
-        ntake := trans(cong_fn(λ (y: List<Typed>) => y.take(qids.len()), nsplit),
-            trans(cong_fn(λ (n: Nat) => (nx1.ids ++ nx2.ids).take(n), sym(nxlen)), List::take_append_len(nx1.ids, nx2.ids))),
-        ndrop := trans(cong_fn(λ (y: List<Typed>) => y.drop(qids.len()), nsplit),
-            trans(cong_fn(λ (n: Nat) => (nx1.ids ++ nx2.ids).drop(n), sym(nxlen)), List::drop_append_len(nx1.ids, nx2.ids))),
-        below := λ t mm => (rn.right(t, mm)).right)
-}
-
-// A pass's test after its body: the exit bit the flag's comparison, the state kept.
-record PassTail(blocks: Blocks, calls: Calls(), o: BOut, n: Nat, nxids: List<Typed>, k: Nat, c, c2: Config) {
-    c3: Config,
-    stepd: loop_step(blocks, calls, o, n)(k, c) = x86_64_call_contract::Done(c3),
-    mem3: c3.memory = c2.memory,
-    io3: c3.io = c2.io,
-    rnx: read_values(nxids, c3.locals) = read_values(nxids, c2.locals),
-    bit: c3.locals.words(1, n + 2).head_bit() = c2.locals.word(n).eq_bit(BitVec::ofNat(1)),
-}
-
-theorem pass_tail(blocks: Blocks, calls: Calls(), o: BOut, n: Nat, nxids: List<Typed>, below: (t: Typed) → Mem(t, nxids) → t.id < n, k: Nat, c, c2: Config,
-    run2: bytes_level::Body::run(o.code, blocks, calls, k, c) = x86_64_call_contract::Done(c2)): PassTail(blocks, calls, o, n, nxids, k, c, c2)
-{
-    have tr: Exists<Config>(λ c3 => (run_instrs(blocks, [Compute(Const(64, n + 1, 1)), Compute(Equal(64, n + 2, n, n + 1))], c2) = Some(c3)) ∧
-        ((c3.memory = c2.memory) ∧ ((c3.io = c2.io) ∧ (((u: Typed) → u.id < n + 1 → c3.locals.read(u) = c2.locals.read(u)) ∧
-            (c3.locals.words(1, n + 2).head_bit() = c2.locals.word(n).eq_bit(BitVec::ofNat(1))))))) = test_run(blocks, n, c2);
-    PassTail(c3 := tr.witness, stepd := step_done(blocks, calls, o.code, n, k, c, c2, run2, tr.witness, tr.proof.left), mem3 := tr.proof.right.left, io3 := tr.proof.right.right.left,
-        rnx := read_values_keep(tr.witness.locals, c2.locals, nxids, λ t mm => { let x = below(t, mm); tr.proof.right.right.right.left(t, omega(x)) }),
-        bit := tr.proof.right.right.right.right)
-}
-
-// A pass's body run: the path ends at a `Ret` or a `Jump`.
-fn PassEnds(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys),
-    a: level2::Answer(tys), vs: List<level2::Value(tys)>) → Type
-{
-    Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l)) ∧
-        Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2)) ∧
-            (RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), λ (_: List<Var>) => True, inj, h, a, c2) ∨
-                JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2))))
-}
-
-theorem pass_body(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, k: Nat,
-    lower: Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls, k),
-    vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
-    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs), wl: WritesLent(tys, inj, blocks, f.sig.params, vs),
-    ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
-    rz: List<x86_64_call_contract::Value>, kz: kinds_t(lp.qr.ids) = kinds_v(rz),
-    a: level2::Answer(tys), ran: f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a)): PassEnds(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a, vs)
-{
-    have rq: IdsRange(lp.qr, lp.qs.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.qs.snd, lp.qr, lp.qr_eq);
-    have rn: IdsRange(lp.nx, lp.qr.next) = fresh_all_range(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq);
-    have ro: ManyRange(lp.op, lp.nx.next + 3) = many_range(tys, strs, f.sig.params, lp.nx.next + 3, lp.op, lp.op_eq);
-    have rr: IdsRange(lp.orr, lp.op.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq);
-    have rqs: ManyRange(lp.qs, lp.zr.next) = many_range(tys, strs, f.sig.params, lp.zr.next, lp.qs, lp.qs_eq);
-    have g1: (lp.qs.snd <= lp.qr.next) = rq.left;
-    have g2: (lp.qr.next <= lp.nx.next) = rn.left;
-    have g3: (lp.nx.next + 3 <= lp.op.snd) = ro.left;
-    have g4: (lp.op.snd <= lp.orr.next) = rr.left;
-    have le_q: (lp.qs.snd <= lp.orr.next) = omega(g1, g2, g3, g4);
-    have le_hi: (lp.nx.next + 1 <= lp.orr.next) = omega(g3, g4);
-    have pr: Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l)) ∧
-            StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), lp.qs.fst),
-                Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(l, hb, io), lp.orr.next)) =
-        pass_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, placed, lp.zr.next, lp.qs, lp.qs_eq, lp.qr.ids, λ t mm => (rq.right(t, mm)).left,
-            lp.orr.next, le_q, vs, args, low, fit, wl, ds, ra, cod, rz, kz);
-    have avoids: EnvAvoids(PEnv(f.sig.params.len(), lp.qs.fst), lp.qr.next, lp.nx.next + 1) = λ kk s e t mm => {
-        let x: (t.id < lp.qs.snd) = (rqs.right(kk, s, e, t, mm)).right;
-        let y: (t.id < lp.qr.next) = omega(x, g1);
-        Inl(y)
-    };
-    have bs: Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(pr.witness, hb, io)) = x86_64_call_contract::Done(c2)) ∧
-            (((reach_exits(f.body, Nil) = True) ∧ RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), λ (_: List<Var>) => True, inj, h, a, c2)) ∨
-                (((reach_exits(f.body, Nil) = True) ∧ JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)) ∨
-                    YieldEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, inj, h, pr.witness,
-                        lp.orr.next, lp.o.frames, lp.o.next, a, c2)))) =
-        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
-            loop_tail(lp.qs, lp.qr, lp.nx), λ (_: List<Var>) => True, lp.qr.next, lp.nx.next + 1,
-            leave_in_loop(lp.qs, lp.qr, lp.nx, fresh_all_ascend(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq), rn),
-            cong_fn(λ (ff: Func) => ff.sig, fg), placed, place_fuel(f), f.body,
-            PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.o, lp.go, inj, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(pr.witness, hb, io),
-            pr.proof.right, le_hi, avoids, bs_entry_shape(tys, strs, f.sig, lp.zr.next, lp.qs, lp.qs_eq),
-            λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-            rets_true(f.body), a, ran);
-    Exists(pr.witness, ⟨pr.proof.left, Exists(bs.witness, ⟨bs.proof.left, match bs.proof.right {
-        Inl(rc) => Inl(rc.right),
-        Inr(rest) => match rest { Inl(jc) => Inr(jc.right), Inr(ye) => absurd(ye.ran) },
-    }⟩)⟩)
-}
-
-// A pass ending at a `Ret`: the loop ends there.
-theorem pass_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, nk: loop_kept(f) = None, nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
-    inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>, l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
-    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    re: RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), λ (_: List<Var>) => True, inj, h, a, c2)): LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-{
-    let qids = PSlot::ids_of(lp.qs.fst);
-    have pt: PassTail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, k, Config(l, hb, io), c2) = pass_tail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, nf.below, k, Config(l, hb, io), c2, run2);
-    have o1: (c2.locals.word(lp.nx.next) = BitVec::ofNat(1)) = re.out.left;
-    have o2: ((read_values(lp.nx.ids.take(qids.len()), c2.locals) = values_lower(tys, strs, re.inj2, a.heap, re.en.args.map(λ (cl: Cell(tys)) => cl.v))) ∧
-        ((values_lower(tys, strs, re.inj2, a.heap, re.en.args.map(λ (cl: Cell(tys)) => cl.v))).is_some() = True)) = re.out.right.left;
-    have s1w: Exists<List<x86_64_call_contract::Value>>(λ y => (values_lower(tys, strs, re.inj2, a.heap, re.en.args.map(λ (cl: Cell(tys)) => cl.v)) = Some(y))) =
-        rt_is_some(values_lower(tys, strs, re.inj2, a.heap, re.en.args.map(λ (cl: Cell(tys)) => cl.v)), o2.right);
-    have r1: (read_values(nx1.ids, c2.locals) = Some(s1w.witness)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ntake)), trans(o2.left, s1w.proof));
-    have qnil: (lp.qr.ids = Nil → values_lower(tys, strs, re.inj2, a.heap, f.sig.returned(tys, a.results)) = Some(Nil)) = λ qn => {
-        let lq = fresh_all_len(tys, strs, loop_rcodes(f), lp.qs.snd, lp.qr, lp.qr_eq);
-        let lz: (lp.qr.ids.len() = 0) = cong_fn(λ (y: List<Typed>) => y.len(), qn);
-        let rc0: (loop_rcodes(f) = Nil) = List::nil_of_len_zero(loop_rcodes(f), omega(lq, lz));
-        let rcp: (loop_rcodes(f) = f.sig.placed_codes()) = cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => List<Shape> { Some(_) => Nil, None => f.sig.placed_codes() }, nk);
-        cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, re.inj2, a.heap, y), returned_nil(tys, f.sig, a.results, trans(sym(rcp), rc0)))
-    };
-    have rw: Exists<List<x86_64_call_contract::Value>>(λ wv => (read_values(nx2.ids, c2.locals) = Some(wv)) ∧ (values_lower(tys, strs, re.inj2, a.heap, f.sig.returned(tys, a.results)) = Some(wv))) =
-        ret_results(lp.qr.ids, nx2.ids, c2.locals, values_lower(tys, strs, re.inj2, a.heap, f.sig.returned(tys, a.results)), lp.nx.ids.drop(qids.len()), nf.ndrop,
-            re.out.right.right, nf.k2, qnil);
-    let s1 = s1w.witness;
-    let wv = rw.witness;
-    have rall: (read_values(lp.nx.ids, pt.c3.locals) = Some(s1 ++ wv)) = trans(pt.rnx, trans(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.nsplit),
-        read_append(c2.locals, nx1.ids, s1, r1, nx2.ids, wv, rw.proof.left)));
-    have bit: (pt.c3.locals.words(1, lp.nx.next + 2).head_bit() = True) = trans(pt.bit, trans(cong_fn(λ (x: BitVec(64)) => x.eq_bit(BitVec::ofNat(1)), o1), eq_bit_one()));
-    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) =
-            x86_64_call_contract::Done(Ended(s1 ++ wv, pt.c3.memory, pt.c3.io))) =
-        pass_done(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k,
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k), args ++ rz, hb, io, l, pl, pt.c3, pt.stepd,
-            s1 ++ wv, rall, True, bit);
-    Exists(Ended(s1 ++ wv, pt.c3.memory, pt.c3.io), ⟨pd, Exists(re.inj2, ⟨⟨re.evolves, grown_of_act(tys, blocks, re.inj2, Value::lent(tys, f.sig.params, vs), h, a.heap, re.writes, re.stays)⟩, ⟨⟨j(sym(pt.mem3), λ mm _ => HeapInjects(tys, strs, re.inj2, a.heap, mm), re.injects), j(sym(pt.mem3), λ mm _ => RoomPast(blocks, mm), re.room)⟩,
-        ⟨trans(pt.io3, re.io), ⟨re.coded, Exists(s1, Exists(wv, ⟨refl, ⟨sym(read_kinds(c2.locals, nx1.ids, s1, r1)),
-            ⟨sym(read_kinds(c2.locals, nx2.ids, wv, rw.proof.left)), rw.proof.right⟩⟩⟩))⟩⟩⟩⟩)⟩)
-}
-
-// A pass ending at a `Jump`: level 2's call of the function itself at one
-// less fuel, the loop's next pass.
-theorem pass_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, fg: fns(g) = f, np: prim0(g) = False, nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
-    inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>, l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
-    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
-    ih: (k1: Nat) → Succ(k1) = k → LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k1),
-    je: JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)): LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-{
-    let qids = PSlot::ids_of(lp.qs.fst);
-    have pt: PassTail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, k, Config(l, hb, io), c2) = pass_tail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, nf.below, k, Config(l, hb, io), c2, run2);
-    have o1: (c2.locals.word(lp.nx.next) = BitVec::ofNat(0)) = je.out.left;
-    have o2: (read_values(lp.nx.ids.take(qids.len()), c2.locals) = values_lower(tys, strs, je.inj2, je.hj, je.vs)) = je.out.right.left;
-    have o3: ((values_lower(tys, strs, je.inj2, je.hj, je.vs)).is_some() = True) = je.out.right.right.left;
-    have o4: (read_values(lp.nx.ids.drop(qids.len()), c2.locals) = Some(lp.nx.ids.drop(qids.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0))))) =
-        je.out.right.right.right;
-    have aw: Exists<List<x86_64_call_contract::Value>>(λ y => (values_lower(tys, strs, je.inj2, je.hj, je.vs) = Some(y))) = rt_is_some(values_lower(tys, strs, je.inj2, je.hj, je.vs), o3);
-    let args2 = aw.witness;
-    let rz2 = lp.nx.ids.drop(qids.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)));
-    have r1: (read_values(nx1.ids, c2.locals) = Some(args2)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ntake)), trans(o2, aw.proof));
-    have r2: (read_values(nx2.ids, c2.locals) = Some(rz2)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ndrop)), o4);
-    have kz2: (kinds_t(lp.qr.ids) = kinds_v(rz2)) = trans(nf.k2, read_kinds(c2.locals, nx2.ids, rz2, r2));
-    have rall: (read_values(lp.nx.ids, pt.c3.locals) = Some(args2 ++ rz2)) = trans(pt.rnx, trans(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.nsplit),
-        read_append(c2.locals, nx1.ids, args2, r1, nx2.ids, rz2, r2)));
-    have bit: (pt.c3.locals.words(1, lp.nx.next + 2).head_bit() = False) = trans(pt.bit, trans(cong_fn(λ (x: BitVec(64)) => x.eq_bit(BitVec::ofNat(1)), o1), eq_bit_zero()));
-    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) =
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args2 ++ rz2, pt.c3.memory, pt.c3.io)) =
-        pass_done(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k,
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k), args ++ rz, hb, io, l, pl, pt.c3, pt.stepd,
-            args2 ++ rz2, rall, False, bit);
-    have cd: Exists<Nat>(λ k1 => (k = Succ(k1)) ∧ ((fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1))) =
-        calls_done(tys, strs, fns, w, prim0, k, g, je.vs, je.hj, je.ioj, je.a1, np, je.called);
-    let k1 = cd.witness;
-    have ek: (k = Succ(k1)) = cd.proof.left;
-    have ran1: (f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1)) =
-        j(fg, λ ff _ => ff.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1), cd.proof.right);
-    have ioq: (pt.c3.io = je.ioj) = trans(pt.io3, je.io);
-    have res: LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k1, args2, rz2, pt.c3.memory, je.ioj, je.inj2, je.hj, je.a1) =
-        ih(k1, sym(ek), λ k2b le2 => lower(k2b, { omega(le2, ek) }), je.vs, je.hj, je.ioj, je.inj2, pt.c3.memory, args2,
-            j(sym(pt.mem3), λ mm _ => HeapInjects(tys, strs, je.inj2, je.hj, mm), je.injects), j(sym(pt.mem3), λ mm _ => RoomPast(blocks, mm), je.room), aw.proof, je.fits,
-            j(fg, λ ff _ => WritesLent(tys, je.inj2, blocks, ff.sig.params, je.vs), je.writes), je.ds, je.read_all,
-            j(fg, λ ff _ => Dyn::Coded(tys, je.ds, ff.sig.params), je.coded), rz2, kz2, je.a1, ran1);
-    let en = res.witness;
-    have looped: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) = x86_64_call_contract::Done(en)) =
-        trans(pd, trans(cong_fn(λ (kk: Nat) => bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, kk,
-                args2 ++ rz2, pt.c3.memory, pt.c3.io), ek),
-            trans(cong_fn(λ (i: Io) => bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k1, args2 ++ rz2, pt.c3.memory, i), ioq),
-                res.proof.left)));
-    have le1: LoopEnd(tys, strs, blocks, f.sig, inj, h, je.a1, en, nx1, nx2) = loopend_compose(tys, strs, blocks, f.sig, inj, h, je.inj2, je.hj, Value::lent(tys, f.sig.params, vs), je.evolves, je.act_writes, je.stays, je.a1, en, nx1, nx2, res.proof.right);
-    Exists(en, ⟨looped, j(sym(je.answer), λ x _ => LoopEnd(tys, strs, blocks, f.sig, inj, h, x, en, nx1, nx2), le1)⟩)
-}
-
-theorem loop_pass_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False,
-    nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2),
-    placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, nk: loop_kept(f) = None,
-    k: Nat, ih: (k1: Nat) → Succ(k1) = k → LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k1)): LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k)
-{
-    λ lower vs h io inj hb args hi room low fit wl ds ra cod rz kz a ran => {
-        have pb: PassEnds(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a, vs) =
-            pass_body(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, placed, k, lower(k, Nat::le_refl(k)), vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, rz, kz, a, ran);
-        match pb.proof.right.proof.right {
-            Inl(re) => pass_ret(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, nk, nf, k, args, rz, hb, io, inj, h, a, vs, pb.witness, pb.proof.left, pb.proof.right.witness, pb.proof.right.proof.left, re),
-            Inr(je) => pass_jump(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, fg, np, nf, k, args, rz, hb, io, inj, h, a, vs, pb.witness, pb.proof.left, pb.proof.right.witness, pb.proof.right.proof.left, lower, ih, je),
-        }
-    }
-}
-
-theorem loop_all(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False,
-    nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2),
-    placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, nk: loop_kept(f) = None, k: Nat): LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k)
-{
-    match k {
-        Zero => loop_pass_ok(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, nk, 0, λ k1 e => absurd(e)),
-        Succ(k0) => loop_pass_ok(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, nk, Succ(k0), λ k1 e =>
-            j(cong_fn(λ (n: Nat) => n.pred(), sym(e)), λ x _ => LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, x), loop_all(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, nk, k0))),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // A loop routine, whole
 
@@ -2080,7 +1281,526 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
     })
 }
 
-// A loop whose answer is in its state's results part: its run, a level-2 run.
+// ---------------------------------------------------------------------------
+// A loop routine: `place`'s parts
+
+record LoopPlaced(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, r: Routine) {
+    qs: Pair<List<PSlot>, Nat>,
+    qs_eq: PSlot::many(tys, cx.strs, f.sig.params, ps.snd) = Some(qs),
+    op: Pair<List<PSlot>, Nat>,
+    op_eq: PSlot::many(tys, cx.strs, f.sig.params, qs.snd) = Some(op),
+    orr: Ids,
+    orr_eq: PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd) = Some(orr),
+    res: List<Typed>,
+    res_eq: loop_answer(f, op, orr) = Some(res),
+    o: BOut,
+    go: place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(f), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) = Some(o),
+    is: loop_routine(f, ps, qs, op, orr, res, o) = r,
+}
+
+theorem loop_placed(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>, rs: Ids, r: Routine, e: place_k3(tys, cx, f, ps, rs) = Some(r),
+    jumps: body_jumps(f.body) = True): LoopPlaced(tys, cx, f, ps, r)
+{
+    let e0: (place_loop(tys, cx, f, ps) = Some(r)) = j(jumps, λ b _ => (match b as λ _ => Option<Routine> {
+            False => place_go(place_fuel(f), f.body, tys, cx, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next).map(λ o => Routine(PSlot::ids_of(ps.fst), o.code, rs.ids)),
+            True => place_loop(tys, cx, f, ps),
+        }) = Some(r), e);
+    let s1 = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, ps.snd), λ (qs: Pair<List<PSlot>, Nat>) => loop_k1(tys, cx, f, ps, qs), r, e0);
+    let qs = s1.witness;
+    let s2 = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, qs.snd), λ (op: Pair<List<PSlot>, Nat>) => loop_k2(tys, cx, f, ps, qs, op), r, s1.proof.right);
+    let op = s2.witness;
+    let s3 = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, loop_rcodes(f), op.snd), λ (orr: Ids) => loop_k3(tys, cx, f, ps, qs, op, orr), r, s2.proof.right);
+    let orr = s3.witness;
+    let s4 = Option::and_then_some(loop_answer(f, op, orr), λ (res: List<Typed>) =>
+        place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(f), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ (o: BOut) => loop_routine(f, ps, qs, op, orr, res, o)), r, s3.proof.right);
+    let res = s4.witness;
+    let s5 = map_some(place_go(place_fuel(f), f.body, tys, cx, f.sig, loop_tail(f), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next), λ (o: BOut) =>
+        loop_routine(f, ps, qs, op, orr, res, o), r, s4.proof.right);
+    LoopPlaced(qs := qs, qs_eq := s1.proof.left, op := op, op_eq := s2.proof.left, orr := orr, orr_eq := s3.proof.left, res := res, res_eq := s4.proof.left,
+        o := s5.witness, go := s5.proof.left, is := s5.proof.right)
+}
+
+// One pass, its parts known: the loop ends there, or turns back.
+theorem pass_done(step: Nat → Config → x86_64_call_contract::Ran<Config>, params: List<Typed>, ends: Valuation() → Option<Turn>, k: Nat,
+    later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>,
+    st: List<x86_64_call_contract::Value>, m: x86_64_memory_contract::Heap, io: Io, l: Locals, e1: pass_locals(params, st) = Some(l), after: Config,
+    e2: step(k, Config(l, m, io)) = x86_64_call_contract::Done(after), t: Turn, e3: ends(after.locals.words) = Some(t), more: List<x86_64_call_contract::Value>,
+    e4: read_values(t.ids, after.locals) = Some(more)):
+    loop_pass(step, params, ends, k, later, st, m, io) =
+        (match t.again as λ _ => x86_64_call_contract::Ran<Ended> { True => later(more, after.memory, after.io), False => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) })
+{
+    let K4 = λ (mo: List<x86_64_call_contract::Value>) => match t.again as λ _ => x86_64_call_contract::Ran<Ended> {
+        True => later(mo, after.memory, after.io), False => x86_64_call_contract::Done(Ended(mo, after.memory, after.io)) };
+    let K3 = λ (t2: Turn) => Ran::of(read_values(t2.ids, after.locals), after.io).then(λ (mo: List<x86_64_call_contract::Value>) => match t2.again as λ _ => x86_64_call_contract::Ran<Ended> {
+        True => later(mo, after.memory, after.io), False => x86_64_call_contract::Done(Ended(mo, after.memory, after.io)) });
+    let K2 = λ (af: Config) => Ran::of(ends(af.locals.words), af.io).then(λ (t2: Turn) => Ran::of(read_values(t2.ids, af.locals), af.io).then(λ (mo: List<x86_64_call_contract::Value>) =>
+        match t2.again as λ _ => x86_64_call_contract::Ran<Ended> { True => later(mo, af.memory, af.io), False => x86_64_call_contract::Done(Ended(mo, af.memory, af.io)) }));
+    let K1 = λ (l1: Locals) => step(k, Config(l1, m, io)).then(K2);
+    trans(cong_fn(λ (o: Option<Locals>) => Ran::of(o, io).then(K1), e1),
+        trans(cong_fn(λ (r: x86_64_call_contract::Ran<Config>) => r.then(K2), e2),
+            trans(cong_fn(λ (o: Option<Turn>) => Ran::of(o, after.io).then(K3), e3),
+                cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => Ran::of(o, after.io).then(K4), e4))))
+}
+
+// The routine's body: an empty leaf, then the loop, its parts known.
+theorem loop_body_run(blocks: Blocks, calls: Calls(), inputs, params: List<Typed>, inner: bytes_level::Body, outputs: List<Typed>, fuel: Nat, c: Config,
+    st: List<x86_64_call_contract::Value>, e1: read_values(inputs, c.locals) = Some(st), en: Ended,
+    e2: bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), params, λ (w: Valuation()) => inner.turn(w), fuel, st, c.memory, c.io) =
+        x86_64_call_contract::Done(en),
+    l: Locals, e3: bind_values(outputs, en.state, c.locals) = Some(l)):
+    bytes_level::Body::run(bytes_level::Seq(leaf(Nil), bytes_level::Loop(inputs, params, inner, outputs)), blocks, calls, fuel, c) = x86_64_call_contract::Done(Config(l, en.memory, en.io))
+{
+    let K2 = λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l2: Locals) => x86_64_call_contract::Done(Config(l2, end.memory, end.io)));
+    let K1 = λ (state: List<x86_64_call_contract::Value>) =>
+        (bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), params, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory, c.io)).then(K2);
+    trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => Ran::of(o, c.io).then(K1), e1),
+        trans(cong_fn(λ (r: x86_64_call_contract::Ran<Ended>) => r.then(K2), e2),
+            cong_fn(λ (o: Option<Locals>) => Ran::of(o, en.io).then(λ (l2: Locals) => x86_64_call_contract::Done(Config(l2, en.memory, en.io))), e3)))
+}
+
+// What a loop's last pass leaves: the environment at its `Ret`, the
+// answer's returned values (or, kept, the arguments) lowered to the state.
+fn LeftAns(tys: Nat → Type, strs: Strs(tys), sig: Sig, kept: Bool, rp: List<Var> → Type, inj2: Nat → Nat, a: level2::Answer(tys), st: List<x86_64_call_contract::Value>) → Type {
+    Exists<List<Var>>(λ rs => Exists<REnv(tys)>(λ env => (a.results = rs.map(λ x => (REnv::get(tys, env, x)).v)) ∧ (rp(rs) ∧
+        ((values_lower(tys, strs, inj2, a.heap, match kept as λ _ => List<level2::Value(tys)> { True => env.args.map(λ (cl: Cell(tys)) => cl.v), False => sig.returned(tys, a.results) }) = Some(st)) ∧
+            (ArgsLens(tys, strs, sig, inj2, a.heap, env.args.map(λ (cl: Cell(tys)) => cl.v)) ∧ ArgsKinds(tys, strs, sig, inj2, a.heap, env.args.map(λ (cl: Cell(tys)) => cl.v)))))))
+}
+
+// What the loop's passes from the entry heap `h` leave.
+fn LoopEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, kept: Bool, rp: List<Var> → Type, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), en: Ended) → Type {
+    Exists<Nat → Nat>(λ inj2 => (HeapEvolves(tys, strs, inj, h, inj2, a.heap) ∧ Grown(tys, blocks, inj2, h, a.heap)) ∧ ((HeapInjects(tys, strs, inj2, a.heap, en.memory) ∧ RoomPast(blocks, en.memory)) ∧
+        ((en.io = a.io) ∧ (((Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig))) ∧
+            LeftAns(tys, strs, sig, kept, rp, inj2, a, en.state)))))
+}
+
+theorem loopend_compose(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, kept: Bool, rp: List<Var> → Type, inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, hj: level2::Heap(tys),
+    lent: List<Ref>, ev: HeapEvolves(tys, strs, inj, h, inj2, hj), aw: ActWrites(tys, inj2, blocks, Act(lent, h.len()), hj), st: Stays(tys, h.len(), h, hj),
+    a: level2::Answer(tys), en: Ended, le: LoopEnd(tys, strs, blocks, sig, kept, rp, inj2, hj, a, en)): LoopEnd(tys, strs, blocks, sig, kept, rp, inj, h, a, en)
+{
+    Exists(le.witness, ⟨⟨heap_evolves_trans(tys, strs, inj, h, inj2, hj, le.witness, a.heap, ev, le.proof.left.left),
+        grown_compose(tys, strs, blocks, inj, h, inj2, hj, le.witness, a.heap, lent, ev, aw, st, le.proof.left.left, le.proof.left.right)⟩, le.proof.right⟩)
+}
+
+// ---------------------------------------------------------------------------
+// A loop routine's passes, by the run's fuel
+
+fn loop_step(blocks: Blocks, calls: Calls(), o: BOut) → Nat → Config → x86_64_call_contract::Ran<Config> {
+    λ (n: Nat) (pass: Config) => bytes_level::Body::run(o.code, blocks, calls, n, pass)
+}
+
+fn loop_ends(o: BOut) → Valuation() → Option<Turn> { λ (w: Valuation()) => o.code.turn(w) }
+
+// What the loop's passes from a state answer, at the loop's fuel `k`.
+fn LoopResult(tys: Nat → Type, strs: Strs(tys), cx: PCx(tys), f: Func, kept: Bool, rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine,
+    lp: LoopPlaced(tys, cx, f, ps, r), k: Nat, args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys),
+    a: level2::Answer(tys)) → Type
+{
+    Exists<Ended>(λ en => (bytes_level::loop_run(loop_step(blocks, calls, lp.o), PSlot::ids_of(lp.qs.fst), loop_ends(lp.o), k, args, hb, io) = x86_64_call_contract::Done(en)) ∧
+        LoopEnd(tys, strs, blocks, f.sig, kept, rp, inj, h, a, en))
+}
+
+// From a pass's state related to level 2's call of the function at fuel
+// `k`, the loop's passes from there end, as level 2's run does.
+fn LoopClaim(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    kept: Bool, rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), k: Nat) → Type
+{
+    ((k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1)) →
+    (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) →
+    HeapInjects(tys, strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
+    (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) →
+    (a: level2::Answer(tys)) → f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a) →
+    LoopResult(tys, strs, stage_cx(tys, strs, fns, prim, how), f, kept, rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a)
+}
+
+// A pass's body run: the path ends at a `Ret` or a `Jump`.
+fn PassEnds(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), k: Nat,
+    args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>) → Type
+{
+    Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(lp.qs.fst), args) = Some(l)) ∧
+        Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2)) ∧
+            (RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(f), rp, inj, h, a, c2, lp.o.code, l, lp.orr.next) ∨
+                JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(f), inj, h, a, c2, lp.o.code, l, lp.orr.next))))
+}
+
+theorem pass_body(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, rsat: RetsSat(rp, f.body), blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r),
+    sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, k: Nat,
+    lower: Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls, k),
+    vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
+    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs), wl: WritesLent(tys, inj, blocks, f.sig.params, vs),
+    ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
+    a: level2::Answer(tys), ran: f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a)):
+    PassEnds(tys, strs, fns, prim, how, w, prim0, f, g, rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a, vs)
+{
+    have ro: ManyRange(lp.op, lp.qs.snd) = many_range(tys, strs, f.sig.params, lp.qs.snd, lp.op, lp.op_eq);
+    have rr: IdsRange(lp.orr, lp.op.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq);
+    have rqs: ManyRange(lp.qs, ps.snd) = many_range(tys, strs, f.sig.params, ps.snd, lp.qs, lp.qs_eq);
+    have g1: (lp.qs.snd <= lp.op.snd) = ro.left;
+    have g2: (lp.op.snd <= lp.orr.next) = rr.left;
+    have le_q: (lp.qs.snd <= lp.orr.next) = omega(g1, g2);
+    have er: Exists<Locals>(λ l => (bind_values(PSlot::ids_of(lp.qs.fst), args, Locals::empty()) = Some(l)) ∧
+            (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), lp.qs.fst),
+                Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(l, hb, io), lp.orr.next) ∧
+                ((u: Typed) → ((u.id < ps.snd) ∨ (lp.qs.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
+        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, placed, ps.snd, lp.qs, lp.qs_eq, lp.orr.next, le_q, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+    have avoids: EnvAvoids(PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.orr.next) = λ kk s e t mm => {
+        let x: (t.id < lp.qs.snd) = (rqs.right(kk, s, e, t, mm)).right;
+        let y: (t.id < lp.orr.next) = omega(x, le_q);
+        Inl(y)
+    };
+    have bs: Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(er.witness, hb, io)) = x86_64_call_contract::Done(c2)) ∧
+            (((reach_exits(f.body, Nil) = True) ∧ RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(f), rp, inj, h, a, c2, lp.o.code, er.witness, lp.orr.next)) ∨
+                (((reach_exits(f.body, Nil) = True) ∧ JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(f), inj, h, a, c2,
+                    lp.o.code, er.witness, lp.orr.next)) ∨
+                    YieldEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, inj, h, er.witness,
+                        lp.orr.next, lp.o.frames, lp.o.next, a, c2)))) =
+        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
+            loop_tail(f), rp, lp.orr.next, lp.orr.next, leave_in_loop(loop_kept(f).is_some(), lp.orr.next, lp.orr.next),
+            cong_fn(λ (ff: Func) => ff.sig, fg), placed, place_fuel(f), f.body,
+            PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.o, lp.go, inj, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(er.witness, hb, io),
+            er.proof.right.left, Nat::le_refl(lp.orr.next), avoids, bs_entry_shape(tys, strs, f.sig, ps.snd, lp.qs, lp.qs_eq),
+            λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
+            rsat, a, ran);
+    Exists(er.witness, ⟨er.proof.left, Exists(bs.witness, ⟨bs.proof.left, match bs.proof.right {
+        Inl(rc) => Inl(rc.right),
+        Inr(rest) => match rest { Inl(jc) => Inr(jc.right), Inr(ye) => absurd(ye.ran) },
+    }⟩)⟩)
+}
+
+// A pass ending at a `Ret`: the loop leaves there.
+theorem pass_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), k: Nat,
+    args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>,
+    l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst), args) = Some(l), c2: Config,
+    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
+    re: RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(f), rp, inj, h, a, c2, lp.o.code, l, lp.orr.next)):
+    LoopResult(tys, strs, stage_cx(tys, strs, fns, prim, how), f, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a)
+{
+    let kept = loop_kept(f).is_some();
+    let qids = PSlot::ids_of(lp.qs.fst);
+    let av = re.en.args.map(λ (cl: Cell(tys)) => cl.v);
+    let lowv = values_lower(tys, strs, re.inj2, a.heap, match kept as λ _ => List<level2::Value(tys)> { True => av, False => f.sig.returned(tys, a.results) });
+    have lo: LoopOut(False, lp.o.code, l, lp.orr.next, c2.locals, lowv) = re.out;
+    let ids = lo.witness;
+    have mw: Exists<List<x86_64_call_contract::Value>>(λ y => (lowv = Some(y))) = rt_is_some(lowv, lo.proof.right.right.left);
+    let more = mw.witness;
+    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, args, hb, io) = x86_64_call_contract::Done(Ended(more, c2.memory, c2.io))) =
+        pass_done(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, bytes_level::loop_later(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k), args, hb, io, l, pl, c2, run2,
+            Turn(False, ids), lo.proof.left, more, trans(lo.proof.right.left, mw.proof));
+    Exists(Ended(more, c2.memory, c2.io), ⟨pd, Exists(re.inj2, ⟨⟨re.evolves, grown_of_act(tys, blocks, re.inj2, Value::lent(tys, f.sig.params, vs), h, a.heap, re.writes, re.stays)⟩,
+        ⟨⟨re.injects, re.room⟩, ⟨re.io, ⟨re.coded, Exists(re.rs, Exists(re.en, ⟨re.vals, ⟨re.sat, ⟨mw.proof, ⟨re.shape, re.kinds⟩⟩⟩⟩))⟩⟩⟩⟩)⟩)
+}
+
+// A pass ending at a `Jump`: level 2's call of the function itself at one
+// less fuel, the loop's next pass.
+theorem pass_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r),
+    fg: fns(g) = f, np: prim0(g) = False, k: Nat,
+    args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>,
+    l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst), args) = Some(l), c2: Config,
+    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
+    ih: (k1: Nat) → Succ(k1) = k → LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k1),
+    je: JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(f), inj, h, a, c2, lp.o.code, l, lp.orr.next)):
+    LoopResult(tys, strs, stage_cx(tys, strs, fns, prim, how), f, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a)
+{
+    let kept = loop_kept(f).is_some();
+    let qids = PSlot::ids_of(lp.qs.fst);
+    have lo: LoopOut(True, lp.o.code, l, lp.orr.next, c2.locals, values_lower(tys, strs, je.inj2, je.hj, je.vs)) = je.out;
+    let ids = lo.witness;
+    have aw: Exists<List<x86_64_call_contract::Value>>(λ y => (values_lower(tys, strs, je.inj2, je.hj, je.vs) = Some(y))) =
+        rt_is_some(values_lower(tys, strs, je.inj2, je.hj, je.vs), lo.proof.right.right.left);
+    let args2 = aw.witness;
+    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, args, hb, io) =
+            bytes_level::loop_later(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, args2, c2.memory, c2.io)) =
+        pass_done(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, bytes_level::loop_later(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k), args, hb, io, l, pl, c2, run2,
+            Turn(True, ids), lo.proof.left, args2, trans(lo.proof.right.left, aw.proof));
+    have cd: Exists<Nat>(λ k1 => (k = Succ(k1)) ∧ ((fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1))) =
+        calls_done(tys, strs, fns, w, prim0, k, g, je.vs, je.hj, je.ioj, je.a1, np, je.called);
+    let k1 = cd.witness;
+    have ek: (k = Succ(k1)) = cd.proof.left;
+    have ran1: (f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1)) =
+        j(fg, λ ff _ => ff.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1), cd.proof.right);
+    have res: LoopResult(tys, strs, stage_cx(tys, strs, fns, prim, how), f, kept, rp, blocks, calls, ps, r, lp, k1, args2, c2.memory, je.ioj, je.inj2, je.hj, je.a1) =
+        ih(k1, sym(ek), λ k2b le2 => lower(k2b, { omega(le2, ek) }), je.vs, je.hj, je.ioj, je.inj2, c2.memory, args2, je.injects, je.room, aw.proof, je.fits,
+            j(fg, λ ff _ => WritesLent(tys, je.inj2, blocks, ff.sig.params, je.vs), je.writes), je.ds, je.read_all,
+            j(fg, λ ff _ => Dyn::Coded(tys, je.ds, ff.sig.params), je.coded), je.a1, ran1);
+    let en = res.witness;
+    have looped: (bytes_level::loop_run(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k, args, hb, io) = x86_64_call_contract::Done(en)) =
+        trans(pd, trans(cong_fn(λ (kk: Nat) => bytes_level::loop_later(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), kk, args2, c2.memory, c2.io), ek),
+            trans(cong_fn(λ (i: Io) => bytes_level::loop_run(loop_step(blocks, calls, lp.o), qids, loop_ends(lp.o), k1, args2, c2.memory, i), je.io), res.proof.left)));
+    have le1: LoopEnd(tys, strs, blocks, f.sig, kept, rp, inj, h, je.a1, en) =
+        loopend_compose(tys, strs, blocks, f.sig, kept, rp, inj, h, je.inj2, je.hj, Value::lent(tys, f.sig.params, vs), je.evolves, je.act_writes, je.stays, je.a1, en, res.proof.right);
+    Exists(en, ⟨looped, j(sym(je.answer), λ x _ => LoopEnd(tys, strs, blocks, f.sig, kept, rp, inj, h, x, en), le1)⟩)
+}
+
+theorem loop_pass_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, rsat: RetsSat(rp, f.body), blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r),
+    sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True,
+    k: Nat, ih: (k1: Nat) → Succ(k1) = k → LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k1)):
+    LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k)
+{
+    λ lower vs h io inj hb args hi room low fit wl ds ra cod a ran => {
+        have pb: PassEnds(tys, strs, fns, prim, how, w, prim0, f, g, rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a, vs) =
+            pass_body(tys, strs, fns, prim, how, w, prim0, f, g, rp, rsat, blocks, calls, ps, r, lp, sim, fg, placed, k, lower(k, Nat::le_refl(k)), vs, h, io, inj, hb, args, hi, room, low, fit, wl,
+                ds, ra, cod, a, ran);
+        match pb.proof.right.proof.right {
+            Inl(re) => pass_ret(tys, strs, fns, prim, how, w, prim0, f, g, rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a, vs, pb.witness, pb.proof.left,
+                pb.proof.right.witness, pb.proof.right.proof.left, re),
+            Inr(je) => pass_jump(tys, strs, fns, prim, how, w, prim0, f, g, rp, blocks, calls, ps, r, lp, fg, np, k, args, hb, io, inj, h, a, vs, pb.witness, pb.proof.left,
+                pb.proof.right.witness, pb.proof.right.proof.left, lower, ih, je),
+        }
+    }
+}
+
+theorem loop_all(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat,
+    rp: List<Var> → Type, rsat: RetsSat(rp, f.body), blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r),
+    sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, k: Nat):
+    LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k)
+{
+    match k {
+        Zero => loop_pass_ok(tys, strs, fns, prim, how, w, prim0, f, g, rp, rsat, blocks, calls, ps, r, lp, sim, fg, np, placed, 0, λ k1 e => absurd(e)),
+        Succ(k0) => loop_pass_ok(tys, strs, fns, prim, how, w, prim0, f, g, rp, rsat, blocks, calls, ps, r, lp, sim, fg, np, placed, Succ(k0), λ k1 e =>
+            j(cong_fn(λ (n: Nat) => n.pred(), sym(e)), λ x _ => LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, x),
+                loop_all(tys, strs, fns, prim, how, w, prim0, f, g, rp, rsat, blocks, calls, ps, r, lp, sim, fg, np, placed, k0))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A loop routine, up to its outputs
+
+// The routine's entry and its loop's passes: the parameters' slots read the
+// arguments, and the passes end as level 2's run does.
+record LoopFront(tys: Nat → Type, strs: Strs(tys), cx: PCx(tys), f: Func, kept: Bool, rp: List<Var> → Type, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine,
+    lp: LoopPlaced(tys, cx, f, ps, r), k: Nat, args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys))
+{
+    l0: Locals,
+    bound: bind_values(PSlot::ids_of(ps.fst), args, Locals::empty()) = Some(l0),
+    read0: read_values(PSlot::ids_of(ps.fst), l0) = Some(args),
+    en: Ended,
+    lrun: bytes_level::loop_run(loop_step(blocks, calls, lp.o), PSlot::ids_of(lp.qs.fst), loop_ends(lp.o), k, args, hb, io) = x86_64_call_contract::Done(en),
+    le: LoopEnd(tys, strs, blocks, f.sig, kept, rp, inj, h, a, en),
+}
+
+theorem loop_front(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
+    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, base: Nat, ph: PlacedHead(tys, stage_cx(tys, strs, fns, prim, how), f, base, r),
+    lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ph.ps, r), rp: List<Var> → Type, rsat: RetsSat(rp, f.body), blocks: Blocks, calls: Calls(), k: Nat,
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
+    vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
+    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
+    wl: WritesLent(tys, inj, blocks, f.sig.params, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
+    a: level2::Answer(tys), ran: f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a)):
+    LoopFront(tys, strs, stage_cx(tys, strs, fns, prim, how), f, loop_kept(f).is_some(), rp, blocks, calls, ph.ps, r, lp, k, args, hb, io, inj, h, a)
+{
+    let ps = ph.ps;
+    let pids = PSlot::ids_of(ps.fst);
+    let cells = Cell::args(tys, f.sig.params, vs);
+    have er: Exists<Locals>(λ l => (bind_values(pids, args, Locals::empty()) = Some(l)) ∧
+            (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), ps.fst), Mach(h, REnv(cells, Nil), io), Config(l, hb, io), ps.snd) ∧
+                ((u: Typed) → ((u.id < base) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
+        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, ph.placed, base, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+    let l0 = er.witness;
+    have hr: Exists<List<x86_64_call_contract::Value>>(λ xs => (read_values(pids, l0) = Some(xs)) ∧ (values_lower(tys, strs, inj, h, (cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v)) = Some(xs))) =
+        holds_read(tys, strs, inj, h, l0, ps.fst, cells ++ List::rev<Cell(tys)>(Nil), er.proof.right.left.holds,
+            λ c m => (er.proof.right.left.args(c, j(List::append_nil(cells), λ z _ => Mem(c, z), m))).left);
+    have cv: ((cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v) = vs) = trans(cong_fn(λ (y: List<Cell(tys)>) => y.map(λ (c: Cell(tys)) => c.v), List::append_nil(cells)),
+        args_values(tys, vs, f.sig.params));
+    have rp0: (read_values(pids, l0) = Some(args)) = trans(hr.proof.left, trans(sym(hr.proof.right), trans(cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, inj, h, y), cv), low)));
+    have lc: LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k) =
+        loop_all(tys, strs, fns, prim, how, w, prim0, f, g, rp, rsat, blocks, calls, ps, r, lp, sim, fg, np, ph.placed, k);
+    have lr: LoopResult(tys, strs, stage_cx(tys, strs, fns, prim, how), f, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a) =
+        lc(lower, vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, ran);
+    LoopFront(l0 := l0, bound := er.proof.left, read0 := rp0, en := lr.witness, lrun := lr.proof.left, le := lr.proof.right)
+}
+
+// ---------------------------------------------------------------------------
+// The kinds a loop's outputs are bound at
+
+// Values each read at a code: the code each's `Value::get` has.
+fn VCoded(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), vs: List<level2::Value(tys)>) → List<Shape> → Type {
+    match vs {
+        Nil => λ (cs: List<Shape>) => cs = Nil,
+        Cons(v, vr) => λ (cs: List<Shape>) => Exists<Shape>(λ c => Exists<List<Shape>>(λ cr => (cs = Cons(c, cr)) ∧
+            (Exists<Dyn(tys)>(λ d => (Value::get(tys, strs, h, v, Nil) = Some(d)) ∧ (d.code = c)) ∧ VCoded(tys, strs, h, vr)(cr)))),
+    }
+}
+
+theorem vcoded_of(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), vs: List<level2::Value(tys)>): (cs: List<Shape>) →
+    (Value::get_all(tys, strs, h, vs)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(cs) → VCoded(tys, strs, h, vs)(cs)
+{
+    match vs {
+        Nil => λ cs e => sym(Option::some_inj(Nil, cs, e)),
+        Cons(v, vr) => λ cs e => {
+            let s1 = map_some(Value::get_all(tys, strs, h, Cons(v, vr)), λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code), cs, e);
+            let s2 = Option::and_then_some(Value::get(tys, strs, h, v, Nil), λ (d: Dyn(tys)) => Value::get_all(tys, strs, h, vr).map(λ ds => Cons(d, ds)), s1.witness, s1.proof.left);
+            let d = s2.witness;
+            let s3 = map_some(Value::get_all(tys, strs, h, vr), λ ds => Cons(d, ds), s1.witness, s2.proof.right);
+            let dr = s3.witness;
+            let ec: (Cons(d.code, dr.map(λ (d2: Dyn(tys)) => d2.code)) = cs) = trans(cong_fn(λ (ds: List<Dyn(tys)>) => ds.map(λ (d2: Dyn(tys)) => d2.code), s3.proof.right), s1.proof.right);
+            Exists(d.code, Exists(dr.map(λ (d2: Dyn(tys)) => d2.code), ⟨sym(ec), ⟨Exists(d, ⟨s2.proof.left, refl⟩),
+                vcoded_of(tys, strs, h, vr, dr.map(λ (d2: Dyn(tys)) => d2.code), cong_fn(λ (o: Option<List<Dyn(tys)>>) => o.map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d2: Dyn(tys)) => d2.code)), s3.proof.left))⟩⟩))
+        },
+    }
+}
+
+theorem vcoded_split(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), xs: List<Shape>, ys: List<Shape>): (vs: List<level2::Value(tys)>) → VCoded(tys, strs, h, vs)(xs ++ ys) →
+    VCoded(tys, strs, h, vs.take(xs.len()))(xs) ∧ VCoded(tys, strs, h, vs.drop(xs.len()))(ys)
+{
+    match xs {
+        Nil => λ vs q => ⟨(match vs as λ v2 => VCoded(tys, strs, h, v2.take(0))(Nil) { Nil => refl, Cons(_, _) => refl }), j(sym(rt_drop0(vs)), λ z _ => VCoded(tys, strs, h, z)(ys), q)⟩,
+        Cons(x, xr) => λ vs => match vs {
+            Nil => λ q => absurd(q),
+            Cons(v, vr) => λ q => {
+                let c = q.witness;
+                let cr = q.proof.witness;
+                let qq = q.proof.proof;
+                let ci = List::cons_inj(x, c, xr ++ ys, cr, qq.left);
+                let ih = vcoded_split(tys, strs, h, xr, ys, vr, j(sym(ci.right), λ z _ => VCoded(tys, strs, h, vr)(z), qq.right.right));
+                ⟨Exists(x, Exists(xr, ⟨refl, ⟨j(sym(ci.left), λ z _ => Exists<Dyn(tys)>(λ d => (Value::get(tys, strs, h, v, Nil) = Some(d)) ∧ (d.code = z)), qq.right.left), ih.left⟩⟩)), ih.right⟩
+            },
+        },
+    }
+}
+
+theorem vcoded_append(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), vs: List<level2::Value(tys)>): (cs: List<Shape>) → VCoded(tys, strs, h, vs)(cs) →
+    (ws: List<level2::Value(tys)>) → (ds: List<Shape>) → VCoded(tys, strs, h, ws)(ds) → VCoded(tys, strs, h, vs ++ ws)(cs ++ ds)
+{
+    match vs {
+        Nil => λ cs q ws ds q2 => j(sym(q), λ z _ => VCoded(tys, strs, h, ws)(z ++ ds), q2),
+        Cons(v, vr) => λ cs q ws ds q2 => {
+            let c = q.witness;
+            let cr = q.proof.witness;
+            let qq = q.proof.proof;
+            Exists(c, Exists(cr ++ ds, ⟨cong_fn(λ (z: List<Shape>) => z ++ ds, qq.left), ⟨qq.right.left, vcoded_append(tys, strs, h, vr, cr, qq.right.right, ws, ds, q2)⟩⟩))
+        },
+    }
+}
+
+// The written words: those of the written parameters whose codes are words.
+theorem vcoded_written(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), ps: List<Param>, ws: List<Nat>): (rs: List<level2::Value(tys)>) →
+    VCoded(tys, strs, h, rs)(ws.map(λ i => ps.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat)))) →
+    VCoded(tys, strs, h, ((ws.zip(rs)).filter(λ (q: Pair<Nat, level2::Value(tys)>) => ps.nth(q.fst).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False))).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd))(ws.map(λ i => ps.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat))).filter(λ c => c.word_size().is_some()))
+{
+    match ws {
+        Nil => λ rs q => refl,
+        Cons(i, wr) => λ rs => match rs {
+            Nil => λ q => absurd(q),
+            Cons(r, rr) => λ q => {
+                let c = ps.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat));
+                let P = λ (q2: Pair<Nat, level2::Value(tys)>) => ps.nth(q2.fst).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False);
+                let rest = wr.map(λ i2 => ps.nth(i2).map(λ p => p.code).unwrap_or(SWord(WNat)));
+                let c0 = q.witness;
+                let cr = q.proof.witness;
+                let qq = q.proof.proof;
+                let ci = List::cons_inj(c, c0, rest, cr, qq.left);
+                let ih = vcoded_written(tys, strs, h, ps, wr, rr, j(sym(ci.right), λ z _ => VCoded(tys, strs, h, rr)(z), qq.right.right));
+                let dc: Exists<Dyn(tys)>(λ d => (Value::get(tys, strs, h, r, Nil) = Some(d)) ∧ (d.code = c)) =
+                    j(sym(ci.left), λ z _ => Exists<Dyn(tys)>(λ d => (Value::get(tys, strs, h, r, Nil) = Some(d)) ∧ (d.code = z)), qq.right.left);
+                let rf = rest.filter(λ c2 => c2.word_size().is_some());
+                let L = λ (bb: Bool) => (match bb as λ _ => List<Pair<Nat, level2::Value(tys)>> { True => Cons(Pair(i, r), (wr.zip(rr)).filter(P)), False => (wr.zip(rr)).filter(P) }).map(λ (q2: Pair<Nat, level2::Value(tys)>) => q2.snd);
+                (match hw: c.word_size().is_some() as λ b => (P(Pair(i, r)) = b) →
+                    VCoded(tys, strs, h, L(P(Pair(i, r))))(match b as λ _ => List<Shape> { True => Cons(c, rf), False => rf }) {
+                    True => λ pe => j(sym(pe), λ bb _ => VCoded(tys, strs, h, L(bb))(Cons(c, rf)), Exists(c, Exists(rf, ⟨refl, ⟨dc, ih⟩⟩))),
+                    False => λ pe => j(sym(pe), λ bb _ => VCoded(tys, strs, h, L(bb))(rf), ih),
+                })(written_pred(ps, i))
+            },
+        },
+    }
+}
+
+// Values read at their codes and lowered: the kinds of fresh slots of those
+// codes.
+theorem vcoded_kinds(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
+    vs: List<level2::Value(tys)>): (cs: List<Shape>) → VCoded(tys, strs, h, vs)(cs) → (x: List<x86_64_call_contract::Value>) → values_lower(tys, strs, inj, h, vs) = Some(x) →
+    (n: Nat) → (a: Ids) → PSlot::fresh_all(tys, strs, cs, n) = Some(a) → kinds_t(a.ids) = kinds_v(x)
+{
+    match vs {
+        Nil => λ cs q x lx n a fa => {
+            let fa2: (PSlot::fresh_all(tys, strs, Nil, n) = Some(a)) = j(q, λ z _ => PSlot::fresh_all(tys, strs, z, n) = Some(a), fa);
+            trans(cong_fn(λ (z: Ids) => kinds_t(z.ids), sym(Option::some_inj(Ids(Nil, n), a, fa2))), cong_fn(λ (z: List<x86_64_call_contract::Value>) => kinds_v(z), Option::some_inj(Nil, x, lx)))
+        },
+        Cons(v, vr) => λ cs q x lx n a fa => {
+            let c = q.witness;
+            let cr = q.proof.witness;
+            let qq = q.proof.proof;
+            let dq = qq.right.left;
+            let d = dq.witness;
+            let fa1: (PSlot::fresh_all(tys, strs, Cons(c, cr), n) = Some(a)) = j(qq.left, λ z _ => PSlot::fresh_all(tys, strs, z, n) = Some(a), fa);
+            let lc = lower_cons(tys, strs, inj, h, v, vr, x, lx);
+            let y = lc.witness;
+            let z = lc.proof.witness;
+            let s1 = Option::and_then_some(PSlot::fresh(tys, strs, c, n), λ (a1: Ids) => PSlot::fresh_all(tys, strs, cr, a1.next).map(λ (b: Ids) => Ids(a1.ids ++ b.ids, b.next)), a, fa1);
+            let a1 = s1.witness;
+            let s2 = map_some(PSlot::fresh_all(tys, strs, cr, a1.next), λ (b: Ids) => Ids(a1.ids ++ b.ids, b.next), a, s1.proof.right);
+            let fi: FreshIs(tys, strs, d.code, n, a1) = j(sym(dq.proof.right), λ cc _ => FreshIs(tys, strs, cc, n, a1), fresh_is(tys, strs, c, n, a1, s1.proof.left));
+            let k1: (kinds_t(a1.ids) = kinds_v(y)) = lower_shape(tys, strs, inj, h, hb, hi, v, y, lc.proof.proof.left, d, dq.proof.left, n, a1, fi);
+            let k2: (kinds_t(s2.witness.ids) = kinds_v(z)) = vcoded_kinds(tys, strs, inj, h, hb, hi, vr, cr, qq.right.right, z, lc.proof.proof.right.left, a1.next, s2.witness, s2.proof.left);
+            let whole: (kinds_t(a1.ids ++ s2.witness.ids) = kinds_v(y ++ z)) =
+                trans(kinds_append(a1.ids, s2.witness.ids), trans(eq2(λ (p: List<ValueKind>) (p2: List<ValueKind>) => p ++ p2, k1, k2), sym(kinds_v_append(y, z))));
+            trans(cong_fn(λ (q2: Ids) => kinds_t(q2.ids), sym(s2.proof.right)), trans(whole, cong_fn(λ (q2: List<x86_64_call_contract::Value>) => kinds_v(q2), lc.proof.proof.right.right)))
+        },
+    }
+}
+
+// What a signature returns, read at the codes it places.
+theorem returned_coded(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), s: Sig, rs: List<level2::Value(tys)>,
+    coded: (Value::get_all(tys, strs, h, rs)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(s))): VCoded(tys, strs, h, s.returned(tys, rs))(s.placed_codes())
+{
+    let rc = s.results.map(λ r => r.code);
+    let wc = s.written().map(λ i => s.params.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat)));
+    let sp = vcoded_split(tys, strs, h, rc, wc, rs, vcoded_of(tys, strs, h, rs, rc ++ wc, coded));
+    let ln: (rc.len() = s.results.len()) = List::len_map(s.results, λ r => r.code);
+    let a1: VCoded(tys, strs, h, rs.take(s.results.len()))(rc) = j(ln, λ n _ => VCoded(tys, strs, h, rs.take(n))(rc), sp.left);
+    let a2: VCoded(tys, strs, h, rs.drop(s.results.len()))(wc) = j(ln, λ n _ => VCoded(tys, strs, h, rs.drop(n))(wc), sp.right);
+    vcoded_append(tys, strs, h, rs.take(s.results.len()), rc, a1,
+        ((s.written().zip(rs.drop(s.results.len()))).filter(λ (q: Pair<Nat, level2::Value(tys)>) => s.params.nth(q.fst).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False))).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd),
+        wc.filter(λ c => c.word_size().is_some()), vcoded_written(tys, strs, h, s.params, s.written(), rs.drop(s.results.len()), a2))
+}
+
+// Arguments lowered each at its parameter's kinds: the kinds of the
+// parameters' slots.
+theorem kept_kinds(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), cs: List<Param>): (n: Nat) → (ps: Pair<List<PSlot>, Nat>) → PSlot::many(tys, strs, cs, n) = Some(ps) →
+    (av: List<level2::Value(tys)>) → av.len() = cs.len() →
+    ((i: Nat) → (v: level2::Value(tys)) → (p: Param) → av.nth(i) = Some(v) → cs.nth(i) = Some(p) → (x: List<x86_64_call_contract::Value>) →
+        value_lower(tys, strs, inj, h, v) = Some(x) → kinds_v(x) = code_kinds(tys, strs, p.code)) →
+    (x: List<x86_64_call_contract::Value>) → values_lower(tys, strs, inj, h, av) = Some(x) → kinds_t(PSlot::ids_of(ps.fst)) = kinds_v(x)
+{
+    match cs {
+        Nil => λ n ps e av ln kk x lx => {
+            let ep = Option::some_inj(Pair(Nil<PSlot>, n), ps, e);
+            let an: (av = Nil) = List::nil_of_len_zero(av, ln);
+            let lx2: (values_lower(tys, strs, inj, h, Nil) = Some(x)) = j(an, λ z _ => values_lower(tys, strs, inj, h, z) = Some(x), lx);
+            trans(cong_fn(λ (q: Pair<List<PSlot>, Nat>) => kinds_t(PSlot::ids_of(q.fst)), sym(ep)), cong_fn(λ (z: List<x86_64_call_contract::Value>) => kinds_v(z), Option::some_inj(Nil, x, lx2)))
+        },
+        Cons(c, rest) => λ n ps e => match hf: PSlot::fresh(tys, strs, c.code, n) {
+            None => absurd(e),
+            Some(a) => match hm: PSlot::many(tys, strs, rest, a.next) {
+                None => absurd(e),
+                Some(b) => {
+                    let ep: (Pair(Cons(PSlot(c.code, a.ids), b.fst), b.snd) = ps) = Option::some_inj(Pair(Cons(PSlot(c.code, a.ids), b.fst), b.snd), ps, e);
+                    λ av => match av {
+                        Nil => λ no => absurd(no),
+                        Cons(v, vr) => λ ln kk x lx => {
+                            let lc = lower_cons(tys, strs, inj, h, v, vr, x, lx);
+                            let y = lc.witness;
+                            let z = lc.proof.witness;
+                            let k1: (kinds_t(a.ids) = kinds_v(y)) = trans((bs_fresh(tys, strs, c.code, n, a, hf)).kinds, sym(kk(0, v, c, refl, refl, y, lc.proof.proof.left)));
+                            let k2: (kinds_t(PSlot::ids_of(b.fst)) = kinds_v(z)) = kept_kinds(tys, strs, inj, h, rest, a.next, b, hm, vr, Nat::pred_eq(ln),
+                                λ i v2 p e1 e2 => kk(Succ(i), v2, p, e1, e2), z, lc.proof.proof.right.left);
+                            let whole: (kinds_t(a.ids ++ PSlot::ids_of(b.fst)) = kinds_v(y ++ z)) =
+                                trans(kinds_append(a.ids, PSlot::ids_of(b.fst)), trans(eq2(λ (p: List<ValueKind>) (p2: List<ValueKind>) => p ++ p2, k1, k2), sym(kinds_v_append(y, z))));
+                            trans(cong_fn(λ (q: Pair<List<PSlot>, Nat>) => kinds_t(PSlot::ids_of(q.fst)), sym(ep)),
+                                trans(whole, cong_fn(λ (q2: List<x86_64_call_contract::Value>) => kinds_v(q2), lc.proof.proof.right.right)))
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+// A loop answering its results: its run, a level-2 run.
 theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
     f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, base: Nat, pl: f.place_at(tys, stage_cx(tys, strs, fns, prim, how), base) = Some(r), jumps: body_jumps(f.body) = True,
     nk: loop_kept(f) = None, blocks: Blocks, calls: Calls(), k: Nat,
@@ -2095,80 +1815,39 @@ theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     have ph: PlacedHead(tys, cx, f, base, r) = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     have lp: LoopPlaced(tys, cx, f, ps, r) = loop_placed(tys, cx, f, ps, ph.rs, r, ph.rest, jumps);
-    have sp: NxSplit(tys, cx, f, ps, r, lp) = nx_split(tys, cx, f, ps, r, lp);
-    have nf: NxFacts(tys, cx, f, ps, r, lp, sp.nx1, sp.nx2) = nx_facts(tys, cx, f, ps, r, lp, sp.nx1, sp.nx2, sp, refl, refl);
-    let pids = PSlot::ids_of(ps.fst);
-    let qids = PSlot::ids_of(lp.qs.fst);
-    let cells = Cell::args(tys, f.sig.params, vs);
-    have er: Exists<Locals>(λ l => (bind_values(pids, args, Locals::empty()) = Some(l)) ∧
-            (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), ps.fst), Mach(h, REnv(cells, Nil), io), Config(l, hb, io), ps.snd) ∧
-                ((u: Typed) → ((u.id < base) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
-        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, ph.placed, base, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
-    let l0 = er.witness;
-    have hr: Exists<List<x86_64_call_contract::Value>>(λ xs => (read_values(pids, l0) = Some(xs)) ∧ (values_lower(tys, strs, inj, h, (cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v)) = Some(xs))) =
-        holds_read(tys, strs, inj, h, l0, ps.fst, cells ++ List::rev<Cell(tys)>(Nil), er.proof.right.left.holds,
-            λ c m => (er.proof.right.left.args(c, j(List::append_nil(cells), λ z _ => Mem(c, z), m))).left);
-    have cv: ((cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v) = vs) = trans(cong_fn(λ (y: List<Cell(tys)>) => y.map(λ (c: Cell(tys)) => c.v), List::append_nil(cells)),
-        args_values(tys, vs, f.sig.params));
-    have rp0: (read_values(pids, l0) = Some(args)) = trans(hr.proof.left, trans(sym(hr.proof.right), trans(cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, inj, h, y), cv), low)));
-    have rzr: IdsRange(lp.zr, ps.snd) = fresh_all_range(tys, strs, loop_rcodes(f), ps.snd, lp.zr, lp.zr_eq);
-    have rps: ManyRange(ps, base) = many_range(tys, strs, f.sig.params, base, ps, ph.many);
-    have zrun: Exists<Config>(λ c1 => (run_instrs(blocks, lp.zs, Config(l0, hb, io)) = Some(c1)) ∧ ((c1.memory = hb) ∧ ((c1.io = io) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, lp.zr.ids) → ¬(u.id = t.id)) → c1.locals.read(u) = l0.read(u))))) =
-        zeros_run(blocks, lp.zr.ids, lp.zs, lp.zs_eq, Config(l0, hb, io));
-    let c1 = zrun.witness;
-    have rp1: (read_values(pids, c1.locals) = Some(args)) = trans(read_values_keep(c1.locals, l0, pids, λ t m => zrun.proof.right.right.right(t, λ t2 m2 eq => {
-            let im = ids_of_mem(ps.fst, t, m);
-            let x: (t.id < ps.snd) = (rps.right(im.witness, im.proof.witness, im.proof.proof.left, t, im.proof.proof.right)).right;
-            let y: (ps.snd <= t2.id) = (rzr.right(t2, m2)).left;
-            omega(x, y, eq)
-        })), rp0);
-    have rz0w: Exists<List<x86_64_call_contract::Value>>(λ y => (read_values(lp.zr.ids, c1.locals) = Some(y))) =
-        rt_is_some(read_values(lp.zr.ids, c1.locals), zeros_read(lp.zr.ids, lp.zs, lp.zs_eq, c1.locals));
-    let rz0 = rz0w.witness;
-    have kz0: (kinds_t(lp.qr.ids) = kinds_v(rz0)) = trans(sp.k2, trans(sym(sp.kz), read_kinds(c1.locals, lp.zr.ids, rz0, rz0w.proof)));
-    have rin: (read_values(pids ++ lp.zr.ids, c1.locals) = Some(args ++ rz0)) = read_append(c1.locals, pids, args, rp1, lp.zr.ids, rz0, rz0w.proof);
-    have lc: LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, k) =
-        loop_all(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, sim, fg, np, nf, ph.placed, nk, k);
-    have lr: LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, k, args, rz0, hb, io, inj, h, a) =
-        lc(lower, vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, rz0, kz0, a, ran);
-    let en = lr.witness;
-    have lrun: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz0, c1.memory, c1.io) = x86_64_call_contract::Done(en)) =
-        trans(eq2(λ (m: x86_64_memory_contract::Heap) (i: Io) => bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz0, m, i),
-            zrun.proof.right.left, zrun.proof.right.right.left), lr.proof.left);
-    have le: LoopEnd(tys, strs, blocks, f.sig, inj, h, a, en, sp.nx1, sp.nx2) = lr.proof.right;
+    have fr: LoopFront(tys, strs, cx, f, loop_kept(f).is_some(), λ (_: List<Var>) => True, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a) =
+        loop_front(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, base, ph, lp, λ (_: List<Var>) => True, rets_true(f.body), blocks, calls, k, lower,
+            vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, ran);
+    let en = fr.en;
+    let le = fr.le;
     let inj2 = le.witness;
-    let st = le.proof.right.right.right.right;
-    let s1 = st.witness;
-    let wv = st.proof.witness;
-    have stp: ((en.state = s1 ++ wv) ∧ ((kinds_v(s1) = kinds_t(sp.nx1.ids)) ∧ ((kinds_v(wv) = kinds_t(sp.nx2.ids)) ∧
-        (values_lower(tys, strs, inj2, a.heap, f.sig.returned(tys, a.results)) = Some(wv))))) = st.proof.proof;
-    have b1: Exists<Locals>(λ lo1 => (bind_values(PSlot::ids_of(lp.op.fst), s1, c1.locals) = Some(lo1)) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, PSlot::ids_of(lp.op.fst)) → ¬(u.id = t.id)) → lo1.read(u) = c1.locals.read(u))) =
-        bind_some(PSlot::ids_of(lp.op.fst), s1, trans(sp.ko, sym(stp.right.left)), c1.locals);
-    have b2: Exists<Locals>(λ l2 => (bind_values(lp.orr.ids, wv, b1.witness) = Some(l2)) ∧ ((read_values(lp.orr.ids, l2) = Some(wv)) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, lp.orr.ids) → ¬(u.id = t.id)) → l2.read(u) = b1.witness.read(u)))) =
-        bind_back(lp.orr.ids, lp.op.snd, fresh_all_ascend(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq), wv, trans(sp.kr, sym(stp.right.right.left)), b1.witness);
+    let la = le.proof.right.right.right.right;
+    let env = la.proof.witness;
+    have kf: (loop_kept(f).is_some() = False) = cong_fn(λ (o: Option<List<Nat>>) => o.is_some(), nk);
+    have words: (values_lower(tys, strs, inj2, a.heap, f.sig.returned(tys, a.results)) = Some(en.state)) =
+        j(kf, λ b _ => values_lower(tys, strs, inj2, a.heap, match b as λ _ => List<level2::Value(tys)> { True => env.args.map(λ (cl: Cell(tys)) => cl.v), False => f.sig.returned(tys, a.results) }) =
+            Some(en.state), la.proof.proof.right.right.left);
+    have rcp: (loop_rcodes(f) = f.sig.placed_codes()) = cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => List<Shape> { Some(_) => Nil, None => f.sig.placed_codes() }, nk);
+    have kinds: (kinds_t(lp.orr.ids) = kinds_v(en.state)) = vcoded_kinds(tys, strs, inj2, a.heap, en.memory, le.proof.right.left.left, f.sig.returned(tys, a.results), f.sig.placed_codes(),
+        returned_coded(tys, strs, a.heap, f.sig, a.results, le.proof.right.right.right.left), en.state, words, lp.op.snd, lp.orr,
+        j(rcp, λ cs _ => PSlot::fresh_all(tys, strs, cs, lp.op.snd) = Some(lp.orr), lp.orr_eq));
+    have b2: Exists<Locals>(λ l2 => (bind_values(lp.orr.ids, en.state, fr.l0) = Some(l2)) ∧ ((read_values(lp.orr.ids, l2) = Some(en.state)) ∧
+            ((u: Typed) → ((t: Typed) → Mem(t, lp.orr.ids) → ¬(u.id = t.id)) → l2.read(u) = fr.l0.read(u)))) =
+        bind_back(lp.orr.ids, lp.op.snd, fresh_all_ascend(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq), en.state, kinds, fr.l0);
     let l2 = b2.witness;
-    have bouts: (bind_values(PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, en.state, c1.locals) = Some(l2)) =
-        trans(cong_fn(λ (y: List<x86_64_call_contract::Value>) => bind_values(PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, y, c1.locals), stp.left),
-            trans(bind_append(PSlot::ids_of(lp.op.fst), s1, c1.locals, b1.witness, b1.proof.left, lp.orr.ids, wv), b2.proof.left));
-    have reg: (bytes_level::Body::run(bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids), blocks, calls, k, c1) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
-        loop_region(blocks, calls, pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, k, c1, args ++ rz0, rin, en, lrun, l2, bouts);
-    have whole: (bytes_level::Body::run(bytes_level::Seq(leaf(lp.zs), bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2,
-            lp.nx.ids, PSlot::ids_of(lp.op.fst) ++ lp.orr.ids)), blocks, calls, k, Config(l0, hb, io)) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
-        trans(seq_leaf(blocks, calls, lp.zs, bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids), k, Config(l0, hb, io), c1, zrun.proof.left), reg);
+    have outs: (loop_outs(f, lp.op, lp.orr) = lp.orr.ids) = cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => List<Typed> { Some(_) => PSlot::ids_of(lp.op.fst), None => lp.orr.ids }, nk);
+    have whole: (bytes_level::Body::run(bytes_level::Seq(leaf(Nil), bytes_level::Loop(PSlot::ids_of(ps.fst), PSlot::ids_of(lp.qs.fst), lp.o.code, loop_outs(f, lp.op, lp.orr))), blocks, calls, k,
+            Config(fr.l0, hb, io)) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
+        loop_body_run(blocks, calls, PSlot::ids_of(ps.fst), PSlot::ids_of(lp.qs.fst), lp.o.code, loop_outs(f, lp.op, lp.orr), k, Config(fr.l0, hb, io), args, fr.read0, en, fr.lrun, l2,
+            j(sym(outs), λ z _ => bind_values(z, en.state, fr.l0) = Some(l2), b2.proof.left));
     have eres: (lp.orr.ids = lp.res) = Option::some_inj(lp.orr.ids, lp.res,
         trans(sym(cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => Option<List<Typed>> { Some(ks) => PSlot::at(lp.op.fst, ks), None => Some(lp.orr.ids) }, nk)), lp.res_eq));
-    let a2 = x86_64_call_contract::Answer(wv, en.memory, en.io);
+    let a2 = x86_64_call_contract::Answer(en.state, en.memory, en.io);
     j(lp.is, λ q _ => RoutineGoal(tys, strs, f.sig, q, blocks, calls, k, args, hb, io, inj, h, a),
-        Exists(a2, ⟨RoutineRan(start := l0, bound := er.proof.left, after := Config(l2, en.memory, en.io), ran := whole,
-                read := j(eres, λ y _ => read_values(y, l2) = Some(wv), b2.proof.right.left), heaped := refl, world := refl),
-            AnswerRel(inj2 := inj2, evolves := le.proof.left.left, made := le.proof.left.right.left, stays := le.proof.left.right.right, injects := le.proof.right.left.left, room := le.proof.right.left.right, words := stp.right.right.right, io := le.proof.right.right.left,
-                coded := le.proof.right.right.right.left)⟩))
+        Exists(a2, ⟨RoutineRan(start := fr.l0, bound := fr.bound, after := Config(l2, en.memory, en.io), ran := whole,
+                read := j(eres, λ y _ => read_values(y, l2) = Some(en.state), b2.proof.right.left), heaped := refl, world := refl),
+            AnswerRel(inj2 := inj2, evolves := le.proof.left.left, made := le.proof.left.right.left, stays := le.proof.left.right.right, injects := le.proof.right.left.left,
+                room := le.proof.right.left.right, words := words, io := le.proof.right.right.left, coded := le.proof.right.right.right.left)⟩))
 }
 
 // ---------------------------------------------------------------------------
@@ -2306,14 +1985,6 @@ theorem many_ascend(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n0: N
     }
 }
 
-// What a kept loop's `Ret` answers: the parameters at `ks` of an
-// environment whose arguments the state's parameters' part lowers, each to
-// its parameter's count of values.
-fn KeptAns(tys: Nat → Type, strs: Strs(tys), sig: Sig, ks: List<Nat>, inj2: Nat → Nat, a: level2::Answer(tys), s1: List<x86_64_call_contract::Value>) → Type {
-    Exists<REnv(tys)>(λ en => (values_lower(tys, strs, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)) = Some(s1)) ∧
-        (ArgsLens(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)) ∧ (Sig::returned(tys, sig, a.results) = ks.map(λ (i: Nat) => (REnv::get(tys, en, Arg(i))).v))))
-}
-
 theorem kept_returned(tys: Nat → Type, sig: Sig, ks: List<Nat>, a: level2::Answer(tys), rs: List<Var>, en: REnv(tys), lens: sig.placed_codes().len() = sig.results.len(),
     vals: a.results = rs.map(λ x => (REnv::get(tys, en, x)).v), sat: rpk(sig.results.len(), ks)(rs)): Sig::returned(tys, sig, a.results) = ks.map(λ (i: Nat) => (REnv::get(tys, en, Arg(i))).v)
 {
@@ -2321,209 +1992,6 @@ theorem kept_returned(tys: Nat → Type, sig: Sig, ks: List<Nat>, a: level2::Ans
     let F = λ (x: Var) => (REnv::get(tys, en, x)).v;
     trans(returned_take(tys, sig, a.results, lens), trans(cong_fn(λ (z: List<level2::Value(tys)>) => z.take(n), vals),
         trans(bs_map_take(rs, F, n), trans(cong_fn(λ (z: List<Var>) => z.map(F), args_of_eq(rs.take(n), ks, sat)), List::map_map(ks, λ (i: Nat) => Arg(i), F)))))
-}
-
-theorem kept_qr_nil(tys: Nat → Type, cx: PCx(tys), f: Func, ks: List<Nat>, ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, cx, f, ps, r), kf: KeptFacts(f, ks)): lp.qr.ids = Nil {
-    let e: (PSlot::fresh_all(tys, cx.strs, Nil, lp.qs.snd) = Some(lp.qr)) = j(kf.rcodes, λ z _ => PSlot::fresh_all(tys, cx.strs, z, lp.qs.snd) = Some(lp.qr), lp.qr_eq);
-    cong_fn(λ (z: Ids) => z.ids, sym(Option::some_inj(Ids(Nil, lp.qs.snd), lp.qr, e)))
-}
-
-fn LoopEndK(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, ks: List<Nat>, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), en: Ended, nx1, nx2: Ids) → Type {
-    Exists<Nat → Nat>(λ inj2 => (HeapEvolves(tys, strs, inj, h, inj2, a.heap) ∧ Grown(tys, blocks, inj2, h, a.heap)) ∧ ((HeapInjects(tys, strs, inj2, a.heap, en.memory) ∧ RoomPast(blocks, en.memory)) ∧ ((en.io = a.io) ∧
-        (((Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig))) ∧
-        Exists<List<x86_64_call_contract::Value>>(λ s1 => Exists<List<x86_64_call_contract::Value>>(λ wv => (en.state = s1 ++ wv) ∧ ((kinds_v(s1) = kinds_t(nx1.ids)) ∧
-            ((kinds_v(wv) = kinds_t(nx2.ids)) ∧ KeptAns(tys, strs, sig, ks, inj2, a, s1)))))))))
-}
-
-theorem loopend_compose_k(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, sig: Sig, ks: List<Nat>, inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, hj: level2::Heap(tys),
-    lent: List<Ref>, ev: HeapEvolves(tys, strs, inj, h, inj2, hj), aw: ActWrites(tys, inj2, blocks, Act(lent, h.len()), hj), st: Stays(tys, h.len(), h, hj),
-    a: level2::Answer(tys), en: Ended, nx1, nx2: Ids, le: LoopEndK(tys, strs, blocks, sig, ks, inj2, hj, a, en, nx1, nx2)):
-    LoopEndK(tys, strs, blocks, sig, ks, inj, h, a, en, nx1, nx2)
-{
-    Exists(le.witness, ⟨⟨heap_evolves_trans(tys, strs, inj, h, inj2, hj, le.witness, a.heap, ev, le.proof.left.left),
-        grown_compose(tys, strs, blocks, inj, h, inj2, hj, le.witness, a.heap, lent, ev, aw, st, le.proof.left.left, le.proof.left.right)⟩, le.proof.right⟩)
-}
-
-fn LoopResultK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys),
-    a: level2::Answer(tys)) → Type
-{
-    Exists<Ended>(λ en => (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io)
-        = x86_64_call_contract::Done(en)) ∧ LoopEndK(tys, strs, blocks, f.sig, ks, inj, h, a, en, nx1, nx2))
-}
-
-fn LoopClaimK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat) → Type {
-    ((k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1)) →
-    (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) →
-    HeapInjects(tys, strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
-    (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) →
-    (rz: List<x86_64_call_contract::Value>) → kinds_t(lp.qr.ids) = kinds_v(rz) →
-    (a: level2::Answer(tys)) → f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a) →
-    LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-}
-
-fn PassEndsK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, inj: Nat → Nat, h: level2::Heap(tys),
-    a: level2::Answer(tys), vs: List<level2::Value(tys)>) → Type
-{
-    Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l)) ∧
-        Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2)) ∧
-            (RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), rpk(f.sig.results.len(), ks), inj, h, a, c2) ∨
-                JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2))))
-}
-
-theorem pass_body_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, kf: KeptFacts(f, ks), k: Nat,
-    lower: Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls, k),
-    vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
-    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs), wl: WritesLent(tys, inj, blocks, f.sig.params, vs),
-    ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
-    rz: List<x86_64_call_contract::Value>, kz: kinds_t(lp.qr.ids) = kinds_v(rz),
-    a: level2::Answer(tys), ran: f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), g, vs, h, io) = level2::Done(a)): PassEndsK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a, vs)
-{
-    have rq: IdsRange(lp.qr, lp.qs.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.qs.snd, lp.qr, lp.qr_eq);
-    have rn: IdsRange(lp.nx, lp.qr.next) = fresh_all_range(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq);
-    have ro: ManyRange(lp.op, lp.nx.next + 3) = many_range(tys, strs, f.sig.params, lp.nx.next + 3, lp.op, lp.op_eq);
-    have rr: IdsRange(lp.orr, lp.op.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq);
-    have rqs: ManyRange(lp.qs, lp.zr.next) = many_range(tys, strs, f.sig.params, lp.zr.next, lp.qs, lp.qs_eq);
-    have g1: (lp.qs.snd <= lp.qr.next) = rq.left;
-    have g2: (lp.qr.next <= lp.nx.next) = rn.left;
-    have g3: (lp.nx.next + 3 <= lp.op.snd) = ro.left;
-    have g4: (lp.op.snd <= lp.orr.next) = rr.left;
-    have le_q: (lp.qs.snd <= lp.orr.next) = omega(g1, g2, g3, g4);
-    have le_hi: (lp.nx.next + 1 <= lp.orr.next) = omega(g3, g4);
-    have pr: Exists<Locals>(λ l => (pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l)) ∧
-            StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), lp.qs.fst),
-                Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(l, hb, io), lp.orr.next)) =
-        pass_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, placed, lp.zr.next, lp.qs, lp.qs_eq, lp.qr.ids, λ t mm => (rq.right(t, mm)).left,
-            lp.orr.next, le_q, vs, args, low, fit, wl, ds, ra, cod, rz, kz);
-    have avoids: EnvAvoids(PEnv(f.sig.params.len(), lp.qs.fst), lp.qr.next, lp.nx.next + 1) = λ kk s e t mm => {
-        let x: (t.id < lp.qs.snd) = (rqs.right(kk, s, e, t, mm)).right;
-        let y: (t.id < lp.qr.next) = omega(x, g1);
-        Inl(y)
-    };
-    have bs: Exists<Config>(λ c2 => (bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(pr.witness, hb, io)) = x86_64_call_contract::Done(c2)) ∧
-            (((reach_exits(f.body, Nil) = True) ∧ RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), rpk(f.sig.results.len(), ks), inj, h, a, c2)) ∨
-                (((reach_exits(f.body, Nil) = True) ∧ JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)) ∨
-                    YieldEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, inj, h, pr.witness,
-                        lp.orr.next, lp.o.frames, lp.o.next, a, c2)))) =
-        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
-            loop_tail(lp.qs, lp.qr, lp.nx), rpk(f.sig.results.len(), ks), lp.qr.next, lp.nx.next + 1,
-            leave_in_loop(lp.qs, lp.qr, lp.nx, fresh_all_ascend(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq), rn),
-            cong_fn(λ (ff: Func) => ff.sig, fg), placed, place_fuel(f), f.body,
-            PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.o, lp.go, inj, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(pr.witness, hb, io),
-            pr.proof.right, le_hi, avoids, bs_entry_shape(tys, strs, f.sig, lp.zr.next, lp.qs, lp.qs_eq),
-            λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-            kf.rets, a, ran);
-    Exists(pr.witness, ⟨pr.proof.left, Exists(bs.witness, ⟨bs.proof.left, match bs.proof.right {
-        Inl(rc) => Inl(rc.right),
-        Inr(rest) => match rest { Inl(jc) => Inr(jc.right), Inr(ye) => absurd(ye.ran) },
-    }⟩)⟩)
-}
-
-theorem pass_jump_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, fg: fns(g) = f, np: prim0(g) = False, nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
-    inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>, l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
-    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
-    ih: (k1: Nat) → Succ(k1) = k → LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k1),
-    je: JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)): LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-{
-    let qids = PSlot::ids_of(lp.qs.fst);
-    have pt: PassTail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, k, Config(l, hb, io), c2) = pass_tail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, nf.below, k, Config(l, hb, io), c2, run2);
-    have o1: (c2.locals.word(lp.nx.next) = BitVec::ofNat(0)) = je.out.left;
-    have o2: (read_values(lp.nx.ids.take(qids.len()), c2.locals) = values_lower(tys, strs, je.inj2, je.hj, je.vs)) = je.out.right.left;
-    have o3: ((values_lower(tys, strs, je.inj2, je.hj, je.vs)).is_some() = True) = je.out.right.right.left;
-    have o4: (read_values(lp.nx.ids.drop(qids.len()), c2.locals) = Some(lp.nx.ids.drop(qids.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0))))) =
-        je.out.right.right.right;
-    have aw: Exists<List<x86_64_call_contract::Value>>(λ y => (values_lower(tys, strs, je.inj2, je.hj, je.vs) = Some(y))) = rt_is_some(values_lower(tys, strs, je.inj2, je.hj, je.vs), o3);
-    let args2 = aw.witness;
-    let rz2 = lp.nx.ids.drop(qids.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)));
-    have r1: (read_values(nx1.ids, c2.locals) = Some(args2)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ntake)), trans(o2, aw.proof));
-    have r2: (read_values(nx2.ids, c2.locals) = Some(rz2)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ndrop)), o4);
-    have kz2: (kinds_t(lp.qr.ids) = kinds_v(rz2)) = trans(nf.k2, read_kinds(c2.locals, nx2.ids, rz2, r2));
-    have rall: (read_values(lp.nx.ids, pt.c3.locals) = Some(args2 ++ rz2)) = trans(pt.rnx, trans(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.nsplit),
-        read_append(c2.locals, nx1.ids, args2, r1, nx2.ids, rz2, r2)));
-    have bit: (pt.c3.locals.words(1, lp.nx.next + 2).head_bit() = False) = trans(pt.bit, trans(cong_fn(λ (x: BitVec(64)) => x.eq_bit(BitVec::ofNat(1)), o1), eq_bit_zero()));
-    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) =
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args2 ++ rz2, pt.c3.memory, pt.c3.io)) =
-        pass_done(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k,
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k), args ++ rz, hb, io, l, pl, pt.c3, pt.stepd,
-            args2 ++ rz2, rall, False, bit);
-    have cd: Exists<Nat>(λ k1 => (k = Succ(k1)) ∧ ((fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1))) =
-        calls_done(tys, strs, fns, w, prim0, k, g, je.vs, je.hj, je.ioj, je.a1, np, je.called);
-    let k1 = cd.witness;
-    have ek: (k = Succ(k1)) = cd.proof.left;
-    have ran1: (f.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1)) =
-        j(fg, λ ff _ => ff.run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k1), g, je.vs, je.hj, je.ioj) = level2::Done(je.a1), cd.proof.right);
-    have ioq: (pt.c3.io = je.ioj) = trans(pt.io3, je.io);
-    have res: LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k1, args2, rz2, pt.c3.memory, je.ioj, je.inj2, je.hj, je.a1) =
-        ih(k1, sym(ek), λ k2b le2 => lower(k2b, { omega(le2, ek) }), je.vs, je.hj, je.ioj, je.inj2, pt.c3.memory, args2,
-            j(sym(pt.mem3), λ mm _ => HeapInjects(tys, strs, je.inj2, je.hj, mm), je.injects), j(sym(pt.mem3), λ mm _ => RoomPast(blocks, mm), je.room), aw.proof, je.fits,
-            j(fg, λ ff _ => WritesLent(tys, je.inj2, blocks, ff.sig.params, je.vs), je.writes), je.ds, je.read_all,
-            j(fg, λ ff _ => Dyn::Coded(tys, je.ds, ff.sig.params), je.coded), rz2, kz2, je.a1, ran1);
-    let en = res.witness;
-    have looped: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) = x86_64_call_contract::Done(en)) =
-        trans(pd, trans(cong_fn(λ (kk: Nat) => bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, kk,
-                args2 ++ rz2, pt.c3.memory, pt.c3.io), ek),
-            trans(cong_fn(λ (i: Io) => bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k1, args2 ++ rz2, pt.c3.memory, i), ioq),
-                res.proof.left)));
-    have le1: LoopEndK(tys, strs, blocks, f.sig, ks, inj, h, je.a1, en, nx1, nx2) = loopend_compose_k(tys, strs, blocks, f.sig, ks, inj, h, je.inj2, je.hj, Value::lent(tys, f.sig.params, vs), je.evolves, je.act_writes, je.stays, je.a1, en, nx1, nx2, res.proof.right);
-    Exists(en, ⟨looped, j(sym(je.answer), λ x _ => LoopEndK(tys, strs, blocks, f.sig, ks, inj, h, x, en, nx1, nx2), le1)⟩)
-}
-
-// A pass ending at a `Ret`: the loop ends there, its answer the parameters at `ks`.
-theorem pass_ret_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, kf: KeptFacts(f, ks), nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
-    inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), vs: List<level2::Value(tys)>, l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
-    run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    re: RetEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), f.sig, loop_tail(lp.qs, lp.qr, lp.nx), rpk(f.sig.results.len(), ks), inj, h, a, c2)): LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
-{
-    let qids = PSlot::ids_of(lp.qs.fst);
-    let av = re.en.args.map(λ (cl: Cell(tys)) => cl.v);
-    have pt: PassTail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, k, Config(l, hb, io), c2) = pass_tail(blocks, calls, lp.o, lp.nx.next, lp.nx.ids, nf.below, k, Config(l, hb, io), c2, run2);
-    have o1: (c2.locals.word(lp.nx.next) = BitVec::ofNat(1)) = re.out.left;
-    have o2: ((read_values(lp.nx.ids.take(qids.len()), c2.locals) = values_lower(tys, strs, re.inj2, a.heap, av)) ∧
-        ((values_lower(tys, strs, re.inj2, a.heap, av)).is_some() = True)) = re.out.right.left;
-    have s1w: Exists<List<x86_64_call_contract::Value>>(λ y => (values_lower(tys, strs, re.inj2, a.heap, av) = Some(y))) = rt_is_some(values_lower(tys, strs, re.inj2, a.heap, av), o2.right);
-    have r1: (read_values(nx1.ids, c2.locals) = Some(s1w.witness)) = trans(sym(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.ntake)), trans(o2.left, s1w.proof));
-    have qn: (lp.qr.ids = Nil) = kept_qr_nil(tys, stage_cx(tys, strs, fns, prim, how), f, ks, ps, r, lp, kf);
-    have n2: (nx2.ids = Nil) = kinds_nil(nx2.ids, trans(cong_fn(λ (z: List<Typed>) => kinds_t(z), sym(qn)), nf.k2));
-    have r2: (read_values(nx2.ids, c2.locals) = Some(Nil)) = j(sym(n2), λ z _ => read_values(z, c2.locals) = Some(Nil), refl);
-    let s1 = s1w.witness;
-    have rall: (read_values(lp.nx.ids, pt.c3.locals) = Some(s1 ++ Nil)) = trans(pt.rnx, trans(cong_fn(λ (y: List<Typed>) => read_values(y, c2.locals), nf.nsplit),
-        read_append(c2.locals, nx1.ids, s1, r1, nx2.ids, Nil, r2)));
-    have bit: (pt.c3.locals.words(1, lp.nx.next + 2).head_bit() = True) = trans(pt.bit, trans(cong_fn(λ (x: BitVec(64)) => x.eq_bit(BitVec::ofNat(1)), o1), eq_bit_one()));
-    have pd: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz, hb, io) =
-            x86_64_call_contract::Done(Ended(s1 ++ Nil, pt.c3.memory, pt.c3.io))) =
-        pass_done(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k,
-            bytes_level::loop_later(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k), args ++ rz, hb, io, l, pl, pt.c3, pt.stepd,
-            s1 ++ Nil, rall, True, bit);
-    have ka: KeptAns(tys, strs, f.sig, ks, re.inj2, a, s1) = Exists(re.en, ⟨s1w.proof, ⟨re.shape, kept_returned(tys, f.sig, ks, a, re.rs, re.en, kf.lens, re.vals, re.sat)⟩⟩);
-    Exists(Ended(s1 ++ Nil, pt.c3.memory, pt.c3.io), ⟨pd, Exists(re.inj2, ⟨⟨re.evolves, grown_of_act(tys, blocks, re.inj2, Value::lent(tys, f.sig.params, vs), h, a.heap, re.writes, re.stays)⟩, ⟨⟨j(sym(pt.mem3), λ mm _ => HeapInjects(tys, strs, re.inj2, a.heap, mm), re.injects), j(sym(pt.mem3), λ mm _ => RoomPast(blocks, mm), re.room)⟩,
-        ⟨trans(pt.io3, re.io), ⟨re.coded, Exists(s1, Exists(Nil, ⟨refl, ⟨sym(read_kinds(c2.locals, nx1.ids, s1, r1)),
-            ⟨j(sym(n2), λ z _ => kinds_v(Nil) = kinds_t(z), refl), ka⟩⟩⟩))⟩⟩⟩⟩)⟩)
-}
-
-theorem loop_pass_ok_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False,
-    nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2),
-    placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, kf: KeptFacts(f, ks),
-    k: Nat, ih: (k1: Nat) → Succ(k1) = k → LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k1)): LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k)
-{
-    λ lower vs h io inj hb args hi room low fit wl ds ra cod rz kz a ran => {
-        have pb: PassEndsK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a, vs) =
-            pass_body_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, placed, kf, k, lower(k, Nat::le_refl(k)), vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, rz, kz, a, ran);
-        match pb.proof.right.proof.right {
-            Inl(re) => pass_ret_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, kf, nf, k, args, rz, hb, io, inj, h, a, vs, pb.witness, pb.proof.left, pb.proof.right.witness, pb.proof.right.proof.left, re),
-            Inr(je) => pass_jump_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, fg, np, nf, k, args, rz, hb, io, inj, h, a, vs, pb.witness, pb.proof.left, pb.proof.right.witness, pb.proof.right.proof.left, lower, ih, je),
-        }
-    }
-}
-
-theorem loop_all_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, np: prim0(g) = False,
-    nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2),
-    placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, kf: KeptFacts(f, ks), k: Nat): LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k)
-{
-    match k {
-        Zero => loop_pass_ok_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, kf, 0, λ k1 e => absurd(e)),
-        Succ(k0) => loop_pass_ok_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, kf, Succ(k0), λ k1 e =>
-            j(cong_fn(λ (n: Nat) => n.pred(), sym(e)), λ x _ => LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, x), loop_all_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, sim, fg, np, nf, placed, kf, k0))),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2647,97 +2115,56 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     have ph: PlacedHead(tys, cx, f, base, r) = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     have lp: LoopPlaced(tys, cx, f, ps, r) = loop_placed(tys, cx, f, ps, ph.rs, r, ph.rest, jumps);
-    have sp: NxSplit(tys, cx, f, ps, r, lp) = nx_split(tys, cx, f, ps, r, lp);
-    have nf: NxFacts(tys, cx, f, ps, r, lp, sp.nx1, sp.nx2) = nx_facts(tys, cx, f, ps, r, lp, sp.nx1, sp.nx2, sp, refl, refl);
-    let pids = PSlot::ids_of(ps.fst);
-    let qids = PSlot::ids_of(lp.qs.fst);
-    let cells = Cell::args(tys, f.sig.params, vs);
-    have er: Exists<Locals>(λ l => (bind_values(pids, args, Locals::empty()) = Some(l)) ∧
-            (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), ps.fst), Mach(h, REnv(cells, Nil), io), Config(l, hb, io), ps.snd) ∧
-                ((u: Typed) → ((u.id < base) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
-        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, ph.placed, base, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
-    let l0 = er.witness;
-    have hr: Exists<List<x86_64_call_contract::Value>>(λ xs => (read_values(pids, l0) = Some(xs)) ∧ (values_lower(tys, strs, inj, h, (cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v)) = Some(xs))) =
-        holds_read(tys, strs, inj, h, l0, ps.fst, cells ++ List::rev<Cell(tys)>(Nil), er.proof.right.left.holds,
-            λ c m => (er.proof.right.left.args(c, j(List::append_nil(cells), λ z _ => Mem(c, z), m))).left);
-    have cv: ((cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v) = vs) = trans(cong_fn(λ (y: List<Cell(tys)>) => y.map(λ (c: Cell(tys)) => c.v), List::append_nil(cells)),
-        args_values(tys, vs, f.sig.params));
-    have rp0: (read_values(pids, l0) = Some(args)) = trans(hr.proof.left, trans(sym(hr.proof.right), trans(cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, inj, h, y), cv), low)));
-    have rzr: IdsRange(lp.zr, ps.snd) = fresh_all_range(tys, strs, loop_rcodes(f), ps.snd, lp.zr, lp.zr_eq);
-    have rps: ManyRange(ps, base) = many_range(tys, strs, f.sig.params, base, ps, ph.many);
-    have zrun: Exists<Config>(λ c1 => (run_instrs(blocks, lp.zs, Config(l0, hb, io)) = Some(c1)) ∧ ((c1.memory = hb) ∧ ((c1.io = io) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, lp.zr.ids) → ¬(u.id = t.id)) → c1.locals.read(u) = l0.read(u))))) =
-        zeros_run(blocks, lp.zr.ids, lp.zs, lp.zs_eq, Config(l0, hb, io));
-    let c1 = zrun.witness;
-    have rp1: (read_values(pids, c1.locals) = Some(args)) = trans(read_values_keep(c1.locals, l0, pids, λ t m => zrun.proof.right.right.right(t, λ t2 m2 eq => {
-            let im = ids_of_mem(ps.fst, t, m);
-            let x: (t.id < ps.snd) = (rps.right(im.witness, im.proof.witness, im.proof.proof.left, t, im.proof.proof.right)).right;
-            let y: (ps.snd <= t2.id) = (rzr.right(t2, m2)).left;
-            omega(x, y, eq)
-        })), rp0);
-    have rz0w: Exists<List<x86_64_call_contract::Value>>(λ y => (read_values(lp.zr.ids, c1.locals) = Some(y))) =
-        rt_is_some(read_values(lp.zr.ids, c1.locals), zeros_read(lp.zr.ids, lp.zs, lp.zs_eq, c1.locals));
-    let rz0 = rz0w.witness;
-    have kz0: (kinds_t(lp.qr.ids) = kinds_v(rz0)) = trans(sp.k2, trans(sym(sp.kz), read_kinds(c1.locals, lp.zr.ids, rz0, rz0w.proof)));
-    have rin: (read_values(pids ++ lp.zr.ids, c1.locals) = Some(args ++ rz0)) = read_append(c1.locals, pids, args, rp1, lp.zr.ids, rz0, rz0w.proof);
-    have lc: LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, k) =
-        loop_all_k(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, sim, fg, np, nf, ph.placed, kf, k);
-    have lr: LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, sp.nx1, sp.nx2, k, args, rz0, hb, io, inj, h, a) =
-        lc(lower, vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, rz0, kz0, a, ran);
-    let en = lr.witness;
-    have lrun: (bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz0, c1.memory, c1.io) = x86_64_call_contract::Done(en)) =
-        trans(eq2(λ (m: x86_64_memory_contract::Heap) (i: Io) => bytes_level::loop_run(loop_step(blocks, calls, lp.o, lp.nx.next), qids ++ lp.qr.ids, lp.nx.next + 2, lp.nx.ids, k, args ++ rz0, m, i),
-            zrun.proof.right.left, zrun.proof.right.right.left), lr.proof.left);
-    have le: LoopEndK(tys, strs, blocks, f.sig, ks, inj, h, a, en, sp.nx1, sp.nx2) = lr.proof.right;
+    let rp = rpk(f.sig.results.len(), ks);
+    have fr: LoopFront(tys, strs, cx, f, loop_kept(f).is_some(), rp, blocks, calls, ps, r, lp, k, args, hb, io, inj, h, a) =
+        loop_front(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, base, ph, lp, rp, kf.rets, blocks, calls, k, lower,
+            vs, h, io, inj, hb, args, hi, room, low, fit, wl, ds, ra, cod, a, ran);
+    let en = fr.en;
+    let le = fr.le;
     let inj2 = le.witness;
-    let st = le.proof.right.right.right.right;
-    let s1 = st.witness;
-    let wv = st.proof.witness;
-    have stp: ((en.state = s1 ++ wv) ∧ ((kinds_v(s1) = kinds_t(sp.nx1.ids)) ∧ ((kinds_v(wv) = kinds_t(sp.nx2.ids)) ∧
-        KeptAns(tys, strs, f.sig, ks, inj2, a, s1)))) = st.proof.proof;
-    have opa = many_ascend(tys, strs, f.sig.params, lp.nx.next + 3, lp.op, lp.op_eq);
-    have b1: Exists<Locals>(λ lo1 => (bind_values(PSlot::ids_of(lp.op.fst), s1, c1.locals) = Some(lo1)) ∧ ((read_values(PSlot::ids_of(lp.op.fst), lo1) = Some(s1)) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, PSlot::ids_of(lp.op.fst)) → ¬(u.id = t.id)) → lo1.read(u) = c1.locals.read(u)))) =
-        bind_back(PSlot::ids_of(lp.op.fst), lp.nx.next + 3, opa.left, s1, trans(sp.ko, sym(stp.right.left)), c1.locals);
-    have b2: Exists<Locals>(λ l2 => (bind_values(lp.orr.ids, wv, b1.witness) = Some(l2)) ∧ ((read_values(lp.orr.ids, l2) = Some(wv)) ∧
-            ((u: Typed) → ((t: Typed) → Mem(t, lp.orr.ids) → ¬(u.id = t.id)) → l2.read(u) = b1.witness.read(u)))) =
-        bind_back(lp.orr.ids, lp.op.snd, fresh_all_ascend(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq), wv, trans(sp.kr, sym(stp.right.right.left)), b1.witness);
-    let l2 = b2.witness;
-    have rorr: IdsRange(lp.orr, lp.op.snd) = fresh_all_range(tys, strs, loop_rcodes(f), lp.op.snd, lp.orr, lp.orr_eq);
-    have rop: (read_values(PSlot::ids_of(lp.op.fst), l2) = Some(s1)) = trans(read_values_keep(l2, b1.witness, PSlot::ids_of(lp.op.fst), λ t m => b2.proof.right.right(t, λ t2 m2 eq => {
-            let x: (t.id < lp.op.snd) = opa.right(t, m);
-            let y: (lp.op.snd <= t2.id) = (rorr.right(t2, m2)).left;
-            omega(x, y, eq)
-        })), b1.proof.right.left);
-    have bouts: (bind_values(PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, en.state, c1.locals) = Some(l2)) =
-        trans(cong_fn(λ (y: List<x86_64_call_contract::Value>) => bind_values(PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, y, c1.locals), stp.left),
-            trans(bind_append(PSlot::ids_of(lp.op.fst), s1, c1.locals, b1.witness, b1.proof.left, lp.orr.ids, wv), b2.proof.left));
-    have reg: (bytes_level::Body::run(bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids), blocks, calls, k, c1) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
-        loop_region(blocks, calls, pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids, k, c1, args ++ rz0, rin, en, lrun, l2, bouts);
-    have whole: (bytes_level::Body::run(bytes_level::Seq(leaf(lp.zs), bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2,
-            lp.nx.ids, PSlot::ids_of(lp.op.fst) ++ lp.orr.ids)), blocks, calls, k, Config(l0, hb, io)) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
-        trans(seq_leaf(blocks, calls, lp.zs, bytes_level::Loop(pids ++ lp.zr.ids, qids ++ lp.qr.ids, bytes_level::Seq(lp.o.code, loop_test(lp.nx.next)), lp.nx.next + 2, lp.nx.ids,
-            PSlot::ids_of(lp.op.fst) ++ lp.orr.ids), k, Config(l0, hb, io), c1, zrun.proof.left), reg);
+    let la = le.proof.right.right.right.right;
+    let rs = la.witness;
+    let env = la.proof.witness;
+    let lap = la.proof.proof;
+    let av = env.args.map(λ (cl: Cell(tys)) => cl.v);
+    have kt: (loop_kept(f).is_some() = True) = cong_fn(λ (o: Option<List<Nat>>) => o.is_some(), kp);
+    have lowv: (values_lower(tys, strs, inj2, a.heap, av) = Some(en.state)) =
+        j(kt, λ b _ => values_lower(tys, strs, inj2, a.heap, match b as λ _ => List<level2::Value(tys)> { True => av, False => f.sig.returned(tys, a.results) }) = Some(en.state),
+            lap.right.right.left);
+    have al: ArgsLens(tys, strs, f.sig, inj2, a.heap, av) = lap.right.right.right.left;
+    have ak: ArgsKinds(tys, strs, f.sig, inj2, a.heap, av) = lap.right.right.right.right;
+    have opa: Ascend(PSlot::ids_of(lp.op.fst), lp.qs.snd) ∧ ((u: Typed) → Mem(u, PSlot::ids_of(lp.op.fst)) → u.id < lp.op.snd) =
+        many_ascend(tys, strs, f.sig.params, lp.qs.snd, lp.op, lp.op_eq);
+    have kinds: (kinds_t(PSlot::ids_of(lp.op.fst)) = kinds_v(en.state)) =
+        kept_kinds(tys, strs, inj2, a.heap, f.sig.params, lp.qs.snd, lp.op, lp.op_eq, av, al.left, ak, en.state, lowv);
+    have b1: Exists<Locals>(λ l2 => (bind_values(PSlot::ids_of(lp.op.fst), en.state, fr.l0) = Some(l2)) ∧ ((read_values(PSlot::ids_of(lp.op.fst), l2) = Some(en.state)) ∧
+            ((u: Typed) → ((t: Typed) → Mem(t, PSlot::ids_of(lp.op.fst)) → ¬(u.id = t.id)) → l2.read(u) = fr.l0.read(u)))) =
+        bind_back(PSlot::ids_of(lp.op.fst), lp.qs.snd, opa.left, en.state, kinds, fr.l0);
+    let l2 = b1.witness;
+    have outs: (loop_outs(f, lp.op, lp.orr) = PSlot::ids_of(lp.op.fst)) =
+        cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => List<Typed> { Some(_) => PSlot::ids_of(lp.op.fst), None => lp.orr.ids }, kp);
+    have whole: (bytes_level::Body::run(bytes_level::Seq(leaf(Nil), bytes_level::Loop(PSlot::ids_of(ps.fst), PSlot::ids_of(lp.qs.fst), lp.o.code, loop_outs(f, lp.op, lp.orr))), blocks, calls, k,
+            Config(fr.l0, hb, io)) = x86_64_call_contract::Done(Config(l2, en.memory, en.io))) =
+        loop_body_run(blocks, calls, PSlot::ids_of(ps.fst), PSlot::ids_of(lp.qs.fst), lp.o.code, loop_outs(f, lp.op, lp.orr), k, Config(fr.l0, hb, io), args, fr.read0, en, fr.lrun, l2,
+            j(sym(outs), λ z _ => bind_values(z, en.state, fr.l0) = Some(l2), b1.proof.left));
     // The answer: the outputs' slots at `ks`, each its argument lowered.
-    let ka = stp.right.right.right;
-    let en2 = ka.witness;
-    let av = en2.args.map(λ (cl: Cell(tys)) => cl.v);
-    have al: ArgsLens(tys, strs, f.sig, inj2, a.heap, av) = ka.proof.right.left;
     have per: ((i: Nat) → (s: PSlot) → lp.op.fst.nth(i) = Some(s) → Exists<level2::Value(tys)>(λ v => (av.nth(i) = Some(v)) ∧
             ((read_values(s.ids, l2) = value_lower(tys, strs, inj2, a.heap, v)) ∧ ((value_lower(tys, strs, inj2, a.heap, v)).is_some() = True)))) =
-        split_slots(tys, strs, inj2, a.heap, l2, lp.op.fst, av, f.sig.params, trans(rop, sym(ka.proof.left)), j(sym(ka.proof.left), λ o _ => o.is_some() = True, refl),
-            many_len(tys, strs, f.sig.params, lp.nx.next + 3, lp.op, lp.op_eq), λ i p e => bs_many_shape(tys, strs, f.sig.params, lp.nx.next + 3, lp.op, lp.op_eq, i, p, e),
+        split_slots(tys, strs, inj2, a.heap, l2, lp.op.fst, av, f.sig.params, trans(b1.proof.right.left, sym(lowv)), j(sym(lowv), λ o _ => o.is_some() = True, refl),
+            many_len(tys, strs, f.sig.params, lp.qs.snd, lp.op, lp.op_eq), λ i p e => {
+                let q = bs_many_shape(tys, strs, f.sig.params, lp.qs.snd, lp.op, lp.op_eq, i, p, e);
+                Exists(q.witness, ⟨q.proof.left, q.proof.right.left⟩)
+            },
             al.left, al.right);
     have eres: (PSlot::at(lp.op.fst, ks) = Some(lp.res)) =
         trans(sym(cong_fn(λ (o: Option<List<Nat>>) => match o as λ _ => Option<List<Typed>> { Some(ks2) => PSlot::at(lp.op.fst, ks2), None => Some(lp.orr.ids) }, kp)), lp.res_eq);
-    have kr = kept_read(tys, strs, inj2, a.heap, l2, lp.op.fst, en2, per, ks, lp.res, eres);
+    have kr = kept_read(tys, strs, inj2, a.heap, l2, lp.op.fst, env, per, ks, lp.res, eres);
+    have ret: (Sig::returned(tys, f.sig, a.results) = ks.map(λ (i: Nat) => (REnv::get(tys, env, Arg(i))).v)) = kept_returned(tys, f.sig, ks, a, rs, env, kf.lens, lap.left, lap.right.left);
     let a2 = x86_64_call_contract::Answer(kr.witness, en.memory, en.io);
     j(lp.is, λ q _ => RoutineGoal(tys, strs, f.sig, q, blocks, calls, k, args, hb, io, inj, h, a),
-        Exists(a2, ⟨RoutineRan(start := l0, bound := er.proof.left, after := Config(l2, en.memory, en.io), ran := whole, read := kr.proof.left, heaped := refl, world := refl),
-            AnswerRel(inj2 := inj2, evolves := le.proof.left.left, made := le.proof.left.right.left, stays := le.proof.left.right.right, injects := le.proof.right.left.left, room := le.proof.right.left.right,
-                words := trans(cong_fn(λ (z: List<level2::Value(tys)>) => values_lower(tys, strs, inj2, a.heap, z), ka.proof.right.right), kr.proof.right),
+        Exists(a2, ⟨RoutineRan(start := fr.l0, bound := fr.bound, after := Config(l2, en.memory, en.io), ran := whole, read := kr.proof.left, heaped := refl, world := refl),
+            AnswerRel(inj2 := inj2, evolves := le.proof.left.left, made := le.proof.left.right.left, stays := le.proof.left.right.right, injects := le.proof.right.left.left,
+                room := le.proof.right.left.right, words := trans(cong_fn(λ (z: List<level2::Value(tys)>) => values_lower(tys, strs, inj2, a.heap, z), ret), kr.proof.right),
                 io := le.proof.right.right.left, coded := le.proof.right.right.right.left)⟩))
 }
 

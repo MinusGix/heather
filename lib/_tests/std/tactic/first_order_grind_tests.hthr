@@ -1,0 +1,120 @@
+// First-order plumbing in `cs_grind` / `push_inv`
+// (docs/tactics/blackboard-solvers-design.md §3.5): transparent predicate
+// aliases unfolded on both sides, nested `∃` goals rebuilt with the
+// witnesses an unpacked hypothesis brought, `↔` split into its two
+// directions, local `∀`-equations used as rewrite rules, and the `∀`
+// implications an invariant record carries chained backwards with their
+// premises rewritten along the graph. Shaped after the SwissTable
+// preservation lemmas (`lib/std/data/swiss_table.hthr`, 4D).
+import logic;
+import nat;
+import omega;
+import option;
+import list;
+import tactics;
+
+record Ent { key: Nat, val: Nat }
+
+fn ent_at(xs: List<Ent>, i: Nat) → Ent { xs.nth(i).unwrap_or(Ent(0, 0)) }
+
+fn KeyAt(xs: List<Ent>, n, g, l, k: Nat) → Type { g < n ∧ l < 8 ∧ ent_at(xs, 8 * g + l).key = k }
+fn BindAt(xs: List<Ent>, n, g, l, k, v: Nat) → Type { KeyAt(xs, n, g, l, k) ∧ ent_at(xs, 8 * g + l).val = v }
+fn Has(xs: List<Ent>, n, k: Nat) → Type { ∃ g: Nat, ∃ l: Nat, KeyAt(xs, n, g, l, k) }
+fn Maps(xs: List<Ent>, n, k, v: Nat) → Type { ∃ g: Nat, ∃ l: Nat, BindAt(xs, n, g, l, k, v) }
+
+// 1. Witness-preserving nested `∃` through a transparent alias, the slot
+// equation rewritten by a local `∀`-equation.
+theorem fo_has_transport(xs, ys: List<Ent>, n, k: Nat,
+    same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key,
+    h: Has(xs, n, k)): Has(ys, n, k)
+{
+    by cs_grind()
+}
+
+// 2. The same both ways, under `∀` and `→`, as an `↔`.
+theorem fo_has_iff(xs, ys: List<Ent>, n, key: Nat,
+    same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key):
+    (k2: Nat) → k2 ≠ key → (Has(ys, n, k2) ↔ Has(xs, n, k2))
+{
+    by cs_grind()
+}
+
+// 3. An invariant record's implications used backwards, their premises
+// rewritten along a local `∀`-equation; the moved fields closed by
+// `.. := by cs_grind()`.
+fn h1(k: Nat) → Nat { k * 7 + 3 }
+fn Full(n, i: Nat) → Type { i < n }
+fn GroupOk(cs: List<Nat>, i: Nat) → Type { ∃ j: Nat, j < 8 ∧ cs.nth(i + j) = Some(0) }
+
+record Inv(n: Nat, cs: List<Nat>, xs: List<Ent>) {
+    n_pos: 0 < n,
+    tag: (i: Nat) → Full(n, i) → ent_at(xs, i).val = h1(ent_at(xs, i).key),
+    nodup: (i, j: Nat) → Full(n, i) → Full(n, j) → ent_at(xs, i).key = ent_at(xs, j).key → i = j ∧ j = i,
+    closed: (i, s: Nat) → Full(n, i) → h1(ent_at(xs, i).key) = s → ¬GroupOk(cs, h1(ent_at(xs, i).key)),
+}
+
+theorem fo_inv_tag(n: Nat, cs: List<Nat>, xs, ys: List<Ent>, v: Inv(n, cs, xs),
+    key_same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key,
+    val_same: (i: Nat) → ent_at(ys, i).val = ent_at(xs, i).val):
+    (i: Nat) → Full(n, i) → ent_at(ys, i).val = h1(ent_at(ys, i).key)
+{
+    by cs_grind()
+}
+
+theorem fo_inv_nodup(n: Nat, cs: List<Nat>, xs, ys: List<Ent>, v: Inv(n, cs, xs),
+    key_same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key):
+    (i, j: Nat) → Full(n, i) → Full(n, j) → ent_at(ys, i).key = ent_at(ys, j).key → i = j ∧ j = i
+{
+    by cs_grind()
+}
+
+theorem fo_inv_closed(n: Nat, cs: List<Nat>, xs, ys: List<Ent>, v: Inv(n, cs, xs),
+    key_same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key,
+    val_same: (i: Nat) → ent_at(ys, i).val = ent_at(xs, i).val):
+    (i, s: Nat) → Full(n, i) → h1(ent_at(ys, i).key) = s → ¬GroupOk(cs, h1(ent_at(ys, i).key))
+{
+    by cs_grind()
+}
+
+// 4. `v with { .. := by cs_grind() }` on a record indexed by the list it
+// constrains: the fields whose types move from `xs` to `ys` are closed by
+// the steps above, the one that does not move (`n_pos`) copied.
+theorem fo_inv_with(n: Nat, cs: List<Nat>, xs, ys: List<Ent>, v: Inv(n, cs, xs),
+    key_same: (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key,
+    val_same: (i: Nat) → ent_at(ys, i).val = ent_at(xs, i).val): Inv(n, cs, ys)
+{
+    v with { .. := by cs_grind() }
+}
+
+// 5. The core reads a hypothesis that is a transparent alias of an
+// equation as the equation, and two reads of one field of records it
+// proves equal as equal.
+fn KeyIs(xs: List<Ent>, i, k: Nat) → Type { ent_at(xs, i).key = k }
+
+theorem fo_alias_hyp(xs: List<Ent>, i, k, k2: Nat, h: KeyIs(xs, i, k), e: k = k2): ent_at(xs, i).key = k2 {
+    by cs_grind()
+}
+
+theorem fo_field_cong(xs, ys: List<Ent>, i: Nat, e: ent_at(ys, i) = ent_at(xs, i)): ent_at(ys, i).val = ent_at(xs, i).val {
+    by cs_grind()
+}
+
+// 6. An update elsewhere keeps the other keys' bindings: the frame law
+// (`List::nth_update_other`) at the bound slot, its `≠` premise refuted
+// from `k2 ≠ k` through the slot's key read.
+theorem fo_maps_other(xs: List<Ent>, n, j, k, v, k2, v2: Nat,
+    kj: ent_at(xs.update(j, λ _ => Ent(k, v)), j).key = k, ne: k2 ≠ k,
+    h: Maps(xs.update(j, λ _ => Ent(k, v)), n, k2, v2)): Maps(xs, n, k2, v2)
+{
+    by cs_grind()
+}
+
+// 7. A transparent `∀`-alias (not owned by a domain solver like `Span::Disjoint`)
+// still unfolds on fallback and closes through `cs_grind()`.
+fn KeysMatch(xs, ys: List<Ent>) → Type { (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key }
+
+theorem fo_pi_alias_goal(xs, ys: List<Ent>,
+    h: (i: Nat) → ent_at(xs, i) = ent_at(ys, i)): KeysMatch(xs, ys)
+{
+    by cs_grind()
+}

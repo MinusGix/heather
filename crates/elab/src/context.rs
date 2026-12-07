@@ -57,6 +57,10 @@ pub(crate) struct Cx {
     /// lowered at an instantiation. Empty everywhere else: type parameters are
     /// monomorphized, so they never survive into a kernel term.
     pub(crate) tyvars: Spine<TyVar>,
+    /// Earlier named fields of the `record` / `class` currently being lowered,
+    /// as `(field_name, binder_pos)` (issues/class-body-receiver-dispatch.md).
+    /// Empty outside a record field telescope.
+    pub(crate) record_fields: Spine<(String, usize)>,
     /// Class dictionaries in scope, outermost first, **as written**
     /// (docs/language/classes/operation-indexed-classes-design.md §5, ladder step 2). A value
     /// index is never searched for; where it is not already ground it comes
@@ -338,6 +342,7 @@ impl Cx {
             generalized: None,
             aliases: Spine::new(),
             tyvars: Spine::new(),
+            record_fields: Spine::new(),
             dicts: Spine::new(),
             index_ambiguity: Spine::new(),
             op_locals: Spine::new(),
@@ -407,6 +412,7 @@ impl Cx {
                 .iter()
                 .map(|t| TyVar { name: hide(&t.name), ..t.clone() })
                 .collect(),
+            record_fields: Spine::new(),
             // A dictionary over a type parameter stays, under the parameter's
             // reserved spelling: a tactic default at a class carrier
             // (`h: K.unit < x := nlinarith` in `section<K: OrderedField(…)>`)

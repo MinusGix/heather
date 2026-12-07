@@ -564,7 +564,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
-        is_interface: false,
+        is_interface: false, is_spec: false,
         partial: None,
         value: false,
         elaborates: None,

@@ -1,0 +1,180 @@
+// Matching a record whose last field depends on the fields before it, then
+// matching one of those fields, under a goal about the whole record
+// (issues/elab-dependent-record-match-field-swap.md). The motive rebuilt the
+// record around the matched field as `⟨fst x, … ⟨z, (the original tail)⟩⟩`,
+// which is ill-typed when the tail's type mentions the field, and the
+// rebuild shifted the record's Σ family past its own binder, so a later
+// field's type named the wrong field: the elaborator accepted the arms and
+// the kernel refused the declaration (`List<Nat>` where `List<Bool>` was
+// expected). The later fields now ride along as binders of the goal, named
+// as the pattern's aliases of them.
+// Tests, not library: nothing outside lib/_tests imports this module.
+import logic;
+import nat;
+import option;
+import pair;
+import list;
+import when;
+import world;
+import slot_map;
+
+fn Valid4<V>(entries: List<V>, free: List<Nat>, count: Nat) → Type {
+    count = free.len()
+}
+
+// Four fields, the fourth depending on the first three: `SlotMap`'s shape.
+record Dep4<V> {
+    entries: List<V>,
+    free: List<Nat>,
+    count: Nat,
+    valid: ∥Valid4(entries, free, count)∥,
+}
+
+fn Dep4::kind<V>(self s: Dep4<V>) → Nat {
+    match s {
+        Dep4(_, free, _, _) => match free {
+            Nil => 0,
+            Cons(_, _) => 1,
+        },
+    }
+}
+
+fn Dep4::first<V>(self s: Dep4<V>) → Nat {
+    match s {
+        Dep4(entries, _, _, _) => match entries {
+            Nil => 0,
+            Cons(_, _) => 1,
+        },
+    }
+}
+
+fn Dep4::third<V>(self s: Dep4<V>) → Nat {
+    match s {
+        Dep4(_, _, count, _) => match count {
+            Zero => 0,
+            Succ(_) => 1,
+        },
+    }
+}
+
+// The issue's shape: `_` wildcards, nested `match` on field 2.
+theorem Dep4::kind_le<V>(s: Dep4<V>): s.kind() <= 1 {
+    match s {
+        Dep4(_, free, _, _) => match free {
+            Nil => trivial,
+            Cons(_, _) => trivial,
+        },
+    }
+}
+
+// The matched field is the first, or the third.
+theorem Dep4::first_le<V>(s: Dep4<V>): s.first() <= 1 {
+    match s {
+        Dep4(entries, _, _, _) => match entries {
+            Nil => trivial,
+            Cons(_, _) => trivial,
+        },
+    }
+}
+
+theorem Dep4::third_le<V>(s: Dep4<V>): s.third() <= 1 {
+    match s {
+        Dep4(_, _, count, _) => match count {
+            Zero => trivial,
+            Succ(_) => trivial,
+        },
+    }
+}
+
+// With the equation bound.
+theorem Dep4::kind_le_eq<V>(s: Dep4<V>): s.kind() <= 1 {
+    match s {
+        Dep4(_, free, _, _) => match h: free {
+            Nil => trivial,
+            Cons(_, _) => trivial,
+        },
+    }
+}
+
+// The goal mentions the whole record and its fields, and the arms use the
+// dependent field: in each arm it is the field at that arm's constructor.
+theorem Dep4::kind_and_valid<V>(s: Dep4<V>): s.kind() <= 1 ∧ ∥Valid4(s.entries, s.free, s.count)∥ {
+    match s {
+        Dep4(_, free, _, valid) => match free {
+            Nil => And(trivial, valid),
+            Cons(_, _) => And(trivial, valid),
+        },
+    }
+}
+
+// The dependent field, passed through a squash bind in a function's arm.
+fn Dep4::push<V>(self s: Dep4<V>, v: V) → Dep4<V> {
+    match s {
+        Dep4(entries, free, count, valid) => {
+            let nv: ∥Valid4(Cons(v, entries), free, count)∥ = within Squash {
+                let sv <- valid;
+                sv
+            };
+            Dep4<V>(entries := Cons(v, entries), free := free, count := count, valid := nv)
+        },
+    }
+}
+
+theorem Dep4::push_kind<V>(s: Dep4<V>, v: V): s.push(v).kind() = s.kind() {
+    match s {
+        Dep4(_, free, _, _) => match free {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+// A wrong arm is still refused, at that arm.
+// expect-error: `refl` needs both sides to be definitionally equal
+theorem Dep4::kind_zero_wrong<V>(s: Dep4<V>): s.kind() = 0 {
+    match s {
+        Dep4(_, free, _, _) => match free {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+// `SlotMap` itself, destructured directly rather than through projections.
+fn SlotMap::alloc_direct<V>(self s: SlotMap<V>, v: V) → Pair<SlotMap<V>, SlotKey> {
+    match s {
+        SlotMap(entries, free, count, valid) => slot_alloc_go(entries, free, count, valid, v),
+    }
+}
+
+theorem SlotMap::len_alloc_direct<V>(s: SlotMap<V>, v: V): s.alloc_direct(v).fst.len() = s.len() + 1 {
+    match s {
+        SlotMap(_, free, _, _) => match free {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+theorem SlotMap::len_alloc_direct_named<V>(s: SlotMap<V>, v: V): s.alloc_direct(v).fst.len() = s.len() + 1 {
+    match s {
+        SlotMap(entries, free, count, valid) => match free {
+            Nil => slot_alloc_go_len(entries, Nil, count, valid, v),
+            Cons(i, rest) => slot_alloc_go_len(entries, Cons(i, rest), count, valid, v),
+        },
+    }
+}
+
+theorem SlotMap::not_has_alloc_direct_before<V>(s: SlotMap<V>, v: V): ¬s.Has(s.alloc_direct(v).snd) {
+    match s {
+        SlotMap(entries, free, _, valid) => slot_alloc_go_not_has_before(entries, free, s.count, valid, v),
+    }
+}
+
+theorem SlotMap::alloc_direct_nth_other<V>(s: SlotMap<V>, v: V, k: SlotKey, ne: k ≠ s.alloc_direct(v).snd):
+    s.alloc_direct(v).fst.entries.nth(k.idx) = s.entries.nth(k.idx) ∨
+    (k.idx = s.alloc_direct(v).snd.idx ∧ k.gen ≠ s.alloc_direct(v).snd.gen ∧ ¬s.Has(k) ∧ ¬s.alloc_direct(v).fst.Has(k)) {
+    match s {
+        SlotMap(entries, free, count, valid) => slot_alloc_go_nth_other(entries, free, count, valid, v, k, ne),
+    }
+}

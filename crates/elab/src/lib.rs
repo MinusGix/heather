@@ -1000,6 +1000,10 @@ impl expr::EqualityCheckingElab for Elaborator {
             .is_ok()
     }
 
+    fn close_reflexive_relation(&self, cx: &Cx, expected: &Type, span: Span) -> Option<Term> {
+        crate::rewrite::Relations(self).close_reflexive(cx, expected, span)
+    }
+
     fn note_refl_mismatch(
         &self,
         cx: &Cx,
@@ -1701,6 +1705,12 @@ impl application::ImplicitApplicationElab for Elaborator {
                 || Dictionaries(self).fill_index_from_designation(
                     cx, name, written, params, slot_param, sols, meta_doms, n,
                     obligation.applied.as_ref(), span,
+                )
+                // A goal whose open arguments are its class's `out`
+                // parameters (issues/class-out-parameters.md).
+                || Dictionaries(self).fill_out_params(
+                    cx, name, written, params, slot_param, &obligation.dom, &obligation.dom_level, sols,
+                    meta_doms, n, span,
                 );
             return Ok(if changed {
                 application::ObligationProgress::Unblocked
@@ -3316,6 +3326,24 @@ impl Elaborator {
             || cx.aliases.iter_inner().any(|a| a.name == "refl")
             || self.lookup_global("refl").is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
+    }
+
+    /// Whether `name` resolves to `prelude::sym` (not shadowed by a local,
+    /// alias, self-reference, constructor, or user-defined global).
+    pub(crate) fn is_prelude_sym(&self, cx: &Cx, name: &str) -> bool {
+        if name == "prelude::sym" {
+            return true;
+        }
+        if name != "sym" {
+            return false;
+        }
+        !cx.names.iter_inner().any(|n| n == "sym")
+            && !cx.aliases.iter_inner().any(|a| a.name == "sym")
+            && !cx.selfref.as_ref().is_some_and(|s| s.written_name == "sym")
+            && Constructors(self).ctor_here(cx, "sym").is_none()
+            && self
+                .lookup_global("sym")
+                .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::sym"))
     }
 
     // -- names --------------------------------------------------------------

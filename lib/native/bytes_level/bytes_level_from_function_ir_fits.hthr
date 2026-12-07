@@ -122,9 +122,11 @@ theorem is_leaf_sound(body: Body, h: is_leaf(body) = True): Exists<List<Instr>>(
         Seq(_, _) => λ never => absurd(never),
         Branch(_, _, _) => λ never => absurd(never),
         Call(_, _, _) => λ never => absurd(never),
-        Loop(_, _, _, _, _, _) => λ never => absurd(never),
+        Loop(_, _, _, _) => λ never => absurd(never),
         Sys(_) => λ never => absurd(never),
         Exit(_) => λ never => absurd(never),
+        Again(_) => λ never => absurd(never),
+        Leave(_) => λ never => absurd(never),
     })(h)
 }
 
