@@ -261,7 +261,10 @@ module.exports = grammar({
     ),
 
     type_parameters: $ => seq('<', commaSep1($.type_parameter), '>'),
+    // `out K`: a class parameter determined by the others
+    // (issues/class-out-parameters.md). Contextual in the Rust parser.
     type_parameter: $ => seq(
+      optional(field('mode', 'out')),
       field('name', $.identifier),
       optional(seq(':', commaSep1($._expression, '+'))),
     ),

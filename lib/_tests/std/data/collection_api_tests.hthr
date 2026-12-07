@@ -119,3 +119,25 @@ theorem grind_bounded_snoc_last(xs: BoundedList<Nat>, v: Nat, room: ∥xs.len() 
     xs.snoc(v, room).index_at(xs.len(), h) = v {
     by cs_grind()
 }
+
+// ---------------------------------------------------------------------------
+// `out` parameters (issues/class-out-parameters.md): over any carrier, the
+// receiver alone dispatches a member of a class whose other parameters are
+// `out`, and a generic helper infers them from the carrier with no type
+// arguments.
+
+fn generic_remove<C, K, V>(m: C, k: K, R: MapRemove<C, K, V> := infer) → C { m.remove(k) }
+fn generic_set<C, K, V>(m: C, k: K, v: V, M: MapSet<C, K, V> := infer) → C { m.set(k, v) }
+fn generic_alloc<C, H, V>(s: C, v: V, A: HandleAlloc<C, H, V> := infer) → H { s.alloc(v).snd }
+fn generic_pop<C, V>(r: C, Q: QueuePop<C, V> := infer, ne: ∥0 < Q.len(r)∥) → C { r.pop_front(ne) }
+fn generic_lb<C, E>(s: C, x: E, O: OrderedSeq<C, E> := infer) → Nat { s.lower_bound(x) }
+
+theorem generic_remove_assoc(m: AssocMap<Nat, Nat>, k: Nat): generic_remove(m, k) = m.remove(k) { refl }
+theorem generic_set_nat_map(m: NatMap<Nat>, k, v: Nat): generic_set(m, k, v) = m.set(k, v) { refl }
+
+// `List` has no `pop_front` member of its own: the call is the class's.
+theorem list_pop_front(): [1, 2, 3].pop_front(squash(trivial)) = [2, 3] { refl }
+theorem generic_pop_list(xs: List<Nat>, ne: ∥0 < xs.len()∥): generic_pop(xs, ne := ne) = xs.pop_front(ne) { refl }
+
+// The `out` value type is read off the instance: no `<NatMap<Nat>, Nat, Nat>`.
+theorem lookup_or_infers(m: NatMap<Nat>, k: Nat): lookup_or(m, k, 0) = lookup_or<NatMap<Nat>, Nat, Nat>(m, k, 0) { refl }

@@ -361,6 +361,50 @@ impl Dictionaries<'_> {
         }
     }
 
+    /// The goal `C<…>` of a class at `args`, where a `None` argument is a
+    /// fresh slot: a type in a scratch world of `m` slots (the number of
+    /// `None`s, numbered left to right and innermost, as an application's
+    /// implicits are), with its class level. Built by lowering the class at
+    /// fresh locals and turning those locals into the slots, so the goal has
+    /// the spelling an ordinary lowering gives it. A plain class parameter
+    /// lives at `Type<0>` (a kinded class is refused before this is asked),
+    /// so each slot is a code of that universe.
+    ///
+    /// What a class's **`out` parameters** are matched through
+    /// (issues/class-out-parameters.md): receiver dispatch fills the carrier
+    /// alone, and the coherence check an instance's inputs.
+    pub(crate) fn partial_class_goal(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        args: &[Option<(Type, Level)>],
+        span: Span,
+    ) -> Option<(Type, u32, Level)> {
+        use heather_kernel::term::{GlobalVar, LocalSubst, LocalVar};
+        let m = args.iter().filter(|a| a.is_none()).count() as u32;
+        let mut open = cx.clone();
+        for j in 0..m {
+            open.push(format!("#out{j}"), Type::Ty(Level::Zero), Level::constant(1));
+        }
+        let mut j = 0u32;
+        let targs: Vec<(Type, Level)> = args
+            .iter()
+            .map(|a| match a {
+                Some((t, l)) => (t.shift_local(m), l.clone()),
+                None => {
+                    j += 1;
+                    (Type::El { level: Level::Zero, tm: Rc::new(Term::Var(LocalVar(m - j))) }, Level::Zero)
+                }
+            })
+            .collect();
+        let (goal, glvl) = self.lower_instance(&open, ind, &targs, &[], span).ok()?;
+        let mut subst = LocalSubst::id(&cx.gamma);
+        for j in 0..m {
+            subst = subst.extended(Rc::new(Term::GlobalTm { var: GlobalVar::index(j), subst: LocalSubst::id(&cx.gamma) }));
+        }
+        Some((goal.shift_global(m).apply_local(&subst), m, glvl))
+    }
+
     /// Fill a blocked goal's **index slots** from the designation table —
     /// the value-slot ladder's step 3
     /// (`docs/language/classes/operation-indexed-classes-design.md` §5, built in

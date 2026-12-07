@@ -9865,6 +9865,26 @@ mod tests {
     }
 
     #[test]
+    fn out_marks_a_class_parameter_only_when_a_name_follows() {
+        // issues/class-out-parameters.md: `out` is contextual. Before another
+        // name it marks that parameter; alone it is a parameter named `out`.
+        let f = parse_file(
+            "class Lookup<C, out K, out V> { at: C -> K -> V }
+             class Plain<C, out> { f: C -> out }",
+        )
+        .unwrap();
+        let Item::Class(c) = &f.items[0] else { panic!("expected a class") };
+        assert_eq!(c.params, ["C", "K", "V"]);
+        assert_eq!(c.outs, [false, true, true]);
+        let Item::Class(c) = &f.items[1] else { panic!("expected a class") };
+        assert_eq!(c.params, ["C", "out"]);
+        assert_eq!(c.outs, [false, false]);
+        // A record has no instances to determine a parameter.
+        let e = parse_file("record R<A, out B> { a: A }").unwrap_err();
+        assert!(e.msg.contains("`out` marks a *class* parameter"), "{}", e.msg);
+    }
+
+    #[test]
     fn as_attaches_a_body_spelling_to_a_declaring_binder() {
         // A class head's index parameter, and a `fn`'s value parameter. In
         // both the *name* is untouched — that is the whole design: the
