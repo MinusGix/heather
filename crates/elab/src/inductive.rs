@@ -5234,9 +5234,37 @@ impl Elaborator {
                     ty.apply_local(&sub)
                 })
             };
+            let beta_field = |t: &Rc<Term>, ty: &Type| -> Option<Rc<Term>> {
+                match &**t {
+                    Term::PairAt { ty: None, fst, snd } => Some(Rc::new(Term::PairAt {
+                        ty: Some(Rc::new(ty.clone())),
+                        fst: Rc::clone(fst),
+                        snd: Rc::clone(snd),
+                    })),
+                    Term::InlAt { ty: None, val } => Some(Rc::new(Term::InlAt {
+                        ty: Some(Rc::new(ty.clone())),
+                        val: Rc::clone(val),
+                    })),
+                    Term::InrAt { ty: None, val } => Some(Rc::new(Term::InrAt {
+                        ty: Some(Rc::new(ty.clone())),
+                        val: Rc::clone(val),
+                    })),
+                    Term::BoxTy(_)
+                    | Term::BoxTm(_)
+                    | Term::Lam { .. }
+                    | Term::ULam { .. }
+                    | Term::CtxLam { .. }
+                    | Term::TyLam { .. } => None,
+                    _ => Some(Rc::clone(t)),
+                }
+            };
             let mut cur = record_ty.clone();
             let mut pending: Vec<Rc<Term>> = Vec::new();
             let mut pair = value;
+            let mut lit_pair: Option<Rc<Term>> = match &*pair {
+                Term::Pair { .. } | Term::PairAt { .. } => Some(Rc::clone(&pair)),
+                _ => None,
+            };
             for step in 0..=idx + 1 {
                 if !matches!(cur, Type::Sigma { .. }) {
                     if !pending.is_empty() {
@@ -5251,13 +5279,30 @@ impl Elaborator {
                         span,
                     );
                 };
-                let proj = Rc::new(Term::FstAt { pair: Rc::clone(&pair) });
+                let direct_fst = lit_pair.as_ref().and_then(|p| match &**p {
+                    Term::Pair { fst: a, .. } | Term::PairAt { fst: a, .. } => Some(Rc::clone(a)),
+                    _ => None,
+                });
                 if step == idx + 1 {
                     let ty = if pending.is_empty() { (*fst).clone() } else { at(&fst, &pending) };
-                    return Ok(((*proj).clone(), ty, fst_level));
+                    let term = direct_fst
+                        .and_then(|a| beta_field(&a, &ty))
+                        .map(|r| (*r).clone())
+                        .unwrap_or_else(|| Term::FstAt { pair: Rc::clone(&pair) });
+                    return Ok((term, ty, fst_level));
                 }
+                let proj = direct_fst
+                    .and_then(|a| {
+                        let ty = if pending.is_empty() { (*fst).clone() } else { at(&fst, &pending) };
+                        beta_field(&a, &ty)
+                    })
+                    .unwrap_or_else(|| Rc::new(Term::FstAt { pair: Rc::clone(&pair) }));
                 pending.push(proj);
                 cur = (*snd).clone();
+                lit_pair = lit_pair.and_then(|p| match &*p {
+                    Term::Pair { snd: b, .. } | Term::PairAt { snd: b, .. } => Some(Rc::clone(b)),
+                    _ => None,
+                });
                 pair = Rc::new(Term::SndAt { pair });
             }
             unreachable!("the loop returns at step idx + 1");

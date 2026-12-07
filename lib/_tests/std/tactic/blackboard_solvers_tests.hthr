@@ -574,3 +574,28 @@ theorem registered_rewrite_needs_premise(m: List<Option<Nat>>, k, j: Nat, v: Opt
     slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
     by cs_grind()
 }
+
+// Regression tests for record-field constructor β-reduction (`Just::FieldBeta`),
+// ground `let`-bound proof facts in `congruence`, and `let`-bound nested `Exists`.
+record GrindPair {
+    fst: Nat,
+    snd: Nat,
+}
+
+theorem field_beta_direct(f: Nat → GrindPair, i, a, b: Nat, h: f(i) = GrindPair(a, b)):
+    f(i).fst = a ∧ f(i).snd = b {
+    by cs_grind()
+}
+
+theorem field_beta_through_let_fact(f: Nat → GrindPair, i, a, b: Nat,
+    mk: (j: Nat) → f(j) = GrindPair(a, b)):
+    f(i).fst = a ∧ f(i).snd = b {
+    let eq = mk(i);
+    by cs_grind()
+}
+
+theorem let_bound_nested_exists_no_blowup(f: Nat → GrindPair, a, b: Nat, h: f(a) = GrindPair(a, b)):
+    (∃ x: Nat, ∃ y: Nat, x = a ∧ y = b) ∧ f(a).snd = b {
+    let witness: (∃ x: Nat, ∃ y: Nat, x = a ∧ y = b) = Exists(a, Exists(b, by cs_grind()));
+    And(witness, by cs_grind())
+}

@@ -108,6 +108,9 @@ enum Just {
     CtorCong,
     /// Reads of one field of records that are one class.
     FieldCong,
+    /// A field read `o.f` whose record `o` is in the class of constructor `ctor`
+    /// (`ctor` is a one-constructor record whose field `f` is `to`).
+    FieldBeta { ctor: NodeId },
 }
 
 /// A proof-forest edge: towards `to`, why, and whether `why` was stated
@@ -129,8 +132,9 @@ struct Node {
     /// and its fields.
     ctor: Option<(u64, u64, Vec<NodeId>)>,
     /// A field read a record's declaration left inline (no projection
-    /// definition to apply): the field's name and the record's node.
-    field: Option<(String, NodeId)>,
+    /// definition to apply): the field's name, the record's node, and
+    /// optionally `(record_type_ref, field_index)` for constructor β-reduction.
+    field: Option<(String, NodeId, Option<(u64, usize)>)>,
     /// The global a call applies, by its name and reference.
     global: Option<String>,
     global_ref: Option<u64>,
@@ -597,11 +601,27 @@ impl Engine<'_, '_> {
         trace!("solve {} (splits {splits}, rewrites {rewrites})", self.shown(run, goal));
         let mut g = Graph::new(at);
         self.load(run, &mut g, true);
+        if let Some(c) = g.clash.clone() {
+            return self.clash_proof(run, &g, &c, goal);
+        }
+        // Fast path: if the goal is already convertible with a loaded
+        // hypothesis, close immediately without saturating the E-graph.
+        for (hyp_ty, hyp_e) in &g.hyps {
+            if self.host.defeq_at(run, at, &RExpr::Hd(*hyp_ty), &RExpr::Hd(goal)).unwrap_or(false) {
+                trace!("closed (assumption)");
+                return Ok(hyp_e.clone());
+            }
+        }
+        let goal_has_holes = matches!(run.held(goal), Ok((_, Held::Type(t, _))) if run.committed_ty(&t).is_none());
         let sides = match form {
             GoalForm::Eq(l, r) => self.node(run, &mut g, l, READ_DEPTH).zip(self.node(run, &mut g, r, READ_DEPTH)),
             _ => None,
         };
-        self.close_graph(run, &mut g, true);
+        if goal_has_holes && sides.is_none() {
+            self.saturate(&mut g);
+        } else {
+            self.close_graph(run, &mut g, true, sides);
+        }
         if let Some(c) = g.clash.clone() {
             return self.clash_proof(run, &g, &c, goal);
         }
@@ -752,7 +772,7 @@ impl Engine<'_, '_> {
             let Some(n) = self.node(run, g, scrut, READ_DEPTH) else { continue };
             // The lemmas too: a registered rewrite of the scrutinee
             // (`renamed.fits(…) = m.fits(…)`) relates it to the other side's.
-            self.close_graph(run, g, true);
+            self.close_graph(run, g, true, None);
             let c = match g.ctor_of[g.find(n)] {
                 Some(c) => c,
                 // A comparison bit no class decides (`x.unsigned_lt_bit(n)`
@@ -1291,10 +1311,15 @@ impl Engine<'_, '_> {
         let n = run.len(g.at);
         for p in 0..n {
             let Some(id) = run.local_at(g.at, p) else { continue };
-            if run.let_local(id).is_some() {
-                continue;
-            }
             self.hyp(run, g, &RExpr::Local(id), 2);
+        }
+        // `let` aliases live in `run.lets` (ids `root..root + run.lets.len()`),
+        // not in `gamma`; load their equations, negations, `False` and direct
+        // assumptions at depth 0 without unpacking `let`-bound records.
+        let root = run.len(0);
+        for k in 0..run.lets.len() {
+            let id = (root + k) as u64;
+            self.hyp(run, g, &RExpr::Local(id), 0);
         }
         for f in self.facts.clone() {
             let Ok(s) = run.scope_of(&f) else { continue };
@@ -1495,7 +1520,10 @@ impl Engine<'_, '_> {
                 if args.is_empty()
                     && let Some(on) = self.node(run, g, o, depth - 1)
                 {
-                    g.nodes[id].field = Some((name, on));
+                    let info = self.host.field_read_record(&run.scopes[g.at].cx, &t).map(|(_, rec, idx)| {
+                        (run.global_ref(GlobalKey::Type(rec.tag)), idx)
+                    });
+                    g.nodes[id].field = Some((name, on, info));
                 }
             }
             _ => {}
@@ -1521,33 +1549,50 @@ impl Engine<'_, '_> {
         g.pending.push((a, b, why));
     }
 
-    /// Close the graph: merge, spell, instantiate lemmas, merge again.
-    fn close_graph(&self, run: &mut Run, g: &mut Graph, lemmas: bool) {
+    /// Close the graph: merge, instantiate lemmas, spell, merge again.
+    /// Stops as soon as a clash appears or `target` `(l, r)` joins one class.
+    fn close_graph(&self, run: &mut Run, g: &mut Graph, lemmas: bool, target: Option<(NodeId, NodeId)>) {
+        let done = |g: &mut Graph| g.clash.is_some() || target.is_some_and(|(a, b)| g.same(a, b));
         self.saturate(g);
+        if done(g) {
+            return;
+        }
+        // Try lemmas once on the un-spelled graph first so local/library
+        // equations (`key_same`, `len_put`, `nth_put_same`, ...) close the goal
+        // before `spell_round` unfolds wrapper definitions into large terms.
+        if lemmas && !self.lemmas.is_empty() && self.instantiate(run, g, target) {
+            self.saturate(g);
+            if done(g) {
+                return;
+            }
+        }
         for _ in 0..SPELL_ROUNDS {
-            if g.clash.is_some() {
+            if done(g) {
                 return;
             }
             let spelled = self.spell_round(run, g);
             let reflected = self.reflect_round(run, g);
             let cancelled = self.cancel_round(run, g);
             self.saturate(g);
-            if !(spelled || reflected || cancelled) {
+            if done(g) || !(spelled || reflected || cancelled) {
                 break;
             }
         }
-        if lemmas && g.clash.is_none() && !self.lemmas.is_empty() {
+        if lemmas && !done(g) && !self.lemmas.is_empty() {
             for _ in 0..2 {
-                if !self.instantiate(run, g) {
+                if !self.instantiate(run, g, target) {
                     break;
                 }
                 self.saturate(g);
-                if g.clash.is_some() {
+                if done(g) {
                     return;
                 }
                 // An instance may decide a connective or meet a law.
                 if self.reflect_round(run, g) | self.cancel_round(run, g) {
                     self.saturate(g);
+                    if done(g) {
+                        return;
+                    }
                 }
             }
         }
@@ -1618,9 +1663,10 @@ impl Engine<'_, '_> {
         let mut found = false;
         for n in 0..g.nodes.len() {
             if g.nodes[n].app.is_none()
-                && let Some((name, o)) = &g.nodes[n].field
+                && let Some((name, o, info)) = &g.nodes[n].field
             {
-                let key = (name.clone(), g.find(*o));
+                let root = g.find(*o);
+                let key = (name.clone(), root);
                 match reads.get(&key) {
                     Some(&m) => {
                         if !g.same(m, n) {
@@ -1631,6 +1677,16 @@ impl Engine<'_, '_> {
                     None => {
                         reads.insert(key, n);
                     }
+                }
+                if let Some((fty, fidx)) = *info
+                    && let Some(c) = g.ctor_of[root]
+                    && let Some((cty, 0, fs)) = &g.nodes[c].ctor
+                    && *cty == fty
+                    && let Some(&fval) = fs.get(fidx)
+                    && !g.same(n, fval)
+                {
+                    g.pending.push((n, fval, Just::FieldBeta { ctor: c }));
+                    found = true;
                 }
                 continue;
             }
@@ -1863,7 +1919,7 @@ impl Engine<'_, '_> {
     /// Instantiate each handed lemma `∀ x…, P… → l = r` at every node whose
     /// call `l` matches, proving its premises by refutation or `omega`.
     /// Whether an instance was added.
-    fn instantiate(&self, run: &mut Run, g: &mut Graph) -> bool {
+    fn instantiate(&self, run: &mut Run, g: &mut Graph, target: Option<(NodeId, NodeId)>) -> bool {
         let mut added = false;
         for (li, (lemma, n)) in self.lemmas.clone().into_iter().enumerate() {
             // The pattern's head: the lemma at fresh holes, its conclusion's
@@ -1894,19 +1950,23 @@ impl Engine<'_, '_> {
                 // other members of their classes: matching modulo the
                 // graph, as E-matching does (`nth(set(…).args, k)` meets
                 // `nth(update(xs, i, f), k)` through `set(…).args`'s class).
-                for target in self.variants(run, g, k) {
+                for target_h in self.variants(run, g, k) {
                     let mark = run.trail.len();
-                    match self.instance_at(run, g, &lemma, n, target) {
+                    match self.instance_at(run, g, &lemma, n, target_h) {
                         Some((proof, l, r)) => {
-                            let at_k = if target == g.nodes[k].h { Some(k) } else { self.node(run, g, target, READ_DEPTH) };
+                            let at_k = if target_h == g.nodes[k].h { Some(k) } else { self.node(run, g, target_h, READ_DEPTH) };
                             if let (Some(t), Some(a), Some(b)) = (at_k, self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH)) {
-                                trace!("    instance at {}", self.shown(run, target));
+                                trace!("    instance at {}", self.shown(run, target_h));
                                 g.instances += 1;
                                 if t != a {
                                     self.union(g, t, a, Just::Defn);
                                 }
                                 self.union(g, a, b, Just::Given(proof));
                                 added = true;
+                                self.saturate(g);
+                                if g.clash.is_some() || target.is_some_and(|(x, y)| g.same(x, y)) {
+                                    return true;
+                                }
                                 break;
                             }
                         }
@@ -2097,9 +2157,11 @@ impl Engine<'_, '_> {
         let mut cands: Vec<RExpr> = Vec::new();
         for p in (0..run.len(g.at)).rev() {
             let Some(id) = run.local_at(g.at, p) else { continue };
-            if run.let_local(id).is_none() {
-                cands.push(RExpr::Local(id));
-            }
+            cands.push(RExpr::Local(id));
+        }
+        let root = run.len(0);
+        for k in (0..run.lets.len()).rev() {
+            cands.push(RExpr::Local((root + k) as u64));
         }
         cands.extend(self.facts.iter().cloned());
         for c in cands {
@@ -2136,9 +2198,24 @@ impl Engine<'_, '_> {
                 if !matches!(self.form(run, op.body).ok()?, GoalForm::False) {
                     return None;
                 }
+                // `a = a -> False` (or two sides already equal in `g`) cannot
+                // be refuted; skip building an inner graph.
+                if let Ok(HeadView::Eq(l, r)) = self.host.view_request(run, op.local.ty) {
+                    let same_in_g = self
+                        .term_at(run, l, g.at)
+                        .and_then(|lt| g.lookup(&lt))
+                        .zip(self.term_at(run, r, g.at).and_then(|rt| g.lookup(&rt)))
+                        .is_some_and(|(a, b)| g.same(a, b));
+                    if same_in_g || self.host.defeq_at(run, g.at, &RExpr::Hd(l), &RExpr::Hd(r)).unwrap_or(false) {
+                        return None;
+                    }
+                }
                 let mut inner = Graph::new(run.held(op.body).ok()?.0);
                 self.load(run, &mut inner, false);
-                self.close_graph(run, &mut inner, false);
+                self.saturate(&mut inner);
+                if inner.clash.is_none() && (self.reflect_round(run, &mut inner) | self.cancel_round(run, &mut inner)) {
+                    self.saturate(&mut inner);
+                }
                 trace!("    refuting: {} nodes, {} diseqs, clash {}", inner.nodes.len(), inner.diseqs.len(), inner.clash.is_some());
                 let clash = inner.clash.clone()?;
                 let p = match self.clash_proof(run, &inner, &clash, op.body) {
@@ -2269,7 +2346,7 @@ impl Engine<'_, '_> {
             // `cong(λ r => r.f, p)`, the λ the read abstracted over its
             // record; its two instances are the reads up to β.
             Just::FieldCong => {
-                let (Some((_, oa)), Some((_, ob))) = (g.nodes[from].field.clone(), g.nodes[to].field.clone()) else {
+                let (Some((_, oa, _)), Some((_, ob, _))) = (g.nodes[from].field.clone(), g.nodes[to].field.clone()) else {
                     return Err(ill("congruence: a field congruence at a non-read"));
                 };
                 match self.explain(run, g, oa, ob, fuel)? {
@@ -2286,6 +2363,31 @@ impl Engine<'_, '_> {
                         ]))
                     }
                 }
+            }
+            Just::FieldBeta { ctor } => {
+                let Some((_, oa, _)) = g.nodes[from].field.clone() else {
+                    return Err(ill("congruence: a field beta at a non-read"));
+                };
+                let step = match self.explain(run, g, oa, *ctor, fuel)? {
+                    Pf::Refl => self.rfl(g, from),
+                    Pf::Of(p) => {
+                        let motive = self.host.abstract_request(run, g.nodes[from].h, &RExpr::Hd(g.nodes[oa].h))?;
+                        apps(RExpr::Global(self.laws.cong), vec![
+                            RExpr::Blank,
+                            RExpr::Blank,
+                            RExpr::Hd(motive),
+                            RExpr::Hd(g.nodes[oa].h),
+                            RExpr::Hd(g.nodes[*ctor].h),
+                            p,
+                        ])
+                    }
+                };
+                Pf::Of(apps(RExpr::Global(self.laws.defn), vec![
+                    RExpr::Blank,
+                    RExpr::Hd(g.nodes[from].h),
+                    RExpr::Hd(g.nodes[to].h),
+                    step,
+                ]))
             }
             Just::Inj { lhs, rhs, k } => {
                 let e = match self.explain(run, g, *lhs, *rhs, fuel)? {
