@@ -93,6 +93,9 @@ fn List::len<A>(self xs: List<A>) → Nat {
     match xs { Nil => 0, Cons(_, t) => Succ(t.len()) }
 }
 
+theorem List::len_nil<A>(): (Nil<A>).len() = 0 { refl }
+theorem List::len_cons<A>(x: A, xs: List<A>): Cons(x, xs).len() = xs.len() + 1 { refl }
+
 theorem List::len_append<A>(self xs, ys: List<A>):
     (xs ++ ys).len() = xs.len() + ys.len()
 {
@@ -113,6 +116,9 @@ fn List::map<A, B>(self xs: List<A>, f: A → B) → List<B> {
         Cons(h, t) => Cons(f(h), List::map(t, f)),
     }
 }
+
+theorem List::map_nil<A, B>(f: A → B): (Nil<A>).map(f) = Nil { refl }
+theorem List::map_cons<A, B>(f: A → B, x: A, xs: List<A>): Cons(x, xs).map(f) = Cons(f(x), xs.map(f)) { refl }
 
 theorem List::map_id<A>(self xs: List<A>): xs.map(λ (a: A) => a) = xs {
     match xs {

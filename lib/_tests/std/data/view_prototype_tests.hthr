@@ -542,9 +542,9 @@ theorem set_model_sets_tactic(a, b, c: SetModel<Nat>, x: Nat,
     by sets()
 }
 
-// `by grind_with` closes propositional `=` `View` goals instantaneously (note: `cs_grind_with`
-// spun >10,000 requests here due to `View` class projection + `RingBuffer` registered `GrindRule`s!):
+// `by cs_grind_with` closes propositional `=` `View` goals directly once `bb_present`
+// scans hint types (picking up `List::append` → `List::len_append` from `push_back_view`):
 theorem rb_push_len_via_view_grind<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥):
     r.push_back(v, room := room).view().len() = r.view().len() + 1 {
-    by grind_with([RingBuffer::push_back_view(r, v, room), List::len_append(r.view(), [v])])
+    by cs_grind_with([], [RingBuffer::push_back_view(r, v, room)])
 }

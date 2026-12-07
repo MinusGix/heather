@@ -1,6 +1,6 @@
 ---
 title: cs_grind: >10,000-request blowup on `RingBuffer::push_back(v).view().len() = r.view().len() + 1`
-status: open
+status: closed
 labels: [tactics,grind,perf]
 area: tactics
 created: 2026-12-07

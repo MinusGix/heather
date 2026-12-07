@@ -2,7 +2,7 @@
 title: std/data: `View<A, out V>` concrete-to-idealized abstraction with pointwise setoid equality and future syntax
 status: open
 labels: [library,classes,tactics,ergonomics,feature]
-area: library
+area: language
 created: 2026-12-07
 updated: 2026-12-07
 ---
