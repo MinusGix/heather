@@ -1,0 +1,193 @@
+// `owned fn` over types held by their registered word representation
+// (docs/native/storage-representation-design.md §2.3, Stage 2): a type with
+// a `WordRepr<T>(w)` in `registered(WordReprEntry)` is the word
+// `SWord(WBits(w))`, passed in a register and packed in a `List<T>` word by
+// word, its values read through `from_bits` and built through `to_bits`,
+// and its own functions read through their definitions. `SInt(64)` is
+// registered by `lib/std/bitvec/sint.hthr`; `Hdr` below, four fields packed
+// into one `u64`, by this module. Tests, not library: nothing imports this
+// module.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_resize;
+import bv_decide;
+import sint;
+import word_repr;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+fn i(n: Nat) → SInt(64) { SInt(BitVec::ofNat(n)) }
+
+// ---------------------------------------------------------------------------
+// `SInt(64)`: its word
+
+// `a + b` is `SInt::add`, read through its definition: the words' sum.
+owned fn i64_add(a: SInt(64), b: SInt(64)) → SInt(64) { a + b }
+
+theorem i64_add_schema(): i64_add::schema = [] { refl }
+theorem i64_add_ir(): i64_add::ir = body::Func(body::Sig([body::Param(SWord(WBits(64)), body::ByTake), body::Param(SWord(WBits(64)), body::ByTake)],
+    [body::Result(SWord(WBits(64)), body::OFresh)]), Do(Stmt::Op(PAdd, Arg(0), Arg(1)), Ret([Var::Loc(0)]))) { refl }
+theorem i64_add_placed(): owned::place_ok(i64_add::schema, i64_add::ir) = True { i64_add::placed }
+theorem i64_add_lowers(): lowers(i64_add::schema, [i64_add::ir]) = True { refl }
+
+// -1 + 3 = 2: the word of minus one is all ones, and the sum wraps.
+theorem i64_add_runs(): runs(i64_add::schema, [i64_add::ir], 8, [word(18446744073709551615), word(3)]) = answers(2) { refl }
+theorem i64_add_meaning(): i64_add(-1, 3) = 2 { refl }
+
+// The bridge: the word the program holds reads back as the value.
+theorem i64_add_bridge(x: SInt(64)): SInt::i64_repr().value(SInt::i64_repr().word(x)) = x { i64_add::word_repr_0(x) }
+
+// Signed arithmetic beside the word's own: `-`, `*`, a literal, and the
+// unsigned reading of the result (`as_unsigned`, the word itself).
+owned fn i64_mix(a: SInt(64), b: SInt(64), c: u64) → u64 { (a * b - 1).as_unsigned() + c }
+
+theorem i64_mix_placed(): owned::place_ok(i64_mix::schema, i64_mix::ir) = True { i64_mix::placed }
+theorem i64_mix_lowers(): lowers(i64_mix::schema, [i64_mix::ir]) = True { refl }
+// (-2) * 3 - 1 = -7, whose word plus 10 wraps to 3.
+theorem i64_mix_runs(): runs(i64_mix::schema, [i64_mix::ir], 16, [word(18446744073709551614), word(3), word(10)]) = answers(3) { refl }
+theorem i64_mix_meaning(): i64_mix(-2, 3, 10) = 3 { refl }
+
+// A word and a signed integer, each the other's word: `as_signed` and the field.
+owned fn i64_of_word(x: u64) → SInt(64) { x.as_signed() }
+owned fn i64_word(x: SInt(64)) → u64 { x.bits }
+
+theorem i64_of_word_ir(): i64_of_word::ir.body = Ret([Var::Arg(0)]) { refl }
+theorem i64_word_ir(): i64_word::ir.body = Ret([Var::Arg(0)]) { refl }
+
+// ---------------------------------------------------------------------------
+// `SInt(64)` in a list: one word an element
+
+owned fn i64_at(xs: List<SInt(64)>, k: u64) → SInt(64) { xs.nth(k.toNat()).unwrap_or(0) }
+
+theorem i64_at_schema(): i64_at::schema = [owned::DList(SWord(WBits(64)))] { refl }
+theorem i64_at_placed(): owned::place_ok(i64_at::schema, i64_at::ir) = True { i64_at::placed }
+theorem i64_at_lowers(): lowers(i64_at::schema, [i64_at::ir]) = True { refl }
+theorem i64_at_meaning(): i64_at([i(1), -5, i(9)], 1) = -5 { refl }
+theorem i64_at_bridge(x: SInt(64)): SInt::i64_repr().value(SInt::i64_repr().word(x)) = x { i64_at::word_repr_0(x) }
+
+owned fn i64_bump(xs: &mut List<SInt(64)>, k: u64, d: SInt(64)) { xs[k.toNat()] := xs.nth(k.toNat()).unwrap_or(0) + d; }
+
+theorem i64_bump_schema(): i64_bump::schema = [owned::DList(SWord(WBits(64)))] { refl }
+theorem i64_bump_placed(): owned::place_ok(i64_bump::schema, i64_bump::ir) = True { i64_bump::placed }
+theorem i64_bump_lowers(): lowers(i64_bump::schema, [i64_bump::ir]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// A record of four fields packed into one word, registered by this module
+
+record Hdr { tag: u8, flags: u8, len: u16, hash: u32 }
+
+// The fields at bits 0, 8, 16 and 32.
+fn Hdr::to_bits(h: Hdr) → u64 { h.tag.as_u64() | (h.flags.as_u64() << 8) | (h.len.as_u64() << 16) | (h.hash.as_u64() << 32) }
+fn Hdr::from_bits(b: u64) → Hdr { Hdr(b.as_u8(), (b >> 8).as_u8(), (b >> 16).as_u16(), (b >> 32).as_u32()) }
+
+// The round trip, through the packing spelled by `zero_extend` and
+// `truncate` (what `as_u64` and `as_u8` … `as_u32` are,
+// `BitVec::resize_zero_extend`, `BitVec::resize_truncate`), each field
+// decided by the solver.
+fn hdr_pack(tag, flags: u8, len: u16, hash: u32) → u64 {
+    tag.zero_extend(56) | (flags.zero_extend(56) << 8) | (len.zero_extend(48) << 16) | (hash.zero_extend(32) << 32)
+}
+
+theorem hdr_tag_pack(tag, flags: u8, len: u16, hash: u32): hdr_pack(tag, flags, len, hash).truncate(8, 56) = tag { by bv_decide() }
+theorem hdr_flags_pack(tag, flags: u8, len: u16, hash: u32): (hdr_pack(tag, flags, len, hash) >> 8).truncate(8, 56) = flags { by bv_decide() }
+theorem hdr_len_pack(tag, flags: u8, len: u16, hash: u32): (hdr_pack(tag, flags, len, hash) >> 16).truncate(16, 48) = len { by bv_decide() }
+theorem hdr_hash_pack(tag, flags: u8, len: u16, hash: u32): (hdr_pack(tag, flags, len, hash) >> 32).truncate(32, 32) = hash { by bv_decide() }
+
+theorem Hdr::to_bits_pack(h: Hdr): Hdr::to_bits(h) = hdr_pack(h.tag, h.flags, h.len, h.hash) {
+    let a: (h.tag.as_u64() = h.tag.zero_extend(56)) = BitVec::resize_zero_extend(8, 56, h.tag);
+    let b: (h.flags.as_u64() = h.flags.zero_extend(56)) = BitVec::resize_zero_extend(8, 56, h.flags);
+    let c: (h.len.as_u64() = h.len.zero_extend(48)) = BitVec::resize_zero_extend(16, 48, h.len);
+    let d: (h.hash.as_u64() = h.hash.zero_extend(32)) = BitVec::resize_zero_extend(32, 32, h.hash);
+    let spelled: ((h.tag.as_u64() | (h.flags.as_u64() << 8) | (h.len.as_u64() << 16) | (h.hash.as_u64() << 32)) = hdr_pack(h.tag, h.flags, h.len, h.hash)) =
+        rewrite(a, b, c, d, refl);
+    spelled
+}
+
+theorem Hdr::roundtrip(h: Hdr): Hdr::from_bits(Hdr::to_bits(h)) = h {
+    let p = hdr_pack(h.tag, h.flags, h.len, h.hash);
+    let t: (p.as_u8() = h.tag) = trans(BitVec::resize_truncate(8, 56, p), hdr_tag_pack(h.tag, h.flags, h.len, h.hash));
+    let f: ((p >> 8).as_u8() = h.flags) = trans(BitVec::resize_truncate(8, 56, p >> 8), hdr_flags_pack(h.tag, h.flags, h.len, h.hash));
+    let l: ((p >> 16).as_u16() = h.len) = trans(BitVec::resize_truncate(16, 48, p >> 16), hdr_len_pack(h.tag, h.flags, h.len, h.hash));
+    let x: ((p >> 32).as_u32() = h.hash) = trans(BitVec::resize_truncate(32, 32, p >> 32), hdr_hash_pack(h.tag, h.flags, h.len, h.hash));
+    let fields: (Hdr::from_bits(p) = Hdr(h.tag, h.flags, h.len, h.hash)) = rewrite(t, f, l, x, refl);
+    rewrite(Hdr::to_bits_pack(h), fields)
+}
+
+fn Hdr::repr() → WordRepr<Hdr>(64) { WordRepr(Hdr::to_bits, Hdr::from_bits, Hdr::roundtrip) }
+
+register def hdr_word_repr: WordReprEntry = WordReprEntry::of(Hdr::repr(), name_of(Hdr), name_of(Hdr::repr));
+
+// A field is that field of `from_bits` of the word: a shift and a narrowing.
+owned fn hdr_len(h: Hdr) → u16 { h.len }
+
+theorem hdr_len_schema(): hdr_len::schema = [] { refl }
+theorem hdr_len_placed(): owned::place_ok(hdr_len::schema, hdr_len::ir) = True { hdr_len::placed }
+theorem hdr_len_lowers(): lowers(hdr_len::schema, [hdr_len::ir]) = True { refl }
+theorem hdr_len_runs(): runs(hdr_len::schema, [hdr_len::ir], 8, [word(0x0506070803040201)]) = answers(0x0304) { refl }
+theorem hdr_len_meaning(): hdr_len(Hdr(1, 2, 0x0304, 0x05060708)) = 0x0304 { refl }
+theorem hdr_len_bridge(h: Hdr): Hdr::repr().value(Hdr::repr().word(h)) = h { hdr_len::word_repr_0(h) }
+
+// A value built by the constructor is `to_bits` of it: the word of the
+// fields, one field replaced.
+owned fn hdr_with_len(h: Hdr, n: u16) → Hdr { Hdr(h.tag, h.flags, n, h.hash) }
+
+theorem hdr_with_len_placed(): owned::place_ok(hdr_with_len::schema, hdr_with_len::ir) = True { hdr_with_len::placed }
+theorem hdr_with_len_lowers(): lowers(hdr_with_len::schema, [hdr_with_len::ir]) = True { refl }
+theorem hdr_with_len_runs(): runs(hdr_with_len::schema, [hdr_with_len::ir], 32, [word(0x0506070803040201), word(0xbeef)]) = answers(0x05060708beef0201) { refl }
+theorem hdr_with_len_meaning(): hdr_with_len(Hdr(1, 2, 0x0304, 0x05060708), 0xbeef) = Hdr(1, 2, 0xbeef, 0x05060708) { refl }
+
+// A list of headers: one word each.
+owned fn hdr_hash_at(hs: List<Hdr>, k: u64) → u32 { hs.nth(k.toNat()).unwrap_or(Hdr(0, 0, 0, 0)).hash }
+
+theorem hdr_hash_at_schema(): hdr_hash_at::schema = [owned::DList(SWord(WBits(64)))] { refl }
+theorem hdr_hash_at_placed(): owned::place_ok(hdr_hash_at::schema, hdr_hash_at::ir) = True { hdr_hash_at::placed }
+theorem hdr_hash_at_lowers(): lowers(hdr_hash_at::schema, [hdr_hash_at::ir]) = True { refl }
+theorem hdr_hash_at_meaning(): hdr_hash_at([Hdr(1, 2, 3, 4), Hdr(5, 6, 7, 8)], 1) = 8 { refl }
+
+owned fn hdr_set(hs: &mut List<Hdr>, k: u64, h: Hdr) { hs[k.toNat()] := h; }
+
+theorem hdr_set_schema(): hdr_set::schema = [owned::DList(SWord(WBits(64)))] { refl }
+theorem hdr_set_placed(): owned::place_ok(hdr_set::schema, hdr_set::ir) = True { hdr_set::placed }
+theorem hdr_set_lowers(): lowers(hdr_set::schema, [hdr_set::ir]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// Refused: the word's unsigned order is not `SInt`'s signed one, so an order
+// comparison of values held by their word is not reflected (an equality
+// is: `to_bits` is injective).
+
+// expect-error: the word's unsigned order is not the type's own
+owned fn i64_less(a: SInt(64), b: SInt(64)) → u64 { if a.lt_bit(b) { 1 } else { 0 } }
+
+owned fn i64_same(a: SInt(64), b: SInt(64)) → u64 { if a == b { 1 } else { 0 } }
+
+theorem i64_same_placed(): owned::place_ok(i64_same::schema, i64_same::ir) = True { i64_same::placed }
+theorem i64_same_runs(): runs(i64_same::schema, [i64_same::ir], 16, [word(18446744073709551615), word(18446744073709551615)]) = answers(1) { refl }

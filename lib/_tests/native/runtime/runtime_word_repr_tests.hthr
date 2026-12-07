@@ -1,0 +1,89 @@
+// Probes of `runtime fn` over a type held by a registered word
+// representation (`WordRepr<T>(w)`, lib/std/machine/word_repr.hthr;
+// docs/native/storage-representation-design.md §3, Stage 2): the generator
+// reads `registered(WordReprEntry)` where the program is written, holds the
+// type at `Named(i)` with `WordRepr::value`/`WordRepr::word` as its record
+// table entry, and passes the value in the 64-bit word its representation
+// gives it. `Meters` has no `datarepr`, so nothing here goes through
+// `Request::Repr`. Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import bitvec_ring;
+import sint;
+import word_repr;
+import rt;
+import rt_lower;
+import function_ir;
+import function_ir_eval;
+import runtime;
+
+// ---------------------------------------------------------------------------
+// A newtype over a word: its word is its field, both ways by definition.
+
+record Meters { raw: BitVec(64) }
+
+fn Meters::add(a: Meters, b: Meters) → Meters { Meters(a.raw.add(b.raw)) }
+
+fn Meters::repr() → WordRepr<Meters>(64) { WordRepr(λ (m: Meters) => m.raw, λ (b: BitVec(64)) => Meters(b), λ m => refl) }
+
+register def meters_word_repr: WordReprEntry = WordReprEntry::of(Meters::repr(), name_of(Meters), name_of(Meters::repr));
+
+// Its own operation, read through its definition: the field, the word's
+// `add`, the constructor.
+runtime fn meters_add(a: Meters, b: Meters) → Meters { a.add(b) }
+
+theorem meters_add_rt_is(): meters_add::rt =
+    Fun([Named(0), Named(0)], Named(0), Let(Field(0, 0, 1), Let(Field(0, 0, 1), Let(Prim(Add(64), [1, 0]), Make(0, [0]))))) { refl }
+
+// The program on words is the sum of the words: each value crosses the
+// boundary as its word, `Meters::repr().word(…)` of it.
+theorem meters_add_agrees(x, y: BitVec(64)): program_eval(meters_add::program, 0, [x, y]) = x.add(y) { meters_add::agrees(x, y) }
+
+theorem meters_add_reflects(a, b: Meters): meters_add::rt.meaning(meters_add::world)(a, b) = a.add(b) { meters_add::reflects(a, b) }
+
+// The word out, and a value built from one.
+runtime fn meters_raw(a: Meters) → BitVec(64) { a.raw }
+
+theorem meters_raw_agrees(x: BitVec(64)): program_eval(meters_raw::program, 0, [x]) = x { meters_raw::agrees(x) }
+
+runtime fn meters_of(x: BitVec(64), y: BitVec(64)) → Meters { Meters(x).add(Meters(y)) }
+
+theorem meters_of_agrees(x, y: BitVec(64)): program_eval(meters_of::program, 0, [x, y]) = x.add(y) { meters_of::agrees(x, y) }
+
+// A call between two of them, the value passed in its word.
+runtime fn meters_twice(a: Meters) → Meters { meters_add(a, a) }
+
+theorem meters_twice_agrees(x: BitVec(64)): program_eval(meters_twice::program, 1, [x]) = x.add(x) { meters_twice::agrees(x) }
+
+// ---------------------------------------------------------------------------
+// `SInt(64)` is found the same way, through `sint64_word_repr`.
+
+runtime fn i64_sub(a: SInt(64), b: SInt(64)) → SInt(64) { a - b }
+
+theorem i64_sub_agrees(x, y: BitVec(64)): program_eval(i64_sub::program, 0, [x, y]) = x.sub(y) { i64_sub::agrees(x, y) }
+
+// ---------------------------------------------------------------------------
+// Refused: a representation whose round trip is a proof, not a definition.
+// The program's reading states each value through its word by `refl`
+// (`RecInfo::word_repr`), so a word that comes back only by a lemma is not
+// held; `owned fn` holds such a type (lib/_tests/lang/ownership/owned_word_repr_tests.hthr).
+
+record Flip { raw: BitVec(64) }
+
+fn Flip::to_bits(m: Flip) → BitVec(64) { m.raw.neg() }
+
+fn Flip::from_bits(b: BitVec(64)) → Flip { Flip(b.neg()) }
+
+theorem Flip::roundtrip(m: Flip): Flip::from_bits(Flip::to_bits(m)) = m { rewrite(BitVec::neg_neg(64, m.raw), refl) }
+
+fn Flip::repr() → WordRepr<Flip>(64) { WordRepr(Flip::to_bits, Flip::from_bits, Flip::roundtrip) }
+
+register def flip_word_repr: WordReprEntry = WordReprEntry::of(Flip::repr(), name_of(Flip), name_of(Flip::repr));
+
+// expect-error: does not give back its word and its value definitionally
+runtime fn flip_id(a: Flip) → Flip { a }

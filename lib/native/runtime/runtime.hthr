@@ -60,6 +60,7 @@ import tactic;
 import derive;
 import rt;
 import rt_reflect;
+import word_repr;
 import rt_lower;
 import function_ir;
 import function_ir_operation;
@@ -2708,7 +2709,7 @@ fn runtime_args(count: Expr, reprs: List<ReprEntry>, ps: List<Ty>, ys: List<Expr
             Nil => Nil,
             Cons(y, more) => Cons(match p {
                 Count => ap(count, [y]),
-                Named(i) => match reprs.nth(i) { Some(e) => ap(Global(GlobalRef(e.abs)), [y]), None => y },
+                Named(i) => match reprs.nth(i) { Some(e) => ap(e.abs, [y]), None => y },
                 _ => y,
             }, runtime_args(count, reprs, rest, more)),
         },
@@ -2718,7 +2719,7 @@ fn runtime_args(count: Expr, reprs: List<ReprEntry>, ps: List<Ty>, ys: List<Expr
 // The function's result as the word it returns: a type held by its repr
 // read back by the repr's `emb`.
 fn runtime_result(reprs: List<ReprEntry>, r: Ty, e: Expr) → Expr {
-    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(Global(GlobalRef(en.emb)), [e]), None => e }, _ => e }
+    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(en.emb, [e]), None => e }, _ => e }
 }
 
 // The function's own values as the words a call passes them in: a type held
@@ -2736,17 +2737,17 @@ fn runtime_embs(reprs: List<ReprEntry>, ps: List<Ty>, ys: List<Expr>) → List<E
 // A word read at the result's code: a type held by its repr as the repr's
 // `abs` of it.
 fn runtime_into(reprs: List<ReprEntry>, r: Ty, e: Expr) → Expr {
-    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(Global(GlobalRef(en.abs)), [e]), None => e }, _ => e }
+    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(en.abs, [e]), None => e }, _ => e }
 }
 
 // An equation of words read at the result's code (`abs` on both sides), and
 // an equation at the result's code read as words (`emb`): itself at a word.
 fn runtime_cong_into(cong: Expr, reprs: List<ReprEntry>, r: Ty, p: Expr) → Expr {
-    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(cong, [Blank, Blank, Global(GlobalRef(en.abs)), Blank, Blank, p]), None => p }, _ => p }
+    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(cong, [Blank, Blank, en.abs, Blank, Blank, p]), None => p }, _ => p }
 }
 
 fn runtime_cong_out(cong: Expr, reprs: List<ReprEntry>, r: Ty, p: Expr) → Expr {
-    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(cong, [Blank, Blank, Global(GlobalRef(en.emb)), Blank, Blank, p]), None => p }, _ => p }
+    match r { Named(i) => match reprs.nth(i) { Some(en) => ap(cong, [Blank, Blank, en.emb, Blank, Blank, p]), None => p }, _ => p }
 }
 
 // The parameters' types, for the pin: a word, or the type a repr holds.
@@ -3485,7 +3486,7 @@ fn runtime_repr_infos(word: Handle, word_repr, rfl, ens: Expr, reprs: List<ReprE
             let s <- assume(Hd(e.ty), "s", None).or_fail("runtime: a repr's value: ");
             let back = Lam(s.ref, ap(rfl, [Blank, Local(s.ref)]));
             let more <- runtime_repr_infos(word, word_repr, rfl, ens, rest);
-            pure(Cons(ap(word_repr, [Blank, ens, Global(GlobalRef(e.abs)), Global(GlobalRef(e.emb)), round, back]), more))
+            pure(Cons(ap(word_repr, [Blank, ens, e.abs, e.emb, round, back]), more))
         },
     }
 }
@@ -3872,11 +3873,11 @@ fn runtime_check_carriers(k: Known, rs: List<ReprEntry>) → Tac<True> {
         Nil => pure(trivial),
         Cons(e, rest) => {
             let rname = e.name;
-            let et <- infer(Global(GlobalRef(e.emb))).or_fail("runtime: `" ++ rname ++ "::emb`: ");
+            let et <- infer(e.emb).or_fail("runtime: `" ++ rname ++ "`'s word: ");
             let carrier <- runtime_carrier(k, rname, et);
             match carrier.is_word64() {
                 True => runtime_check_carriers(k, rest),
-                False => runtime_fail("the datarepr `" ++ rname ++ "` holds its type in something other than one 64-bit word: a repr'd type crosses a function's boundary in one (issues/runtime-repr-narrow-words.md)"),
+                False => runtime_fail("the word representation `" ++ rname ++ "` holds its type in something other than one 64-bit word: a repr'd type crosses a function's boundary in one (issues/runtime-repr-narrow-words.md)"),
             }
         },
     }
@@ -6453,7 +6454,7 @@ fn runtime_span_entry(k: Known, rest: List<Char>, alts: Bool) → Tac<Known> {
 // appended and the walk runs again): a loop's state of several words
 // (`f#State`), and a record or an enum the function builds or returns
 // (docs/native/runtime-fn-setups-design.md §16.21). A type held by its
-// `datarepr` has no layout beside a span.
+// word representation has no layout beside a span.
 fn runtime_span_reflect_in(fuel: Nat, k: Known, names: FileNames, f: GlobalRef, name: String) → Tac<Pair<Known, FileReflected>> {
     match fuel {
         Zero => runtime_fail("`" ++ name ++ "`: more records and enums than the reflector reads"),
@@ -6470,8 +6471,8 @@ fn runtime_span_reflect_in(fuel: Nat, k: Known, names: FileNames, f: GlobalRef, 
     }
 }
 
-fn runtime_span_reflect(name: String, f: GlobalRef, names: FileNames) → Tac<Pair<Known, FileReflected>> {
-    rt_known_in([], [], True).bind(λ k0 => runtime_span_reflect_in(8, k0, names, f, name))
+fn runtime_span_reflect(name: String, f: GlobalRef, names: FileNames, words: List<WordReprEntry> := []) → Tac<Pair<Known, FileReflected>> {
+    rt_known_in([], [], True, words := words).bind(λ k0 => runtime_span_reflect_in(8, k0, names, f, name))
 }
 
 // Whether a function over a span returns its value in words, each a port
@@ -6487,7 +6488,7 @@ fn runtime_words_out(tys: Table, t: Ty) → Bool {
 // A function that writes a span: its code takes and returns 64-bit words
 // for now (a count or a type held by its repr across such a function's
 // boundary is not generated yet).
-fn runtime_span(name: String, f: GlobalRef) → Tac<List<Decl>> {
+fn runtime_span(name: String, f: GlobalRef, words: List<WordReprEntry> := []) → Tac<List<Decl>> {
     // Its code is compiled from the function itself, typed by its own
     // signature; one taking an erased parameter is compiled from its
     // reflection written out, as a function of a `Bytes(n)` is, which
@@ -6510,7 +6511,7 @@ fn runtime_span(name: String, f: GlobalRef) → Tac<List<Decl>> {
         }),
     };
     let names <- rt_file_names();
-    let found <- runtime_span_reflect(name, f, names);
+    let found <- runtime_span_reflect(name, f, names, words := words);
     let k = found.fst;
     let r = found.snd;
     let recs <- runtime_rec_shapes(k, k.recs);
@@ -7127,7 +7128,7 @@ fn runtime_erasing(name: String, f: GlobalRef, f_t: Handle, rfun: Fun, sigs: Lis
     }
 }
 
-fn runtime_reads(name: String, f: GlobalRef, levels: Nat := 0, stack: Nat := 0) → Tac<List<Decl>> {
+fn runtime_reads(name: String, f: GlobalRef, levels: Nat := 0, stack: Nat := 0, words: List<WordReprEntry> := []) → Tac<List<Decl>> {
     // A function of words taking an erased parameter is compiled from its
     // reflection written out (`runtime_erasing`).
     let f_t <- infer(Global(f)).or_fail("runtime: `" ++ name ++ "`'s type: ");
@@ -7140,7 +7141,7 @@ fn runtime_reads(name: String, f: GlobalRef, levels: Nat := 0, stack: Nat := 0) 
             Refused(_) => pure(trivial),
         }),
     };
-    let k0 <- rt_known_in([name], [], True);
+    let k0 <- rt_known_in([name], [], True, words := words);
     // The reflection and its callees' signatures, the types held by their
     // reprs added to the table as the walk meets them (design §16.13).
     // A record's enum field is met reading the records' shapes.
@@ -8185,8 +8186,8 @@ fn runtime_held_reflect_in(fuel: Nat, k: Known, names: FileNames, f: GlobalRef, 
     }
 }
 
-fn runtime_record(name: String, f: GlobalRef) → Tac<List<Decl>> {
-    let k0 <- rt_known_in([], [], True);
+fn runtime_record(name: String, f: GlobalRef, words: List<WordReprEntry> := []) → Tac<List<Decl>> {
+    let k0 <- rt_known_in([], [], True, words := words);
     let names <- rt_file_names();
     // The records and enums the function builds or returns are added to
     // the table as the walk meets them, as a span function's are.
@@ -8799,10 +8800,10 @@ fn runtime_bytes_more(name: String, f: GlobalRef, rfun: FFun, measured: Bool, re
 
 // A function of a `Bytes(n)`: compiled as the function of its bytes and
 // `n` that its reflection writes out, with the theorem that the two agree.
-fn runtime_bytes(name: String, f: GlobalRef) → Tac<List<Decl>> {
+fn runtime_bytes(name: String, f: GlobalRef, words: List<WordReprEntry> := []) → Tac<List<Decl>> {
     let writes <- runtime_writes(f);
     let names <- rt_file_names();
-    let found <- runtime_span_reflect(name, f, names);
+    let found <- runtime_span_reflect(name, f, names, words := words);
     let k = found.fst;
     let r = found.snd;
     let recs <- runtime_rec_shapes(k, k.recs);
@@ -8870,8 +8871,10 @@ fn runtime_of_laid(f: GlobalRef) → Tac<Bool> {
 // `levels`: how many nested calls of a recursive function the program has
 // room for, which a `main` that calls one states
 // (docs/native/runtime-fn-recursion-design.md §3). `stack`: the bytes of
-// stack such a program must compile within (§4.1).
-fn runtime(name: String, levels: Nat := 0, stack: Nat := 0) → Tac<List<Decl>> {
+// stack such a program must compile within (§4.1). `words`: the word
+// representations a type the program holds is held by
+// (lib/std/machine/word_repr.hthr), those registered where it is written.
+fn runtime(name: String, levels: Nat := 0, stack: Nat := 0, words: List<WordReprEntry> := registered(WordReprEntry)) → Tac<List<Decl>> {
     let f <- runtime_ref(name);
     let writes <- runtime_writes(f);
     let laid_only <- runtime_of_laid(f);
@@ -8891,7 +8894,10 @@ fn runtime(name: String, levels: Nat := 0, stack: Nat := 0) → Tac<List<Decl>> 
     let laid = laid_only || wrapped;
     let of_bytes <- runtime_of_bytes(f);
     match of_bytes {
-        True => runtime_bytes(name, f),
-        False => match laid { True => runtime_record(name, f), False => match writes { True => runtime_span(name, f), False => runtime_reads(name, f, levels := levels, stack := stack) } },
+        True => runtime_bytes(name, f, words := words),
+        False => match laid {
+            True => runtime_record(name, f, words := words),
+            False => match writes { True => runtime_span(name, f, words := words), False => runtime_reads(name, f, levels := levels, stack := stack, words := words) },
+        },
     }
 }
