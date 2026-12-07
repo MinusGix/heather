@@ -1,0 +1,99 @@
+// Finding a type's registered word representation from a tactic: what
+// `owned fn` (lib/lang/ownership/owned.hthr) and `runtime fn`
+// (lib/native/runtime/rt_reflect.hthr) read `registered(WordReprEntry)` with
+// (docs/native/storage-representation-design.md §3, Stage 2).
+//
+// An entry names its carrier and its representation qualified (`name_of`),
+// while a viewed global carries its display name, so both are matched by the
+// global a name looks up, not by spelling. Of the entries whose carrier is
+// the type's head, the first whose `WordRepr<T>(w)` is at the type itself
+// (`SInt(64)`, not `SInt(32)`) is the type's.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import string;
+import tactic;
+import word_repr;
+
+// A registered representation of a type: its entry, its global, and the
+// type it represents (`T` of its `WordRepr<T>(w)`).
+record ReprHit { entry: WordReprEntry, g: GlobalRef, ty: Handle }
+
+fn repr_hit_in(es: List<WordReprEntry>, hw: Handle) → Tac<Option<ReprHit>> {
+    match es {
+        Nil => pure(None),
+        Cons(en, rest) => {
+            let cg <- lookup(en.repr);
+            match cg {
+                Refused(_) => repr_hit_in(rest, hw),
+                Accepted(g) => {
+                    let ct <- infer(Global(g));
+                    match ct {
+                        Refused(_) => repr_hit_in(rest, hw),
+                        Accepted(t) => {
+                            let tv <- view(t);
+                            match tv {
+                                HGlobal(_, _, targs) => match targs {
+                                    Cons(ty, _) => {
+                                        let same <- defeq(Hd(ty), Hd(hw));
+                                        match same { True => pure(Some(ReprHit(en, g, ty))), False => repr_hit_in(rest, hw) }
+                                    },
+                                    Nil => repr_hit_in(rest, hw),
+                                },
+                                _ => repr_hit_in(rest, hw),
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// The entries whose carrier is the global `tg`.
+fn repr_carried(reprs: List<WordReprEntry>, tg: GlobalRef) → Tac<List<WordReprEntry>> {
+    match reprs {
+        Nil => pure(Nil),
+        Cons(en, rest) => {
+            let more <- repr_carried(rest, tg);
+            let cg <- lookup(en.carrier);
+            match cg { Accepted(g) => match g.id.same(tg.id) { True => pure(Cons(en, more)), False => pure(more) }, Refused(_) => pure(more) }
+        },
+    }
+}
+
+// The representation registered for the type `th`, if any.
+fn repr_hit(reprs: List<WordReprEntry>, th: Handle) → Tac<Option<ReprHit>> {
+    match reprs {
+        Nil => pure(None),
+        Cons(_, _) => {
+            let cw <- whnf(th);
+            match cw {
+                Refused(_) => pure(None),
+                Accepted(hw) => {
+                    let v <- view(hw);
+                    match v {
+                        HGlobal(tg, _, _) => {
+                            let es <- repr_carried(reprs, tg);
+                            match es { Nil => pure(None), Cons(_, _) => repr_hit_in(es, hw) }
+                        },
+                        _ => pure(None),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// The representation of a term's type, if it has one.
+fn term_repr(reprs: List<WordReprEntry>, h: Handle) → Tac<Option<ReprHit>> {
+    match reprs {
+        Nil => pure(None),
+        Cons(_, _) => {
+            let ct <- infer(Hd(h));
+            match ct { Refused(_) => pure(None), Accepted(th) => repr_hit(reprs, th) }
+        },
+    }
+}
