@@ -1,0 +1,306 @@
+// Tests for `ToNat`/`FitsNat`/`BoundedNat`/`Pow2Index` (`lib/std/num/bounded.hthr`)
+// and `ToInt`/`FitsInt`/`BoundedInt` (`lib/std/num/bounded_int.hthr`)
+// (issues/bounded-nat-and-int-classes.md).
+//
+// Exercises:
+//   1. `Cast` (`↑x : Nat`, `↑x : Int`) and `ToNat` / `ToInt` embeddings.
+//   2. Unbounded `Nat` / `Int` instantiations where `Fits := True` discharges
+//      silently via `:= known`.
+//   3. Fixed-width `u8` / `u32` / `u64` and `i8` / `i64` checked arithmetic,
+//      `Pow2Index` (`rem_pow2`, `mul_pow2`, `div_pow2`, `wrap_inc`), and
+//      two's-complement convexity (`fits_convex`).
+//   4. Generic power-of-two ring/probe cursor (`Pow2Cursor<N>`) and generic
+//      SwissTable-style group/lane slot index (`slot_index<N>`), written ONCE
+//      over `<N: Pow2Index>` and instantiated at `Nat`, `u32`, and `u64`.
+//   5. Generic signed delta roundtrip (`signed_roundtrip<Z>`) written ONCE over
+//      `<Z: BoundedInt>` and instantiated at `Int` and `i64`.
+//   6. Negative control: out-of-range `FitsNat::from_nat<u8>(300)` is refused.
+
+import logic;
+import bool;
+import nat;
+import int;
+import omega;
+import algebra;
+import morphism;
+import bitvec;
+import bitvec_nat;
+import bitvec_bounds;
+import sint;
+import bounded;
+import bounded_int;
+
+// ===========================================================================
+// 1. `Cast` edges (`↑x : Nat`, `↑x : Int`) and basic `ToNat` / `ToInt`
+
+theorem cast_u64_to_nat(x: u64): (↑x: Nat) = x.to_nat() { refl }
+
+theorem cast_u32_concrete(): (↑(BitVec::ofNat(42, n := 32)): Nat) = 42 { refl }
+
+// Multi-hop lossless cast `u32 → Nat → Int` composes automatically:
+theorem cast_u32_to_int(x: u32): (↑x: Int) = OfNat(x.toNat()) { refl }
+
+theorem cast_i64_to_int(x: i64): (↑x: Int) = x.to_int() { refl }
+
+theorem cast_i8_min_to_int(): (↑(SInt::min_value(n := 8)): Int) = I8_MIN {
+    SInt::i8_min_value_toInt()
+}
+
+// ===========================================================================
+// 2. Unbounded `Nat` model: every `Fits` discharges silently via `:= known`
+
+fn nat_add_mul_demo(a, b, c: Nat) → Nat {
+    let s = BoundedNat::add_checked(a, b);
+    BoundedNat::mul_checked(s, c)
+}
+
+theorem nat_add_mul_demo_spec(a, b, c: Nat):
+    nat_add_mul_demo(a, b, c) = (a + b) * c { refl }
+
+theorem nat_from_nat_silent(n: Nat):
+    FitsNat::from_nat<Nat>(n) = n { refl }
+
+theorem nat_wrap_inc_silent(x, m: Nat):
+    Pow2Index::wrap_inc(x, m).to_nat() = (x + 1).mod(Nat::pow(2, m)) { refl }
+
+// ===========================================================================
+// 3. Fixed-width unsigned words (`u8`, `u32`, `u64`): checked ops & `Pow2Index`
+
+theorem u64_checked_add_spec(a, b: u64, small: a.toNat() < 1000, small_b: b.toNat() < 1000):
+    BoundedNat::add_checked(a, b).to_nat() = a.to_nat() + b.to_nat() {
+    BoundedNat::to_nat_add_checked<u64>(a, b)
+}
+
+theorem u8_from_nat_roundtrip():
+    (FitsNat::from_nat<u8>(200)).to_nat() = 200 { refl }
+
+theorem u64_pow2_ops_concrete():
+    {
+        let x: u64 = BitVec::ofNat(29);
+        (x.rem_pow2(3).to_nat() = 5) ∧ (x.div_pow2(3).to_nat() = 3) ∧ (x.mul_pow2(3, squash({ omega })).to_nat() = 232)
+    } {
+    And(refl, And(refl, refl))
+}
+
+theorem u32_lt_bit_reflects_demo(a, b: u32, h: BoundedNat::lt_bit(a, b) = True):
+    a.to_nat() < b.to_nat() {
+    BoundedNat::lt_reflects<u32>(a, b).left(h)
+}
+
+theorem u32_eq_bit_reflects_demo(a, b: u32, h: a.eq_bit(b) = True):
+    a.to_nat() = b.to_nat() {
+    BoundedNat::eq_bit_nat_reflects<u32>(a, b).left(h)
+}
+
+// ===========================================================================
+// 4. Generic power-of-two ring/probe cursor over `<N: Pow2Index>`
+//
+// One boundary invariant `cap_fits: ∥I.Fits(Nat::pow(2, m))∥` suffices for
+// every index operation — zero bit-width assumptions (`w >= 5`, `U64_MOD`)
+// leak into the generic implementation or its proofs!
+
+record Pow2Cursor<N>(I: Pow2Index<N>) {
+    m: Nat,
+    pos: N,
+    cap_fits: ∥I.Fits(Nat::pow(2, m))∥,
+    in_bounds: I.to_nat(pos) < Nat::pow(2, m),
+}
+
+fn Pow2Cursor::init<N>(m: Nat, I: Pow2Index<N> := infer, cap_fits: ∥I.Fits(Nat::pow(2, m))∥ := known) → Pow2Cursor<N>(I) {
+    let z = FitsNat::zero<N>();
+    let z_eq: (I.to_nat(z) = 0) = FitsNat::to_nat_zero<N>();
+    let pos_pow: (0 < Nat::pow(2, m)) = BitVec::pow_two_pos(m);
+    Pow2Cursor(m, z, cap_fits, j(sym(z_eq), λ t _ => t < Nat::pow(2, m), pos_pow))
+}
+
+fn Pow2Cursor::advance<N>({I: Pow2Index<N>}, self c: Pow2Cursor<N>(I)) → Pow2Cursor<N>(I) {
+    let one_fits: ∥I.Fits(1)∥ =
+        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), BitVec::pow_two_pos(c.m), c.cap_fits);
+    let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
+        FitsNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
+    let next = Pow2Index::wrap_inc<N>(c.pos, c.m, one_fits := one_fits, sum_fits := sum_fits);
+    let next_nat: (I.to_nat(next) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m))) =
+        Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits);
+    let mod_lt: ((I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) < Nat::pow(2, c.m)) =
+        Nat::mod_lt(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), divisor_pos := BitVec::pow_two_pos(c.m));
+    Pow2Cursor(c.m, next, c.cap_fits, j(sym(next_nat), λ t _ => t < Nat::pow(2, c.m), mod_lt))
+}
+
+theorem Pow2Cursor::advance_spec<N>({I: Pow2Index<N>}, c: Pow2Cursor<N>(I)):
+    I.to_nat(c.advance().pos) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) {
+    let one_fits: ∥I.Fits(1)∥ =
+        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), BitVec::pow_two_pos(c.m), c.cap_fits);
+    let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
+        FitsNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
+    Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits)
+}
+
+// Generic SwissTable-style slot address `8 * g + l` via `Pow2Index`:
+// compiles to `(g << 3) + l` on `u32`/`u64`, and `g * 8 + l` on `Nat`.
+fn slot_index<N: Pow2Index>(g, l: N,
+    {cap_groups: Nat},
+    g_bound: g.to_nat() < cap_groups,
+    l_bound: l.to_nat() < 8,
+    table_fits: ∥N.Fits(cap_groups * 8)∥) → N {
+    let mul_le: (g.to_nat() * 8 <= cap_groups * 8) = { omega };
+    let g8_fits: ∥N.Fits(g.to_nat() * Nat::pow(2, 3))∥ =
+        FitsNat::fits_squash_mono<N>(g.to_nat() * 8, cap_groups * 8, mul_le, table_fits);
+    let g8: N = g.mul_pow2(3, g8_fits);
+    let g8_eq: (g8.to_nat() = g.to_nat() * 8) = N.to_nat_mul_pow2(g, 3, g8_fits);
+    let raw_sum_le: (g.to_nat() * 8 + l.to_nat() <= cap_groups * 8) = { omega };
+    let sum_le: (g8.to_nat() + l.to_nat() <= cap_groups * 8) =
+        j(sym(g8_eq), λ t _ => t + l.to_nat() <= cap_groups * 8, raw_sum_le);
+    let sum_fits: ∥N.Fits(g8.to_nat() + l.to_nat())∥ =
+        FitsNat::fits_squash_mono<N>(g8.to_nat() + l.to_nat(), cap_groups * 8, sum_le, table_fits);
+    g8.add_fit(l, sum_fits)
+}
+
+theorem slot_index_spec<N: Pow2Index>(g, l: N,
+    {cap_groups: Nat},
+    g_bound: g.to_nat() < cap_groups,
+    l_bound: l.to_nat() < 8,
+    table_fits: ∥N.Fits(cap_groups * 8)∥):
+    slot_index<N>(g, l, g_bound, l_bound, cap_groups := cap_groups, table_fits := table_fits).to_nat()
+        = g.to_nat() * 8 + l.to_nat() {
+    let mul_le: (g.to_nat() * 8 <= cap_groups * 8) = { omega };
+    let g8_fits: ∥N.Fits(g.to_nat() * Nat::pow(2, 3))∥ =
+        FitsNat::fits_squash_mono<N>(g.to_nat() * 8, cap_groups * 8, mul_le, table_fits);
+    let g8: N = g.mul_pow2(3, g8_fits);
+    let g8_eq: (g8.to_nat() = g.to_nat() * 8) = N.to_nat_mul_pow2(g, 3, g8_fits);
+    let raw_sum_le: (g.to_nat() * 8 + l.to_nat() <= cap_groups * 8) = { omega };
+    let sum_le: (g8.to_nat() + l.to_nat() <= cap_groups * 8) =
+        j(sym(g8_eq), λ t _ => t + l.to_nat() <= cap_groups * 8, raw_sum_le);
+    let sum_fits: ∥N.Fits(g8.to_nat() + l.to_nat())∥ =
+        FitsNat::fits_squash_mono<N>(g8.to_nat() + l.to_nat(), cap_groups * 8, sum_le, table_fits);
+    trans(N.to_nat_add_fit(g8, l, sum_fits), cong(g8_eq, f := λ (t: Nat) => t + l.to_nat()))
+}
+
+// Instantiate the EXACT same `Pow2Cursor` at `Nat` (silent `cap_fits := known`!), `u32`, and `u64`:
+theorem cursor_nat_wraps():
+    {
+        let c0 = Pow2Cursor::init<Nat>(2);
+        let c4 = c0.advance().advance().advance().advance();
+        (c0.advance().pos.to_nat() = 1) ∧ (c4.pos.to_nat() = 0)
+    } {
+    And(refl, refl)
+}
+
+theorem cursor_u64_wraps():
+    {
+        let c0 = Pow2Cursor::init<u64>(2);
+        let c4 = c0.advance().advance().advance().advance();
+        (c0.advance().pos.to_nat() = 1) ∧ (c4.pos.to_nat() = 0)
+    } {
+    And(refl, refl)
+}
+
+theorem cursor_u32_symbolic(I: Pow2Index<u32> := infer, c: Pow2Cursor<u32>(I)):
+    I.to_nat(c.advance().pos) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) {
+    Pow2Cursor::advance_spec<u32>(c)
+}
+
+theorem slot_index_nat_and_u64(g_n, l_n: Nat, g_w, l_w: u64,
+    hg_n: g_n < 16, hl_n: l_n < 8,
+    hg_w: g_w.toNat() < 16, hl_w: l_w.toNat() < 8):
+    (slot_index<Nat>(g_n, l_n, hg_n, hl_n, cap_groups := 16, table_fits := squash(trivial)).to_nat() = g_n * 8 + l_n)
+    ∧ (slot_index<u64>(g_w, l_w, hg_w, hl_w, cap_groups := 16, table_fits := squash({ omega })).to_nat() = g_w.toNat() * 8 + l_w.toNat()) {
+    And(
+        slot_index_spec<Nat>(g_n, l_n, hg_n, hl_n, cap_groups := 16, table_fits := squash(trivial)),
+        slot_index_spec<u64>(g_w, l_w, hg_w, hl_w, cap_groups := 16, table_fits := squash({ omega })),
+    )
+}
+
+// ===========================================================================
+// 5. Signed `ToInt` / `FitsInt` / `BoundedInt` (both `Int` and `i8`/`i64`)
+
+// Generic signed step `base + delta - delta = base` under a single convex fit guard:
+fn signed_roundtrip<Z: BoundedInt>(base, delta: Z,
+    sum_ok: ∥Z.Fits(base.to_int() + delta.to_int())∥ := known) → Z {
+    let shifted: Z = base.add_fit(delta, sum_ok);
+    let eq_sum: (shifted.to_int() = base.to_int() + delta.to_int()) = Z.to_int_add_fit(base, delta, sum_ok);
+    let back_eq: (shifted.to_int() - delta.to_int() = base.to_int()) = { omega };
+    let back_ok: ∥Z.Fits(shifted.to_int() - delta.to_int())∥ =
+        j(sym(back_eq), λ t _ => ∥Z.Fits(t)∥, squash(Z.fits_self(base)));
+    shifted.sub_fit(delta, back_ok)
+}
+
+theorem signed_roundtrip_id<Z: BoundedInt>(base, delta: Z,
+    sum_ok: ∥Z.Fits(base.to_int() + delta.to_int())∥):
+    signed_roundtrip<Z>(base, delta, sum_ok := sum_ok) = base {
+    let shifted: Z = base.add_fit(delta, sum_ok);
+    let eq_sum: (shifted.to_int() = base.to_int() + delta.to_int()) = Z.to_int_add_fit(base, delta, sum_ok);
+    let back_eq: (shifted.to_int() - delta.to_int() = base.to_int()) = { omega };
+    let back_ok: ∥Z.Fits(shifted.to_int() - delta.to_int())∥ =
+        j(sym(back_eq), λ t _ => ∥Z.Fits(t)∥, squash(Z.fits_self(base)));
+    Z.to_int_inj(
+        shifted.sub_fit(delta, back_ok),
+        base,
+        trans(Z.to_int_sub_fit(shifted, delta, back_ok), back_eq),
+    )
+}
+
+// At `Int`, `sum_ok` discharges silently via `:= known`!
+theorem signed_roundtrip_int(base, delta: Int):
+    signed_roundtrip<Int>(base, delta) = base {
+    signed_roundtrip_id<Int>(base, delta, squash(trivial))
+}
+
+// At `i64`, works cleanly with range bounds on `toInt()`:
+theorem signed_roundtrip_i64(base, delta: i64,
+    hb: -OfNat(1000) <= base.toInt() ∧ base.toInt() <= OfNat(1000),
+    hd: -OfNat(1000) <= delta.toInt() ∧ delta.toInt() <= OfNat(1000)):
+    {
+        let ok_raw: FitsInt::fits<i64>(base.toInt() + delta.toInt()) =
+            { let a = hb.left; let b = hb.right; let c = hd.left; let d = hd.right; And({ omega }, { omega }) };
+        signed_roundtrip<i64>(base, delta, sum_ok := squash(ok_raw)) = base
+    } {
+    let ok_raw: FitsInt::fits<i64>(base.toInt() + delta.toInt()) =
+        { let a = hb.left; let b = hb.right; let c = hd.left; let d = hd.right; And({ omega }, { omega }) };
+    signed_roundtrip_id<i64>(base, delta, squash(ok_raw))
+}
+
+// Two's-complement asymmetry at `i8`: `-128` and `127` both fit, and convex
+// `fits_convex` derives any intermediate value `-50`.
+theorem i8_asymmetric_convex():
+    {
+        let lo_fits: FitsInt::fits<i8>(I8_MIN) = And({ omega }, { omega });
+        let hi_fits: FitsInt::fits<i8>(I8_MAX) = And({ omega }, { omega });
+        let mid: FitsInt::fits<i8>(-OfNat(50)) = FitsInt::fits_convex<i8>(I8_MIN, -OfNat(50), I8_MAX, { omega }, { omega }, lo_fits, hi_fits);
+        (FitsInt::from_int<i8>(-OfNat(50), ok := squash(mid))).to_int() = -OfNat(50)
+    } {
+    let lo_fits: FitsInt::fits<i8>(I8_MIN) = And({ omega }, { omega });
+    let hi_fits: FitsInt::fits<i8>(I8_MAX) = And({ omega }, { omega });
+    let mid: FitsInt::fits<i8>(-OfNat(50)) = FitsInt::fits_convex<i8>(I8_MIN, -OfNat(50), I8_MAX, { omega }, { omega }, lo_fits, hi_fits);
+    FitsInt::to_int_from_int<i8>(-OfNat(50), squash(mid))
+}
+
+theorem i8_neg_mul_and_cmp():
+    {
+        let a: i8 = FitsInt::from_int<i8>(-OfNat(10), ok := squash(And({ omega }, { omega })));
+        let b: i8 = FitsInt::from_int<i8>(OfNat(7), ok := squash(And({ omega }, { omega })));
+        let neg_ok: FitsInt::fits<i8>(-(-OfNat(10))) = And({ omega }, { omega });
+        let mul_ok: FitsInt::fits<i8>((-OfNat(10)) * OfNat(7)) = And({ omega }, { omega });
+        let na: i8 = a.neg_fit(squash(neg_ok));
+        let prod: i8 = a.mul_fit(b, squash(mul_ok));
+        (na.to_int() = OfNat(10)) ∧ (prod.to_int() = -OfNat(70)) ∧ (a.lt_bit(b) = True) ∧ (SInt::le_bit(b, a) = False)
+    } {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem i64_lt_bit_reflects_demo(a, b: i64, h: a.lt_bit(b) = True):
+    a.toInt() < b.toInt() {
+    SInt::reflects_lt(63, a, b).left(h)
+}
+
+theorem i64_bounded_lt_bit_reflects_demo(a, b: i64, h: BoundedInt::lt_bit(a, b) = True):
+    a.to_int() < b.to_int() {
+    BoundedInt::lt_reflects<i64>(a, b).left(h)
+}
+
+// ===========================================================================
+// 6. Negative control: out-of-range `FitsNat::from_nat<u8>(300)` is refused
+
+// expect-error: omega
+fn bad_u8_overflow() → u8 {
+    FitsNat::from_nat<u8>(300)
+}

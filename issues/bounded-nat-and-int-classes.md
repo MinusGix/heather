@@ -1,6 +1,6 @@
 ---
 title: std: `Fits` / `BoundedNat` / `BoundedInt` class hierarchy and `DecEq`/`Cmp` bit-reflection cleanup
-status: open
+status: closed
 labels: [library,classes,bitvec,ergonomics,feature]
 area: heather-in-heather
 created: 2026-12-07
