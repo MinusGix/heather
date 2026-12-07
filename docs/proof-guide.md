@@ -170,6 +170,15 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
+  unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
+  rebuilds nested `∃` goals from the witnesses a hypothesis carries (across
+  a local `∀`-equation such as `key_same: (i) → f(ys, i).key = f(xs, i).key`),
+  splits `↔`, and uses an invariant record's `∀`-implications backwards
+  (`v.no_dup`), so `v with { moved_field = …, .. := by cs_grind() }` closes
+  the fields that only move along such an equation. The core is costlier
+  per goal than a hand-written `j`/`trans`; keep a field whose proof is a
+  short transport by hand where check time matters.
 - **Reading a failure:** a refused `omega` / `bv_omega` / `by` tactic that
   fails its declaration ends with `counterexample: x = …` when small values
   or an integer model falsify the goal: each hypothesis instance that holds,

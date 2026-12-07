@@ -643,6 +643,34 @@ fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<E
     apply_subst_expr(Local(var), rhs, eq_proof, var_on_left, sub, fallback)
 }
 
+// A hypothesis whose type is a transparent predicate alias
+// (`h: HasKeyAt(…)`, `h: SwissHas(…)`) restated at the connective or
+// record it unfolds to, as a fresh local of that type (the proof
+// `(λ x => p)(h)`), so `cases` takes the connective apart rather than
+// splitting the alias as an opaque value; any other hypothesis is `k(h)`.
+fn retype_alias_hyp(h: LocalInfo, k: LocalInfo → Tac<Expr>) → Tac<Expr> {
+    view(h.ty).bind(λ v => match v {
+        HGlobal(_, name, _) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ vw => match vw {
+            HGlobal(_, n2, _) => match str_same(name, n2) {
+                True => k(h),
+                False => lookup_opt("blackboard::BBImp").bind(λ lo => match lo {
+                    None => k(h),
+                    Some(imp) => goal().bind(λ g => as_type(App(App(Global(imp), Hd(wt)), Hd(g.target))).bind(λ pc => match pc {
+                        Refused(_) => k(h),
+                        Accepted(pi) => whnf_or(pi).bind(λ wpi => open(wpi, h.name).bind(λ oc => match oc {
+                            Refused(_) => k(h),
+                            Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), k(op.local))
+                                .bind(λ p => pure(App(Lam(op.local.ref, p), Local(h.ref)))),
+                        })),
+                    })),
+                }),
+            },
+            _ => k(h),
+        })),
+        _ => k(h),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Main blackboard fixpoint coordinator
 
@@ -673,9 +701,9 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                             let bb3 = bb_mark_subst_expr(bb2, from, At(from, Tried(sname, why)));
                             apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
                         },
-                        AUnpack(sname, hyp, why) => goal().bind(λ g => {
-                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id));
-                            cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                        AUnpack(sname, hyp, why) => retype_alias_hyp(hyp, λ hyp2 => goal().bind(λ g => {
+                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id), hyp2.ref.id));
+                            cases(Local(hyp2.ref), g.target).bind(λ c => match c {
                                 Refused(_) => solve_loop(f, solvers, bb3),
                                 Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {
                                     True => close(sp.id, bo.proofs).bind(λ cl => match cl {
@@ -685,7 +713,7 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                                     False => fail("blackboard (" ++ sname ++ "): " ++ why ++ ", and not every branch closed", bo.notes),
                                 }),
                             })
-                        }),
+                        })),
                         ASplit(sname, scrut, revs, why) => match bb2.splits_left {
                             Zero => fail("blackboard: split depth exhausted (" ++ why ++ ")", Cons(At(scrut, Tried(sname, "split limit reached")), bb2.notes ++ close_notes)),
                             Succ(_) => goal().bind(λ g => {

@@ -217,6 +217,67 @@ as a module definition), and `view` reads `El` of an applied type code
 (`And(A, ?B)`) as its declaration. A hole is solved by `Defeq` against a
 committed side, in the scope where it was made.
 
+### 3.4 Transparent predicate aliases
+
+A goal or hypothesis spelled through a definition that unfolds to a
+connective (`fn HasKeyAt(…) → Type { g < n ∧ … }`, `fn SwissHas(…) → Type {
+∃ g, … }`) is read at its unfolding: `intro_all` and the field driver restate
+an alias goal as the `∧`/`∃`/`Π`/equation it unfolds to
+(`unfold_alias_goal`), and an alias hypothesis is restated the same way
+before it is unpacked (`retype_alias_hyp`). Primitive carriers, the
+connectives themselves and definitions that unfold to anything else
+(`Nat::lt` to a `match`, a record to itself) are left alone, so nothing is
+unfolded without end. An `∧`/`∃`/record hypothesis is read into the hints by
+its projections (`h.witness`, `h.proof.left`, …) rather than split by
+`cases`, which would only restate it; only `∨` is split.
+
+### 3.5 First-order steps
+
+What the core (§6) leaves of a goal that is not an equation is tried
+first-order, with the locals and the hints (record fields, projections) as
+candidates (`fo_close`, `solver_push_inv.hthr`):
+
+- **Backward chaining.** A candidate `∀ x̄, P₁ → … → Q` whose `Q` matches
+  the goal (`Match`) is applied (`v.no_dup` at `g1 = g2 ∧ l1 = l2`), each
+  premise closed by assumption, a hint, `omega`, the core, or a hypothesis
+  that states it up to equal subterms (`chain_premise`).
+- **Refutation.** A `False` goal (a `¬P` goal once its `P` is introduced) by
+  a candidate ending in `¬Q` whose parameters the conclusion does not fix:
+  they are read off the context by laying each premise over the locals'
+  statements, exact matches first (`strict_match`, so `g < ctrl.len()`
+  binds `?g` before `s < step` could), then loosely (`anti_match`, a
+  position whose heads differ skipped), and the instance applied
+  (`chain_loose`; `probe_closed` across a rewritten slot list).
+- **Transport.** A goal some hypothesis states up to subterms the core
+  proves equal (`GroupHasEmpty(ctrl, …slots…)` from
+  `GroupHasEmpty(ctrl, …slots2…)`, the hypothesis read at its unfolding
+  where the goal was unfolded) is rewritten along those equations
+  (`transport_hyp`, `logic::eq_subst_l`).
+- **Witnesses.** An `∃` goal's witnesses (nested, through aliases and `∧`)
+  are matched against the context's equations with the binders as unknowns
+  (`binder_leaves`, `match_binder_leaves`); where none matches outright,
+  laid over them loosely, the closest candidate first (`anti_score`: a
+  rewritten subterm, `slots.put(…)` over `slots`, is closer than two
+  different atoms, `k2` over `key`). The witness is packed with `Exists`'s
+  own constructor, so the proof cites only `logic`.
+- **`↔`** is a record goal and splits into its two directions; a `¬P` goal
+  introduces `P`; `a ≠ b` is `¬(a = b)`.
+
+Local `∀`-equations (`key_same: (i: Nat) → ent_at(ys, i).key = ent_at(xs,
+i).key`) and an invariant's implications are handed to the core as lemmas
+it instantiates by E-matching (`local_forall_hint`), triggered on a field
+read's name where the left side is one (`.key`).
+
+Before pre-inversion splits a hypothesis, the goal is tried once from the
+intact hypotheses (`try_core_first`, §6), and a hypothesis that only names a
+value (an equation one side of which is a local or a record of locals,
+`slot_at(slots2, i) = SwissEntry(key, val)`) is not split
+(`naming_equation_split`). `v with { …, .. := by cs_grind() }` runs this
+driver once per moved field. Shapes: `lib/_tests/std/tactic/first_order_grind_tests.hthr`;
+dogfood: `swiss_table::swiss_update_valid`'s `tag_sound`/`no_dup`.
+Known gap: a split of a `match` arm's hidden `__match_eq` can produce a term
+only the kernel refuses ([[tactic-match-eq-split-kernel-rejects]]).
+
 ## 4. Extending with Domain Rules
 
 A library (such as `lib/lang/ownership/` or `lib/native/bytes_level/`) does not
@@ -326,15 +387,26 @@ Every `push_inv` / `cs_grind` leaf first asks the host one question,
 handing it the caller's names and hints and the sequence frame laws
 (`solver_push_inv.hthr`'s `core_frame_lemmas`); only where that refuses does
 the micro-solver loop of §2.2 run. Before `pre_invert_and_push` makes its
-first hypothesis split on an equation goal, it asks the core once as well
-(`try_core_on_eq`), so goals that already close from intact hypotheses (such
-as `Program::lower_guarded_emitted`'s `laid_out() = True`) do not split them
-into a deep case tree first. The loop asked the host one fact at a time
+first hypothesis split, it tries the goal once as well (`try_core_first`):
+an equation by the core, anything else by the first-order steps of §3.5
+(`fo_close`), both with the locals' record fields and `∀`-equations loaded.
+Goals that already close from intact hypotheses (such as
+`Program::lower_guarded_emitted`'s `laid_out() = True`, or `v.no_dup` used
+backwards across a `slots.put(…)`) then do not split them into a deep case
+tree first. The loop asked the host one fact at a time
 (`View`, `Whnf`, `Defeq`, …), each a round trip through the tactic's
 evaluator, and rebuilt `grind`'s E-graph at every branch; the core answers
 the closing question inside the host in one request. `try_full_close` asks it
 too (with the blackboard's names), so goals the loop reaches by its own splits
 and substitutions get it at saturation.
+
+It reads a hypothesis whose type is a transparent alias of an equation
+(`SlotEmpty(ctrl, g, l)`) as the equation, as it reads such a goal, and a
+field read a record's declaration left inline (`slot_at(xs, i).key`) as a
+node over its record's node: a lemma about the record (`slot_at(xs.put(…),
+j) = …`) meets it, and reads of one field of records in one class are one
+class (`Just::FieldCong`, proved by `cong` at the read abstracted over its
+record).
 
 What one request does, in order, at each goal it visits:
 
@@ -405,7 +477,9 @@ restarts the whole declaration's elaboration, which before was most of a
 `cs_grind` proof's cost.
 
 `HEATHER_CC_TRACE=1` prints which route each visited goal took, or why none
-closed it.
+closed it. `HEATHER_SAY_TRACE=1` echoes each tactic `say` as it is made (a
+run that exhausts its request budget still shows its trail), and
+`HEATHER_TACTIC_PROFILE=1` counts and times each tactic's requests by kind.
 
 What stays in the Heather solvers: `bool_reflect` and `inj_cancel` (still
 there for goals the core refuses; `bool_hyp_step` reflects only locals and
