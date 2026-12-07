@@ -109,27 +109,27 @@ record Pow2Cursor<N>(I: Pow2Index<N>) {
 fn Pow2Cursor::init<N>(m: Nat, I: Pow2Index<N> := infer, cap_fits: ∥I.Fits(Nat::pow(2, m))∥ := known) → Pow2Cursor<N>(I) {
     let z = FitsNat::zero<N>();
     let z_eq: (I.to_nat(z) = 0) = FitsNat::to_nat_zero<N>();
-    let pos_pow: (0 < Nat::pow(2, m)) = BitVec::pow_two_pos(m);
+    let pos_pow: (0 < Nat::pow(2, m)) = Nat::pow_two_pos(m);
     Pow2Cursor(m, z, cap_fits, j(sym(z_eq), λ t _ => t < Nat::pow(2, m), pos_pow))
 }
 
 fn Pow2Cursor::advance<N>({I: Pow2Index<N>}, self c: Pow2Cursor<N>(I)) → Pow2Cursor<N>(I) {
     let one_fits: ∥I.Fits(1)∥ =
-        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), BitVec::pow_two_pos(c.m), c.cap_fits);
+        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), Nat::pow_two_pos(c.m), c.cap_fits);
     let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
         FitsNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
     let next = Pow2Index::wrap_inc<N>(c.pos, c.m, one_fits := one_fits, sum_fits := sum_fits);
     let next_nat: (I.to_nat(next) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m))) =
         Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits);
     let mod_lt: ((I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) < Nat::pow(2, c.m)) =
-        Nat::mod_lt(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), divisor_pos := BitVec::pow_two_pos(c.m));
+        Nat::mod_lt(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), divisor_pos := Nat::pow_two_pos(c.m));
     Pow2Cursor(c.m, next, c.cap_fits, j(sym(next_nat), λ t _ => t < Nat::pow(2, c.m), mod_lt))
 }
 
 theorem Pow2Cursor::advance_spec<N>({I: Pow2Index<N>}, c: Pow2Cursor<N>(I)):
     I.to_nat(c.advance().pos) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) {
     let one_fits: ∥I.Fits(1)∥ =
-        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), BitVec::pow_two_pos(c.m), c.cap_fits);
+        FitsNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), Nat::pow_two_pos(c.m), c.cap_fits);
     let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
         FitsNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
     Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits)
@@ -295,6 +295,15 @@ theorem i64_lt_bit_reflects_demo(a, b: i64, h: a.lt_bit(b) = True):
 theorem i64_bounded_lt_bit_reflects_demo(a, b: i64, h: BoundedInt::lt_bit(a, b) = True):
     a.to_int() < b.to_int() {
     BoundedInt::lt_reflects<i64>(a, b).left(h)
+}
+
+// Generic `<=` syntax at `<N: BoundedNat>` and `<Z: BoundedInt>` via `designation <= at Cmp := Cmp::Le`:
+theorem generic_bounded_nat_le<N: BoundedNat>(a, b: N, h: a <= b): a.to_nat() <= b.to_nat() {
+    BoundedNat::le_iff_nat_le(a, b).mp(h)
+}
+
+theorem generic_bounded_int_le<Z: BoundedInt>(a, b: Z, h: a <= b): a.to_int() <= b.to_int() {
+    BoundedInt::le_iff_int_le(a, b).mp(h)
 }
 
 // ===========================================================================

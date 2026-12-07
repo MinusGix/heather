@@ -6,6 +6,7 @@ import bitvec_nat;
 import bool;
 import logic;
 import nat;
+import int;
 import omega;
 
 theorem BitVec::of_bit_le_one(b: Bool): Nat::of_bit(b) <= 1 {
@@ -131,4 +132,276 @@ theorem BitVec::neg_ofNat_sign_set(e: Nat, positive: 1 <= e, small: e <= Nat::po
         Inr(long) => long,
     };
     BitVec::sign_bit_large(63, x, { omega })
+}
+
+// ---------------------------------------------------------------------------
+// Signed comparison reflection, `toInt` injectivity, and `ofInt` round-trips
+
+theorem BitVec::toNat_lt_half_of_sign_false(k: Nat, x: BitVec(k + 1), h: x.sign_bit() = False):
+    x.toNat() < Nat::pow(2, k) {
+    match x.toNat().lt_or_ge(Nat::pow(2, k)) {
+        Inl(lt) => lt,
+        Inr(ge) => absurd(trans(sym(h), BitVec::sign_bit_large(k, x, ge))),
+    }
+}
+
+theorem BitVec::half_le_toNat_of_sign_true(k: Nat, x: BitVec(k + 1), h: x.sign_bit() = True):
+    Nat::pow(2, k) <= x.toNat() {
+    match x.toNat().lt_or_ge(Nat::pow(2, k)) {
+        Inl(lt) => absurd(trans(sym(h), BitVec::sign_bit_small(k, x, lt))),
+        Inr(ge) => ge,
+    }
+}
+
+// When `a` and `b` share their sign bit, `a.sub(b).sign_bit()` directly decides `a.toNat() < b.toNat()`.
+theorem BitVec::sub_sign_same_sign(k: Nat, a, b: BitVec(k + 1),
+    same_sign: a.sign_bit() = b.sign_bit()):
+    Reflects(a.toNat() < b.toNat(), a.sub(b).sign_bit()) {
+    let p = Nat::pow(2, k);
+    let two_p: (Nat::pow(2, k + 1) = p + p) = Nat::pow_two_succ_add(k);
+    let a_lt = BitVec::toNat_lt_pow(k + 1, a);
+    let b_lt = BitVec::toNat_lt_pow(k + 1, b);
+    let diff_lt_half: (a.toNat() < b.toNat() → p <= a.sub(b).toNat()) = λ ab_lt => {
+        let mod_eq = BitVec::toNat_sub_mod(k + 1, a, b);
+        let in_range: (a.toNat() + Nat::pow(2, k + 1) - b.toNat() < Nat::pow(2, k + 1)) = { omega };
+        let exact: (a.sub(b).toNat() = a.toNat() + Nat::pow(2, k + 1) - b.toNat()) =
+            trans(mod_eq, Nat::mod_of_lt(a.toNat() + Nat::pow(2, k + 1) - b.toNat(), Nat::pow(2, k + 1), in_range));
+        match hsa: a.sign_bit() {
+            False => {
+                let ah = BitVec::toNat_lt_half_of_sign_false(k, a, hsa);
+                let bh = BitVec::toNat_lt_half_of_sign_false(k, b, trans(sym(same_sign), hsa));
+                omega
+            },
+            True => {
+                let ah = BitVec::half_le_toNat_of_sign_true(k, a, hsa);
+                let bh = BitVec::half_le_toNat_of_sign_true(k, b, trans(sym(same_sign), hsa));
+                omega
+            },
+        }
+    };
+    let diff_ge_half: (b.toNat() <= a.toNat() → a.sub(b).toNat() < p) = λ ba_le => {
+        let exact = toNat_sub(k + 1, a, b, ba_le);
+        match hsa: a.sign_bit() {
+            False => {
+                let ah = BitVec::toNat_lt_half_of_sign_false(k, a, hsa);
+                let bh = BitVec::toNat_lt_half_of_sign_false(k, b, trans(sym(same_sign), hsa));
+                omega
+            },
+            True => {
+                let ah = BitVec::half_le_toNat_of_sign_true(k, a, hsa);
+                let bh = BitVec::half_le_toNat_of_sign_true(k, b, trans(sym(same_sign), hsa));
+                omega
+            },
+        }
+    };
+    And(
+        λ sd_t => match a.toNat().lt_or_ge(b.toNat()) {
+            Inl(lt) => lt,
+            Inr(ge) => absurd(trans(sym(sd_t), BitVec::sign_bit_small(k, a.sub(b), diff_ge_half(ge)))),
+        },
+        λ sd_f ab_lt => absurd(trans(sym(sd_f), BitVec::sign_bit_large(k, a.sub(b), diff_lt_half(ab_lt)))),
+    )
+}
+
+theorem BitVec::toInt_eq_of_sign_false(n: Nat, x: BitVec(n), h: x.sign_bit() = False):
+    x.toInt() = OfNat(x.toNat()) {
+    match x.sign_bit() as λ b => (x.sign_bit() = b) → match b { False => OfNat(x.toNat()), True => OfNat(x.toNat()).sub(OfNat(Nat::pow(2, n))) } = OfNat(x.toNat()) {
+        False => λ _ => refl,
+        True => λ ht => absurd(trans(sym(h), ht)),
+    }(refl)
+}
+
+theorem BitVec::toInt_eq_of_sign_true(n: Nat, x: BitVec(n), h: x.sign_bit() = True):
+    x.toInt() = OfNat(x.toNat()).sub(OfNat(Nat::pow(2, n))) {
+    match x.sign_bit() as λ b => (x.sign_bit() = b) → match b { False => OfNat(x.toNat()), True => OfNat(x.toNat()).sub(OfNat(Nat::pow(2, n))) } = OfNat(x.toNat()).sub(OfNat(Nat::pow(2, n))) {
+        False => λ hf => absurd(trans(sym(h), hf)),
+        True => λ _ => refl,
+    }(refl)
+}
+
+theorem BitVec::signed_lt_bit_of_signs(n: Nat, a, b: BitVec(n)):
+    match a.sign_bit() as λ _ => Type {
+        False => match b.sign_bit() {
+            False => a.signed_lt_bit(b) = a.sub(b).sign_bit(),
+            True => a.signed_lt_bit(b) = False,
+        },
+        True => match b.sign_bit() {
+            False => a.signed_lt_bit(b) = True,
+            True => a.signed_lt_bit(b) = a.sub(b).sign_bit(),
+        },
+    } {
+    match hsa: a.sign_bit() {
+        False => match hsb: b.sign_bit() {
+            False => {
+                let d = a.sub(b).sign_bit();
+                match d as λ sd => sd.xor(!BitVec::bool_eq(a.sign_bit(), b.sign_bit()) && !BitVec::bool_eq(sd, a.sign_bit())) = sd {
+                    False => { rewrite hsa, hsb; refl },
+                    True => { rewrite hsa, hsb; refl },
+                }
+            },
+            True => {
+                let d = a.sub(b).sign_bit();
+                match d as λ sd => sd.xor(!BitVec::bool_eq(a.sign_bit(), b.sign_bit()) && !BitVec::bool_eq(sd, a.sign_bit())) = False {
+                    False => { rewrite hsa, hsb; refl },
+                    True => { rewrite hsa, hsb; refl },
+                }
+            },
+        },
+        True => match hsb: b.sign_bit() {
+            False => {
+                let d = a.sub(b).sign_bit();
+                match d as λ sd => sd.xor(!BitVec::bool_eq(a.sign_bit(), b.sign_bit()) && !BitVec::bool_eq(sd, a.sign_bit())) = True {
+                    False => { rewrite hsa, hsb; refl },
+                    True => { rewrite hsa, hsb; refl },
+                }
+            },
+            True => {
+                let d = a.sub(b).sign_bit();
+                match d as λ sd => sd.xor(!BitVec::bool_eq(a.sign_bit(), b.sign_bit()) && !BitVec::bool_eq(sd, a.sign_bit())) = sd {
+                    False => { rewrite hsa, hsb; refl },
+                    True => { rewrite hsa, hsb; refl },
+                }
+            },
+        },
+    }
+}
+
+// Hardware signed `<` bit reflects `a.toInt() < b.toInt()` at every width `k + 1`.
+theorem BitVec::reflects_signed_lt(k: Nat, a, b: BitVec(k + 1)):
+    Reflects(a.signed_lt(b), a.signed_lt_bit(b)) {
+    let bit_cases = BitVec::signed_lt_bit_of_signs(k + 1, a, b);
+    let a_lt = BitVec::toNat_lt_pow(k + 1, a);
+    let b_lt = BitVec::toNat_lt_pow(k + 1, b);
+    match a.sign_bit() as λ sa => (a.sign_bit() = sa) →
+        (match sa as λ _ => Type {
+            False => match b.sign_bit() { False => a.signed_lt_bit(b) = a.sub(b).sign_bit(), True => a.signed_lt_bit(b) = False },
+            True => match b.sign_bit() { False => a.signed_lt_bit(b) = True, True => a.signed_lt_bit(b) = a.sub(b).sign_bit() },
+        }) → Reflects(a.signed_lt(b), a.signed_lt_bit(b)) {
+        False => λ hsa => match b.sign_bit() as λ sb => (b.sign_bit() = sb) →
+            (match sb as λ _ => Type { False => a.signed_lt_bit(b) = a.sub(b).sign_bit(), True => a.signed_lt_bit(b) = False }) →
+            Reflects(a.signed_lt(b), a.signed_lt_bit(b)) {
+            False => λ hsb hbit => {
+                let r = BitVec::sub_sign_same_sign(k, a, b, trans(hsa, sym(hsb)));
+                let ea = BitVec::toInt_eq_of_sign_false(k + 1, a, hsa);
+                let eb = BitVec::toInt_eq_of_sign_false(k + 1, b, hsb);
+                And(
+                    λ ht => { let nat_lt = r.left(trans(sym(hbit), ht)); omega },
+                    λ hf ilt => r.right(trans(sym(hbit), hf), { omega }),
+                )
+            },
+            True => λ hsb hbit => {
+                let ea = BitVec::toInt_eq_of_sign_false(k + 1, a, hsa);
+                let eb = BitVec::toInt_eq_of_sign_true(k + 1, b, hsb);
+                And(λ ht => absurd(trans(sym(hbit), ht)), λ _ ilt => { omega })
+            },
+        }(refl),
+        True => λ hsa => match b.sign_bit() as λ sb => (b.sign_bit() = sb) →
+            (match sb as λ _ => Type { False => a.signed_lt_bit(b) = True, True => a.signed_lt_bit(b) = a.sub(b).sign_bit() }) →
+            Reflects(a.signed_lt(b), a.signed_lt_bit(b)) {
+            False => λ hsb hbit => {
+                let ea = BitVec::toInt_eq_of_sign_true(k + 1, a, hsa);
+                let eb = BitVec::toInt_eq_of_sign_false(k + 1, b, hsb);
+                And(λ _ => { omega }, λ hf _ => absurd(trans(sym(hbit), hf)))
+            },
+            True => λ hsb hbit => {
+                let r = BitVec::sub_sign_same_sign(k, a, b, trans(hsa, sym(hsb)));
+                let ea = BitVec::toInt_eq_of_sign_true(k + 1, a, hsa);
+                let eb = BitVec::toInt_eq_of_sign_true(k + 1, b, hsb);
+                And(
+                    λ ht => { let nat_lt = r.left(trans(sym(hbit), ht)); omega },
+                    λ hf ilt => r.right(trans(sym(hbit), hf), { omega }),
+                )
+            },
+        }(refl),
+    }(refl, bit_cases)
+}
+
+theorem BitVec::reflects_signed_le(k: Nat, a, b: BitVec(k + 1)):
+    Reflects(a.signed_le(b), !b.signed_lt_bit(a)) {
+    let r = BitVec::reflects_signed_lt(k, b, a);
+    And(
+        λ h => match bf: b.signed_lt_bit(a) {
+            True => absurd(h),
+            False => match Int::le_dec(a.toInt(), b.toInt()) {
+                Inl(le) => le,
+                Inr(nle) => false_elim(r.right(bf, Int::lt_of_not_le(b.toInt(), a.toInt(), nle))),
+            },
+        },
+        λ h le => match bt: b.signed_lt_bit(a) {
+            False => absurd(h),
+            True => { let ba_lt = r.left(bt); omega },
+        },
+    )
+}
+
+theorem BitVec::toInt_inj(n: Nat, {a, b: BitVec(n)}, h: a.toInt() = b.toInt()): a = b {
+    let a_lt = BitVec::toNat_lt_pow(n, a);
+    let b_lt = BitVec::toNat_lt_pow(n, b);
+    let nat_eq: (a.toNat() = b.toNat()) = match hsa: a.sign_bit() {
+        False => match hsb: b.sign_bit() {
+            False => { let ea = BitVec::toInt_eq_of_sign_false(n, a, hsa); let eb = BitVec::toInt_eq_of_sign_false(n, b, hsb); omega },
+            True => { let ea = BitVec::toInt_eq_of_sign_false(n, a, hsa); let eb = BitVec::toInt_eq_of_sign_true(n, b, hsb); omega },
+        },
+        True => match hsb: b.sign_bit() {
+            False => { let ea = BitVec::toInt_eq_of_sign_true(n, a, hsa); let eb = BitVec::toInt_eq_of_sign_false(n, b, hsb); omega },
+            True => { let ea = BitVec::toInt_eq_of_sign_true(n, a, hsa); let eb = BitVec::toInt_eq_of_sign_true(n, b, hsb); omega },
+        },
+    };
+    BitVec::toNat_inj(n, nat_eq)
+}
+
+theorem BitVec::toInt_ofInt_of_fits(k: Nat, z: Int,
+    fits: -OfNat(Nat::pow(2, k)) <= z ∧ z < OfNat(Nat::pow(2, k))):
+    BitVec::ofInt(z, n := k + 1).toInt() = z {
+    let p = Nat::pow(2, k);
+    let two_p = Nat::pow_two_succ_add(k);
+    let lo = fits.left;
+    let hi = fits.right;
+    match z as λ v => (-OfNat(p) <= v) → (v < OfNat(p)) → BitVec::ofInt(v, n := k + 1).toInt() = v {
+        OfNat(m) => λ _ hhi => {
+            let m_lt_p: (m < p) = hhi;
+            let wn = BitVec::toNat_ofNat(k + 1, m, { omega });
+            let sb = BitVec::sign_bit_small(k, BitVec::ofNat(m, n := k + 1), { omega });
+            trans(BitVec::toInt_eq_of_sign_false(k + 1, BitVec::ofNat(m, n := k + 1), sb), cong(wn, f := OfNat))
+        },
+        NegSucc(m) => λ hlo _ => {
+            let p_pos = Nat::pow_two_pos(k);
+            let m1_le_p: (m + 1 <= p) = match p as λ q => (0 < q) → (-OfNat(q) <= NegSucc(m)) → m + 1 <= q {
+                Zero => λ z _ => false_elim(z),
+                Succ(_) => λ _ le => le,
+            }(p_pos, hlo);
+            let wn = BitVec::toNat_ofNat(k + 1, m + 1, { omega });
+            let neg_w = BitVec::ofNat(m + 1, n := k + 1).neg();
+            let sub_lt: (Nat::pow(2, k + 1) - (m + 1) < Nat::pow(2, k + 1)) = { omega };
+            let neg_mod: (neg_w.toNat() = (Nat::pow(2, k + 1) - (m + 1)).mod(Nat::pow(2, k + 1))) =
+                j(wn, λ t _ => neg_w.toNat() = (Nat::pow(2, k + 1) - t).mod(Nat::pow(2, k + 1)),
+                    BitVec::toNat_neg_mod(k + 1, BitVec::ofNat(m + 1, n := k + 1)));
+            let neg_nat = trans(neg_mod, Nat::mod_of_lt(Nat::pow(2, k + 1) - (m + 1), Nat::pow(2, k + 1), sub_lt));
+            let sb = BitVec::sign_bit_large(k, neg_w, { omega });
+            let ti = BitVec::toInt_eq_of_sign_true(k + 1, neg_w, sb);
+            let nat_sum: (neg_w.toNat() + (m + 1) = Nat::pow(2, k + 1)) = { omega };
+            let int_sum: (OfNat(neg_w.toNat()) + OfNat(m + 1) = OfNat(Nat::pow(2, k + 1))) =
+                trans(sym(Int::ofNat_add(neg_w.toNat(), m + 1)), cong(nat_sum, f := OfNat));
+            let neg_def: (NegSucc(m) = -OfNat(m + 1)) = refl;
+            omega
+        },
+    }(lo, hi)
+}
+
+theorem BitVec::ofInt_toInt(k: Nat, x: BitVec(k + 1)):
+    BitVec::ofInt(x.toInt(), n := k + 1) = x {
+    let two_p = Nat::pow_two_succ_add(k);
+    let x_lt = BitVec::toNat_lt_pow(k + 1, x);
+    let bounds: (-OfNat(Nat::pow(2, k)) <= x.toInt() ∧ x.toInt() < OfNat(Nat::pow(2, k))) =
+        match x.toNat().lt_or_ge(Nat::pow(2, k)) {
+            Inl(small) => {
+                let ti = BitVec::toInt_eq_of_sign_false(k + 1, x, BitVec::sign_bit_small(k, x, small));
+                And({ omega }, { omega })
+            },
+            Inr(large) => {
+                let ti = BitVec::toInt_eq_of_sign_true(k + 1, x, BitVec::sign_bit_large(k, x, large));
+                And({ omega }, { omega })
+            },
+        };
+    BitVec::toInt_inj(k + 1, BitVec::toInt_ofInt_of_fits(k, x.toInt(), bounds))
 }

@@ -18,6 +18,7 @@ import nat;
 import int;
 import algebra;
 import bitvec;
+import bitvec_signed;
 import bitvec_div;
 import derive;
 
@@ -155,6 +156,37 @@ instance(n: Nat, a, b: SInt(n)) Decide<a = b> {
     bit := a.eq_bit(b),
     reflects := And(λ e => SInt::eq_of_bits(n, a, b, BitVec::eq_of_eq_bit(n, a.bits, b.bits, e)),
         λ e same => BitVec::ne_of_eq_bit(n, a.bits, b.bits, e, SInt::bits_of_eq(n, a, b, same))),
+}
+
+theorem SInt::eq_of_eq_bit(n: Nat, a, b: SInt(n), h: a.eq_bit(b) = True): a = b {
+    SInt::eq_of_bits(n, a, b, BitVec::eq_of_eq_bit(n, a.bits, b.bits, h))
+}
+
+theorem SInt::ne_of_eq_bit(n: Nat, a, b: SInt(n), h: a.eq_bit(b) = False): a ≠ b {
+    λ eq => BitVec::ne_of_eq_bit(n, a.bits, b.bits, h, SInt::bits_of_eq(n, a, b, eq))
+}
+
+instance(n: Nat) DecEq<SInt(n)> {
+    eq_dec := SInt::eq_dec,
+    eq_bit := SInt::eq_bit,
+    eq_reflects := λ a b => And(λ e => SInt::eq_of_eq_bit(n, a, b, e), λ e => SInt::ne_of_eq_bit(n, a, b, e)),
+}
+
+theorem SInt::toInt_inj(n: Nat, a, b: SInt(n), h: a.toInt() = b.toInt()): a = b {
+    SInt::eq_of_bits(n, a, b, BitVec::toInt_inj(n, h))
+}
+
+theorem SInt::reflects_lt(k: Nat, a, b: SInt(k + 1)):
+    Reflects(a.toInt() < b.toInt(), a.lt_bit(b)) {
+    BitVec::reflects_signed_lt(k, a.bits, b.bits)
+}
+
+instance(k: Nat) Cmp<SInt(k + 1)> {
+    le := SInt::Le,
+    le_refl := λ x => Int::le_refl(x.toInt()),
+    le_dec := λ a b => BitVec::signed_le_dec(a.bits, b.bits),
+    le_bit := SInt::le_bit,
+    le_reflects := λ a b => BitVec::reflects_signed_le(k, a.bits, b.bits),
 }
 
 // ---------------------------------------------------------------------------
