@@ -9,6 +9,7 @@ import bool;
 import nat;
 import omega;
 import list;
+import fin;
 import bitvec;
 import bitvec_bounds;
 import bitvec_nat;
@@ -128,20 +129,6 @@ theorem probe_group_lt(m: Nat, h1: u64, step: Nat): probe_group(m, h1, step) < N
     (h1.toNat() + tri(step)).mod_lt(Nat::pow(2, m))
 }
 
-theorem nat_mul_le_r(a, b, c: Nat, le: a <= b): a * c <= b * c {
-    let diff: (b = a + (b - a)) = omega;
-    let d1 = Nat::add_mul_distr(a, b - a, c);
-    let e = cong_fn(λ (x: Nat) => x * c, diff);
-    omega
-}
-
-theorem nat_mul_le_l(a, b, c: Nat, le: b <= c): a * b <= a * c {
-    let c1 = Nat::mul_comm(a, b);
-    let c2 = Nat::mul_comm(a, c);
-    let r = nat_mul_le_r(b, c, a, le);
-    omega
-}
-
 // Core number-theory theorem: for any `m` and starting `h1`, triangular probing
 // visits `2^m` pairwise distinct groups in steps `0 .. 2^m - 1`.
 theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
@@ -155,8 +142,7 @@ theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
             let tri_le: (tri(a) <= tri(b)) = {
                 let ta = two_mul_tri(a);
                 let tb = two_mul_tri(b);
-                let m1 = nat_mul_le_l(a, a + 1, b + 1, { omega });
-                let m2 = nat_mul_le_r(a, b, b + 1, { omega });
+                let m = Nat::mul_le_mono(a, b, a + 1, b + 1, { omega }, { omega });
                 omega
             };
             let diff_tri = tri(b) - tri(a);
@@ -168,7 +154,7 @@ theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
             let qa_le_qb: (qa <= qb) = match Nat::le_dec(qa, qb) {
                 Inl(le) => le,
                 Inr(_) => {
-                    let s = nat_mul_le_r(qb + 1, qa, ng, { omega });
+                    let s = ng.mul_le_mono_r(qb + 1, qa, { omega });
                     let d = Nat::add_mul_distr(qb, 1, ng);
                     false_elim({ omega })
                 },
@@ -246,97 +232,11 @@ theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
     }
 }
 
-// Finite pigeonhole: any injective self-map on `0 .. n - 1` is surjective.
-theorem fin_inj_surj(n: Nat):
-    (f: Nat → Nat) →
-    ((i: Nat) → i < n → f(i) < n) →
-    ((i, j: Nat) → i < n → j < n → f(i) = f(j) → i = j) →
-    (y: Nat) → y < n → ∃ x: Nat, x < n ∧ f(x) = y
-{
-    match n {
-        Zero => λ _ _ _ y ly => false_elim({ omega }),
-        Succ(k, ih) => λ f rng inj y ly => match Nat::eq_dec(f(k), y) {
-            Inl(eq_ky) => Exists(k, And({ omega }, eq_ky)),
-            Inr(ne_ky) => {
-                let fk: Nat = f(k);
-                let fk_lt: (fk < k + 1) = rng(k, { omega });
-                let g: (Nat → Nat) = λ i => match Nat::eq_dec(f(i), k) {
-                    Inl(_) => fk,
-                    Inr(_) => f(i),
-                };
-                let g_rng: ((i: Nat) → i < k → g(i) < k) = λ i li => {
-                    let fi: Nat = f(i);
-                    let fi_lt: (fi < k + 1) = rng(i, { omega });
-                    match Nat::eq_dec(fi, k) as λ d => (match d { Inl(_) => fk, Inr(_) => fi }) < k {
-                        Inl(fi_k) => match Nat::eq_dec(fk, k) {
-                            Inl(fk_k) => { let _ = inj(i, k, { omega }, { omega }, trans(fi_k, sym(fk_k))); false_elim({ omega }) },
-                            Inr(_) => omega,
-                        },
-                        Inr(_) => omega,
-                    }
-                };
-                let g_inj: ((i, j: Nat) → i < k → j < k → g(i) = g(j) → i = j) = λ i j li lj eg =>
-                    match di: Nat::eq_dec(f(i), k) {
-                        Inl(fi_k) => match dj: Nat::eq_dec(f(j), k) {
-                            Inl(fj_k) => inj(i, j, { omega }, { omega }, trans(fi_k, sym(fj_k))),
-                            Inr(_) => {
-                                let eg1: (fk = f(j)) = j(dj, λ d _ => fk = (match d { Inl(_) => fk, Inr(_) => f(j) }),
-                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
-                                let _ = inj(k, j, { omega }, { omega }, eg1);
-                                false_elim({ omega })
-                            },
-                        },
-                        Inr(_) => match dj: Nat::eq_dec(f(j), k) {
-                            Inl(_) => {
-                                let eg1: (f(i) = fk) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
-                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
-                                let _ = inj(i, k, { omega }, { omega }, eg1);
-                                false_elim({ omega })
-                            },
-                            Inr(_) => {
-                                let eg1: (f(i) = f(j)) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
-                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
-                                inj(i, j, { omega }, { omega }, eg1)
-                            },
-                        },
-                    };
-                match Nat::eq_dec(y, k) {
-                    Inl(yk) => {
-                        let fk_ne_k: (fk ≠ k) = λ e => ne_ky(trans(e, sym(yk)));
-                        let ex = ih(g, g_rng, g_inj, fk, { omega });
-                        let x = ex.witness;
-                        let lx: (x < k) = ex.proof.left;
-                        let fx_k: (f(x) = k) = match Nat::eq_dec(f(x), k) as λ d =>
-                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = fk) → f(x) = k
-                        {
-                            Inl(e) => λ _ => e,
-                            Inr(_) => λ fx_fk => { let _ = inj(x, k, { omega }, { omega }, fx_fk); false_elim({ omega }) },
-                        }(ex.proof.right);
-                        Exists(x, And({ omega }, trans(fx_k, sym(yk))))
-                    },
-                    Inr(_) => {
-                        let ex = ih(g, g_rng, g_inj, y, { omega });
-                        let x = ex.witness;
-                        let lx: (x < k) = ex.proof.left;
-                        let fx_y: (f(x) = y) = match Nat::eq_dec(f(x), k) as λ d =>
-                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = y) → f(x) = y
-                        {
-                            Inl(_) => λ fk_y => false_elim(ne_ky(fk_y)),
-                            Inr(_) => λ e => e,
-                        }(ex.proof.right);
-                        Exists(x, And({ omega }, fx_y))
-                    },
-                }
-            },
-        },
-    }
-}
-
 // Triangular probing visits EVERY group `g < 2^m` within `2^m` steps.
 theorem probe_group_surjective(m: Nat, h1: u64, g: Nat, lt: g < Nat::pow(2, m)):
     ∃ step: Nat, step < Nat::pow(2, m) ∧ probe_group(m, h1, step) = g
 {
-    fin_inj_surj(Nat::pow(2, m), λ s => probe_group(m, h1, s),
+    Fin::nat_inj_surj(Nat::pow(2, m), λ s => probe_group(m, h1, s),
         λ s _ => probe_group_lt(m, h1, s),
         λ j k lj lk same => probe_group_injective(m, h1, j, k, lj, lk, same),
         g, lt)

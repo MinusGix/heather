@@ -2631,6 +2631,43 @@ fn BitVec::bit_at({n: Nat}, self x: BitVec(n), k: Nat) → Bool {
     })(x, k)
 }
 
+theorem BitVec::bit_at_zero(n: Nat): (i: Nat) → BitVec::zero(n := n).bit_at(i) = False {
+    match n {
+        Zero => λ _ => refl,
+        Succ(_, ih) => λ i => match i { Zero => refl, Succ(j) => ih(j) },
+    }
+}
+
+theorem BitVec::bit_at_band(n: Nat): (x, y: BitVec(n)) → (i: Nat) → (x & y).bit_at(i) = (x.bit_at(i) && y.bit_at(i)) {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(_, ih) => λ x y i => match i {
+            Zero => refl,
+            Succ(j) => ih(x.tail_bits(), y.tail_bits(), j),
+        },
+    }
+}
+
+theorem BitVec::bit_at_bor(n: Nat): (x, y: BitVec(n)) → (i: Nat) → (x | y).bit_at(i) = (x.bit_at(i) || y.bit_at(i)) {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(_, ih) => λ x y i => match i {
+            Zero => refl,
+            Succ(j) => ih(x.tail_bits(), y.tail_bits(), j),
+        },
+    }
+}
+
+theorem BitVec::bit_at_bxor(n: Nat): (x, y: BitVec(n)) → (i: Nat) → (x.bxor(y)).bit_at(i) = Bool::xor(x.bit_at(i), y.bit_at(i)) {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(_, ih) => λ x y i => match i {
+            Zero => refl,
+            Succ(j) => ih(x.tail_bits(), y.tail_bits(), j),
+        },
+    }
+}
+
 theorem BitVec::sub_bits_next_eq({n: Nat}, a, b: BitVec(n), borrow: Bool, rest: BitVec(n) → BitVec(n) → Bool → BitVec(n)): BitVec::sub_bits_next(a, b, borrow, rest) = rest(a, b, borrow) {
     match borrow { False => refl, True => refl }
 }

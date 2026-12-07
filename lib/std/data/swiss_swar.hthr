@@ -374,26 +374,6 @@ theorem set_ctrl_byte_other(w, b: u64, lane, j: Nat, lt_l: lane < 8, lt_j: j < 8
 // ===========================================================================
 // 3. `IsCtrlMask` + `ctz` (`TZCNT`) + `m & (m - 1)` candidate-lane theorems
 
-theorem bit_at_band(n: Nat): (x, y: BitVec(n)) → (i: Nat) → (x & y).bit_at(i) = (x.bit_at(i) && y.bit_at(i)) {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(_, ih) => λ x y i => match i {
-            Zero => refl,
-            Succ(j) => ih(x.tail_bits(), y.tail_bits(), j),
-        },
-    }
-}
-
-theorem bit_at_bxor(n: Nat): (x, y: BitVec(n)) → (i: Nat) → (x.bxor(y)).bit_at(i) = Bool::xor(x.bit_at(i), y.bit_at(i)) {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(_, ih) => λ x y i => match i {
-            Zero => refl,
-            Succ(j) => ih(x.tail_bits(), y.tail_bits(), j),
-        },
-    }
-}
-
 spec fn check_high_mask_bits(n: Nat) → Bool {
     match n {
         Zero => True,
@@ -432,7 +412,7 @@ theorem high_mask_bit_mod8(i: Nat, lt: i < 64, bt: (0x8080808080808080: u64).bit
 
 theorem ctrl_mask_bit_mod8(m: u64, hm: IsCtrlMask(m), i: Nat, lt: i < 64, bt: m.bit_at(i) = True): i.mod(8) = 7 {
     let ba: ((m & 0x8080808080808080).bit_at(i) = True) = trans(cong_fn(λ (x: u64) => x.bit_at(i), hm), bt);
-    let band_eq = trans(sym(bit_at_band(64, m, 0x8080808080808080, i)), ba);
+    let band_eq = trans(sym(BitVec::bit_at_band(64, m, 0x8080808080808080, i)), ba);
     let hbit: ((0x8080808080808080: u64).bit_at(i) = True) =
         j(bt, λ b _ => (b && (0x8080808080808080: u64).bit_at(i)) = True, band_eq);
     high_mask_bit_mod8(i, lt, hbit)
@@ -584,7 +564,7 @@ theorem ctrl_mask_clear_bit_same(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0):
     let ex = ctrl_mask_clear_eq_xor(m, hm, nz);
     let hb = trans(lane_hi_bit_at(lane, lane, lt, lt), Nat::same_self(lane));
     trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), ex),
-        trans(bit_at_bxor(64, m, lane_hi_bit(lane), 8 * lane + 7),
+        trans(BitVec::bit_at_bxor(64, m, lane_hi_bit(lane), 8 * lane + 7),
             trans(cong_fn(λ (b: Bool) => Bool::xor(b, lane_hi_bit(lane).bit_at(8 * lane + 7)), bt),
                 cong_fn(λ (b: Bool) => Bool::xor(True, b), hb))))
 }
@@ -604,7 +584,7 @@ theorem ctrl_mask_clear_bit_other(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0,
     let xor_f: (Bool::xor(m.bit_at(8 * k + 7), False) = m.bit_at(8 * k + 7)) =
         match m.bit_at(8 * k + 7) { True => refl, False => refl };
     trans(cong_fn(λ (x: u64) => x.bit_at(8 * k + 7), ex),
-        trans(bit_at_bxor(64, m, lane_hi_bit(lane), 8 * k + 7),
+        trans(BitVec::bit_at_bxor(64, m, lane_hi_bit(lane), 8 * k + 7),
             trans(cong_fn(λ (b: Bool) => Bool::xor(m.bit_at(8 * k + 7), b), hb), xor_f)))
 }
 
@@ -654,15 +634,6 @@ theorem swar_match_empty_has_lane(w: u64, vw: ValidCtrlWord(w), nz: swar_match_e
     Exists(lane, And(lt, BitVec::eq_of_eq_bit(64, ctrl_byte(w, lane), 0x80, eqb)))
 }
 
-theorem bit_at_zero_bv(n: Nat): (i: Nat) → BitVec::zero(n := n).bit_at(i) = False {
-    match n {
-        Zero => λ _ => refl,
-        Succ(_, ih) => λ i => match i { Zero => refl, Succ(j) => ih(j) },
-    }
-}
-
-theorem u64_zero_bit_at(i: Nat): (0: u64).bit_at(i) = False { bit_at_zero_bv(64, i) }
-
 theorem ctrl_mask_and_preserves(e, l: u64, he: (e & 0x8080808080808080) = e):
     ((e & l) & 0x8080808080808080) = (e & l)
 { by bv_decide() }
@@ -672,7 +643,7 @@ theorem swar_match_empty_nz_of_lane(w: u64, vw: ValidCtrlWord(w), lane: Nat, lt:
 {
     λ z => {
         let b1 = trans(swar_match_empty_bit(w, vw, lane, lt), cong_fn(λ (x: u64) => x.eq_bit(0x80), emp));
-        let b0 = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), z), u64_zero_bit_at(8 * lane + 7));
+        let b0 = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), z), BitVec::bit_at_zero(64, 8 * lane + 7));
         absurd(trans(sym(b1), b0))
     }
 }
@@ -701,7 +672,7 @@ theorem swar_match_avail_nz_of_empty(w: u64, vw: ValidCtrlWord(w), lane: Nat, lt
     λ z => {
         let b1 = trans(swar_match_avail_bit(w, vw, lane, lt),
             cong_fn(λ (x: u64) => x.eq_bit(0x80) || x.eq_bit(0xfe), emp));
-        let b0 = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), z), u64_zero_bit_at(8 * lane + 7));
+        let b0 = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), z), BitVec::bit_at_zero(64, 8 * lane + 7));
         absurd(trans(sym(b1), b0))
     }
 }
@@ -727,7 +698,7 @@ theorem swar_low_avail_is_empty_iff(w: u64, vw: ValidCtrlWord(w), nz: swar_match
     let rw = trans(swar_low_avail_is_empty_mask(w), cong_fn(λ (x: u64) => swar_match_empty(w) & x, lb));
     let hm_e = ctrl_mask_and_preserves(swar_match_empty(w), lane_hi_bit(lane), swar_match_empty_is_mask(w));
     let bit_at_lane: ((swar_match_empty(w) & lane_hi_bit(lane)).bit_at(8 * lane + 7) = (ctrl_byte(w, lane)).eq_bit(0x80)) = {
-        let b1 = bit_at_band(64, swar_match_empty(w), lane_hi_bit(lane), 8 * lane + 7);
+        let b1 = BitVec::bit_at_band(64, swar_match_empty(w), lane_hi_bit(lane), 8 * lane + 7);
         let b2 = swar_match_empty_bit(w, vw, lane, lt);
         let b3 = trans(lane_hi_bit_at(lane, lane, lt, lt), Nat::same_self(lane));
         let b4: (((ctrl_byte(w, lane)).eq_bit(0x80) && True) = (ctrl_byte(w, lane)).eq_bit(0x80)) =
@@ -736,7 +707,7 @@ theorem swar_low_avail_is_empty_iff(w: u64, vw: ValidCtrlWord(w), nz: swar_match
             trans(cong_fn(λ (y: Bool) => (ctrl_byte(w, lane)).eq_bit(0x80) && y, b3), b4)))
     };
     let dir1: (is_emp = 0 → ctrl_byte(w, lane) ≠ 0x80) = λ z eq80 => {
-        let bf = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), trans(sym(rw), z)), u64_zero_bit_at(8 * lane + 7));
+        let bf = trans(cong_fn(λ (x: u64) => x.bit_at(8 * lane + 7), trans(sym(rw), z)), BitVec::bit_at_zero(64, 8 * lane + 7));
         let bt = trans(bit_at_lane, cong_fn(λ (x: u64) => x.eq_bit(0x80), eq80));
         absurd(trans(sym(bt), bf))
     };
@@ -756,7 +727,7 @@ theorem swar_low_avail_is_empty_iff(w: u64, vw: ValidCtrlWord(w), nz: swar_match
                             let hb = trans(lane_hi_bit_at(lane, k, lt, lk), sf);
                             let af: ((swar_match_empty(w).bit_at(8 * k + 7) && False) = False) =
                                 match swar_match_empty(w).bit_at(8 * k + 7) { True => refl, False => refl };
-                            trans(bit_at_band(64, swar_match_empty(w), lane_hi_bit(lane), 8 * k + 7),
+                            trans(BitVec::bit_at_band(64, swar_match_empty(w), lane_hi_bit(lane), 8 * k + 7),
                                 trans(cong_fn(λ (y: Bool) => swar_match_empty(w).bit_at(8 * k + 7) && y, hb), af))
                         },
                     };
