@@ -1341,6 +1341,155 @@ theorem List::at_squashed_snoc_last<A>(xs: List<A>, v: A):
 }
 
 // ---------------------------------------------------------------------------
+// Frame laws under the names `seq_frame` and clients ask for: past the end
+// a list reads nothing, a list extended by one reads its new last element
+// at its old length and what it read below it, and a proven read of an
+// updated list reads the update at the written index and the list elsewhere
+// (`List::put`, `List::put_at` and their laws build on these:
+// lib/lang/ownership/owned_laws.hthr, lib/std/data/list_words.hthr).
+
+theorem List::nth_past_none<A>(self xs: List<A>, i: Nat, past: xs.len() <= i): xs.nth(i) = None { xs.nth_past_end(i, past) }
+
+theorem List::nth_snoc_here<A>(self xs: List<A>, x: A): (xs ++ [x]).nth(xs.len()) = Some(x) {
+    match xs { Nil => refl, Cons(_, t) => t.nth_snoc_here(x) }
+}
+
+theorem List::nth_snoc_other<A>(self xs: List<A>, x: A): (i: Nat) → i ≠ xs.len() → (xs ++ [x]).nth(i) = xs.nth(i) {
+    match xs {
+        Nil => λ i => match i { Zero => λ ne => false_elim(ne(refl)), Succ(_) => λ _ => refl },
+        Cons(_, t) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ ne => t.nth_snoc_other(x, k, λ e => ne(cong_fn<Nat, Nat>(λ n => n + 1, e))),
+        },
+    }
+}
+
+// Two proven reads of a list are equal where its total reads are.
+theorem List::at_of_nth_eq<A>(xs, ys: List<A>, i, k: Nat, hx: i < xs.len(), hy: k < ys.len(), e: xs.nth(i) = ys.nth(k)):
+    xs.at(i, h := hx) = ys.at(k, h := hy) {
+    Option::some_inj(xs.at(i, h := hx), ys.at(k, h := hy), trans(sym(xs.at_nth(i, hx)), trans(e, ys.at_nth(k, hy))))
+}
+
+// The proven read of a total read's answer.
+theorem List::at_of_nth<A>(self xs: List<A>, i: Nat, x: A, h: i < xs.len(), e: xs.nth(i) = Some(x)): xs.at(i, h := h) = x {
+    Option::some_inj(xs.at(i, h := h), x, trans(sym(xs.at_nth(i, h)), e))
+}
+
+theorem List::at_update_same<A>(self xs: List<A>, i: Nat, f: A → A, hu: i < xs.update(i, f).len(), h: i < xs.len()):
+    xs.update(i, f).at(i, h := hu) = f(xs.at(i, h := h)) {
+    xs.update(i, f).at_of_nth(i, f(xs.at(i, h := h)), hu, xs.nth_update_here(i, f, xs.at(i, h := h), xs.at_nth(i, h)))
+}
+
+theorem List::at_update_other<A>(self xs: List<A>, i: Nat, f: A → A, k: Nat, hu: k < xs.update(i, f).len(), h: k < xs.len(), ne: k ≠ i):
+    xs.update(i, f).at(k, h := hu) = xs.at(k, h := h) {
+    List::at_of_nth_eq(xs.update(i, f), xs, k, k, hu, h, xs.nth_update_other(i, f, k, ne))
+}
+
+// ---------------------------------------------------------------------------
+// Sums of a measure over a list: a count of the entries a test holds of
+// (`Nat::of_bit(p(x))`, `List::count_eq_sum_map`), of the bits set in each
+// word, of the live slots, … and how one write moves them: the sum after a
+// write plus the old entry's measure is the sum before plus the new one's,
+// a form `omega` reads either way round.
+
+fn List::sum_map<A>(self xs: List<A>, f: A → Nat) → Nat {
+    match xs { Nil => 0, Cons(x, rest) => f(x) + rest.sum_map(f) }
+}
+
+theorem List::sum_map_nil<A>(f: A → Nat): (Nil<A>).sum_map(f) = 0 { refl }
+
+theorem List::sum_map_cons<A>(x: A, xs: List<A>, f: A → Nat): Cons(x, xs).sum_map(f) = f(x) + xs.sum_map(f) { refl }
+
+theorem List::sum_map_append<A>(self xs, ys: List<A>, f: A → Nat): (xs ++ ys).sum_map(f) = xs.sum_map(f) + ys.sum_map(f) {
+    match xs {
+        Nil => sym(ys.sum_map(f).add_left_zero()),
+        Cons(x, t) => trans(cong_fn<Nat, Nat>(λ n => f(x) + n, t.sum_map_append(ys, f)), sym(f(x).add_assoc(t.sum_map(f), ys.sum_map(f)))),
+    }
+}
+
+theorem List::count_eq_sum_map<A>(self xs: List<A>, p: A → Bool): xs.count(p) = xs.sum_map(λ x => Nat::of_bit(p(x))) {
+    match xs {
+        Nil => refl,
+        Cons(h, t) => trans(cong_fn<Nat, Nat>(λ n => n + Nat::of_bit(p(h)), t.count_eq_sum_map(p)),
+            Nat::add_comm(t.sum_map(λ x => Nat::of_bit(p(x))), Nat::of_bit(p(h)))),
+    }
+}
+
+// `(a + b) + c = (c + b) + a`: the head's swap in the delta laws below.
+theorem List::sum_map_swap_ends(a, b, c: Nat): (a + b) + c = (c + b) + a {
+    trans(a.add_right_comm(b, c), trans(cong_fn<Nat, Nat>(λ n => n + b, a.add_comm(c)), c.add_right_comm(a, b)))
+}
+
+// One update's delta, at the element the total read finds.
+theorem List::sum_map_update_nth<A>(self xs: List<A>, f: A → Nat): (i: Nat) → (g: A → A) → (x: A) → xs.nth(i) = Some(x) →
+    xs.update(i, g).sum_map(f) + f(x) = xs.sum_map(f) + f(g(x)) {
+    match xs {
+        Nil => λ i g x none => absurd(none),
+        Cons(h, t) => λ i => match i {
+            Zero => λ g x some => j(Option::some_inj(h, x, some), λ y _ => (f(g(h)) + t.sum_map(f)) + f(y) = (f(h) + t.sum_map(f)) + f(g(y)),
+                List::sum_map_swap_ends(f(g(h)), t.sum_map(f), f(h))),
+            Succ(k) => λ g x some => trans(f(h).add_assoc(t.update(k, g).sum_map(f), f(x)),
+                trans(cong_fn<Nat, Nat>(λ n => f(h) + n, t.sum_map_update_nth(f, k, g, x, some)),
+                    sym(f(h).add_assoc(t.sum_map(f), f(g(x)))))),
+        },
+    }
+}
+
+// The same at the proven read.
+theorem List::sum_map_update<A>(f: A → Nat, self xs: List<A>, i: Nat, g: A → A, h: i < xs.len()):
+    xs.update(i, g).sum_map(f) + f(xs.at(i, h := h)) = xs.sum_map(f) + f(g(xs.at(i, h := h))) {
+    xs.sum_map_update_nth(f, i, g, xs.at(i, h := h), xs.at_nth(i, h))
+}
+
+// Past the end an update moves nothing.
+theorem List::sum_map_update_past<A>(self xs: List<A>, i: Nat, g: A → A, f: A → Nat, past: xs.len() <= i):
+    xs.update(i, g).sum_map(f) = xs.sum_map(f) {
+    cong_fn<List<A>, Nat>(λ l => l.sum_map(f), xs.update_past(i, g, past))
+}
+
+theorem List::sum_map_pos_split(a, b: Nat, pos: 0 < a + b): 0 < a ∨ 0 < b {
+    match b { Zero => Inl(pos), Succ(_) => Inr(trivial) }
+}
+
+// A positive sum has an entry of positive measure.
+theorem List::sum_map_pos<A>(self xs: List<A>, f: A → Nat):
+    0 < xs.sum_map(f) → ∃ i: Nat, i < xs.len() ∧ (∃ x: A, xs.nth(i) = Some(x) ∧ 0 < f(x)) {
+    match xs {
+        Nil => λ no => false_elim(no),
+        Cons(h, t) => λ pos => match List::sum_map_pos_split(f(h), t.sum_map(f), pos) {
+            Inl(ph) => Exists(0, And(trivial, Exists(h, And(refl, ph)))),
+            Inr(pt) => {
+                let ⟨k, kl, x, kx, px⟩ = t.sum_map_pos(f, pt);
+                Exists(k + 1, And(kl, Exists(x, And(kx, px))))
+            },
+        },
+    }
+}
+
+// Every entry measuring `c`: `c` per entry.
+theorem List::sum_map_const<A>(self xs: List<A>, f: A → Nat, c: Nat): ((x: A) → Mem(x, xs) → f(x) = c) → xs.sum_map(f) = c * xs.len() {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(h, t) => λ all => {
+            let ih = t.sum_map_const(f, c, λ x m => all(x, Inr(m)));
+            trans(cong_fn<Nat, Nat>(λ n => n + t.sum_map(f), all(h, Inl(refl))),
+                trans(cong_fn<Nat, Nat>(λ n => c + n, ih), c.add_comm(c * t.len())))
+        },
+    }
+}
+
+// Every entry measuring at most `c`: at most `c` per entry.
+theorem List::sum_map_le_mul<A>(self xs: List<A>, f: A → Nat, c: Nat): ((x: A) → Mem(x, xs) → f(x) <= c) → xs.sum_map(f) <= c * xs.len() {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(h, t) => λ all => {
+            let ih = t.sum_map_le_mul(f, c, λ x m => all(x, Inr(m)));
+            j(c.add_comm(c * t.len()), λ n _ => f(h) + t.sum_map(f) <= n, Nat::add_le_mono(f(h), c, t.sum_map(f), c * t.len(), all(h, Inl(refl)), ih))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Membership through `map`, duplicate-freedom, Bool quantifiers and products:
 // what an enumeration of a finite type is made of (lib/std/data/fintype.hthr).
 

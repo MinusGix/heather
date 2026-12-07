@@ -50,6 +50,44 @@ theorem List::nth_put_word_other<A>(w: Nat, self xs: List<A>, i, j: BitVec(w), v
     xs.nth_update_other(i.toNat(), λ _ => v, j.toNat(), λ e => ne(BitVec::toNat_inj(w, e)))
 }
 
+// Where there is no element, there is none after a write either.
+theorem List::nth_put_none<A>(self xs: List<A>, i: Nat, v: A, none: xs.nth(i) = None): xs.put(i, v).nth(i) = None {
+    xs.nth_update_none(i, λ _ => v, none)
+}
+
+// The proven read at the written index reads the value; elsewhere, what it read.
+theorem List::at_put_same<A>(self xs: List<A>, i: Nat, v: A, hu: i < xs.put(i, v).len(), h: i < xs.len()): xs.put(i, v).at(i, h := hu) = v {
+    xs.put(i, v).at_of_nth(i, v, hu, xs.nth_put_same(i, v, h))
+}
+
+theorem List::at_put_other<A>(self xs: List<A>, i: Nat, v: A, k: Nat, hu: k < xs.put(i, v).len(), h: k < xs.len(), ne: k ≠ i):
+    xs.put(i, v).at(k, h := hu) = xs.at(k, h := h) {
+    xs.at_update_other(i, λ _ => v, k, hu, h, ne)
+}
+
+// A write's delta to a sum over the list (a count, `List::count_eq_sum_map`):
+// at the proven read, and at the element the total read finds.
+theorem List::sum_map_put<A>(f: A → Nat, self xs: List<A>, i: Nat, v: A, h: i < xs.len()):
+    xs.put(i, v).sum_map(f) + f(xs.at(i, h := h)) = xs.sum_map(f) + f(v) {
+    List::sum_map_update(f, xs, i, λ _ => v, h)
+}
+
+theorem List::sum_map_put_nth<A>(self xs: List<A>, i: Nat, v: A, f: A → Nat, old: A, e: xs.nth(i) = Some(old)):
+    xs.put(i, v).sum_map(f) + f(old) = xs.sum_map(f) + f(v) {
+    xs.sum_map_update_nth(f, i, λ _ => v, old, e)
+}
+
+// `seq_frame`'s view of the write: its reads split on an undecided key, and
+// its delta to a `sum_map` given as a hint.
+register def owned_put_frame: FrameRule = FrameRule(name_of(List::put), [
+    name_of(List::len_put),
+    name_of(List::nth_put_same),
+    name_of(List::nth_put_other),
+    name_of(List::nth_put_none),
+    name_of(List::at_put_same),
+    name_of(List::at_put_other),
+], reads := [FrameRead(name_of(List::nth)), FrameRead(name_of(List::at))], sums := [name_of(List::sum_map_put)]);
+
 register def owned_put_rules: GrindRule = GrindRule(name_of(List::put), Rewrite, [
     name_of(List::len_put),
     name_of(List::nth_put_same),
