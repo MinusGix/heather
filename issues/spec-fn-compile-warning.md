@@ -1,6 +1,6 @@
 ---
 title: language: `spec fn` marker to warn/refuse when specification-only functions are compiled
-status: open
+status: closed
 labels: [language,native,ergonomics,feature]
 area: language
 created: 2026-12-07

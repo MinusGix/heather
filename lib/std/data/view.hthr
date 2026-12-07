@@ -21,7 +21,7 @@ import dec_set;
 // 1. Core `View` class (`out` parameter lets `x.view()` dispatch from `x` alone)
 
 class View<A, out V> {
-    view: A → V,
+    spec view: A → V,
 }
 
 // ---------------------------------------------------------------------------
