@@ -1,0 +1,28 @@
+// `spec fn` across a module boundary, in compiled code
+// (docs/language/spec-functions-design.md §3): the specs come from
+// spec_fn_tests' image, so the flag is what the image kept. A `runtime fn`
+// may name them wherever the program erases the name — its statement, a
+// `∥…∥` argument, a theorem about it — and is refused where it computes
+// with one. Tests, not library (docs/test-value-audit.md §4.5).
+import program;
+import spec_fn_tests;
+
+// Erased uses: a `∥…∥` precondition and a theorem over the compiled
+// function. They compile with no diagnostic.
+runtime fn halve(x: u64, small: ∥word_nat(x) < word_limit∥) → u64 { x / 2 }
+
+theorem halve_runs(small: ∥word_nat(10) < word_limit∥): halve(10, small) = 5 { refl }
+
+// The executable function proved against the spec: equal, so a client may
+// reason with `half_ref` and run `halve`.
+theorem halve_is_ref(x: u64, small: ∥word_nat(x) < word_limit∥): halve(x, small) = half_ref(x) { refl }
+
+// Computing with a spec is refused, naming it.
+// expect-error: `spec_fn_tests::half_ref` is a `spec fn`
+runtime fn half_by_ref(x: u64) → u64 { half_ref(x) }
+
+// expect-error: `spec_fn_tests::word_cap` is a `spec fn`
+runtime fn capped(x: u64) → u64 { if x < word_cap { x } else { 0 } }
+
+// expect-error: `spec_fn_tests::count_ref` is a `spec fn`
+runtime fn counted(x: u64) → u64 { count_ref(x) }

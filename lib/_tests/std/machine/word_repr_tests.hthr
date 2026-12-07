@@ -1,0 +1,215 @@
+// Probes of word representations (lib/std/machine/word_repr.hthr): a
+// signed integer stored as a field of a `laid record` in either byte order;
+// a record of four fields packed into one `u64` by shifts and masks, its
+// round trip proved by `bv_decide`, stored as one field; a nonzero word
+// with `Option` of it in the same eight bytes, `None` at zero; and the
+// registry the representations are entered in. Tests, not library: nothing
+// imports this module.
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import tactic;
+import derive;
+import list_window;
+import omega;
+import bitvec;
+import vector;
+import bitvec_bytes;
+import sint;
+import bv_decide;
+import layout;
+import stored;
+import part;
+import laid;
+import word_repr;
+
+// ---------------------------------------------------------------------------
+// A signed integer as a field
+
+theorem i64_round(x: i64): SInt::i64_repr().from_bits(SInt::i64_repr().to_bits(x)) = x { SInt::i64_repr().roundtrip(x) }
+
+// What is put is read back, in either byte order, by `Stored`'s own law.
+theorem i64_get_put_le(bytes: List<u8>, at: Nat, x: i64, inside: at <= bytes.len()):
+    Stored::of_u64_repr_le(SInt::i64_repr()).get(Stored::of_u64_repr_le(SInt::i64_repr()).put(bytes, at, x), at) = x {
+    Stored::of_u64_repr_le(SInt::i64_repr()).get_put(bytes, at, x, inside)
+}
+
+theorem i32_get_put_be(bytes: List<u8>, at: Nat, x: i32, inside: at <= bytes.len()):
+    Stored::of_u32_repr_be(SInt::i32_repr()).get(Stored::of_u32_repr_be(SInt::i32_repr()).put(bytes, at, x), at) = x {
+    Stored::of_u32_repr_be(SInt::i32_repr()).get_put(bytes, at, x, inside)
+}
+
+// An `i64` is its word's bytes: minus two, least significant first.
+theorem minus_two_bytes(): Stored::of_u64_repr_le(SInt::i64_repr()).write(-2) = [254, 255, 255, 255, 255, 255, 255, 255] { refl }
+theorem minus_two_bytes_be(): Stored::of_u32_repr_be(SInt::i32_repr()).write(-2) = [255, 255, 255, 254] { refl }
+
+// The codec is the word's, at the word's alignment, and loses nothing.
+theorem i64_layout(): Stored::of_u64_repr_le(SInt::i64_repr()).layout = Layout(8, 3) { refl }
+theorem i16_layout(): Stored::of_u16_repr_le(SInt::i16_repr()).layout = Layout(2, 1) { refl }
+theorem i8_layout(): Stored::of_u8_repr(SInt::i8_repr()).layout = Layout(1, 0) { refl }
+theorem i64_exact(): Stored::of_word_repr_be(8, SInt::i64_repr()).Exact() { Stored::exact_of_word_repr_be(8, SInt::i64_repr(), SInt::word_repr_exact(64)) }
+
+// A record holding signed integers.
+laid(order := AsWritten, codecs := [Stored::byte(), Stored::of_u64_repr_le(SInt::i64_repr()), Stored::of_u32_repr_le(SInt::i32_repr())])
+record Account { tag: u8, balance: i64, delta: i32 }
+
+theorem account_layout(): Account::stored().layout = Layout(24, 3) { refl }
+theorem balance_offset(): Account::balance_part().offset = 8 { refl }
+theorem delta_offset(): Account::delta_part().offset = 16 { refl }
+
+theorem account_bytes(): Account::stored().write(Account(7, -1, 3))
+    = [7, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 3, 0, 0, 0, 0, 0, 0, 0] { refl }
+
+// The field's laws, with no proof written for the record.
+theorem balance_read(bytes: List<u8>, at: Nat):
+    Stored::of_u64_repr_le(SInt::i64_repr()).get(bytes, 8 + at) = Account::stored().get(bytes, at).balance {
+    Account::balance_part().reads(bytes, at)
+}
+
+theorem balance_put(bytes: List<u8>, at: Nat, x: i64, fits: 24 + at <= bytes.len()):
+    Account::stored().get(Stored::of_u64_repr_le(SInt::i64_repr()).put(bytes, 8 + at, x), at) = (Account::stored().get(bytes, at) with { balance = x }) {
+    Account::balance_part().get_put(bytes, at, x, fits)
+}
+
+// A field load is the word's load read as signed.
+theorem balance_word(bytes: List<u8>, at: Nat):
+    Account::stored().get(bytes, at).balance = (Stored::le_bytes(8).get(bytes, 8 + at)).as_signed() {
+    sym(Account::balance_part().reads(bytes, at))
+}
+
+// ---------------------------------------------------------------------------
+// Four fields in one word
+
+record EntryHeader { tag: u8, flags: u8, len: u16, hash: u32 }
+
+// The fields at bits 0, 8, 16 and 32 of the word.
+fn entry_pack(tag, flags: u8, len: u16, hash: u32) → u64 {
+    tag.zero_extend(56) | (flags.zero_extend(56) << 8) | (len.zero_extend(48) << 16) | (hash.zero_extend(32) << 32)
+}
+
+fn entry_tag(b: u64) → u8 { b.truncate(8, 56) }
+fn entry_flags(b: u64) → u8 { (b >> 8).truncate(8, 56) }
+fn entry_len(b: u64) → u16 { (b >> 16).truncate(16, 48) }
+fn entry_hash(b: u64) → u32 { (b >> 32).truncate(32, 32) }
+
+// Each field read back from the word, decided by the solver.
+theorem entry_tag_pack(tag, flags: u8, len: u16, hash: u32): entry_tag(entry_pack(tag, flags, len, hash)) = tag { by bv_decide() }
+theorem entry_flags_pack(tag, flags: u8, len: u16, hash: u32): entry_flags(entry_pack(tag, flags, len, hash)) = flags { by bv_decide() }
+theorem entry_len_pack(tag, flags: u8, len: u16, hash: u32): entry_len(entry_pack(tag, flags, len, hash)) = len { by bv_decide() }
+theorem entry_hash_pack(tag, flags: u8, len: u16, hash: u32): entry_hash(entry_pack(tag, flags, len, hash)) = hash { by bv_decide() }
+
+// Every bit is a field's: the word of the fields read is the word.
+theorem entry_pack_unpack(b: u64): entry_pack(entry_tag(b), entry_flags(b), entry_len(b), entry_hash(b)) = b { by bv_decide() }
+
+fn EntryHeader::to_bits(h: EntryHeader) → u64 { entry_pack(h.tag, h.flags, h.len, h.hash) }
+fn EntryHeader::from_bits(b: u64) → EntryHeader { EntryHeader(entry_tag(b), entry_flags(b), entry_len(b), entry_hash(b)) }
+
+theorem EntryHeader::roundtrip(h: EntryHeader): EntryHeader::from_bits(EntryHeader::to_bits(h)) = h {
+    let t = entry_tag_pack(h.tag, h.flags, h.len, h.hash);
+    let f = entry_flags_pack(h.tag, h.flags, h.len, h.hash);
+    let l = entry_len_pack(h.tag, h.flags, h.len, h.hash);
+    let x = entry_hash_pack(h.tag, h.flags, h.len, h.hash);
+    let fields: (EntryHeader(entry_tag(EntryHeader::to_bits(h)), entry_flags(EntryHeader::to_bits(h)), entry_len(EntryHeader::to_bits(h)), entry_hash(EntryHeader::to_bits(h)))
+        = EntryHeader(h.tag, h.flags, h.len, h.hash)) = rewrite(t, f, l, x, refl);
+    fields
+}
+
+fn EntryHeader::repr() → WordRepr<EntryHeader>(64) { WordRepr(EntryHeader::to_bits, EntryHeader::from_bits, EntryHeader::roundtrip) }
+
+theorem entry_exact(): EntryHeader::repr().Exact() { entry_pack_unpack }
+
+register def entry_header_word_repr: WordReprEntry = WordReprEntry::of(EntryHeader::repr(), name_of(EntryHeader), name_of(EntryHeader::repr));
+
+// The header is one aligned word of a record, and its bytes are the word's.
+laid(order := AsWritten, codecs := [Stored::of_u64_repr_be(EntryHeader::repr()), Stored::u32_be()])
+record Entry { header: EntryHeader, value: u32 }
+
+theorem entry_layout(): Entry::stored().layout = Layout(16, 3) { refl }
+theorem entry_value_offset(): Entry::value_part().offset = 8 { refl }
+
+theorem entry_bytes(): Entry::stored().write(Entry(EntryHeader(1, 2, 0x0304, 0x05060708), 9))
+    = [5, 6, 7, 8, 3, 4, 2, 1, 0, 0, 0, 9, 0, 0, 0, 0] { refl }
+
+theorem entry_header_put(bytes: List<u8>, at: Nat, h: EntryHeader, fits: 16 + at <= bytes.len()):
+    Entry::stored().get(Stored::of_u64_repr_be(EntryHeader::repr()).put(bytes, 0 + at, h), at) = (Entry::stored().get(bytes, at) with { header = h }) {
+    Entry::header_part().get_put(bytes, at, h, fits)
+}
+
+// Its bytes lose nothing: every eight bytes are some header's.
+theorem entry_header_exact(): Stored::of_word_repr_be(8, EntryHeader::repr()).Exact() {
+    Stored::exact_of_word_repr_be(8, EntryHeader::repr(), entry_exact())
+}
+
+// ---------------------------------------------------------------------------
+// A nonzero word, and `Option` of it in the same word
+
+record NonZero { value: u64, nonzero: ∥value ≠ 0∥ }
+
+fn NonZero::repr() → PackedRepr<NonZero>(64) {
+    PackedRepr(λ (b: u64) => ∥b ≠ 0∥, λ (b: u64) ok => NonZero(b, squash_join(ok)), λ (x: NonZero) => x.value, λ x => x.nonzero, λ x => refl)
+}
+
+theorem zero_outside(): ¬NonZero::repr().inv(0) {
+    λ (q: ∥(0: u64) ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: (0: u64) ≠ 0) => n(refl)))
+}
+
+fn NonZero::inv_dec(b: u64) → NonZero::repr().inv(b) ∨ ¬NonZero::repr().inv(b) {
+    match b.eq_bit_dec(0) {
+        Inl(zero) => Inr(λ (q: ∥b ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: b ≠ 0) => n(zero)))),
+        Inr(apart) => Inl(squash(apart)),
+    }
+}
+
+fn NonZero::option_repr() → PackedRepr<Option<NonZero>>(64) { NonZero::repr().option_niche(0, zero_outside()) }
+
+fn NonZero::option_word() → WordRepr<Option<NonZero>>(64) {
+    NonZero::option_repr().to_word(λ b => NonZero::repr().option_niche_dec(0, NonZero::inv_dec, b), None)
+}
+
+register def nonzero_packed_repr: PackedReprEntry = PackedReprEntry::of(NonZero::repr(), name_of(NonZero), name_of(NonZero::repr));
+register def option_nonzero_packed_repr: PackedReprEntry = PackedReprEntry::of(NonZero::option_repr(), name_of(Option), name_of(NonZero::option_repr));
+
+fn seven() → NonZero { NonZero(7, squash(by bv_decide())) }
+
+// `None` is the zero word and a value is its own word.
+theorem none_word(): NonZero::option_repr().encode(None) = 0 { refl }
+theorem some_word(): NonZero::option_repr().encode(Some(seven())) = 7 { refl }
+theorem none_back(): NonZero::option_word().from_bits(0) = None { refl }
+theorem some_back(): NonZero::option_word().from_bits(7) = Some(seven()) { refl }
+theorem option_round(o: Option<NonZero>): NonZero::option_word().from_bits(NonZero::option_word().to_bits(o)) = o { NonZero::option_word().roundtrip(o) }
+
+// The option in eight bytes, a field of a record: a link with no tag word.
+laid(order := AsWritten, codecs := [Stored::of_u64_repr_le(NonZero::option_word()), Stored::u32_le()])
+record Link { next: Option<NonZero>, count: u32 }
+
+theorem link_layout(): Link::stored().layout = Layout(16, 3) { refl }
+theorem link_none_bytes(): Link::stored().write(Link(None, 5)) = [0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0] { refl }
+theorem link_some_bytes(): Link::stored().write(Link(Some(seven()), 5)) = [7, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0] { refl }
+
+theorem link_next_put(bytes: List<u8>, at: Nat, o: Option<NonZero>, fits: 16 + at <= bytes.len()):
+    Link::stored().get(Stored::of_u64_repr_le(NonZero::option_word()).put(bytes, 0 + at, o), at) = (Link::stored().get(bytes, at) with { next = o }) {
+    Link::next_part().get_put(bytes, at, o, fits)
+}
+
+// ---------------------------------------------------------------------------
+// The registry
+
+fn word_reprs(rs: List<WordReprEntry> := registered(WordReprEntry)) → List<WordReprEntry> { rs }
+fn packed_reprs(rs: List<PackedReprEntry> := registered(PackedReprEntry)) → List<PackedReprEntry> { rs }
+
+theorem word_repr_names(): WordReprEntry::names(word_reprs()) = [
+    name_of(SInt::i16_repr), name_of(SInt::i32_repr), name_of(SInt::i64_repr), name_of(SInt::i8_repr), name_of(EntryHeader::repr),
+] { refl }
+
+theorem packed_repr_names(): PackedReprEntry::names(packed_reprs()) = [name_of(NonZero::repr), name_of(NonZero::option_repr)] { refl }
+
+// The signed integers, by their type's head, and an entry's width.
+theorem sint_reprs(): WordReprEntry::names(WordReprEntry::of_carrier(word_reprs(), name_of(SInt))) = [
+    name_of(SInt::i16_repr), name_of(SInt::i32_repr), name_of(SInt::i64_repr), name_of(SInt::i8_repr),
+] { refl }
+theorem i64_entry(): sint64_word_repr = WordReprEntry(name_of(SInt), 64, name_of(SInt::i64_repr)) { refl }

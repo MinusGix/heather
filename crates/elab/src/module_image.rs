@@ -34,8 +34,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2c";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x25";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2d";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x26";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1926,6 +1926,7 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     w.bool(decl.is_meta);
     w.bool(decl.is_evidence);
     w.bool(decl.is_interface);
+    w.bool(decl.is_spec);
     w.option(decl.elaborates.as_ref(), |w, slot| {
         w.string(&slot.family); w.string(&slot.name); put_span(w, slot.span);
     });
@@ -1955,6 +1956,7 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     let is_meta = r.bool()?;
     let is_evidence = r.bool()?;
     let is_interface = r.bool()?;
+    let is_spec = r.bool()?;
     let elaborates = r.option(|r| Ok(SlotPath {
         family: r.string()?, name: r.string()?, span: get_span(r)?,
     }))?;
@@ -1981,7 +1983,7 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     };
     let span = get_span(r)?;
     Ok(Decl {
-        kind, value, is_meta, is_evidence, is_interface, partial: None, elaborates, name, tyvars,
+        kind, value, is_meta, is_evidence, is_interface, is_spec, partial: None, elaborates, name, tyvars,
         params, result, return_view, decreases, depth, unfolding, body, span,
     })
 }
@@ -2445,6 +2447,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         self.r.bool()?;
         self.r.bool()?;
         self.r.bool()?;
+        self.r.bool()?; // `spec`
         self.opt(|w| {
             w.r.skip_string()?;
             w.r.skip_string()?;
@@ -2747,6 +2750,7 @@ fn put_class(w: &mut Writer, info: &ClassInfo) {
     w.vec(&info.valparams, put_param);
     w.vec(&info.fields, put_field_decl); w.vec(&info.ancestors, put_class_ref);
     w.vec(&info.owner, |w, owner| w.option(owner.as_ref(), |w, s| w.string(s)));
+    w.vec(&info.spec_fields, |w, s| w.string(s));
 }
 
 fn get_class(r: &mut Reader<'_>) -> Result<ClassInfo, ModuleImageDecodeError> {
@@ -2756,6 +2760,7 @@ fn get_class(r: &mut Reader<'_>) -> Result<ClassInfo, ModuleImageDecodeError> {
         valparams: r.vec(get_param)?,
         fields: r.vec(get_field_decl)?, ancestors: r.vec(get_class_ref)?,
         owner: r.vec(|r| r.option(Reader::string))?,
+        spec_fields: r.vec(Reader::string)?,
     })
 }
 
@@ -4384,6 +4389,40 @@ fn twice_zero(f: Z -> Z) -> Z { twice(Z0, f) }
             target.replay_module_delta(&decoded, &identity),
             Err(crate::ModuleReplayError::MetadataConflict(_))
         ));
+    }
+
+    /// `spec` (docs/language/spec-functions-design.md) survives the image:
+    /// a replayed module's `spec fn`, its instance member filling a class's
+    /// spec field, and the class's spec fields read as written, by name and
+    /// by the global's place (what a compiling run's gate asks).
+    #[test]
+    fn spec_flags_roundtrip_and_replay() {
+        const SRC: &str = "spec fn view(x: Nat) -> Nat { x }\n\
+                           fn plain(x: Nat) -> Nat { view(x) }\n\
+                           class Sized<A> { spec fn size(a: A) -> Nat, tag: A -> Nat }\n\
+                           record Cell { n: Nat }\n\
+                           instance Sized<Cell> { fn size(a: Cell) -> Nat { a.n } fn tag(a: Cell) -> Nat { a.n } }";
+        let mut source = Elaborator::with_prelude().expect("build prelude");
+        let prefix = source.psi().clone();
+        let identity = ModuleDependencyIdentity::new(vec![[0x5c; 32]]);
+        let delta = source.elab_module_delta("specs", SRC, identity.clone()).expect("build spec delta");
+        let bytes = delta.to_image_bytes();
+        let decoded = ModuleDelta::from_image_bytes(&bytes, prefix, ModuleImageLimits::default())
+            .expect("decode spec image");
+        assert_eq!(decoded.to_image_bytes(), bytes);
+        // The interface encoding streams declarations through the walker.
+        let _ = decoded.to_interface_bytes();
+        let mut target = Elaborator::with_prelude().expect("rebuild prelude");
+        target.replay_module_delta(&decoded, &identity).expect("replay spec image");
+        let spec_of = |name: &str| {
+            let info = target.names.global(&crate::names::qkey("specs", name)).unwrap_or_else(|| panic!("{name} is registered"));
+            target.names.spec_at(info.abs).is_some()
+        };
+        assert!(spec_of("view"));
+        assert!(!spec_of("plain"));
+        // The member filling the spec field is a `spec fn` without saying so.
+        assert!(spec_of("Cell::Sized::size"));
+        assert!(!spec_of("Cell::Sized::tag"));
     }
 
     /// A return tuple's components' views, which its lowering leaves on the

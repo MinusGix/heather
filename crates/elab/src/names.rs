@@ -790,6 +790,18 @@ impl Names {
             .is_some()
     }
 
+    /// The qualified name of the global at `abs` when it is a `spec fn`
+    /// (docs/language/spec-functions-design.md): what a compiler reaching
+    /// it computationally refuses, with [`spec_refusal`]'s message.
+    pub(crate) fn spec_at(&self, abs: u32) -> Option<&str> {
+        let qname = self.global_name_at(abs)?;
+        let decl = match split_qual(qname) {
+            Some((m, base)) => self.surface_decl_in(m, base),
+            None => self.surface_decl(qname),
+        }?;
+        decl.is_spec.then_some(qname)
+    }
+
     pub(crate) fn surface_decl(&self, name: &str) -> Option<&Decl> {
         note(name);
         self.tables
@@ -1400,4 +1412,16 @@ mod layered_tests {
 /// name, so it is no member's own base.
 fn searched_member_base(base: &str) -> String {
     format!("{base}#searched")
+}
+
+/// Why compiled code may not compute with the `spec fn` `qname`
+/// (docs/language/spec-functions-design.md §3): one wording for every
+/// compiler that refuses it.
+pub(crate) fn spec_refusal(qname: &str) -> String {
+    format!(
+        "`{qname}` is a `spec fn`: it exists for types, theorems and proof arguments, and \
+         compiled code may not compute with it. Use it only in an erased position (a type, \
+         a proof, a `∥…∥` argument), or compute with an executable function and relate the \
+         two by a theorem (docs/language/spec-functions-design.md §3)"
+    )
 }

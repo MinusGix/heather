@@ -834,6 +834,36 @@ fn reflected_word_program_is_current() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The word reflector `compile-x86` falls back to refuses a `spec fn` it
+/// would compute with, naming it (docs/language/spec-functions-design.md
+/// §3), and reflects the same function written executable.
+#[test]
+fn reflecting_a_spec_fn_is_refused() {
+    let root = showcase::repo_root();
+    let dir = scratch("reflect_spec");
+    std::fs::write(dir.join("spec_words.hthr"), "import bitvec;\nimport bool;\n\n\
+        spec fn less_ref(x: BitVec(64)) → BitVec(64) { x.sub(BitVec::ofNat(1)) }\n\
+        fn by_ref(x: BitVec(64)) → BitVec(64) { less_ref(x) }\n\
+        fn plain(x: BitVec(64)) → BitVec(64) { x.sub(BitVec::ofNat(1)) }\n").unwrap();
+    let reflect = |f: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+        cmd.current_dir(&dir).env("HEATHER_LIB_DIR", root.join("lib"))
+            .args(["reflect", "spec_words.hthr", f, "-o"]).arg(dir.join(format!("{f}_program.hthr")))
+            .arg("--cache-dir").arg(showcase::cli_check_images());
+        if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
+            cmd.arg("--accept-stale-images");
+        }
+        cmd.output().unwrap()
+    };
+    let refused = reflect("by_ref");
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "a spec callee is reflected: {err}");
+    assert!(err.contains("`spec_words::less_ref` is a `spec fn`"), "{err}");
+    let plain = reflect("plain");
+    assert!(plain.status.success(), "{}{}", String::from_utf8_lossy(&plain.stdout), String::from_utf8_lossy(&plain.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `grep -F PATTERN` against GNU's under `LC_ALL=C`: the lines written and
 /// the exit status, over lines of a two-letter alphabet, random bytes (no
 /// NUL, which GNU reads as a binary file, and a newline at least every 200

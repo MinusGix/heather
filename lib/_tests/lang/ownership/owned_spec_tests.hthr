@@ -1,0 +1,32 @@
+// `spec fn` in an `owned fn` (docs/language/spec-functions-design.md §3):
+// a spec named in an erased proof parameter costs the program nothing — the
+// reflected function takes no word for it and checks as before — while a
+// spec the body computes with is refused, naming it. Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md
+// §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+
+// The specification of a read: the element at `i`, as a `Nat`-indexed view.
+spec fn List::elem_spec(self xs: List<u64>, i: u64) → u64 { xs.nth(i.toNat()).unwrap_or(0) }
+
+// A spec in the bound: erased, so the program is the plain read.
+owned fn get_within(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len() ∧ xs.elem_spec(i) = xs.elem_spec(i)∥) → u64 {
+    xs.nth(i.toNat()).unwrap_or(0)
+}
+
+theorem get_within_checked(): owned::check_ok(get_within::schema, get_within::ir) = True { get_within::checked }
+
+// The compiled read meets its spec.
+theorem get_within_spec(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len() ∧ xs.elem_spec(i) = xs.elem_spec(i)∥):
+    get_within(xs, i, h) = xs.elem_spec(i) { refl }
+
+// Computing with the spec is refused.
+// expect-error: `owned_spec_tests::List::elem_spec` is a `spec fn`
+owned fn get_by_spec(xs: List<u64>, i: u64) → u64 { xs.elem_spec(i) }

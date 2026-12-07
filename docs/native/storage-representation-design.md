@@ -1,6 +1,6 @@
 # Unified Storage Representations and `datarepr` Retirement
 
-Status: **design settled 2026-12-06** (Minus & architecture review).
+Status: **design settled 2026-12-06** (Minus & architecture review); **Stage 1 landed 2026-12-07** (§3).
 Supersedes the automatic structural-recursion transfer half of [`docs/native/datarepr-design.md`](datarepr-design.md) and extends [`docs/native/layout-design.md`](layout-design.md) into `owned fn`.
 
 ---
@@ -88,7 +88,11 @@ Every `WordRepr<T>(w)` trivially embeds into `PackedRepr<T>(w)` (with `inv := λ
 
 ## 3. Staged Migration & Retirement Plan
 
-1. **Stage 1 — Library types & registry (`lib/std/machine/word_repr.hthr`):**
+1. **Stage 1 — Library types & registry (`lib/std/machine/word_repr.hthr`):** **landed 2026-12-07.**
+   - As built: `WordRepr`, `PackedRepr` (with `to_packed`, `decode`/`to_word` given a decision of `inv` and a fallback, and `option_niche`), byte codecs `Stored::of_word_repr_le/_be` and the aligned `Stored::of_u{8,16,32,64}_repr*`, with their `get`/`put`/`Exact` lemmas. `SInt::word_repr(n)` and `SInt::i{8,16,32,64}_repr()` are registered in `sint.hthr` beside the `datarepr` lines, which stay until Stage 2. Probes, all zero-axiom: [`lib/_tests/std/machine/word_repr_tests.hthr`](../../lib/_tests/std/machine/word_repr_tests.hthr) (`i64`/`i32` fields of a `laid record`; `EntryHeader` packed into a `u64` with its round trip and exactness by `bv_decide`; `NonZero` and `Option<NonZero>` in eight bytes, `None` at zero).
+   - **Registry entries are names, not typed values.** `WordReprEntry { carrier, width, repr: String }` (and `PackedReprEntry`), made by `WordReprEntry::of(r, name_of(Head), name_of(repr))`, which asks for the representation so an entry is made only where one of its width exists. An entry holding `carrier: Type` and the representation would live in `Type<1>`, and universes are non-cumulative, so a tactic could not `map` or `filter` a list of them. Stage 2's reader filters by `carrier` (`WordReprEntry::of_carrier`), looks `repr` up, and reads the type and width off its type `WordRepr<T>(w)`.
+   - `laid record` fix found on the way: a field whose type is applied to a closed type (`Option<NonZero>`) was refused as "size depends on the parameters"; `laid_any_open` now treats a global applied to closed arguments as closed.
+   - Original plan:
    - Define `WordRepr<T>(w)`, `PackedRepr<T>(w)`, `Stored::of_word_repr`, and the typed registry record `WordReprEntry`.
    - Register `WordRepr` instances for `SInt(8)`, `SInt(16)`, `SInt(32)`, `SInt(64)` in `lib/std/bitvec/sint.hthr`, and verify `laid record` embedding `SInt(64)` + a sample bit-packed struct proved via `bv_decide`.
 2. **Stage 2 — Wire `WordRepr` into `owned fn` (and `runtime fn` if still active):**
