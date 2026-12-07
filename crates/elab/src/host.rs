@@ -2135,6 +2135,11 @@ struct Run {
     /// A generator's run (`generate`): its root is the module's empty
     /// context, it has no goal, and it ends by publishing.
     generator: bool,
+    /// The run is a **compiling** generator's (`runtime fn`, `owned fn`;
+    /// [`COMPILING_PREFIXES`]): every definition whose body, modes or
+    /// unfolding it asks for is one its program would run, so a `spec fn`
+    /// is refused there (docs/language/spec-functions-design.md §3).
+    compiles: bool,
     /// Applications already reified, by scope and `Expr`: a tactic builds an
     /// application one argument at a time and asks for each prefix's type
     /// (`apply_slots`, `cast_holes`), so each request re-reads the prefix
@@ -2337,6 +2342,7 @@ impl Run {
             splits: Vec::new(),
             span,
             generator,
+            compiles: false,
             readings: std::collections::HashMap::new(),
             shared: std::collections::HashMap::new(),
             said: Vec::new(),
@@ -3218,7 +3224,10 @@ impl Host<'_> {
                     run.restore(mark as usize);
                     Answer::Unit
                 }
-                Request::Lookup(name) => Answer::Global(self.lookup_request(run, &name)),
+                Request::Lookup(name) => {
+                    self.compiled_artifact_gate(run, &name)?;
+                    Answer::Global(self.lookup_request(run, &name))
+                }
                 Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false))?),
                 Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true))?),
                 Request::Constructor(goal) => Answer::Split(refusable(self.constructor_request(run, goal))?),
@@ -3736,6 +3745,9 @@ impl Host<'_> {
     /// `Modes(g)`: the access mode each parameter of `g`'s table was
     /// declared with (docs/language/sequencing-surface-design.md §24).
     fn modes_request(&self, run: &mut Run, g: u64) -> Result<Vec<heather_syntax::ParamMode>, Fault> {
+        if let Some(GlobalKey::At(abs)) = run.globals.get(g as usize) {
+            self.spec_gate(run, *abs as usize)?;
+        }
         Ok(self.param_table(run, g)?.iter().map(|p| p.mode).collect())
     }
 
@@ -3746,6 +3758,42 @@ impl Host<'_> {
     /// beside the minted ones it adds (`#s`, an invariant's `__inv1_0`).
     fn param_names_request(&self, run: &mut Run, g: u64) -> Result<Vec<String>, Fault> {
         Ok(self.param_table(run, g)?.iter().map(|p| p.name.clone()).collect())
+    }
+
+    /// A compiling run's refusal of a `spec fn` (docs/language/spec-functions-design.md
+    /// §3). A compiling generator asks for a definition's body, modes or
+    /// unfolding only where its program computes with it: types and proof
+    /// arguments are dropped before any callee is read, so a `spec fn`
+    /// written there never reaches this gate. The refusal ends the run (a
+    /// protocol fault, not a refused answer the generator could read as
+    /// "not compiled yet"), so the error names the `spec fn`.
+    fn spec_gate(&self, run: &Run, abs: usize) -> Result<(), Fault> {
+        match self.names.spec_at(abs as u32) {
+            Some(qname) if run.compiles => Err(Fault::Protocol(crate::names::spec_refusal(qname))),
+            _ => Ok(()),
+        }
+    }
+
+    /// A compiling run's question whether a callee was compiled — its
+    /// `f::rt`, `f::words` or `f::ir` ([`COMPILED_ARTIFACTS`]) — asked of a
+    /// `spec fn` `f`: the answer would be "no", which the generator reads as
+    /// "an ordinary fn: compile it", the wrong advice for a spec. A compiling
+    /// generator asks it only of a call its program makes, so the run ends
+    /// here with [`crate::names::spec_refusal`] instead.
+    fn compiled_artifact_gate(&self, run: &Run, name: &str) -> Result<(), String> {
+        if !run.compiles {
+            return Ok(());
+        }
+        let Some((owner, suffix)) = name.rsplit_once("::") else { return Ok(()) };
+        if !COMPILED_ARTIFACTS.contains(&suffix) {
+            return Ok(());
+        }
+        let abs = self.names.global(owner).map(|info| info.abs as usize)
+            .or_else(|| self.key_of(owner).and_then(|key| self.global_abs(&key)));
+        match abs.and_then(|abs| self.names.spec_at(abs as u32)) {
+            Some(qname) => Err(crate::names::spec_refusal(qname)),
+            None => Ok(()),
+        }
     }
 
     /// The surface declaration and parameter table of the global `g`
@@ -3817,6 +3865,7 @@ impl Host<'_> {
         let GlobalKey::At(abs) = key else {
             return Err(Fault::Ill("a type or a kernel former has no body to read".into()));
         };
+        self.spec_gate(run, abs)?;
         let name = self.global_name_at(abs).unwrap_or_else(|| "this global".into());
         let world = self.goal_psi();
         let len = world.bindings.len();
@@ -3860,6 +3909,7 @@ impl Host<'_> {
             return Err(Fault::Ill("its head is not a global, so there is no definition to unfold".into()));
         };
         let abs = self.global_abs_of(*var).ok_or_else(|| Fault::Ill("its head is not a global this run can read".into()))?;
+        self.spec_gate(run, abs)?;
         let name = self.global_name_at(abs).unwrap_or_else(|| "this global".into());
         let world = self.goal_psi();
         let len = world.bindings.len();
@@ -6683,6 +6733,26 @@ fn discarded(t: &Rc<Term>) -> Option<Rc<Term>> {
     matches!(&**identity, Term::Var(LocalVar(0))).then(|| Rc::clone(arg))
 }
 
+/// The generators whose output is a compiled program: a `spec fn` their run
+/// computes with is refused ([`Run::compiles`]). `runtime(owned)` is
+/// `runtime`'s.
+const COMPILING_PREFIXES: &[&str] = &["runtime", "owned"];
+
+/// What a compiling generator publishes beside a function it compiled, and
+/// looks up to tell a compiled callee from an ordinary one: `runtime fn`'s
+/// `f::rt` and `f::words`, `owned fn`'s `f::ir`.
+const COMPILED_ARTIFACTS: &[&str] = &["rt", "words", "ir"];
+
+/// The name a generator's call is headed by, `runtime` in `runtime("f", …)`.
+fn generator_head(generator: &Expr) -> Option<&str> {
+    use heather_syntax::ast::ExprKind;
+    match &generator.kind {
+        ExprKind::Var(n) => Some(n),
+        ExprKind::App { head, .. } => generator_head(head),
+        _ => None,
+    }
+}
+
 fn prefix_name(generator: &Expr) -> String {
     use heather_syntax::ast::ExprKind;
     match &generator.kind {
@@ -6748,6 +6818,7 @@ impl Host<'_> {
         }
         let tree = Term::App { fun: Rc::new(head), dom_level, cod_level, dom, cod, arg: Rc::new(closed) };
         let mut run = Run::new(&cx, span, true);
+        run.compiles = generator_head(generator).is_some_and(|h| COMPILING_PREFIXES.contains(&h));
         run.issue_quoted(quoted);
         match self.speak(&world, tree, |speaker| self.drive(&mut run, speaker)) {
             Ok(Ended::Published(decls)) => {
@@ -6865,7 +6936,7 @@ impl HostMut<'_> {
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: m.value,
             elaborates: None,
             name: m.name.clone(),

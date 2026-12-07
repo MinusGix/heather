@@ -236,6 +236,12 @@ impl Program<'_> {
     /// A transparent global's body under its `arity` parameters' λs.
     fn body_of(&self, at: usize, arity: usize) -> Result<(String, Rc<Term>), SourceError> {
         let name = NameLookup(self.elaborator).global_qualified_name_at(at).ok_or_else(|| SourceError::Unsupported("a function has no qualified name".into()))?;
+        // Every function and Bool helper the program computes with is read
+        // here, so this is where a `spec fn` is kept out of it
+        // (docs/language/spec-functions-design.md §3).
+        if let Some(spec) = self.elaborator.names.spec_at(at as u32) {
+            return Err(SourceError::Unsupported(crate::names::spec_refusal(spec)));
+        }
         let (_, body) = NameLookup(self.elaborator).global_body(&name).ok_or_else(|| SourceError::Unsupported(format!("`{name}` must be transparent")))?;
         let mut term = body;
         for _ in 0..arity {

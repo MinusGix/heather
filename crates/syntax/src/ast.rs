@@ -326,6 +326,10 @@ pub struct ClassDecl {
     pub valparams: Vec<Param>,
     pub extends: Vec<ClassRef>,
     pub fields: Vec<FieldDecl>,
+    /// The fields written `spec` (`spec view: A → V`, `spec fn view(…) → V`):
+    /// specification-only methods (docs/language/spec-functions-design.md
+    /// §2). An instance's member for one is a `spec fn`.
+    pub spec_fields: Vec<String>,
     pub span: Span,
 }
 
@@ -514,6 +518,15 @@ pub struct Decl {
     /// an `unfold f;`, while a call at closed arguments still computes. Only
     /// a `fn` may carry it.
     pub is_interface: bool,
+    /// `spec fn` — a **specification-only** function
+    /// (docs/language/spec-functions-design.md): a view, projection or ghost
+    /// helper that exists for types, theorems, proof arguments and other
+    /// specs. Purely phase metadata: it changes neither kernel typing nor the
+    /// definition's unfolding, and is kept by module images so a client sees
+    /// it. A compiled entry point (`owned fn`, `runtime fn`, native `main`)
+    /// whose computational code reaches one is refused. Only a `fn` (or a
+    /// `def`) may carry it.
+    pub is_spec: bool,
     /// `partial fn f(x: A) → B` — a function that may not return
     /// (docs/language/partial-functions-design.md §4): it has type `A → Partial(B)`,
     /// and its body is a block over the carrier of its own calls, each

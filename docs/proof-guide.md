@@ -50,6 +50,12 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   `inv.Frame()` is the parent rebuilt, so a lemma about `Frame` applies to it
   and `inv.Frame().f` is `inv.f` by `refl`. `extends Frame as fr` keeps a
   nested field instead (docs/language/surface-records.md §6.4).
+- **Specification-only helpers:** mark a view, ghost helper or reference
+  implementation `spec fn` (or `spec def`; a class field `spec fn view(a: A) → V`).
+  It checks, computes and unfolds like any `fn` and may appear anywhere in
+  types, theorems and `∥…∥` arguments — including those of a `runtime fn`/`owned fn`,
+  at zero cost — but a compiled body that computes with it is refused, naming
+  the spec (docs/language/spec-functions-design.md).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
   proposition params via locals, computation, and `evidence theorem` rules;
