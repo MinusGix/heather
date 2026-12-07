@@ -159,6 +159,11 @@ Prefer these over hand-written `j` motives:
   List index goals: `by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())`
   — `arith()` proves the laws' side conditions (`k ≠ i`, `i < xs.len()`) by
   `omega` over the locals; put a composed list's length equation in a `let`.
+  A read after a write (`xs.put(i, v).nth(k)`, `xs.put_at(i, v).at(k)`, a
+  structure's `slot_at(slots.put(i, s), k)` registered with
+  `read_write_frame(name_of(slot_at), name_of(List::put), [same, other])`)
+  is one `by cs_grind()`, an undecided `k = i` split for you; so is a write's
+  delta to a count `xs.sum_map(f)` (`List::sum_map_put`, `count_eq_sum_map`).
   `by grind_split(names, hints)`: `grind_using`, then `omega`, and where both
   fail, a case split on the `match` the goal is stuck on (up to three deep);
   its failure is the decision tree, one line per case. `grind()` itself

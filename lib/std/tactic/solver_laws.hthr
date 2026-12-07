@@ -22,9 +22,29 @@ import option;
 import char;
 import string;
 
+// A select-after-store pair a `FrameRule` names (`reads`): a call of `read`
+// whose first argument is (or spells in one step to) a call of the rule's
+// trigger, the write. Its key is the read's `read_key`-th listed argument
+// (counting from zero, implicit ones left out) and the written key the
+// write's `write_key`-th: `xs.put(i, v).nth(k)`, `slot_at(slots.put(i, v), k)`.
+record FrameRead { read: String, read_key: Nat := 1, write_key: Nat := 1 }
+
 // When `trigger` appears in the goal or a local, queue `lemmas` for `grind`'s
 // E-matching (select-after-store laws, length laws, …).
-record FrameRule { trigger: String, lemmas: List<String> }
+//
+// - `reads`: the reads of the written structure the rule's `same` / `other`
+//   laws are about. Where a `Nat` key's equality with the written key is
+//   undecided, `seq_frame` splits on `k.same(i)`, so each case's law fires;
+//   where the fast closers decide it, the equation or disequation is a hint.
+// - `sums`: lemmas instantiated at each `xs'.sum_map(f)` whose list `xs'` is
+//   a call of the trigger, given `f` then the write's listed arguments, and
+//   any premise left (a bound `i < xs.len()`) proved by a local or `omega`:
+//   a write's delta to an aggregate count (`List::sum_map_update`).
+record FrameRule { trigger: String, lemmas: List<String>, reads: List<FrameRead> := [], sums: List<String> := [] }
+
+// A rule for a `(read, write)` pair: `write`'s laws, and `read` of it split
+// on its key.
+fn read_write_frame(read, write: String, lemmas: List<String>) → FrameRule { FrameRule(write, lemmas, reads := [FrameRead(read)]) }
 
 // How a `GrindRule`'s lemmas are used once its trigger appears.
 inductive RuleUse {
