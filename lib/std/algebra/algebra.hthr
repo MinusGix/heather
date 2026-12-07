@@ -132,6 +132,14 @@ class Cmp<A> {
     le_reflects: (x, y: A) → Reflects(le(x, y), le_bit(x, y)),
 }
 
+// Generic `a <= b` at any `<A: Cmp>` carrier (operator rung 2b, matching
+// `Ring::sub` for `-` in `semiring.hthr`). Concrete carriers keep their own
+// `designation <=` (rung 2 runs before rung 2b); sections with an explicit
+// `<=` constraint symbol keep rung 1.
+fn Cmp::Le<A: Cmp>(a, b: A) → Type { A.le(a, b) }
+
+designation <= at Cmp := Cmp::Le
+
 // ---------------------------------------------------------------------------
 // Instances at the library's carriers.
 //
