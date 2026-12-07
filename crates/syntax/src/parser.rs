@@ -2114,7 +2114,7 @@ impl Parser {
         let start = self.peek_span();
         self.bump(); // `class`
         let (name, _) = self.ident("class name")?;
-        let (params, kinds) = self.class_tyvar_list()?;
+        let (params, kinds, outs) = self.class_tyvar_list()?;
         // `class Monoid<A>(op: A -> A -> A)` — the index list, in the position
         // and with the grammar a `record` head already has
         // (docs/language/classes/operation-indexed-classes-design.md §2.1: there is no second
@@ -2155,7 +2155,7 @@ impl Parser {
             self.bump();
         }
         let end = self.expect(&TokKind::RBrace, "`}` (field list)")?;
-        Ok(ClassDecl { name, params, kinds, valparams, extends, fields, span: start.join(end) })
+        Ok(ClassDecl { name, params, kinds, outs, valparams, extends, fields, span: start.join(end) })
     }
 
     /// A class head's `<A, M: Type → Type>`: [`Self::tyvar_list`] plus an
@@ -2163,12 +2163,25 @@ impl Parser {
     /// kind is any type — what makes it a type constructor is the
     /// elaborator's check — so the grammar is a parameter's own
     /// `name: T`, and an unannotated name keeps meaning a type.
-    fn class_tyvar_list(&mut self) -> R<(Vec<String>, Vec<Option<Ty>>)> {
+    ///
+    /// A parameter may be marked **`out`** (`class Lookup<C, out K, out V>`,
+    /// issues/class-out-parameters.md): `out` is contextual, a marker only
+    /// when another name follows it, so a parameter *named* `out` still
+    /// parses.
+    #[allow(clippy::type_complexity)]
+    fn class_tyvar_list(&mut self) -> R<(Vec<String>, Vec<Option<Ty>>, Vec<bool>)> {
         let mut params = Vec::new();
         let mut kinds = Vec::new();
+        let mut outs = Vec::new();
         if matches!(self.peek(), TokKind::Lt) {
             self.bump();
             loop {
+                let out = self.at_kw("out")
+                    && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(TokKind::Ident(_)));
+                if out {
+                    self.bump();
+                }
+                outs.push(out);
                 params.push(self.binder_ident("type parameter name")?.0);
                 kinds.push(if matches!(self.peek(), TokKind::Colon) {
                     self.bump();
@@ -2183,7 +2196,7 @@ impl Parser {
             }
             self.expect(&TokKind::Gt, "`>` to close the type parameters")?;
         }
-        Ok((params, kinds))
+        Ok((params, kinds, outs))
     }
 
     /// `Monoid<A>` — a class applied to its arguments. The brackets are
@@ -2859,7 +2872,16 @@ impl Parser {
         // still writes it in the angle brackets (`R<Omega, Nat>(…)`): the
         // elaborator reads angle arguments past the type parameters as these
         // leading values (issues/record-universe-parameters.md).
-        let (named, kinds) = self.class_tyvar_list()?;
+        let (named, kinds, outs) = self.class_tyvar_list()?;
+        if outs.iter().any(|&o| o) {
+            return Err(ParseError {
+                msg: "`out` marks a *class* parameter determined by the others \
+                      (issues/class-out-parameters.md); a record's parameters have no \
+                      instances to determine them"
+                    .into(),
+                span: name_span,
+            });
+        }
         let mut params = Vec::new();
         let mut valparams = Vec::new();
         for (p, kind) in named.into_iter().zip(kinds) {

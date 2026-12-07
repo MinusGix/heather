@@ -12,6 +12,7 @@ use heather_syntax::{Expr, ExprKind, OpFixity, Span, Ty, TyKind};
 use super::Carrier;
 use crate::inductive::Inductive;
 use crate::{Cx, ElabError, Elaborator, ParamMeta, Sol, traits, zonked};
+use crate::app_unify::AppUnify;
 use crate::dispatch::Carriers;
 use crate::traits::Classes;
 use crate::inductive::Inductives;
@@ -237,6 +238,127 @@ impl Dictionaries<'_> {
             filled = true;
         }
         filled
+    }
+
+    /// Fill a blocked class goal's **`out` arguments**
+    /// (issues/class-out-parameters.md): once every input — every parameter
+    /// the class does not mark `out` — is solved, the goal's class selects at
+    /// most one answer, and its `out` arguments are read off that answer by
+    /// unifying the goal against its type. Scope first, as resolution orders
+    /// it (a dictionary binder of the class whose inputs are these); then the
+    /// registry, each instance's conclusion unified at the inputs alone
+    /// ([`AppUnify::conclusion_at_inputs`]). Two registry answers that differ
+    /// fill nothing: coherence keeps that from happening at a key, and a
+    /// guess would be a priority.
+    ///
+    /// Only the `out` slots are learned here; the obligation itself is still
+    /// solved by ordinary resolution at the now-closed goal, so the answer
+    /// passes the same search and kernel check every other goal does.
+    /// `true` when a slot was filled.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_out_params(
+        &self,
+        cx: &Cx,
+        callee: &str,
+        goal: Option<&Ty>,
+        params: &[ParamMeta],
+        slot_param: &[usize],
+        dom: &Type,
+        dom_level: &Level,
+        sols: &mut [Sol],
+        meta_doms: &[Type],
+        n: u32,
+        span: Span,
+    ) -> bool {
+        let Some((r, key)) = goal.and_then(|t| self.solver_class_ref(callee, t)) else {
+            return false;
+        };
+        let Some(info) = self.traits.class(&key).cloned() else {
+            return false;
+        };
+        if !info.has_outs() || r.args.len() != info.params.len() {
+            return false;
+        }
+        let Some(ind) = self.types.inductive(&key).cloned() else {
+            return false;
+        };
+        // The inputs, read off the goal as the callee wrote it: each is one of
+        // the callee's own type parameters, and this call must have solved
+        // its slot. (A written input that is not a bare parameter is not
+        // read here: the goal waits, as it did before `out` existed.)
+        for (i, a) in r.args.iter().enumerate() {
+            if !info.is_input(i) {
+                continue;
+            }
+            let TyKind::Named { name, args } = &a.kind else {
+                return false;
+            };
+            if !args.is_empty() {
+                return false;
+            }
+            let Some(pi) = params.iter().position(|p| p.name == *name) else {
+                return false;
+            };
+            let Some(slot) = slot_param.iter().position(|&s| s == pi) else {
+                return false;
+            };
+            if sols[slot].solved().is_none() {
+                return false;
+            }
+        }
+        // The goal against one candidate answer's type: the trial's slots
+        // when it closes and converts. Inputs are solved already, so what
+        // the unifier can learn here is the `out` arguments.
+        let fits = |answer: &Type, sols: &[Sol]| -> Option<Vec<Sol>> {
+            let mut trial = sols.to_vec();
+            if AppUnify(self).unify_root(cx, dom, answer, n, &mut trial, meta_doms, span) {
+                return None;
+            }
+            let got = zonked(dom, n, &trial)?;
+            self.conv_types(cx, &got, answer, dom_level).then_some(trial)
+        };
+        let changed = |trial: &[Sol], sols: &[Sol]| {
+            trial.iter().zip(sols).any(|(t, s)| t.solved().is_some() && s.solved().is_none())
+        };
+        // 1. Scope, innermost first.
+        for pos in (0..cx.names.len()).rev() {
+            let (_, ty, l) = self.local(cx, pos);
+            if l != *dom_level {
+                continue;
+            }
+            if !self.tag_of(&ty).is_some_and(|t| t.tag == ind.tag) {
+                continue;
+            }
+            if let Some(trial) = fits(&ty, sols) {
+                if !changed(&trial, sols) {
+                    return false;
+                }
+                sols.clone_from_slice(&trial);
+                return true;
+            }
+        }
+        // 2. The registry: the instances whose conclusion the inputs select.
+        let mut found: Option<(Type, Vec<Sol>)> = None;
+        for (g, _, _) in self.traits.candidates(&key, None) {
+            let Some(answer) = AppUnify(self).conclusion_against_partial(cx, &g, dom, n, sols, span) else {
+                continue;
+            };
+            let Some(trial) = fits(&answer, sols) else {
+                continue;
+            };
+            match &found {
+                None => found = Some((answer, trial)),
+                Some((prev, _)) if self.conv_types(cx, prev, &answer, dom_level) => {}
+                Some(_) => return false,
+            }
+        }
+        match found {
+            Some((_, trial)) if changed(&trial, sols) => {
+                sols.clone_from_slice(&trial);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Fill a blocked goal's **index slots** from the designation table —

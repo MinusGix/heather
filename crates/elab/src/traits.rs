@@ -48,6 +48,12 @@ pub(crate) struct ClassInfo {
     /// [`Self::valparams`]; [`Classes::kinded_class_ty`] moves a written
     /// head's argument there.
     pub kinds: Vec<Option<Ty>>,
+    /// Parallel to [`Self::params`]: the parameters written **`out`**
+    /// (`class Lookup<C, out K, out V>`, issues/class-out-parameters.md),
+    /// determined by the others as a functional dependency. Instance search
+    /// at a goal whose only unsolved arguments are `out` ones reads them off
+    /// the one instance its inputs select ([`Self::inputs`]).
+    pub outs: Vec<bool>,
     /// `class Monoid<A>(op: A -> A -> A)` — the declared **value indices**
     /// (docs/language/classes/operation-indexed-classes-design.md §3), types written in terms
     /// of `params`. Empty for an unindexed class. Their names are what a
@@ -74,6 +80,24 @@ impl ClassInfo {
     /// the expected type, as an indexed class's does.
     pub(crate) fn is_kinded(&self) -> bool {
         self.kinds.iter().any(Option::is_some)
+    }
+
+    /// Does the class mark any parameter `out`?
+    pub(crate) fn has_outs(&self) -> bool {
+        self.outs.iter().any(|&o| o)
+    }
+
+    /// Is parameter `i` an **input** — not written `out`?
+    pub(crate) fn is_input(&self, i: usize) -> bool {
+        !self.outs.get(i).copied().unwrap_or(false)
+    }
+
+    /// Is the carrier, parameter 0, the class's only input, with every
+    /// other parameter `out`? Such a class dispatches on its receiver as a
+    /// one-parameter class does (docs/language/classes/traits-receiver-dispatch-design.md
+    /// §2.1, amended for `out` parameters).
+    pub(crate) fn carrier_is_only_input(&self) -> bool {
+        self.params.len() > 1 && (1..self.params.len()).all(|i| !self.is_input(i))
     }
 }
 
@@ -1743,6 +1767,35 @@ impl ClassesMut<'_> {
                 return err(format!("duplicate type parameter `{p}`"), d.span);
             }
         }
+        // `out` parameters (issues/class-out-parameters.md). The carrier is
+        // what an instance is keyed on and what receiver dispatch reads, so it
+        // is always an input; and an `out` slot is read off an instance's
+        // conclusion by unification, which a kinded or indexed class's slots
+        // are not (their arguments sit in the record's value parameters).
+        if d.outs.iter().any(|&o| o) {
+            if d.outs.first() == Some(&true) {
+                return err(
+                    format!(
+                        "`{}`'s first parameter `{}` cannot be `out`: the carrier is what \
+                         an instance is keyed on and what determines the `out` parameters, \
+                         so it is always an input",
+                        d.name, d.params[0]
+                    ),
+                    d.span,
+                );
+            }
+            if d.kinds.iter().any(Option::is_some) || !d.valparams.is_empty() {
+                return err(
+                    format!(
+                        "`{}` takes a type constructor or a value index, and `out` parameters \
+                         are supported only on a class of plain type parameters \
+                         (issues/class-out-parameters.md)",
+                        d.name
+                    ),
+                    d.span,
+                );
+            }
+        }
         // Untagged parents flatten as before. A tagged parent is instead one
         // dictionary-valued field, which lets one class occur at distinct
         // operation fibers without collapsing either structure.
@@ -2048,6 +2101,7 @@ impl ClassesMut<'_> {
             name: d.name.clone(),
             params: d.params.clone(),
             kinds,
+            outs: if d.outs.len() == d.params.len() { d.outs.clone() } else { vec![false; d.params.len()] },
             valparams: d.valparams.clone(),
             fields,
             ancestors,
@@ -2850,6 +2904,7 @@ impl ClassesMut<'_> {
                     name: name.clone(),
                     params: cparams.clone(),
                     kinds: vec![None; cparams.len()],
+                    outs: vec![false; cparams.len()],
                     valparams,
                     extends,
                     fields: Vec::new(),

@@ -702,6 +702,84 @@ impl AppUnify<'_> {
         Some((zonked(&conclusion, n, &sols)?, class_level))
     }
 
+    /// The goal registered instance `global` answers at a **partially
+    /// known** goal: its conclusion, each leading parameter a fresh slot,
+    /// unified against `goal` — a type in the call's scratch world of `n`
+    /// slots, `sols` what is known of them — and returned when that fixes
+    /// every one of the instance's slots. The call's open slots are read
+    /// for their shape only, never assigned. What a class's **`out`
+    /// parameters** are read off at a solver goal whose inputs are known
+    /// (issues/class-out-parameters.md): the inputs fix the instance's
+    /// parameters, and the answer, closed, then teaches the call its `out`
+    /// slots. `None` when the conclusion cannot be read, clashes, or leaves
+    /// a slot open.
+    pub(crate) fn conclusion_against_partial(
+        &self,
+        cx: &Cx,
+        global: &str,
+        goal: &Type,
+        n: u32,
+        sols: &[Sol],
+        span: Span,
+    ) -> Option<Type> {
+        let GlobalInfo { abs, .. } = self.names.global(global)?;
+        let Some(GlobalBinding::Tm { ty, .. }) = self.psi.bindings.get(*abs as usize) else { return None };
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let ty = ty.apply_local(&empty);
+        let mut k = 0u32;
+        let mut t = &ty;
+        while let Type::Pi { cod, .. } = t {
+            k += 1;
+            t = cod;
+        }
+        let mut doms = Vec::with_capacity(k as usize);
+        let mut conclusion = ty.shift_global(k);
+        for slot in 0..k {
+            let Type::Pi { dom, cod, .. } = conclusion else { return None };
+            doms.push((*dom).clone());
+            let meta = Term::GlobalTm { var: GlobalVar::index(slot), subst: LocalSubst::id(&cx.gamma) };
+            conclusion = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::new(meta)));
+        }
+        let pattern = GeneratedDefs(self).unspell_ty_deep(&conclusion).unwrap_or_else(|| conclusion.clone());
+        let subject = crate::unification::partially_zonked(goal, n, sols, &cx.gamma);
+        let subject = GeneratedDefs(self).unspell_ty_deep(&subject).unwrap_or(subject);
+        let type_args = |t: &Term, e: u32| self.spine_type_args(cx, t, e, span);
+        let canonical_head = |t: &Term, e: u32| self.canonical_head(cx, t, e);
+        let respell = |t: &Type| GeneratedDefs(self).respell_ty(cx, t);
+        let constructor = |t: &Type| GeneratedDefs(self).constructor_spelling(cx, t, span);
+        let slot_view = |t: &Term| GeneratedDefs(self).slot_view(t);
+        let check = SolutionCheck::new(self, cx, &doms, k);
+        let admit = |i: usize, s: &Term, sols: &[Sol]| check.admit(i, s, sols);
+        let slot_type = |i: usize, sols: &[Sol]| doms.get(i).and_then(|t| zonked(t, k, sols));
+        let next_head = |t: &Term| self.next_head(cx, t);
+        let unfold_constant = |t: &Term| self.unfold_constant(cx, t);
+        let succ_pred = |t: &Term| self.succ_pred(t);
+        let clash = unification::Clash::default();
+        let u = unification::U {
+            gamma: &cx.gamma,
+            subject_metas: Some((n, sols)),
+            type_args: &type_args,
+            canonical_head: &canonical_head,
+            respell: &respell,
+            constructor: &constructor,
+            slot_view: &slot_view,
+            slot_type: &slot_type,
+            admit: &admit,
+            disagree: None,
+            next_head: &next_head,
+            unfold_constant: &unfold_constant,
+            succ_pred: &succ_pred,
+            guesses: Guesses::Take,
+            clash: Some(&clash),
+        };
+        let mut inner = vec![Sol::Unsolved; k as usize];
+        unify_ty_root(&u, &pattern, &subject, k, 0, &mut inner);
+        if check.settle(&mut inner) || clash.seen() {
+            return None;
+        }
+        zonked(&conclusion, k, &inner)
+    }
+
     /// [`Self::unify_root`] for a subject `d` binders past `cx`: the
     /// metavariables are scoped in `cx`, and a solution that mentions one of
     /// the `d` is not learned. The tactic host's holes, made in a scope
