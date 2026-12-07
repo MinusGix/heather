@@ -1,6 +1,11 @@
 // Composable data structure API typeclasses over `When<T, P>` and squashed
 // preconditions (docs/library/data-structures-api-design.md).
 //
+// Every parameter past the carrier `C` is `out` (issues/class-out-parameters.md):
+// the carrier determines its key, element and handle types, so a generic
+// helper infers them from `C` with no type arguments, and `c.member(…)`
+// dispatches on the carrier alone.
+//
 // Layer 0 — Orthogonal read/measurement atoms:
 //   - `Member<C, E>`: element containment `Mem(c, e) : Type` (sets, bags, heaps, sequences).
 //   - `HasKey<C, K>`: key/index domain `Has(c, k) : Type` (maps, slot maps, indexed sequences).
