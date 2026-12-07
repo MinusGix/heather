@@ -374,9 +374,11 @@ theorem BitVec::toNat_shift_left_bor(k, e: Nat, a, b: BitVec(e + k), h: b.toNat(
                 sym(BitVec::band_assoc(e + k, s, m, b))));
     let under: (s.band(m).band(b).toNat() <= s.band(m).toNat()) = BitVec::toNat_band_le_left(e + k, s.band(m), b);
     let low: (s.band(m).toNat() = 0) = BitVec::toNat_shift_left_band_low_mask(k, e, a);
-    let none: (s.band(b).toNat() = 0) = { let r = @cong(λ (w: BitVec(e + k)) => w.toNat(), s.band(b), s.band(m).band(b), regroup); omega };
-    let whole = BitVec::toNat_bor_add_band(e + k, s, b);
-    omega
+    let r = @cong(λ (w: BitVec(e + k)) => w.toNat(), s.band(b), s.band(m).band(b), regroup);
+    let at_most: (s.band(b).toNat() <= 0) =
+        j(low, λ z _ => s.band(b).toNat() <= z, j(sym(r), λ z _ => z <= s.band(m).toNat(), under));
+    let none: (s.band(b).toNat() = 0) = Nat::le_antisym(s.band(b).toNat(), 0, at_most, Nat::nonneg(s.band(b).toNat()));
+    j(none, λ z _ => s.bor(b).toNat() + z = s.toNat() + b.toNat(), BitVec::toNat_bor_add_band(e + k, s, b))
 }
 
 // The same as `bv_omega` states it beside the word: either `b` reaches
