@@ -34,8 +34,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2b";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x24";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2c";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x25";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -2743,7 +2743,8 @@ fn get_class_ref(r: &mut Reader<'_>) -> Result<ClassRef, ModuleImageDecodeError>
 
 fn put_class(w: &mut Writer, info: &ClassInfo) {
     w.string(&info.name); w.vec(&info.params, |w, s| w.string(s));
-    w.vec(&info.kinds, |w, k| w.option(k.as_ref(), put_ty)); w.vec(&info.valparams, put_param);
+    w.vec(&info.kinds, |w, k| w.option(k.as_ref(), put_ty)); w.vec(&info.outs, |w, o| w.byte(*o as u8));
+    w.vec(&info.valparams, put_param);
     w.vec(&info.fields, put_field_decl); w.vec(&info.ancestors, put_class_ref);
     w.vec(&info.owner, |w, owner| w.option(owner.as_ref(), |w, s| w.string(s)));
 }
@@ -2751,6 +2752,7 @@ fn put_class(w: &mut Writer, info: &ClassInfo) {
 fn get_class(r: &mut Reader<'_>) -> Result<ClassInfo, ModuleImageDecodeError> {
     Ok(ClassInfo {
         name: r.string()?, params: r.vec(Reader::string)?, kinds: r.vec(|r| r.option(get_ty))?,
+        outs: r.vec(|r| Ok(r.byte()? != 0))?,
         valparams: r.vec(get_param)?,
         fields: r.vec(get_field_decl)?, ancestors: r.vec(get_class_ref)?,
         owner: r.vec(|r| r.option(Reader::string))?,

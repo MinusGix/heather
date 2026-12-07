@@ -1700,6 +1700,12 @@ impl application::ImplicitApplicationElab for Elaborator {
                 || Dictionaries(self).fill_index_from_designation(
                     cx, name, written, params, slot_param, sols, meta_doms, n,
                     obligation.applied.as_ref(), span,
+                )
+                // A goal whose open arguments are its class's `out`
+                // parameters (issues/class-out-parameters.md).
+                || Dictionaries(self).fill_out_params(
+                    cx, name, written, params, slot_param, &obligation.dom, &obligation.dom_level, sols,
+                    meta_doms, n, span,
                 );
             return Ok(if changed {
                 application::ObligationProgress::Unblocked

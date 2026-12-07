@@ -311,6 +311,12 @@ pub struct ClassDecl {
     /// value parameter; the written head `Bind<Option>` is still spelled in
     /// the angle brackets.
     pub kinds: Vec<Option<Ty>>,
+    /// Parallel to [`Self::params`]: is the parameter written **`out`**
+    /// (`class Lookup<C, out K, out V>`, issues/class-out-parameters.md)? An
+    /// `out` parameter is determined by the others — instance search runs
+    /// once every non-`out` parameter is known and reads the `out` ones off
+    /// the instance it finds. All `false` for a class written without one.
+    pub outs: Vec<bool>,
     /// `class Monoid<A>(op: A -> A -> A)` — the class's **value indices**
     /// (docs/language/classes/operation-indexed-classes-design.md §3). The same
     /// [`InductiveDecl::valparams`] a `record` head takes, and lowered by the

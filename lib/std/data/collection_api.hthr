@@ -1,6 +1,11 @@
 // Composable data structure API typeclasses over `When<T, P>` and squashed
 // preconditions (docs/library/data-structures-api-design.md).
 //
+// Every parameter past the carrier `C` is `out` (issues/class-out-parameters.md):
+// the carrier determines its key, element and handle types, so a generic
+// helper infers them from `C` with no type arguments, and `c.member(…)`
+// dispatches on the carrier alone.
+//
 // Layer 0 — Orthogonal read/measurement atoms:
 //   - `Member<C, E>`: element containment `Mem(c, e) : Type` (sets, bags, heaps, sequences).
 //   - `HasKey<C, K>`: key/index domain `Has(c, k) : Type` (maps, slot maps, indexed sequences).
@@ -43,12 +48,12 @@ import solver_laws;
 // Layer 0: Read-only core classes
 
 // Element containment (sets, bags, heaps, sequences).
-class Member<C, E> {
+class Member<C, out E> {
     Mem: C → E → Type,
 }
 
 // Key/index domain (maps, slot maps, indexed sequences).
-class HasKey<C, K> {
+class HasKey<C, out K> {
     Has: C → K → Type,
 }
 
@@ -66,11 +71,11 @@ class Cap<C> extends Len<C> {
     len_le_cap: (c: C) → len(c) <= cap(c),
 }
 
-class Lookup<C, K, V> extends HasKey<C, K> {
+class Lookup<C, out K, out V> extends HasKey<C, K> {
     at: (c: C) → (k: K) → When<V, Has(c, k)>,
 }
 
-class SeqRead<C, V> extends Len<C> {
+class SeqRead<C, out V> extends Len<C> {
     seq_at: (c: C) → (i: Nat) → ∥i < len(c)∥ → V,
 }
 
@@ -92,7 +97,7 @@ class Clear<C> extends Emptiness<C> {
     clear_is_empty: (c: C) → IsEmpty(clear(c)),
 }
 
-class MapSet<C, K, V> extends Lookup<C, K, V> {
+class MapSet<C, out K, out V> extends Lookup<C, K, V> {
     set: C → K → V → C,
     has_set_same: (m: C) → (k: K) → (v: V) → Has(set(m, k, v), k),
     has_set_other: (m: C) → (k, k2: K) → (v: V) → k2 ≠ k → (Has(set(m, k, v), k2) ↔ Has(m, k2)),
@@ -103,7 +108,7 @@ class MapSet<C, K, V> extends Lookup<C, K, V> {
         at(set(m, k, v), k2).val(holds := h1) = at(m, k2).val(holds := h2),
 }
 
-class MapSetBounded<C, K, V> extends Lookup<C, K, V>, Cap<C> {
+class MapSetBounded<C, out K, out V> extends Lookup<C, K, V>, Cap<C> {
     set: (m: C) → (k: K) → (v: V) → ∥Has(m, k) ∨ len(m) < cap(m)∥ → C,
     has_set_same: (m: C) → (k: K) → (v: V) → (room: ∥Has(m, k) ∨ len(m) < cap(m)∥) →
         Has(set(m, k, v, room), k),
@@ -123,7 +128,7 @@ class MapSetBounded<C, K, V> extends Lookup<C, K, V>, Cap<C> {
         Has(m, k) → len(set(m, k, v, room)) = len(m),
 }
 
-class MapRemove<C, K, V> extends Lookup<C, K, V> {
+class MapRemove<C, out K, out V> extends Lookup<C, K, V> {
     remove: C → K → C,
     not_has_remove_same: (m: C) → (k: K) → ¬Has(remove(m, k), k),
     has_remove_other: (m: C) → (k, k2: K) → k2 ≠ k → (Has(remove(m, k), k2) ↔ Has(m, k2)),
@@ -133,10 +138,10 @@ class MapRemove<C, K, V> extends Lookup<C, K, V> {
 }
 
 // Combined dynamic map bundle (`Lookup` and `HasKey` shared once by diamond flattening).
-class Map<C, K, V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C> {}
+class Map<C, out K, out V> extends MapSet<C, K, V>, MapRemove<C, K, V>, HasEmpty<C> {}
 
 // Element-set mutation (sets have `Member`, not separate lookup keys).
-class SetInsertBounded<C, E> extends Member<C, E>, Cap<C> {
+class SetInsertBounded<C, out E> extends Member<C, E>, Cap<C> {
     insert: (s: C) → (e: E) → ∥Mem(s, e) ∨ len(s) < cap(s)∥ → C,
     mem_insert_same: (s: C) → (e: E) → (room: ∥Mem(s, e) ∨ len(s) < cap(s)∥) →
         Mem(insert(s, e, room), e),
@@ -150,13 +155,13 @@ class SetInsertBounded<C, E> extends Member<C, E>, Cap<C> {
         Mem(s, e) → len(insert(s, e, room)) = len(s),
 }
 
-class SetRemove<C, E> extends Member<C, E> {
+class SetRemove<C, out E> extends Member<C, E> {
     remove: C → E → C,
     not_mem_remove_same: (s: C) → (e: E) → ¬Mem(remove(s, e), e),
     mem_remove_other: (s: C) → (e, e2: E) → e2 ≠ e → (Mem(remove(s, e), e2) ↔ Mem(s, e2)),
 }
 
-class SeqPush<C, V> extends SeqRead<C, V> {
+class SeqPush<C, out V> extends SeqRead<C, V> {
     push: C → V → C,
     len_push: (c: C) → (v: V) → len(push(c, v)) = len(c) + 1,
     at_push_last: (c: C) → (v: V) → (h: ∥len(c) < len(push(c, v))∥) →
@@ -165,7 +170,7 @@ class SeqPush<C, V> extends SeqRead<C, V> {
         seq_at(push(c, v), i, h1) = seq_at(c, i, h2),
 }
 
-class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> {
+class SeqPushBounded<C, out V> extends SeqRead<C, V>, Cap<C> {
     push: (c: C) → (v: V) → ∥len(c) < cap(c)∥ → C,
     len_push: (c: C) → (v: V) → (room: ∥len(c) < cap(c)∥) →
         len(push(c, v, room)) = len(c) + 1,
@@ -179,7 +184,7 @@ class SeqPushBounded<C, V> extends SeqRead<C, V>, Cap<C> {
         seq_at(push(c, v, room), i, h1) = seq_at(c, i, h2),
 }
 
-class SeqPut<C, V> extends SeqRead<C, V> {
+class SeqPut<C, out V> extends SeqRead<C, V> {
     put: (c: C) → (i: Nat) → (v: V) → ∥i < len(c)∥ → C,
     len_put: (c: C) → (i: Nat) → (v: V) → (inside: ∥i < len(c)∥) →
         len(put(c, i, v, inside)) = len(c),
@@ -193,7 +198,7 @@ class SeqPut<C, V> extends SeqRead<C, V> {
 
 // FIFO front-popping sequence (RingBuffer, List, Deque):
 // captures logical index shift `at(pop_front(c), i) = at(c, i + 1)`.
-class QueuePop<C, V> extends SeqRead<C, V> {
+class QueuePop<C, out V> extends SeqRead<C, V> {
     pop_front: (c: C) → ∥0 < len(c)∥ → C,
     len_pop_front: (c: C) → (ne: ∥0 < len(c)∥) → len(pop_front(c, ne)) + 1 = len(c),
     at_pop_front: (c: C) → (ne: ∥0 < len(c)∥) → (i: Nat) →
@@ -209,7 +214,7 @@ fn queue_front<C, V>(c: C, R: SeqRead<C, V> := infer, ne: ∥0 < R.len(c)∥ := 
 // Container-minted stable handles (SlotMap, Slab, Arena, EGraph):
 // `alloc` mints a fresh handle `h` not previously present and preserves every
 // previously valid handle and its stored value (`HandleStable`).
-class HandleAlloc<C, H, V> extends Lookup<C, H, V> {
+class HandleAlloc<C, out H, out V> extends Lookup<C, H, V> {
     alloc: C → V → Pair<C, H>,
     has_alloc_fresh: (c: C) → (v: V) → Has(alloc(c, v).fst, alloc(c, v).snd),
     not_has_alloc_before: (c: C) → (v: V) → ¬Has(c, alloc(c, v).snd),
@@ -239,7 +244,7 @@ theorem HandleAlloc::alloc_two_first<C, H, V>(c: C, v1, v2: V, A: HandleAlloc<C,
 }
 
 // Sorted / ordered sequence with binary-search `lower_bound` (SortedVec, Eytzinger).
-class OrderedSeq<C, E> extends SeqRead<C, E> {
+class OrderedSeq<C, out E> extends SeqRead<C, E> {
     Le: E → E → Type,
     Lt: E → E → Type,
     lower_bound: C → E → Nat,
@@ -251,7 +256,7 @@ class OrderedSeq<C, E> extends SeqRead<C, E> {
 }
 
 // Keyless min-priority queue (MinHeap / BinaryHeap): NO `HasKey` / `Lookup`.
-class MinQueue<C, E> extends Member<C, E>, Len<C> {
+class MinQueue<C, out E> extends Member<C, E>, Len<C> {
     Le: E → E → Type,
     peek_min: (c: C) → ∥0 < len(c)∥ → E,
     push: C → E → C,

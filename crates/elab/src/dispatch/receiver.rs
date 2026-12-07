@@ -54,6 +54,115 @@ impl std::ops::Deref for Receivers<'_> {
 }
 
 impl Receivers<'_> {
+    /// The hits of a multi-parameter class `key` at a receiver of type
+    /// `rty`: the receiver fixes the first argument, and what answers at it
+    /// fixes the rest, as a functional dependency would
+    /// (docs/language/classes/traits-receiver-dispatch-design.md §2.1). Scope first, as
+    /// layer 2 orders it — a `requires` binder of the class at the receiver,
+    /// or any binder in scope of the class whose first argument is it — then
+    /// each registered instance whose conclusion meets the partial goal
+    /// `C<recv, ?, …>` and fixes every one of its own parameters by that
+    /// ([`AppUnify::conclusion_against_partial`]).
+    #[allow(clippy::too_many_arguments)]
+    fn multi_hits(
+        &self,
+        cx: &Cx,
+        key: &str,
+        info: &traits::ClassInfo,
+        rty: &Type,
+        rlvl: &heather_kernel::level::Level,
+        carrier: &str,
+        span: Span,
+        hits: &mut Vec<(Rc<Inductive>, Type, Term, String, Upcast)>,
+        tried: &mut Vec<String>,
+        trace: &mut Vec<resolve::TraceLine>,
+    ) {
+        let Some(ind) = self.types.inductive(key).cloned() else {
+            return;
+        };
+        // Scope first, as layer 2 orders it: a dictionary binder of this
+        // class whose first argument is the receiver's type is complete.
+        for d in cx.dicts.iter_inner() {
+            if self.key_of(&d.class).as_deref() != Some(key) {
+                continue;
+            }
+            let Ok((dc, dlvl)) = self.elab_ty(cx, &d.carrier) else {
+                continue;
+            };
+            if dlvl != *rlvl || !self.conv_types(cx, &dc, rty, rlvl) {
+                continue;
+            }
+            let Ok((dict, goal, _)) = self.resolve_reading(cx, &d.name, span) else {
+                continue;
+            };
+            let display = self.display_type(cx, &goal);
+            tried.push(display.clone());
+            hits.push((ind.clone(), goal, dict, display, None));
+            return;
+        }
+        let mut args = vec![Some((rty.clone(), rlvl.clone()))];
+        args.resize(info.params.len(), None);
+        let Some((partial, m, glvl)) = Dictionaries(self).partial_class_goal(cx, &ind, &args, span) else {
+            tried.push(format!("{}<{carrier}, …>", info.name));
+            return;
+        };
+        // Then any binder of the class at this receiver — an `:= infer`
+        // parameter is one, and is no `requires` binder.
+        for pos in (0..cx.names.len()).rev() {
+            let (t, ty, l) = self.local(cx, pos);
+            if l != glvl || !self.tag_of(&ty).is_some_and(|t| t.tag == ind.tag) {
+                continue;
+            }
+            let mut sols = vec![crate::Sol::Unsolved; m as usize];
+            if AppUnify(self).unify_root(cx, &partial, &ty, m, &mut sols, &[], span) {
+                continue;
+            }
+            let Some(goal) = crate::zonked(&partial, m, &sols) else {
+                continue;
+            };
+            if !self.conv_types(cx, &goal, &ty, &glvl) {
+                continue;
+            }
+            let display = self.display_type(cx, &ty);
+            tried.push(display.clone());
+            hits.push((ind.clone(), ty, t, display, None));
+            return;
+        }
+        let unsolved = vec![crate::Sol::Unsolved; m as usize];
+        let mut goals: Vec<Type> = Vec::new();
+        for (g, _, _) in self.traits.candidates(key, None) {
+            let Some(goal) = AppUnify(self).conclusion_against_partial(cx, &g, &partial, m, &unsolved, span) else {
+                continue;
+            };
+            // The answer must *be* the receiver's goal: the partial goal,
+            // its open arguments taken from the answer, converts to it.
+            let mut sols = unsolved.clone();
+            if AppUnify(self).unify_root(cx, &partial, &goal, m, &mut sols, &[], span) {
+                continue;
+            }
+            if !crate::zonked(&partial, m, &sols).is_some_and(|p| self.conv_types(cx, &p, &goal, &glvl)) {
+                continue;
+            }
+            if !goals.contains(&goal) {
+                goals.push(goal);
+            }
+        }
+        if goals.is_empty() {
+            tried.push(format!("{}<{carrier}, …>", info.name));
+            return;
+        }
+        for goal in goals {
+            let display = self.display_type(cx, &goal);
+            tried.push(display.clone());
+            let mut tr = Vec::new();
+            let mut up = None;
+            match Resolution(self).resolve_goal_from(cx, &goal, &glvl, &display, None, span, &mut tr, &mut up) {
+                Some(t) => hits.push((ind.clone(), goal, t, display, up)),
+                None => trace.extend(tr),
+            }
+        }
+    }
+
     /// `x.op(y)` where `op` is a class member and `x`'s type is a carrier with
     /// an instance (docs/language/classes/traits-receiver-dispatch-design.md).
     ///
@@ -114,14 +223,32 @@ impl Receivers<'_> {
             .collect();
         // Multi-parameter classes (`Lookup<C, K, V>`): the receiver fixes the
         // first argument, and the instance found at it fixes the rest
-        // ([`AppUnify::conclusion_at_first`]). Kinded and indexed classes keep
-        // the refusal below: their remaining slots are not read off a head.
-        let multi: Vec<(String, Rc<traits::ClassInfo>)> = with_field
+        // ([`Self::multi_hits`]). Kinded and indexed classes keep the refusal
+        // below: their remaining slots are not read off a head.
+        //
+        // A class whose **only input** is the carrier — every other parameter
+        // written `out` (issues/class-out-parameters.md) — is a candidate
+        // beside the one-parameter classes: the carrier determines the rest
+        // by declaration, so two classes declaring the member at one carrier
+        // are §4 rule 3's ambiguity, not a first hit. It still yields to a
+        // reading that is no class's (a type-owned member, a bare name): the
+        // instances such classes collect are mostly built from those very
+        // members, under `requires` binders rule 2's coincidence cannot see
+        // through, so racing would turn every `m.Has(k)` on an `AssocMap`
+        // into an error without changing one meaning. One without `out`
+        // markers is the reading of last resort below.
+        let multi_shape = |i: &traits::ClassInfo| i.params.len() > 1 && i.valparams.is_empty() && !i.is_kinded();
+        let determined: Vec<(String, Rc<traits::ClassInfo>)> = with_field
             .iter()
-            .filter(|(_, i)| i.params.len() > 1 && i.valparams.is_empty() && !i.is_kinded())
+            .filter(|(_, i)| multi_shape(i) && i.carrier_is_only_input())
             .cloned()
             .collect();
-        if cands.is_empty() && multi.is_empty() {
+        let multi: Vec<(String, Rc<traits::ClassInfo>)> = with_field
+            .iter()
+            .filter(|(_, i)| multi_shape(i) && !i.carrier_is_only_input())
+            .cloned()
+            .collect();
+        if cands.is_empty() && determined.is_empty() && multi.is_empty() {
             // A multi-parameter class is refused *by name* rather than
             // mis-dispatched (§2.1): the receiver fixes the carrier and
             // nothing fixes the rest, and a goal with a meta in it is what
@@ -188,65 +315,21 @@ impl Receivers<'_> {
                 None => trace.extend(tr),
             }
         }
-        // A multi-parameter class member is the reading of last resort: a
-        // call with another reading (`List::has`, `AssocMap::Has`, which the
-        // class's instance at that type is usually built from) takes that,
-        // and a one-parameter class that answered is not raced either.
+        let determined: &[(String, Rc<traits::ClassInfo>)] = if other.is_none() { &determined } else { &[] };
+        for (key, info) in determined {
+            self.multi_hits(cx, key, info, &rty, &rlvl, &carrier, span, &mut hits, &mut tried, &mut trace);
+        }
+        // A multi-parameter class member with no `out` markers is the reading
+        // of last resort: a call with another reading (`List::has`,
+        // `AssocMap::Has`, which the class's instance at that type is usually
+        // built from) takes that, and a class that answered is not raced
+        // either.
         let multi: &[(String, Rc<traits::ClassInfo>)] = if other.is_none() && hits.is_empty() { &multi } else { &[] };
-        if cands.is_empty() && multi.is_empty() {
+        if cands.is_empty() && determined.is_empty() && multi.is_empty() {
             return Ok(None);
         }
         for (key, info) in multi {
-            let Some(ind) = self.types.inductive(key).cloned() else {
-                continue;
-            };
-            // Scope first, as layer 2 orders it: a dictionary binder of this
-            // class whose first argument is the receiver's type is complete.
-            let mut scoped = false;
-            for d in cx.dicts.iter_inner() {
-                if self.key_of(&d.class).as_deref() != Some(key.as_str()) {
-                    continue;
-                }
-                let Ok((dc, dlvl)) = self.elab_ty(cx, &d.carrier) else {
-                    continue;
-                };
-                if dlvl != rlvl || !self.conv_types(cx, &dc, &rty, &rlvl) {
-                    continue;
-                }
-                let Ok((dict, goal, _)) = self.resolve_reading(cx, &d.name, span) else {
-                    continue;
-                };
-                let display = self.display_type(cx, &goal);
-                tried.push(display.clone());
-                hits.push((ind.clone(), goal, dict, display, None));
-                scoped = true;
-                break;
-            }
-            if scoped {
-                continue;
-            }
-            let mut goals: Vec<(Type, heather_kernel::level::Level)> = Vec::new();
-            for (g, _, _) in self.traits.candidates(key, None) {
-                if let Some(goal) = AppUnify(self).conclusion_at_first(cx, &g, &ind, &rty, &rlvl, span)
-                    && !goals.contains(&goal)
-                {
-                    goals.push(goal);
-                }
-            }
-            if goals.is_empty() {
-                tried.push(format!("{}<{carrier}, …>", info.name));
-                continue;
-            }
-            for (goal, glvl) in goals {
-                let display = self.display_type(cx, &goal);
-                tried.push(display.clone());
-                let mut tr = Vec::new();
-                let mut up = None;
-                match Resolution(self).resolve_goal_from(cx, &goal, &glvl, &display, None, span, &mut tr, &mut up) {
-                    Some(t) => hits.push((ind.clone(), goal, t, display, up)),
-                    None => trace.extend(tr),
-                }
-            }
+            self.multi_hits(cx, key, info, &rty, &rlvl, &carrier, span, &mut hits, &mut tried, &mut trace);
         }
         if hits.len() > 1 {
             let list = hits

@@ -173,6 +173,23 @@ Termination is unchanged: the obligation list is fixed after step 1, each pass
 moves at least one slot out of `Withheld` or stops, and resolution never
 writes `sols`.
 
+> **Amended 2026-12-06: `out` parameters** (`issues/class-out-parameters.md`).
+> A class parameter written `out` (`class Lookup<C, out K, out V>`) is not an
+> input, so step 3's "input positions meta-free" is weaker than `zonked(dom)`
+> for such a class. A goal blocked only on its `out` arguments — every input
+> the callee wrote as one of its own type parameters, that parameter's slot
+> solved — first **learns** them (`Dictionaries::fill_out_params`): a binder
+> in scope of the class whose type the goal unifies with, else the one
+> registered instance whose conclusion meets the partially known goal
+> (`AppUnify::conclusion_against_partial`, the unifier's partial-subject mode:
+> the call's open slots are read for shape and never assigned) and fixes every
+> one of its own parameters. That answer, closed, is unified back into the
+> call's scratch world, which solves the `out` slots; the obligation then
+> fires as any other, so the dictionary still comes from the ordinary search
+> and its kernel check — the learning step proposes types, never a term. Two
+> registry answers that differ learn nothing (coherence, §5, keeps that from
+> happening at a key). Classes with no `out` marker are untouched.
+
 ### 4.4 Every proposal is kernel-checked at its goal
 
 `elab_check` is not a conversion check — the kernel is the gate, at the
@@ -207,6 +224,20 @@ refusal is *coarser* than unification, never laxer, so nothing overlapping
 slips through. The agreement-proof escape (record §6.2, §4) is not built: it
 needs a second registered value at one key, which the layer-1 name scheme has
 no room for. Residue, §10.
+
+> **Amended 2026-12-06: `out` parameters.** The carrier is always an input
+> (`elab_class` refuses `out` on the first parameter) and the key is its head,
+> so two instances of one class at one input are the key's duplicate — the
+> refusal now also names the functional dependency. Two checks are new
+> (`Classes::check_out_coherence`): **coverage** — an instance type parameter
+> an `out` argument mentions must occur in an input argument
+> (`instance<A, K> Get<Box<A>, K, A>` is refused) — and **agreement through
+> `extends`** — an ancestor with `out` parameters already answered at this
+> carrier must be answered at the `out` arguments this instance implies for
+> it, or `Get<Box<A>, ?, ?>` would have one answer by its own instance and
+> another by upcast. The coverage check is the strict (Haskell 98) one;
+> determination through a `requires` binder's own `out` parameters is not
+> followed (§10).
 
 ## 6. Termination: structural decrease at the declaration
 
@@ -418,14 +449,17 @@ infer`, where no such adjacency exists.
 
 ## 10. Residue, with owners
 
-- **Modes (`out`-annotated class parameters)** — `issues/traits.md`, layer
-  2.1. Cut, with evidence rather than for time: the construction route builds
-  a candidate by checking it against a **fully zonked** goal, and an output
-  position that is still a meta has no such goal to be checked against.
-  Making outputs real means unifying the candidate's *result* type back into
-  the caller's scratch world — a nested resolution world plus a learn-only
-  unification across it — which is a slice of its own. Nothing is shipped in
-  the meantime: no syntax that does nothing.
+- **Modes (`out`-annotated class parameters)** — built 2026-12-06
+  (`issues/class-out-parameters.md`, §4 and §5 amendments). The construction
+  route still checks against a fully zonked goal: what the cut asked for, a
+  learn-only unification of an instance's result type back into the caller's
+  scratch world, is the step that closes the goal first. Not built: the
+  liberal coverage condition (an `out` argument determined through a
+  `requires` binder's own `out` parameters), reading an input written as
+  anything but a bare type parameter of the callee (`Lookup<List<A>, ?, ?>`
+  still waits), an upcast answer to a blocked goal (a `MapSet<C, K, V>` binder
+  in scope does not teach `Lookup<C, ?, ?>` its outputs), and `out` on a
+  kinded or indexed class.
 - **The agreement-proof escape for overlap** (§5) — `issues/traits.md`. Needs
   two values at one key, which the layer-1 name scheme cannot hold.
 - **Content-addressed derived names** (§9.2) — needs a total structural
