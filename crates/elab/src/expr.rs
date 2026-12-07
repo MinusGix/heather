@@ -164,6 +164,14 @@ pub(crate) trait EqualityCheckingElab: ExpectedTypeElab {
         level: &Level,
     ) -> bool;
 
+    /// Close a reflexive relation goal `R(a, b)` where `a` and `b` convert,
+    /// using `Reflexive::rel_refl` / `Equivalence::rel_refl`. Returns `None`
+    /// when `expected` is not a reflexive relation goal or `Reflexive` does
+    /// not resolve.
+    fn close_reflexive_relation(&self, _cx: &Cx, _expected: &Type, _span: Span) -> Option<Term> {
+        None
+    }
+
     /// Record — never raise — that a written `refl` stands at a goal whose two
     /// sides do not convert (`issues/elab-refl-accepts-match-eta-kernel-rejects.md`).
     ///
@@ -707,6 +715,8 @@ impl<'a> ExprElab<'a> {
                     // conversion check just above reads the structural `ty`.
                     let ty = elab.emit_ty(cx, &ty, 0).map_or(ty, Rc::new);
                     Ok(Term::Refl { level, ty, tm: lhs })
+                } else if let Some(proof) = elab.close_reflexive_relation(cx, expected, e.span) {
+                    Ok(proof)
                 } else {
                     self.goals
                         .written_hole(cx, None, hint, expected.clone(), level.clone(), e.span)

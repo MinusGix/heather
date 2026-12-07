@@ -193,68 +193,80 @@ impl Members<'_> {
         // inferred from it — insertion is name-directed and indifferent to
         // explicit-argument order, which is why the old receiver-last rule
         // was never doing the work its comment claimed.
-        // Which name the call is to: the bare one, or a member of the
-        // receiver's own type (issues/type-owned-members-receiver-slice.md).
-        // The `member_bases` test comes first for the same reason the record
-        // one does — no receiver is inferred for a name nobody attaches.
-        let head = self.member_head(cx, recv, name, !tyargs.is_empty(), span)?;
-        let member_selected = head != name;
-        let (head, vector_map) = if head == name && !self.shadowed(cx, name) {
-            self.imported_receiver_head(cx, recv, name, span)?
+        // Inside a `record` or `class` field telescope, a dot-call `x.f(…)`
+        // whose `f` is an earlier field of the enclosing record/class taking
+        // `x`'s type resolves directly to that field binder rather than racing
+        // type-owned members or registered class instances at concrete
+        // instantiations (issues/class-body-receiver-dispatch.md).
+        let own_record_field =
+            tyargs.is_empty() && self.record_field_takes(cx, name, recv, span);
+        let (head, member_selected, vector_map) = if own_record_field {
+            (name.to_string(), false, false)
         } else {
-            (head, false)
+            // Which name the call is to: the bare one, or a member of the
+            // receiver's own type (issues/type-owned-members-receiver-slice.md).
+            // The `member_bases` test comes first for the same reason the record
+            // one does — no receiver is inferred for a name nobody attaches.
+            let head = self.member_head(cx, recv, name, !tyargs.is_empty(), span)?;
+            let member_selected = head != name;
+            let (head, vector_map) = if head == name && !self.shadowed(cx, name) {
+                self.imported_receiver_head(cx, recv, name, span)?
+            } else {
+                (head, false)
+            };
+            // Receiver dispatch through an instance
+            // (docs/language/classes/traits-receiver-dispatch-design.md §3). Last, so nothing that
+            // resolved before this round can be reinterpreted by it: a class
+            // member is only reached when the receiver's own type has no such
+            // field and its namespace has no such member.
+            //
+            // `other` is what a *successful* dispatch would be racing (§4 rule 2)
+            // and what a *failed* one falls back to (rule 5). The builtin list is
+            // there because `map`/`fold`/… are Rust rather than declarations, so
+            // `shadowed` cannot see them.
+            //
+            // The first two kinds also carry the **callee** they desugar to: if it
+            // resolves to a global, a dispatch whose field *is* that global is the
+            // same reading rather than a rival
+            // (issues/receiver-dispatch-coinciding-readings.md). A builtin never
+            // carries one — it is Rust, not a declaration — and neither does a
+            // call with written type arguments, which the class reading would
+            // drop and the desugaring would apply.
+            let callee = |c: &str| tyargs.is_empty().then(|| c.to_string());
+            let other: Option<OtherReading> = if head != name {
+                Some(OtherReading {
+                    desc: format!("`{head}`, selected using the receiver's type"),
+                    fix: format!("`{head}(…)`"),
+                    callee: callee(&head),
+                    ambient: None,
+                })
+            } else if self.shadowed(cx, name) || self.ctor_of(name).is_some() {
+                Some(OtherReading {
+                    desc: format!("`{name}`, a name in scope on its own"),
+                    fix: format!("the bare call `{name}(…)` with the receiver as an argument"),
+                    callee: callee(name),
+                    // A constructor is the bare reading unless a local or alias
+                    // shadows it, and a constructor is never discarded.
+                    ambient: (cx.names.iter_inner().any(|n| n == name)
+                        || cx.aliases.iter_inner().any(|a| a.name == *name)
+                        || self.ctor_of(name).is_none())
+                    .then(|| name.to_string()),
+                })
+            } else if BUILTIN_METHODS.contains(&name) {
+                Some(OtherReading {
+                    desc: format!("`{name}`, a built-in method"),
+                    fix: format!("the bare call `{name}(…)`"),
+                    callee: None,
+                    ambient: None,
+                })
+            } else {
+                None
+            };
+            if let Some(d) = Receivers(self).class_dispatch(cx, recv, name, other, args, span)? {
+                return Ok(d);
+            }
+            (head, member_selected, vector_map)
         };
-        // Receiver dispatch through an instance
-        // (docs/language/classes/traits-receiver-dispatch-design.md §3). Last, so nothing that
-        // resolved before this round can be reinterpreted by it: a class
-        // member is only reached when the receiver's own type has no such
-        // field and its namespace has no such member.
-        //
-        // `other` is what a *successful* dispatch would be racing (§4 rule 2)
-        // and what a *failed* one falls back to (rule 5). The builtin list is
-        // there because `map`/`fold`/… are Rust rather than declarations, so
-        // `shadowed` cannot see them.
-        //
-        // The first two kinds also carry the **callee** they desugar to: if it
-        // resolves to a global, a dispatch whose field *is* that global is the
-        // same reading rather than a rival
-        // (issues/receiver-dispatch-coinciding-readings.md). A builtin never
-        // carries one — it is Rust, not a declaration — and neither does a
-        // call with written type arguments, which the class reading would
-        // drop and the desugaring would apply.
-        let callee = |c: &str| tyargs.is_empty().then(|| c.to_string());
-        let other: Option<OtherReading> = if head != name {
-            Some(OtherReading {
-                desc: format!("`{head}`, selected using the receiver's type"),
-                fix: format!("`{head}(…)`"),
-                callee: callee(&head),
-                ambient: None,
-            })
-        } else if self.shadowed(cx, name) || self.ctor_of(name).is_some() {
-            Some(OtherReading {
-                desc: format!("`{name}`, a name in scope on its own"),
-                fix: format!("the bare call `{name}(…)` with the receiver as an argument"),
-                callee: callee(name),
-                // A constructor is the bare reading unless a local or alias
-                // shadows it, and a constructor is never discarded.
-                ambient: (cx.names.iter_inner().any(|n| n == name)
-                    || cx.aliases.iter_inner().any(|a| a.name == *name)
-                    || self.ctor_of(name).is_none())
-                .then(|| name.to_string()),
-            })
-        } else if BUILTIN_METHODS.contains(&name) {
-            Some(OtherReading {
-                desc: format!("`{name}`, a built-in method"),
-                fix: format!("the bare call `{name}(…)`"),
-                callee: None,
-                ambient: None,
-            })
-        } else {
-            None
-        };
-        if let Some(d) = Receivers(self).class_dispatch(cx, recv, name, other, args, span)? {
-            return Ok(d);
-        }
         if vector_map {
             application::refuse_named("vector map", "its arguments are positional", named)?;
             let [f] = args.as_slice() else {
@@ -686,6 +698,29 @@ impl Members<'_> {
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
         selfref || global
+    }
+
+    /// Whether `name` is an earlier named field of the enclosing `record` /
+    /// `class` telescope whose first parameter type matches `recv`'s inferred
+    /// type (issues/class-body-receiver-dispatch.md).
+    fn record_field_takes(&self, cx: &Cx, name: &str, recv: &Expr, span: Span) -> bool {
+        if cx.record_fields.is_empty() {
+            return false;
+        }
+        let Some(&(_, pos)) = cx.record_fields.iter_inner().find(|(n, _)| n == name) else {
+            return false;
+        };
+        if cx.names.lookup(name) != Some(pos) {
+            return false;
+        }
+        let Ok((_, rty, rlvl)) = self.elab_infer(cx, recv) else {
+            return false;
+        };
+        let (_, fty, _) = self.local(cx, pos);
+        let Ok(Type::Pi { dom, dom_level, .. }) = self.whnf(cx, &fty, span) else {
+            return false;
+        };
+        dom_level == rlvl && self.conv_types(cx, &dom, &rty, &rlvl)
     }
 
     /// [`Self::ambient_reading_survives`] for the class-dispatch race, where

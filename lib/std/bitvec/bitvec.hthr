@@ -891,7 +891,7 @@ fn BitVec::unsigned_le_dec({n: Nat}, self a, b: BitVec(n)) → a.unsigned_le(b) 
             b.toNat() + 1, a.toNat(), b.toNat(),
             BitVec::borrow_sub_bit_true_iff(n, b, a).mp(h), p))),
         False => λ h => Inl(match Nat::lt_trichotomy(a.toNat(), b.toNat()) {
-            Inl(lt) => Nat::le_of_lt(a.toNat())(b.toNat())(lt),
+            Inl(lt) => Nat::le_of_lt(a.toNat(), b.toNat(), lt),
             Inr(rest) => match rest {
                 Inl(eq) => rewrite(sym(eq), a.toNat().le_refl()),
                 Inr(gt) => absurd(trans(sym(h),
@@ -937,7 +937,7 @@ theorem BitVec::reflects_le(n: Nat, a, b: BitVec(n)): Reflects(a.unsigned_le(b),
     And(λ e => match b.unsigned_lt_bit(a) as λ c => (b.unsigned_lt_bit(a) = c) → (!c = True) → a.unsigned_le(b) {
             True => λ _ no => absurd(no),
             False => λ h _ => match Nat::lt_trichotomy(a.toNat(), b.toNat()) {
-                Inl(lt) => Nat::le_of_lt(a.toNat())(b.toNat())(lt),
+                Inl(lt) => Nat::le_of_lt(a.toNat(), b.toNat(), lt),
                 Inr(rest) => match rest {
                     Inl(eq) => rewrite(sym(eq), a.toNat().le_refl()),
                     Inr(gt) => absurd(trans(sym(h), BitVec::borrow_sub_bit_true_iff(n, b, a).mpr(gt))),
@@ -1351,12 +1351,6 @@ fn BitVec::eq_dec({n: Nat}, self x, y: BitVec(n)) → x = y ∨ x ≠ y {
     })(x, y)
 }
 
-// Decidable equality as the class, at every width: what a container's
-// decider (`List::occurrences`, `perm_iff_occurrences`) asks of its element
-// type. `x.eq_dec(y)` still reads `BitVec::eq_dec`: the member is that very
-// function (issues/deceq-instance-member-ambiguity.md).
-instance(n: Nat) DecEq<BitVec(n)> { eq_dec := BitVec::eq_dec }
-
 // `eq_bit` is equality (S3 of docs/archive/native-programs-read-like-programs-design.md).
 theorem BitVec::bool_eq_self(a: Bool): BitVec::bool_eq(a, a) = True { match a { False => refl, True => refl } }
 
@@ -1427,6 +1421,24 @@ instance(n: Nat, a, b: BitVec(n)) Decide<a = b> {
     dec := a.eq_bit_dec(b),
     bit := a.eq_bit(b),
     reflects := And(λ e => BitVec::eq_of_eq_bit(n, a, b, e), λ e => BitVec::ne_of_eq_bit(n, a, b, e)),
+}
+
+// Decidable equality as the class, at every width: what a container's
+// decider (`List::occurrences`, `perm_iff_occurrences`) asks of its element
+// type. `x.eq_dec(y)` still reads `BitVec::eq_dec`, and `x.eq_bit(y)` reads
+// `BitVec::eq_bit` directly (issues/deceq-instance-member-ambiguity.md).
+instance(n: Nat) DecEq<BitVec(n)> {
+    eq_dec := BitVec::eq_dec,
+    eq_bit := BitVec::eq_bit,
+    eq_reflects := λ a b => And(λ e => BitVec::eq_of_eq_bit(n, a, b, e), λ e => BitVec::ne_of_eq_bit(n, a, b, e)),
+}
+
+instance(n: Nat) Cmp<BitVec(n)> {
+    le := BitVec::unsigned_le,
+    le_refl := λ x => Nat::le_refl(x.toNat()),
+    le_dec := BitVec::unsigned_le_dec,
+    le_bit := BitVec::unsigned_le_bit,
+    le_reflects := BitVec::reflects_le(n),
 }
 
 // What a step writes about bytes (docs/archive/native-programs-read-like-programs-design.md

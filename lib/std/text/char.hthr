@@ -98,11 +98,20 @@ fn char_eq_dec(a, b: Char) → a = b ∨ ¬(a = b) {
     }
 }
 
-instance(a, b: Char) Decide<a = b> { dec := char_eq_dec(a, b), bit := or_bit(char_eq_dec(a, b)), reflects := or_bit_reflects(char_eq_dec(a, b)) }
+fn char_eq_bit(a, b: Char) → Bool { a.code.same(b.code) }
+
+theorem char_eq_bit_reflects(a, b: Char): Reflects(a = b, char_eq_bit(a, b)) {
+    And(
+        λ e => code_injective(a, b, a.code.same_sound(b.code, e)),
+        λ e h => a.code.ne_of_same(b.code, e)(cong_code(a, b, h)),
+    )
+}
+
+instance(a, b: Char) Decide<a = b> { dec := char_eq_dec(a, b), bit := char_eq_bit(a, b), reflects := char_eq_bit_reflects(a, b) }
 
 // The carrier-level form, which is what a container generic in its element
-// type requires (`logic::DecEq`): `List<Char>` decides because `Char` does.
-instance DecEq<Char> { eq_dec := char_eq_dec }
+// type requires (`bool::DecEq`): `List<Char>` decides because `Char` does.
+instance DecEq<Char> { eq_dec := char_eq_dec, eq_bit := char_eq_bit, eq_reflects := char_eq_bit_reflects }
 
 // ---------------------------------------------------------------------------
 // The literal class. `Numeral`'s counterpart for `'x'`

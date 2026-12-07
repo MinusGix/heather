@@ -34,10 +34,24 @@ import omega;
 // `2^n`: the number of words of width `n`; every word's `toNat` is below it.
 fn BitVec::modulus(n: Nat) → Nat { Nat::pow(2, n) }
 
-// Unsigned width-fit predicates on both `Nat` and `BitVec`: `x.fits(64)` for a
-// 64-bit word bound, `x.fits(31)` for a 31-bit tagged payload, etc.
+// Unsigned and signed width-fit predicates: `x.fits(64)` for a 64-bit unsigned
+// word bound, `z.fits_signed(63)` for a 64-bit two's-complement signed bound
+// (`-2^63 <= z < 2^63`).
 fn Nat::fits(self n: Nat, w: Nat) → Type { n < BitVec::modulus(w) }
 fn BitVec::fits({n: Nat}, self x: BitVec(n), w: Nat) → Type { x.toNat() < BitVec::modulus(w) }
+fn Int::fits_signed(self z: Int, k: Nat) → Type { -OfNat(Nat::pow(2, k)) <= z ∧ z < OfNat(Nat::pow(2, k)) }
+
+theorem Int::fits_signed_zero(k: Nat): (OfNat(0)).fits_signed(k) {
+    let pos = Nat::pow_two_pos(k);
+    And({ omega }, { omega })
+}
+
+theorem Int::fits_signed_between(k: Nat, a, x, b: Int, ax: a <= x, xb: x <= b,
+    fa: a.fits_signed(k), fb: b.fits_signed(k)): x.fits_signed(k) {
+    let alo = fa.left;
+    let bhi = fb.right;
+    And({ omega }, { omega })
+}
 
 def U8_MOD: Nat = 256;
 def U16_MOD: Nat = 65536;

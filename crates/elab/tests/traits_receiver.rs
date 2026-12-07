@@ -559,3 +559,92 @@ fn coincidence_reads_the_right_entry_of_a_multi_field_instance() {
     let e = bad(&format!("{prefix} fn f(a: Q, b: Q) -> Q {{ a.first(b) }}"));
     assert!(e.contains("both"), "{e}");
 }
+
+/// Inside a `class` body, dot-calls to earlier own or inherited fields
+/// (`x.to_nat()`, `a.step().to_nat()`) resolve to the record's own field
+/// binders even when instantiated at concrete carriers that also have
+/// registered parent/own class instances or same-named type-owned members
+/// (issues/class-body-receiver-dispatch.md).
+#[test]
+fn class_body_dot_calls_resolve_to_own_and_inherited_fields() {
+    let src = "
+        class ToNat<A> {
+            to_nat: A -> Nat,
+        }
+        class FitsNat<N> extends ToNat<N> {
+            of_nat: Nat -> N,
+            to_nat_of_nat: (n: Nat) -> of_nat(n).to_nat() = n,
+            to_nat_inj: (a, b: N) -> a.to_nat() = b.to_nat() -> a = b,
+        }
+        class StepNat<N> extends FitsNat<N> {
+            step: N -> N,
+            to_nat_step: (x: N) -> x.step().to_nat() = Succ(x.to_nat()),
+        }
+        record Wrap { val: Nat }
+        fn Wrap::to_nat(self w: Wrap) -> Nat { w.val }
+        fn Wrap::step(self w: Wrap) -> Wrap { Wrap(Succ(w.val)) }
+        instance ToNat<Nat> { to_nat := fun (x: Nat) => x }
+        instance FitsNat<Nat> {
+            of_nat := fun (n: Nat) => n,
+            to_nat_of_nat := fun _ => refl,
+            to_nat_inj := fun _ _ h => h,
+        }
+        instance StepNat<Nat> {
+            step := fun (x: Nat) => Succ(x),
+            to_nat_step := fun (_: Nat) => refl,
+        }
+        instance ToNat<Wrap> { to_nat := Wrap::to_nat }
+        instance FitsNat<Wrap> {
+            of_nat := fun (n: Nat) => Wrap(n),
+            to_nat_of_nat := fun (_: Nat) => refl,
+            to_nat_inj := fun (a: Wrap) (b: Wrap) (h: a.val = b.val) =>
+                match a { Wrap(x) => match b { Wrap(y) =>
+                    j(h, fun z _ => Wrap(x) = Wrap(z), refl)
+                } },
+        }
+        instance StepNat<Wrap> {
+            step := Wrap::step,
+            to_nat_step := fun (_: Wrap) => refl,
+        }
+        theorem generic_step<N: StepNat>(x: N): x.step().to_nat() = Succ(x.to_nat()) {
+            N.to_nat_step(x)
+        }
+        // A non-carrier receiver inside a class body still dispatches via the registry.
+        class CompareWrap<N> extends ToNat<N> {
+            same_as: (x: N) -> (w: Wrap) -> Type,
+            check_wrap: (x: N) -> (w: Wrap) -> same_as(x, w) -> x.to_nat() = w.to_nat(),
+        }
+        instance CompareWrap<Nat> {
+            same_as := fun (x: Nat) (w: Wrap) => x = w.val,
+            check_wrap := fun _ _ h => h,
+        }
+    ";
+    ok(src);
+}
+
+/// Designation `<=` at a class (rung 2b) lets generic `<N: Cmp>` code write
+/// `a <= b` without interfering with carrier-specific `<=` designations.
+#[test]
+fn class_level_le_designation_resolves_on_generic_and_preserves_concrete() {
+    let src = "
+        fn Nat::Le(a: Nat, b: Nat) -> Type { a = b }
+        designation <= at Nat := Nat::Le
+        class MyCmp<A> {
+            le: A -> A -> Type,
+            le_refl: (x: A) -> x.le(x),
+        }
+        fn MyCmp::Le<A: MyCmp>(a: A, b: A) -> Type { A.le(a, b) }
+        designation <= at MyCmp := MyCmp::Le
+        instance MyCmp<Nat> {
+            le := Nat::Le,
+            le_refl := fun (_: Nat) => refl,
+        }
+        theorem generic_refl<N: MyCmp>(x: N): x <= x {
+            N.le_refl(x)
+        }
+        theorem mixed<N: MyCmp>(x: N, n: Nat, h: n <= n): x <= x {
+            N.le_refl(x)
+        }
+    ";
+    ok(src);
+}

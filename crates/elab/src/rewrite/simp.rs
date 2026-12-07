@@ -77,6 +77,9 @@ struct Rule<'x> {
     /// well-founded recursion's (`f#body(…, f#rec(…))`) that no law reads
     /// and no proof should meet.
     kept: bool,
+    /// `sym(lemma)` for an unapplied equation or relation lemma: match the
+    /// right side and flip the instantiated step.
+    flipped: bool,
 }
 
 /// One step taken: what `rewrite` needs to build its proof.
@@ -178,8 +181,8 @@ impl Simps<'_> {
         let mut branches: Vec<(Expr, String)> = Vec::new();
         let mut rules = Vec::with_capacity(args.len());
         for (i, h) in args.iter().enumerate() {
-            let (proof, ty, _) = self.elab_infer(cx, h)?;
-            let mut rule = self.law(cx, form, h, rule_name(h, i), proof, ty)?;
+            let (proof, ty, flipped) = Rewrites(self.0).infer_law(cx, h)?;
+            let mut rule = self.law(cx, form, h, rule_name(h, i), proof, ty, flipped)?;
             if let Some(abs) = rule.unfold {
                 let (found, measured) = self.branch_equation_names(abs, h.span);
                 rule.kept = measured && !found.is_empty();
@@ -189,7 +192,7 @@ impl Simps<'_> {
         }
         for (e, designed) in &branches {
             let Ok((proof, ty, _)) = self.elab_infer(cx, e) else { continue };
-            rules.push(Rule { expr: e, proof, ty, name: format!("`{designed}`"), iff: false, unfold: None, branch: true, kept: false });
+            rules.push(Rule { expr: e, proof, ty, name: format!("`{designed}`"), iff: false, unfold: None, branch: true, kept: false, flipped: false });
         }
         self.run_simp(cx, form, show, &rules, discharge, then, using, goal, lvl, span)
     }
@@ -270,7 +273,7 @@ impl Simps<'_> {
         let exprs: Vec<Expr> = laws.iter().map(|(name, ..)| Expr { kind: ExprKind::Var(name.clone()), span }).collect();
         let mut rules = Vec::with_capacity(laws.len());
         for (h, (name, proof, ty)) in exprs.iter().zip(laws) {
-            rules.push(self.law(cx, "simp", h, format!("`{name}`"), proof, ty)?);
+            rules.push(self.law(cx, "simp", h, format!("`{name}`"), proof, ty, false)?);
         }
         // The report is `simp_only`'s, under the caller's name.
         self.run_simp(cx, "simp", false, &rules, None, None, None, goal, lvl, span).map_err(|e| match e {
@@ -313,7 +316,7 @@ impl Simps<'_> {
             let statement = if matches!(written, Type::Pi { .. }) { &cur } else { written };
             let mut rules = Vec::with_capacity(laws.len());
             for (h, (n, proof, ty, _)) in exprs.iter().zip(&laws) {
-                rules.push(self.law(&here, "simp_check", h, format!("`{n}`"), proof.shift_local(k), ty.shift_local(k))?);
+                rules.push(self.law(&here, "simp_check", h, format!("`{n}`"), proof.shift_local(k), ty.shift_local(k), false)?);
             }
             let relations = Relations(self.0);
             let run = self.normalise(&relations, &here, &rules, statement, &lvl, None, None)?;
@@ -370,12 +373,13 @@ impl Simps<'_> {
     /// A law of the list: what it concludes is read where it fires; a proof
     /// of something that is no statement at all is refused here, used or
     /// not.
-    fn law<'x>(&self, cx: &Cx, form: &str, h: &'x Expr, name: String, proof: Term, ty: Type) -> R<Rule<'x>> {
+    #[allow(clippy::too_many_arguments)]
+    fn law<'x>(&self, cx: &Cx, form: &str, h: &'x Expr, name: String, proof: Term, ty: Type, flipped: bool) -> R<Rule<'x>> {
         let mut conclusion = &ty;
         while let Type::Pi { cod, .. } = conclusion {
             conclusion = cod;
         }
-        let iff = Statements(self.0).is_law(cx, &ty, h.span);
+        let iff = !flipped && Statements(self.0).is_law(cx, &ty, h.span);
         // A definition, not a proof: `simp_only(Node::step)` unfolds it.
         let definition = || {
             let Term::GlobalTm { var, .. } = &proof else { return None };
@@ -385,7 +389,7 @@ impl Simps<'_> {
         };
         // A transparent definition (a theorem's proof is opaque) whose
         // result is not a statement: a function, not a law.
-        if !iff && !matches!(conclusion, Type::Id { .. })
+        if !flipped && !iff && !matches!(conclusion, Type::Id { .. })
             && let Some(abs) = definition()
         {
             let mut below = cx.clone();
@@ -398,7 +402,7 @@ impl Simps<'_> {
             // `mut self` function returns) has a relation's shape and is
             // no relation: its values are not related by it.
             if Relation::of_type(self.0, &below, cur, h.span).is_none_or(|rel| matches!(*rel.carrier, Type::Ty(_))) {
-                return Ok(Rule { expr: h, proof, ty, name, iff, unfold: Some(abs), branch: false, kept: false });
+                return Ok(Rule { expr: h, proof, ty, name, iff, unfold: Some(abs), branch: false, kept: false, flipped: false });
             }
         }
         if !iff && !matches!(conclusion, Type::Id { .. } | Type::El { .. } | Type::M { .. }) {
@@ -412,7 +416,7 @@ impl Simps<'_> {
                 span: h.span,
             });
         }
-        Ok(Rule { expr: h, proof, ty, name, iff, unfold: None, branch: false, kept: false })
+        Ok(Rule { expr: h, proof, ty, name, iff, unfold: None, branch: false, kept: false, flipped })
     }
 
     /// The run and what closes it, for laws already elaborated.
@@ -724,6 +728,7 @@ impl Simps<'_> {
                 unfold: None,
                 branch: rule.branch,
                 kept: false,
+                flipped: rule.flipped,
             };
             let relations = Relations(self.0);
             Ok(match self.fire_at(&relations, at, &deep, operand, level, premise)? {
@@ -843,7 +848,7 @@ impl Simps<'_> {
                 StatementOutcome::Miss => Outcome::Miss,
             });
         }
-        match relations.relation_step_or(cx, rule.expr, &rule.proof, &rule.ty, ty, Some(premise)) {
+        match relations.relation_step_or(cx, rule.expr, &rule.proof, &rule.ty, ty, Some(premise), rule.flipped) {
             Ok(Some(mut step)) => {
                 step.refused = Some(Vec::new());
                 return match step.goal(ty, GOAL) {
@@ -863,7 +868,7 @@ impl Simps<'_> {
         }
         let rw = Rewrites(self.0);
         let (proof, Equation { level, ty: carrier, lhs, rhs }) =
-            match rw.rewrite_instance_or(cx, rule.expr, rule.proof.clone(), &rule.ty, ty, Some(premise)) {
+            match rw.rewrite_instance_or(cx, rule.expr, rule.proof.clone(), &rule.ty, ty, Some(premise), rule.flipped) {
                 Ok(found) => found,
                 // No instance the transport reaches: one under a λ is
                 // reached by the relation walk, at the identity relation.
@@ -912,7 +917,7 @@ impl Simps<'_> {
         } else {
             ty.clone()
         };
-        let mut step = match relations.identity_step_or(cx, rule.expr, &rule.proof, &law, &goal, Some(premise)) {
+        let mut step = match relations.identity_step_or(cx, rule.expr, &rule.proof, &law, &goal, Some(premise), rule.flipped) {
             Ok(Some(step)) => step,
             Ok(None) | Err(Miss::NoInstance) => return Ok(Outcome::Miss),
             Err(Miss::Unbound { index, .. }) => {

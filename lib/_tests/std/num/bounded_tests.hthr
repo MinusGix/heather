@@ -1,0 +1,490 @@
+// Tests for `SubRepr` (`lib/std/num/sub_repr.hthr`),
+// `ToNat`/`SubNat`/`NatArith`/`Pow2Index` (`lib/std/num/bounded.hthr`), and
+// `ToInt`/`SubInt`/`IntArith`/`SignedArith` (`lib/std/num/bounded_int.hthr`)
+// (issues/bounded-nat-and-int-classes.md).
+//
+// Exercises:
+//   1. `Cast` (`↑x : Nat`, `↑x : Int`) across `BitVec(w)`, `Fin(n)`, `SInt(w)`.
+//   2. Standalone `SubRepr<C, M>(to_model)`: dual embeddings of `u64` into both
+//      `Nat` and `Int`, `Fin(0)` as a `SubRepr`, and a non-numeric `AsciiCode`.
+//   3. Unbounded `Nat` model (`SubNat`/`NatArith`/`Pow2Index`) where `:= known`
+//      discharges silently.
+//   4. Fixed-width `u8`/`u32`/`u64` and exact `Fin(n + 1)` under `<N: NatArith>`.
+//   5. Generic `Pow2Cursor<N>` and `slot_index<N>` over `<N: Pow2Index>`
+//      instantiated at `Nat`, `u32`, and `u64`.
+//   6. Unsigned/signed middle (`IntArith<Z>`): `delta_roundtrip<Z>` and
+//      `IntArith::clamp` instantiated across ALL FIVE carriers (`Int`, `i64`,
+//      `Nat`, `u64`, `Fin(16)`), plus `SignedArith<Z>` (`neg_int`) at `Int`/`i8`/`i64`.
+//   7. Negative controls: out-of-range `SubNat::from_nat<u8>(300)` and
+//      `SubNat::from_nat<Fin(4)>(5)` are refused.
+
+import logic;
+import bool;
+import nat;
+import int;
+import omega;
+import fin;
+import algebra;
+import morphism;
+import sub_repr;
+import bitvec;
+import bitvec_nat;
+import bitvec_bounds;
+import sint;
+import bounded;
+import bounded_int;
+
+// ===========================================================================
+// 1. `Cast` edges (`↑x : Nat`, `↑x : Int`) and basic `ToNat` / `ToInt`
+
+theorem cast_u64_to_nat(x: u64): (↑x: Nat) = x.to_nat() { refl }
+
+theorem cast_u32_concrete(): (↑(BitVec::ofNat(42, n := 32)): Nat) = 42 { refl }
+
+// Multi-hop lossless cast `u32 → Nat → Int` composes automatically:
+theorem cast_u32_to_int(x: u32): (↑x: Int) = OfNat(x.toNat()) { refl }
+
+theorem cast_fin_to_nat(i: Fin(8)): (↑i: Nat) = i.val() { refl }
+
+// Multi-hop lossless cast `Fin(8) → Nat → Int` composes automatically:
+theorem cast_fin_to_int(i: Fin(8)): (↑i: Int) = OfNat(i.val()) { refl }
+
+theorem cast_i64_to_int(x: i64): (↑x: Int) = x.to_int() { refl }
+
+theorem cast_i8_min_to_int(): (↑(SInt::min_value(n := 8)): Int) = I8_MIN {
+    SInt::i8_min_value_toInt()
+}
+
+// ===========================================================================
+// 2. Standalone `SubRepr<C, M>(to_model)`: dual embeddings & non-numeric carrier
+
+// The same carrier `u64` inhabits BOTH `SubRepr<u64, Nat>` and `SubRepr<u64, Int>`:
+theorem sub_repr_u64_dual_models(x: u64,
+    R_nat: SubRepr<u64, Nat>(BitVec::toNat) := infer,
+    R_int: SubRepr<u64, Int>(ToInt::bitvec_unsigned) := infer):
+    R_nat.of_model(BitVec::toNat(x), squash(R_nat.fits_self(x))) = x
+    ∧ R_int.of_model(ToInt::bitvec_unsigned(x), squash(R_int.fits_self(x))) = x {
+    And(
+        SubRepr::of_model_to_model<u64, Nat>(x, ok := squash(R_nat.fits_self(x))),
+        SubRepr::of_model_to_model<u64, Int>(x, ok := squash(R_int.fits_self(x))),
+    )
+}
+
+// Even empty `Fin(0)` is a valid `SubRepr<Fin(0), Nat>` (no `fits_zero` needed):
+theorem sub_repr_fin0_eq_iff(a, b: Fin(0)): a = b ↔ a.val() = b.val() {
+    SubRepr::eq_iff_model<Fin(0), Nat>(a, b, to_model := Fin::val)
+}
+
+// Non-numeric / subtype example of `SubRepr`: 7-bit ASCII byte embedded in `Nat`.
+record AsciiCode {
+    code: Nat,
+    valid: ∥code < 128∥,
+}
+
+fn AsciiCode::val(self c: AsciiCode) → Nat { c.code }
+
+theorem AsciiCode::val_inj(a, b: AsciiCode, h: a.val() = b.val()): a = b {
+    match a {
+        AsciiCode(ca, va) => match b {
+            AsciiCode(_, vb) => j(h, λ y _ => (vy: ∥y < 128∥) → AsciiCode(ca, va) = AsciiCode(y, vy),
+                λ vy => refl)(vb),
+        },
+    }
+}
+
+instance SubRepr<AsciiCode, Nat>(AsciiCode::val) {
+    Fits := λ n => n < 128,
+    fits_self := λ c => Squash::recover(c.valid),
+    of_model := λ n ok => AsciiCode(n, ok),
+    to_model_of_model := λ _ _ => refl,
+    to_model_inj := AsciiCode::val_inj,
+}
+
+theorem ascii_sub_repr_roundtrip(c: AsciiCode, R: SubRepr<AsciiCode, Nat>(AsciiCode::val) := infer):
+    R.of_model(c.val(), squash(R.fits_self(c))) = c {
+    SubRepr::of_model_to_model<AsciiCode, Nat>(c, to_model := AsciiCode::val, ok := squash(R.fits_self(c)))
+}
+
+theorem ascii_sub_repr_eq_iff(a, b: AsciiCode): a = b ↔ a.val() = b.val() {
+    SubRepr::eq_iff_model<AsciiCode, Nat>(a, b, to_model := AsciiCode::val)
+}
+
+// ===========================================================================
+// 3. Unbounded `Nat` model: every `Fits` discharges silently via `:= known`
+
+fn nat_add_mul_demo(a, b, c: Nat) → Nat {
+    let s = NatArith::add_checked(a, b);
+    NatArith::mul_checked(s, c)
+}
+
+theorem nat_add_mul_demo_spec(a, b, c: Nat):
+    nat_add_mul_demo(a, b, c) = (a + b) * c { refl }
+
+theorem nat_from_nat_silent(n: Nat):
+    SubNat::from_nat<Nat>(n) = n { refl }
+
+theorem nat_wrap_inc_silent(x, m: Nat):
+    Pow2Index::wrap_inc(x, m).to_nat() = (x + 1).mod(Nat::pow(2, m)) { refl }
+
+// ===========================================================================
+// 4. Unsigned `SubNat` / `NatArith` across `Nat`, `u8`/`u32`/`u64`, and `Fin(n + 1)`
+
+theorem u64_checked_add_spec(a, b: u64, small: a.toNat() < 1000, small_b: b.toNat() < 1000):
+    NatArith::add_checked(a, b).to_nat() = a.to_nat() + b.to_nat() {
+    NatArith::to_nat_add_checked<u64>(a, b)
+}
+
+theorem u8_from_nat_roundtrip():
+    (SubNat::from_nat<u8>(200)).to_nat() = 200 { refl }
+
+theorem fin16_from_nat_and_arith():
+    {
+        let a: Fin(16) = SubNat::from_nat<Fin(16)>(5);
+        let b: Fin(16) = SubNat::from_nat<Fin(16)>(3);
+        let s: Fin(16) = a.add_fit(b, squash(trivial));
+        let d: Fin(16) = a.sub_fit(b, squash(trivial));
+        let p: Fin(16) = a.mul_fit(b, squash(trivial));
+        (s.val() = 8) ∧ (d.val() = 2) ∧ (p.val() = 15) ∧ (NatArith::lt_bit(b, a) = True)
+    } {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+// Generic `<N: NatArith>` roundtrip `(a + b) - b = a`, instantiated at `Nat`, `u64`, and `Fin(16)`:
+fn nat_add_sub_roundtrip<N: NatArith>(a, b: N,
+    sum_ok: ∥N.Fits(a.to_nat() + b.to_nat())∥ := known) → N {
+    let s: N = a.add_fit(b, sum_ok);
+    let eq_s: (s.to_nat() = a.to_nat() + b.to_nat()) = N.to_nat_add_fit(a, b, sum_ok);
+    let ge_b: (b.to_nat() <= s.to_nat()) = { omega };
+    s.sub_fit(b, squash(ge_b))
+}
+
+theorem nat_add_sub_roundtrip_id<N: NatArith>(a, b: N,
+    sum_ok: ∥N.Fits(a.to_nat() + b.to_nat())∥):
+    nat_add_sub_roundtrip<N>(a, b, sum_ok := sum_ok) = a {
+    let s: N = a.add_fit(b, sum_ok);
+    let eq_s: (s.to_nat() = a.to_nat() + b.to_nat()) = N.to_nat_add_fit(a, b, sum_ok);
+    let ge_b: (b.to_nat() <= s.to_nat()) = { omega };
+    let eq_back: (s.sub_fit(b, squash(ge_b)).to_nat() = s.to_nat() - b.to_nat()) =
+        N.to_nat_sub_fit(s, b, squash(ge_b));
+    let final_nat: (s.sub_fit(b, squash(ge_b)).to_nat() = a.to_nat()) = { omega };
+    N.to_nat_inj(s.sub_fit(b, squash(ge_b)), a, final_nat)
+}
+
+theorem nat_roundtrip_three_carriers(
+    an, bn: Nat,
+    aw, bw: u64, haw: aw.toNat() < 1000, hbw: bw.toNat() < 1000,
+    af, bf: Fin(16), haf: af.val() < 8, hbf: bf.val() < 8):
+    nat_add_sub_roundtrip<Nat>(an, bn) = an
+    ∧ nat_add_sub_roundtrip<u64>(aw, bw, sum_ok := squash({ omega })) = aw
+    ∧ nat_add_sub_roundtrip<Fin(16)>(af, bf, sum_ok := squash({ omega })) = af {
+    And(
+        nat_add_sub_roundtrip_id<Nat>(an, bn, squash(trivial)),
+        And(
+            nat_add_sub_roundtrip_id<u64>(aw, bw, squash({ omega })),
+            nat_add_sub_roundtrip_id<Fin(16)>(af, bf, squash({ omega })),
+        ),
+    )
+}
+
+theorem u64_pow2_ops_concrete():
+    {
+        let x: u64 = BitVec::ofNat(29);
+        (x.rem_pow2(3).to_nat() = 5) ∧ (x.div_pow2(3).to_nat() = 3) ∧ (x.mul_pow2(3, squash({ omega })).to_nat() = 232)
+    } {
+    And(refl, And(refl, refl))
+}
+
+theorem u32_lt_bit_reflects_demo(a, b: u32, h: NatArith::lt_bit(a, b) = True):
+    a.to_nat() < b.to_nat() {
+    NatArith::lt_reflects<u32>(a, b).left(h)
+}
+
+theorem u32_eq_bit_reflects_demo(a, b: u32, h: a.eq_bit(b) = True):
+    a.to_nat() = b.to_nat() {
+    NatArith::eq_bit_nat_reflects<u32>(a, b).left(h)
+}
+
+// ===========================================================================
+// 5. Generic power-of-two ring/probe cursor over `<N: Pow2Index>`
+
+record Pow2Cursor<N>(I: Pow2Index<N>) {
+    m: Nat,
+    pos: N,
+    cap_fits: ∥I.Fits(Nat::pow(2, m))∥,
+    in_bounds: I.to_nat(pos) < Nat::pow(2, m),
+}
+
+fn Pow2Cursor::init<N>(m: Nat, I: Pow2Index<N> := infer, cap_fits: ∥I.Fits(Nat::pow(2, m))∥ := known) → Pow2Cursor<N>(I) {
+    let z = SubNat::zero<N>();
+    let z_eq: (I.to_nat(z) = 0) = SubNat::to_nat_zero<N>();
+    let pos_pow: (0 < Nat::pow(2, m)) = Nat::pow_two_pos(m);
+    Pow2Cursor(m, z, cap_fits, j(sym(z_eq), λ t _ => t < Nat::pow(2, m), pos_pow))
+}
+
+fn Pow2Cursor::advance<N>({I: Pow2Index<N>}, self c: Pow2Cursor<N>(I)) → Pow2Cursor<N>(I) {
+    let one_fits: ∥I.Fits(1)∥ =
+        SubNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), Nat::pow_two_pos(c.m), c.cap_fits);
+    let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
+        SubNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
+    let next = Pow2Index::wrap_inc<N>(c.pos, c.m, one_fits := one_fits, sum_fits := sum_fits);
+    let next_nat: (I.to_nat(next) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m))) =
+        Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits);
+    let mod_lt: ((I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) < Nat::pow(2, c.m)) =
+        Nat::mod_lt(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), divisor_pos := Nat::pow_two_pos(c.m));
+    Pow2Cursor(c.m, next, c.cap_fits, j(sym(next_nat), λ t _ => t < Nat::pow(2, c.m), mod_lt))
+}
+
+theorem Pow2Cursor::advance_spec<N>({I: Pow2Index<N>}, c: Pow2Cursor<N>(I)):
+    I.to_nat(c.advance().pos) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) {
+    let one_fits: ∥I.Fits(1)∥ =
+        SubNat::fits_squash_mono<N>(1, Nat::pow(2, c.m), Nat::pow_two_pos(c.m), c.cap_fits);
+    let sum_fits: ∥I.Fits(I.to_nat(c.pos) + 1)∥ =
+        SubNat::fits_squash_mono<N>(I.to_nat(c.pos) + 1, Nat::pow(2, c.m), c.in_bounds, c.cap_fits);
+    Pow2Index::to_nat_wrap_inc<N>(c.pos, c.m, one_fits, sum_fits)
+}
+
+// Generic SwissTable-style slot address `8 * g + l` via `Pow2Index`:
+// compiles to `(g << 3) + l` on `u32`/`u64`, and `g * 8 + l` on `Nat`.
+fn slot_index<N: Pow2Index>(g, l: N,
+    {cap_groups: Nat},
+    g_bound: g.to_nat() < cap_groups,
+    l_bound: l.to_nat() < 8,
+    table_fits: ∥N.Fits(cap_groups * 8)∥) → N {
+    let mul_le: (g.to_nat() * 8 <= cap_groups * 8) = { omega };
+    let g8_fits: ∥N.Fits(g.to_nat() * Nat::pow(2, 3))∥ =
+        SubNat::fits_squash_mono<N>(g.to_nat() * 8, cap_groups * 8, mul_le, table_fits);
+    let g8: N = g.mul_pow2(3, g8_fits);
+    let g8_eq: (g8.to_nat() = g.to_nat() * 8) = N.to_nat_mul_pow2(g, 3, g8_fits);
+    let raw_sum_le: (g.to_nat() * 8 + l.to_nat() <= cap_groups * 8) = { omega };
+    let sum_le: (g8.to_nat() + l.to_nat() <= cap_groups * 8) =
+        j(sym(g8_eq), λ t _ => t + l.to_nat() <= cap_groups * 8, raw_sum_le);
+    let sum_fits: ∥N.Fits(g8.to_nat() + l.to_nat())∥ =
+        SubNat::fits_squash_mono<N>(g8.to_nat() + l.to_nat(), cap_groups * 8, sum_le, table_fits);
+    g8.add_fit(l, sum_fits)
+}
+
+theorem slot_index_spec<N: Pow2Index>(g, l: N,
+    {cap_groups: Nat},
+    g_bound: g.to_nat() < cap_groups,
+    l_bound: l.to_nat() < 8,
+    table_fits: ∥N.Fits(cap_groups * 8)∥):
+    slot_index<N>(g, l, g_bound, l_bound, cap_groups := cap_groups, table_fits := table_fits).to_nat()
+        = g.to_nat() * 8 + l.to_nat() {
+    let mul_le: (g.to_nat() * 8 <= cap_groups * 8) = { omega };
+    let g8_fits: ∥N.Fits(g.to_nat() * Nat::pow(2, 3))∥ =
+        SubNat::fits_squash_mono<N>(g.to_nat() * 8, cap_groups * 8, mul_le, table_fits);
+    let g8: N = g.mul_pow2(3, g8_fits);
+    let g8_eq: (g8.to_nat() = g.to_nat() * 8) = N.to_nat_mul_pow2(g, 3, g8_fits);
+    let raw_sum_le: (g.to_nat() * 8 + l.to_nat() <= cap_groups * 8) = { omega };
+    let sum_le: (g8.to_nat() + l.to_nat() <= cap_groups * 8) =
+        j(sym(g8_eq), λ t _ => t + l.to_nat() <= cap_groups * 8, raw_sum_le);
+    let sum_fits: ∥N.Fits(g8.to_nat() + l.to_nat())∥ =
+        SubNat::fits_squash_mono<N>(g8.to_nat() + l.to_nat(), cap_groups * 8, sum_le, table_fits);
+    trans(N.to_nat_add_fit(g8, l, sum_fits), cong(g8_eq, f := λ (t: Nat) => t + l.to_nat()))
+}
+
+theorem cursor_nat_wraps():
+    {
+        let c0 = Pow2Cursor::init<Nat>(2);
+        let c4 = c0.advance().advance().advance().advance();
+        (c0.advance().pos.to_nat() = 1) ∧ (c4.pos.to_nat() = 0)
+    } {
+    And(refl, refl)
+}
+
+theorem cursor_u64_wraps():
+    {
+        let c0 = Pow2Cursor::init<u64>(2);
+        let c4 = c0.advance().advance().advance().advance();
+        (c0.advance().pos.to_nat() = 1) ∧ (c4.pos.to_nat() = 0)
+    } {
+    And(refl, refl)
+}
+
+theorem cursor_u32_symbolic(I: Pow2Index<u32> := infer, c: Pow2Cursor<u32>(I)):
+    I.to_nat(c.advance().pos) = (I.to_nat(c.pos) + 1).mod(Nat::pow(2, c.m)) {
+    Pow2Cursor::advance_spec<u32>(c)
+}
+
+theorem slot_index_nat_and_u64(g_n, l_n: Nat, g_w, l_w: u64,
+    hg_n: g_n < 16, hl_n: l_n < 8,
+    hg_w: g_w.toNat() < 16, hl_w: l_w.toNat() < 8):
+    (slot_index<Nat>(g_n, l_n, hg_n, hl_n, cap_groups := 16, table_fits := squash(trivial)).to_nat() = g_n * 8 + l_n)
+    ∧ (slot_index<u64>(g_w, l_w, hg_w, hl_w, cap_groups := 16, table_fits := squash({ omega })).to_nat() = g_w.toNat() * 8 + l_w.toNat()) {
+    And(
+        slot_index_spec<Nat>(g_n, l_n, hg_n, hl_n, cap_groups := 16, table_fits := squash(trivial)),
+        slot_index_spec<u64>(g_w, l_w, hg_w, hl_w, cap_groups := 16, table_fits := squash({ omega })),
+    )
+}
+
+// ===========================================================================
+// 6. Unsigned/signed middle (`SubInt` / `IntArith`) across ALL FIVE carriers
+//    and `SignedArith` (`neg_int`) across `Int` / `i8` / `i64`
+
+// Generic step `base + delta - delta = base` over `<Z: IntArith>`:
+// works uniformly on `Int`, `i64`, `Nat`, `u64`, AND `Fin(16)`!
+fn delta_roundtrip<Z: IntArith>(base, delta: Z,
+    sum_ok: ∥Z.FitsInt(base.to_int() + delta.to_int())∥ := known) → Z {
+    let shifted: Z = base.add_int(delta, sum_ok);
+    let eq_sum: (shifted.to_int() = base.to_int() + delta.to_int()) = Z.to_int_add_int(base, delta, sum_ok);
+    let back_eq: (shifted.to_int() - delta.to_int() = base.to_int()) = { omega };
+    let back_ok: ∥Z.FitsInt(shifted.to_int() - delta.to_int())∥ =
+        j(sym(back_eq), λ t _ => ∥Z.FitsInt(t)∥, squash(Z.fits_int_self(base)));
+    shifted.sub_int(delta, back_ok)
+}
+
+theorem delta_roundtrip_id<Z: IntArith>(base, delta: Z,
+    sum_ok: ∥Z.FitsInt(base.to_int() + delta.to_int())∥):
+    delta_roundtrip<Z>(base, delta, sum_ok := sum_ok) = base {
+    let shifted: Z = base.add_int(delta, sum_ok);
+    let eq_sum: (shifted.to_int() = base.to_int() + delta.to_int()) = Z.to_int_add_int(base, delta, sum_ok);
+    let back_eq: (shifted.to_int() - delta.to_int() = base.to_int()) = { omega };
+    let back_ok: ∥Z.FitsInt(shifted.to_int() - delta.to_int())∥ =
+        j(sym(back_eq), λ t _ => ∥Z.FitsInt(t)∥, squash(Z.fits_int_self(base)));
+    Z.to_int_inj(
+        shifted.sub_int(delta, back_ok),
+        base,
+        trans(Z.to_int_sub_int(shifted, delta, back_ok), back_eq),
+    )
+}
+
+// 1/5: At `Int`, `sum_ok` discharges silently via `:= known`!
+theorem delta_roundtrip_int(base, delta: Int):
+    delta_roundtrip<Int>(base, delta) = base {
+    delta_roundtrip_id<Int>(base, delta, squash(trivial))
+}
+
+// 2/5: At `i64`:
+theorem delta_roundtrip_i64(base, delta: i64,
+    hb: -OfNat(1000) <= base.toInt() ∧ base.toInt() <= OfNat(1000),
+    hd: -OfNat(1000) <= delta.toInt() ∧ delta.toInt() <= OfNat(1000)):
+    {
+        let ok_raw: SubInt::fits<i64>(base.toInt() + delta.toInt()) =
+            { let a = hb.left; let b = hb.right; let c = hd.left; let d = hd.right; And({ omega }, { omega }) };
+        delta_roundtrip<i64>(base, delta, sum_ok := squash(ok_raw)) = base
+    } {
+    let ok_raw: SubInt::fits<i64>(base.toInt() + delta.toInt()) =
+        { let a = hb.left; let b = hb.right; let c = hd.left; let d = hd.right; And({ omega }, { omega }) };
+    delta_roundtrip_id<i64>(base, delta, squash(ok_raw))
+}
+
+// 3/5: At `Nat`:
+theorem delta_roundtrip_nat(base, delta: Nat):
+    delta_roundtrip<Nat>(base, delta, sum_ok := squash(trivial)) = base {
+    delta_roundtrip_id<Nat>(base, delta, squash(trivial))
+}
+
+// 4/5: At `u64` (unsigned machine word inside `IntArith`!):
+theorem delta_roundtrip_u64(base, delta: u64, hb: base.toNat() < 1000, hd: delta.toNat() < 1000):
+    {
+        let ok_raw: SubInt::fits<u64>(base.to_int() + delta.to_int()) =
+            And(trivial, Int::ofNat_lt_iff(base.toNat() + delta.toNat(), BitVec::modulus(64)).mp({ omega }));
+        delta_roundtrip<u64>(base, delta, sum_ok := squash(ok_raw)) = base
+    } {
+    let ok_raw: SubInt::fits<u64>(base.to_int() + delta.to_int()) =
+        And(trivial, Int::ofNat_lt_iff(base.toNat() + delta.toNat(), BitVec::modulus(64)).mp({ omega }));
+    delta_roundtrip_id<u64>(base, delta, squash(ok_raw))
+}
+
+// 5/5: At `Fin(16)` (exact finite index inside `IntArith`!):
+theorem delta_roundtrip_fin16(base, delta: Fin(16), hb: base.val() < 8, hd: delta.val() < 8):
+    {
+        let ok_raw: SubInt::fits<Fin(16)>(base.to_int() + delta.to_int()) =
+            And(trivial, Int::ofNat_lt_iff(base.val() + delta.val(), 16).mp({ omega }));
+        delta_roundtrip<Fin(16)>(base, delta, sum_ok := squash(ok_raw)) = base
+    } {
+    let ok_raw: SubInt::fits<Fin(16)>(base.to_int() + delta.to_int()) =
+        And(trivial, Int::ofNat_lt_iff(base.val() + delta.val(), 16).mp({ omega }));
+    delta_roundtrip_id<Fin(16)>(base, delta, squash(ok_raw))
+}
+
+// Generic `IntArith::clamp` + `clamp_in_bounds` across signed and unsigned carriers:
+theorem clamp_signed_and_unsigned(
+    xi, loi, hii: Int, hi_le: loi <= hii,
+    xs, los, his: i8, hs_le: los <= his,
+    xn, lon, hin: Nat, hn_le: lon <= hin,
+    xu, lou, hiu: u8, hu_le: lou <= hiu,
+    xf, lof, hif: Fin(16), hf_le: lof <= hif):
+    (loi <= IntArith::clamp(xi, loi, hii) ∧ IntArith::clamp(xi, loi, hii) <= hii)
+    ∧ (los <= IntArith::clamp(xs, los, his) ∧ IntArith::clamp(xs, los, his) <= his)
+    ∧ (lon <= IntArith::clamp(xn, lon, hin) ∧ IntArith::clamp(xn, lon, hin) <= hin)
+    ∧ (lou <= IntArith::clamp(xu, lou, hiu) ∧ IntArith::clamp(xu, lou, hiu) <= hiu)
+    ∧ { let cf: Fin(16) = IntArith::clamp(xf, lof, hif); lof <= cf ∧ cf <= hif } {
+    And(
+        IntArith::clamp_in_bounds<Int>(xi, loi, hii, hi_le),
+        And(
+            IntArith::clamp_in_bounds<i8>(xs, los, his, hs_le),
+            And(
+                IntArith::clamp_in_bounds<Nat>(xn, lon, hin, hn_le),
+                And(
+                    IntArith::clamp_in_bounds<u8>(xu, lou, hiu, hu_le),
+                    IntArith::clamp_in_bounds<Fin(16)>(xf, lof, hif, hf_le),
+                ),
+            ),
+        ),
+    )
+}
+
+// Two's-complement asymmetry at `i8`: `-128` and `127` both fit, and convex
+// `fits_convex` derives any intermediate value `-50`.
+theorem i8_asymmetric_convex():
+    {
+        let lo_fits: SubInt::fits<i8>(I8_MIN) = And({ omega }, { omega });
+        let hi_fits: SubInt::fits<i8>(I8_MAX) = And({ omega }, { omega });
+        let mid: SubInt::fits<i8>(-OfNat(50)) = SubInt::fits_convex<i8>(I8_MIN, -OfNat(50), I8_MAX, { omega }, { omega }, lo_fits, hi_fits);
+        (SubInt::from_int<i8>(-OfNat(50), ok := squash(mid))).to_int() = -OfNat(50)
+    } {
+    let lo_fits: SubInt::fits<i8>(I8_MIN) = And({ omega }, { omega });
+    let hi_fits: SubInt::fits<i8>(I8_MAX) = And({ omega }, { omega });
+    let mid: SubInt::fits<i8>(-OfNat(50)) = SubInt::fits_convex<i8>(I8_MIN, -OfNat(50), I8_MAX, { omega }, { omega }, lo_fits, hi_fits);
+    SubInt::to_int_from_int<i8>(-OfNat(50), squash(mid))
+}
+
+// `SignedArith` (`neg_int`) + `IntArith` (`mul_int`, `lt_bit`) at `i8` and `Int`:
+theorem i8_neg_mul_and_cmp():
+    {
+        let a: i8 = SubInt::from_int<i8>(-OfNat(10), ok := squash(And({ omega }, { omega })));
+        let b: i8 = SubInt::from_int<i8>(OfNat(7), ok := squash(And({ omega }, { omega })));
+        let neg_ok: SubInt::fits<i8>(-(-OfNat(10))) = And({ omega }, { omega });
+        let mul_ok: SubInt::fits<i8>((-OfNat(10)) * OfNat(7)) = And({ omega }, { omega });
+        let na: i8 = a.neg_int(squash(neg_ok));
+        let prod: i8 = a.mul_int(b, squash(mul_ok));
+        (na.to_int() = OfNat(10)) ∧ (prod.to_int() = -OfNat(70)) ∧ (a.lt_bit(b) = True) ∧ (SInt::le_bit(b, a) = False)
+    } {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem int_signed_neg_silent(a: Int):
+    SignedArith::neg_checked(a).to_int() = -a { refl }
+
+theorem i64_lt_bit_reflects_demo(a, b: i64, h: a.lt_bit(b) = True):
+    a.toInt() < b.toInt() {
+    SInt::reflects_lt(63, a, b).left(h)
+}
+
+theorem i64_int_arith_lt_bit_reflects_demo(a, b: i64, h: IntArith::lt_bit(a, b) = True):
+    a.to_int() < b.to_int() {
+    IntArith::lt_reflects<i64>(a, b).left(h)
+}
+
+// Generic `<=` syntax at `<N: NatArith>` and `<Z: IntArith>` via `designation <= at Cmp := Cmp::Le`:
+theorem generic_nat_arith_le<N: NatArith>(a, b: N, h: a <= b): a.to_nat() <= b.to_nat() {
+    NatArith::le_iff_nat_le(a, b).mp(h)
+}
+
+theorem generic_int_arith_le<Z: IntArith>(a, b: Z, h: a <= b): a.to_int() <= b.to_int() {
+    IntArith::le_iff_int_le(a, b).mp(h)
+}
+
+// ===========================================================================
+// 7. Negative controls: out-of-range conversions are refused
+
+// expect-error: omega
+fn bad_u8_overflow() → u8 {
+    SubNat::from_nat<u8>(300)
+}
+
+// expect-error: omega
+fn bad_fin4_overflow() → Fin(4) {
+    SubNat::from_nat<Fin(4)>(5)
+}

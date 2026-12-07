@@ -1,0 +1,607 @@
+// Prototype dogfooding of `View<A, out V>` (issues/view-class-and-syntax.md)
+// across 4 contrasting structures:
+//   1. `RingBuffer<V>` → `List<V>` (propositional `=`, FIFO wrap-around hidden)
+//   2. `BitSet`        → `SetModel<Nat>` (pointwise setoid `≈`, word packing hidden)
+//   3. `MinHeap`       → `BagModel<Nat>` (pointwise setoid `≈`, exact duplicates!)
+//   4. `AssocMap<K,V>` & `NatMap<V>` → `MapModel<K,V>` (pointwise setoid `≈`,
+//      generic algebraic law derivation + setoid `rewrite`/`calc`/`simp_only`)
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import relation;
+import relation_props;
+import algebra_rel;
+import when;
+import world;
+import dec_set;
+import set_solve;
+import set_ops;
+import set_tactic;
+import solver_laws;
+import collection_api;
+import view;
+import ring_buffer;
+import bitset;
+import min_heap;
+import assoc;
+import nat_map;
+import tactics for tactics;
+
+// ===========================================================================
+// 1. `RingBuffer<V>` → `List<V>` (inductive view, propositional `=`)
+
+fn ring_slice<V>(r: RingBuffer<V>, start, left: Nat, ok: ∥start + left <= r.len()∥) → List<V> {
+    match left {
+        Zero => Nil,
+        Succ(k) => {
+            let i_lt: ∥start < r.len()∥ = within Squash { let h <- ok; omega };
+            let next_ok: ∥(start + 1) + k <= r.len()∥ = within Squash { let h <- ok; omega };
+            Cons(r.at(start, inside := i_lt), ring_slice(r, start + 1, k, next_ok))
+        },
+    }
+}
+
+fn RingBuffer::to_list<V>(self r: RingBuffer<V>) → List<V> {
+    ring_slice(r, 0, r.len(), squash({ omega }))
+}
+
+instance<V> View<RingBuffer<V>, List<V>> {
+    view := RingBuffer::to_list,
+}
+
+theorem ring_slice_len<V>(r: RingBuffer<V>, left: Nat):
+    (start: Nat) → (ok: ∥start + left <= r.len()∥) → ring_slice(r, start, left, ok).len() = left {
+    match left {
+        Zero => λ _ _ => refl,
+        Succ(k) => λ start ok => cong_fn(λ n => n + 1,
+            ring_slice_len(r, k, start + 1, within Squash { let h <- ok; omega })),
+    }
+}
+
+theorem RingBuffer::len_view<V>(r: RingBuffer<V>): r.view().len() = r.len() {
+    ring_slice_len(r, r.len(), 0, squash({ omega }))
+}
+
+theorem ring_slice_ext<V>(r1, r2: RingBuffer<V>, left: Nat):
+    (s1, s2: Nat) →
+    (ok1: ∥s1 + left <= r1.len()∥) →
+    (ok2: ∥s2 + left <= r2.len()∥) →
+    ((k: Nat) → k < left → (h1: ∥s1 + k < r1.len()∥) → (h2: ∥s2 + k < r2.len()∥) →
+        r1.at(s1 + k, inside := h1) = r2.at(s2 + k, inside := h2)) →
+    ring_slice(r1, s1, left, ok1) = ring_slice(r2, s2, left, ok2) {
+    match left {
+        Zero => λ _ _ _ _ _ => refl,
+        Succ(m) => λ s1 s2 ok1 ok2 agree => {
+            let h1_0: ∥s1 < r1.len()∥ = within Squash { let h <- ok1; omega };
+            let h2_0: ∥s2 < r2.len()∥ = within Squash { let h <- ok2; omega };
+            let hd_eq: (r1.at(s1, inside := h1_0) = r2.at(s2, inside := h2_0)) =
+                agree(0, { omega }, h1_0, h2_0);
+            let tl_eq = ring_slice_ext(r1, r2, m, s1 + 1, s2 + 1,
+                within Squash { let h <- ok1; omega },
+                within Squash { let h <- ok2; omega },
+                λ k km h1 h2 => {
+                    let h1a: ∥s1 + (k + 1) < r1.len()∥ = within Squash { let a <- h1; omega };
+                    let h2a: ∥s2 + (k + 1) < r2.len()∥ = within Squash { let a <- h2; omega };
+                    let e1: (r1.at(s1 + 1 + k, inside := h1) = r1.at(s1 + (k + 1), inside := h1a)) = {
+                        let ieq: (s1 + 1 + k = s1 + (k + 1)) = { omega };
+                        j(ieq, λ idx _ => (hi: ∥idx < r1.len()∥) → r1.at(s1 + 1 + k, inside := h1) = r1.at(idx, inside := hi),
+                            λ hi => refl)(h1a)
+                    };
+                    let e2: (r2.at(s2 + 1 + k, inside := h2) = r2.at(s2 + (k + 1), inside := h2a)) = {
+                        let ieq: (s2 + 1 + k = s2 + (k + 1)) = { omega };
+                        j(ieq, λ idx _ => (hi: ∥idx < r2.len()∥) → r2.at(s2 + 1 + k, inside := h2) = r2.at(idx, inside := hi),
+                            λ hi => refl)(h2a)
+                    };
+                    trans(e1, trans(agree(k + 1, { omega }, h1a, h2a), sym(e2)))
+                });
+            List::cons_eq(
+                ring_slice(r1, s1 + 1, m, within Squash { let h <- ok1; omega }),
+                ring_slice(r2, s2 + 1, m, within Squash { let h <- ok2; omega }),
+                r1.at(s1, inside := h1_0), r2.at(s2, inside := h2_0), hd_eq, tl_eq)
+        },
+    }
+}
+
+theorem ring_slice_snoc<V>(r: RingBuffer<V>, left: Nat):
+    (start: Nat) → (ok: ∥start + (left + 1) <= r.len()∥) →
+    (ok_l: ∥start + left <= r.len()∥) → (ok_last: ∥start + left < r.len()∥) →
+    ring_slice(r, start, left + 1, ok) = ring_slice(r, start, left, ok_l) ++ [r.at(start + left, inside := ok_last)] {
+    match left {
+        Zero => λ start ok _ ok_last => refl,
+        Succ(m) => λ start ok ok_l ok_last => {
+            let next_ok: ∥(start + 1) + (m + 1) <= r.len()∥ = within Squash { let h <- ok; omega };
+            let next_l: ∥(start + 1) + m <= r.len()∥ = within Squash { let h <- ok_l; omega };
+            let next_last: ∥(start + 1) + m < r.len()∥ = within Squash { let h <- ok_last; omega };
+            let ih = ring_slice_snoc(r, m, start + 1, next_ok, next_l, next_last);
+            let ieq: ((start + 1) + m = start + (m + 1)) = { omega };
+            let last_eq: (r.at((start + 1) + m, inside := next_last) = r.at(start + (m + 1), inside := ok_last)) =
+                j(ieq, λ idx _ => (hi: ∥idx < r.len()∥) → r.at((start + 1) + m, inside := next_last) = r.at(idx, inside := hi),
+                    λ _ => refl)(ok_last);
+            cong_fn(λ tl => Cons(r.at(start, inside := within Squash { let h <- ok; omega }), tl),
+                trans(ih, cong_fn(λ x => ring_slice(r, start + 1, m, next_l) ++ [x], last_eq)))
+        },
+    }
+}
+
+// FIFO view homomorphisms for `RingBuffer`:
+theorem RingBuffer::clear_view<V>(r: RingBuffer<V>): r.clear().view() = [] { refl }
+
+theorem RingBuffer::push_back_view<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥):
+    r.push_back(v, room := room).view() = r.view() ++ [v] {
+    let r2 = r.push_back(v, room := room);
+    let len_eq: (r2.len() = r.len() + 1) = RingBuffer::len_push_back(r, v, room := room);
+    let step1: (ring_slice(r2, 0, r2.len(), squash({ omega })) =
+                ring_slice(r2, 0, r.len() + 1, squash({ omega }))) =
+        j(len_eq, λ n _ => (ok: ∥0 + n <= r2.len()∥) →
+            ring_slice(r2, 0, r2.len(), squash({ omega })) = ring_slice(r2, 0, n, ok),
+            λ _ => refl)(squash({ omega }));
+    let ok_l: ∥0 + r.len() <= r2.len()∥ = squash({ omega });
+    let ok_last: ∥0 + r.len() < r2.len()∥ = squash({ omega });
+    let step2 = ring_slice_snoc(r2, r.len(), 0, squash({ omega }), ok_l, ok_last);
+    let prefix_eq: (ring_slice(r2, 0, r.len(), ok_l) = ring_slice(r, 0, r.len(), squash({ omega }))) =
+        ring_slice_ext(r2, r, r.len(), 0, 0, ok_l, squash({ omega }),
+            λ k kl h1 h2 => {
+                let h1z: ∥k < r2.len()∥ = within Squash { let a <- h1; omega };
+                let h2z: ∥k < r.len()∥ = within Squash { let a <- h2; omega };
+                let e1: (r2.at(0 + k, inside := h1) = r2.at(k, inside := h1z)) =
+                    j(Nat::add_left_zero(k), λ idx _ => (hi: ∥idx < r2.len()∥) → r2.at(0 + k, inside := h1) = r2.at(idx, inside := hi),
+                        λ _ => refl)(h1z);
+                let e2: (r.at(0 + k, inside := h2) = r.at(k, inside := h2z)) =
+                    j(Nat::add_left_zero(k), λ idx _ => (hi: ∥idx < r.len()∥) → r.at(0 + k, inside := h2) = r.at(idx, inside := hi),
+                        λ _ => refl)(h2z);
+                trans(e1, trans(RingBuffer::at_push_back_prior(r, v, k, room := room, h1 := h1z, h2 := h2z), sym(e2)))
+            });
+    let ok_last0: ∥r.len() < r2.len()∥ = squash({ omega });
+    let last_idx: (r2.at(0 + r.len(), inside := ok_last) = r2.at(r.len(), inside := ok_last0)) =
+        j(Nat::add_left_zero(r.len()), λ idx _ => (hi: ∥idx < r2.len()∥) → r2.at(0 + r.len(), inside := ok_last) = r2.at(idx, inside := hi),
+            λ _ => refl)(ok_last0);
+    let last_eq: (r2.at(0 + r.len(), inside := ok_last) = v) =
+        trans(last_idx, RingBuffer::at_push_back_last(r, v, room := room, h := ok_last0));
+    trans(step1, trans(step2, trans(
+        cong_fn(λ xs => xs ++ [r2.at(0 + r.len(), inside := ok_last)], prefix_eq),
+        cong_fn(λ x => r.view() ++ [x], last_eq))))
+}
+
+theorem RingBuffer::pop_front_view<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥):
+    r.view() = Cons(r.at(0, inside := ne), r.pop_front(ne := ne).view()) {
+    let r2 = r.pop_front(ne := ne);
+    let len_eq: (r.len() = r2.len() + 1) = sym(RingBuffer::len_pop_front(r, ne := ne));
+    let step1: (ring_slice(r, 0, r.len(), squash({ omega })) =
+                ring_slice(r, 0, r2.len() + 1, squash({ omega }))) =
+        j(len_eq, λ n _ => (ok: ∥0 + n <= r.len()∥) →
+            ring_slice(r, 0, r.len(), squash({ omega })) = ring_slice(r, 0, n, ok),
+            λ _ => refl)(squash({ omega }));
+    let tl_eq: (ring_slice(r, 1, r2.len(), squash({ omega })) = ring_slice(r2, 0, r2.len(), squash({ omega }))) =
+        ring_slice_ext(r, r2, r2.len(), 1, 0, squash({ omega }), squash({ omega }),
+            λ k kl h1 h2 => {
+                let h1a: ∥k + 1 < r.len()∥ = within Squash { let a <- h1; omega };
+                let e1: (r.at(1 + k, inside := h1) = r.at(k + 1, inside := h1a)) =
+                    j(Nat::add_comm(1, k), λ idx _ => (hi: ∥idx < r.len()∥) → r.at(1 + k, inside := h1) = r.at(idx, inside := hi),
+                        λ _ => refl)(h1a);
+                let h2z: ∥k < r2.len()∥ = within Squash { let a <- h2; omega };
+                let e2: (r2.at(0 + k, inside := h2) = r2.at(k, inside := h2z)) =
+                    j(Nat::add_left_zero(k), λ idx _ => (hi: ∥idx < r2.len()∥) → r2.at(0 + k, inside := h2) = r2.at(idx, inside := hi),
+                        λ _ => refl)(h2z);
+                trans(e1, trans(sym(RingBuffer::at_pop_front(r, k, ne := ne, h1 := h2z, h2 := h1a)), sym(e2)))
+            });
+    trans(step1, cong_fn(λ tl => Cons(r.at(0, inside := ne), tl), tl_eq))
+}
+
+// Concrete FIFO evaluation via `.view()`:
+theorem rb_view_eval():
+    RingBuffer::new(0, 3)
+        .push_back(10, room := squash(trivial))
+        .push_back(20, room := squash(trivial))
+        .pop_front(ne := squash(trivial))
+        .push_back(30, room := squash(trivial))
+        .view() = [20, 30] { refl }
+
+// ===========================================================================
+// 2. `BitSet` → `SetModel<Nat>` (pointwise setoid `≈` + setoid `calc`/`rewrite`!)
+
+instance View<BitSet, SetModel<Nat>> {
+    view := λ s => SetModel(λ x => s.has(x)),
+}
+
+theorem BitSet::empty_view(): BitSet::empty().view() ≈ SetModel::empty() {
+    λ x => BitSet::has_empty(x)
+}
+
+theorem BitSet::clear_view(s: BitSet): s.clear().view() ≈ SetModel::empty() {
+    λ x => BitSet::has_empty(x)
+}
+
+theorem BitSet::insert_view(s: BitSet, e: Nat): s.insert(e).view() ≈ s.view().insert(e) {
+    λ x => match b: x.eq_bit(e) {
+        True => {
+            let eq = Nat::same_sound(x, e, b);
+            rewrite eq;
+            BitSet::has_insert_same(s, e)
+        },
+        False => BitSet::has_insert_other(s, x, e, Nat::ne_of_same(x, e, b)),
+    }
+}
+
+theorem BitSet::remove_view(s: BitSet, e: Nat): s.remove(e).view() ≈ s.view().remove(e) {
+    λ x => match b: x.eq_bit(e) {
+        True => {
+            let eq = Nat::same_sound(x, e, b);
+            rewrite eq;
+            BitSet::has_remove_same(s, e)
+        },
+        False => BitSet::has_remove_other(s, x, e, Nat::ne_of_same(x, e, b)),
+    }
+}
+
+theorem BitSet::union_view(a, b: BitSet): a.union(b).view() ≈ a.view().union(b.view()) {
+    λ x => BitSet::has_union(a, b, x)
+}
+
+theorem BitSet::inter_view(a, b: BitSet): a.inter(b).view() ≈ a.view().inter(b.view()) {
+    λ x => BitSet::has_inter(a, b, x)
+}
+
+theorem BitSet::minus_view(a, b: BitSet): a.minus(b).view() ≈ a.view().minus(b.view()) {
+    λ x => BitSet::has_minus(a, b, x)
+}
+
+// Setoid `calc` over `BitSet`'s `SetModel` view — ZERO bit-level reasoning!
+theorem bitset_view_demorgan(a, b, c: BitSet):
+    a.minus(b.union(c)).view() ≈ a.minus(b).inter(a.minus(c)).view() {
+    calc {
+        a.minus(b.union(c)).view()
+            ≈ a.view().minus(b.union(c).view())                        := BitSet::minus_view(a, b.union(c)),
+            ≈ a.view().minus(b.view().union(c.view()))                 := { rewrite BitSet::union_view(b, c); },
+            ≈ a.view().minus(b.view()).inter(a.view().minus(c.view())) := SetModel::minus_union_demorgan(a.view(), b.view(), c.view()),
+            ≈ a.minus(b).view().inter(a.minus(c).view())               := { rewrite sym(BitSet::minus_view(a, b)), sym(BitSet::minus_view(a, c)); },
+            ≈ a.minus(b).inter(a.minus(c)).view()                      := sym(BitSet::inter_view(a.minus(b), a.minus(c))),
+    }
+}
+
+// Direct setoid `rewrite` block over `BitSet` views!
+theorem bitset_view_distrib_rewrite(a, b, c: BitSet):
+    a.inter(b.union(c)).view() ≈ a.inter(b).union(a.inter(c)).view() {
+    rewrite BitSet::inter_view(a, b.union(c)),
+            BitSet::union_view(b, c),
+            BitSet::union_view(a.inter(b), a.inter(c)),
+            BitSet::inter_view(a, b),
+            BitSet::inter_view(a, c);
+    SetModel::inter_union_distrib(a.view(), b.view(), c.view())
+}
+
+// ===========================================================================
+// 3. `MinHeap` → `BagModel<Nat>` (multiset multiplicity view, pointwise `≈`)
+
+fn ind_eq(x, v: Nat) → Nat { if x.same(v) { 1 } else { 0 } }
+theorem ind_eq_of_true(x, v: Nat, h: x.same(v) = True): ind_eq(x, v) = 1 {
+    j(sym(h), λ c _ => (if c { 1 } else { 0 }) = 1, refl)
+}
+theorem ind_eq_of_false(x, v: Nat, h: x.same(v) = False): ind_eq(x, v) = 0 {
+    j(sym(h), λ c _ => (if c { 1 } else { 0 }) = 0, refl)
+}
+
+fn heap_mult(t: HeapTree, x: Nat) → Nat {
+    match t {
+        HEmpty => 0,
+        HNode(_, v, l, r) => ind_eq(x, v) + heap_mult(l, x) + heap_mult(r, x),
+    }
+}
+
+theorem heap_make_node_mult(v: Nat, l, r: HeapTree, x: Nat):
+    heap_mult(make_node(v, l, r), x) = ind_eq(x, v) + heap_mult(l, x) + heap_mult(r, x) {
+    match r.rank().le_dec(l.rank()) {
+        Inl(_) => refl,
+        Inr(_) => {
+            let c = ind_eq(x, v);
+            trans(Nat::add_assoc(c, heap_mult(r, x), heap_mult(l, x)),
+                trans(cong_fn(λ n => c + n, Nat::add_comm(heap_mult(r, x), heap_mult(l, x))),
+                    sym(Nat::add_assoc(c, heap_mult(l, x), heap_mult(r, x)))))
+        },
+    }
+}
+
+theorem heap_merge_fuel_mult(fuel: Nat):
+    (a, b: HeapTree) → a.size() + b.size() <= fuel → (x: Nat) →
+    heap_mult(heap_merge_fuel(a, b, fuel), x) = heap_mult(a, x) + heap_mult(b, x) {
+    match fuel {
+        Zero => λ a b => match a {
+            HEmpty => match b {
+                HEmpty => λ _ _ => refl,
+                HNode(_, _, _, _) => λ le _ => false_elim(le),
+            },
+            HNode(rk, v, l, r) => λ le _ => false_elim({ let sa = HNode(rk, v, l, r).size(); let sb = b.size(); omega }),
+        },
+        Succ(f) => λ a b => match a {
+            HEmpty => λ _ x => sym(Nat::add_left_zero(heap_mult(b, x))),
+            HNode(rk1, v1, l1, r1) => match b {
+                HEmpty => λ _ _ => refl,
+                HNode(rk2, v2, l2, r2) => λ le x => match hle: v1.le_dec(v2) {
+                    Inl(_) => {
+                        let sub = heap_merge_fuel(r1, HNode(rk2, v2, l2, r2), f);
+                        let m1 = heap_make_node_mult(v1, l1, sub, x);
+                        let ih = heap_merge_fuel_mult(f, r1, HNode(rk2, v2, l2, r2), { omega }, x);
+                        let eq_step: (heap_mult(make_node(v1, l1, sub), x) =
+                                      ind_eq(x, v1) + heap_mult(l1, x) + (heap_mult(r1, x) + heap_mult(HNode(rk2, v2, l2, r2), x))) =
+                            trans(m1, cong_fn(λ n => ind_eq(x, v1) + heap_mult(l1, x) + n, ih));
+                        let c1 = ind_eq(x, v1);
+                        let ml1 = heap_mult(l1, x);
+                        let mr1 = heap_mult(r1, x);
+                        let mb = heap_mult(HNode(rk2, v2, l2, r2), x);
+                        trans(eq_step, sym(Nat::add_assoc(c1 + ml1, mr1, mb)))
+                    },
+                    Inr(_) => {
+                        let sub = heap_merge_fuel(HNode(rk1, v1, l1, r1), r2, f);
+                        let m2 = heap_make_node_mult(v2, l2, sub, x);
+                        let ih = heap_merge_fuel_mult(f, HNode(rk1, v1, l1, r1), r2, { omega }, x);
+                        let eq_step: (heap_mult(make_node(v2, l2, sub), x) =
+                                      ind_eq(x, v2) + heap_mult(l2, x) + (heap_mult(HNode(rk1, v1, l1, r1), x) + heap_mult(r2, x))) =
+                            trans(m2, cong_fn(λ n => ind_eq(x, v2) + heap_mult(l2, x) + n, ih));
+                        let c2 = ind_eq(x, v2);
+                        let ml2 = heap_mult(l2, x);
+                        let mr2 = heap_mult(r2, x);
+                        let ma = heap_mult(HNode(rk1, v1, l1, r1), x);
+                        let tail_eq: ((c2 + ml2) + (ma + mr2) = ma + ((c2 + ml2) + mr2)) =
+                            trans(sym(Nat::add_assoc(c2 + ml2, ma, mr2)),
+                                trans(cong_fn(λ n => n + mr2, Nat::add_comm(c2 + ml2, ma)),
+                                    Nat::add_assoc(ma, c2 + ml2, mr2)));
+                        trans(eq_step, tail_eq)
+                    },
+                },
+            },
+        },
+    }
+}
+
+instance View<MinHeap, BagModel<Nat>> {
+    view := λ h => BagModel(λ x => heap_mult(h.root, x)),
+}
+
+theorem MinHeap::empty_view(): MinHeap::empty().view() ≈ BagModel::empty() { λ _ => refl }
+theorem MinHeap::clear_view(h: MinHeap): h.clear().view() ≈ BagModel::empty() { λ _ => refl }
+
+theorem MinHeap::merge_view(a, b: MinHeap): a.merge(b).view() ≈ a.view().union(b.view()) {
+    λ x => heap_merge_fuel_mult(a.root.size() + b.root.size(), a.root, b.root, { omega }, x)
+}
+
+theorem MinHeap::push_view(h: MinHeap, v: Nat): h.push(v).view() ≈ h.view().add(v) {
+    λ x => {
+        let hm = MinHeap::merge_view(h, MinHeap::singleton(v), x);
+        match b: x.eq_bit(v) {
+            True => {
+                let ie = ind_eq_of_true(x, v, b);
+                trans(hm, cong_fn(λ n => heap_mult(h.root, x) + n, ie))
+            },
+            False => {
+                let ie = ind_eq_of_false(x, v, b);
+                trans(hm, cong_fn(λ n => heap_mult(h.root, x) + n, ie))
+            },
+        }
+    }
+}
+
+// Strictly stronger than `MinHeap::Mem`: proves `pop_min` removes EXACTLY ONE copy of `peek_min`!
+theorem MinHeap::pop_min_view(h: MinHeap): (ne: ∥0 < h.len()∥) →
+    h.pop_min(ne := ne).view().add(h.peek_min(ne := ne)) ≈ h.view() {
+    match h {
+        MinHeap(root, _) => match root {
+            HEmpty => λ ne => false_elim(unsquash_empty(ne)),
+            HNode(_, v, l, r) => λ ne x => {
+                let hm = heap_merge_fuel_mult(l.size() + r.size(), l, r, { omega }, x);
+                match b: x.eq_bit(v) {
+                    True => {
+                        let ie = ind_eq_of_true(x, v, b);
+                        let ml = heap_mult(l, x);
+                        let mr = heap_mult(r, x);
+                        trans(cong_fn(λ n => n + 1, hm),
+                            trans(sym(Nat::add_succ_left(ml, mr)),
+                                trans(cong_fn(λ n => n + mr, Nat::add_comm(ml, 1)),
+                                    sym(cong_fn(λ n => n + ml + mr, ie)))))
+                    },
+                    False => {
+                        let ie = ind_eq_of_false(x, v, b);
+                        trans(hm,
+                            trans(sym(Nat::add_left_zero(heap_mult(l, x) + heap_mult(r, x))),
+                                trans(sym(Nat::add_assoc(0, heap_mult(l, x), heap_mult(r, x))),
+                                    sym(cong_fn(λ n => n + heap_mult(l, x) + heap_mult(r, x), ie)))))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Setoid `rewrite` over `MinHeap` bags — zero `HeapTree` induction, auto-closed via `Equivalence::rel_refl`!
+theorem min_heap_push_merge_comm(a, b: MinHeap, x, y: Nat):
+    a.push(x).merge(b.push(y)).view() ≈ b.merge(a).push(y).push(x).view() {
+    rewrite MinHeap::merge_view(a.push(x), b.push(y)),
+            MinHeap::push_view(a, x),
+            MinHeap::push_view(b, y),
+            MinHeap::push_view(b.merge(a).push(y), x),
+            MinHeap::push_view(b.merge(a), y),
+            MinHeap::merge_view(b, a);
+    rewrite BagModel::add_union_l(a.view(), b.view().add(y), x),
+            BagModel::add_union_r(a.view(), b.view(), y),
+            BagModel::union_comm(a.view(), b.view());
+}
+
+// ===========================================================================
+// 4. `AssocMap<K, V>` & `NatMap<V>` → `MapModel<K, V>` (pointwise setoid `≈`)
+
+instance<K: DecEq, V> View<AssocMap<K, V>, MapModel<K, V>> {
+    view := λ m => MapModel(λ k => m.get(k)),
+}
+
+instance<V> View<NatMap<V>, MapModel<Nat, V>> {
+    view := λ m => MapModel(λ k => m.get(k)),
+}
+
+theorem AssocMap::set_view<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V):
+    m.set(k, v).view() ≈ m.view().put(k, v) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => {
+            let eq = K.eq_reflects(k2, k).left(b);
+            rewrite eq;
+            m.rows.assoc_get_set_same(k, v)
+        },
+        False => m.rows.assoc_get_set_other(k, v, k2, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem AssocMap::remove_view<K: DecEq, V>(m: AssocMap<K, V>, k: K):
+    m.remove(k).view() ≈ m.view().del(k) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => {
+            let eq = K.eq_reflects(k2, k).left(b);
+            rewrite eq;
+            m.rows.assoc_get_remove_same(k)
+        },
+        False => m.rows.assoc_get_remove_other(k, k2, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem NatMap::set_view<V>(m: NatMap<V>, k: Nat, v: V):
+    m.set(k, v).view() ≈ m.view().put(k, v) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => {
+            let eq = Nat::same_sound(k2, k, b);
+            rewrite eq;
+            nat_map_get_set_same(m, k, v)
+        },
+        False => nat_map_get_set_other(m, k, v, k2, λ eq => Nat::ne_of_same(k2, k, b, sym(eq))),
+    }
+}
+
+// Setoid `rewrite` chain on `AssocMap` — proving overwrite + commutativity purely in `MapModel`, auto-closed!
+theorem assoc_set_comm_overwrite<K: DecEq, V>(m: AssocMap<K, V>, k1, k2: K, v1, v2, v3: V, ne: k1 ≠ k2):
+    m.set(k1, v1).set(k2, v2).set(k1, v3).view() ≈ m.set(k2, v2).set(k1, v3).view() {
+    rewrite AssocMap::set_view(m.set(k1, v1).set(k2, v2), k1, v3),
+            AssocMap::set_view(m.set(k1, v1), k2, v2),
+            AssocMap::set_view(m, k1, v1),
+            AssocMap::set_view(m.set(k2, v2), k1, v3),
+            AssocMap::set_view(m, k2, v2),
+            MapModel::put_comm(m.view(), k1, k2, v1, v2, ne),
+            MapModel::put_overwrite(m.view().put(k2, v2), k1, v1, v3);
+}
+
+// Generic `MapModel` law derivation via `View` (works on BOTH `AssocMap` and `NatMap` with inferred `out` params!):
+theorem assoc_get_set_via_view<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V):
+    m.set(k, v).view().get(k) = Some(v) {
+    view_map_get_set_same(m, m.set(k, v), k, v, AssocMap::set_view(m, k, v))
+}
+
+theorem nat_map_get_set_via_view<V>(m: NatMap<V>, k: Nat, v: V):
+    m.set(k, v).view().get(k) = Some(v) {
+    view_map_get_set_same(m, m.set(k, v), k, v, NatMap::set_view(m, k, v))
+}
+
+// ===========================================================================
+// 5. Automation stress-tests on setoid `≈` views (`simp_only` + `by sets()`)
+
+// `simp_only` normalizing BOTH sides along setoid `≈` using View homomorphisms!
+theorem bitset_view_distrib_simp(a, b, c: BitSet):
+    a.inter(b.union(c)).view() ≈ a.inter(b).union(a.inter(c)).view() {
+    simp_only(BitSet::inter_view, BitSet::union_view, SetModel::inter_union_distrib)
+}
+
+// Bare polymorphic view laws in `simp_only` (concrete `NatMap<Nat>`, polymorphic `NatMap<V>`,
+// concrete `AssocMap<Nat, Nat>`, and polymorphic `<K: DecEq, V>`):
+theorem nat_map_view_overwrite_simp(m: NatMap<Nat>, k, v1, v2: Nat):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(NatMap::set_view, MapModel::put_overwrite)
+}
+
+theorem nat_map_view_overwrite_simp_poly<V>(m: NatMap<V>, k: Nat, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(NatMap::set_view, MapModel::put_overwrite)
+}
+
+theorem assoc_view_overwrite_simp<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(AssocMap::set_view, MapModel::put_overwrite)
+}
+
+theorem assoc_view_overwrite_simp_concrete(m: AssocMap<Nat, Nat>, k, v1, v2: Nat):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(AssocMap::set_view, MapModel::put_overwrite)
+}
+
+theorem assoc_view_remove_set_simp<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V):
+    m.set(k, v).remove(k).view() ≈ m.remove(k).view() {
+    simp_only(AssocMap::remove_view, AssocMap::set_view, MapModel::del_put_same)
+}
+
+// Setoid reverse rewrite with `sym(...)` (both applied and unapplied laws) and
+// block-statement `rewrite` with `let` inside `calc`:
+theorem setoid_sym_unapplied_rewrite(a, b: BitSet):
+    a.view().inter(b.view()) ≈ a.inter(b).view() {
+    rewrite sym(BitSet::inter_view);
+}
+
+theorem setoid_sym_hypothesis_rewrite<K: DecEq, V>(m1, m2: MapModel<K, V>, k: K, v: V,
+    h: m1 ≈ m2, goal: m1.put(k, v) ≈ m2.put(k, v)):
+    m2.put(k, v) ≈ m1.put(k, v) {
+    rewrite sym(h);
+}
+
+theorem setoid_sym_in_hyp(a, b, c: SetModel<Nat>, h: a ≈ b, p: b.union(c) ≈ c):
+    a.union(c) ≈ c {
+    rewrite(sym(h), in := p)
+}
+
+theorem setoid_calc_block_with_let<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    calc {
+        m.set(k, v1).set(k, v2).view()
+            ≈ m.set(k, v1).view().put(k, v2) := AssocMap::set_view(m.set(k, v1), k, v2),
+            ≈ m.view().put(k, v1).put(k, v2) := {
+                let step = AssocMap::set_view(m, k, v1);
+                rewrite step;
+            },
+            ≈ m.view().put(k, v2)            := MapModel::put_overwrite(m.view(), k, v1, v2),
+            ≈ m.set(k, v2).view()            := sym(AssocMap::set_view(m, k, v2)),
+    }
+}
+
+// Negative controls for setoid `AutoRefl` and `sym`:
+// expect-error: unsolved
+theorem setoid_auto_refl_leaves_open(a, b, c: SetModel<Nat>, h: a ≈ b):
+    a.union(c) ≈ c {
+    rewrite h;
+}
+
+// expect-error: Symmetric
+theorem setoid_sym_refuses_non_symmetric(a, b: Nat, h: a <= b): b <= a {
+    sym(h)
+}
+
+theorem assoc_view_overwrite_rewrite<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    rewrite AssocMap::set_view(m.set(k, v1), k, v2),
+            AssocMap::set_view(m, k, v1),
+            AssocMap::set_view(m, k, v2);
+    MapModel::put_overwrite(m.view(), k, v1, v2)
+}
+
+theorem min_heap_merge_comm_simp(a, b: MinHeap):
+    a.merge(b).view() ≈ b.merge(a).view() {
+    simp_only(MinHeap::merge_view, BagModel::union_comm)
+}
+
+// `by sets()` works directly on `SetModel<Nat>` views!
+theorem set_model_sets_tactic(a, b, c: SetModel<Nat>, x: Nat,
+    h: a.inter(b.union(c)).mem_bit(x) = True):
+    a.inter(b).union(a.inter(c)).mem_bit(x) = True {
+    by sets()
+}
+
+// `by cs_grind_with` closes propositional `=` `View` goals directly once `bb_present`
+// scans hint types (picking up `List::append` → `List::len_append` from `push_back_view`):
+theorem rb_push_len_via_view_grind<V>(r: RingBuffer<V>, v: V, room: ∥r.len() < r.cap()∥):
+    r.push_back(v, room := room).view().len() = r.view().len() + 1 {
+    by cs_grind_with([], [RingBuffer::push_back_view(r, v, room)])
+}

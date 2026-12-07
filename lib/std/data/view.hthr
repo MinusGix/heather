@@ -1,0 +1,454 @@
+// Concrete-to-idealized `View<A, out V>` prototype and canonical idealized
+// setoid carriers (`MapModel`, `SetModel`, `BagModel`).
+//
+// Design principles (issues/view-class-and-syntax.md):
+//   - `View<A, out V>` is strictly shallow on generic containers.
+//   - Inductive idealized carriers (`List<V>`, `Nat`, `Int`) use propositional `=`.
+//   - Function-backed idealized carriers (`MapModel`, `SetModel`, `BagModel`)
+//     default to pointwise setoid equivalence `≈` (zero axioms, no `funext`).
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import relation;
+import relation_props;
+import algebra_rel;
+import dec_set;
+
+// ---------------------------------------------------------------------------
+// 1. Core `View` class (`out` parameter lets `x.view()` dispatch from `x` alone)
+
+class View<A, out V> {
+    spec view: A → V,
+}
+
+// ---------------------------------------------------------------------------
+// 2. `MapModel<K, V>`: idealized partial map `K → Option<V>` with pointwise `≈`
+
+record MapModel<K, V> {
+    get: K → Option<V>,
+}
+
+fn MapModel::Same<K, V>(m1, m2: MapModel<K, V>) → Type {
+    (k: K) → m1.get(k) = m2.get(k)
+}
+
+designation ≈ at MapModel := MapModel::Same
+
+fn MapModel::empty<K, V>() → MapModel<K, V> {
+    MapModel(λ _ => None)
+}
+
+fn MapModel::put<K: DecEq, V>(self m: MapModel<K, V>, k: K, v: V) → MapModel<K, V> {
+    MapModel(λ k2 => if k2.eq_bit(k) { Some(v) } else { m.get(k2) })
+}
+
+fn MapModel::del<K: DecEq, V>(self m: MapModel<K, V>, k: K) → MapModel<K, V> {
+    MapModel(λ k2 => if k2.eq_bit(k) { None } else { m.get(k2) })
+}
+
+theorem MapModel::same_refl<K, V>(self m: MapModel<K, V>): m ≈ m { λ _ => refl }
+theorem MapModel::same_sym<K, V>({m1, m2: MapModel<K, V>}, h: m1 ≈ m2): m2 ≈ m1 { λ k => sym(h(k)) }
+theorem MapModel::same_trans<K, V>({m1, m2, m3: MapModel<K, V>}, h1: m1 ≈ m2, h2: m2 ≈ m3): m1 ≈ m3 {
+    λ k => trans(h1(k), h2(k))
+}
+
+instance<K, V> Equivalence<MapModel<K, V>>(MapModel::Same) {
+    rel_refl := MapModel::same_refl,
+    rel_sym := λ a b h => MapModel::same_sym(h),
+    rel_trans := λ a b c h1 h2 => MapModel::same_trans(h1, h2),
+}
+
+theorem MapModel::get_respects<K, V>(m1, m2: MapModel<K, V>, h: m1 ≈ m2, k: K):
+    m1.get(k) = m2.get(k) { h(k) }
+
+theorem MapModel::put_respects<K: DecEq, V>(m1, m2: MapModel<K, V>, h: m1 ≈ m2, k: K, v: V):
+    m1.put(k, v) ≈ m2.put(k, v) {
+    λ k2 => match k2.eq_bit(k) { True => refl, False => h(k2) }
+}
+
+theorem MapModel::del_respects<K: DecEq, V>(m1, m2: MapModel<K, V>, h: m1 ≈ m2, k: K):
+    m1.del(k) ≈ m2.del(k) {
+    λ k2 => match k2.eq_bit(k) { True => refl, False => h(k2) }
+}
+
+evidence theorem MapModel::put_preserves<K: DecEq, V>({k: K}, {v: V}):
+    PreservesRelation(MapModel::Same<K, V>, MapModel::Same<K, V>, λ m => m.put(k, v)) {
+    λ a b h => MapModel::put_respects(a, b, h, k, v)
+}
+
+evidence theorem MapModel::del_preserves<K: DecEq, V>({k: K}):
+    PreservesRelation(MapModel::Same<K, V>, MapModel::Same<K, V>, λ m => m.del(k)) {
+    λ a b h => MapModel::del_respects(a, b, h, k)
+}
+
+evidence theorem MapModel::get_preserves<K, V>({k: K}):
+    PreservesRelation(MapModel::Same<K, V>, RelId<Option<V>>, λ m => m.get(k)) {
+    λ a b h => h(k)
+}
+
+theorem MapModel::get_put_same<K: DecEq, V>(self m: MapModel<K, V>, k: K, v: V):
+    m.put(k, v).get(k) = Some(v) {
+    match b: k.eq_bit(k) {
+        True => refl,
+        False => false_elim(K.eq_reflects(k, k).right(b)(refl)),
+    }
+}
+
+theorem MapModel::get_put_other<K: DecEq, V>(self m: MapModel<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.put(k, v).get(k2) = m.get(k2) {
+    match b: k2.eq_bit(k) {
+        True => false_elim(ne(K.eq_reflects(k2, k).left(b))),
+        False => refl,
+    }
+}
+
+theorem MapModel::get_del_same<K: DecEq, V>(self m: MapModel<K, V>, k: K):
+    m.del(k).get(k) = None {
+    match b: k.eq_bit(k) {
+        True => refl,
+        False => false_elim(K.eq_reflects(k, k).right(b)(refl)),
+    }
+}
+
+theorem MapModel::get_del_other<K: DecEq, V>(self m: MapModel<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.del(k).get(k2) = m.get(k2) {
+    match b: k2.eq_bit(k) {
+        True => false_elim(ne(K.eq_reflects(k2, k).left(b))),
+        False => refl,
+    }
+}
+
+// Pure algebraic map identities at the idealized `MapModel` level (proved ONCE for ALL maps!):
+theorem MapModel::put_overwrite<K: DecEq, V>(self m: MapModel<K, V>, k: K, v1, v2: V):
+    m.put(k, v1).put(k, v2) ≈ m.put(k, v2) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => refl,
+        False => m.get_put_other(k, k2, v1, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem MapModel::put_comm<K: DecEq, V>(self m: MapModel<K, V>, k1, k2: K, v1, v2: V, ne: k1 ≠ k2):
+    m.put(k1, v1).put(k2, v2) ≈ m.put(k2, v2).put(k1, v1) {
+    λ q => match b1: q.eq_bit(k1) {
+        True => {
+            let eq1 = K.eq_reflects(q, k1).left(b1);
+            rewrite eq1;
+            trans(m.put(k1, v1).get_put_other(k2, k1, v2, ne), m.get_put_same(k1, v1))
+        },
+        False => {
+            let ne1 = K.eq_reflects(q, k1).right(b1);
+            match b2: q.eq_bit(k2) {
+                True => {
+                    let eq2 = K.eq_reflects(q, k2).left(b2);
+                    rewrite eq2;
+                    sym(m.get_put_same(k2, v2))
+                },
+                False => trans(m.get_put_other(k1, q, v1, ne1), sym(m.get_put_other(k2, q, v2, K.eq_reflects(q, k2).right(b2)))),
+            }
+        },
+    }
+}
+
+theorem MapModel::del_put_same<K: DecEq, V>(self m: MapModel<K, V>, k: K, v: V):
+    m.put(k, v).del(k) ≈ m.del(k) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => refl,
+        False => m.get_put_other(k, k2, v, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem MapModel::put_del_same<K: DecEq, V>(self m: MapModel<K, V>, k: K, v: V):
+    m.del(k).put(k, v) ≈ m.put(k, v) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => refl,
+        False => m.get_del_other(k, k2, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `SetModel<E>`: idealized Boolean set `E → Bool` with pointwise `≈`
+
+record SetModel<E> {
+    has: E → Bool,
+}
+
+fn SetModel::Same<E>(a, b: SetModel<E>) → Type {
+    (x: E) → a.has(x) = b.has(x)
+}
+
+designation ≈ at SetModel := SetModel::Same
+
+fn SetModel::empty<E>() → SetModel<E> { SetModel(λ _ => False) }
+fn SetModel::insert<E: DecEq>(self s: SetModel<E>, e: E) → SetModel<E> {
+    SetModel(λ x => x.eq_bit(e) || s.has(x))
+}
+fn SetModel::remove<E: DecEq>(self s: SetModel<E>, e: E) → SetModel<E> {
+    SetModel(λ x => !x.eq_bit(e) && s.has(x))
+}
+fn SetModel::union<E>(self a, b: SetModel<E>) → SetModel<E> {
+    SetModel(λ x => a.has(x) || b.has(x))
+}
+fn SetModel::inter<E>(self a, b: SetModel<E>) → SetModel<E> {
+    SetModel(λ x => a.has(x) && b.has(x))
+}
+fn SetModel::minus<E>(self a, b: SetModel<E>) → SetModel<E> {
+    SetModel(λ x => a.has(x) && !b.has(x))
+}
+
+theorem SetModel::same_refl<E>(self a: SetModel<E>): a ≈ a { λ _ => refl }
+theorem SetModel::same_sym<E>({a, b: SetModel<E>}, h: a ≈ b): b ≈ a { λ x => sym(h(x)) }
+theorem SetModel::same_trans<E>({a, b, c: SetModel<E>}, h1: a ≈ b, h2: b ≈ c): a ≈ c {
+    λ x => trans(h1(x), h2(x))
+}
+
+instance<E> Equivalence<SetModel<E>>(SetModel::Same) {
+    rel_refl := SetModel::same_refl,
+    rel_sym := λ a b h => SetModel::same_sym(h),
+    rel_trans := λ a b c h1 h2 => SetModel::same_trans(h1, h2),
+}
+
+instance<E> Respects2<SetModel<E>, SetModel<E>, SetModel<E>>(
+    SetModel::Same, SetModel::Same, SetModel::Same, SetModel::union) {
+    respects2 := λ a1 a2 ha b1 b2 hb x => {
+        rewrite ha(x), hb(x);
+    },
+}
+
+instance<E> Respects2<SetModel<E>, SetModel<E>, SetModel<E>>(
+    SetModel::Same, SetModel::Same, SetModel::Same, SetModel::inter) {
+    respects2 := λ a1 a2 ha b1 b2 hb x => {
+        rewrite ha(x), hb(x);
+    },
+}
+
+instance<E> Respects2<SetModel<E>, SetModel<E>, SetModel<E>>(
+    SetModel::Same, SetModel::Same, SetModel::Same, SetModel::minus) {
+    respects2 := λ a1 a2 ha b1 b2 hb x => {
+        rewrite ha(x), hb(x);
+    },
+}
+
+evidence theorem SetModel::insert_preserves<E: DecEq>({e: E}):
+    PreservesRelation(SetModel::Same<E>, SetModel::Same<E>, λ s => s.insert(e)) {
+    λ a b h x => { rewrite h(x); }
+}
+
+evidence theorem SetModel::remove_preserves<E: DecEq>({e: E}):
+    PreservesRelation(SetModel::Same<E>, SetModel::Same<E>, λ s => s.remove(e)) {
+    λ a b h x => { rewrite h(x); }
+}
+
+theorem SetModel::union_comm<E>(a, b: SetModel<E>): a.union(b) ≈ b.union(a) {
+    λ x => Bool::or_comm(a.has(x), b.has(x))
+}
+
+theorem SetModel::inter_comm<E>(a, b: SetModel<E>): a.inter(b) ≈ b.inter(a) {
+    λ x => Bool::and_comm(a.has(x), b.has(x))
+}
+
+theorem bool_and_or_distrib(a, b, c: Bool): (a && (b || c)) = ((a && b) || (a && c)) {
+    match a { False => refl, True => refl }
+}
+
+theorem bool_minus_or_demorgan(a, b, c: Bool): (a && !(b || c)) = ((a && !b) && (a && !c)) {
+    match a {
+        False => refl,
+        True => match b { False => refl, True => refl },
+    }
+}
+
+theorem SetModel::inter_union_distrib<E>(a, b, c: SetModel<E>):
+    a.inter(b.union(c)) ≈ a.inter(b).union(a.inter(c)) {
+    λ x => bool_and_or_distrib(a.has(x), b.has(x), c.has(x))
+}
+
+theorem SetModel::minus_union_demorgan<E>(a, b, c: SetModel<E>):
+    a.minus(b.union(c)) ≈ a.minus(b).inter(a.minus(c)) {
+    λ x => bool_minus_or_demorgan(a.has(x), b.has(x), c.has(x))
+}
+
+fn SetModel::mem_bit<E>(self s: SetModel<E>, x: E) → Bool { s.has(x) }
+
+instance<E> DecSet<SetModel<E>, E> {
+    has := SetModel::mem_bit,
+    empty := SetModel::empty(),
+    has_empty := λ _ => refl,
+}
+instance<E> SetUnion<SetModel<E>, E>(SetModel::mem_bit, SetModel::union) { has_union := λ _ _ _ => refl }
+instance<E> SetInter<SetModel<E>, E>(SetModel::mem_bit, SetModel::inter) { has_inter := λ _ _ _ => refl }
+instance<E> SetMinus<SetModel<E>, E>(SetModel::mem_bit, SetModel::minus) { has_minus := λ _ _ _ => refl }
+
+// ---------------------------------------------------------------------------
+// 4. `BagModel<E>`: idealized multiset `E → Nat` with pointwise `≈`
+
+record BagModel<E> {
+    mult: E → Nat,
+}
+
+fn BagModel::Same<E>(a, b: BagModel<E>) → Type {
+    (x: E) → a.mult(x) = b.mult(x)
+}
+
+designation ≈ at BagModel := BagModel::Same
+
+fn BagModel::empty<E>() → BagModel<E> { BagModel(λ _ => 0) }
+
+fn BagModel::singleton<E: DecEq>(e: E) → BagModel<E> {
+    BagModel(λ x => if x.eq_bit(e) { 1 } else { 0 })
+}
+
+fn BagModel::add<E: DecEq>(self b: BagModel<E>, e: E) → BagModel<E> {
+    BagModel(λ x => if x.eq_bit(e) { b.mult(x) + 1 } else { b.mult(x) })
+}
+
+fn BagModel::del_one<E: DecEq>(self b: BagModel<E>, e: E) → BagModel<E> {
+    BagModel(λ x => if x.eq_bit(e) { b.mult(x) - 1 } else { b.mult(x) })
+}
+
+fn BagModel::union<E>(self a, b: BagModel<E>) → BagModel<E> {
+    BagModel(λ x => a.mult(x) + b.mult(x))
+}
+
+theorem BagModel::same_refl<E>(self a: BagModel<E>): a ≈ a { λ _ => refl }
+theorem BagModel::same_sym<E>({a, b: BagModel<E>}, h: a ≈ b): b ≈ a { λ x => sym(h(x)) }
+theorem BagModel::same_trans<E>({a, b, c: BagModel<E>}, h1: a ≈ b, h2: b ≈ c): a ≈ c {
+    λ x => trans(h1(x), h2(x))
+}
+
+instance<E> Equivalence<BagModel<E>>(BagModel::Same) {
+    rel_refl := BagModel::same_refl,
+    rel_sym := λ a b h => BagModel::same_sym(h),
+    rel_trans := λ a b c h1 h2 => BagModel::same_trans(h1, h2),
+}
+
+instance<E> Respects2<BagModel<E>, BagModel<E>, BagModel<E>>(
+    BagModel::Same, BagModel::Same, BagModel::Same, BagModel::union) {
+    respects2 := λ a1 a2 ha b1 b2 hb x => {
+        rewrite ha(x), hb(x);
+    },
+}
+
+evidence theorem BagModel::add_preserves<E: DecEq>({e: E}):
+    PreservesRelation(BagModel::Same<E>, BagModel::Same<E>, λ b => b.add(e)) {
+    λ a b h x => match _: x.eq_bit(e) {
+        True => cong_fn(λ n => n + 1, h(x)),
+        False => h(x),
+    }
+}
+
+evidence theorem BagModel::del_one_preserves<E: DecEq>({e: E}):
+    PreservesRelation(BagModel::Same<E>, BagModel::Same<E>, λ b => b.del_one(e)) {
+    λ a b h x => match _: x.eq_bit(e) {
+        True => cong_fn(λ n => n - 1, h(x)),
+        False => h(x),
+    }
+}
+
+theorem BagModel::union_empty_l<E>(b: BagModel<E>): BagModel::empty<E>().union(b) ≈ b {
+    λ x => Nat::add_left_zero(b.mult(x))
+}
+
+theorem BagModel::union_empty_r<E>(b: BagModel<E>): b.union(BagModel::empty<E>()) ≈ b {
+    λ _ => refl
+}
+
+theorem BagModel::union_comm<E>(a, b: BagModel<E>): a.union(b) ≈ b.union(a) {
+    λ x => Nat::add_comm(a.mult(x), b.mult(x))
+}
+
+theorem BagModel::union_assoc<E>(a, b, c: BagModel<E>):
+    a.union(b).union(c) ≈ a.union(b.union(c)) {
+    λ x => Nat::add_assoc(a.mult(x), b.mult(x), c.mult(x))
+}
+
+theorem BagModel::add_eq_union_singleton<E: DecEq>(self b: BagModel<E>, e: E):
+    b.add(e) ≈ b.union(BagModel::singleton(e)) {
+    λ x => match x.eq_bit(e) { True => refl, False => refl }
+}
+
+theorem BagModel::add_union_l<E: DecEq>(a, b: BagModel<E>, e: E):
+    a.add(e).union(b) ≈ a.union(b).add(e) {
+    λ x => (match x.eq_bit(e) as λ c =>
+        (if c { a.mult(x) + 1 } else { a.mult(x) }) + b.mult(x) =
+        (if c { a.mult(x) + b.mult(x) + 1 } else { a.mult(x) + b.mult(x) }) {
+        True => Nat::add_succ_left(a.mult(x), b.mult(x)),
+        False => refl,
+    })
+}
+
+theorem BagModel::add_union_r<E: DecEq>(a, b: BagModel<E>, e: E):
+    a.union(b.add(e)) ≈ a.union(b).add(e) {
+    λ x => (match x.eq_bit(e) as λ c =>
+        a.mult(x) + (if c { b.mult(x) + 1 } else { b.mult(x) }) =
+        (if c { a.mult(x) + b.mult(x) + 1 } else { a.mult(x) + b.mult(x) }) {
+        True => refl,
+        False => refl,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 5. Generic algebraic-law derivation over ANY `MapModel` view!
+//
+// Proving JUST `set_view : set(m, k, v).view() ≈ m.view().put(k, v)` (1 line!)
+// immediately yields `has_set_same`, `has_set_other`, `get_set_same`,
+// `get_set_other` generically for ANY map implementation!
+
+fn MapModel::Has<K, V>(self m: MapModel<K, V>, k: K) → Type {
+    m.get(k).IsSome()
+}
+
+theorem view_map_has_set_same<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k: K, v: V,
+    hv: m2.view() ≈ m.view().put(k, v)):
+    m2.view().Has(k) {
+    let e: (m2.view().get(k) = Some(v)) = trans(hv(k), m.view().get_put_same(k, v));
+    j(sym(e), λ o _ => o.IsSome(), trivial)
+}
+
+theorem view_map_has_set_other<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k, k2: K, v: V, ne: k2 ≠ k,
+    hv: m2.view() ≈ m.view().put(k, v)):
+    m2.view().Has(k2) ↔ m.view().Has(k2) {
+    let e: (m2.view().get(k2) = m.view().get(k2)) = trans(hv(k2), m.view().get_put_other(k, k2, v, ne));
+    Iff(
+        λ h => j(e, λ o _ => o.IsSome(), h),
+        λ h => j(sym(e), λ o _ => o.IsSome(), h),
+    )
+}
+
+theorem view_map_get_set_same<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k: K, v: V,
+    hv: m2.view() ≈ m.view().put(k, v)):
+    m2.view().get(k) = Some(v) {
+    trans(hv(k), m.view().get_put_same(k, v))
+}
+
+theorem view_map_get_set_other<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k, k2: K, v: V, ne: k2 ≠ k,
+    hv: m2.view() ≈ m.view().put(k, v)):
+    m2.view().get(k2) = m.view().get(k2) {
+    trans(hv(k2), m.view().get_put_other(k, k2, v, ne))
+}
+
+theorem view_map_get_del_same<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k: K,
+    hv: m2.view() ≈ m.view().del(k)):
+    m2.view().get(k) = None {
+    trans(hv(k), m.view().get_del_same(k))
+}
+
+theorem view_map_get_del_other<C, K: DecEq, V>(
+    V_inst: View<C, MapModel<K, V>> := infer,
+    m, m2: C, k, k2: K, ne: k2 ≠ k,
+    hv: m2.view() ≈ m.view().del(k)):
+    m2.view().get(k2) = m.view().get(k2) {
+    trans(hv(k2), m.view().get_del_other(k, k2, ne))
+}

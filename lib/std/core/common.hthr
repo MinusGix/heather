@@ -17,8 +17,8 @@
 // at `Rat` (issues/linarith-rat-without-ordered-field-import.md).
 import ordered_field;
 
-export logic::{Not, And, Or, Iff, Exists, DecEq};
-export bool::{Bool, Decide, decide, decide_bit};
+export logic::{Not, And, Or, Iff, Exists};
+export bool::{Bool, Decide, DecEq, decide, decide_bit};
 export option::{Option};
 export list::{List};
 export pair::{Pair};

@@ -36,7 +36,7 @@ use heather_kernel::level::Level;
 use heather_kernel::term::{LocalVar, Term, Type};
 use heather_syntax::{Expr, Item, Span, parse_file};
 
-use super::{CANDIDATES, MAX_OPEN, same_key};
+use super::{CANDIDATES, MAX_OPEN};
 use crate::relational_context::proof::Relation;
 use crate::{Alias, Cx, ElabError, Elaborator, R, TyVar};
 use crate::relational_context::proof::RelationalProof;
@@ -53,12 +53,102 @@ impl std::ops::Deref for Relations<'_> {
 }
 
 impl Relations<'_> {
+    /// Close a reflexive relation goal `R(a, b)` where `a` and `b` convert,
+    /// using `Reflexive<C>(R)` (including through `Equivalence<C>(R)`).
+    /// Returns `None` without side effects when `goal` is not a relation, the
+    /// sides do not convert, `relation_props`/`algebra_rel` are not imported,
+    /// or `Reflexive` does not resolve.
+    pub(crate) fn close_reflexive(&self, cx: &Cx, goal: &Type, span: Span) -> Option<Term> {
+        if !self.names.has_module("relation_props") || !self.names.has_module("algebra_rel") {
+            return None;
+        }
+        let rel = Relation::of_type(self, cx, goal, span)?;
+        if matches!(*rel.carrier, Type::Ty(_)) {
+            return None;
+        }
+        if *rel.left != *rel.right && !Rewrites(self).terms_convert(cx, &rel.left, &rel.right) {
+            return None;
+        }
+        let holds = match goal {
+            Type::El { level, .. } => level.clone(),
+            Type::M { sig, .. } => sig.family_level(),
+            _ => return None,
+        };
+        let mark = self.attempt.mark();
+        let left = Rc::clone(&rel.left);
+        let result = (|| -> R<Term> {
+            let mut step = RelationRewrite::new(self, cx, span, rel, Term::Zero, 0, holds)?;
+            step.refused = Some(Vec::new());
+            Ok(Rc::unwrap_or_clone(step.reflexive_at(&left)?))
+        })();
+        match result {
+            Ok(proof) => Some(proof),
+            Err(_) => {
+                self.attempt.restore(mark);
+                None
+            }
+        }
+    }
+
+    /// For a non-identity relation goal `R(a, b)`, return `R(b, a)` so `sym(h)`
+    /// in checking position can check `h` at `R(b, a)` before applying
+    /// `Symmetric`'s `rel_sym`.
+    pub(crate) fn flipped_goal(&self, cx: &Cx, goal: &Type, span: Span) -> Option<Type> {
+        if !self.names.has_module("relation_props") || !self.names.has_module("algebra_rel") {
+            return None;
+        }
+        let rel = Relation::of_type(self, cx, goal, span)?;
+        if matches!(*rel.carrier, Type::Ty(_)) {
+            return None;
+        }
+        let unfolded = self.whnf(cx, goal, span).ok()?;
+        if matches!(&unfolded, Type::Id { .. }) {
+            return None;
+        }
+        Relation::with_sides(goal, rel.right, rel.left)
+    }
+
+    /// Reverse `proof : R(a, b)` to `R(b, a)` via `Symmetric<C>(R)`'s `rel_sym`.
+    /// Returns `Ok(None)` when `proof_ty` is not a non-identity relation on a
+    /// value carrier, or when `relation_props`/`algebra_rel` are not imported.
+    pub(crate) fn sym_proof(&self, cx: &Cx, proof: &Term, proof_ty: &Type, span: Span) -> R<Option<(Term, Type, Level)>> {
+        if !self.names.has_module("relation_props") || !self.names.has_module("algebra_rel") {
+            return Ok(None);
+        }
+        let Some(rel) = Relation::of_type(self, cx, proof_ty, span) else {
+            return Ok(None);
+        };
+        if matches!(*rel.carrier, Type::Ty(_)) {
+            return Ok(None);
+        }
+        let unfolded = self.whnf(cx, proof_ty, span)?;
+        if matches!(&unfolded, Type::Id { .. }) {
+            return Ok(None);
+        }
+        let holds = match proof_ty {
+            Type::El { level, .. } => level.clone(),
+            Type::M { sig, .. } => sig.family_level(),
+            _ => return Ok(None),
+        };
+        let flipped_ty = Relation::with_sides(proof_ty, Rc::clone(&rel.right), Rc::clone(&rel.left))
+            .expect("a relation application has two sides");
+        let mut step = RelationRewrite::new(self, cx, span, rel, proof.clone(), 0, holds.clone())?;
+        step.refused = Some(Vec::new());
+        let flipped_proof = step.sym_self().map_err(|e| ElabError::Elab {
+            msg: format!("`sym`: reversing this relation needs a `Symmetric` instance: {}", e.message()),
+            span,
+        })?;
+        Ok(Some((Rc::unwrap_or_clone(flipped_proof), flipped_ty, holds)))
+    }
+
     /// The relation step `proof` gives, when its type, as written below a Π
     /// telescope, is a relation application `R(a, b)`; `None` leaves the
     /// proof to the equation form, which reads its type up to weak head
     /// normal form. A telescope is instantiated as the equation form's is
     /// (§6.1): the first node of `goal` that matches the left side fixes the
-    /// arguments.
+    /// arguments. When `flipped` is true (`sym(lemma)`), the right side is
+    /// matched and the instantiated step is reversed via `Symmetric`'s `rel_sym`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn relation_step<'a>(
         &'a self,
         cx: &'a Cx,
@@ -67,13 +157,15 @@ impl Relations<'_> {
         proof_ty: &Type,
         goal: &Type,
         what: &str,
+        flipped: bool,
     ) -> R<Option<RelationRewrite<'a>>> {
-        self.relation_step_or(cx, h, proof, proof_ty, goal, None)
+        self.relation_step_or(cx, h, proof, proof_ty, goal, None, flipped)
             .map_err(|miss| miss.into_error(self.0, cx, goal, what, "relation", h.span))
     }
 
     /// [`Self::relation_step`] with its misses told apart and `premise`
     /// asked for a side condition, as [`Rewrites::rewrite_instance_or`].
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn relation_step_or<'a>(
         &'a self,
         cx: &'a Cx,
@@ -82,8 +174,9 @@ impl Relations<'_> {
         proof_ty: &Type,
         goal: &Type,
         premise: Option<super::Premise<'_>>,
+        flipped: bool,
     ) -> Result<Option<RelationRewrite<'a>>, super::Miss> {
-        self.step_or(cx, h, proof, proof_ty, goal, premise, false)
+        self.step_or(cx, h, proof, proof_ty, goal, premise, false, flipped)
     }
 
     /// The step an *equation* gives when it is read as a step of `RelId`,
@@ -93,6 +186,7 @@ impl Relations<'_> {
     /// relation crosses it, by its consumer's evidence about
     /// `Pointwise(RelId)`. `proof_ty` and `goal` are the `RelId` forms
     /// ([`Self::as_identity`]).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn identity_step_or<'a>(
         &'a self,
         cx: &'a Cx,
@@ -101,8 +195,9 @@ impl Relations<'_> {
         proof_ty: &Type,
         goal: &Type,
         premise: Option<super::Premise<'_>>,
+        flipped: bool,
     ) -> Result<Option<RelationRewrite<'a>>, super::Miss> {
-        self.step_or(cx, h, proof, proof_ty, goal, premise, true)
+        self.step_or(cx, h, proof, proof_ty, goal, premise, true, flipped)
     }
 
     /// Does `goal` hold a term below a binder, where only a walk reaches?
@@ -166,6 +261,7 @@ impl Relations<'_> {
         goal: &Type,
         premise: Option<super::Premise<'_>>,
         identity: bool,
+        flipped: bool,
     ) -> Result<Option<RelationRewrite<'a>>, super::Miss> {
         let mut pcx = cx.clone();
         let mut k = 0u32;
@@ -198,11 +294,31 @@ impl Relations<'_> {
             _ => unreachable!("a relation is an `El` or a family"),
         };
         if k == 0 {
+            if flipped {
+                let flipped_rel = Relation {
+                    head: Rc::clone(&pattern.head),
+                    left: Rc::clone(&pattern.right),
+                    right: Rc::clone(&pattern.left),
+                    carrier: Rc::clone(&pattern.carrier),
+                    level: pattern.level.clone(),
+                };
+                let mut sym_step = RelationRewrite::new(self, cx, h.span, pattern, proof.clone(), 0, holds.clone())?;
+                sym_step.identity = identity;
+                sym_step.refused = Some(Vec::new());
+                let flipped_proof = sym_step.sym_self().map_err(|e| ElabError::Elab {
+                    msg: format!("`sym`: reversing this relation needs a `Symmetric` instance: {}", e.message()),
+                    span: h.span,
+                })?;
+                let mut step = RelationRewrite::new(self, cx, h.span, flipped_rel, Rc::unwrap_or_clone(flipped_proof), 0, holds)?;
+                step.identity = identity;
+                return Ok(Some(step));
+            }
             let mut step = RelationRewrite::new(self, cx, h.span, pattern, proof.clone(), 0, holds)?;
             step.identity = identity;
             return Ok(Some(step));
         }
-        if matches!(&*pattern.left, Term::Var(x) if x.0 < k) {
+        let match_side = if flipped { &pattern.right } else { &pattern.left };
+        if matches!(&**match_side, Term::Var(x) if x.0 < k) {
             return Err(ElabError::Elab {
                 msg: "`rewrite`: this relation's left side is one of its own arguments, so it \
                       would match every subterm; apply it to that argument"
@@ -225,9 +341,9 @@ impl Relations<'_> {
                 shifted.resize(d as usize + 1, None);
             }
             let left = shifted[d as usize]
-                .get_or_insert_with(|| Rc::new(pattern.left.shift_local_above(d, k)))
+                .get_or_insert_with(|| Rc::new(match_side.shift_local_above(d, k)))
                 .clone();
-            if !same_key(&left, t, k) {
+            if !Rewrites(self).same_key(&left, t, k) {
                 continue;
             }
             candidates += 1;
@@ -274,7 +390,24 @@ impl Relations<'_> {
             ty_now = cod.inst_top(0, &arg);
             term = apply(term, [arg]);
         }
-        let instance = Relation::of_type(self, &here, &ty_now, h.span).expect("instantiated from a relation");
+        let mut instance = Relation::of_type(self, &here, &ty_now, h.span).expect("instantiated from a relation");
+        if flipped {
+            let rel_for_sym = Relation {
+                head: Rc::clone(&instance.head),
+                left: Rc::clone(&instance.left),
+                right: Rc::clone(&instance.right),
+                carrier: Rc::clone(&instance.carrier),
+                level: instance.level.clone(),
+            };
+            let mut sym_step = RelationRewrite::new(self, &here, h.span, rel_for_sym, Rc::unwrap_or_clone(term), 0, holds.clone())?;
+            sym_step.identity = identity;
+            sym_step.refused = Some(Vec::new());
+            term = sym_step.sym_self().map_err(|e| ElabError::Elab {
+                msg: format!("`sym`: reversing this relation needs a `Symmetric` instance: {}", e.message()),
+                span: h.span,
+            })?;
+            std::mem::swap(&mut instance.left, &mut instance.right);
+        }
         // The instance is kept relative to the innermost binders it mentions
         // (§10.3): `x(n) + 0` found under `λ n` is that sum under whichever
         // binder the walk is below, not one fixed `n`.
@@ -720,6 +853,17 @@ impl<'a> RelationRewrite<'a> {
         self.reflexivity(x)
     }
 
+    /// `R(rhs, lhs)` from `self.proof : R(lhs, rhs)` via `Symmetric`'s `rel_sym`.
+    pub(super) fn sym_self(&mut self) -> R<Rc<Term>> {
+        let proof = Rc::clone(&self.proof);
+        let lhs = Rc::clone(&self.lhs);
+        let rhs = Rc::clone(&self.rhs);
+        let rel = Rc::clone(&self.relation);
+        let carrier = Rc::clone(&self.carrier);
+        let level = self.level.clone();
+        self.symmetric(&proof, &lhs, &rhs, &rel, self.identity, (&carrier, &level))
+    }
+
     /// How many nodes the walk rewrote.
     pub(super) fn occurrences(&self) -> usize {
         self.occurrences
@@ -737,8 +881,8 @@ impl<'a> RelationRewrite<'a> {
         }
         let hint = if self.base == 0 && goal.abstract_local(&self.rhs).is_some() {
             format!(
-                "\n  hint: {what} mentions its right side{}; to rewrite right to left, give \
-                 the relation's symmetry the proof (`Symmetric`'s `rel_sym`)",
+                "\n  hint: {what} mentions its right side{}; to rewrite right to left, write \
+                 `sym(…)` around the relation proof (`Symmetric`'s `rel_sym`)",
                 self.shown(&self.rhs)
             )
         } else {
@@ -992,7 +1136,7 @@ impl<'a> RelationRewrite<'a> {
         if Rc::ptr_eq(t, lhs) {
             return true;
         }
-        if !same_key(lhs, t, 0) {
+        if !Rewrites(self.e).same_key(lhs, t, 0) {
             return false;
         }
         if **t == **lhs {
@@ -1004,7 +1148,10 @@ impl<'a> RelationRewrite<'a> {
         self.conversions += 1;
         let (lhs_head, lhs_args) = crate::spelling::app_spine(lhs);
         let (head, args) = crate::spelling::app_spine(t);
-        head == lhs_head
+        (head == lhs_head
+            || (crate::spelling::proj_of(lhs_head).is_some()
+                && crate::spelling::proj_of(head).is_some()
+                && Rewrites(self.e).terms_convert(self.here(), lhs_head, head)))
             && args.iter().zip(&lhs_args).all(|(a, b)| a == b || Rewrites(self.e).terms_convert(self.here(), b, a))
     }
 

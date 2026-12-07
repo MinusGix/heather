@@ -1524,7 +1524,10 @@ fn apply_implicit_planned(
                         Err(e @ ElabError::Elab { .. })
                             if matches!(
                                 argument.kind,
-                                ExprKind::App { .. } | ExprKind::Dot { .. } | ExprKind::Var(_)
+                                ExprKind::App { .. }
+                                    | ExprKind::Dot { .. }
+                                    | ExprKind::Var(_)
+                                    | ExprKind::Block(_)
                             ) =>
                         {
                             restart.set(args.iter().position(|a| std::ptr::eq(a, argument)));

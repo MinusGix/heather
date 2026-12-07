@@ -114,9 +114,24 @@ fn collect_locals_global_ids(ls: List<LocalInfo>, acc: List<Nat>) → Tac<List<N
     }
 }
 
+fn collect_hints_global_ids(hs: List<Expr>, acc: List<Nat>) → Tac<List<Nat>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => infer(h).bind(λ ic => match ic {
+            Refused(_) => collect_hints_global_ids(rest, acc),
+            Accepted(ty) => collect_global_ids(24, ty, acc).bind(λ acc2 => collect_hints_global_ids(rest, acc2)),
+        }),
+    }
+}
+
 // All global IDs appearing in the goal target and its locals' types.
 fn context_global_ids(g: GoalInfo) → Tac<List<Nat>> {
     collect_global_ids(24, g.target, []).bind(λ acc => collect_locals_global_ids(g.locals, acc))
+}
+
+// All global IDs appearing in the goal target, its locals' types, and `hints`' types.
+fn context_global_ids_with_hints(g: GoalInfo, hints: List<Expr>) → Tac<List<Nat>> {
+    context_global_ids(g).bind(λ acc => collect_hints_global_ids(hints, acc))
 }
 
 // Does `name` resolve to a global present in `present`?
@@ -179,7 +194,7 @@ fn bb_invalidate(bb: Blackboard) → Blackboard {
 fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
     match bb.present {
         Some(_) => pure(bb),
-        None => context_global_ids(g).bind(λ ids =>
+        None => context_global_ids_with_hints(g, bb.hints).bind(λ ids =>
             pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids), bb.reflected))),
     }
 }
@@ -187,7 +202,7 @@ fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
 fn bb_present(bb: Blackboard, g: GoalInfo) → Tac<List<Nat>> {
     match bb.present {
         Some(ids) => pure(ids),
-        None => context_global_ids(g),
+        None => context_global_ids_with_hints(g, bb.hints),
     }
 }
 
@@ -219,7 +234,7 @@ fn bb_add_available_names(bb: Blackboard, names: List<String>) → Tac<BBAdd> {
 fn bb_add_hint(bb: Blackboard, h: Expr) → Tac<BBAdd> {
     expr_in(bb.hints, h).bind(λ seen => match seen {
         True => pure(BBAdd(bb, False)),
-        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, bb.reflected), True)),
+        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None, bb.reflected), True)),
     })
 }
 
