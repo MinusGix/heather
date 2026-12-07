@@ -487,16 +487,27 @@ fn laid_params(head: Expr, declared: String, fuel: Nat, under: Option<LocalRef>,
     }
 }
 
-fn laid_any_open(args: List<Handle>) → Tac<Bool> {
-    match args {
-        Nil => pure(False),
-        Cons(a, rest) => view(a).bind(λ v => match v { HLit(_) => laid_any_open(rest), _ => pure(True) }),
+// Whether any of a type's arguments may mention the record's parameters:
+// one that is neither a numeral nor a global applied to such (`NonZero`,
+// `Option<u64>`, `[u8; 4]`). `fuel` bounds the arguments read, nested or
+// beside each other; past it an argument counts as open.
+fn laid_any_open(args: List<Handle>, fuel: Nat) → Tac<Bool> {
+    match fuel {
+        Zero => pure(True),
+        Succ(f) => match args {
+            Nil => pure(False),
+            Cons(a, rest) => view(a).bind(λ v => match v {
+                HLit(_) => laid_any_open(rest, f),
+                HGlobal(_, _, inner) => laid_any_open(inner, f).bind(λ open => match open { True => pure(True), False => laid_any_open(rest, f) }),
+                _ => pure(True),
+            }),
+        },
     }
 }
 
 // Whether a field's size may depend on the record's parameters: an array
-// whose count is not a numeral, an array of such, or a record applied to
-// anything but numerals.
+// whose count is not a numeral, an array of such, or a type applied to
+// anything but numerals and closed types.
 fn laid_variable(ty: Handle, depth: Nat) → Tac<Bool> {
     match depth {
         Zero => pure(True),
@@ -513,7 +524,7 @@ fn laid_variable(ty: Handle, depth: Nat) → Tac<Bool> {
                                 _ => pure(True),
                             }),
                         },
-                        False => laid_any_open(args),
+                        False => laid_any_open(args, 32),
                     },
                 },
                 _ => pure(False),
