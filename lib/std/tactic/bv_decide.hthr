@@ -2117,38 +2117,13 @@ fn BVReading::pred(self r: BVReading) → BVPred {
     bv_under(r.hs, bv_under_defs(r.st.defs, r.stmt.pred())).placed(bv_offsets(r.st.words, 0), bv_word_bits(r.st.words))
 }
 
-// `opaque`: read with the calls past `depth` levels taken whole.
-fn bv_decide_once(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<Expr> {
-    let g <- goal();
-    let ops <- bv_ops_with(opaque, False);
-    let plain <- bv_reading(ops, g, depth);
-    // Past the budget, read again sharing: each helper's call and each
-    // `let`'s value met again blasted once.
-    let reading <- match opaque || bv_cost_p(plain.pred().norm()).leb(bv_blast_budget()) {
-        True => pure(plain),
-        False => bv_ops_with(False, True).bind(λ sops => attempt(bv_reading(sops, g, 0)).bind(λ o => match o { Done(r) => pure(r), Failed(_, _) => pure(plain) })),
-    };
-    let read = Pair(reading.stmt, reading.st);
-    let hs = reading.hs;
-    let under = Pair(hs, reading.st);
-    let ws = under.snd.words;
-    // Read opaquely, a claim with no call taken whole is the claim read
-    // plainly: the second reading decides it.
-    let _ <- match opaque && bv_wholes(ws).same(0) { True => fail("bv_decide: no call to read opaquely", []), False => pure(0) };
-    let bs = under.snd.bools;
-    let wbits = bv_word_bits(ws);
-    let k = wbits + bs.len();
-    let offs = bv_offsets(ws, 0);
-    let pred = reading.pred();
-    let q <- bv_quotes();
-    let l <- bv_lemmas();
-    let cost = bv_cost_p(pred.norm());
-    let pe = pred.quote(q);
-    let verdict <- match cost.leb(bv_blast_budget()) {
-        True => sat(bv_app(l.clauses, [bv_app(l.norm, [pe]), NatLit(k)]), k + 1).or_fail("bv_decide: "),
-        False => fail("bv_decide: the claim is too large to blast: about " ++ bv_decimal(20, cost) ++ " circuit bits, past the budget of " ++ bv_decimal(20, bv_blast_budget()) ++
-            " (a word read bit by bit is blasted once per bit)", []),
-    };
+// A reading's outcome: the claim proved, or past the blasting budget (not
+// blasted), which `bv_decide_opaque` reads as a reason not to open the
+// calls further.
+inductive BVSized { BVProved(e: Expr), BVTooLarge(msg: String) }
+
+fn bv_decide_verdict(binder: Option<LocalRef>, opaque: Bool, ops: BVOps, g: GoalInfo, reading: BVReading, read: Pair<BVStmt, BVAtoms>, hs: List<BVHyp>,
+    ws: List<BVWord>, bs: List<LocalRef>, wbits: Nat, k: Nat, offs: List<Nat>, pred: BVPred, q: BVQuote, l: BVLemmas, pe: Expr, verdict: SatVerdict) → Tac<Expr> {
     match verdict {
         // A model is a counterexample only if every hypothesis that could
         // rule it out was read: one set aside (a case of a test the reader
@@ -2187,6 +2162,49 @@ fn bv_decide_once(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<Ex
             cx.bridge(read.fst, True, holds, cx.under)
         },
     }
+}
+
+fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<BVSized> {
+    let g <- goal();
+    let ops <- bv_ops_with(opaque, False);
+    let plain <- bv_reading(ops, g, depth);
+    // Past the budget, read again sharing: each helper's call and each
+    // `let`'s value met again blasted once.
+    let reading <- match opaque || bv_cost_p(plain.pred().norm()).leb(bv_blast_budget()) {
+        True => pure(plain),
+        False => bv_ops_with(False, True).bind(λ sops => attempt(bv_reading(sops, g, 0)).bind(λ o => match o { Done(r) => pure(r), Failed(_, _) => pure(plain) })),
+    };
+    let read = Pair(reading.stmt, reading.st);
+    let hs = reading.hs;
+    let under = Pair(hs, reading.st);
+    let ws = under.snd.words;
+    // Read opaquely, a claim with no call taken whole is the claim read
+    // plainly: the second reading decides it.
+    let _ <- match opaque && bv_wholes(ws).same(0) { True => fail("bv_decide: no call to read opaquely", []), False => pure(0) };
+    let bs = under.snd.bools;
+    let wbits = bv_word_bits(ws);
+    let k = wbits + bs.len();
+    let offs = bv_offsets(ws, 0);
+    let pred = reading.pred();
+    let q <- bv_quotes();
+    let l <- bv_lemmas();
+    let cost = bv_cost_p(pred.norm());
+    let pe = pred.quote(q);
+    match cost.leb(bv_blast_budget()) {
+        True => {
+            let verdict <- sat(bv_app(l.clauses, [bv_app(l.norm, [pe]), NatLit(k)]), k + 1).or_fail("bv_decide: ");
+            let e <- bv_decide_verdict(binder, opaque, ops, g, reading, read, hs, ws, bs, wbits, k, offs, pred, q, l, pe, verdict);
+            pure(BVProved(e))
+        },
+        False => pure(BVTooLarge("bv_decide: the claim is too large to blast: about " ++ bv_decimal(20, cost) ++ " circuit bits, past the budget of " ++ bv_decimal(20, bv_blast_budget()) ++
+            " (a word read bit by bit is blasted once per bit)")),
+    }
+}
+
+// `opaque`: read with the calls past `depth` levels taken whole.
+fn bv_decide_once(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<Expr> {
+    let t <- bv_decide_sized(binder, opaque, depth);
+    match t { BVProved(e) => pure(e), BVTooLarge(msg) => fail(msg, []) }
 }
 
 // An arm's body under the binder an encoded constructor's payload is, when
@@ -2273,18 +2291,30 @@ fn bv_goal_sides(v: Head) → List<Handle> {
 // Opaque first: a claim that holds whatever the helpers it calls compute
 // (`(swiss_hash(k) & 0x7f) < 0x80`) is decided with each call a word of its
 // own, and their definitions, which may blast large (a multiplier), are
-// unfolded only when that reading is falsifiable or reads nothing opaquely.
+// unfolded only when that reading is falsifiable or reads nothing opaquely:
+// the calls unfolded one level, theirs taken whole (`swiss_h2(k) < 0x80`
+// reads `swiss_h2`'s body, `swiss_hash(k) & 0x7f`), and every call
+// unfolded last (`bv_decide_tiers`).
+//
+// Past the budget with every call whole, the claim's own operations are
+// what blast large, and opening the calls adds to them: the one-level
+// reading is skipped (`c_max_meets_spec` of a CMOVBE, its ZF read bit by
+// bit, read the same circuit twice per case of its split).
+fn bv_decide_opaque(under: Option<LocalRef>) → Tac<Expr> {
+    let o <- attempt(bv_decide_sized(under, True, 0));
+    match o {
+        Done(BVProved(e)) => pure(e),
+        Done(BVTooLarge(msg)) => fail(msg, []),
+        Failed(_, _) => bv_decide_once(under, True, 1),
+    }
+}
+
+// Every call unfolded last: the opaque readings, then the plain one.
 fn bv_decide_tiers(under: Option<LocalRef>) → Tac<Expr> {
-    let o <- attempt(bv_decide_once(under, True, 0));
+    let o <- attempt(bv_decide_opaque(under));
     match o {
         Done(e) => pure(e),
-        // The calls unfolded one level, theirs taken whole
-        // (`swiss_h2(k) < 0x80` reads `swiss_h2`'s body, `swiss_hash(k) &
-        // 0x7f`), then every call unfolded.
-        Failed(_, _) => attempt(bv_decide_once(under, True, 1)).bind(λ o2 => match o2 {
-            Done(e) => pure(e),
-            Failed(_, _) => bv_decide_once(under, False, 0),
-        }),
+        Failed(_, _) => bv_decide_once(under, False, 0),
     }
 }
 
