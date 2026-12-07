@@ -1,0 +1,289 @@
+// A value held in one machine word: the bit-level tier below the byte
+// codecs of `lib/std/machine/stored.hthr`
+// (docs/native/storage-representation-design.md §2.1).
+//
+// A `WordRepr<T>(w)` says how a `T` is a word of `w` bits and back, and that
+// the word read back is the value: a signed integer is its bits, a newtype
+// is its field, a record of small fields is those fields packed into one
+// word by shifts and masks. A `PackedRepr<T>(w)` is the same where not
+// every word is a value: an invariant says which words are, and a value is
+// read only from a word that keeps it. Every `WordRepr` is a `PackedRepr`
+// whose invariant always holds (`WordRepr::to_packed`); a `PackedRepr` with
+// a word outside its invariant holds `Option<T>` in the same word, `None`
+// at that word (`PackedRepr::option_niche`).
+//
+// A word representation of eight bits a whole number of times is a byte
+// codec in either byte order (`Stored::of_word_repr_le`,
+// `Stored::of_word_repr_be`, and the aligned words of one, two, four and
+// eight bytes), so a type held in a word is a field of a `laid record`
+// through `laid(codecs := […])`. Nothing is trusted: each representation
+// carries its round trip, and the codecs' laws are `Stored`'s own.
+//
+// The registry entries (`WordReprEntry`, `PackedReprEntry`) are what
+// `register def` enters for a type that has a representation, read through
+// `registered(…)` by `owned fn` and `runtime fn` (Stage 2 of the design):
+// each names the checked global of its representation (`name_of`), which a
+// tactic looks up and whose type, `WordRepr<T>(w)`, says the type and the
+// width, beside the representation itself, typed.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import string;
+import bitvec;
+import vector;
+import bitvec_bytes;
+import layout;
+import stored;
+
+// ---------------------------------------------------------------------------
+// Words that are values
+
+// A `T` as a word of `w` bits: every value has a word, and the value is
+// read back from it.
+record WordRepr<T>(w: Nat) {
+    to_bits: T → BitVec(w),
+    from_bits: BitVec(w) → T,
+    roundtrip: (x: T) → from_bits(to_bits(x)) = x,
+}
+
+// A representation that loses nothing: every word is a value's word. A
+// signed integer's is; a packed record with unused bits is not.
+fn WordRepr::Exact<T>({w: Nat}, self r: WordRepr<T>(w)) → Type { (b: BitVec(w)) → r.to_bits(r.from_bits(b)) = b }
+
+// Two values with the same word are the same value.
+theorem WordRepr::to_bits_inj<T>({w: Nat}, self r: WordRepr<T>(w), x, y: T, same: r.to_bits(x) = r.to_bits(y)): x = y {
+    trans(sym(r.roundtrip(x)), trans(cong_fn<BitVec(w), T>(λ b => r.from_bits(b), same), r.roundtrip(y)))
+}
+
+// A word as itself.
+fn WordRepr::bits(w: Nat) → WordRepr<BitVec(w)>(w) { WordRepr(λ (b: BitVec(w)) => b, λ (b: BitVec(w)) => b, λ _ => refl) }
+
+// A representation read through a pair of functions: a newtype is its
+// field's word.
+fn WordRepr::map<A, B>({w: Nat}, self r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) = b) → WordRepr<B>(w) {
+    WordRepr(λ (b: B) => r.to_bits(from(b)), λ (bits: BitVec(w)) => to(r.from_bits(bits)),
+        λ b => trans(cong_fn<A, B>(to, r.roundtrip(from(b))), back(b)))
+}
+
+// ---------------------------------------------------------------------------
+// Words some of which are values
+
+// A `T` as a word of `w` bits, where only the words that keep `inv` are
+// values: a flat enumeration in a byte, a nonzero word, a pointer with
+// tag bits. A value is read from a word only with the (squashed) evidence
+// that the word keeps the invariant, and the word a value is written as
+// keeps it.
+record PackedRepr<T>(w: Nat) {
+    inv: BitVec(w) → Type,
+    abs: (b: BitVec(w)) → ∥inv(b)∥ → T,
+    encode: T → BitVec(w),
+    encode_ok: (x: T) → inv(encode(x)),
+    roundtrip: (x: T) → abs(encode(x), squash(encode_ok(x))) = x,
+}
+
+// A representation whose every word is a value is one whose invariant
+// always holds.
+fn WordRepr::to_packed<T>({w: Nat}, self r: WordRepr<T>(w)) → PackedRepr<T>(w) {
+    PackedRepr(λ (_: BitVec(w)) => True, λ (b: BitVec(w)) _ => r.from_bits(b), r.to_bits, λ _ => trivial, r.roundtrip)
+}
+
+// The value of a word read with a decision of its invariant, `fallback`
+// where the word does not keep it. A byte codec reads every word, kept or
+// not; `decode_encode` is what it needs of a word that was written.
+fn PackedRepr::decode_with<T>({w: Nat}, self p: PackedRepr<T>(w), fallback: T, b: BitVec(w), d: p.inv(b) ∨ ¬p.inv(b)) → T {
+    match d { Inl(ok) => p.abs(b, squash(ok)), Inr(_) => fallback }
+}
+
+theorem PackedRepr::decode_with_encode<T>({w: Nat}, self p: PackedRepr<T>(w), fallback, x: T, d: p.inv(p.encode(x)) ∨ ¬p.inv(p.encode(x))):
+    p.decode_with(fallback, p.encode(x), d) = x
+{
+    match d {
+        Inl(ok) => p.roundtrip(x),
+        Inr(no) => false_elim(no(p.encode_ok(x))),
+    }
+}
+
+// Decoding with a decision of the invariant at every word.
+fn PackedRepr::decode<T>({w: Nat}, self p: PackedRepr<T>(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), fallback: T, b: BitVec(w)) → T {
+    p.decode_with(fallback, b, dec(b))
+}
+
+theorem PackedRepr::decode_encode<T>({w: Nat}, self p: PackedRepr<T>(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), fallback, x: T):
+    p.decode(dec, fallback, p.encode(x)) = x
+{
+    p.decode_with_encode(fallback, x, dec(p.encode(x)))
+}
+
+// A packed representation as a total one over the words, given a decision
+// of the invariant and a value for the words outside it: what a byte codec
+// reads through. Its round trip is the packed one's.
+fn PackedRepr::to_word<T>({w: Nat}, self p: PackedRepr<T>(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), fallback: T) → WordRepr<T>(w) {
+    WordRepr(p.encode, λ (b: BitVec(w)) => p.decode(dec, fallback, b), λ x => p.decode_encode(dec, fallback, x))
+}
+
+// ---------------------------------------------------------------------------
+// A niche: `Option<T>` in the word of `T`
+//
+// A word outside the invariant is no value's word, so it can stand for
+// `None` and every other word keeps its meaning: `Option<NonZeroU64>` in
+// eight bytes, an index with `0xFFFF_FFFF` for none in four. The words of
+// the option are the niche and the words of the values; whether a word is
+// the niche is decided by the word's equality.
+
+// The value of a word of the option: `None` at the niche, and elsewhere
+// the value whose word it is.
+fn PackedRepr::niche_abs<T>({w: Nat}, self p: PackedRepr<T>(w), niche, b: BitVec(w), ok: ∥(b = niche) ∨ p.inv(b)∥, d: b = niche ∨ b ≠ niche) → Option<T> {
+    match d {
+        Inl(_) => None,
+        Inr(apart) => Some(p.abs(b, squash_map(ok, λ (e: (b = niche) ∨ p.inv(b)) => match e { Inl(at) => false_elim(apart(at)), Inr(kept) => kept }))),
+    }
+}
+
+fn PackedRepr::niche_encode<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), o: Option<T>) → BitVec(w) {
+    match o { None => niche, Some(x) => p.encode(x) }
+}
+
+theorem PackedRepr::niche_encode_ok<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), o: Option<T>):
+    (p.niche_encode(niche, o) = niche) ∨ p.inv(p.niche_encode(niche, o))
+{
+    match o { None => Inl(refl), Some(x) => Inr(p.encode_ok(x)) }
+}
+
+theorem PackedRepr::niche_abs_none<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), ok: ∥(niche = niche) ∨ p.inv(niche)∥,
+    d: niche = niche ∨ niche ≠ niche): p.niche_abs(niche, niche, ok, d) = None
+{
+    match d { Inl(_) => refl, Inr(apart) => false_elim(apart(refl)) }
+}
+
+theorem PackedRepr::niche_abs_some<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche), x: T,
+    ok: ∥(p.encode(x) = niche) ∨ p.inv(p.encode(x))∥, d: p.encode(x) = niche ∨ p.encode(x) ≠ niche): p.niche_abs(niche, p.encode(x), ok, d) = Some(x)
+{
+    match d {
+        Inl(at) => false_elim(outside(j(at, λ b _ => p.inv(b), p.encode_ok(x)))),
+        Inr(apart) => cong_fn<T, Option<T>>(λ y => Some(y), p.roundtrip(x)),
+    }
+}
+
+theorem PackedRepr::niche_roundtrip<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche), o: Option<T>):
+    p.niche_abs(niche, p.niche_encode(niche, o), squash(p.niche_encode_ok(niche, o)), p.niche_encode(niche, o).eq_bit_dec(niche)) = o
+{
+    match o {
+        None => p.niche_abs_none(niche, squash(p.niche_encode_ok(niche, None)), niche.eq_bit_dec(niche)),
+        Some(x) => p.niche_abs_some(niche, outside, x, squash(p.niche_encode_ok(niche, Some(x))), p.encode(x).eq_bit_dec(niche)),
+    }
+}
+
+// `Option<T>` in the word of `T`, `None` at a word outside the invariant.
+fn PackedRepr::option_niche<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche)) → PackedRepr<Option<T>>(w) {
+    PackedRepr(λ (b: BitVec(w)) => (b = niche) ∨ p.inv(b),
+        λ (b: BitVec(w)) ok => p.niche_abs(niche, b, ok, b.eq_bit_dec(niche)),
+        λ (o: Option<T>) => p.niche_encode(niche, o),
+        λ o => p.niche_encode_ok(niche, o),
+        λ o => p.niche_roundtrip(niche, outside, o))
+}
+
+// The option's invariant is decided where the value's is.
+fn PackedRepr::option_niche_dec<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), b: BitVec(w))
+    → ((b = niche) ∨ p.inv(b)) ∨ ¬((b = niche) ∨ p.inv(b))
+{
+    match b.eq_bit_dec(niche) {
+        Inl(at) => Inl(Inl(at)),
+        Inr(apart) => match dec(b) {
+            Inl(kept) => Inl(Inr(kept)),
+            Inr(no) => Inr(λ (e: (b = niche) ∨ p.inv(b)) => match e { Inl(at) => apart(at), Inr(kept) => no(kept) }),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Byte codecs of a word representation
+//
+// A representation of `8 * k` bits is stored as the word's `k` bytes in
+// either order, read through `from_bits`: `Stored::map` over
+// `Stored::le_bytes` or `Stored::be_bytes`. The aligned forms are the
+// words of one, two, four and eight bytes at their own alignment, what
+// `laid record` derives for a `u16`, `u32` or `u64`.
+
+// A value as its word's `k` bytes, the least significant first, at no
+// alignment.
+fn Stored::of_word_repr_le<T>(k: Nat, r: WordRepr<T>(8 * k)) → Stored<T> {
+    Stored::le_bytes(k).map(r.from_bits, r.to_bits, r.roundtrip)
+}
+
+// A value as its word's `k` bytes, the most significant first, at no
+// alignment.
+fn Stored::of_word_repr_be<T>(k: Nat, r: WordRepr<T>(8 * k)) → Stored<T> {
+    Stored::be_bytes(k).map(r.from_bits, r.to_bits, r.roundtrip)
+}
+
+// The words of one, two, four and eight bytes, aligned to their size.
+fn Stored::of_u8_repr<T>(r: WordRepr<T>(8)) → Stored<T> { Stored::of_word_repr_le(1, r) }
+fn Stored::of_u16_repr_le<T>(r: WordRepr<T>(16)) → Stored<T> { Stored::of_word_repr_le(2, r).aligned(1) }
+fn Stored::of_u16_repr_be<T>(r: WordRepr<T>(16)) → Stored<T> { Stored::of_word_repr_be(2, r).aligned(1) }
+fn Stored::of_u32_repr_le<T>(r: WordRepr<T>(32)) → Stored<T> { Stored::of_word_repr_le(4, r).aligned(2) }
+fn Stored::of_u32_repr_be<T>(r: WordRepr<T>(32)) → Stored<T> { Stored::of_word_repr_be(4, r).aligned(2) }
+fn Stored::of_u64_repr_le<T>(r: WordRepr<T>(64)) → Stored<T> { Stored::of_word_repr_le(8, r).aligned(3) }
+fn Stored::of_u64_repr_be<T>(r: WordRepr<T>(64)) → Stored<T> { Stored::of_word_repr_be(8, r).aligned(3) }
+
+// A value read is the value of the word read: what an accessor over the
+// bytes is proved against, a load of the word and then `from_bits`.
+theorem Stored::get_of_word_repr_le<T>(k: Nat, r: WordRepr<T>(8 * k), bytes: List<u8>, at: Nat):
+    Stored::of_word_repr_le(k, r).get(bytes, at) = r.from_bits(Stored::le_bytes(k).get(bytes, at)) { refl }
+
+theorem Stored::get_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(8 * k), bytes: List<u8>, at: Nat):
+    Stored::of_word_repr_be(k, r).get(bytes, at) = r.from_bits(Stored::be_bytes(k).get(bytes, at)) { refl }
+
+// A value stored is its word stored.
+theorem Stored::put_of_word_repr_le<T>(k: Nat, r: WordRepr<T>(8 * k), bytes: List<u8>, at: Nat, x: T):
+    Stored::of_word_repr_le(k, r).put(bytes, at, x) = Stored::le_bytes(k).put(bytes, at, r.to_bits(x)) { refl }
+
+theorem Stored::put_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(8 * k), bytes: List<u8>, at: Nat, x: T):
+    Stored::of_word_repr_be(k, r).put(bytes, at, x) = Stored::be_bytes(k).put(bytes, at, r.to_bits(x)) { refl }
+
+// A representation that loses nothing stores in bytes that lose nothing.
+theorem Stored::exact_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(8 * k), exact: r.Exact()): Stored::of_word_repr_be(k, r).Exact() {
+    λ bytes sized => trans(cong_fn<BitVec(8 * k), List<u8>>(λ b => Stored::be_bytes(k).write(b), exact(Stored::be_bytes(k).read(bytes))),
+        Stored::exact_be_bytes(k, bytes, sized))
+}
+
+// ---------------------------------------------------------------------------
+// The registry
+//
+// A type with a representation registers an entry naming it:
+//
+//     fn SInt::i64_repr() → WordRepr<SInt(64)>(64) { SInt::word_repr(64) }
+//     register def sint64_word_repr: WordReprEntry =
+//         WordReprEntry::of(SInt::i64_repr(), name_of(SInt), name_of(SInt::i64_repr));
+//
+// and a reader takes `rs: List<WordReprEntry> := registered(WordReprEntry)`.
+// An entry is names and a width, as the other registries' rows are
+// (`GrindRule`, `SimpSet`): a reader is a tactic, which looks the
+// representation up by `repr`, and its type, `WordRepr<T>(w)`, is the type
+// and the width that every use is checked against; `carrier`, the head of
+// `T`, is what a reader filters by before it looks anything up. An entry
+// does not hold the representation itself: a record with a field of
+// `Type` is a type of the universe above, which a list a tactic maps over
+// is not. `WordReprEntry::of` asks for the representation, so an entry is
+// made only where one of its width is in hand.
+
+record WordReprEntry { carrier: String, width: Nat, repr: String }
+
+record PackedReprEntry { carrier: String, width: Nat, repr: String }
+
+fn WordReprEntry::of<T>({w: Nat}, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { WordReprEntry(carrier, w, repr) }
+fn PackedReprEntry::of<T>({w: Nat}, p: PackedRepr<T>(w), carrier, repr: String) → PackedReprEntry { PackedReprEntry(carrier, w, repr) }
+
+// The entries whose type is headed by `carrier`.
+fn WordReprEntry::of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> {
+    es.filter(λ (e: WordReprEntry) => match string_eq_dec(e.carrier, carrier) { Inl(_) => True, Inr(_) => False })
+}
+
+fn PackedReprEntry::of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> {
+    es.filter(λ (e: PackedReprEntry) => match string_eq_dec(e.carrier, carrier) { Inl(_) => True, Inr(_) => False })
+}
+
+// The representations' globals.
+fn WordReprEntry::names(es: List<WordReprEntry>) → List<String> { es.map(λ (e: WordReprEntry) => e.repr) }
+fn PackedReprEntry::names(es: List<PackedReprEntry>) → List<String> { es.map(λ (e: PackedReprEntry) => e.repr) }
