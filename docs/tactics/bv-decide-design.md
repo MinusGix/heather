@@ -319,6 +319,21 @@ through (it ran out of fuel comparing a window with the call). A model of
 an opaque reading is no counterexample (the definitions may exclude it), so
 it is never reported: the unfolded reading reports its own.
 
+Each reading costs about the same number of host requests whatever it
+decides (most of them `View`s of the claim's terms), and a split on a
+`match` reads again in each case, so the tiers multiply against the split
+(2026-12-07). Past the blasting budget with every call whole, the claim's
+own operations are what blast large and opening calls only adds to them, so
+the one-level reading is skipped (`BVSized::BVTooLarge`); the unfolded
+reading, which re-reads sharing past the budget, still runs. The unfolded
+reading still comes before a split, though it fails on the `match` it
+splits on when the `match` chooses a word the claim computes with: an
+equation on a word chosen by `if`s is read without splitting
+(`table_ascii_goal`). The negative control of
+`crates/cli/tests/native_lift_obj.rs` (a CMOVBE's `c_max_meets_spec`, its
+ZF read bit by bit) had gone past the tactic's 10,000-request budget; it
+now fails in about 7,800 with the register words' model.
+
 **Statements named by a definition** (2026-12-06). A goal or hypothesis
 whose head is a definition the reader does not know (`IsCtrlMask(m)`,
 `ValidCtrlByte(b)`) is read as its body, unfolded once, or by head normal
