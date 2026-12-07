@@ -29,6 +29,7 @@ import owned_laws;
 import when;
 import world;
 import solver_laws;
+import solver_push_inv for tactics;
 import swiss_swar;
 import collection_api::{HasKey, Lookup, Emptiness, Len, Cap, Clear, MapRemove};
 
@@ -2062,51 +2063,28 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     hk0: HasKeyAt(ctrl, slots, g0, l0, key)):
     InsertResultSpec(m, ctrl, slots, key, val, ctrl, slots.put(8 * g0 + l0, SwissEntry(key, val)), len_u, empties_u)
 {
-    let idx0 = 8 * g0 + l0;
-    let sl_lt: (idx0 < slots.len()) = {
-        let cl = v.ctrl_len;
-        let sl = v.slots_len;
-        let g0_lt: (g0 < ctrl.len()) = hk0.left;
-        let l0_lt: (l0 < 8) = hk0.right.left;
-        omega
-    };
-    let slots2 = slots.put(idx0, SwissEntry(key, val));
+    let sl_lt: (8 * g0 + l0 < slots.len()) = by cs_grind();
+    let slots2 = slots.put(8 * g0 + l0, SwissEntry(key, val));
+    let s0 = slot_at_put_same(slots, 8 * g0 + l0, SwissEntry(key, val), sl_lt);
+    let k0: (slot_at(slots2, 8 * g0 + l0).key = key) = cong_fn(λ e => e.key, s0);
+    let v0: (slot_at(slots2, 8 * g0 + l0).val = val) = cong_fn(λ e => e.val, s0);
     let key_same: ((idx: Nat) → slot_at(slots2, idx).key = slot_at(slots, idx).key) = λ idx =>
-        match Nat::eq_dec(idx, idx0) {
-            Inl(eq) => {
-                let s_at: (slot_at(slots2, idx0) = SwissEntry(key, val)) =
-                    slot_at_put_same(slots, idx0, SwissEntry(key, val), sl_lt);
-                let k2: (slot_at(slots2, idx0).key = key) = cong_fn(λ e => e.key, s_at);
-                let k1: (slot_at(slots, idx0).key = key) = hk0.right.right.right;
-                j(sym(eq), λ i _ => slot_at(slots2, i).key = slot_at(slots, i).key, trans(k2, sym(k1)))
-            },
-            Inr(ne) => cong_fn(λ e => e.key, slot_at_put_other(slots, idx0, SwissEntry(key, val), idx, ne)),
+        match Nat::eq_dec(idx, 8 * g0 + l0) {
+            Inl(_) => by cs_grind(),
+            Inr(ne) => cong_fn(λ e => e.key, slot_at_put_other(slots, 8 * g0 + l0, SwissEntry(key, val), idx, ne)),
         };
-    let v2: SwissValid(m, ctrl, slots2, len_u, empties_u) = SwissValid(
-        fits := v.fits,
-        ctrl_len := v.ctrl_len,
-        slots_len := trans(slots.len_put(idx0, SwissEntry(key, val)), v.slots_len),
-        valid_ctrl := v.valid_ctrl,
-        len_eq := v.len_eq,
-        empties_eq := v.empties_eq,
-        empties_pos := v.empties_pos,
-        tag_sound := λ g lane gl ll full =>
-            trans(v.tag_sound(g, lane, gl, ll, full), cong_fn(swiss_h2, sym(key_same(8 * g + lane)))),
-        no_dup := λ g1 l1 g2 l2 hg1 hl1 hg2 hl2 f1 f2 keq =>
-            v.no_dup(g1, l1, g2, l2, hg1, hl1, hg2, hl2, f1, f2,
-                trans(sym(key_same(8 * g1 + l1)), trans(keq, key_same(8 * g2 + l2)))),
-        probe_closed := λ g lane step s gl ll full sl pg ss => {
+    let v2: SwissValid(m, ctrl, slots2, len_u, empties_u) = v with {
+        slots_len = trans(slots.len_put(8 * g0 + l0, SwissEntry(key, val)), v.slots_len),
+        probe_closed = λ g lane step s gl ll full sl pg ss => {
             let ks = key_same(8 * g + lane);
             let pg1: (probe_group(m, swiss_h1(slot_at(slots, 8 * g + lane).key), step) = g) =
                 j(ks, λ k _ => probe_group(m, swiss_h1(k), step) = g, pg);
-            let r = v.probe_closed(g, lane, step, s, gl, ll, full, sl, pg1, ss);
-            j(sym(ks), λ k _ => ¬GroupHasEmpty(ctrl, probe_group(m, swiss_h1(k), s)), r)
+            j(sym(ks), λ k _ => ¬GroupHasEmpty(ctrl, probe_group(m, swiss_h1(k), s)), v.probe_closed(g, lane, step, s, gl, ll, full, sl, pg1, ss))
         },
-    );
-    let s0 = slot_at_put_same(slots, idx0, SwissEntry(key, val), sl_lt);
+        .. := by cs_grind(),
+    };
     let maps_k: SwissMaps(ctrl, slots2, key, val) =
-        Exists(g0, Exists(l0, And(And(hk0.left, And(hk0.right.left, And(hk0.right.right.left, cong_fn(λ e => e.key, s0)))),
-            cong_fn(λ e => e.val, s0))));
+        Exists(g0, Exists(l0, And(And(hk0.left, And(hk0.right.left, And(hk0.right.right.left, k0))), v0)));
     let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl, slots2, k2) ↔ SwissHas(ctrl, slots, k2))) =
         λ k2 _ => Iff(
             λ h => Exists(h.witness, Exists(h.proof.witness,
@@ -2121,12 +2099,12 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
                 let g = hm.witness;
                 let l = hm.proof.witness;
                 let hb = hm.proof.proof;
-                let idx_ne: (8 * g + l ≠ idx0) = λ eq => {
-                    let k_eq: (slot_at(slots2, idx0).key = k2) = j(eq, λ i _ => slot_at(slots2, i).key = k2, hb.left.right.right.right);
+                let idx_ne: (8 * g + l ≠ 8 * g0 + l0) = λ eq => {
+                    let k_eq: (slot_at(slots2, 8 * g0 + l0).key = k2) = j(eq, λ i _ => slot_at(slots2, i).key = k2, hb.left.right.right.right);
                     ne(trans(sym(k_eq), cong_fn(λ e => e.key, s0)))
                 };
                 let e_eq: (slot_at(slots2, 8 * g + l) = slot_at(slots, 8 * g + l)) =
-                    slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, idx_ne);
+                    slot_at_put_other(slots, 8 * g0 + l0, SwissEntry(key, val), 8 * g + l, idx_ne);
                 Exists(g, Exists(l, And(
                     And(hb.left.left, And(hb.left.right.left, And(hb.left.right.right.left,
                         trans(sym(cong_fn(λ e => e.key, e_eq)), hb.left.right.right.right)))),
@@ -2136,12 +2114,12 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
                 let g = hm.witness;
                 let l = hm.proof.witness;
                 let hb = hm.proof.proof;
-                let idx_ne: (8 * g + l ≠ idx0) = λ eq => {
-                    let k_eq: (slot_at(slots, idx0).key = k2) = j(eq, λ i _ => slot_at(slots, i).key = k2, hb.left.right.right.right);
+                let idx_ne: (8 * g + l ≠ 8 * g0 + l0) = λ eq => {
+                    let k_eq: (slot_at(slots, 8 * g0 + l0).key = k2) = j(eq, λ i _ => slot_at(slots, i).key = k2, hb.left.right.right.right);
                     ne(trans(sym(k_eq), hk0.right.right.right))
                 };
                 let e_eq: (slot_at(slots2, 8 * g + l) = slot_at(slots, 8 * g + l)) =
-                    slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, idx_ne);
+                    slot_at_put_other(slots, 8 * g0 + l0, SwissEntry(key, val), 8 * g + l, idx_ne);
                 Exists(g, Exists(l, And(
                     And(hb.left.left, And(hb.left.right.left, And(hb.left.right.right.left,
                         trans(cong_fn(λ e => e.key, e_eq), hb.left.right.right.right)))),

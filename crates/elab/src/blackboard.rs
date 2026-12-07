@@ -106,6 +106,8 @@ enum Just {
     Inj { lhs: NodeId, rhs: NodeId, k: u64 },
     /// Values of one constructor whose fields are one class pairwise.
     CtorCong,
+    /// Reads of one field of records that are one class.
+    FieldCong,
 }
 
 /// A proof-forest edge: towards `to`, why, and whether `why` was stated
@@ -126,6 +128,9 @@ struct Node {
     /// A constructor value: its type's reference, its constructor's number
     /// and its fields.
     ctor: Option<(u64, u64, Vec<NodeId>)>,
+    /// A field read a record's declaration left inline (no projection
+    /// definition to apply): the field's name and the record's node.
+    field: Option<(String, NodeId)>,
     /// The global a call applies, by its name and reference.
     global: Option<String>,
     global_ref: Option<u64>,
@@ -1313,6 +1318,13 @@ impl Engine<'_, '_> {
                 Ok(v) => v,
                 Err(_) => return,
             },
+            // A transparent alias of an equation (`SlotEmpty(ctrl, g, l)`,
+            // `ctrl_byte_at(…) = 0x80`) is read as the equation, as `solve`
+            // reads such a goal; any other definition stays a fact.
+            Ok(HeadView::Global(r, name, args)) => match self.host.whnf_request(run, ty).and_then(|w| self.host.view_request(run, w)) {
+                Ok(HeadView::Eq(l, r)) => HeadView::Eq(l, r),
+                _ => HeadView::Global(r, name, args),
+            },
             Ok(v) => v,
             Err(_) => return,
         };
@@ -1423,7 +1435,7 @@ impl Engine<'_, '_> {
                     run.issue(g.at, Held::Term((*t).clone(), ty, level))
                 };
                 let id = g.nodes.len();
-                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, global: None, global_ref: None, spelled: false, read: false });
+                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, field: None, global: None, global_ref: None, spelled: false, read: false });
                 g.index.entry(shape(&t, 3)).or_default().push(id);
                 g.parent.push(id);
                 g.size.push(1);
@@ -1471,6 +1483,20 @@ impl Engine<'_, '_> {
             Some(HeadView::Global(gr, name, _)) => {
                 g.nodes[id].global = Some(name);
                 g.nodes[id].global_ref = Some(gr);
+            }
+            // A field read with no projection definition: its trigger is the
+            // field's name (`Engine::pattern_head_opened`), so a local
+            // `∀ idx, slot_at(slots2, idx).key = …` meets `slot_at(…).key`.
+            // The record is read into a node of its own, so a lemma about it
+            // (`slot_at(xs.put(i, e), j) = …`) meets it and equal records'
+            // reads of one field are one class (`Just::FieldCong`).
+            Some(HeadView::Field(o, name, args)) => {
+                g.nodes[id].global = Some(format!(".{name}"));
+                if args.is_empty()
+                    && let Some(on) = self.node(run, g, o, depth - 1)
+                {
+                    g.nodes[id].field = Some((name, on));
+                }
             }
             _ => {}
         }
@@ -1588,8 +1614,26 @@ impl Engine<'_, '_> {
     fn congruences(&self, g: &mut Graph) -> bool {
         let mut sigs: HashMap<(NodeId, Vec<usize>), NodeId> = HashMap::new();
         let mut ctors: HashMap<(u64, u64, Vec<NodeId>), NodeId> = HashMap::new();
+        let mut reads: HashMap<(String, NodeId), NodeId> = HashMap::new();
         let mut found = false;
         for n in 0..g.nodes.len() {
+            if g.nodes[n].app.is_none()
+                && let Some((name, o)) = &g.nodes[n].field
+            {
+                let key = (name.clone(), g.find(*o));
+                match reads.get(&key) {
+                    Some(&m) => {
+                        if !g.same(m, n) {
+                            g.pending.push((m, n, Just::FieldCong));
+                            found = true;
+                        }
+                    }
+                    None => {
+                        reads.insert(key, n);
+                    }
+                }
+                continue;
+            }
             // A constructor value is no application (its encoding has no
             // spine): congruent by its fields.
             if g.nodes[n].app.is_none()
@@ -1931,6 +1975,40 @@ impl Engine<'_, '_> {
     /// Read off the lemma's type itself: `View` answers nothing about a
     /// term that still mentions the holes an instance would be made of.
     fn pattern_head(&self, run: &mut Run, g: &Graph, lemma: &RExpr, n: usize) -> Option<String> {
+        let mark = run.trail.len();
+        if let Some(h) = self.pattern_head_spine(run, g, lemma, n) {
+            return Some(h);
+        }
+        run.restore(mark);
+        self.pattern_head_opened(run, lemma, n)
+    }
+
+    /// [`Self::pattern_head`] for a left side whose kernel head is not a
+    /// constant — a field read, `slot_at(slots2, idx).key` in a local
+    /// `∀ idx, slot_at(slots2, idx).key = slot_at(slots, idx).key`: the
+    /// lemma's binders opened as locals, and the left side's head read by
+    /// `View`, which names a field read by its projection the way
+    /// [`Self::node`] names a node's.
+    fn pattern_head_opened(&self, run: &mut Run, lemma: &RExpr, n: usize) -> Option<String> {
+        let mut ty = self.host.infer_request(run, lemma).ok()?;
+        for _ in 0..n {
+            ty = self.host.open_request(run, ty, "x".into()).ok()?.body;
+        }
+        let HeadView::Eq(l, _) = self.host.view_request(run, ty).ok()? else {
+            trace!("  pattern: not an equation {}", self.shown(run, ty));
+            return None;
+        };
+        match self.host.view_request(run, l).ok()? {
+            HeadView::Global(_, name, _) => Some(name),
+            HeadView::Field(_, name, _) => Some(format!(".{name}")),
+            v => {
+                trace!("  pattern: no global head {} ({v:?})", self.shown(run, l));
+                None
+            }
+        }
+    }
+
+    fn pattern_head_spine(&self, run: &mut Run, g: &Graph, lemma: &RExpr, n: usize) -> Option<String> {
         let r = self.host.reify(run, lemma, g.at).ok()?;
         let mut ty = run.committed_ty(&run.partial_ty(&r.ty))?;
         for _ in 0..n {
@@ -2188,6 +2266,27 @@ impl Engine<'_, '_> {
             ])),
             Just::Cong => self.cong_proof(run, g, from, to, fuel)?,
             Just::CtorCong => self.ctor_cong_proof(run, g, from, to, fuel)?,
+            // `cong(λ r => r.f, p)`, the λ the read abstracted over its
+            // record; its two instances are the reads up to β.
+            Just::FieldCong => {
+                let (Some((_, oa)), Some((_, ob))) = (g.nodes[from].field.clone(), g.nodes[to].field.clone()) else {
+                    return Err(ill("congruence: a field congruence at a non-read"));
+                };
+                match self.explain(run, g, oa, ob, fuel)? {
+                    Pf::Refl => Pf::Refl,
+                    Pf::Of(p) => {
+                        let motive = self.host.abstract_request(run, g.nodes[from].h, &RExpr::Hd(g.nodes[oa].h))?;
+                        Pf::Of(apps(RExpr::Global(self.laws.cong), vec![
+                            RExpr::Blank,
+                            RExpr::Blank,
+                            RExpr::Hd(motive),
+                            RExpr::Hd(g.nodes[oa].h),
+                            RExpr::Hd(g.nodes[ob].h),
+                            p,
+                        ]))
+                    }
+                }
+            }
             Just::Inj { lhs, rhs, k } => {
                 let e = match self.explain(run, g, *lhs, *rhs, fuel)? {
                     Pf::Refl => return Ok(Pf::Refl),

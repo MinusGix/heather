@@ -3261,6 +3261,11 @@ impl Host<'_> {
                 Request::Sat(cs, vars) => Answer::Sat(refusable(self.sat_request(run, &cs, vars))?),
                 Request::Say(msg, notes) => {
                     let rendered = self.render_notes(run, &notes).map_err(Fault::msg)?;
+                    // `HEATHER_SAY_TRACE=1`: echo each `say` as it is made, so
+                    // a tactic that runs out of budget still shows its trail.
+                    if std::env::var_os("HEATHER_SAY_TRACE").is_some_and(|v| v != "0") {
+                        eprintln!("say: {msg}{rendered}");
+                    }
                     run.said.push(format!("{msg}{rendered}"));
                     Answer::Unit
                 }
