@@ -202,7 +202,7 @@ theorem mul_const_low(x: u64): (x * 0x10) & 0xf = 0 { by bv_decide() }
 
 // `(h & 0x7f) < 0x80` holds for every `h`: `swiss_hash(k)` is read as a
 // word of its own and its multiplier (by a dense 64-bit constant) is never
-// blasted (`bv_decide_opaque`).
+// blasted (`bv_decide_tiers`).
 fn fib_hash(k: u64) → u64 {
     let x = k * 0x9e3779b97f4a7c15;
     x.bxor(x >> 32)

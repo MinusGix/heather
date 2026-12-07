@@ -86,7 +86,7 @@ record BVOps {
     and_p: Nat, or_p: Nat, iff_p: Nat,
     // Read a call the reader does not recognize as a word of its own (an
     // opaque atom) instead of unfolding it: the first of `bv_decide`'s two
-    // readings (`bv_decide_opaque`).
+    // readings (`bv_decide_tiers`).
     opaque: Bool,
     // Read each such call, and a `let`'s value met again, as a shared word
     // (`BVDef`): a reading past the budget is read again this way.
@@ -2293,8 +2293,8 @@ fn bv_goal_sides(v: Head) → List<Handle> {
 // own, and their definitions, which may blast large (a multiplier), are
 // unfolded only when that reading is falsifiable or reads nothing opaquely:
 // the calls unfolded one level, theirs taken whole (`swiss_h2(k) < 0x80`
-// reads `swiss_h2`'s body, `swiss_hash(k) & 0x7f`). Every call unfolded is
-// `bv_decide_split`'s last reading.
+// reads `swiss_h2`'s body, `swiss_hash(k) & 0x7f`), and every call
+// unfolded last (`bv_decide_tiers`).
 //
 // Past the budget with every call whole, the claim's own operations are
 // what blast large, and opening the calls adds to them: the one-level
@@ -2309,39 +2309,36 @@ fn bv_decide_opaque(under: Option<LocalRef>) → Tac<Expr> {
     }
 }
 
+// Every call unfolded last: the opaque readings, then the plain one.
+fn bv_decide_tiers(under: Option<LocalRef>) → Tac<Expr> {
+    let o <- attempt(bv_decide_opaque(under));
+    match o {
+        Done(e) => pure(e),
+        Failed(_, _) => bv_decide_once(under, False, 0),
+    }
+}
+
 // `bv_decide`, and where the claim has a word chosen by a `match` (which
 // the reader does not read), the goal split on that match's test, each
 // case decided under the test's outcome. `fuel` bounds the splits along a
 // path.
-//
-// The split comes before the reading with every call unfolded: that
-// reading meets the same `match` and fails on it, and each case reads
-// again from the opaque readings. Reading it first anyway cost a whole
-// reading per split (`c_max_meets_spec` of a CMOVBE, split on its CMP's
-// test, ran past the tactic's request budget).
 fn bv_decide_split(fuel: Nat, under: Option<LocalRef>) → Tac<Expr> {
     let g <- goal();
-    let tried <- attempt(bv_decide_opaque(under));
+    let tried <- attempt(bv_decide_tiers(under));
     match tried {
         Done(e) => pure(e),
-        Failed(_, _) => match fuel {
-            Zero => bv_decide_once(under, False, 0),
+        Failed(msg, notes) => match fuel {
+            Zero => fail(msg, notes),
             Succ(f) => {
                 let ops <- bv_ops();
                 let v <- view(g.target);
                 let found <- blocker_among(bv_goal_sides(v), λ h => bv_word_blocker(ops, 64, h));
                 match found {
-                    None => attempt(bv_decide_once(under, False, 0)).bind(λ t => match t {
-                        Done(e) => pure(e),
-                        Failed(msg, notes) => fail(msg, notes ++ [Tried("a word chosen by a match", "none found")]),
-                    }),
+                    None => fail(msg, notes ++ [Tried("a word chosen by a match", "none found")]),
                     Some(sc) => {
                         let c <- cases(Hd(sc), g.target);
                         match c {
-                            Refused(why) => attempt(bv_decide_once(under, False, 0)).bind(λ t => match t {
-                                Done(e) => pure(e),
-                                Failed(msg, notes) => fail(msg, notes ++ [At(Hd(sc), Tried("splitting on it", why))]),
-                            }),
+                            Refused(why) => fail(msg, notes ++ [At(Hd(sc), Tried("splitting on it", why))]),
                             // A case's failure says which test it is a case of.
                             Accepted(sp) => close_by(sp, g.locals, attempt(goal().bind(λ c => bv_decide_split(f, match c.locals { Cons(x, _) => Some(x.ref), Nil => None }))).bind(λ t => match t {
                                 Done(e) => pure(e),
