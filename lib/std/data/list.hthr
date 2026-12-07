@@ -1041,6 +1041,20 @@ theorem List::nth_mem<A>(self xs: List<A>): (i: Nat) → (x: A) → xs.nth(i) = 
     }
 }
 
+// Conversely, every member sits at some index below the length.
+theorem List::mem_to_nth<A>(self xs: List<A>): (x: A) → Mem(x, xs) → ∃ i: Nat, i < xs.len() ∧ xs.nth(i) = Some(x) {
+    match xs {
+        Nil => λ _ m => false_elim(m),
+        Cons(_, t) => λ x m => match m {
+            Inl(eq) => Exists(0, And(trivial, cong_fn<A, Option<A>>(λ y => Some(y), sym(eq)))),
+            Inr(mt) => {
+                let ⟨i, il, nth⟩ = t.mem_to_nth(x, mt);
+                Exists(i + 1, And(il, nth))
+            },
+        },
+    }
+}
+
 theorem List::nth_some_below<A>(self xs: List<A>, i: Nat, x: A, present: xs.nth(i) = Some(x)): i < xs.len() {
     Nat::lt_of_not_le(i, xs.len(), λ past => absurd(trans(sym(present), xs.nth_past_end(i, past))))
 }
@@ -1533,6 +1547,29 @@ theorem List::sum_map_le_mul<A>(self xs: List<A>, f: A → Nat, c: Nat): ((x: A)
         Cons(h, t) => λ all => {
             let ih = t.sum_map_le_mul(f, c, λ x m => all(x, Inr(m)));
             j(c.add_comm(c * t.len()), λ n _ => f(h) + t.sum_map(f) <= n, Nat::add_le_mono(f(h), c, t.sum_map(f), c * t.len(), all(h, Inl(refl)), ih))
+        },
+    }
+}
+
+// Pointwise sum of two measures over a list.
+theorem List::sum_map_add<A>(self xs: List<A>, f, g: A → Nat):
+    xs.sum_map(f) + xs.sum_map(g) = xs.sum_map(λ x => f(x) + g(x))
+{
+    match xs {
+        Nil => refl,
+        Cons(h, t) => {
+            let ih = t.sum_map_add(f, g);
+            let a = f(h);
+            let b = t.sum_map(f);
+            let c = g(h);
+            let d = t.sum_map(g);
+            let step1: ((a + b) + (c + d) = a + (b + (c + d))) = a.add_assoc(b, c + d);
+            let step2: (b + (c + d) = c + (b + d)) =
+                trans(sym(b.add_assoc(c, d)), trans(cong_fn<Nat, Nat>(λ n => n + d, b.add_comm(c)), c.add_assoc(b, d)));
+            let step3: (a + (c + (b + d)) = (a + c) + (b + d)) = sym(a.add_assoc(c, b + d));
+            let rearr: ((a + b) + (c + d) = (a + c) + (b + d)) =
+                trans(step1, trans(cong_fn<Nat, Nat>(λ n => a + n, step2), step3));
+            trans(rearr, cong_fn<Nat, Nat>(λ n => (a + c) + n, ih))
         },
     }
 }

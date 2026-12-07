@@ -184,3 +184,126 @@ fn Fin::le_dec({n: Nat}, self a, b: Fin(n)) → Fin::Le(a, b) ∨ ¬Fin::Le(a, b
 }
 
 designation <= at Fin(n) := Fin::Le
+
+// Finite pigeonhole on `0 .. n - 1`: any injective self-map on `0 .. n - 1` is surjective.
+theorem Fin::nat_inj_surj(n: Nat):
+    (f: Nat → Nat) →
+    ((i: Nat) → i < n → f(i) < n) →
+    ((i, j: Nat) → i < n → j < n → f(i) = f(j) → i = j) →
+    (y: Nat) → y < n → ∃ x: Nat, x < n ∧ f(x) = y
+{
+    match n {
+        Zero => λ _ _ _ _ ly => false_elim(ly),
+        Succ(k, ih) => λ f rng inj y ly => match Nat::eq_dec(f(k), y) {
+            Inl(eq_ky) => Exists(k, And(Nat::lt_succ_self(k), eq_ky)),
+            Inr(ne_ky) => {
+                let fk: Nat = f(k);
+                let fk_lt: (fk < k + 1) = rng(k, Nat::lt_succ_self(k));
+                let g: (Nat → Nat) = λ i => match Nat::eq_dec(f(i), k) {
+                    Inl(_) => fk,
+                    Inr(_) => f(i),
+                };
+                let g_rng: ((i: Nat) → i < k → g(i) < k) = λ i li => {
+                    let fi: Nat = f(i);
+                    let fi_lt: (fi < k + 1) = rng(i, Nat::le_succ_r(i + 1, k, li));
+                    match Nat::eq_dec(fi, k) as λ d => (match d { Inl(_) => fk, Inr(_) => fi }) < k {
+                        Inl(fi_k) => match Nat::eq_dec(fk, k) {
+                            Inl(fk_k) => {
+                                let ik: (i = k) = inj(i, k, Nat::le_succ_r(i + 1, k, li), Nat::lt_succ_self(k), trans(fi_k, sym(fk_k)));
+                                false_elim(Nat::lt_irrefl(k, j(ik, λ x _ => x < k, li)))
+                            },
+                            Inr(fk_ne) => Nat::lt_of_le_of_ne(fk, k, fk_lt, fk_ne),
+                        },
+                        Inr(fi_ne) => Nat::lt_of_le_of_ne(fi, k, fi_lt, fi_ne),
+                    }
+                };
+                let g_inj: ((i, j: Nat) → i < k → j < k → g(i) = g(j) → i = j) = λ i j li lj eg =>
+                    match di: Nat::eq_dec(f(i), k) {
+                        Inl(fi_k) => match dj: Nat::eq_dec(f(j), k) {
+                            Inl(fj_k) => inj(i, j, Nat::le_succ_r(i + 1, k, li), Nat::le_succ_r(j + 1, k, lj), trans(fi_k, sym(fj_k))),
+                            Inr(_) => {
+                                let eg1: (fk = f(j)) = j(dj, λ d _ => fk = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                let kj: (k = j) = inj(k, j, Nat::lt_succ_self(k), Nat::le_succ_r(j + 1, k, lj), eg1);
+                                false_elim(Nat::lt_irrefl(k, j(sym(kj), λ x _ => x < k, lj)))
+                            },
+                        },
+                        Inr(_) => match dj: Nat::eq_dec(f(j), k) {
+                            Inl(_) => {
+                                let eg1: (f(i) = fk) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                let ik: (i = k) = inj(i, k, Nat::le_succ_r(i + 1, k, li), Nat::lt_succ_self(k), eg1);
+                                false_elim(Nat::lt_irrefl(k, j(ik, λ x _ => x < k, li)))
+                            },
+                            Inr(_) => {
+                                let eg1: (f(i) = f(j)) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                inj(i, j, Nat::le_succ_r(i + 1, k, li), Nat::le_succ_r(j + 1, k, lj), eg1)
+                            },
+                        },
+                    };
+                match Nat::eq_dec(y, k) {
+                    Inl(yk) => {
+                        let fk_ne_k: (fk ≠ k) = λ e => ne_ky(trans(e, sym(yk)));
+                        let ex = ih(g, g_rng, g_inj, fk, Nat::lt_of_le_of_ne(fk, k, fk_lt, fk_ne_k));
+                        let x = ex.witness;
+                        let lx: (x < k) = ex.proof.left;
+                        let fx_k: (f(x) = k) = match Nat::eq_dec(f(x), k) as λ d =>
+                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = fk) → f(x) = k
+                        {
+                            Inl(e) => λ _ => e,
+                            Inr(_) => λ fx_fk => {
+                                let xk: (x = k) = inj(x, k, Nat::le_succ_r(x + 1, k, lx), Nat::lt_succ_self(k), fx_fk);
+                                false_elim(Nat::lt_irrefl(k, j(xk, λ z _ => z < k, lx)))
+                            },
+                        }(ex.proof.right);
+                        Exists(x, And(Nat::le_succ_r(x + 1, k, lx), trans(fx_k, sym(yk))))
+                    },
+                    Inr(y_ne) => {
+                        let ex = ih(g, g_rng, g_inj, y, Nat::lt_of_le_of_ne(y, k, ly, y_ne));
+                        let x = ex.witness;
+                        let lx: (x < k) = ex.proof.left;
+                        let fx_y: (f(x) = y) = match Nat::eq_dec(f(x), k) as λ d =>
+                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = y) → f(x) = y
+                        {
+                            Inl(_) => λ fk_y => false_elim(ne_ky(fk_y)),
+                            Inr(_) => λ e => e,
+                        }(ex.proof.right);
+                        Exists(x, And(Nat::le_succ_r(x + 1, k, lx), fx_y))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Finite pigeonhole on `Fin(n)`: any injective endomorphism of `Fin(n)` is surjective.
+theorem Fin::inj_surj(n: Nat, f: Fin(n) → Fin(n),
+    inj: (a, b: Fin(n)) → f(a) = f(b) → a = b,
+    y: Fin(n)): ∃ x: Fin(n), f(x) = y
+{
+    let fnat: (Nat → Nat) = λ i => match Nat::lt_or_ge(i, n) {
+        Inl(lt) => Fin::to_nat(n, f(Fin::of_nat(n, i, lt))),
+        Inr(_) => 0,
+    };
+    let fnat_eval: ((i: Nat) → (lt: i < n) → fnat(i) = Fin::to_nat(n, f(Fin::of_nat(n, i, lt)))) = λ i lt =>
+        match Nat::lt_or_ge(i, n) as λ d =>
+            (match d { Inl(h) => Fin::to_nat(n, f(Fin::of_nat(n, i, h))), Inr(_) => 0 }) = Fin::to_nat(n, f(Fin::of_nat(n, i, lt)))
+        {
+            Inl(h) => cong_fn(λ (z: Fin(n)) => Fin::to_nat(n, f(z)),
+                Fin::to_nat_inj(n, Fin::of_nat(n, i, h), Fin::of_nat(n, i, lt),
+                    trans(Fin::to_nat_of_nat(n, i, h), sym(Fin::to_nat_of_nat(n, i, lt))))),
+            Inr(ge) => false_elim(Nat::lt_irrefl(i, Nat::le_trans(i + 1, n, i, lt, ge))),
+        };
+    let rng: ((i: Nat) → i < n → fnat(i) < n) = λ i lt =>
+        j(sym(fnat_eval(i, lt)), λ z _ => z < n, Fin::to_nat_lt(n, f(Fin::of_nat(n, i, lt))));
+    let inj_nat: ((i, j: Nat) → i < n → j < n → fnat(i) = fnat(j) → i = j) = λ i j li lj eq => {
+        let eq2 = trans(sym(fnat_eval(i, li)), trans(eq, fnat_eval(j, lj)));
+        let fin_eq = inj(Fin::of_nat(n, i, li), Fin::of_nat(n, j, lj), Fin::to_nat_inj(n, f(Fin::of_nat(n, i, li)), f(Fin::of_nat(n, j, lj)), eq2));
+        trans(sym(Fin::to_nat_of_nat(n, i, li)), trans(cong_fn(λ (z: Fin(n)) => Fin::to_nat(n, z), fin_eq), Fin::to_nat_of_nat(n, j, lj)))
+    };
+    let ex = Fin::nat_inj_surj(n, fnat, rng, inj_nat, Fin::to_nat(n, y), Fin::to_nat_lt(n, y));
+    let x = Fin::of_nat(n, ex.witness, ex.proof.left);
+    let eq = Fin::to_nat_inj(n, f(x), y, trans(sym(fnat_eval(ex.witness, ex.proof.left)), ex.proof.right));
+    Exists(x, eq)
+}

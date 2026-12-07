@@ -487,6 +487,18 @@ theorem scale_twice(p, d: Nat): (p * 2) * d = (p * d).twice() {
         trans(Nat::mul_add_distr(p, d, d), sym(Nat::twice_add_self(p * d)))))
 }
 
+// Non-zero words have positive `toNat`, and conversely.
+theorem BitVec::toNat_pos_of_ne_zero(n: Nat, x: BitVec(n), nz: x ≠ BitVec::zero()): 0 < x.toNat() {
+    match x.toNat() as λ m => x.toNat() = m → 0 < m {
+        Zero => λ z => false_elim(nz(BitVec::toNat_inj(n, trans(z, sym(BitVec::zero_toNat(n)))))),
+        Succ(_) => λ _ => trivial,
+    }(refl)
+}
+
+theorem BitVec::ne_zero_of_toNat_pos(n: Nat, x: BitVec(n), pos: 0 < x.toNat()): x ≠ BitVec::zero() {
+    λ z => j(trans(cong(z, f := λ (v: BitVec(n)) => v.toNat()), BitVec::zero_toNat(n)), λ m _ => 0 < m, pos)
+}
+
 // A value splits at its low `n` bits: how the bytes of a word read back.
 theorem toNat_take_drop(n: Nat): (m: Nat) → (x: BitVec(m + n)) →
     x.toNat() = x.take_low(n, m).toNat() + Nat::pow(2, n) * x.drop_low(n, m).toNat() {

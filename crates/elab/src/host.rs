@@ -3653,6 +3653,11 @@ impl Host<'_> {
     }
 
     fn infer_request(&self, run: &mut Run, e: &RExpr) -> Result<u64, Fault> {
+        if let RExpr::Local(x) = e
+            && let Some(l) = run.let_local(*x)
+        {
+            return Ok(l.ty);
+        }
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
         match self.reify(run, e, at) {
