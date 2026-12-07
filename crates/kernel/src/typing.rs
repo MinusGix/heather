@@ -3347,7 +3347,25 @@ impl Tc {
         // under (`issues/mutual-group-recursion-gate-cost.md`). Not while
         // recording spellings: the domain's own checked spellings are
         // recorded by judging it.
-        if self.mode.spellings().is_some() || ps.as_syn().is_none_or(|p| p != &**dom) {
+        //
+        // **Presupposed at `typeof(i)`, which is not always this judgment.**
+        // The rule wants the domain at layer `i`, under this scope's own
+        // side conditions; the expected Π was judged at `typeof(i)`, outside
+        // any `box`. The two agree at p and m, where `typeof(i) = i`. At c
+        // they agree unless the domain mentions a layer-p type variable
+        // (`GlobalCache::binds_prog_type`), and inside a `box` they do not:
+        // a payload's type is a layer-p type that may hold what code may
+        // not (a layer-p `U^δ`, a checked spelling), and a λ that takes its
+        // domain from it unjudged puts that in code, where the recursors
+        // read it: a closed proof of `0 = 1`
+        // (`issues/checked-lambda-domain-skips-code-layer.md`). So the
+        // shortcut is taken only where the presupposition is the premise.
+        let presupposed_here = !env.under_box
+            && (env.layer.computes() || !env.cache.binds_prog_type(&env.psi));
+        if self.mode.spellings().is_some()
+            || !presupposed_here
+            || ps.as_syn().is_none_or(|p| p != &**dom)
+        {
             self.ty_check(env, dom, dom_level)?;
             self.conv_ty(env, ps.as_ref(), ITyRef::Syn(dom), dom_level)?;
         }
