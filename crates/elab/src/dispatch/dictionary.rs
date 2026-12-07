@@ -246,8 +246,9 @@ impl Dictionaries<'_> {
     /// most one answer, and its `out` arguments are read off that answer by
     /// unifying the goal against its type. Scope first, as resolution orders
     /// it (a dictionary binder of the class whose inputs are these); then the
-    /// registry, each instance's conclusion unified at the inputs alone
-    /// ([`AppUnify::conclusion_at_inputs`]). Two registry answers that differ
+    /// registry, each instance's conclusion unified against the partially
+    /// known goal ([`AppUnify::conclusion_against_partial`]) and kept when
+    /// that fixes all of the instance's parameters. Two registry answers that differ
     /// fill nothing: coherence keeps that from happening at a key, and a
     /// guess would be a priority.
     ///
