@@ -37,6 +37,13 @@ claim is about what `check_term` accepts.
   read as `Succ` by the recursor and told from it by code equality; subject
   reduction fails. Open; no route to `False` found.
 
+## Owed by the fixes
+
+- [[soundness-fixes-x86-fuel-regression]]: with the fixes in,
+  `lib/std/arch/x86_64/x86_64.hthr` runs out of kernel fuel in several
+  `decode_*_complete` proofs and the plain `scripts/test` lane stops there.
+  Which fix costs it is not yet measured; the memo key is the suspect.
+
 ## Covered, nothing found
 
 Read against their soundness arguments, with probes where a boundary could
