@@ -1,119 +1,227 @@
-// Generic signed bounded-integer classes (issues/bounded-nat-and-int-classes.md):
+// Generic integer-subobject and unsigned/signed-middle arithmetic classes
+// (issues/bounded-nat-and-int-classes.md):
 //
-//   - `ToInt<A>`: lossless embedding into `Int`, aligned with `Cast<A, Int>` (`↑x`).
-//   - `FitsInt<Z> extends ToInt<Z>`: convex representability `Fits(z)` (`fits_between`),
-//     `of_int(z, ok: ∥Fits(z)∥)`, `to_int_of_int`, `to_int_inj`, and `fits_zero`.
-//     At `Z = Int`, `Fits := λ _ => True`, so `∥Z.Fits(z)∥` discharges silently via `:= known`.
-//     At `Z = SInt(k + 1)` (`i8`..`i64`, etc.), `Fits := λ z => z.fits_signed(k)`
-//     (`-2^k <= z ∧ z < 2^k`), handling two's-complement asymmetry (`MIN = -2^k`,
-//     `MAX = 2^k - 1`) cleanly.
-//   - `BoundedInt<Z> extends FitsInt<Z>, DecEq<Z>, Cmp<Z>`: proof-guarded
-//     overflow-free `add_fit`, `sub_fit`, `neg_fit`, `mul_fit` with `to_int`
-//     homomorphisms and `Cmp::le` agreeing with `Int::Le` (using `SInt`'s
-//     hardware `signed_lt_bit` for `le_bit`).
+//   - `ToInt<A>`: lossless embedding into `Int`, aligned with `Cast<A, Int>` (`↑x`)
+//     and `SubRepr<A, Int>(to_int)`.
+//   - `SubInt<Z> extends ToInt<Z>`: convex subobject of `Int` with
+//     representability `FitsInt(z)` (`fits_int_between`), `of_int(z, ok: ∥FitsInt(z)∥)`,
+//     `to_int_of_int`, `to_int_inj`, and `fits_int_zero`.
+//     - At `Z = Int`: `FitsInt := λ _ => True` (`:= known` discharges silently).
+//     - At `Z = SInt(k + 1)`: `FitsInt := λ z => z.fits_signed(k)` (`-2^k <= z < 2^k`).
+//     - At `Z = Nat`: `FitsInt := λ z => OfNat(0) <= z`.
+//     - At `Z = BitVec(w)`: `FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(2^w)`.
+//     - At `Z = Fin(n + 1)`: `FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(n + 1)`.
+//   - `IntArith<Z> extends SubInt<Z>, DecEq<Z>, Cmp<Z>`: the unsigned/signed middle —
+//     proof-guarded overflow-free `add_int`, `sub_int`, `mul_int` and `Cmp::le` (`<=`)
+//     agreeing with `Int::Le`. Instantiated at ALL FIVE carriers (`Int`, `SInt(k + 1)`,
+//     `Nat`, `BitVec(w)`, `Fin(n + 1)`), with method names kept disjoint from
+//     `SubNat`/`NatArith` so unsigned carriers can import both without ambiguity.
+//   - `SignedArith<Z> extends IntArith<Z>`: adds proof-guarded negation (`neg_int`)
+//     for truly signed carriers (`Int`, `SInt(k + 1)`).
 
 import logic;
 import bool;
 import nat;
 import int;
 import omega;
+import fin;
 import algebra;
 import morphism;
+import sub_repr;
 import bitvec;
+import bitvec_nat;
 import bitvec_signed;
 import bitvec_ring;
 import bitvec_bounds;
 import sint;
+import bounded;
 
 // ---------------------------------------------------------------------------
-// 1. Value embedding into `Int` (`ToInt`) + `Cast<SInt(n), Int>`
+// 1. Value embedding into `Int` (`ToInt`), `Cast<SInt(n), Int>`, and `SubRepr<_, Int>`
 
 class ToInt<A> {
     to_int: A → Int,
 }
 
+fn ToInt::id_int(x: Int) → Int { x }
+fn ToInt::bitvec_unsigned({w: Nat}, x: BitVec(w)) → Int { OfNat(x.toNat()) }
+fn ToInt::fin_val({n: Nat}, x: Fin(n)) → Int { OfNat(x.val()) }
+
 instance ToInt<Int> {
-    to_int := λ x => x,
+    to_int := ToInt::id_int,
 }
 
 instance(w: Nat) ToInt<SInt(w)> {
     to_int := SInt::toInt,
 }
 
-// Lossless `↑x : Int` cast edge for every fixed-width signed word.
+instance ToInt<Nat> {
+    to_int := OfNat,
+}
+
+instance(w: Nat) ToInt<BitVec(w)> {
+    to_int := ToInt::bitvec_unsigned,
+}
+
+instance(n: Nat) ToInt<Fin(n)> {
+    to_int := ToInt::fin_val,
+}
+
+// Lossless `↑x : Int` cast edge for every fixed-width signed word
+// (`Cast<Nat, Int>(OfNat)` lives in `int.hthr`).
 instance(w: Nat) Cast<SInt(w), Int>(SInt::toInt) { }
 
-// ---------------------------------------------------------------------------
-// 2. Signed representability (`FitsInt`) and checked arithmetic (`BoundedInt`)
+// Small internal `Nat`/`Int` bridge helpers for the unsigned `SubInt`/`IntArith` instances.
+theorem ToInt::nat_toNat_lt(z: Int, bound: Nat, nn: OfNat(0) <= z, lt: z < OfNat(bound)):
+    z.toNat() < bound {
+    let eq: (OfNat(z.toNat()) = z) = Int::ofNat_toNat(z, nn);
+    let lt2: (OfNat(z.toNat()) < OfNat(bound)) = j(sym(eq), λ t _ => t < OfNat(bound), lt);
+    Int::ofNat_lt_iff(z.toNat(), bound).mpr(lt2)
+}
 
-class FitsInt<Z> extends ToInt<Z> {
-    Fits: Int → Type,
-    fits_zero: Fits(OfNat(0)),
-    fits_self: (x: Z) → Fits(x.to_int()),
-    fits_between: (a, x, b: Int) → a <= x → x <= b → Fits(a) → Fits(b) → Fits(x),
-    of_int: (z: Int) → ∥Fits(z)∥ → Z,
-    to_int_of_int: (z: Int) → (ok: ∥Fits(z)∥) → of_int(z, ok).to_int() = z,
+theorem ToInt::nat_le_of_sub_nonneg(a, b: Nat, ok: OfNat(0) <= OfNat(a) - OfNat(b)): b <= a {
+    let h: (OfNat(b) <= OfNat(a)) = { omega };
+    Int::ofNat_le_iff(b, a).mpr(h)
+}
+
+theorem ToInt::ofNat_sub_of_nonneg(a, b: Nat, ok: OfNat(0) <= OfNat(a) - OfNat(b)):
+    OfNat(a - b) = OfNat(a) - OfNat(b) {
+    let le: (b <= a) = ToInt::nat_le_of_sub_nonneg(a, b, ok);
+    let parts: (OfNat(a - b) + OfNat(b) = OfNat(a)) = Int::cong_ofnat(b.sub_add_cancel(a, le));
+    omega
+}
+
+// `SubRepr<C, Int>` instances for all five carriers (`Fin(n)` holds for every `n`).
+instance SubRepr<Int, Int>(ToInt::id_int) {
+    Fits := λ _ => True,
+    fits_self := λ _ => trivial,
+    of_model := λ z _ => z,
+    to_model_of_model := λ _ _ => refl,
+    to_model_inj := λ _ _ h => h,
+}
+
+instance(k: Nat) SubRepr<SInt(k + 1), Int>(SInt::toInt) {
+    Fits := λ z => z.fits_signed(k),
+    fits_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
+    of_model := λ z _ => SInt(BitVec::ofInt(z, n := k + 1)),
+    to_model_of_model := λ z ok => BitVec::toInt_ofInt_of_fits(k, z, Squash::recover(ok)),
+    to_model_inj := SInt::toInt_inj(k + 1),
+}
+
+instance SubRepr<Nat, Int>(OfNat) {
+    Fits := λ z => OfNat(0) <= z,
+    fits_self := λ n => Int::zero_le_ofNat(n),
+    of_model := λ z _ => z.toNat(),
+    to_model_of_model := λ z ok => Int::ofNat_toNat(z, Squash::recover(ok)),
+    to_model_inj := λ _ _ h => Int::ofnat_inj(h),
+}
+
+instance(w: Nat) SubRepr<BitVec(w), Int>(ToInt::bitvec_unsigned) {
+    Fits := λ z => OfNat(0) <= z ∧ z < OfNat(BitVec::modulus(w)),
+    fits_self := λ x => And(trivial, Int::ofNat_lt_iff(x.toNat(), BitVec::modulus(w)).mp(BitVec::toNat_lt_pow(w, x))),
+    of_model := λ z _ => BitVec::ofNat(z.toNat(), n := w),
+    to_model_of_model := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt: (z.toNat() < BitVec::modulus(w)) = ToInt::nat_toNat_lt(z, BitVec::modulus(w), h.left, h.right);
+        trans(Int::cong_ofnat(BitVec::toNat_ofNat(w, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_model_inj := λ a b h => BitVec::toNat_inj(w, Int::ofnat_inj(h)),
+}
+
+instance(n: Nat) SubRepr<Fin(n), Int>(ToInt::fin_val) {
+    Fits := λ z => OfNat(0) <= z ∧ z < OfNat(n),
+    fits_self := λ i => And(trivial, Int::ofNat_lt_iff(i.val(), n).mp(Fin::to_nat_lt(n, i))),
+    of_model := λ z ok => {
+        let h = Squash::recover(ok);
+        Fin::of_nat(n, z.toNat(), ToInt::nat_toNat_lt(z, n, h.left, h.right))
+    },
+    to_model_of_model := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt = ToInt::nat_toNat_lt(z, n, h.left, h.right);
+        trans(Int::cong_ofnat(Fin::to_nat_of_nat(n, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_model_inj := λ a b h => Fin::to_nat_inj(n, a, b, Int::ofnat_inj(h)),
+}
+
+// ---------------------------------------------------------------------------
+// 2. Convex subobjects of `Int` (`SubInt`), unsigned/signed middle (`IntArith`),
+//    and signed negation (`SignedArith`)
+
+class SubInt<Z> extends ToInt<Z> {
+    FitsInt: Int → Type,
+    fits_int_zero: FitsInt(OfNat(0)),
+    fits_int_self: (x: Z) → FitsInt(x.to_int()),
+    fits_int_between: (a, x, b: Int) → a <= x → x <= b → FitsInt(a) → FitsInt(b) → FitsInt(x),
+    of_int: (z: Int) → ∥FitsInt(z)∥ → Z,
+    to_int_of_int: (z: Int) → (ok: ∥FitsInt(z)∥) → of_int(z, ok).to_int() = z,
     to_int_inj: (a, b: Z) → a.to_int() = b.to_int() → a = b,
 }
 
-fn FitsInt::fits<Z: FitsInt>(z: Int) → Type { Z.Fits(z) }
+fn SubInt::as_sub_repr<Z: SubInt>() → SubRepr<Z, Int>(λ x => x.to_int()) {
+    SubRepr(
+        Fits := Z.FitsInt,
+        fits_self := Z.fits_int_self,
+        of_model := Z.of_int,
+        to_model_of_model := Z.to_int_of_int,
+        to_model_inj := Z.to_int_inj,
+    )
+}
 
-fn FitsInt::from_int<Z: FitsInt>(z: Int, ok: ∥Z.Fits(z)∥ := known) → Z {
+fn SubInt::fits<Z: SubInt>(z: Int) → Type { Z.FitsInt(z) }
+
+fn SubInt::from_int<Z: SubInt>(z: Int, ok: ∥Z.FitsInt(z)∥ := known) → Z {
     Z.of_int(z, ok)
 }
 
-theorem FitsInt::to_int_from_int<Z: FitsInt>(z: Int, ok: ∥Z.Fits(z)∥):
-    (FitsInt::from_int<Z>(z, ok := ok)).to_int() = z {
+theorem SubInt::to_int_from_int<Z: SubInt>(z: Int, ok: ∥Z.FitsInt(z)∥):
+    (SubInt::from_int<Z>(z, ok := ok)).to_int() = z {
     Z.to_int_of_int(z, ok)
 }
 
-theorem FitsInt::fits_convex<Z: FitsInt>(a, x, b: Int, ax: a <= x, xb: x <= b,
-    fa: Z.Fits(a), fb: Z.Fits(b)): Z.Fits(x) {
-    Z.fits_between(a, x, b, ax, xb, fa, fb)
+theorem SubInt::fits_convex<Z: SubInt>(a, x, b: Int, ax: a <= x, xb: x <= b,
+    fa: Z.FitsInt(a), fb: Z.FitsInt(b)): Z.FitsInt(x) {
+    Z.fits_int_between(a, x, b, ax, xb, fa, fb)
 }
 
-fn FitsInt::zero<Z: FitsInt>() → Z {
-    Z.of_int(OfNat(0), squash(Z.fits_zero))
+fn SubInt::zero<Z: SubInt>() → Z {
+    Z.of_int(OfNat(0), squash(Z.fits_int_zero))
 }
 
-theorem FitsInt::to_int_zero<Z: FitsInt>(): (FitsInt::zero<Z>()).to_int() = OfNat(0) {
-    Z.to_int_of_int(OfNat(0), squash(Z.fits_zero))
+theorem SubInt::to_int_zero<Z: SubInt>(): (SubInt::zero<Z>()).to_int() = OfNat(0) {
+    Z.to_int_of_int(OfNat(0), squash(Z.fits_int_zero))
 }
 
-theorem FitsInt::of_int_to_int<Z: FitsInt>(x: Z, ok: ∥Z.Fits(x.to_int())∥ := known):
+theorem SubInt::of_int_to_int<Z: SubInt>(x: Z, ok: ∥Z.FitsInt(x.to_int())∥ := known):
     Z.of_int(x.to_int(), ok) = x {
     Z.to_int_inj(Z.of_int(x.to_int(), ok), x, Z.to_int_of_int(x.to_int(), ok))
 }
 
-class BoundedInt<Z> extends FitsInt<Z>, DecEq<Z>, Cmp<Z> {
+class IntArith<Z> extends SubInt<Z>, DecEq<Z>, Cmp<Z> {
     le_iff_int: (a, b: Z) → (a.le(b) ↔ a.to_int() <= b.to_int()),
-    add_fit: (a, b: Z) → ∥Fits(a.to_int() + b.to_int())∥ → Z,
-    to_int_add_fit: (a, b: Z) → (ok: ∥Fits(a.to_int() + b.to_int())∥) →
-        a.add_fit(b, ok).to_int() = a.to_int() + b.to_int(),
-    sub_fit: (a, b: Z) → ∥Fits(a.to_int() - b.to_int())∥ → Z,
-    to_int_sub_fit: (a, b: Z) → (ok: ∥Fits(a.to_int() - b.to_int())∥) →
-        a.sub_fit(b, ok).to_int() = a.to_int() - b.to_int(),
-    neg_fit: (a: Z) → ∥Fits(-a.to_int())∥ → Z,
-    to_int_neg_fit: (a: Z) → (ok: ∥Fits(-a.to_int())∥) →
-        a.neg_fit(ok).to_int() = -a.to_int(),
-    mul_fit: (a, b: Z) → ∥Fits(a.to_int() * b.to_int())∥ → Z,
-    to_int_mul_fit: (a, b: Z) → (ok: ∥Fits(a.to_int() * b.to_int())∥) →
-        a.mul_fit(b, ok).to_int() = a.to_int() * b.to_int(),
+    add_int: (a, b: Z) → ∥FitsInt(a.to_int() + b.to_int())∥ → Z,
+    to_int_add_int: (a, b: Z) → (ok: ∥FitsInt(a.to_int() + b.to_int())∥) →
+        a.add_int(b, ok).to_int() = a.to_int() + b.to_int(),
+    sub_int: (a, b: Z) → ∥FitsInt(a.to_int() - b.to_int())∥ → Z,
+    to_int_sub_int: (a, b: Z) → (ok: ∥FitsInt(a.to_int() - b.to_int())∥) →
+        a.sub_int(b, ok).to_int() = a.to_int() - b.to_int(),
+    mul_int: (a, b: Z) → ∥FitsInt(a.to_int() * b.to_int())∥ → Z,
+    to_int_mul_int: (a, b: Z) → (ok: ∥FitsInt(a.to_int() * b.to_int())∥) →
+        a.mul_int(b, ok).to_int() = a.to_int() * b.to_int(),
 }
 
-fn BoundedInt::lt_bit<Z: BoundedInt>(self a, b: Z) → Bool {
+fn IntArith::lt_bit<Z: IntArith>(self a, b: Z) → Bool {
     !b.le_bit(a)
 }
 
-theorem BoundedInt::le_iff_int_le<Z: BoundedInt>(a, b: Z): a <= b ↔ a.to_int() <= b.to_int() {
+theorem IntArith::le_iff_int_le<Z: IntArith>(a, b: Z): a <= b ↔ a.to_int() <= b.to_int() {
     Z.le_iff_int(a, b)
 }
 
-theorem BoundedInt::eq_iff_int<Z: BoundedInt>(a, b: Z): a = b ↔ a.to_int() = b.to_int() {
+theorem IntArith::eq_iff_int<Z: IntArith>(a, b: Z): a = b ↔ a.to_int() = b.to_int() {
     Iff(λ eq => cong(eq, f := λ (x: Z) => x.to_int()), λ eq => Z.to_int_inj(a, b, eq))
 }
 
-theorem BoundedInt::lt_reflects<Z: BoundedInt>(a, b: Z):
+theorem IntArith::lt_reflects<Z: IntArith>(a, b: Z):
     Reflects(a.to_int() < b.to_int(), a.lt_bit(b)) {
     let rb = Z.le_reflects(b, a);
     And(
@@ -134,67 +242,110 @@ theorem BoundedInt::lt_reflects<Z: BoundedInt>(a, b: Z):
     )
 }
 
-fn BoundedInt::add_checked<Z: BoundedInt>(self a, b: Z, ok: ∥Z.Fits(a.to_int() + b.to_int())∥ := known) → Z {
-    a.add_fit(b, ok)
+fn IntArith::add_checked<Z: IntArith>(self a, b: Z, ok: ∥Z.FitsInt(a.to_int() + b.to_int())∥ := known) → Z {
+    a.add_int(b, ok)
 }
 
-fn BoundedInt::sub_checked<Z: BoundedInt>(self a, b: Z, ok: ∥Z.Fits(a.to_int() - b.to_int())∥ := known) → Z {
-    a.sub_fit(b, ok)
+fn IntArith::sub_checked<Z: IntArith>(self a, b: Z, ok: ∥Z.FitsInt(a.to_int() - b.to_int())∥ := known) → Z {
+    a.sub_int(b, ok)
 }
 
-fn BoundedInt::neg_checked<Z: BoundedInt>(self a: Z, ok: ∥Z.Fits(-a.to_int())∥ := known) → Z {
-    a.neg_fit(ok)
+fn IntArith::mul_checked<Z: IntArith>(self a, b: Z, ok: ∥Z.FitsInt(a.to_int() * b.to_int())∥ := known) → Z {
+    a.mul_int(b, ok)
 }
 
-fn BoundedInt::mul_checked<Z: BoundedInt>(self a, b: Z, ok: ∥Z.Fits(a.to_int() * b.to_int())∥ := known) → Z {
-    a.mul_fit(b, ok)
+// Generic helper working across both signed (`Int`, `i8`..`i64`) and unsigned
+// (`Nat`, `u8`..`u64`, `Fin(n + 1)`) carriers: clamping to `[lo, hi]`.
+fn IntArith::clamp<Z: IntArith>(self x, lo, hi: Z) → Z {
+    if x.le_bit(lo) {
+        lo
+    } else if hi.le_bit(x) {
+        hi
+    } else {
+        x
+    }
+}
+
+theorem IntArith::clamp_in_bounds<Z: IntArith>(x, lo, hi: Z, hlo: lo <= hi):
+    lo <= x.clamp(lo, hi) ∧ x.clamp(lo, hi) <= hi {
+    let r_lo = Z.le_reflects(x, lo);
+    let r_hi = Z.le_reflects(hi, x);
+    let res: (lo <= (if x.le_bit(lo) { lo } else if hi.le_bit(x) { hi } else { x }) ∧
+              (if x.le_bit(lo) { lo } else if hi.le_bit(x) { hi } else { x }) <= hi) =
+        match b1: x.le_bit(lo) {
+            True => And(Z.le_refl(lo), hlo),
+            False => match b2: hi.le_bit(x) {
+                True => And(hlo, Z.le_refl(hi)),
+                False => {
+                    let n_xlo: ¬(x.to_int() <= lo.to_int()) = λ h => r_lo.right(b1, Z.le_iff_int(x, lo).mpr(h));
+                    let n_hix: ¬(hi.to_int() <= x.to_int()) = λ h => r_hi.right(b2, Z.le_iff_int(hi, x).mpr(h));
+                    let lo_x: (lo.to_int() <= x.to_int()) = { omega };
+                    let x_hi: (x.to_int() <= hi.to_int()) = { omega };
+                    And(Z.le_iff_int(lo, x).mpr(lo_x), Z.le_iff_int(x, hi).mpr(x_hi))
+                },
+            },
+        };
+    res
+}
+
+class SignedArith<Z> extends IntArith<Z> {
+    neg_int: (a: Z) → ∥FitsInt(-a.to_int())∥ → Z,
+    to_int_neg_int: (a: Z) → (ok: ∥FitsInt(-a.to_int())∥) →
+        a.neg_int(ok).to_int() = -a.to_int(),
+}
+
+fn SignedArith::neg_checked<Z: SignedArith>(self a: Z, ok: ∥Z.FitsInt(-a.to_int())∥ := known) → Z {
+    a.neg_int(ok)
 }
 
 // ---------------------------------------------------------------------------
-// 3. Instances at `Int` (unbounded specification model — every `Fits` is `True`)
+// 3. Instances at `Int` (unbounded specification model — every `FitsInt` is `True`)
 
-instance FitsInt<Int> {
-    Fits := λ _ => True,
-    fits_zero := trivial,
-    fits_self := λ _ => trivial,
-    fits_between := λ _ _ _ _ _ _ _ => trivial,
+instance SubInt<Int> {
+    FitsInt := λ _ => True,
+    fits_int_zero := trivial,
+    fits_int_self := λ _ => trivial,
+    fits_int_between := λ _ _ _ _ _ _ _ => trivial,
     of_int := λ z _ => z,
     to_int_of_int := λ _ _ => refl,
     to_int_inj := λ _ _ h => h,
 }
 
-instance BoundedInt<Int> {
+instance IntArith<Int> {
     le_iff_int := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b _ => a + b,
-    to_int_add_fit := λ _ _ _ => refl,
-    sub_fit := λ a b _ => a - b,
-    to_int_sub_fit := λ _ _ _ => refl,
-    neg_fit := λ a _ => -a,
-    to_int_neg_fit := λ _ _ => refl,
-    mul_fit := λ a b _ => a * b,
-    to_int_mul_fit := λ _ _ _ => refl,
+    add_int := λ a b _ => a + b,
+    to_int_add_int := λ _ _ _ => refl,
+    sub_int := λ a b _ => a - b,
+    to_int_sub_int := λ _ _ _ => refl,
+    mul_int := λ a b _ => a * b,
+    to_int_mul_int := λ _ _ _ => refl,
+}
+
+instance SignedArith<Int> {
+    neg_int := λ a _ => -a,
+    to_int_neg_int := λ _ _ => refl,
 }
 
 // ---------------------------------------------------------------------------
 // 4. Instances at `SInt(k + 1)` (`i8`, `i16`, `i32`, `i64`, and any non-zero width)
 
-instance(k: Nat) FitsInt<SInt(k + 1)> {
+instance(k: Nat) SubInt<SInt(k + 1)> {
     to_int := SInt::toInt,
-    Fits := λ z => z.fits_signed(k),
-    fits_zero := Int::fits_signed_zero(k),
-    fits_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
-    fits_between := Int::fits_signed_between(k),
+    FitsInt := λ z => z.fits_signed(k),
+    fits_int_zero := Int::fits_signed_zero(k),
+    fits_int_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
+    fits_int_between := Int::fits_signed_between(k),
     of_int := λ z _ => SInt(BitVec::ofInt(z, n := k + 1)),
     to_int_of_int := λ z ok => BitVec::toInt_ofInt_of_fits(k, z, Squash::recover(ok)),
     to_int_inj := SInt::toInt_inj(k + 1),
 }
 
-instance(k: Nat) BoundedInt<SInt(k + 1)> {
+instance(k: Nat) IntArith<SInt(k + 1)> {
     to_int := SInt::toInt,
-    Fits := λ z => z.fits_signed(k),
-    fits_zero := Int::fits_signed_zero(k),
-    fits_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
-    fits_between := Int::fits_signed_between(k),
+    FitsInt := λ z => z.fits_signed(k),
+    fits_int_zero := Int::fits_signed_zero(k),
+    fits_int_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
+    fits_int_between := Int::fits_signed_between(k),
     of_int := λ z _ => SInt(BitVec::ofInt(z, n := k + 1)),
     to_int_of_int := λ z ok => BitVec::toInt_ofInt_of_fits(k, z, Squash::recover(ok)),
     to_int_inj := SInt::toInt_inj(k + 1),
@@ -207,12 +358,192 @@ instance(k: Nat) BoundedInt<SInt(k + 1)> {
     le_bit := SInt::le_bit,
     le_reflects := λ a b => BitVec::reflects_signed_le(k, a.bits, b.bits),
     le_iff_int := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b _ => a.add(b),
-    to_int_add_fit := λ a b ok => BitVec::toInt_add_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
-    sub_fit := λ a b _ => a.sub(b),
-    to_int_sub_fit := λ a b ok => BitVec::toInt_sub_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
-    neg_fit := λ a _ => a.neg(),
-    to_int_neg_fit := λ a ok => BitVec::toInt_neg_of_fits(k, a.bits, Squash::recover(ok)),
-    mul_fit := λ a b _ => a.mul(b),
-    to_int_mul_fit := λ a b ok => BitVec::toInt_mul_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    add_int := λ a b _ => a.add(b),
+    to_int_add_int := λ a b ok => BitVec::toInt_add_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    sub_int := λ a b _ => a.sub(b),
+    to_int_sub_int := λ a b ok => BitVec::toInt_sub_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    mul_int := λ a b _ => a.mul(b),
+    to_int_mul_int := λ a b ok => BitVec::toInt_mul_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+}
+
+instance(k: Nat) SignedArith<SInt(k + 1)> {
+    to_int := SInt::toInt,
+    FitsInt := λ z => z.fits_signed(k),
+    fits_int_zero := Int::fits_signed_zero(k),
+    fits_int_self := λ x => And(SInt::toInt_ge(k, x), SInt::toInt_lt(k, x)),
+    fits_int_between := Int::fits_signed_between(k),
+    of_int := λ z _ => SInt(BitVec::ofInt(z, n := k + 1)),
+    to_int_of_int := λ z ok => BitVec::toInt_ofInt_of_fits(k, z, Squash::recover(ok)),
+    to_int_inj := SInt::toInt_inj(k + 1),
+    eq_dec := SInt::eq_dec,
+    eq_bit := SInt::eq_bit,
+    eq_reflects := λ a b => And(λ e => SInt::eq_of_eq_bit(k + 1, a, b, e), λ e => SInt::ne_of_eq_bit(k + 1, a, b, e)),
+    le := SInt::Le,
+    le_refl := λ x => Int::le_refl(x.toInt()),
+    le_dec := λ a b => BitVec::signed_le_dec(a.bits, b.bits),
+    le_bit := SInt::le_bit,
+    le_reflects := λ a b => BitVec::reflects_signed_le(k, a.bits, b.bits),
+    le_iff_int := λ _ _ => Iff(λ h => h, λ h => h),
+    add_int := λ a b _ => a.add(b),
+    to_int_add_int := λ a b ok => BitVec::toInt_add_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    sub_int := λ a b _ => a.sub(b),
+    to_int_sub_int := λ a b ok => BitVec::toInt_sub_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    mul_int := λ a b _ => a.mul(b),
+    to_int_mul_int := λ a b ok => BitVec::toInt_mul_of_fits(k, a.bits, b.bits, Squash::recover(ok)),
+    neg_int := λ a _ => a.neg(),
+    to_int_neg_int := λ a ok => BitVec::toInt_neg_of_fits(k, a.bits, Squash::recover(ok)),
+}
+
+// ---------------------------------------------------------------------------
+// 5. Unsigned carriers in the `IntArith` middle (`Nat`, `BitVec(w)`, `Fin(n + 1)`)
+
+instance SubInt<Nat> {
+    FitsInt := λ z => OfNat(0) <= z,
+    fits_int_zero := trivial,
+    fits_int_self := λ n => Int::zero_le_ofNat(n),
+    fits_int_between := λ a x _ ax _ fa _ => Int::le_trans(OfNat(0), a, x, fa, ax),
+    of_int := λ z _ => z.toNat(),
+    to_int_of_int := λ z ok => Int::ofNat_toNat(z, Squash::recover(ok)),
+    to_int_inj := λ _ _ h => Int::ofnat_inj(h),
+}
+
+instance IntArith<Nat> {
+    le_iff_int := λ a b => Int::ofNat_le_iff(a, b),
+    add_int := λ a b _ => a + b,
+    to_int_add_int := λ _ _ _ => refl,
+    sub_int := λ a b _ => a - b,
+    to_int_sub_int := λ a b ok => ToInt::ofNat_sub_of_nonneg(a, b, Squash::recover(ok)),
+    mul_int := λ a b _ => a * b,
+    to_int_mul_int := λ _ _ _ => refl,
+}
+
+instance(w: Nat) SubInt<BitVec(w)> {
+    to_int := ToInt::bitvec_unsigned,
+    FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(BitVec::modulus(w)),
+    fits_int_zero := And(trivial, Int::ofNat_lt_iff(0, BitVec::modulus(w)).mp(Nat::pow_two_pos(w))),
+    fits_int_self := λ x => And(trivial, Int::ofNat_lt_iff(x.toNat(), BitVec::modulus(w)).mp(BitVec::toNat_lt_pow(w, x))),
+    fits_int_between := λ a x b ax xb fa fb => And(
+        Int::le_trans(OfNat(0), a, x, fa.left, ax),
+        { omega },
+    ),
+    of_int := λ z _ => BitVec::ofNat(z.toNat(), n := w),
+    to_int_of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt: (z.toNat() < BitVec::modulus(w)) = ToInt::nat_toNat_lt(z, BitVec::modulus(w), h.left, h.right);
+        trans(Int::cong_ofnat(BitVec::toNat_ofNat(w, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_int_inj := λ a b h => BitVec::toNat_inj(w, Int::ofnat_inj(h)),
+}
+
+instance(w: Nat) IntArith<BitVec(w)> {
+    to_int := ToInt::bitvec_unsigned,
+    FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(BitVec::modulus(w)),
+    fits_int_zero := And(trivial, Int::ofNat_lt_iff(0, BitVec::modulus(w)).mp(Nat::pow_two_pos(w))),
+    fits_int_self := λ x => And(trivial, Int::ofNat_lt_iff(x.toNat(), BitVec::modulus(w)).mp(BitVec::toNat_lt_pow(w, x))),
+    fits_int_between := λ a x b ax xb fa fb => And(
+        Int::le_trans(OfNat(0), a, x, fa.left, ax),
+        { omega },
+    ),
+    of_int := λ z _ => BitVec::ofNat(z.toNat(), n := w),
+    to_int_of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt: (z.toNat() < BitVec::modulus(w)) = ToInt::nat_toNat_lt(z, BitVec::modulus(w), h.left, h.right);
+        trans(Int::cong_ofnat(BitVec::toNat_ofNat(w, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_int_inj := λ a b h => BitVec::toNat_inj(w, Int::ofnat_inj(h)),
+    eq_dec := BitVec::eq_dec,
+    eq_bit := BitVec::eq_bit,
+    eq_reflects := λ a b => And(λ e => BitVec::eq_of_eq_bit(w, a, b, e), λ e => BitVec::ne_of_eq_bit(w, a, b, e)),
+    le := BitVec::unsigned_le,
+    le_refl := λ x => Nat::le_refl(x.toNat()),
+    le_dec := BitVec::unsigned_le_dec,
+    le_bit := BitVec::unsigned_le_bit,
+    le_reflects := BitVec::reflects_le(w),
+    le_iff_int := λ a b => Int::ofNat_le_iff(a.toNat(), b.toNat()),
+    add_int := λ a b _ => a.add(b),
+    to_int_add_int := λ a b ok => {
+        let lt: (a.toNat() + b.toNat() < BitVec::modulus(w)) =
+            Int::ofNat_lt_iff(a.toNat() + b.toNat(), BitVec::modulus(w)).mpr(Squash::recover(ok).right);
+        Int::cong_ofnat(BitVec::toNat_add_of_lt(w, a, b, lt))
+    },
+    sub_int := λ a b _ => a.sub(b),
+    to_int_sub_int := λ a b ok => {
+        let nn = Squash::recover(ok).left;
+        let le = ToInt::nat_le_of_sub_nonneg(a.toNat(), b.toNat(), nn);
+        trans(Int::cong_ofnat(toNat_sub(w, a, b, le)), ToInt::ofNat_sub_of_nonneg(a.toNat(), b.toNat(), nn))
+    },
+    mul_int := λ a b _ => a.mul(b),
+    to_int_mul_int := λ a b ok => {
+        let lt: (a.toNat() * b.toNat() < BitVec::modulus(w)) =
+            Int::ofNat_lt_iff(a.toNat() * b.toNat(), BitVec::modulus(w)).mpr(Squash::recover(ok).right);
+        Int::cong_ofnat(BitVec::toNat_mul_of_lt(w, a, b, lt))
+    },
+}
+
+instance(n: Nat) SubInt<Fin(n + 1)> {
+    to_int := ToInt::fin_val,
+    FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(n + 1),
+    fits_int_zero := And(trivial, Int::ofNat_lt_iff(0, n + 1).mp(trivial)),
+    fits_int_self := λ i => And(trivial, Int::ofNat_lt_iff(i.val(), n + 1).mp(Fin::to_nat_lt(n + 1, i))),
+    fits_int_between := λ a x b ax xb fa fb => And(
+        Int::le_trans(OfNat(0), a, x, fa.left, ax),
+        { omega },
+    ),
+    of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        Fin::of_nat(n + 1, z.toNat(), ToInt::nat_toNat_lt(z, n + 1, h.left, h.right))
+    },
+    to_int_of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt = ToInt::nat_toNat_lt(z, n + 1, h.left, h.right);
+        trans(Int::cong_ofnat(Fin::to_nat_of_nat(n + 1, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_int_inj := λ a b h => Fin::to_nat_inj(n + 1, a, b, Int::ofnat_inj(h)),
+}
+
+instance(n: Nat) IntArith<Fin(n + 1)> {
+    to_int := ToInt::fin_val,
+    FitsInt := λ z => OfNat(0) <= z ∧ z < OfNat(n + 1),
+    fits_int_zero := And(trivial, Int::ofNat_lt_iff(0, n + 1).mp(trivial)),
+    fits_int_self := λ i => And(trivial, Int::ofNat_lt_iff(i.val(), n + 1).mp(Fin::to_nat_lt(n + 1, i))),
+    fits_int_between := λ a x b ax xb fa fb => And(
+        Int::le_trans(OfNat(0), a, x, fa.left, ax),
+        { omega },
+    ),
+    of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        Fin::of_nat(n + 1, z.toNat(), ToInt::nat_toNat_lt(z, n + 1, h.left, h.right))
+    },
+    to_int_of_int := λ z ok => {
+        let h = Squash::recover(ok);
+        let lt = ToInt::nat_toNat_lt(z, n + 1, h.left, h.right);
+        trans(Int::cong_ofnat(Fin::to_nat_of_nat(n + 1, z.toNat(), lt)), Int::ofNat_toNat(z, h.left))
+    },
+    to_int_inj := λ a b h => Fin::to_nat_inj(n + 1, a, b, Int::ofnat_inj(h)),
+    eq_dec := Fin::eq_dec(n + 1),
+    eq_bit := Fin::eq_bit(n + 1),
+    eq_reflects := Fin::eq_bit_reflects(n + 1),
+    le := Fin::Le,
+    le_refl := λ x => Nat::le_refl(x.val()),
+    le_dec := Fin::le_dec,
+    le_bit := Fin::le_bit,
+    le_reflects := λ a b => Fin::le_reflects(n + 1, a, b),
+    le_iff_int := λ a b => Int::ofNat_le_iff(a.val(), b.val()),
+    add_int := λ a b ok => Fin::of_nat(n + 1, a.val() + b.val(),
+        Int::ofNat_lt_iff(a.val() + b.val(), n + 1).mpr(Squash::recover(ok).right)),
+    to_int_add_int := λ a b ok => Int::cong_ofnat(Fin::to_nat_of_nat(n + 1, a.val() + b.val(),
+        Int::ofNat_lt_iff(a.val() + b.val(), n + 1).mpr(Squash::recover(ok).right))),
+    sub_int := λ a b _ => Fin::of_nat(n + 1, a.val() - b.val(),
+        Nat::le_trans(a.val() - b.val() + 1, a.val() + 1, n + 1, a.val().sub_le(b.val()), Fin::to_nat_lt(n + 1, a))),
+    to_int_sub_int := λ a b ok => {
+        let lt = Nat::le_trans(a.val() - b.val() + 1, a.val() + 1, n + 1, a.val().sub_le(b.val()), Fin::to_nat_lt(n + 1, a));
+        trans(
+            Int::cong_ofnat(Fin::to_nat_of_nat(n + 1, a.val() - b.val(), lt)),
+            ToInt::ofNat_sub_of_nonneg(a.val(), b.val(), Squash::recover(ok).left),
+        )
+    },
+    mul_int := λ a b ok => Fin::of_nat(n + 1, a.val() * b.val(),
+        Int::ofNat_lt_iff(a.val() * b.val(), n + 1).mpr(Squash::recover(ok).right)),
+    to_int_mul_int := λ a b ok => Int::cong_ofnat(Fin::to_nat_of_nat(n + 1, a.val() * b.val(),
+        Int::ofNat_lt_iff(a.val() * b.val(), n + 1).mpr(Squash::recover(ok).right))),
 }

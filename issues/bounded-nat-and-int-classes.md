@@ -63,3 +63,20 @@ across helper functions.
   instances) and `ToInt`/`FitsInt`/`BoundedInt` (with `Int` and `SInt(w)`
   instances) check zero-axiom and are exercised on a generic container index
   example (instantiated at both `Nat` and `u64`).
+
+## Resolution
+
+Landed with the refined naming and unsigned/signed-middle split:
+
+- `SubRepr<C, M>(to_model)` (`lib/std/num/sub_repr.hthr`): standalone exact
+  subobject / partial-retraction class (inverse companion to `View<C, out V>`),
+  indexed by `to_model` so one carrier can embed into multiple models.
+- `ToNat` / `SubNat` / `NatArith` / `Pow2Index` (`lib/std/num/bounded.hthr`):
+  instantiated at `Nat`, `BitVec(w)`, and `Fin(n + 1)` (`Pow2Index` at `Nat`
+  and `BitVec(w)`), with `Cast<BitVec(w), Nat>` and `Cast<Fin(n), Nat>`.
+- `ToInt` / `SubInt` / `IntArith` / `SignedArith` (`lib/std/num/bounded_int.hthr`):
+  `SubInt` and `IntArith` (the unsigned/signed middle: `add_int`, `sub_int`,
+  `mul_int`, `clamp`, `<=`) instantiated at all five carriers (`Int`,
+  `SInt(k + 1)`, `Nat`, `BitVec(w)`, `Fin(n + 1)`); `SignedArith` (`neg_int`)
+  instantiated at `Int` and `SInt(k + 1)`.
+- Verified zero-axiom in `lib/_tests/std/num/bounded_tests.hthr`.
