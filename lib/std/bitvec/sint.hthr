@@ -220,10 +220,10 @@ fn SInt::i16_repr() → WordRepr<SInt(16)>(16) { SInt::word_repr(16) }
 fn SInt::i32_repr() → WordRepr<SInt(32)>(32) { SInt::word_repr(32) }
 fn SInt::i64_repr() → WordRepr<SInt(64)>(64) { SInt::word_repr(64) }
 
-register def sint8_word_repr: WordReprEntry = WordReprEntry(SInt(8), 8, SInt::i8_repr(), name_of(SInt::i8_repr));
-register def sint16_word_repr: WordReprEntry = WordReprEntry(SInt(16), 16, SInt::i16_repr(), name_of(SInt::i16_repr));
-register def sint32_word_repr: WordReprEntry = WordReprEntry(SInt(32), 32, SInt::i32_repr(), name_of(SInt::i32_repr));
-register def sint64_word_repr: WordReprEntry = WordReprEntry(SInt(64), 64, SInt::i64_repr(), name_of(SInt::i64_repr));
+register def sint8_word_repr: WordReprEntry = WordReprEntry::of(SInt::i8_repr(), name_of(SInt), name_of(SInt::i8_repr));
+register def sint16_word_repr: WordReprEntry = WordReprEntry::of(SInt::i16_repr(), name_of(SInt), name_of(SInt::i16_repr));
+register def sint32_word_repr: WordReprEntry = WordReprEntry::of(SInt::i32_repr(), name_of(SInt), name_of(SInt::i32_repr));
+register def sint64_word_repr: WordReprEntry = WordReprEntry::of(SInt::i64_repr(), name_of(SInt), name_of(SInt::i64_repr));
 
 // ---------------------------------------------------------------------------
 // Machine representations (docs/native/datarepr-design.md, value-parameter specs):

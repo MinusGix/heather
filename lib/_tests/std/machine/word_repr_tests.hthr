@@ -123,7 +123,7 @@ fn EntryHeader::repr() → WordRepr<EntryHeader>(64) { WordRepr(EntryHeader::to_
 
 theorem entry_exact(): EntryHeader::repr().Exact() { entry_pack_unpack }
 
-register def entry_header_word_repr: WordReprEntry = WordReprEntry(EntryHeader, 64, EntryHeader::repr(), name_of(EntryHeader::repr));
+register def entry_header_word_repr: WordReprEntry = WordReprEntry::of(EntryHeader::repr(), name_of(EntryHeader), name_of(EntryHeader::repr));
 
 // The header is one aligned word of a record, and its bytes are the word's.
 laid(order := AsWritten, codecs := [Stored::of_u64_repr_be(EntryHeader::repr()), Stored::u32_be()])
@@ -155,18 +155,12 @@ fn NonZero::repr() → PackedRepr<NonZero>(64) {
 }
 
 theorem zero_outside(): ¬NonZero::repr().inv(0) {
-    λ (q: ∥(0: u64) ≠ 0∥) => within Squash {
-        let n <- q;
-        n(refl)
-    }
+    λ (q: ∥(0: u64) ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: (0: u64) ≠ 0) => n(refl)))
 }
 
 fn NonZero::inv_dec(b: u64) → NonZero::repr().inv(b) ∨ ¬NonZero::repr().inv(b) {
     match b.eq_bit_dec(0) {
-        Inl(zero) => Inr(λ (q: ∥b ≠ 0∥) => within Squash {
-            let n <- q;
-            n(zero)
-        }),
+        Inl(zero) => Inr(λ (q: ∥b ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: b ≠ 0) => n(zero)))),
         Inr(apart) => Inl(squash(apart)),
     }
 }
@@ -177,8 +171,8 @@ fn NonZero::option_word() → WordRepr<Option<NonZero>>(64) {
     NonZero::option_repr().to_word(λ b => NonZero::repr().option_niche_dec(0, NonZero::inv_dec, b), None)
 }
 
-register def nonzero_packed_repr: PackedReprEntry = PackedReprEntry(NonZero, 64, NonZero::repr(), name_of(NonZero::repr));
-register def option_nonzero_packed_repr: PackedReprEntry = PackedReprEntry(Option<NonZero>, 64, NonZero::option_repr(), name_of(NonZero::option_repr));
+register def nonzero_packed_repr: PackedReprEntry = PackedReprEntry::of(NonZero::repr(), name_of(NonZero), name_of(NonZero::repr));
+register def option_nonzero_packed_repr: PackedReprEntry = PackedReprEntry::of(NonZero::option_repr(), name_of(Option), name_of(NonZero::option_repr));
 
 fn seven() → NonZero { NonZero(7, squash(by bv_decide())) }
 
@@ -214,5 +208,8 @@ theorem word_repr_names(): WordReprEntry::names(word_reprs()) = [
 
 theorem packed_repr_names(): PackedReprEntry::names(packed_reprs()) = [name_of(NonZero::repr), name_of(NonZero::option_repr)] { refl }
 
-// An entry's representation is the one its name names.
-theorem i64_entry(): sint64_word_repr.repr.to_bits(-1) = 0xFFFF_FFFF_FFFF_FFFF { refl }
+// The signed integers, by their type's head, and an entry's width.
+theorem sint_reprs(): WordReprEntry::names(WordReprEntry::of_carrier(word_reprs(), name_of(SInt))) = [
+    name_of(SInt::i16_repr), name_of(SInt::i32_repr), name_of(SInt::i64_repr), name_of(SInt::i8_repr),
+] { refl }
+theorem i64_entry(): sint64_word_repr = WordReprEntry(name_of(SInt), 64, name_of(SInt::i64_repr)) { refl }

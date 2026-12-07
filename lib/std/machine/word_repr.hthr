@@ -185,8 +185,8 @@ fn PackedRepr::option_niche<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec
 }
 
 // The option's invariant is decided where the value's is.
-fn PackedRepr::option_niche_dec<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), b: BitVec(w)):
-    ((b = niche) ∨ p.inv(b)) ∨ ¬((b = niche) ∨ p.inv(b))
+fn PackedRepr::option_niche_dec<T>({w: Nat}, self p: PackedRepr<T>(w), niche: BitVec(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), b: BitVec(w))
+    → ((b = niche) ∨ p.inv(b)) ∨ ¬((b = niche) ∨ p.inv(b))
 {
     match b.eq_bit_dec(niche) {
         Inl(at) => Inl(Inl(at)),
@@ -251,21 +251,39 @@ theorem Stored::exact_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(8 * k), exact: r
 // ---------------------------------------------------------------------------
 // The registry
 //
-// A type with a representation registers an entry:
+// A type with a representation registers an entry naming it:
 //
 //     fn SInt::i64_repr() → WordRepr<SInt(64)>(64) { SInt::word_repr(64) }
 //     register def sint64_word_repr: WordReprEntry =
-//         WordReprEntry(SInt(64), 64, SInt::i64_repr(), name_of(SInt::i64_repr));
+//         WordReprEntry::of(SInt::i64_repr(), name_of(SInt), name_of(SInt::i64_repr));
 //
 // and a reader takes `rs: List<WordReprEntry> := registered(WordReprEntry)`.
-// The typed fields are the representation itself, for a reader that
-// computes with it; `name` is its checked global, for a tactic, which
-// looks it up and reads the type and the width off its type.
+// An entry is names and a width, as the other registries' rows are
+// (`GrindRule`, `SimpSet`): a reader is a tactic, which looks the
+// representation up by `repr`, and its type, `WordRepr<T>(w)`, is the type
+// and the width that every use is checked against; `carrier`, the head of
+// `T`, is what a reader filters by before it looks anything up. An entry
+// does not hold the representation itself: a record with a field of
+// `Type` is a type of the universe above, which a list a tactic maps over
+// is not. `WordReprEntry::of` asks for the representation, so an entry is
+// made only where one of its width is in hand.
 
-record WordReprEntry { carrier: Type, width: Nat, repr: WordRepr<carrier>(width), name: String }
+record WordReprEntry { carrier: String, width: Nat, repr: String }
 
-record PackedReprEntry { carrier: Type, width: Nat, repr: PackedRepr<carrier>(width), name: String }
+record PackedReprEntry { carrier: String, width: Nat, repr: String }
 
-// The entries' globals, for a reader that wants only the names.
-fn WordReprEntry::names(es: List<WordReprEntry>) → List<String> { es.map(λ e => e.name) }
-fn PackedReprEntry::names(es: List<PackedReprEntry>) → List<String> { es.map(λ e => e.name) }
+fn WordReprEntry::of<T>({w: Nat}, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { WordReprEntry(carrier, w, repr) }
+fn PackedReprEntry::of<T>({w: Nat}, p: PackedRepr<T>(w), carrier, repr: String) → PackedReprEntry { PackedReprEntry(carrier, w, repr) }
+
+// The entries whose type is headed by `carrier`.
+fn WordReprEntry::of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> {
+    es.filter(λ (e: WordReprEntry) => match string_eq_dec(e.carrier, carrier) { Inl(_) => True, Inr(_) => False })
+}
+
+fn PackedReprEntry::of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> {
+    es.filter(λ (e: PackedReprEntry) => match string_eq_dec(e.carrier, carrier) { Inl(_) => True, Inr(_) => False })
+}
+
+// The representations' globals.
+fn WordReprEntry::names(es: List<WordReprEntry>) → List<String> { es.map(λ (e: WordReprEntry) => e.repr) }
+fn PackedReprEntry::names(es: List<PackedReprEntry>) → List<String> { es.map(λ (e: PackedReprEntry) => e.repr) }
