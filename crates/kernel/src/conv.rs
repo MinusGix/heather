@@ -2202,10 +2202,12 @@ struct RecSide<'a, 'v, D: Dom<'v>> {
 struct Conv<'v, D: Dom<'v>> {
     fuel: u64,
     /// Verdicts of [`Conv::tm`] already reached in this run, keyed by the
-    /// two closures' identities ([`Dom::tm_memo_key`]). A closure denotes
-    /// one term in one scope, and a well-typed term has one type up to
-    /// conversion, so the verdict for a pair is a fact about the pair:
-    /// convertible, or definitely not. Exhaustion is not a verdict and is
+    /// two closures' identities and the scope they are read in
+    /// ([`Dom::tm_memo_key`]). A closure read in one scope denotes one
+    /// term, and a well-typed term has one type up to conversion, so the
+    /// verdict for a pair in a scope is a fact about it: convertible, or
+    /// definitely not. The scope is part of the fact: a binder body is one
+    /// closure under every type its binder is read at. Exhaustion is not a verdict and is
     /// never stored. It carries the repeated sub-comparisons a δ-lazy
     /// comparison makes of the same closures; it cannot carry a lockstep
     /// unfolding, whose closures are fresh on every step — see the same-head arm of
