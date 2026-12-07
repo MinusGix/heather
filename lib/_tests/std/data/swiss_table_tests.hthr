@@ -17,6 +17,7 @@ import bitvec_bounds;
 import when;
 import owned;
 import collection_api::{HasKey, Lookup, Emptiness, Len, Cap, Clear, MapRemove, lookup_or};
+import view;
 import swiss_swar;
 import swiss_table;
 import tactics for tactics;
@@ -203,4 +204,35 @@ theorem swiss_remove_placed(): owned::place_prog_ok(swiss_remove::schema, swiss_
 
 theorem swiss_clear_placed(): owned::place_prog_ok(swiss_clear::schema, swiss_clear::program) = True {
     swiss_clear::placed
+}
+
+// ---------------------------------------------------------------------------
+// 6. Concrete-to-idealized `View<SwissTable, MapModel<u64, u64>>` setoid laws
+
+theorem swiss_view_empty(m: Nat, fits: ∥(16 * Nat::pow(2, m)).fits(64)∥):
+    SwissTable::with_log_groups(m, fits := fits).view() ≈ MapModel::empty() {
+    SwissTable::view_with_log_groups(m, fits)
+}
+
+theorem swiss_view_set_remove_chain(t: SwissTable, k1, v1, k2: u64,
+    r1: ∥t.Has(k1) ∨ 1 < t.empties()∥):
+    t.set(k1, v1, room := r1).remove(k2).view() ≈ t.view().put(k1, v1).del(k2) {
+    calc {
+        t.set(k1, v1, room := r1).remove(k2).view()
+            ≈ t.set(k1, v1, room := r1).view().del(k2) := SwissTable::view_remove(t.set(k1, v1, room := r1), k2),
+            ≈ t.view().put(k1, v1).del(k2) := { rewrite SwissTable::view_set(t, k1, v1, r1); },
+    }
+}
+
+theorem swiss_view_set_then_clear(t: SwissTable, k, v: u64,
+    rm: ∥t.Has(k) ∨ 1 < t.empties()∥):
+    t.set(k, v, room := rm).clear().view() ≈ MapModel::empty() {
+    SwissTable::view_clear(t.set(k, v, room := rm))
+}
+
+theorem swiss_view_set_same_lookup(t: SwissTable, k, v: u64,
+    rm: ∥t.Has(k) ∨ 1 < t.empties()∥):
+    t.set(k, v, room := rm).view().get(k) = Some(v) {
+    rewrite SwissTable::view_set(t, k, v, rm, k);
+    MapModel::get_put_same(t.view(), k, v)
 }

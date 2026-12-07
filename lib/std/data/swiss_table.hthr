@@ -30,7 +30,10 @@ import when;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import triangular_probe;
 import swiss_swar;
+import view;
+import bounded;
 import collection_api::{HasKey, Lookup, Emptiness, Len, Cap, Clear, MapRemove};
 
 // Packed 16-byte flat key/value slot (key and val sit adjacent in one cache line).
@@ -260,483 +263,57 @@ owned fn swiss_clear(ctrl: &mut List<u64>) {
 }
 
 // ===========================================================================
-// 2. Triangular probing number theory (`T_k mod 2^m` is a bijection on `0..2^m`)
+// 2. Pure control/slot predicates, exact counts, and `SwissValid` invariant
 
-// Triangular numbers `T(k) = k * (k + 1) / 2`, defined step-by-step to match
-// the loop's `step := step + 1; g := (g + step) & mask_g` directly.
-fn tri(k: Nat) → Nat {
-    match k {
-        Zero => 0,
-        Succ(j, ih) => ih + (j + 1),
-    }
-}
+spec fn ctrl_at(ctrl: List<u64>, g: Nat) → u64 { ctrl.nth(g).unwrap_or(0x8080808080808080) }
+spec fn ctrl_byte_at(ctrl: List<u64>, g, lane: Nat) → u64 { ctrl_byte(ctrl_at(ctrl, g), lane) }
+spec fn slot_at(slots: List<SwissEntry>, idx: Nat) → SwissEntry { slots.nth(idx).unwrap_or(SwissEntry(0, 0)) }
 
-theorem two_mul_tri(k: Nat): 2 * tri(k) = k * (k + 1) {
-    match k {
-        Zero => refl,
-        Succ(j, ih) => {
-            let ih_eq: (2 * tri(j) = j * (j + 1)) = ih;
-            let step: (tri(j + 1) = tri(j) + (j + 1)) = refl;
-            let mul_r: ((j + 1) * (j + 2) = j * (j + 1) + 2 * (j + 1)) = {
-                let d1 = Nat::add_mul_distr(j, 1, j + 2);
-                let d2 = Nat::mul_add_distr(j, j + 1, 1);
-                omega
-            };
-            omega
-        },
-    }
-}
+spec fn SlotFull(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) < 0x80 }
+spec fn SlotEmpty(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0x80 }
+spec fn SlotDeleted(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0xfe }
+spec fn SlotAvail(ctrl: List<u64>, g, lane: Nat) → Type { SlotEmpty(ctrl, g, lane) ∨ SlotDeleted(ctrl, g, lane) }
+spec fn GroupHasEmpty(ctrl: List<u64>, g: Nat) → Type { ∃ lane: Nat, lane < 8 ∧ SlotEmpty(ctrl, g, lane) }
 
-// If `2^r` divides `u * a` and `u` is odd (`u.mod(2) = 1`), then `2^r` divides `a`.
-theorem pow2_dvd_of_odd_mul(r: Nat):
-    (u, a: Nat) → u.mod(2) = 1 → (u * a).mod(Nat::pow(2, r)) = 0 → a.mod(Nat::pow(2, r)) = 0
-{
-    match r {
-        Zero => λ u a _ _ => a.mod_one(),
-        Succ(k, ih) => λ u a u_odd h_mul => {
-            let p2k: Nat = Nat::pow(2, k);
-            let p2k_pos: (0 < p2k) = Nat::pow_pos(a := 2, n := k);
-            let pow_step: (Nat::pow(2, Succ(k)) = 2 * p2k) = Nat::mul_comm(p2k, 2);
-            let h_2p: ((u * a).mod(2 * p2k) = 0) = j(pow_step, λ d _ => (u * a).mod(d) = 0, h_mul);
-            let ua_dm = (u * a).div_mul_add_mod(2 * p2k);
-            let u_dm = u.div_mul_add_mod(2);
-            let a_dm = a.div_mul_add_mod(2);
-            let a_mod2_lt: (a.mod(2) < 2) = a.mod_lt(2);
-            let a_even: (a.mod(2) = 0) = {
-                let q_ua = (u * a).div(2 * p2k);
-                let ua_even_eq: (u * a = 2 * (q_ua * p2k)) = {
-                    let e1 = Nat::mul_assoc(q_ua, 2, p2k);
-                    let e2 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(q_ua, 2));
-                    let e3 = Nat::mul_assoc(2, q_ua, p2k);
-                    omega
-                };
-                let expand: (u * a = 2 * (u.div(2) * a + a.div(2)) + a.mod(2)) = {
-                    let e1 = cong_fn(λ (x: Nat) => x * a, sym(u_dm));
-                    let e2 = Nat::add_mul_distr(u.div(2) * 2, u.mod(2), a);
-                    let e3 = cong_fn(λ (r: Nat) => (u.div(2) * 2) * a + r * a, u_odd);
-                    let e4 = Nat::mul_assoc(u.div(2), 2, a);
-                    let e5 = cong_fn(λ (x: Nat) => x * a, Nat::mul_comm(u.div(2), 2));
-                    let e6 = Nat::mul_assoc(2, u.div(2), a);
-                    let e7 = Nat::mul_add_distr(2, u.div(2) * a, a.div(2));
-                    let e8 = Nat::mul_comm(a.div(2), 2);
-                    omega
-                };
-                omega
-            };
-            let a2 = a.div(2);
-            let a_eq: (a = 2 * a2) = {
-                let c = Nat::mul_comm(a2, 2);
-                omega
-            };
-            let q_ua = (u * a).div(2 * p2k);
-            let ua_eq_2: (2 * (u * a2) = 2 * (q_ua * p2k)) = {
-                let e1: (u * a = u * (2 * a2)) = cong_fn(λ (x: Nat) => u * x, a_eq);
-                let e2: (u * (2 * a2) = (u * 2) * a2) = sym(Nat::mul_assoc(u, 2, a2));
-                let e3: ((u * 2) * a2 = (2 * u) * a2) = cong_fn(λ (x: Nat) => x * a2, Nat::mul_comm(u, 2));
-                let e4: ((2 * u) * a2 = 2 * (u * a2)) = Nat::mul_assoc(2, u, a2);
-                let e5 = Nat::mul_assoc(q_ua, 2, p2k);
-                let e6 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(q_ua, 2));
-                let e7 = Nat::mul_assoc(2, q_ua, p2k);
-                omega
-            };
-            let ua2_eq: (u * a2 = q_ua * p2k) = omega;
-            let ua2_mod: ((u * a2).mod(p2k) = 0) = {
-                let z = (0: Nat).add_mul_mod(p2k, q_ua);
-                let z0: (q_ua * p2k = 0 + q_ua * p2k) = sym((q_ua * p2k).add_left_zero());
-                let z1: ((0: Nat).mod(p2k) = 0) = (0: Nat).mod_of_lt(p2k, p2k_pos);
-                let q_mod: ((q_ua * p2k).mod(p2k) = 0) = trans(cong_fn(λ (x: Nat) => x.mod(p2k), z0), trans(z, z1));
-                trans(cong_fn(λ (x: Nat) => x.mod(p2k), ua2_eq), q_mod)
-            };
-            let a2_mod: (a2.mod(p2k) = 0) = ih(u, a2, u_odd, ua2_mod);
-            let a2_dm = a2.div_mul_add_mod(p2k);
-            let q2 = a2.div(p2k);
-            let a_eq_mul: (a = q2 * (2 * p2k)) = {
-                let e1: (a2 = q2 * p2k) = omega;
-                let e2: (a = 2 * (q2 * p2k)) = trans(a_eq, cong_fn(λ (x: Nat) => 2 * x, e1));
-                let e3 = Nat::mul_assoc(2, q2, p2k);
-                let e4 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(2, q2));
-                let e5 = Nat::mul_assoc(q2, 2, p2k);
-                omega
-            };
-            let two_p_pos: (0 < 2 * p2k) = omega;
-            let z = (0: Nat).add_mul_mod(2 * p2k, q2);
-            let z0: (q2 * (2 * p2k) = 0 + q2 * (2 * p2k)) = sym((q2 * (2 * p2k)).add_left_zero());
-            let z1: ((0: Nat).mod(2 * p2k) = 0) = (0: Nat).mod_of_lt(2 * p2k, two_p_pos);
-            let a_mod_2p: (a.mod(2 * p2k) = 0) =
-                trans(cong_fn(λ (x: Nat) => x.mod(2 * p2k), a_eq_mul),
-                    trans(cong_fn(λ (x: Nat) => x.mod(2 * p2k), z0), trans(z, z1)));
-            j(sym(pow_step), λ d _ => a.mod(d) = 0, a_mod_2p)
-        },
-    }
-}
-
-// Triangular probing sequence modulo `2^m`.
-fn probe_group(m: Nat, h1: u64, step: Nat) → Nat {
-    (h1.toNat() + tri(step)).mod(Nat::pow(2, m))
-}
-
-theorem probe_group_lt(m: Nat, h1: u64, step: Nat): probe_group(m, h1, step) < Nat::pow(2, m) {
-    let ng_pos: (0 < Nat::pow(2, m)) = Nat::pow_pos(a := 2, n := m);
-    (h1.toNat() + tri(step)).mod_lt(Nat::pow(2, m))
-}
-
-theorem nat_mul_le_r(a, b, c: Nat, le: a <= b): a * c <= b * c {
-    let diff: (b = a + (b - a)) = omega;
-    let d1 = Nat::add_mul_distr(a, b - a, c);
-    let e = cong_fn(λ (x: Nat) => x * c, diff);
-    omega
-}
-
-theorem nat_mul_le_l(a, b, c: Nat, le: b <= c): a * b <= a * c {
-    let c1 = Nat::mul_comm(a, b);
-    let c2 = Nat::mul_comm(a, c);
-    let r = nat_mul_le_r(b, c, a, le);
-    omega
-}
-
-// Core number-theory theorem: for any `m` and starting `h1`, triangular probing
-// visits `2^m` pairwise distinct groups in steps `0 .. 2^m - 1`.
-theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
-    lj: j < Nat::pow(2, m), lk: k < Nat::pow(2, m),
-    same: probe_group(m, h1, j) = probe_group(m, h1, k)): j = k
-{
-    let ng = Nat::pow(2, m);
-    let ng_pos: (0 < ng) = Nat::pow_pos(a := 2, n := m);
-    let contra: ((a, b: Nat) → a < b → b < ng → probe_group(m, h1, a) = probe_group(m, h1, b) → False) =
-        λ a b ab lb eq_ab => {
-            let tri_le: (tri(a) <= tri(b)) = {
-                let ta = two_mul_tri(a);
-                let tb = two_mul_tri(b);
-                let le1: (a + 1 <= b + 1) = omega;
-                let le2: (a <= b) = omega;
-                let m1 = nat_mul_le_l(a, a + 1, b + 1, le1);
-                let m2 = nat_mul_le_r(a, b, b + 1, le2);
-                omega
-            };
-            let diff_tri = tri(b) - tri(a);
-            let eq_mod: ((h1.toNat() + tri(a)).mod(ng) = (h1.toNat() + tri(b)).mod(ng)) = eq_ab;
-            let h1_a_dm = (h1.toNat() + tri(a)).div_mul_add_mod(ng);
-            let h1_b_dm = (h1.toNat() + tri(b)).div_mul_add_mod(ng);
-            let qa = (h1.toNat() + tri(a)).div(ng);
-            let qb = (h1.toNat() + tri(b)).div(ng);
-            let qa_le_qb: (qa <= qb) = {
-                match Nat::le_dec(qa, qb) {
-                    Inl(le) => le,
-                    Inr(_) => {
-                        let gt: (qb + 1 <= qa) = omega;
-                        let m_lt: (qb * ng + ng <= qa * ng) = {
-                            let s = nat_mul_le_r(qb + 1, qa, ng, gt);
-                            let d = Nat::add_mul_distr(qb, 1, ng);
-                            omega
-                        };
-                        let f: False = omega;
-                        false_elim(f)
-                    },
-                }
-            };
-            let diff_eq_mul: (diff_tri = (qb - qa) * ng) = {
-                let qb_eq: (qb = (qb - qa) + qa) = omega;
-                let e1 = cong_fn(λ (x: Nat) => x * ng, qb_eq);
-                let e2 = Nat::add_mul_distr(qb - qa, qa, ng);
-                omega
-            };
-            let d = b - a;
-            let s = b + a + 1;
-            let two_diff: (d * s = 2 * diff_tri) = {
-                let ta = two_mul_tri(a);
-                let tb = two_mul_tri(b);
-                let ba_add: (d + a = b) = omega;
-                let e1 = Nat::add_mul_distr(d, a, b + 1);
-                let e2 = Nat::mul_add_distr(d, b + 1, a);
-                let e3 = Nat::mul_add_distr(a, b, 1);
-                let e4 = Nat::mul_add_distr(a, d, a);
-                let e5 = Nat::mul_comm(d, a);
-                let e6 = Nat::mul_add_distr(a, a, 1);
-                let e7 = cong_fn(λ (x: Nat) => x * (b + 1), ba_add);
-                let e8 = cong_fn(λ (x: Nat) => a * x, sym(ba_add));
-                let e9: (d * s = d * (b + 1) + d * a) = {
-                    let s_eq: (s = (b + 1) + a) = omega;
-                    trans(cong_fn(λ (x: Nat) => d * x, s_eq), Nat::mul_add_distr(d, b + 1, a))
-                };
-                omega
-            };
-            let ds_eq: (d * s = (qb - qa) * Nat::pow(2, m + 1)) = {
-                let p_step: (Nat::pow(2, m + 1) = 2 * ng) = Nat::mul_comm(ng, 2);
-                let e1 = cong_fn(λ (x: Nat) => 2 * x, diff_eq_mul);
-                let e2 = Nat::mul_assoc(2, qb - qa, ng);
-                let e3 = cong_fn(λ (x: Nat) => x * ng, Nat::mul_comm(2, qb - qa));
-                let e4 = Nat::mul_assoc(qb - qa, 2, ng);
-                let e5 = cong_fn(λ (x: Nat) => (qb - qa) * x, sym(p_step));
-                omega
-            };
-            let ds_mod: ((d * s).mod(Nat::pow(2, m + 1)) = 0) = {
-                let p_pos: (0 < Nat::pow(2, m + 1)) = Nat::pow_pos(a := 2, n := m + 1);
-                let z = (0: Nat).add_mul_mod(Nat::pow(2, m + 1), qb - qa);
-                let z0: ((qb - qa) * Nat::pow(2, m + 1) = 0 + (qb - qa) * Nat::pow(2, m + 1)) =
-                    sym(((qb - qa) * Nat::pow(2, m + 1)).add_left_zero());
-                let z1: ((0: Nat).mod(Nat::pow(2, m + 1)) = 0) = (0: Nat).mod_of_lt(Nat::pow(2, m + 1), p_pos);
-                trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), ds_eq),
-                    trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), z0), trans(z, z1)))
-            };
-            let d_dm = d.div_mul_add_mod(2);
-            let s_dm = s.div_mul_add_mod(2);
-            let d_lt2: (d.mod(2) < 2) = d.mod_lt(2);
-            let s_lt2: (s.mod(2) < 2) = s.mod_lt(2);
-            let p_step: (Nat::pow(2, m + 1) = 2 * ng) = Nat::mul_comm(ng, 2);
-            match Nat::eq_dec(d.mod(2), 1) {
-                Inl(d_odd) => {
-                    let s_mod: (s.mod(Nat::pow(2, m + 1)) = 0) = pow2_dvd_of_odd_mul(m + 1, d, s, d_odd, ds_mod);
-                    let s_lt: (s < Nat::pow(2, m + 1)) = omega;
-                    let s_id: (s.mod(Nat::pow(2, m + 1)) = s) = s.mod_of_lt(Nat::pow(2, m + 1), s_lt);
-                    omega
-                },
-                Inr(_) => {
-                    let s_odd: (s.mod(2) = 1) = omega;
-                    let sd_mod: ((s * d).mod(Nat::pow(2, m + 1)) = 0) =
-                        trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), Nat::mul_comm(s, d)), ds_mod);
-                    let d_mod: (d.mod(Nat::pow(2, m + 1)) = 0) = pow2_dvd_of_odd_mul(m + 1, s, d, s_odd, sd_mod);
-                    let d_lt: (d < Nat::pow(2, m + 1)) = omega;
-                    let d_id: (d.mod(Nat::pow(2, m + 1)) = d) = d.mod_of_lt(Nat::pow(2, m + 1), d_lt);
-                    omega
-                },
-            }
-        };
-    match Nat::eq_dec(j, k) {
-        Inl(eq) => eq,
-        Inr(ne) => match Nat::le_dec(j, k) {
-            Inl(le) => { let _ = ne; let _ = le; let lt_jk: (j < k) = omega; false_elim(contra(j, k, lt_jk, lk, same)) },
-            Inr(nle) => { let _ = ne; let _ = nle; let gt: (k < j) = omega; false_elim(contra(k, j, gt, lj, sym(same))) },
-        },
-    }
-}
-
-theorem nat_lt_of_lt_succ_ne(a, k: Nat, lt: a < k + 1, ne: a ≠ k): a < k { let _ = ne; omega }
-
-// Finite pigeonhole: any injective self-map on `0 .. n - 1` is surjective.
-theorem fin_inj_surj(n: Nat):
-    (f: Nat → Nat) →
-    ((i: Nat) → i < n → f(i) < n) →
-    ((i, j: Nat) → i < n → j < n → f(i) = f(j) → i = j) →
-    (y: Nat) → y < n → ∃ x: Nat, x < n ∧ f(x) = y
-{
-    match n {
-        Zero => λ _ _ _ y ly => { let f: False = omega; false_elim(f) },
-        Succ(k, ih) => λ f rng inj y ly => {
-            match Nat::eq_dec(f(k), y) {
-                Inl(eq_ky) => Exists(k, And({ omega }, eq_ky)),
-                Inr(ne_ky) => {
-                    let fk: Nat = f(k);
-                    let fk_lt: (fk < k + 1) = rng(k, { omega });
-                    let g: (Nat → Nat) = λ i => match Nat::eq_dec(f(i), k) {
-                        Inl(_) => fk,
-                        Inr(_) => f(i),
-                    };
-                    let g_rng: ((i: Nat) → i < k → g(i) < k) = λ i li => {
-                        let fi: Nat = f(i);
-                        match Nat::eq_dec(fi, k) as λ d =>
-                            (match d { Inl(_) => fk, Inr(_) => fi }) < k
-                        {
-                            Inl(fi_k) => {
-                                match Nat::eq_dec(fk, k) {
-                                    Inl(fk_k) => {
-                                        let ik: (i = k) = inj(i, k, { omega }, { omega }, trans(fi_k, sym(fk_k)));
-                                        let ff: False = omega;
-                                        false_elim(ff)
-                                    },
-                                    Inr(fk_ne) => nat_lt_of_lt_succ_ne(fk, k, fk_lt, fk_ne),
-                                }
-                            },
-                            Inr(fi_ne) => nat_lt_of_lt_succ_ne(fi, k, rng(i, { omega }), fi_ne),
-                        }
-                    };
-                    let g_inj: ((i, j: Nat) → i < k → j < k → g(i) = g(j) → i = j) = λ i j li lj eg => {
-                        match Nat::eq_dec(f(i), k) as λ di =>
-                            ((match di { Inl(_) => fk, Inr(_) => f(i) }) = g(j)) → i = j
-                        {
-                            Inl(fi_k) => λ eg1 => {
-                                let step_j: ((dj: f(j) = k ∨ f(j) ≠ k) → (fk = (match dj { Inl(_) => fk, Inr(_) => f(j) })) → i = j) =
-                                    λ dj => match dj as λ d => (fk = (match d { Inl(_) => fk, Inr(_) => f(j) })) → i = j {
-                                        Inl(fj_k) => λ _ => inj(i, j, { omega }, { omega }, trans(fi_k, sym(fj_k))),
-                                        Inr(_) => λ fk_fj => {
-                                            let kj: (k = j) = inj(k, j, { omega }, { omega }, fk_fj);
-                                            let ff: False = omega;
-                                            false_elim(ff)
-                                        },
-                                    };
-                                step_j(Nat::eq_dec(f(j), k), eg1)
-                            },
-                            Inr(_) => λ eg1 => {
-                                let step_j: ((dj: f(j) = k ∨ f(j) ≠ k) → (f(i) = (match dj { Inl(_) => fk, Inr(_) => f(j) })) → i = j) =
-                                    λ dj => match dj as λ d => (f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) })) → i = j {
-                                        Inl(_) => λ fi_fk => {
-                                            let ik: (i = k) = inj(i, k, { omega }, { omega }, fi_fk);
-                                            let ff: False = omega;
-                                            false_elim(ff)
-                                        },
-                                        Inr(_) => λ fi_fj => inj(i, j, { omega }, { omega }, fi_fj),
-                                    };
-                                step_j(Nat::eq_dec(f(j), k), eg1)
-                            },
-                        }(eg)
-                    };
-                    match Nat::eq_dec(y, k) {
-                        Inl(yk) => {
-                            let fk_ne_k: (fk ≠ k) = λ e => ne_ky(trans(e, sym(yk)));
-                            let fk_lt_k: (fk < k) = nat_lt_of_lt_succ_ne(fk, k, fk_lt, fk_ne_k);
-                            let ex = ih(g, g_rng, g_inj, fk, fk_lt_k);
-                            let x = ex.witness;
-                            let lx: (x < k) = ex.proof.left;
-                            let gx: (g(x) = fk) = ex.proof.right;
-                            let fx_k: (f(x) = k) = match Nat::eq_dec(f(x), k) as λ d =>
-                                ((match d { Inl(_) => fk, Inr(_) => f(x) }) = fk) → f(x) = k
-                            {
-                                Inl(e) => λ _ => e,
-                                Inr(_) => λ fx_fk => {
-                                    let xk: (x = k) = inj(x, k, { omega }, { omega }, fx_fk);
-                                    let ff: False = omega;
-                                    false_elim(ff)
-                                },
-                            }(gx);
-                            Exists(x, And({ omega }, trans(fx_k, sym(yk))))
-                        },
-                        Inr(y_ne_k) => {
-                            let y_lt_k: (y < k) = nat_lt_of_lt_succ_ne(y, k, ly, y_ne_k);
-                            let ex = ih(g, g_rng, g_inj, y, y_lt_k);
-                            let x = ex.witness;
-                            let lx: (x < k) = ex.proof.left;
-                            let gx: (g(x) = y) = ex.proof.right;
-                            let fx_y: (f(x) = y) = match Nat::eq_dec(f(x), k) as λ d =>
-                                ((match d { Inl(_) => fk, Inr(_) => f(x) }) = y) → f(x) = y
-                            {
-                                Inl(_) => λ fk_y => false_elim(ne_ky(fk_y)),
-                                Inr(_) => λ e => e,
-                            }(gx);
-                            Exists(x, And({ omega }, fx_y))
-                        },
-                    }
-                },
-            }
-        },
-    }
-}
-
-// Triangular probing visits EVERY group `g < 2^m` within `2^m` steps.
-theorem probe_group_surjective(m: Nat, h1: u64, g: Nat, lt: g < Nat::pow(2, m)):
-    ∃ step: Nat, step < Nat::pow(2, m) ∧ probe_group(m, h1, step) = g
-{
-    fin_inj_surj(Nat::pow(2, m), λ s => probe_group(m, h1, s),
-        λ s _ => probe_group_lt(m, h1, s),
-        λ j k lj lk same => probe_group_injective(m, h1, j, k, lj, lk, same),
-        g, lt)
-}
-
-// Bitmasking link: `(h1 & (ng - 1)).toNat() = probe_group(m, h1, 0)`.
-theorem probe_group_init(m: Nat, h1: u64):
-    (h1 & (BitVec::ofNat(Nat::pow(2, m), n := 64) - 1)).toNat() = probe_group(m, h1, 0)
-{
-    let lm: (BitVec::low_mask(m, n := 64) = BitVec::ofNat(Nat::pow(2, m), n := 64).sub(BitVec::ofNat(1))) =
-        BitVec::low_mask_eq_sub_one(64, m);
-    let e1: ((h1 & (BitVec::ofNat(Nat::pow(2, m), n := 64) - 1)).toNat() = (h1 & BitVec::low_mask(m, n := 64)).toNat()) =
-        cong_fn(λ (x: u64) => (h1 & x).toNat(), sym(lm));
-    let e2: ((h1 & BitVec::low_mask(m, n := 64)).toNat() = h1.toNat().mod(Nat::pow(2, m))) =
-        BitVec::toNat_band_low_mask(64, m, h1);
-    let z0: (h1.toNat() = h1.toNat() + 0) = omega;
-    trans(e1, trans(e2, cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m)), z0)))
-}
-
-// Bitmasking step: `((g + (step + 1)) & (ng - 1)).toNat() = probe_group(m, h1, step + 1)`.
-theorem probe_group_step(m: Nat, h1, g, step: u64,
-    fits: (16 * Nat::pow(2, m)).fits(64),
-    hg: g.toNat() = probe_group(m, h1, step.toNat()),
-    hs: step.toNat() < Nat::pow(2, m)):
-    ((g + (step + 1)) & (BitVec::ofNat(Nat::pow(2, m), n := 64) - 1)).toNat() = probe_group(m, h1, step.toNat() + 1)
-{
-    let ng = Nat::pow(2, m);
-    let ng_pos: (0 < ng) = Nat::pow_pos(a := 2, n := m);
-    let g_lt: (g.toNat() < ng) = j(sym(hg), λ x _ => x < ng, probe_group_lt(m, h1, step.toNat()));
-    let u64_eq: (U64_MOD = Nat::pow(2, 64)) = U64_MOD_pow();
-    let s1_lt: (step.toNat() + 1 < Nat::pow(2, 64)) = {
-        let fl: (16 * ng < U64_MOD) = fits;
-        omega
-    };
-    let s1_nat: ((step + 1).toNat() = step.toNat() + 1) = BitVec::toNat_add_of_lt(64, step, 1, s1_lt);
-    let gs1_lt: (g.toNat() + (step + 1).toNat() < Nat::pow(2, 64)) = {
-        let fl: (16 * ng < U64_MOD) = fits;
-        omega
-    };
-    let gs1_nat: ((g + (step + 1)).toNat() = g.toNat() + (step.toNat() + 1)) =
-        trans(BitVec::toNat_add_of_lt(64, g, step + 1, gs1_lt), cong_fn(λ (x: Nat) => g.toNat() + x, s1_nat));
-    let lm: (BitVec::low_mask(m, n := 64) = BitVec::ofNat(ng, n := 64).sub(BitVec::ofNat(1))) =
-        BitVec::low_mask_eq_sub_one(64, m);
-    let mask_nat: (((g + (step + 1)) & (BitVec::ofNat(ng, n := 64) - 1)).toNat() = (g.toNat() + (step.toNat() + 1)).mod(ng)) =
-        trans(cong_fn(λ (x: u64) => ((g + (step + 1)) & x).toNat(), sym(lm)),
-            trans(BitVec::toNat_band_low_mask(64, m, g + (step + 1)),
-                cong_fn(λ (x: Nat) => x.mod(ng), gs1_nat)));
-    let a = h1.toNat() + tri(step.toNat());
-    let dm = a.div_mul_add_mod(ng);
-    let q = a.div(ng);
-    let sum_eq: (a + (step.toNat() + 1) = (a.mod(ng) + (step.toNat() + 1)) + q * ng) = omega;
-    let mod_add: ((a + (step.toNat() + 1)).mod(ng) = (a.mod(ng) + (step.toNat() + 1)).mod(ng)) =
-        trans(cong_fn(λ (x: Nat) => x.mod(ng), sum_eq), (a.mod(ng) + (step.toNat() + 1)).add_mul_mod(ng, q));
-    let tri_step: (tri(step.toNat() + 1) = tri(step.toNat()) + (step.toNat() + 1)) = refl;
-    let assoc: (h1.toNat() + tri(step.toNat() + 1) = a + (step.toNat() + 1)) = omega;
-    trans(mask_nat,
-        trans(cong_fn(λ (x: Nat) => (x + (step.toNat() + 1)).mod(ng), hg),
-            trans(sym(mod_add), cong_fn(λ (x: Nat) => x.mod(ng), sym(assoc)))))
-}
-
-// ===========================================================================
-// 3. Pure control/slot predicates, exact counts, and `SwissValid` invariant
-
-fn ctrl_at(ctrl: List<u64>, g: Nat) → u64 { ctrl.nth(g).unwrap_or(0x8080808080808080) }
-fn ctrl_byte_at(ctrl: List<u64>, g, lane: Nat) → u64 { ctrl_byte(ctrl_at(ctrl, g), lane) }
-fn slot_at(slots: List<SwissEntry>, idx: Nat) → SwissEntry { slots.nth(idx).unwrap_or(SwissEntry(0, 0)) }
-
-fn SlotFull(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) < 0x80 }
-fn SlotEmpty(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0x80 }
-fn SlotDeleted(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0xfe }
-fn SlotAvail(ctrl: List<u64>, g, lane: Nat) → Type { SlotEmpty(ctrl, g, lane) ∨ SlotDeleted(ctrl, g, lane) }
-fn GroupHasEmpty(ctrl: List<u64>, g: Nat) → Type { ∃ lane: Nat, lane < 8 ∧ SlotEmpty(ctrl, g, lane) }
-
-fn HasKeyAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k: u64) → Type {
+spec fn HasKeyAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k: u64) → Type {
     g < ctrl.len() ∧ lane < 8 ∧ SlotFull(ctrl, g, lane) ∧ slot_at(slots, 8 * g + lane).key = k
 }
 
-fn HasBindingAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k, v: u64) → Type {
+spec fn HasBindingAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k, v: u64) → Type {
     HasKeyAt(ctrl, slots, g, lane, k) ∧ slot_at(slots, 8 * g + lane).val = v
 }
 
-fn SwissHas(ctrl: List<u64>, slots: List<SwissEntry>, k: u64) → Type {
+spec fn SwissHas(ctrl: List<u64>, slots: List<SwissEntry>, k: u64) → Type {
     ∃ g: Nat, ∃ lane: Nat, HasKeyAt(ctrl, slots, g, lane, k)
 }
 
-fn SwissMaps(ctrl: List<u64>, slots: List<SwissEntry>, k, v: u64) → Type {
+spec fn SwissMaps(ctrl: List<u64>, slots: List<SwissEntry>, k, v: u64) → Type {
     ∃ g: Nat, ∃ lane: Nat, HasBindingAt(ctrl, slots, g, lane, k, v)
 }
 
 // Exact FULL and EMPTY counters over a control word and over `ctrl: List<u64>`.
-fn byte_is_full(b: u64) → Nat { if b.unsigned_lt_bit(0x80) { 1 } else { 0 } }
-fn byte_is_empty(b: u64) → Nat { if b.eq_bit(0x80) { 1 } else { 0 } }
+spec fn byte_is_full(b: u64) → Nat { if b.unsigned_lt_bit(0x80) { 1 } else { 0 } }
+spec fn byte_is_empty(b: u64) → Nat { if b.eq_bit(0x80) { 1 } else { 0 } }
 
-fn word_count_below(p: u64 → Nat, w: u64, n: Nat) → Nat {
+spec fn word_count_below(p: u64 → Nat, w: u64, n: Nat) → Nat {
     match n {
         Zero => 0,
         Succ(j, ih) => ih + p(ctrl_byte(w, j)),
     }
 }
 
-fn word_count_full(w: u64) → Nat { word_count_below(byte_is_full, w, 8) }
-fn word_count_empty(w: u64) → Nat { word_count_below(byte_is_empty, w, 8) }
+spec fn word_count_full(w: u64) → Nat { word_count_below(byte_is_full, w, 8) }
+spec fn word_count_empty(w: u64) → Nat { word_count_below(byte_is_empty, w, 8) }
 
-fn list_count_word(f: u64 → Nat, xs: List<u64>) → Nat {
+spec fn list_count_word(f: u64 → Nat, xs: List<u64>) → Nat {
     match xs {
         Nil => 0,
         Cons(w, rest) => f(w) + list_count_word(f, rest),
     }
 }
 
-fn list_count_full(ctrl: List<u64>) → Nat { list_count_word(word_count_full, ctrl) }
-fn list_count_empty(ctrl: List<u64>) → Nat { list_count_word(word_count_empty, ctrl) }
+spec fn list_count_full(ctrl: List<u64>) → Nat { list_count_word(word_count_full, ctrl) }
+spec fn list_count_empty(ctrl: List<u64>) → Nat { list_count_word(word_count_empty, ctrl) }
 
 theorem byte_is_full_of_lt(b: u64, lt: b < 0x80): byte_is_full(b) = 1 {
     cong_fn(λ (c: Bool) => if c { (1: Nat) } else { 0 }, BitVec::unsigned_lt_bit_true(b, 0x80, lt))
@@ -851,7 +428,7 @@ theorem word_count_below_set(p: u64 → Nat, w, b: u64, lane: Nat, lt_l: lane < 
                         omega
                     },
                     Inr(jne) => {
-                        let lt_j: (lane < j) = nat_lt_of_lt_succ_ne(lane, j, lt_j1, λ e => jne(sym(e)));
+                        let lt_j: (lane < j) = omega;
                         let rest_eq = pair.left(lt_j);
                         let other_b: (ctrl_byte(w2, j) = ctrl_byte(w, j)) =
                             set_ctrl_byte_other(w, b, lane, j, lt_l, { omega }, jne);
@@ -987,34 +564,10 @@ record SwissValid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len_u: u64, 
         ¬GroupHasEmpty(ctrl, probe_group(m, swiss_h1(slot_at(slots, 8 * g + lane).key), s)),
 }
 
-// The variable shifts are the mux's constant ones at the lane's offset
-// `8 * (lane & 7)` (`set_ctrl_byte_eq_at`), and the mux reads only the
-// lane's low three bits (`set_ctrl_byte_low3`).
-theorem owned_set_ctrl_byte_eq(w, lane, tag: u64):
-    owned_set_ctrl_byte(w, lane, tag) = set_ctrl_byte(w, lane, tag)
-{
-    let l: u64 = lane & 7;
-    let n = l.toNat();
-    let lt: (n < 8) = { let le = BitVec::toNat_band_ofNat_le(64, lane, 7); omega };
-    let fits: (n * Nat::pow(2, 3) < Nat::pow(2, 64)) = {
-        let p3: (Nat::pow(2, 3) = 8) = refl;
-        let p64: (Nat::pow(2, 64) = 18446744073709551616) = refl;
-        omega
-    };
-    let sh: ((l << 3).toNat() = 8 * n) = {
-        let s = BitVec::toNat_shift_left(64, l, 3, fits);
-        let p3: (Nat::pow(2, 3) = 8) = refl;
-        omega
-    };
-    let at: (owned_set_ctrl_byte(w, lane, tag) = set_ctrl_byte_at(w, tag, n)) =
-        cong_fn(λ (k: Nat) => (w & ((0xff: u64) << k).complement()) | ((tag & 0xff) << k), sh);
-    let back: (set_ctrl_byte_at(w, tag, n) = set_ctrl_byte(w, l, tag)) =
-        trans(sym(set_ctrl_byte_eq_at(w, tag, n, lt)), cong_fn(λ (x: u64) => set_ctrl_byte(w, x, tag), BitVec::ofNat_toNat(64, l)));
-    trans(at, trans(back, set_ctrl_byte_low3(w, lane, tag)))
-}
+// `owned_set_ctrl_byte` and `set_ctrl_byte` are definitionally identical (`refl`).
 
 // ===========================================================================
-// 4. Verified specifications of the `owned fn` kernels
+// 3. Verified specifications of the `owned fn` kernels
 
 // Helper: `((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat()` when `8*g + 8 < 2^64` and `lane < 8`.
 theorem group_slot_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane.toNat() < 8):
@@ -1077,7 +630,7 @@ theorem u64_sub_one_toNat(x: u64, pos: 0 < x.toNat()): (x - 1).toNat() = x.toNat
 }
 
 // 4A. `swiss_scan_group` loop induction & exact specification.
-fn ScanMaskSpec(slots: List<SwissEntry>, g, key, cap, m, r: u64) → Type {
+spec fn ScanMaskSpec(slots: List<SwissEntry>, g, key, cap, m, r: u64) → Type {
     (r < cap →
         ∃ lane: Nat, lane < 8 ∧ m.bit_at(8 * lane + 7) = True ∧
             r.toNat() = 8 * g.toNat() + lane ∧ slot_at(slots, 8 * g.toNat() + lane).key = key) ∧
@@ -1232,7 +785,7 @@ theorem swiss_scan_group_run_spec(slots: List<SwissEntry>, g, key, cap: u64,
                     Inl(jl) => j(sym(jl), λ x _ => (m & (m - 1)).bit_at(8 * x + 7) = False,
                         ctrl_mask_clear_bit_same(m, hm, m_nz)),
                     Inr(jne) => {
-                        let lt_lane: (j < lane) = nat_lt_of_lt_succ_ne(j, lane, lj, jne);
+                        let lt_lane: (j < lane) = omega;
                         trans(ctrl_mask_clear_bit_other(m, hm, m_nz, j, { omega }, jne),
                             ctrl_mask_ctz_below_false(m, hm, m_nz, j, lt_lane))
                     },
@@ -1264,7 +817,7 @@ theorem swiss_scan_group_run_spec(slots: List<SwissEntry>, g, key, cap: u64,
     }
 }
 
-fn ScanGroupSpec(slots: List<SwissEntry>, g, w, key, cap, r: u64) → Type {
+spec fn ScanGroupSpec(slots: List<SwissEntry>, g, w, key, cap, r: u64) → Type {
     (r < cap →
         ∃ lane: Nat, lane < 8 ∧ ctrl_byte(w, lane) = swiss_h2(key) ∧
             r.toNat() = 8 * g.toNat() + lane ∧ slot_at(slots, 8 * g.toNat() + lane).key = key) ∧
@@ -1362,7 +915,7 @@ theorem swiss_valid_geom(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len_u
     And(ng_eq, And(cap_nat, And(ng_pos, And(ng_nz, mask_eq))))
 }
 
-fn FindSlotSpec(ctrl: List<u64>, slots: List<SwissEntry>, key, cap, r: u64) → Type {
+spec fn FindSlotSpec(ctrl: List<u64>, slots: List<SwissEntry>, key, cap, r: u64) → Type {
     (r < cap → ∃ g: Nat, ∃ lane: Nat, r.toNat() = 8 * g + lane ∧ HasKeyAt(ctrl, slots, g, lane, key)) ∧
     (r = cap ∨ r < cap) ∧
     (r = cap → ¬SwissHas(ctrl, slots, key))
@@ -1721,7 +1274,7 @@ theorem swiss_get_or_miss(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 
 // 4C. `swiss_probe_insert` specification (guarantees valid insert slot when absent).
 
-fn ValidAvailSlot(m: Nat, ctrl: List<u64>, key, cap, av: u64) → Type {
+spec fn ValidAvailSlot(m: Nat, ctrl: List<u64>, key, cap, av: u64) → Type {
     av < cap ∧
     (∃ sa: Nat, sa < Nat::pow(2, m) ∧
         swar_match_avail(ctrl_at(ctrl, probe_group(m, swiss_h1(key), sa))) ≠ 0 ∧
@@ -1730,7 +1283,7 @@ fn ValidAvailSlot(m: Nat, ctrl: List<u64>, key, cap, av: u64) → Type {
         ((s: Nat) → s < sa → ¬GroupHasEmpty(ctrl, probe_group(m, swiss_h1(key), s))))
 }
 
-fn ProbeInsertSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, key, cap, probe: u64) → Type {
+spec fn ProbeInsertSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, key, cap, probe: u64) → Type {
     (probe < cap → ∃ g: Nat, ∃ lane: Nat, probe.toNat() = 8 * g + lane ∧ HasKeyAt(ctrl, slots, g, lane, key)) ∧
     (probe < cap ∨ (cap <= probe ∧ ¬SwissHas(ctrl, slots, key) ∧ ValidAvailSlot(m, ctrl, key, cap, probe - cap)))
 }
@@ -2047,7 +1600,77 @@ theorem slot_idx_ne(g1, l1, g2, l2: Nat, ll1: l1 < 8, ll2: l2 < 8, ne: (g1 = g2 
     λ eq => ne(slot_idx_inj(g1, l1, g2, l2, ll1, ll2, eq))
 }
 
-fn InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
+// Shared single-byte control-table mutation lemmas (reused by both insert and remove).
+theorem ctrl_byte_at_put_same(ctrl: List<u64>, g0, l0: Nat, tag: u64,
+    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, tag_ff: (tag & 0xff) = tag):
+    ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g0, l0) = tag
+{
+    let w2 = set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag);
+    trans(cong_fn(λ (w: u64) => ctrl_byte(w, l0), ctrl_at_put_same(ctrl, g0, w2, g0_lt)),
+        trans(set_ctrl_byte_same(ctrl_at(ctrl, g0), tag, l0, l0_lt), tag_ff))
+}
+
+theorem ctrl_byte_at_put_other(ctrl: List<u64>, g0, l0: Nat, tag: u64, g, lane: Nat,
+    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, ll: lane < 8, ne: (g = g0 ∧ lane = l0) → False):
+    ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g, lane) = ctrl_byte_at(ctrl, g, lane)
+{
+    let w = ctrl_at(ctrl, g0);
+    let w2 = set_ctrl_byte(w, BitVec::ofNat(l0), tag);
+    let ctrl2 = ctrl.put(g0, w2);
+    match Nat::eq_dec(g, g0) {
+        Inl(eq_g) => {
+            let lne: (lane ≠ l0) = λ el => ne(And(eq_g, el));
+            let w_at: (ctrl_at(ctrl2, g) = w2) = j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = w2, ctrl_at_put_same(ctrl, g0, w2, g0_lt));
+            let w_old: (ctrl_at(ctrl, g) = w) = cong_fn(λ (x: Nat) => ctrl_at(ctrl, x), eq_g);
+            trans(cong_fn(λ (x: u64) => ctrl_byte(x, lane), w_at),
+                trans(set_ctrl_byte_other(w, tag, l0, lane, l0_lt, ll, lne),
+                    cong_fn(λ (x: u64) => ctrl_byte(x, lane), sym(w_old))))
+        },
+        Inr(gne) => cong_fn(λ (x: u64) => ctrl_byte(x, lane), ctrl_at_put_other(ctrl, g0, w2, g, gne)),
+    }
+}
+
+theorem valid_ctrl_put_byte(ctrl: List<u64>, g0, l0: Nat, tag: u64,
+    vc: (g: Nat) → g < ctrl.len() → ValidCtrlWord(ctrl_at(ctrl, g)),
+    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, vb: ValidCtrlByte(tag & 0xff),
+    g: Nat, gl: g < ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)).len()):
+    ValidCtrlWord(ctrl_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g))
+{
+    let w = ctrl_at(ctrl, g0);
+    let w2 = set_ctrl_byte(w, BitVec::ofNat(l0), tag);
+    let ctrl2 = ctrl.put(g0, w2);
+    match Nat::eq_dec(g, g0) {
+        Inl(eq_g) => {
+            let w_eq: (ctrl_at(ctrl2, g) = w2) = j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = w2, ctrl_at_put_same(ctrl, g0, w2, g0_lt));
+            j(sym(w_eq), λ x _ => ValidCtrlWord(x), set_ctrl_byte_valid(w, tag, l0, vc(g0, g0_lt), l0_lt, vb))
+        },
+        Inr(gne) => {
+            let g_old: (g < ctrl.len()) = j(ctrl.len_put(g0, w2), λ n _ => g < n, gl);
+            j(sym(ctrl_at_put_other(ctrl, g0, w2, g, gne)), λ x _ => ValidCtrlWord(x), vc(g, g_old))
+        },
+    }
+}
+
+// `SwissHas` preservation follows immediately from `SwissMaps` preservation.
+theorem swiss_has_iff_of_maps_iff(ctrl1, ctrl2: List<u64>, slots1, slots2: List<SwissEntry>, k: u64,
+    hm: (v: u64) → (SwissMaps(ctrl2, slots2, k, v) ↔ SwissMaps(ctrl1, slots1, k, v))):
+    SwissHas(ctrl2, slots2, k) ↔ SwissHas(ctrl1, slots1, k)
+{
+    Iff(
+        mp := λ h => {
+            let m = hm(slot_at(slots2, 8 * h.witness + h.proof.witness).val).mp(
+                Exists(h.witness, Exists(h.proof.witness, And(h.proof.proof, refl))));
+            Exists(m.witness, Exists(m.proof.witness, m.proof.proof.left))
+        },
+        mpr := λ h => {
+            let m = hm(slot_at(slots1, 8 * h.witness + h.proof.witness).val).mpr(
+                Exists(h.witness, Exists(h.proof.witness, And(h.proof.proof, refl))));
+            Exists(m.witness, Exists(m.proof.witness, m.proof.proof.left))
+        },
+    )
+}
+
+spec fn InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     key, val: u64, ctrl2: List<u64>, slots2: List<SwissEntry>, len2, emp2: u64) → Type
 {
     SwissValid(m, ctrl2, slots2, len2, emp2) ∧
@@ -2085,14 +1708,6 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     };
     let maps_k: SwissMaps(ctrl, slots2, key, val) =
         Exists(g0, Exists(l0, And(And(hk0.left, And(hk0.right.left, And(hk0.right.right.left, k0))), v0)));
-    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl, slots2, k2) ↔ SwissHas(ctrl, slots, k2))) =
-        λ k2 _ => Iff(
-            λ h => Exists(h.witness, Exists(h.proof.witness,
-                And(h.proof.proof.left, And(h.proof.proof.right.left, And(h.proof.proof.right.right.left,
-                    trans(sym(key_same(8 * h.witness + h.proof.witness)), h.proof.proof.right.right.right)))))),
-            λ h => Exists(h.witness, Exists(h.proof.witness,
-                And(h.proof.proof.left, And(h.proof.proof.right.left, And(h.proof.proof.right.right.left,
-                    trans(key_same(8 * h.witness + h.proof.witness), h.proof.proof.right.right.right)))))));
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
         λ k2 val2 ne => Iff(
             λ hm => {
@@ -2125,6 +1740,8 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
                         trans(cong_fn(λ e => e.key, e_eq), hb.left.right.right.right)))),
                     trans(cong_fn(λ e => e.val, e_eq), hb.right))))
             });
+    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl, slots2, k2) ↔ SwissHas(ctrl, slots, k2))) =
+        λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne));
     And(v2, And(maps_k, And(has_other, maps_other)))
 }
 
@@ -2162,22 +1779,9 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let slots2 = slots.put(idx0, SwissEntry(key, val));
     let cl2: (ctrl2.len() = ng) = trans(ctrl.len_put(ga, aw2), v.ctrl_len);
     let sl2: (slots2.len() = 8 * ng) = trans(slots.len_put(idx0, SwissEntry(key, val)), v.slots_len);
-    let cb_same: (ctrl_byte_at(ctrl2, ga, la) = h2) =
-        trans(cong_fn(λ (w: u64) => ctrl_byte(w, la), ctrl_at_put_same(ctrl, ga, aw2, ga_lt_ctrl)),
-            trans(set_ctrl_byte_same(aw, h2, la, h_la), h2_ff));
+    let cb_same = ctrl_byte_at_put_same(ctrl, ga, la, h2, ga_lt_ctrl, h_la, h2_ff);
     let cb_other: ((g, lane: Nat) → lane < 8 → ((g = ga ∧ lane = la) → False) → ctrl_byte_at(ctrl2, g, lane) = ctrl_byte_at(ctrl, g, lane)) =
-        λ g lane ll ne => match Nat::eq_dec(g, ga) {
-            Inl(eq_g) => {
-                let lne: (lane ≠ la) = λ el => ne(And(eq_g, el));
-                let w_at: (ctrl_at(ctrl2, g) = aw2) =
-                    j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = aw2, ctrl_at_put_same(ctrl, ga, aw2, ga_lt_ctrl));
-                let w_old: (ctrl_at(ctrl, g) = aw) = cong_fn(λ (x: Nat) => ctrl_at(ctrl, x), eq_g);
-                trans(cong_fn(λ (w: u64) => ctrl_byte(w, lane), w_at),
-                    trans(set_ctrl_byte_other(aw, h2, la, lane, h_la, ll, lne),
-                        cong_fn(λ (w: u64) => ctrl_byte(w, lane), sym(w_old))))
-            },
-            Inr(gne) => cong_fn(λ (w: u64) => ctrl_byte(w, lane), ctrl_at_put_other(ctrl, ga, aw2, g, gne)),
-        };
+        λ g lane ll ne => ctrl_byte_at_put_other(ctrl, ga, la, h2, g, lane, ga_lt_ctrl, h_la, ll, ne);
     let old_b = ctrl_byte(aw, la);
     let old_not_full: (¬(old_b < 0x80)) = λ lt80 => {
         let ltn: (old_b.toNat() < (0x80: u64).toNat()) = u64_toNat_of_lt(old_b, 0x80, lt80);
@@ -2266,19 +1870,8 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         fits := v.fits,
         ctrl_len := cl2,
         slots_len := sl2,
-        valid_ctrl := λ g gl => match Nat::eq_dec(g, ga) {
-            Inl(eq_g) => {
-                let w_eq: (ctrl_at(ctrl2, g) = aw2) =
-                    j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = aw2, ctrl_at_put_same(ctrl, ga, aw2, ga_lt_ctrl));
-                j(sym(w_eq), λ w _ => ValidCtrlWord(w),
-                    set_ctrl_byte_valid(aw, h2, la, v.valid_ctrl(ga, ga_lt_ctrl), h_la,
-                        Inl(j(sym(h2_ff), λ b _ => b < 0x80, h2_lt))))
-            },
-            Inr(gne) => {
-                let g_old: (g < ctrl.len()) = j(ctrl.len_put(ga, aw2), λ n _ => g < n, gl);
-                j(sym(ctrl_at_put_other(ctrl, ga, aw2, g, gne)), λ w _ => ValidCtrlWord(w), v.valid_ctrl(g, g_old))
-            },
-        },
+        valid_ctrl := λ g gl => valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la,
+            Inl(j(sym(h2_ff), λ b _ => b < 0x80, h2_lt)), g, gl),
         len_eq := len2_eq,
         empties_eq := emp2_pair.left,
         empties_pos := emp2_pair.right,
@@ -2408,39 +2001,6 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         Exists(ga, Exists(la, And(
             And(ga_lt_ctrl2, And(h_la, And(j(sym(cb_same), λ b _ => b < 0x80, h2_lt), cong_fn(λ e => e.key, s0)))),
             cong_fn(λ e => e.val, s0))));
-    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots2, k2) ↔ SwissHas(ctrl, slots, k2))) =
-        λ k2 ne => Iff(
-            λ h => {
-                let g = h.witness;
-                let l = h.proof.witness;
-                let hk = h.proof.proof;
-                let nep: ((g = ga ∧ l = la) → False) = λ p => {
-                    let k_at: (slot_at(slots2, 8 * g + l).key = key) =
-                        j(sym(p.right), λ y _ => slot_at(slots2, 8 * g + y).key = key,
-                            j(sym(p.left), λ x _ => slot_at(slots2, 8 * x + la).key = key, cong_fn(λ e => e.key, s0)));
-                    ne(trans(sym(hk.right.right.right), k_at))
-                };
-                let cb_eq = cb_other(g, l, hk.right.left, nep);
-                let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hk.right.left, h_la, nep));
-                let g_old: (g < ctrl.len()) = j(ctrl.len_put(ga, aw2), λ n _ => g < n, hk.left);
-                Exists(g, Exists(l, And(g_old, And(hk.right.left, And(j(cb_eq, λ b _ => b < 0x80, hk.right.right.left),
-                    trans(sym(cong_fn(λ e => e.key, sl_eq)), hk.right.right.right))))))
-            },
-            λ h => {
-                let g = h.witness;
-                let l = h.proof.witness;
-                let hk = h.proof.proof;
-                let nep: ((g = ga ∧ l = la) → False) = λ p => {
-                    let f0: SlotFull(ctrl, ga, la) =
-                        j(p.right, λ y _ => SlotFull(ctrl, ga, y), j(p.left, λ x _ => SlotFull(ctrl, x, l), hk.right.right.left));
-                    old_not_full(f0)
-                };
-                let cb_eq = cb_other(g, l, hk.right.left, nep);
-                let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hk.right.left, h_la, nep));
-                let g_new: (g < ctrl2.len()) = j(sym(cl2), λ n _ => g < n, j(v.ctrl_len, λ n _ => g < n, hk.left));
-                Exists(g, Exists(l, And(g_new, And(hk.right.left, And(j(sym(cb_eq), λ b _ => b < 0x80, hk.right.right.left),
-                    trans(cong_fn(λ e => e.key, sl_eq), hk.right.right.right))))))
-            });
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
         λ k2 val2 ne => Iff(
             λ hm => {
@@ -2478,10 +2038,12 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                         trans(cong_fn(λ e => e.key, sl_eq), hb.left.right.right.right)))),
                     trans(cong_fn(λ e => e.val, sl_eq), hb.right))))
             });
+    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots2, k2) ↔ SwissHas(ctrl, slots, k2))) =
+        λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne));
     And(v2, And(maps_k, And(has_other, maps_other)))
 }
 
-fn CommitInsertSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
+spec fn CommitInsertSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64,
     ctrl2: List<u64>, slots2: List<SwissEntry>, code: u64) → Type
 {
@@ -2607,10 +2169,9 @@ theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let ctrl2 = ctrl.put(ga, new_w);
             let slots2 = slots.put(8 * ga + la, SwissEntry(key, val));
             let w_write_eq: (ctrl.put(ag.toNat(), owned_set_ctrl_byte(ctrl_at(ctrl, ag.toNat()), lane_u, swiss_h2(key))) = ctrl2) =
-                trans(cong_fn(λ (w: u64) => ctrl.put(ag.toNat(), owned_set_ctrl_byte(w, lane_u, swiss_h2(key))), aw_ag),
-                    trans(cong_fn(λ (x: u64) => ctrl.put(ag.toNat(), x), owned_set_ctrl_byte_eq(aw, lane_u, swiss_h2(key))),
+                trans(cong_fn(λ (w: u64) => ctrl.put(ag.toNat(), set_ctrl_byte(w, lane_u, swiss_h2(key))), aw_ag),
                     trans(cong_fn(λ (l: u64) => ctrl.put(ag.toNat(), set_ctrl_byte(aw, l, swiss_h2(key))), lane_eq),
-                        cong_fn(λ (g: Nat) => ctrl.put(g, new_w), ag_n))));
+                        cong_fn(λ (g: Nat) => ctrl.put(g, new_w), ag_n)));
             let s_write_eq: (slots.put(aslot.toNat(), SwissEntry(key, val)) = slots2) =
                 cong_fn(λ (i: Nat) => slots.put(i, SwissEntry(key, val)), aslot_n);
             let step_eval: (swiss_commit_insert(ctrl, slots, probe, empties_u, key, val) =
@@ -2757,7 +2318,7 @@ theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
 
 // 4E. `swiss_remove` specification & tombstone-avoiding deletion soundness.
 
-fn RemoveResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
+spec fn RemoveResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key: u64, ctrl2: List<u64>, code: u64) → Type
 {
     let next_len = if code.eq_bit(0) { len_u } else { len_u - 1 };
@@ -2813,22 +2374,9 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         let ltn: (tag.toNat() < (0x80: u64).toNat()) = u64_toNat_of_lt(tag, 0x80, lt80);
         omega
     };
-    let cb_same: (ctrl_byte_at(ctrl2, g0, l0) = tag) =
-        trans(cong_fn(λ (x: u64) => ctrl_byte(x, l0), ctrl_at_put_same(ctrl, g0, w2, g0_lt_ctrl)),
-            trans(set_ctrl_byte_same(w, tag, l0, l0_lt), tag_ff));
+    let cb_same = ctrl_byte_at_put_same(ctrl, g0, l0, tag, g0_lt_ctrl, l0_lt, tag_ff);
     let cb_other: ((g, lane: Nat) → lane < 8 → ((g = g0 ∧ lane = l0) → False) → ctrl_byte_at(ctrl2, g, lane) = ctrl_byte_at(ctrl, g, lane)) =
-        λ g lane ll ne => match Nat::eq_dec(g, g0) {
-            Inl(eq_g) => {
-                let lne: (lane ≠ l0) = λ el => ne(And(eq_g, el));
-                let w_at: (ctrl_at(ctrl2, g) = w2) =
-                    j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = w2, ctrl_at_put_same(ctrl, g0, w2, g0_lt_ctrl));
-                let w_old: (ctrl_at(ctrl, g) = w) = cong_fn(λ (x: Nat) => ctrl_at(ctrl, x), eq_g);
-                trans(cong_fn(λ (x: u64) => ctrl_byte(x, lane), w_at),
-                    trans(set_ctrl_byte_other(w, tag, l0, lane, l0_lt, ll, lne),
-                        cong_fn(λ (x: u64) => ctrl_byte(x, lane), sym(w_old))))
-            },
-            Inr(gne) => cong_fn(λ (x: u64) => ctrl_byte(x, lane), ctrl_at_put_other(ctrl, g0, w2, g, gne)),
-        };
+        λ g lane ll ne => ctrl_byte_at_put_other(ctrl, g0, l0, tag, g, lane, g0_lt_ctrl, l0_lt, ll, ne);
     // Exact `len` and `empties` updates:
     let old_b = ctrl_byte(w, l0);
     let bf_old: (byte_is_full(old_b) = 1) = byte_is_full_of_lt(old_b, f0);
@@ -2936,17 +2484,7 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         fits := v.fits,
         ctrl_len := cl2,
         slots_len := v.slots_len,
-        valid_ctrl := λ g gl => match Nat::eq_dec(g, g0) {
-            Inl(eq_g) => {
-                let w_eq: (ctrl_at(ctrl2, g) = w2) =
-                    j(sym(eq_g), λ x _ => ctrl_at(ctrl2, x) = w2, ctrl_at_put_same(ctrl, g0, w2, g0_lt_ctrl));
-                j(sym(w_eq), λ x _ => ValidCtrlWord(x), set_ctrl_byte_valid(w, tag, l0, vw, l0_lt, tag_valid))
-            },
-            Inr(gne) => {
-                let g_old: (g < ctrl.len()) = j(ctrl.len_put(g0, w2), λ n _ => g < n, gl);
-                j(sym(ctrl_at_put_other(ctrl, g0, w2, g, gne)), λ x _ => ValidCtrlWord(x), v.valid_ctrl(g, g_old))
-            },
-        },
+        valid_ctrl := λ g gl => valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid, g, gl),
         len_eq := len2_eq,
         empties_eq := emp2_pair.left,
         empties_pos := emp2_pair.right,
@@ -2979,31 +2517,6 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             trans(hk.right.right.right, sym(k0_eq)));
         fo.left(same)
     };
-    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots, k2) ↔ SwissHas(ctrl, slots, k2))) =
-        λ k2 ne => Iff(
-            λ h => {
-                let g = h.witness;
-                let l = h.proof.witness;
-                let hk = h.proof.proof;
-                let fo = full_old(g, l, hk.right.left, hk.right.right.left);
-                let g_old: (g < ctrl.len()) = j(ctrl.len_put(g0, w2), λ n _ => g < n, hk.left);
-                Exists(g, Exists(l, And(g_old, And(hk.right.left, And(fo.right, hk.right.right.right)))))
-            },
-            λ h => {
-                let g = h.witness;
-                let l = h.proof.witness;
-                let hk = h.proof.proof;
-                let nep: ((g = g0 ∧ l = l0) → False) = λ p => {
-                    let k_at: (slot_at(slots, 8 * g + l).key = key) =
-                        j(sym(p.right), λ y _ => slot_at(slots, 8 * g + y).key = key,
-                            j(sym(p.left), λ x _ => slot_at(slots, 8 * x + l0).key = key, k0_eq));
-                    ne(trans(sym(hk.right.right.right), k_at))
-                };
-                let g_new: (g < ctrl2.len()) = j(sym(ctrl.len_put(g0, w2)), λ n _ => g < n, hk.left);
-                Exists(g, Exists(l, And(g_new, And(hk.right.left,
-                    And(j(sym(cb_other(g, l, hk.right.left, nep)), λ b _ => b < 0x80, hk.right.right.left),
-                        hk.right.right.right)))))
-            });
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
         λ k2 val2 ne => Iff(
             λ hm => {
@@ -3031,6 +2544,8 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
                             hb.left.right.right.right))),
                     hb.right)))
             });
+    let has_other: ((k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots, k2) ↔ SwissHas(ctrl, slots, k2))) =
+        λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots, k2, λ val2 => maps_other(k2, val2, ne));
     let len_dec: ((if code.eq_bit(0) { len_u } else { len_u - 1 }).toNat() + 1 = len_u.toNat()) = {
         let nl = cong_fn(λ (x: u64) => x.toNat(), next_len_eq);
         let sub_dec: ((len_u - 1).toNat() + 1 = len_u.toNat()) = omega;
@@ -3140,18 +2655,6 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
                                     if !(emp.eq_bit(0)) { (2: u64) } else { 1 })
                             } else { Mutated(ctrl, (0: u64)) }
                         }), refl));
-                // The kernel's variable shifts are the mux's (`owned_set_ctrl_byte_eq`).
-                let wv = ctrl_at(ctrl, g_u.toNat());
-                let tagv: u64 = if !(swar_match_empty(wv).eq_bit(0)) { 0x80 } else { 0xfe };
-                let s1: (swiss_remove(ctrl, slots, key) = {
-                    let w = ctrl_at(ctrl, g_u.toNat());
-                    let emp = swar_match_empty(w);
-                    let tag: u64 = if !(emp.eq_bit(0)) { 0x80 } else { 0xfe };
-                    Mutated(ctrl.put(g_u.toNat(), set_ctrl_byte(w, lane_u, tag)),
-                        if !(emp.eq_bit(0)) { (2: u64) } else { 1 })
-                }) =
-                    j(owned_set_ctrl_byte_eq(wv, lane_u, tagv), λ x _ => swiss_remove(ctrl, slots, key) =
-                        Mutated(ctrl.put(g_u.toNat(), x), if !(swar_match_empty(wv).eq_bit(0)) { (2: u64) } else { 1 }), s0);
                 j(lane_eq, λ lu _ => swiss_remove(ctrl, slots, key) =
                     Mutated(ctrl.put(g0, set_ctrl_byte(w0, lu, tag0)), code0),
                 j(g_n, λ gn _ => swiss_remove(ctrl, slots, key) = {
@@ -3160,7 +2663,7 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
                     let tag: u64 = if !(emp.eq_bit(0)) { 0x80 } else { 0xfe };
                     Mutated(ctrl.put(gn, set_ctrl_byte(w, lane_u, tag)),
                         if !(emp.eq_bit(0)) { (2: u64) } else { 1 })
-                }, s1))
+                }, s0))
             };
             let rem = swiss_remove_present_valid(m, ctrl, slots, len_u, empties_u, key, g0, l0, v, hk0);
             j(sym(eval_eq), λ r _ => RemoveResultSpec(m, ctrl, slots, len_u, empties_u, key, r.after, r.value), rem)
@@ -3170,7 +2673,7 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 
 // 4F. All-empty control array theorem (`swiss_clear` and `SwissTable::with_log_groups`).
 
-fn AllEmptyCtrl(ctrl: List<u64>) → Type {
+spec fn AllEmptyCtrl(ctrl: List<u64>) → Type {
     (g: Nat) → g < ctrl.len() → ctrl_at(ctrl, g) = 0x8080808080808080
 }
 
@@ -3258,7 +2761,7 @@ theorem swiss_all_empty_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     And(v, λ k has => no_full(has.witness, has.proof.witness, has.proof.proof.left, has.proof.proof.right.left, has.proof.proof.right.right.left))
 }
 
-fn ClearRunSpec(ng: u64, orig: List<u64>, i: u64, res: List<u64>) → Type {
+spec fn ClearRunSpec(ng: u64, orig: List<u64>, i: u64, res: List<u64>) → Type {
     res.len() = orig.len() ∧
     ((j: Nat) → j < i.toNat() → ctrl_at(res, j) = ctrl_at(orig, j)) ∧
     ((j: Nat) → i.toNat() <= j → j < ng.toNat() → ctrl_at(res, j) = 0x8080808080808080)
@@ -3384,11 +2887,21 @@ fn SwissTable::with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m)).fits(64)�
     SwissTable(log_groups := m, ctrl := ctrl, slots := slots, len_u := 0, empties_u := BitVec::ofNat(8 * ng), ok := ok)
 }
 
-fn SwissTable::Has(self t: SwissTable, k: u64) → Type { swiss_has(t.ctrl, t.slots, k) = 1 }
+spec fn SwissTable::Has(self t: SwissTable, k: u64) → Type { swiss_has(t.ctrl, t.slots, k) = 1 }
 fn SwissTable::has(self t: SwissTable, k: u64) → Bool { swiss_has(t.ctrl, t.slots, k).eq_bit(1) }
 fn SwissTable::len(self t: SwissTable) → Nat { t.len_u.toNat() }
 fn SwissTable::cap(self t: SwissTable) → Nat { 8 * Nat::pow(2, t.log_groups) - 1 }
 fn SwissTable::empties(self t: SwissTable) → Nat { t.empties_u.toNat() }
+
+// Concrete-to-idealized partial-map view (`View<SwissTable, MapModel<u64, u64>>`):
+// `spec fn` ensures this abstraction can never accidentally be compiled.
+spec fn SwissTable::view(self t: SwissTable) → MapModel<u64, u64> {
+    MapModel(λ k => if t.has(k) { Some(swiss_get_or(t.ctrl, t.slots, k, 0)) } else { None })
+}
+
+instance View<SwissTable, MapModel<u64, u64>> {
+    view := SwissTable::view,
+}
 
 fn SwissTable::at_of_bit(t: SwissTable, k: u64, c: Bool,
     eq: swiss_find_slot(t.ctrl, t.slots, k).unsigned_lt_bit(t.ctrl.len_u64() << 3) = c) → When<u64, t.Has(k)>
@@ -3565,11 +3078,64 @@ theorem SwissTable::empties_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m
     }
 }
 
-theorem SwissTable::not_has_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m)).fits(64)∥, k: u64):
-    ¬SwissTable::with_log_groups(m, fits := fits).Has(k)
+theorem SwissTable::has_iff_Has(t: SwissTable, k: u64): (t.has(k) = True) ↔ t.Has(k) {
+    Iff(mp := λ h => BitVec::eq_of_eq_bit(64, swiss_has(t.ctrl, t.slots, k), 1, h),
+        mpr := λ e => j(sym(e), λ w _ => w.eq_bit(1) = True, BitVec::eq_bit_self(64, 1)))
+}
+
+// ---------------------------------------------------------------------------
+// Idealized `View<SwissTable, MapModel<u64, u64>>` bridges & 4 homomorphism laws
+
+theorem SwissTable::view_get_of_has(t: SwissTable, k: u64, h: ∥t.Has(k)∥):
+    t.view().get(k) = Some(t.at(k).val(holds := h))
+{
+    let ht: (t.has(k) = True) = SwissTable::has_iff_Has(t, k).mpr(Squash::recover(h));
+    let s1: (t.view().get(k) = Some(swiss_get_or(t.ctrl, t.slots, k, 0))) =
+        cong_fn(λ (b: Bool) => if b { Some(swiss_get_or(t.ctrl, t.slots, k, 0)) } else { None }, ht);
+    trans(s1, cong_fn(λ (v: u64) => Some(v), sym(SwissTable::at_val_eq_get_or(t, k, h))))
+}
+
+theorem SwissTable::view_get_of_not_has(t: SwissTable, k: u64, nh: ¬t.Has(k)):
+    t.view().get(k) = None
+{
+    let hf: (t.has(k) = False) = match hb: t.has(k) {
+        True => false_elim(nh(SwissTable::has_iff_Has(t, k).mp(hb))),
+        False => refl,
+    };
+    cong_fn(λ (b: Bool) => if b { Some(swiss_get_or(t.ctrl, t.slots, k, 0)) } else { None }, hf)
+}
+
+theorem SwissTable::has_of_view_get_some(t: SwissTable, k, v: u64, e: t.view().get(k) = Some(v)):
+    t.Has(k)
+{
+    match hb: t.has(k) {
+        True => SwissTable::has_iff_Has(t, k).mp(hb),
+        False => {
+            let e_none: (t.view().get(k) = None) =
+                cong_fn(λ (b: Bool) => if b { Some(swiss_get_or(t.ctrl, t.slots, k, 0)) } else { None }, hb);
+            absurd(trans(sym(e_none), e))
+        },
+    }
+}
+
+theorem SwissTable::not_has_of_view_get_none(t: SwissTable, k: u64, e: t.view().get(k) = None):
+    ¬t.Has(k)
+{
+    λ h => absurd(trans(sym(SwissTable::view_get_of_has(t, k, squash(h))), e))
+}
+
+theorem SwissTable::at_val_of_view_get_some(t: SwissTable, k, v: u64,
+    e: t.view().get(k) = Some(v), h: ∥t.Has(k)∥):
+    t.at(k).val(holds := h) = v
+{
+    Option::some_inj(t.at(k).val(holds := h), v, trans(sym(SwissTable::view_get_of_has(t, k, h)), e))
+}
+
+theorem SwissTable::view_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m)).fits(64)∥):
+    SwissTable::with_log_groups(m, fits := fits).view() ≈ MapModel::empty()
 {
     let t = SwissTable::with_log_groups(m, fits := fits);
-    λ hit => within Squash::recover {
+    λ k => SwissTable::view_get_of_not_has(t, k, λ hit => within Squash::recover {
         let f <- fits;
         let ng = Nat::pow(2, m);
         let cl = list_fill_len(ng, (0x8080808080808080: u64));
@@ -3577,57 +3143,188 @@ theorem SwissTable::not_has_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m
         let all_e: AllEmptyCtrl(t.ctrl) = λ g gl => list_fill_ctrl_at(ng, 0x8080808080808080, g, j(cl, λ n _ => g < n, gl));
         let ae = swiss_all_empty_valid(m, t.ctrl, t.slots, f, cl, sl, all_e);
         ae.right(k)(swiss_has_spec(m, t.ctrl, t.slots, 0, BitVec::ofNat(8 * ng), k, ae.left).left.mp(hit))
+    })
+}
+
+theorem SwissTable::view_set(t: SwissTable, k, v: u64, room: ∥t.Has(k) ∨ 1 < t.empties()∥):
+    t.set(k, v, room := room).view() ≈ t.view().put(k, v)
+{
+    let t2 = t.set(k, v, room := room);
+    λ k2 => match BitVec::eq_dec(k2, k) {
+        Inl(eq) => {
+            let has_k: t2.Has(k) = within Squash::recover {
+                let valid <- t.ok;
+                let rm <- room;
+                let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
+                    Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
+                    Inr(gt) => Inr(gt),
+                };
+                let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
+                let hm = sp.left.right.left;
+                swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left.left).left.mpr(
+                    Exists(hm.witness, Exists(hm.proof.witness, hm.proof.proof.left)))
+            };
+            let val_k: (t2.at(k).val(holds := squash(has_k)) = v) = within Squash::recover {
+                let valid <- t.ok;
+                let rm <- room;
+                let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
+                    Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
+                    Inr(gt) => Inr(gt),
+                };
+                let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
+                SwissTable::at_val_of_maps(t2, k, v, sp.left.right.left, squash(has_k))
+            };
+            let at_k: (t2.view().get(k) = Some(v)) =
+                trans(SwissTable::view_get_of_has(t2, k, squash(has_k)), cong_fn(λ (x: u64) => Some(x), val_k));
+            let lhs: (t2.view().get(k2) = Some(v)) = j(sym(eq), λ x _ => t2.view().get(x) = Some(v), at_k);
+            let rhs: (t.view().put(k, v).get(k2) = Some(v)) = j(sym(eq), λ x _ => t.view().put(k, v).get(x) = Some(v),
+                MapModel::get_put_same(t.view(), k, v));
+            trans(lhs, sym(rhs))
+        },
+        Inr(ne) => {
+            let rhs = MapModel::get_put_other(t.view(), k, k2, v, ne);
+            let same_get: (t2.view().get(k2) = t.view().get(k2)) = match hb: t.has(k2) {
+                True => {
+                    let hk2: t.Has(k2) = SwissTable::has_iff_Has(t, k2).mp(hb);
+                    let hk2_after: t2.Has(k2) = within Squash::recover {
+                        let valid <- t.ok;
+                        let rm <- room;
+                        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
+                            Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
+                            Inr(gt) => Inr(gt),
+                        };
+                        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
+                        let has1 = swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mp(hk2);
+                        swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left.left).left.mpr(
+                            sp.left.right.right.left(k2, ne).mpr(has1))
+                    };
+                    let val_eq: (t2.at(k2).val(holds := squash(hk2_after)) = t.at(k2).val(holds := squash(hk2))) = within Squash::recover {
+                        let valid <- t.ok;
+                        let rm <- room;
+                        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
+                            Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
+                            Inr(gt) => Inr(gt),
+                        };
+                        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
+                        let hm1 = SwissTable::maps_of_has(t, valid, k2, squash(hk2));
+                        let hm2 = sp.left.right.right.right(k2, t.at(k2).val(holds := squash(hk2)), ne).mpr(hm1);
+                        SwissTable::at_val_of_maps(t2, k2, t.at(k2).val(holds := squash(hk2)), hm2, squash(hk2_after))
+                    };
+                    trans(SwissTable::view_get_of_has(t2, k2, squash(hk2_after)),
+                        trans(cong_fn(λ (x: u64) => Some(x), val_eq), sym(SwissTable::view_get_of_has(t, k2, squash(hk2)))))
+                },
+                False => {
+                    let nh1: ¬t.Has(k2) = λ h => absurd(trans(sym(hb), SwissTable::has_iff_Has(t, k2).mpr(h)));
+                    let nh2: ¬t2.Has(k2) = λ h => within Squash::recover {
+                        let valid <- t.ok;
+                        let rm <- room;
+                        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
+                            Inl(hh) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(hh)),
+                            Inr(gt) => Inr(gt),
+                        };
+                        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
+                        nh1(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mpr(
+                            sp.left.right.right.left(k2, ne).mp(swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left.left).left.mp(h))))
+                    };
+                    trans(SwissTable::view_get_of_not_has(t2, k2, nh2), sym(SwissTable::view_get_of_not_has(t, k2, nh1)))
+                },
+            };
+            trans(same_get, sym(rhs))
+        },
     }
+}
+
+theorem SwissTable::view_remove(t: SwissTable, k: u64):
+    t.remove(k).view() ≈ t.view().del(k)
+{
+    let t2 = t.remove(k);
+    λ k2 => match BitVec::eq_dec(k2, k) {
+        Inl(eq) => {
+            let nh_k: ¬t2.Has(k) = λ hit => within Squash::recover {
+                let valid <- t.ok;
+                let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
+                sp.right.left(swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left).left.mp(hit))
+            };
+            let lhs: (t2.view().get(k2) = None) = j(sym(eq), λ x _ => t2.view().get(x) = None, SwissTable::view_get_of_not_has(t2, k, nh_k));
+            let rhs: (t.view().del(k).get(k2) = None) = j(sym(eq), λ x _ => t.view().del(k).get(x) = None, MapModel::get_del_same(t.view(), k));
+            trans(lhs, sym(rhs))
+        },
+        Inr(ne) => {
+            let rhs = MapModel::get_del_other(t.view(), k, k2, ne);
+            let same_get: (t2.view().get(k2) = t.view().get(k2)) = match hb: t.has(k2) {
+                True => {
+                    let hk2: t.Has(k2) = SwissTable::has_iff_Has(t, k2).mp(hb);
+                    let hk2_after: t2.Has(k2) = within Squash::recover {
+                        let valid <- t.ok;
+                        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
+                        let has1 = swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mp(hk2);
+                        swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left).left.mpr(
+                            sp.right.right.left(k2, ne).mpr(has1))
+                    };
+                    let val_eq: (t2.at(k2).val(holds := squash(hk2_after)) = t.at(k2).val(holds := squash(hk2))) = within Squash::recover {
+                        let valid <- t.ok;
+                        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
+                        let hm1 = SwissTable::maps_of_has(t, valid, k2, squash(hk2));
+                        let hm2 = sp.right.right.right.left(k2, t.at(k2).val(holds := squash(hk2)), ne).mpr(hm1);
+                        SwissTable::at_val_of_maps(t2, k2, t.at(k2).val(holds := squash(hk2)), hm2, squash(hk2_after))
+                    };
+                    trans(SwissTable::view_get_of_has(t2, k2, squash(hk2_after)),
+                        trans(cong_fn(λ (x: u64) => Some(x), val_eq), sym(SwissTable::view_get_of_has(t, k2, squash(hk2)))))
+                },
+                False => {
+                    let nh1: ¬t.Has(k2) = λ h => absurd(trans(sym(hb), SwissTable::has_iff_Has(t, k2).mpr(h)));
+                    let nh2: ¬t2.Has(k2) = λ h => within Squash::recover {
+                        let valid <- t.ok;
+                        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
+                        nh1(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mpr(
+                            sp.right.right.left(k2, ne).mp(swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left).left.mp(h))))
+                    };
+                    trans(SwissTable::view_get_of_not_has(t2, k2, nh2), sym(SwissTable::view_get_of_not_has(t, k2, nh1)))
+                },
+            };
+            trans(same_get, sym(rhs))
+        },
+    }
+}
+
+theorem SwissTable::view_clear(t: SwissTable):
+    t.clear().view() ≈ MapModel::empty()
+{
+    let t2 = t.clear();
+    λ k => SwissTable::view_get_of_not_has(t2, k, λ hit => within Squash::recover {
+        let valid <- t.ok;
+        let sp = swiss_clear_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, valid);
+        sp.right(k)(swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left).left.mp(hit))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Public map laws derived directly from the 4 `View` homomorphism laws
+
+theorem SwissTable::not_has_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m)).fits(64)∥, k: u64):
+    ¬SwissTable::with_log_groups(m, fits := fits).Has(k)
+{
+    SwissTable::not_has_of_view_get_none(SwissTable::with_log_groups(m, fits := fits), k, SwissTable::view_with_log_groups(m, fits, k))
 }
 
 theorem SwissTable::has_set_same(t: SwissTable, k, v: u64, room: ∥t.Has(k) ∨ 1 < t.empties()∥):
     t.set(k, v, room := room).Has(k)
 {
-    within Squash::recover {
-        let valid <- t.ok;
-        let rm <- room;
-        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
-            Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
-            Inr(gt) => Inr(gt),
-        };
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        let t2 = t.set(k, v, room := room);
-        let hm = sp.left.right.left;
-        let has_k: SwissHas(t2.ctrl, t2.slots, k) = Exists(hm.witness, Exists(hm.proof.witness, hm.proof.proof.left));
-        swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left.left).left.mpr(has_k)
-    }
+    SwissTable::has_of_view_get_some(t.set(k, v, room := room), k, v,
+        trans(SwissTable::view_set(t, k, v, room, k), MapModel::get_put_same(t.view(), k, v)))
 }
 
 theorem SwissTable::has_set_other(t: SwissTable, k, k2, v: u64,
     room: ∥t.Has(k) ∨ 1 < t.empties()∥, ne: k2 ≠ k):
     t.set(k, v, room := room).Has(k2) ↔ t.Has(k2)
 {
-    let t2 = t.set(k, v, room := room);
-    let mp: (t2.Has(k2) → t.Has(k2)) = λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let rm <- room;
-        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
-            Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
-            Inr(gt) => Inr(gt),
-        };
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        let has2 = swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left.left).left.mp(hit);
-        let has1 = sp.left.right.right.left(k2, ne).mp(has2);
-        swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mpr(has1)
-    };
-    let mpr: (t.Has(k2) → t2.Has(k2)) = λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let rm <- room;
-        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
-            Inl(h) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(h)),
-            Inr(gt) => Inr(gt),
-        };
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        let has1 = swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mp(hit);
-        let has2 = sp.left.right.right.left(k2, ne).mpr(has1);
-        swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left.left).left.mpr(has2)
-    };
-    Iff(mp := mp, mpr := mpr)
+    let eq_get = trans(SwissTable::view_set(t, k, v, room, k2), MapModel::get_put_other(t.view(), k, k2, v, ne));
+    Iff(
+        mp := λ h => SwissTable::has_of_view_get_some(t, k2, t.set(k, v, room := room).at(k2).val(holds := squash(h)),
+            trans(sym(eq_get), SwissTable::view_get_of_has(t.set(k, v, room := room), k2, squash(h)))),
+        mpr := λ h => SwissTable::has_of_view_get_some(t.set(k, v, room := room), k2, t.at(k2).val(holds := squash(h)),
+            trans(eq_get, SwissTable::view_get_of_has(t, k2, squash(h)))),
+    )
 }
 
 theorem SwissTable::get_set_same(t: SwissTable, k, v: u64,
@@ -3635,16 +3332,8 @@ theorem SwissTable::get_set_same(t: SwissTable, k, v: u64,
     h: ∥t.set(k, v, room := room).Has(k)∥):
     t.set(k, v, room := room).at(k).val(holds := h) = v
 {
-    within Squash::recover {
-        let valid <- t.ok;
-        let rm <- room;
-        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
-            Inl(hh) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(hh)),
-            Inr(gt) => Inr(gt),
-        };
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        SwissTable::at_val_of_maps(t.set(k, v, room := room), k, v, sp.left.right.left, h)
-    }
+    SwissTable::at_val_of_view_get_some(t.set(k, v, room := room), k, v,
+        trans(SwissTable::view_set(t, k, v, room, k), MapModel::get_put_same(t.view(), k, v)), h)
 }
 
 theorem SwissTable::get_set_other(t: SwissTable, k, k2, v: u64,
@@ -3652,18 +3341,9 @@ theorem SwissTable::get_set_other(t: SwissTable, k, k2, v: u64,
     h1: ∥t.set(k, v, room := room).Has(k2)∥, h2: ∥t.Has(k2)∥):
     t.set(k, v, room := room).at(k2).val(holds := h1) = t.at(k2).val(holds := h2)
 {
-    within Squash::recover {
-        let valid <- t.ok;
-        let rm <- room;
-        let rm_sem: (SwissHas(t.ctrl, t.slots, k) ∨ 1 < t.empties_u.toNat()) = match rm {
-            Inl(hh) => Inl(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(hh)),
-            Inr(gt) => Inr(gt),
-        };
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        let hm1 = SwissTable::maps_of_has(t, valid, k2, h2);
-        let hm2 = sp.left.right.right.right(k2, t.at(k2).val(holds := h2), ne).mpr(hm1);
-        SwissTable::at_val_of_maps(t.set(k, v, room := room), k2, t.at(k2).val(holds := h2), hm2, h1)
-    }
+    let eq_get = trans(SwissTable::view_set(t, k, v, room, k2), MapModel::get_put_other(t.view(), k, k2, v, ne));
+    SwissTable::at_val_of_view_get_some(t.set(k, v, room := room), k2, t.at(k2).val(holds := h2),
+        trans(eq_get, SwissTable::view_get_of_has(t, k2, h2)), h1)
 }
 
 theorem SwissTable::cap_set(t: SwissTable, k, v: u64, room: ∥t.Has(k) ∨ 1 < t.empties()∥):
@@ -3675,8 +3355,7 @@ theorem SwissTable::empties_set_ge(t: SwissTable, k, v: u64, room: ∥t.Has(k) �
 {
     within Squash::recover {
         let valid <- t.ok;
-        let epos: (0 < t.empties_u.toNat()) = valid.empties_pos;
-        let sub1: ((t.empties_u - 1).toNat() = t.empties_u.toNat() - 1) = u64_sub_one_toNat(t.empties_u, epos);
+        let sub1 = u64_sub_one_toNat(t.empties_u, valid.empties_pos);
         let r = swiss_commit_insert(t.ctrl, t.slots, swiss_probe_insert(t.ctrl, t.slots, k), t.empties_u, k, v);
         let res: (t.empties() <= t.set(k, v, room := room).empties() + 1) = match r.value.eq_bit(2) as λ c =>
             t.empties_u.toNat() <= (if c { t.empties_u - 1 } else { t.empties_u }).toNat() + 1
@@ -3700,9 +3379,7 @@ theorem SwissTable::len_set_fresh(t: SwissTable, k, v: u64,
             Inr(gt) => Inr(gt),
         };
         let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, rm_sem);
-        let nm: (¬SwissHas(t.ctrl, t.slots, k)) = λ hs =>
-            absent(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mpr(hs));
-        sp.right.right(nm)
+        sp.right.right(λ hs => absent(swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mpr(hs)))
     }
 }
 
@@ -3712,55 +3389,35 @@ theorem SwissTable::len_set_upd(t: SwissTable, k, v: u64,
 {
     within Squash::recover {
         let valid <- t.ok;
-        let has_sem: SwissHas(t.ctrl, t.slots, k) =
-            swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(present);
-        let sp = swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, Inl(has_sem));
-        sp.right.left(has_sem)
+        let has_sem = swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid).left.mp(present);
+        swiss_commit_insert_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, v, valid, Inl(has_sem)).right.left(has_sem)
     }
 }
 
 theorem SwissTable::not_has_remove_same(t: SwissTable, k: u64): ¬t.remove(k).Has(k) {
-    let t2 = t.remove(k);
-    λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
-        let has2 = swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left).left.mp(hit);
-        sp.right.left(has2)
-    }
+    SwissTable::not_has_of_view_get_none(t.remove(k), k,
+        trans(SwissTable::view_remove(t, k, k), MapModel::get_del_same(t.view(), k)))
 }
 
 theorem SwissTable::has_remove_other(t: SwissTable, k, k2: u64, ne: k2 ≠ k):
     t.remove(k).Has(k2) ↔ t.Has(k2)
 {
-    let t2 = t.remove(k);
-    let mp: (t2.Has(k2) → t.Has(k2)) = λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
-        let has2 = swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left).left.mp(hit);
-        let has1 = sp.right.right.left(k2, ne).mp(has2);
-        swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mpr(has1)
-    };
-    let mpr: (t.Has(k2) → t2.Has(k2)) = λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
-        let has1 = swiss_has_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k2, valid).left.mp(hit);
-        let has2 = sp.right.right.left(k2, ne).mpr(has1);
-        swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k2, sp.left).left.mpr(has2)
-    };
-    Iff(mp := mp, mpr := mpr)
+    let eq_get = trans(SwissTable::view_remove(t, k, k2), MapModel::get_del_other(t.view(), k, k2, ne));
+    Iff(
+        mp := λ h => SwissTable::has_of_view_get_some(t, k2, t.remove(k).at(k2).val(holds := squash(h)),
+            trans(sym(eq_get), SwissTable::view_get_of_has(t.remove(k), k2, squash(h)))),
+        mpr := λ h => SwissTable::has_of_view_get_some(t.remove(k), k2, t.at(k2).val(holds := squash(h)),
+            trans(eq_get, SwissTable::view_get_of_has(t, k2, squash(h)))),
+    )
 }
 
 theorem SwissTable::get_remove_other(t: SwissTable, k, k2: u64, ne: k2 ≠ k,
     h1: ∥t.remove(k).Has(k2)∥, h2: ∥t.Has(k2)∥):
     t.remove(k).at(k2).val(holds := h1) = t.at(k2).val(holds := h2)
 {
-    within Squash::recover {
-        let valid <- t.ok;
-        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
-        let hm1 = SwissTable::maps_of_has(t, valid, k2, h2);
-        let hm2 = sp.right.right.right.left(k2, t.at(k2).val(holds := h2), ne).mpr(hm1);
-        SwissTable::at_val_of_maps(t.remove(k), k2, t.at(k2).val(holds := h2), hm2, h1)
-    }
+    let eq_get = trans(SwissTable::view_remove(t, k, k2), MapModel::get_del_other(t.view(), k, k2, ne));
+    SwissTable::at_val_of_view_get_some(t.remove(k), k2, t.at(k2).val(holds := h2),
+        trans(eq_get, SwissTable::view_get_of_has(t, k2, h2)), h1)
 }
 
 theorem SwissTable::cap_remove(t: SwissTable, k: u64): t.remove(k).cap() = t.cap() { refl }
@@ -3768,7 +3425,6 @@ theorem SwissTable::cap_remove(t: SwissTable, k: u64): t.remove(k).cap() = t.cap
 theorem SwissTable::empties_remove_ge(t: SwissTable, k: u64): t.empties() <= t.remove(k).empties() {
     within Squash::recover {
         let valid <- t.ok;
-        let sp = swiss_remove_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, k, valid);
         let r = swiss_remove(t.ctrl, t.slots, k);
         let ng = Nat::pow(2, t.log_groups);
         let fl: (16 * ng < U64_MOD) = valid.fits;
@@ -3777,27 +3433,19 @@ theorem SwissTable::empties_remove_ge(t: SwissTable, k: u64): t.empties() <= t.r
         let leq = valid.len_eq;
         let eeq = valid.empties_eq;
         let cl = valid.ctrl_len;
-        let add1: ((t.empties_u + 1).toNat() = t.empties_u.toNat() + 1) =
-            BitVec::toNat_add_of_lt(64, t.empties_u, 1, { omega });
-        let _ = sp;
+        let add1 = BitVec::toNat_add_of_lt(64, t.empties_u, 1, { omega });
         let res: (t.empties() <= t.remove(k).empties()) = match r.value.eq_bit(2) as λ c =>
             t.empties_u.toNat() <= (if c { t.empties_u + 1 } else { t.empties_u }).toNat()
         {
             True => { let p: (t.empties_u.toNat() <= (t.empties_u + 1).toNat()) = omega; p },
-            False => { let p: (t.empties_u.toNat() <= t.empties_u.toNat()) = omega; p },
+            False => Nat::le_refl(t.empties_u.toNat()),
         };
         res
     }
 }
 
 theorem SwissTable::not_has_clear(t: SwissTable, k: u64): ¬t.clear().Has(k) {
-    let t2 = t.clear();
-    λ hit => within Squash::recover {
-        let valid <- t.ok;
-        let sp = swiss_clear_spec(t.log_groups, t.ctrl, t.slots, t.len_u, t.empties_u, valid);
-        let has2 = swiss_has_spec(t2.log_groups, t2.ctrl, t2.slots, t2.len_u, t2.empties_u, k, sp.left).left.mp(hit);
-        sp.right(k)(has2)
-    }
+    SwissTable::not_has_of_view_get_none(t.clear(), k, SwissTable::view_clear(t, k))
 }
 
 theorem SwissTable::len_clear(t: SwissTable): t.clear().len() = 0 { refl }
@@ -3807,14 +3455,8 @@ theorem SwissTable::empties_clear(t: SwissTable): t.clear().empties() = 8 * Nat:
     within Squash::recover {
         let valid <- t.ok;
         let fl: (16 * Nat::pow(2, t.log_groups) < U64_MOD) = valid.fits;
-        let cap_fits: (8 * Nat::pow(2, t.log_groups)).fits(64) = { omega };
-        BitVec::toNat_ofNat(64, 8 * Nat::pow(2, t.log_groups), cap_fits)
+        BitVec::toNat_ofNat(64, 8 * Nat::pow(2, t.log_groups), { omega })
     }
-}
-
-theorem SwissTable::has_iff_Has(t: SwissTable, k: u64): (t.has(k) = True) ↔ t.Has(k) {
-    Iff(mp := λ h => BitVec::eq_of_eq_bit(64, swiss_has(t.ctrl, t.slots, k), 1, h),
-        mpr := λ e => j(sym(e), λ w _ => w.eq_bit(1) = True, BitVec::eq_bit_self(64, 1)))
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,386 @@
+// Triangular probing number theory (`T_k mod 2^m` is a bijection on `0..2^m`):
+//   - `tri(k) = k * (k + 1) / 2`
+//   - `probe_group(m, h1, step) = (h1.toNat() + tri(step)) mod 2^m`
+//   - `probe_group_injective` / `probe_group_surjective` (visits every group in `2^m` steps)
+//   - `probe_group_init` / `probe_group_step` (bitmask recurrence `(g + step + 1) & (2^m - 1)`)
+
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import bitvec;
+import bitvec_bounds;
+import bitvec_nat;
+import bitvec_shift_nat;
+
+// Triangular numbers `T(k) = k * (k + 1) / 2`, defined step-by-step to match
+// the loop's `step := step + 1; g := (g + step) & mask_g` directly.
+spec fn tri(k: Nat) → Nat {
+    match k {
+        Zero => 0,
+        Succ(j, ih) => ih + (j + 1),
+    }
+}
+
+theorem two_mul_tri(k: Nat): 2 * tri(k) = k * (k + 1) {
+    match k {
+        Zero => refl,
+        Succ(j, ih) => {
+            let ih_eq: (2 * tri(j) = j * (j + 1)) = ih;
+            let mul_r: ((j + 1) * (j + 2) = j * (j + 1) + 2 * (j + 1)) = {
+                let d1 = Nat::add_mul_distr(j, 1, j + 2);
+                let d2 = Nat::mul_add_distr(j, j + 1, 1);
+                omega
+            };
+            omega
+        },
+    }
+}
+
+// If `2^r` divides `u * a` and `u` is odd (`u.mod(2) = 1`), then `2^r` divides `a`.
+theorem pow2_dvd_of_odd_mul(r: Nat):
+    (u, a: Nat) → u.mod(2) = 1 → (u * a).mod(Nat::pow(2, r)) = 0 → a.mod(Nat::pow(2, r)) = 0
+{
+    match r {
+        Zero => λ u a _ _ => a.mod_one(),
+        Succ(k, ih) => λ u a u_odd h_mul => {
+            let p2k: Nat = Nat::pow(2, k);
+            let p2k_pos: (0 < p2k) = Nat::pow_two_pos(k);
+            let pow_step: (Nat::pow(2, Succ(k)) = 2 * p2k) = Nat::mul_comm(p2k, 2);
+            let h_2p: ((u * a).mod(2 * p2k) = 0) = j(pow_step, λ d _ => (u * a).mod(d) = 0, h_mul);
+            let ua_dm = (u * a).div_mul_add_mod(2 * p2k);
+            let u_dm = u.div_mul_add_mod(2);
+            let a_dm = a.div_mul_add_mod(2);
+            let a_mod2_lt: (a.mod(2) < 2) = a.mod_lt(2);
+            let a_even: (a.mod(2) = 0) = {
+                let q_ua = (u * a).div(2 * p2k);
+                let ua_even_eq: (u * a = 2 * (q_ua * p2k)) = {
+                    let e1 = Nat::mul_assoc(q_ua, 2, p2k);
+                    let e2 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(q_ua, 2));
+                    let e3 = Nat::mul_assoc(2, q_ua, p2k);
+                    omega
+                };
+                let expand: (u * a = 2 * (u.div(2) * a + a.div(2)) + a.mod(2)) = {
+                    let e1 = cong_fn(λ (x: Nat) => x * a, sym(u_dm));
+                    let e2 = Nat::add_mul_distr(u.div(2) * 2, u.mod(2), a);
+                    let e3 = cong_fn(λ (r: Nat) => (u.div(2) * 2) * a + r * a, u_odd);
+                    let e4 = Nat::mul_assoc(u.div(2), 2, a);
+                    let e5 = cong_fn(λ (x: Nat) => x * a, Nat::mul_comm(u.div(2), 2));
+                    let e6 = Nat::mul_assoc(2, u.div(2), a);
+                    let e7 = Nat::mul_add_distr(2, u.div(2) * a, a.div(2));
+                    let e8 = Nat::mul_comm(a.div(2), 2);
+                    omega
+                };
+                omega
+            };
+            let a2 = a.div(2);
+            let a_eq: (a = 2 * a2) = { let c = Nat::mul_comm(a2, 2); omega };
+            let q_ua = (u * a).div(2 * p2k);
+            let ua_eq_2: (2 * (u * a2) = 2 * (q_ua * p2k)) = {
+                let e1: (u * a = u * (2 * a2)) = cong_fn(λ (x: Nat) => u * x, a_eq);
+                let e2: (u * (2 * a2) = (u * 2) * a2) = sym(Nat::mul_assoc(u, 2, a2));
+                let e3: ((u * 2) * a2 = (2 * u) * a2) = cong_fn(λ (x: Nat) => x * a2, Nat::mul_comm(u, 2));
+                let e4: ((2 * u) * a2 = 2 * (u * a2)) = Nat::mul_assoc(2, u, a2);
+                let e5 = Nat::mul_assoc(q_ua, 2, p2k);
+                let e6 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(q_ua, 2));
+                let e7 = Nat::mul_assoc(2, q_ua, p2k);
+                omega
+            };
+            let ua2_eq: (u * a2 = q_ua * p2k) = omega;
+            let ua2_mod: ((u * a2).mod(p2k) = 0) = {
+                let z = (0: Nat).add_mul_mod(p2k, q_ua);
+                let z0: (q_ua * p2k = 0 + q_ua * p2k) = sym((q_ua * p2k).add_left_zero());
+                let z1: ((0: Nat).mod(p2k) = 0) = (0: Nat).mod_of_lt(p2k, p2k_pos);
+                trans(cong_fn(λ (x: Nat) => x.mod(p2k), ua2_eq),
+                    trans(cong_fn(λ (x: Nat) => x.mod(p2k), z0), trans(z, z1)))
+            };
+            let a2_mod: (a2.mod(p2k) = 0) = ih(u, a2, u_odd, ua2_mod);
+            let a2_dm = a2.div_mul_add_mod(p2k);
+            let q2 = a2.div(p2k);
+            let a_eq_mul: (a = q2 * (2 * p2k)) = {
+                let e1: (a2 = q2 * p2k) = omega;
+                let e2: (a = 2 * (q2 * p2k)) = trans(a_eq, cong_fn(λ (x: Nat) => 2 * x, e1));
+                let e3 = Nat::mul_assoc(2, q2, p2k);
+                let e4 = cong_fn(λ (x: Nat) => x * p2k, Nat::mul_comm(2, q2));
+                let e5 = Nat::mul_assoc(q2, 2, p2k);
+                omega
+            };
+            let two_p_pos: (0 < 2 * p2k) = omega;
+            let z = (0: Nat).add_mul_mod(2 * p2k, q2);
+            let z0: (q2 * (2 * p2k) = 0 + q2 * (2 * p2k)) = sym((q2 * (2 * p2k)).add_left_zero());
+            let z1: ((0: Nat).mod(2 * p2k) = 0) = (0: Nat).mod_of_lt(2 * p2k, two_p_pos);
+            let a_mod_2p: (a.mod(2 * p2k) = 0) =
+                trans(cong_fn(λ (x: Nat) => x.mod(2 * p2k), a_eq_mul),
+                    trans(cong_fn(λ (x: Nat) => x.mod(2 * p2k), z0), trans(z, z1)));
+            j(sym(pow_step), λ d _ => a.mod(d) = 0, a_mod_2p)
+        },
+    }
+}
+
+// Triangular probing sequence modulo `2^m`.
+spec fn probe_group(m: Nat, h1: u64, step: Nat) → Nat {
+    (h1.toNat() + tri(step)).mod(Nat::pow(2, m))
+}
+
+theorem probe_group_lt(m: Nat, h1: u64, step: Nat): probe_group(m, h1, step) < Nat::pow(2, m) {
+    let ng_pos: (0 < Nat::pow(2, m)) = Nat::pow_two_pos(m);
+    (h1.toNat() + tri(step)).mod_lt(Nat::pow(2, m))
+}
+
+theorem nat_mul_le_r(a, b, c: Nat, le: a <= b): a * c <= b * c {
+    let diff: (b = a + (b - a)) = omega;
+    let d1 = Nat::add_mul_distr(a, b - a, c);
+    let e = cong_fn(λ (x: Nat) => x * c, diff);
+    omega
+}
+
+theorem nat_mul_le_l(a, b, c: Nat, le: b <= c): a * b <= a * c {
+    let c1 = Nat::mul_comm(a, b);
+    let c2 = Nat::mul_comm(a, c);
+    let r = nat_mul_le_r(b, c, a, le);
+    omega
+}
+
+// Core number-theory theorem: for any `m` and starting `h1`, triangular probing
+// visits `2^m` pairwise distinct groups in steps `0 .. 2^m - 1`.
+theorem probe_group_injective(m: Nat, h1: u64, j, k: Nat,
+    lj: j < Nat::pow(2, m), lk: k < Nat::pow(2, m),
+    same: probe_group(m, h1, j) = probe_group(m, h1, k)): j = k
+{
+    let ng = Nat::pow(2, m);
+    let ng_pos: (0 < ng) = Nat::pow_two_pos(m);
+    let contra: ((a, b: Nat) → a < b → b < ng → probe_group(m, h1, a) = probe_group(m, h1, b) → False) =
+        λ a b ab lb eq_ab => {
+            let tri_le: (tri(a) <= tri(b)) = {
+                let ta = two_mul_tri(a);
+                let tb = two_mul_tri(b);
+                let m1 = nat_mul_le_l(a, a + 1, b + 1, { omega });
+                let m2 = nat_mul_le_r(a, b, b + 1, { omega });
+                omega
+            };
+            let diff_tri = tri(b) - tri(a);
+            let eq_mod: ((h1.toNat() + tri(a)).mod(ng) = (h1.toNat() + tri(b)).mod(ng)) = eq_ab;
+            let h1_a_dm = (h1.toNat() + tri(a)).div_mul_add_mod(ng);
+            let h1_b_dm = (h1.toNat() + tri(b)).div_mul_add_mod(ng);
+            let qa = (h1.toNat() + tri(a)).div(ng);
+            let qb = (h1.toNat() + tri(b)).div(ng);
+            let qa_le_qb: (qa <= qb) = match Nat::le_dec(qa, qb) {
+                Inl(le) => le,
+                Inr(_) => {
+                    let s = nat_mul_le_r(qb + 1, qa, ng, { omega });
+                    let d = Nat::add_mul_distr(qb, 1, ng);
+                    false_elim({ omega })
+                },
+            };
+            let diff_eq_mul: (diff_tri = (qb - qa) * ng) = {
+                let qb_eq: (qb = (qb - qa) + qa) = omega;
+                let e1 = cong_fn(λ (x: Nat) => x * ng, qb_eq);
+                let e2 = Nat::add_mul_distr(qb - qa, qa, ng);
+                omega
+            };
+            let d = b - a;
+            let s = b + a + 1;
+            let two_diff: (d * s = 2 * diff_tri) = {
+                let ta = two_mul_tri(a);
+                let tb = two_mul_tri(b);
+                let ba_add: (d + a = b) = omega;
+                let e1 = Nat::add_mul_distr(d, a, b + 1);
+                let e2 = Nat::mul_add_distr(d, b + 1, a);
+                let e3 = Nat::mul_add_distr(a, b, 1);
+                let e4 = Nat::mul_add_distr(a, d, a);
+                let e5 = Nat::mul_comm(d, a);
+                let e6 = Nat::mul_add_distr(a, a, 1);
+                let e7 = cong_fn(λ (x: Nat) => x * (b + 1), ba_add);
+                let e8 = cong_fn(λ (x: Nat) => a * x, sym(ba_add));
+                let e9: (d * s = d * (b + 1) + d * a) = {
+                    let s_eq: (s = (b + 1) + a) = omega;
+                    trans(cong_fn(λ (x: Nat) => d * x, s_eq), Nat::mul_add_distr(d, b + 1, a))
+                };
+                omega
+            };
+            let ds_eq: (d * s = (qb - qa) * Nat::pow(2, m + 1)) = {
+                let p_step: (Nat::pow(2, m + 1) = 2 * ng) = Nat::mul_comm(ng, 2);
+                let e1 = cong_fn(λ (x: Nat) => 2 * x, diff_eq_mul);
+                let e2 = Nat::mul_assoc(2, qb - qa, ng);
+                let e3 = cong_fn(λ (x: Nat) => x * ng, Nat::mul_comm(2, qb - qa));
+                let e4 = Nat::mul_assoc(qb - qa, 2, ng);
+                let e5 = cong_fn(λ (x: Nat) => (qb - qa) * x, sym(p_step));
+                omega
+            };
+            let ds_mod: ((d * s).mod(Nat::pow(2, m + 1)) = 0) = {
+                let p_pos: (0 < Nat::pow(2, m + 1)) = Nat::pow_two_pos(m + 1);
+                let z = (0: Nat).add_mul_mod(Nat::pow(2, m + 1), qb - qa);
+                let z0: ((qb - qa) * Nat::pow(2, m + 1) = 0 + (qb - qa) * Nat::pow(2, m + 1)) =
+                    sym(((qb - qa) * Nat::pow(2, m + 1)).add_left_zero());
+                let z1: ((0: Nat).mod(Nat::pow(2, m + 1)) = 0) = (0: Nat).mod_of_lt(Nat::pow(2, m + 1), p_pos);
+                trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), ds_eq),
+                    trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), z0), trans(z, z1)))
+            };
+            let d_dm = d.div_mul_add_mod(2);
+            let s_dm = s.div_mul_add_mod(2);
+            let d_lt2: (d.mod(2) < 2) = d.mod_lt(2);
+            let s_lt2: (s.mod(2) < 2) = s.mod_lt(2);
+            let p_step: (Nat::pow(2, m + 1) = 2 * ng) = Nat::mul_comm(ng, 2);
+            match Nat::eq_dec(d.mod(2), 1) {
+                Inl(d_odd) => {
+                    let s_mod = pow2_dvd_of_odd_mul(m + 1, d, s, d_odd, ds_mod);
+                    let s_id = s.mod_of_lt(Nat::pow(2, m + 1), { omega });
+                    omega
+                },
+                Inr(_) => {
+                    let s_odd: (s.mod(2) = 1) = omega;
+                    let sd_mod = trans(cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m + 1)), Nat::mul_comm(s, d)), ds_mod);
+                    let d_mod = pow2_dvd_of_odd_mul(m + 1, s, d, s_odd, sd_mod);
+                    let d_id = d.mod_of_lt(Nat::pow(2, m + 1), { omega });
+                    omega
+                },
+            }
+        };
+    match Nat::eq_dec(j, k) {
+        Inl(eq) => eq,
+        Inr(ne) => match Nat::le_dec(j, k) {
+            Inl(le) => { let _ = ne; let _ = le; false_elim(contra(j, k, { omega }, lk, same)) },
+            Inr(nle) => { let _ = ne; let _ = nle; false_elim(contra(k, j, { omega }, lj, sym(same))) },
+        },
+    }
+}
+
+// Finite pigeonhole: any injective self-map on `0 .. n - 1` is surjective.
+theorem fin_inj_surj(n: Nat):
+    (f: Nat → Nat) →
+    ((i: Nat) → i < n → f(i) < n) →
+    ((i, j: Nat) → i < n → j < n → f(i) = f(j) → i = j) →
+    (y: Nat) → y < n → ∃ x: Nat, x < n ∧ f(x) = y
+{
+    match n {
+        Zero => λ _ _ _ y ly => false_elim({ omega }),
+        Succ(k, ih) => λ f rng inj y ly => match Nat::eq_dec(f(k), y) {
+            Inl(eq_ky) => Exists(k, And({ omega }, eq_ky)),
+            Inr(ne_ky) => {
+                let fk: Nat = f(k);
+                let fk_lt: (fk < k + 1) = rng(k, { omega });
+                let g: (Nat → Nat) = λ i => match Nat::eq_dec(f(i), k) {
+                    Inl(_) => fk,
+                    Inr(_) => f(i),
+                };
+                let g_rng: ((i: Nat) → i < k → g(i) < k) = λ i li => {
+                    let fi: Nat = f(i);
+                    let fi_lt: (fi < k + 1) = rng(i, { omega });
+                    match Nat::eq_dec(fi, k) as λ d => (match d { Inl(_) => fk, Inr(_) => fi }) < k {
+                        Inl(fi_k) => match Nat::eq_dec(fk, k) {
+                            Inl(fk_k) => { let _ = inj(i, k, { omega }, { omega }, trans(fi_k, sym(fk_k))); false_elim({ omega }) },
+                            Inr(_) => omega,
+                        },
+                        Inr(_) => omega,
+                    }
+                };
+                let g_inj: ((i, j: Nat) → i < k → j < k → g(i) = g(j) → i = j) = λ i j li lj eg =>
+                    match di: Nat::eq_dec(f(i), k) {
+                        Inl(fi_k) => match dj: Nat::eq_dec(f(j), k) {
+                            Inl(fj_k) => inj(i, j, { omega }, { omega }, trans(fi_k, sym(fj_k))),
+                            Inr(_) => {
+                                let eg1: (fk = f(j)) = j(dj, λ d _ => fk = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                let _ = inj(k, j, { omega }, { omega }, eg1);
+                                false_elim({ omega })
+                            },
+                        },
+                        Inr(_) => match dj: Nat::eq_dec(f(j), k) {
+                            Inl(_) => {
+                                let eg1: (f(i) = fk) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                let _ = inj(i, k, { omega }, { omega }, eg1);
+                                false_elim({ omega })
+                            },
+                            Inr(_) => {
+                                let eg1: (f(i) = f(j)) = j(dj, λ d _ => f(i) = (match d { Inl(_) => fk, Inr(_) => f(j) }),
+                                    j(di, λ d _ => (match d { Inl(_) => fk, Inr(_) => f(i) }) = g(j), eg));
+                                inj(i, j, { omega }, { omega }, eg1)
+                            },
+                        },
+                    };
+                match Nat::eq_dec(y, k) {
+                    Inl(yk) => {
+                        let fk_ne_k: (fk ≠ k) = λ e => ne_ky(trans(e, sym(yk)));
+                        let ex = ih(g, g_rng, g_inj, fk, { omega });
+                        let x = ex.witness;
+                        let lx: (x < k) = ex.proof.left;
+                        let fx_k: (f(x) = k) = match Nat::eq_dec(f(x), k) as λ d =>
+                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = fk) → f(x) = k
+                        {
+                            Inl(e) => λ _ => e,
+                            Inr(_) => λ fx_fk => { let _ = inj(x, k, { omega }, { omega }, fx_fk); false_elim({ omega }) },
+                        }(ex.proof.right);
+                        Exists(x, And({ omega }, trans(fx_k, sym(yk))))
+                    },
+                    Inr(_) => {
+                        let ex = ih(g, g_rng, g_inj, y, { omega });
+                        let x = ex.witness;
+                        let lx: (x < k) = ex.proof.left;
+                        let fx_y: (f(x) = y) = match Nat::eq_dec(f(x), k) as λ d =>
+                            ((match d { Inl(_) => fk, Inr(_) => f(x) }) = y) → f(x) = y
+                        {
+                            Inl(_) => λ fk_y => false_elim(ne_ky(fk_y)),
+                            Inr(_) => λ e => e,
+                        }(ex.proof.right);
+                        Exists(x, And({ omega }, fx_y))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Triangular probing visits EVERY group `g < 2^m` within `2^m` steps.
+theorem probe_group_surjective(m: Nat, h1: u64, g: Nat, lt: g < Nat::pow(2, m)):
+    ∃ step: Nat, step < Nat::pow(2, m) ∧ probe_group(m, h1, step) = g
+{
+    fin_inj_surj(Nat::pow(2, m), λ s => probe_group(m, h1, s),
+        λ s _ => probe_group_lt(m, h1, s),
+        λ j k lj lk same => probe_group_injective(m, h1, j, k, lj, lk, same),
+        g, lt)
+}
+
+// Bitmasking link: `(h1 & (ng - 1)).toNat() = probe_group(m, h1, 0)`.
+theorem probe_group_init(m: Nat, h1: u64):
+    (h1 & (BitVec::ofNat(Nat::pow(2, m), n := 64) - 1)).toNat() = probe_group(m, h1, 0)
+{
+    let lm = BitVec::low_mask_eq_sub_one(64, m);
+    let e1 = cong_fn(λ (x: u64) => (h1 & x).toNat(), sym(lm));
+    let e2 = BitVec::toNat_band_low_mask(64, m, h1);
+    let z0: (h1.toNat() = h1.toNat() + 0) = omega;
+    trans(e1, trans(e2, cong_fn(λ (x: Nat) => x.mod(Nat::pow(2, m)), z0)))
+}
+
+// Bitmasking step: `((g + (step + 1)) & (ng - 1)).toNat() = probe_group(m, h1, step + 1)`.
+theorem probe_group_step(m: Nat, h1, g, step: u64,
+    fits: (16 * Nat::pow(2, m)).fits(64),
+    hg: g.toNat() = probe_group(m, h1, step.toNat()),
+    hs: step.toNat() < Nat::pow(2, m)):
+    ((g + (step + 1)) & (BitVec::ofNat(Nat::pow(2, m), n := 64) - 1)).toNat() = probe_group(m, h1, step.toNat() + 1)
+{
+    let ng = Nat::pow(2, m);
+    let ng_pos: (0 < ng) = Nat::pow_two_pos(m);
+    let g_lt: (g.toNat() < ng) = j(sym(hg), λ x _ => x < ng, probe_group_lt(m, h1, step.toNat()));
+    let u64_eq: (U64_MOD = Nat::pow(2, 64)) = U64_MOD_pow();
+    let fl: (16 * ng < U64_MOD) = fits;
+    let s1_nat = BitVec::toNat_add_of_lt(64, step, 1, { omega });
+    let gs1_nat = trans(BitVec::toNat_add_of_lt(64, g, step + 1, { omega }), cong_fn(λ (x: Nat) => g.toNat() + x, s1_nat));
+    let lm = BitVec::low_mask_eq_sub_one(64, m);
+    let mask_nat: (((g + (step + 1)) & (BitVec::ofNat(ng, n := 64) - 1)).toNat() = (g.toNat() + (step.toNat() + 1)).mod(ng)) =
+        trans(cong_fn(λ (x: u64) => ((g + (step + 1)) & x).toNat(), sym(lm)),
+            trans(BitVec::toNat_band_low_mask(64, m, g + (step + 1)),
+                cong_fn(λ (x: Nat) => x.mod(ng), gs1_nat)));
+    let a = h1.toNat() + tri(step.toNat());
+    let dm = a.div_mul_add_mod(ng);
+    let q = a.div(ng);
+    let sum_eq: (a + (step.toNat() + 1) = (a.mod(ng) + (step.toNat() + 1)) + q * ng) = omega;
+    let mod_add: ((a + (step.toNat() + 1)).mod(ng) = (a.mod(ng) + (step.toNat() + 1)).mod(ng)) =
+        trans(cong_fn(λ (x: Nat) => x.mod(ng), sum_eq), (a.mod(ng) + (step.toNat() + 1)).add_mul_mod(ng, q));
+    let tri_step: (tri(step.toNat() + 1) = tri(step.toNat()) + (step.toNat() + 1)) = refl;
+    let assoc: (h1.toNat() + tri(step.toNat() + 1) = a + (step.toNat() + 1)) = omega;
+    trans(mask_nat,
+        trans(cong_fn(λ (x: Nat) => (x + (step.toNat() + 1)).mod(ng), hg),
+            trans(sym(mod_add), cong_fn(λ (x: Nat) => x.mod(ng), sym(assoc)))))
+}
