@@ -125,6 +125,8 @@ classifies `t` by its head:
 | a definition | its reduct's, under a step budget |
 | `BitVec::band(x, y)` | a leaf; beside it `toNat(x) % 2^k` when `y` is the low mask `ofNat(2^k - 1)` at a literal width (§3.2), else its range `toNat(x & y) <= m` when `y` is `ofNat(m)` with `m` a literal, else `<= toNat(y)` with `y` walked (`toNat_band_ofNat_le`, `toNat_band_le_right`; `issues/bv-omega-masked-word-bound.md`) |
 | `BitVec::shift_right(x, k)`, `k` a numeral | a leaf, beside `q * 2^k <= toNat(x) < q * 2^k + 2^k` for its value `q`, with `x` walked (`toNat_shift_right_le`, `toNat_shift_right_lt`, where `bitvec_shift_nat` is loaded): the midpoint `lo + ((hi - lo) >> 1)` |
+| `BitVec::shift_left(x, k)`, `k` a numeral, literal width `w` | a leaf, never stepped, beside `toNat = (toNat(x) * 2^k) % 2^w` with `x` walked (`toNat_shift_left_mod`): no side condition, a bound on `x` (`8 * g + 8 < U64_MOD`) rules the wrap out (`issues/u64-nat-bridge.md`) |
+| `BitVec::bor(a << k, b)`, `k` a numeral at most the literal width | a leaf, never stepped, beside `2^k <= toNat(b) ∨ toNat = toNat(a << k) + toNat(b)` with both walked (`toNat_shift_left_bor_or`): a packed slot `(g << 3) \| lane` under `lane < 8` is a sum. Any other `\|` is a leaf |
 | `BitVec::urem(x, d)` / `udiv(x, d)` (`x % d`, `x / d`) | a leaf, never stepped, beside its laws over its value, with `x` walked (§3.1) |
 | a destructor of a value built in place (`Range(lo := x + 1, …).lo`) | what it projects, under the same budget |
 | a local | a leaf |
@@ -281,6 +283,15 @@ is a bound, as before.
   §3.2), `zero_extend`, `x >> k` at
   a numeral `k`, `x % d` and `x / d` as leaves with facts beside them (§3's
   table, §3.1).
+- Width constants and fits (`width_bridges`, `issues/u64-nat-bridge.md`):
+  a fact `n.fits(w)` (or `x.fits(w)` of a word) is restated as `n < 2^w`,
+  a goal `n.fits(w)` is proved as one, and `U8_MOD` … `U64_MOD`, `U8_MAX` …
+  `U64_MAX` are equated to their values where the goal or a fact mentions
+  them; `omega` alone reads them as atoms. A goal `a ≠ b` at a word is
+  proved from `toNat(a) ≠ toNat(b)` (`word_ne`).
+- From a tactic: the request `BvArith(goal, facts)` (`bv_arith_at`) is
+  `bv_omega` at a goal with extra facts, as `Arith` is `omega`; `solver_bv`'s
+  `bv_mod` tries it once per goal over words, so `cs_grind` closes them.
 - Goals read through their reducts: a defined proposition that mentions no
   word (`p.Holds()` whose match is on a constructor) is unfolded until one
   does, as `omega` unfolds one; and a subterm with no source spelling, such
@@ -334,7 +345,10 @@ facts that mention it. Which words: under the failing condition's word
 (itself included), the innermost ones whose `toNat` a fact in scope or a
 comparison bridge mentions, since a fact is the only thing an atom is known
 by. A word no fact mentions would be known by its range alone, so it is
-never kept, and a refusal with only such words fails as before. For `mid + 1 <= hi`, the failing condition
+never kept, and a refusal with only such words fails as before; except a
+value word `ofNat(c)` with `c` no literal (`xs.len_u64()`), which kept whole
+is read through its wrap, `toNat = c % 2^w` (`value_wrap`), so
+`xs.len_u64().toNat() <= xs.len()` needs no fit. For `mid + 1 <= hi`, the failing condition
 is `mid + 1`'s, and both `mid + 1` and `mid` are mentioned; `mid` is
 innermost, so `mid + 1` is still taken apart over it, and its bound follows
 from `mid < hi`.

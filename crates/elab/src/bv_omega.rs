@@ -363,9 +363,14 @@ impl<'a> Walk<'a> {
             if self.wrapped.contains(&spelled) {
                 self.wrap_value(&w, word, &spelled)?;
             }
+            if self.opaque.contains(&spelled) {
+                self.value_wrap(&w, word, &spelled)?;
+            }
             self.mask_bound(&w, word, &spelled)?;
             self.zero_extend_value(word, &spelled)?;
             self.shift_right_value(&w, word, &spelled)?;
+            self.shift_left_value(&w, word, &spelled)?;
+            self.packed_value(&w, word, &spelled)?;
             self.division_value(&w, word, &spelled)?;
         }
         Ok(Some(index))
@@ -604,6 +609,84 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A word shifted left by a numeral at a literal width, `x << k`, is
+    /// `x` scaled by `2^k` modulo `2^w` (`toNat_shift_left_mod`;
+    /// issues/u64-nat-bridge.md): a bound on `x` that rules the wrap out,
+    /// `8 * g + 8 < U64_MOD`, makes it `8 * x`, and `x` is a word of its own.
+    /// No side condition: the wrap is a case of the remainder's quotient.
+    fn shift_left_value(&mut self, w: &str, word: &Rc<Term>, spelled: &str) -> Result<(), String> {
+        const MOD: &str = "bitvec_shift_nat::BitVec::toNat_shift_left_mod";
+        let Some(args) = named_args(self.elab, word, "bitvec::BitVec::shift_left") else { return Ok(()) };
+        let [_, x, count] = args.as_slice() else { return Ok(()) };
+        let Some(k) = self.literal(count).filter(|k| *k < 127) else { return Ok(()) };
+        let Some(width) = w.parse::<u32>().ok().filter(|width| *width < 127) else { return Ok(()) };
+        if self.elab.key_of(MOD).is_none() {
+            return Ok(());
+        }
+        let Some(xs) = self.elab.spell_term_source(self.cx, x) else { return Ok(()) };
+        if self.word_at(w.to_string(), x)?.is_none() {
+            return Ok(());
+        }
+        let scaled = mul(&format!("bitvec::BitVec::toNat({xs})"), &(1i128 << k).to_string());
+        let statement = format!("bitvec::BitVec::toNat({spelled}) = nat::Nat::mod({scaled}, {})", 1i128 << width);
+        if !self.bridges.iter().any(|(_, other, _)| other == &statement) {
+            self.bridges.push((format!("__bv_shifted{}", self.bridges.len()), statement, format!("{MOD}({w}, {xs}, {k})")));
+        }
+        Ok(())
+    }
+
+    /// A field packed under a shift, `(a << k) | b` at a literal width of
+    /// at least `k`: the or adds unless `b` reaches `2^k`, stated as that
+    /// disjunction (`toNat_shift_left_bor_or`), which `omega` splits only
+    /// where it needs to, so a lane bound `b < 8` makes `(g << 3) | b` the
+    /// sum `toNat(g << 3) + toNat(b)`. Both operands are words of their own.
+    fn packed_value(&mut self, w: &str, word: &Rc<Term>, spelled: &str) -> Result<(), String> {
+        const OR: &str = "bitvec_shift_nat::BitVec::toNat_shift_left_bor_or";
+        let Some(args) = named_args(self.elab, word, "bitvec::BitVec::bor") else { return Ok(()) };
+        let [_, a, b] = args.as_slice() else { return Ok(()) };
+        let Some(shifted) = named_args(self.elab, a, "bitvec::BitVec::shift_left") else { return Ok(()) };
+        let [_, x, count] = shifted.as_slice() else { return Ok(()) };
+        let Some(width) = w.parse::<i128>().ok().filter(|width| *width < 127) else { return Ok(()) };
+        let Some(k) = self.literal(count).filter(|k| *k <= width) else { return Ok(()) };
+        if self.elab.key_of(OR).is_none() {
+            return Ok(());
+        }
+        let (Some(a_s), Some(b_s), Some(xs)) =
+            (self.elab.spell_term_source(self.cx, a), self.elab.spell_term_source(self.cx, b), self.elab.spell_term_source(self.cx, x))
+        else {
+            return Ok(());
+        };
+        if self.word_at(w.to_string(), a)?.is_none() || self.word_at(w.to_string(), b)?.is_none() {
+            return Ok(());
+        }
+        let b_value = format!("bitvec::BitVec::toNat({b_s})");
+        let statement = format!("logic::Or<{}, bitvec::BitVec::toNat({spelled}) = {}>",
+            le(&(1i128 << k).to_string(), &b_value), add(&format!("bitvec::BitVec::toNat({a_s})"), &b_value));
+        if !self.bridges.iter().any(|(_, other, _)| other == &statement) {
+            self.bridges.push((format!("__bv_packed{}", self.bridges.len()), statement, format!("{OR}({k}, {}, {xs}, {b_s})", width - k)));
+        }
+        Ok(())
+    }
+
+    /// A value word kept as an atom (§5.1), `ofNat(c)` at a literal width
+    /// whose fit failed, is read through its wrap, `c % 2^w`
+    /// (`toNat_ofNat_mod`): `xs.len_u64()` with no bound on the length is
+    /// still at most the length, and the length itself under one.
+    fn value_wrap(&mut self, w: &str, word: &Rc<Term>, spelled: &str) -> Result<(), String> {
+        const MOD: &str = "bitvec_nat::BitVec::toNat_ofNat_mod";
+        let Some(width) = w.parse::<u32>().ok().filter(|width| *width < 127) else { return Ok(()) };
+        let Shape::Value("ofNat_row", c) = self.shape(word) else { return Ok(()) };
+        if self.elab.key_of(MOD).is_none() {
+            return Ok(());
+        }
+        let c_source = nat_term_source(self.elab, self.cx, &c)?;
+        let statement = format!("bitvec::BitVec::toNat({spelled}) = nat::Nat::mod({c_source}, {})", 1i128 << width);
+        if !self.bridges.iter().any(|(_, other, _)| other == &statement) {
+            self.bridges.push((format!("__bv_wrap{}", self.bridges.len()), statement, format!("{MOD}({w}, {c_source})")));
+        }
+        Ok(())
+    }
+
     /// A word widened by zeros, `x.zero_extend(e)`, has `x`'s value: a
     /// byte read and compared as a `u64` (`b.zero_extend(56) < 0x80`) is
     /// the byte's own comparison. Its leaf gets that equation, and `x` is a
@@ -672,7 +755,11 @@ impl<'a> Walk<'a> {
         }
         // A quotient or remainder is known by its laws (`division_value`);
         // its long division steps to nothing the walk takes apart.
-        if ["bitvec_div::BitVec::udiv", "bitvec_div::BitVec::urem"].iter().any(|name| named_args(self.elab, word, name).is_some()) {
+        // So are a left shift and an or (`shift_left_value`, `packed_value`).
+        if ["bitvec_div::BitVec::udiv", "bitvec_div::BitVec::urem", "bitvec::BitVec::shift_left", "bitvec::BitVec::bor"]
+            .iter()
+            .any(|name| named_args(self.elab, word, name).is_some())
+        {
             return Shape::Leaf;
         }
         let oracle = self.elab.goal_oracle();
@@ -1041,8 +1128,12 @@ impl<'w, 'a> Emitter<'w, 'a> {
     /// Each side condition's words to keep as atoms should it fail (§5.1):
     /// the innermost words under its own (itself included) that
     /// `mentioned` holds of, those a fact in scope bounds. A word no fact
-    /// mentions would be known by its range alone, so none is kept.
+    /// mentions would be known by its range alone, so none is kept, except
+    /// `ofNat(c)` of a non-literal `c`: kept, it is read through its wrap
+    /// (`value_wrap`), which says more than its range.
     fn choose_atoms(&mut self, mentioned: &dyn Fn(usize) -> bool) {
+        let wraps = |m: usize| matches!(&self.walk.nodes[m].kind, Kind::Value("ofNat_row", _, syn) if !matches!(syn, NatSyn::Lit(_)));
+        let mentioned = |m: usize| mentioned(m) || wraps(m);
         for i in 0..self.obligations.len() {
             let n = self.obligation_nodes[i];
             let mut under = Vec::new();
@@ -1629,6 +1720,25 @@ fn bridge_goal(elab: &Elaborator, cx: &Cx, expected: &Type) -> Option<String> {
     if let Some(source) = guard_goal(elab, cx, expected) {
         return Some(source);
     }
+    // A width fit, `n.fits(64)`: the Nat order it unfolds to.
+    if let Type::El { tm, .. } = expected
+        && let Some(statement) = fits_statement(elab, cx, tm)
+    {
+        return Some(format!("{{ have __bv_result: ({statement}) = bv_omega; __bv_result }}"));
+    }
+    // A disequation of words, `x ≠ 0`: their values differ.
+    if let Some(domain) = crate::omega_cert::negated_domain(elab, cx, expected)
+        && elab.key_of("bitvec_omega::word_ne").is_some()
+    {
+        let decoded = crate::inductive::decoded(&domain).into_owned();
+        if let Type::Id { lhs, rhs, .. } = &decoded
+            && let Some(width) = word_width(elab, cx, &decoded, lhs)
+        {
+            let (n, a, b) = (elab.spell_term_source(cx, &width)?, elab.spell_term_source(cx, lhs)?, elab.spell_term_source(cx, rhs)?);
+            let statement = format!("logic::Not(bitvec::BitVec::toNat({a}) = bitvec::BitVec::toNat({b}))");
+            return Some(format!("{{ have __bv_result: ({statement}) = bv_omega; bitvec_omega::word_ne({n}, {a}, {b}, __bv_result) }}"));
+        }
+    }
     if let Some((args, yes, flipped)) = comparison(elab, cx, expected) {
         let spelled: Option<Vec<_>> = args.iter().map(|t| elab.spell_term_source(cx, t)).collect();
         let spelled = spelled?;
@@ -1740,6 +1850,7 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
     if !careful && walk.bridges.is_empty() && let Some((n, flipped, target)) = direct_goal(&mut walk, expected) {
         return Ok(generate_direct(&walk, &stated, n, flipped, &target));
     }
+    width_bridges(&mut walk, expected, &facts_in_scope);
     // A fact in scope over a word the walk takes apart is restated over the
     // word's value, like the goal. Its words are optional: a word that
     // appears only there may overflow or borrow where the goal's do not.
@@ -2030,6 +2141,62 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
         source.push_str(&format!("__bv_goal({})\n}}", arguments.join(", ")));
     }
     Ok(Generated { source, prelude, obligations: e.obligations, retry: optimistic, wrapping })
+}
+
+/// The unsigned moduli and maxima (`bitvec_bounds`), each with its value.
+const WIDTH_CONSTANTS: [(&str, &str); 8] = [
+    ("bitvec_bounds::U8_MOD", "256"),
+    ("bitvec_bounds::U16_MOD", "65536"),
+    ("bitvec_bounds::U32_MOD", "4294967296"),
+    ("bitvec_bounds::U64_MOD", "18446744073709551616"),
+    ("bitvec_bounds::U8_MAX", "255"),
+    ("bitvec_bounds::U16_MAX", "65535"),
+    ("bitvec_bounds::U32_MAX", "4294967295"),
+    ("bitvec_bounds::U64_MAX", "18446744073709551615"),
+];
+
+/// A width fit `n.fits(w)` (or `x.fits(w)` of a word) as the Nat order it
+/// unfolds to, `n < 2^w`, with its proof.
+fn fits_statement(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Option<String> {
+    if let Some(args) = named_args(elab, tm, "bitvec_bounds::Nat::fits")
+        && let [n, w] = args.as_slice()
+    {
+        let (n, w) = (nat_term_source(elab, cx, n).ok()?, nat_term_source(elab, cx, w).ok()?);
+        return Some(lt(&n, &format!("nat::Nat::pow(2, {w})")));
+    }
+    if let Some(args) = named_args(elab, tm, "bitvec_bounds::BitVec::fits")
+        && let [_, x, w] = args.as_slice()
+    {
+        let (x, w) = (elab.spell_term_source(cx, x)?, nat_term_source(elab, cx, w).ok()?);
+        return Some(lt(&format!("bitvec::BitVec::toNat({x})"), &format!("nat::Nat::pow(2, {w})")));
+    }
+    None
+}
+
+/// What `omega` would otherwise read as atoms (issues/u64-nat-bridge.md):
+/// a fact `n.fits(64)`, restated as `n < 2^64`, and a modulus or maximum
+/// constant (`U64_MOD`) the goal or a fact mentions, equated to its value,
+/// so a bound written against `U64_MOD` bounds a word's sum or shift.
+fn width_bridges(walk: &mut Walk, expected: &Type, facts: &[(String, Type)]) {
+    let (elab, cx) = (walk.elab, walk.cx);
+    for (name, ty) in facts {
+        let Type::El { tm, .. } = ty else { continue };
+        let Some(statement) = fits_statement(elab, cx, tm) else { continue };
+        if !walk.bridges.iter().any(|(_, other, _)| other == &statement) {
+            walk.bridges.push((format!("__bv_fits{}", walk.bridges.len()), statement, name.clone()));
+        }
+    }
+    let mut texts: Vec<String> = facts.iter().filter_map(|(_, ty)| elab.spell_type_source(cx, ty)).collect();
+    texts.extend(elab.spell_type_source(cx, expected));
+    for (constant, value) in WIDTH_CONSTANTS {
+        if elab.key_of(constant).is_none() || !texts.iter().any(|text| text.contains(constant)) {
+            continue;
+        }
+        let statement = format!("{constant} = {value}");
+        if !walk.bridges.iter().any(|(_, other, _)| other == &statement) {
+            walk.bridges.push((format!("__bv_width{}", walk.bridges.len()), statement, "refl".into()));
+        }
+    }
 }
 
 /// Every side condition as one leaf of a *balanced* conjunction, proved in

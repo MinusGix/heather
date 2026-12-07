@@ -309,3 +309,85 @@ theorem BitVec::shift_right_shift_left_bor_low_mask(n, k: Nat, x: BitVec(n)):
             x.band(BitVec::low_mask(k).complement()), BitVec::shift_right_shift_left(n, k, x)),
         BitVec::band_complement_bor_band(n, x, BitVec::low_mask(k)))
 }
+
+// ---------------------------------------------------------------------------
+// Bits joined over a shift: `(a << k) | b` with `b` below `2^k` is a sum, as
+// a packed index `(group << 3) | lane` is read (bv_omega reads it so).
+
+// An or and an and of two bits count each operand's bit once.
+theorem BitVec::of_bit_or_and(a, b: Bool): Nat::of_bit(a || b) + Nat::of_bit(a && b) = Nat::of_bit(a) + Nat::of_bit(b) {
+    match a {
+        False => match b { False => refl, True => refl },
+        True => match b { False => refl, True => refl },
+    }
+}
+
+// The same for words: a bit set in both is counted in the or and in the and.
+theorem BitVec::toNat_bor_add_band(n: Nat): (x, y: BitVec(n)) → x.bor(y).toNat() + x.band(y).toNat() = x.toNat() + y.toNat() {
+    match n {
+        Zero => λ x y => refl,
+        Succ(_, ih) => λ x y => {
+            let hx = Nat::of_bit(x.head_bit());
+            let hy = Nat::of_bit(y.head_bit());
+            let o = Nat::of_bit(x.head_bit() || y.head_bit());
+            let c = Nat::of_bit(x.head_bit() && y.head_bit());
+            let s = x.tail_bits().bor(y.tail_bits()).toNat();
+            let t = x.tail_bits().band(y.tail_bits()).toNat();
+            let u = x.tail_bits().toNat();
+            let v = y.tail_bits().toNat();
+            calc {
+                x.bor(y).toNat() + x.band(y).toNat()
+                    = (o + s.twice()) + (c + t.twice()) := refl,
+                    = (o + c) + (s.twice() + t.twice()) := o.add_swap_middle(s.twice(), c, t.twice()),
+                    = (hx + hy) + (s.twice() + t.twice()) :=
+                        Nat::cong(λ (w: Nat) => w + (s.twice() + t.twice()), BitVec::of_bit_or_and(x.head_bit(), y.head_bit())),
+                    = (hx + hy) + (s + t).twice() := prelude::cong(sym(s.twice_add(t))),
+                    = (hx + hy) + (u + v).twice() := Nat::cong(λ (w: Nat) => (hx + hy) + w.twice(), ih(x.tail_bits(), y.tail_bits())),
+                    = (hx + hy) + (u.twice() + v.twice()) := prelude::cong(u.twice_add(v)),
+                    = (hx + u.twice()) + (hy + v.twice()) := hx.add_swap_middle(hy, u.twice(), v.twice()),
+            }
+        },
+    }
+}
+
+// A word below `2^k` is its own low `k` bits.
+theorem BitVec::band_low_mask_of_lt(n, k: Nat, b: BitVec(n), h: b.toNat() < Nat::pow(2, k)): b.band(BitVec::low_mask(k)) = b {
+    BitVec::toNat_inj(n, trans(BitVec::toNat_band_low_mask(n, k, b), b.toNat().mod_of_lt(Nat::pow(2, k), h)))
+}
+
+// A word shifted left by `k` has no bit under `2^k`, at a width of at least `k`.
+theorem BitVec::toNat_shift_left_band_low_mask(k, e: Nat, a: BitVec(e + k)): a.shift_left(k).band(BitVec::low_mask(k)).toNat() = 0 {
+    trans(BitVec::toNat_band_low_mask(e + k, k, a.shift_left(k)),
+        trans(Nat::cong(λ (v: Nat) => v.mod(Nat::pow(2, k)), BitVec::toNat_shift_left_mod(e + k, a, k)),
+            trans((a.toNat() * Nat::pow(2, k)).mod_pow_mod(2, k, e), a.toNat().mul_mod_self(Nat::pow(2, k)))))
+}
+
+// So under it the or adds.
+theorem BitVec::toNat_shift_left_bor(k, e: Nat, a, b: BitVec(e + k), h: b.toNat() < Nat::pow(2, k)):
+    a.shift_left(k).bor(b).toNat() = a.shift_left(k).toNat() + b.toNat()
+{
+    let s = a.shift_left(k);
+    let m = BitVec::low_mask(k, n := e + k);
+    let regroup: (s.band(b) = s.band(m).band(b)) =
+        trans(@cong(λ (w: BitVec(e + k)) => s.band(w), b, b.band(m), sym(BitVec::band_low_mask_of_lt(e + k, k, b, h))),
+            trans(@cong(λ (w: BitVec(e + k)) => s.band(w), b.band(m), m.band(b), BitVec::band_comm(e + k, b, m)),
+                sym(BitVec::band_assoc(e + k, s, m, b))));
+    let under: (s.band(m).band(b).toNat() <= s.band(m).toNat()) = BitVec::toNat_band_le_left(e + k, s.band(m), b);
+    let low: (s.band(m).toNat() = 0) = BitVec::toNat_shift_left_band_low_mask(k, e, a);
+    let r = @cong(λ (w: BitVec(e + k)) => w.toNat(), s.band(b), s.band(m).band(b), regroup);
+    let at_most: (s.band(b).toNat() <= 0) =
+        j(low, λ z _ => s.band(b).toNat() <= z, j(sym(r), λ z _ => z <= s.band(m).toNat(), under));
+    let none: (s.band(b).toNat() = 0) = Nat::le_antisym(s.band(b).toNat(), 0, at_most, Nat::nonneg(s.band(b).toNat()));
+    j(none, λ z _ => s.bor(b).toNat() + z = s.toNat() + b.toNat(), BitVec::toNat_bor_add_band(e + k, s, b))
+}
+
+// The same as `bv_omega` states it beside the word: either `b` reaches
+// `2^k` or the or adds, a disjunction `omega` splits only where it needs to.
+theorem BitVec::toNat_shift_left_bor_or(k, e: Nat, a, b: BitVec(e + k)):
+    Nat::pow(2, k) <= b.toNat() ∨ a.shift_left(k).bor(b).toNat() = a.shift_left(k).toNat() + b.toNat()
+{
+    match b.toNat().lt_or_ge(Nat::pow(2, k)) {
+        Inl(lt) => Inr(BitVec::toNat_shift_left_bor(k, e, a, b, lt)),
+        Inr(ge) => Inl(ge),
+    }
+}
