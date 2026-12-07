@@ -228,11 +228,10 @@ register def sint64_word_repr: WordReprEntry = WordReprEntry::of(SInt::i64_repr(
 // ---------------------------------------------------------------------------
 // Machine representations (docs/native/datarepr-design.md, value-parameter specs):
 // a signed integer of a fixed width is held by its bits, `abs` reading them
-// as signed. `runtime fn` (docs/native/runtime-fn-setups-design.md §16.13) finds
-// these through the registry and passes an `i64` in the 64-bit word a `u64`
-// takes, its operations read through their definitions on the word. Kept
-// until `runtime fn` reads the word representations above (Stage 2 of
-// docs/native/storage-representation-design.md).
+// as signed. Neither `owned fn` nor `runtime fn` reads these any more: both
+// hold an `i64` by `sint64_word_repr` above (Stage 2 of
+// docs/native/storage-representation-design.md). Kept, with the
+// `datarepr` machinery, until Stage 3 deletes it.
 datarepr I8 for SInt(8) { R := BitVec(8), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I16 for SInt(16) { R := BitVec(16), abs := BitVec::as_signed, mk SInt := λ b => b }
 datarepr I32 for SInt(32) { R := BitVec(32), abs := BitVec::as_signed, mk SInt := λ b => b }

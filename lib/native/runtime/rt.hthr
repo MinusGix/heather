@@ -762,7 +762,7 @@ fn Ty::flat_word(self f: Ty, ens: Nat → EnumInfo) → f.Flat(en := Ty::types(e
     }
 }
 
-// A record held in one word (a type at its `datarepr`'s word carrier,
+// A record held in one word (a type held by its word representation,
 // `SInt(64)` at `BitVec(64)`): built from the word, its first field is the
 // word and the rest are defaults; read back, the word is its first field.
 fn Ty::flats_word(fs: List<Ty>, x: BitVec(64), ens: Nat → EnumInfo) → Ty::Flats(fs, en := Ty::types(ens)) {
@@ -1419,7 +1419,7 @@ fn RecInfo::shape(ens: Nat → EnumInfo, fs: List<Ty>) → RecInfo(ens) {
         Ty::fitting_by_fits(fs, ens, Ty::check_enum_fields(fs, ens), refl))
 }
 
-// A type held in one 64-bit word by its `datarepr` (`SInt(64)` at
+// A type held in one 64-bit word by its word representation (`SInt(64)` at
 // `BitVec(64)`, docs/native/runtime-fn-setups-design.md §16.13): the spec type
 // `S`, built from the word by the repr's `abs` and read back by its `emb`,
 // with the round trip `emb(abs(x)) = x` (`refl` at a repr whose images
