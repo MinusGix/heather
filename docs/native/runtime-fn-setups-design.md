@@ -1443,6 +1443,23 @@ word (issues/runtime-repr-narrow-words.md). Sign extension and signed
 division have no `rt` op (issues/runtime-signed-extend-divide.md). Probes:
 `lib/_tests/native/runtime/runtime_sint_tests.hthr`.
 
+**Since Stage 2 of docs/native/storage-representation-design.md (2026-12):**
+the repr is a registered word representation, not a `datarepr`. The
+generators (`runtime`, `runtime::runtime`) take
+`words := registered(WordReprEntry)` from where the program is written, and
+the reflector's `Known::word_of` finds a type's entry the way `owned fn`
+does (`lib/std/machine/word_repr_find.hthr`: the carrier and the
+`WordRepr<T>(w)` at the type itself). A `ReprEntry`'s `abs` and `emb` are
+`WordRepr::value(T, w, r)` and `WordRepr::word(T, w, r)`, and the type's
+own operations are its carrier's namespace plus the global `from_bits`
+applies (`BitVec::as_signed`). `RecInfo::word_repr` still states the round
+trips by `refl`, so `rt_repr_entry` checks both directions definitionally
+and refuses a representation that round-trips only by its proof (a record
+packed by shifts, which `owned fn` holds). Nothing here asks `Repr` any more;
+`datarepr I8…I64` stays in `sint.hthr` until Stage 3 deletes the machinery.
+Probes: `lib/_tests/native/runtime/runtime_word_repr_tests.hthr` (a newtype
+with no `datarepr`, `SInt(64)`, the packed refusal).
+
 **Round 2 (same day): calls, and types the signature does not name.**
 
 - **The table is found as the walk meets it.** The first round read the

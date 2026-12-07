@@ -48,6 +48,17 @@ record WordRepr<T>(w: Nat) {
     roundtrip: (x: T) → from_bits(to_bits(x)) = x,
 }
 
+// The representation's functions and round trip as globals: what a
+// generator applies, a record's field being no global
+// (`owned fn`, `runtime fn`: docs/native/storage-representation-design.md §2.3).
+fn WordRepr::word<T>({w: Nat}, self r: WordRepr<T>(w), x: T) → BitVec(w) { r.to_bits(x) }
+fn WordRepr::value<T>({w: Nat}, self r: WordRepr<T>(w), b: BitVec(w)) → T { r.from_bits(b) }
+
+// A value is read back from its word: what a generator states of a type it
+// holds by the representation, beside the code that holds it.
+fn WordRepr::RoundTrips<T>({w: Nat}, self r: WordRepr<T>(w)) → Type { (x: T) → r.value(r.word(x)) = x }
+theorem WordRepr::round_trips<T>({w: Nat}, self r: WordRepr<T>(w)): r.RoundTrips() { r.roundtrip }
+
 // A representation that loses nothing: every word is a value's word. A
 // signed integer's is; a packed record with unused bits is not.
 fn WordRepr::Exact<T>({w: Nat}, self r: WordRepr<T>(w)) → Type { (b: BitVec(w)) → r.to_bits(r.from_bits(b)) = b }
@@ -100,7 +111,7 @@ theorem PackedRepr::decode_with_encode<T>({w: Nat}, self p: PackedRepr<T>(w), fa
     p.decode_with(fallback, p.encode(x), d) = x
 {
     match d {
-        Inl(ok) => p.roundtrip(x),
+        Inl(_) => p.roundtrip(x),
         Inr(no) => false_elim(no(p.encode_ok(x))),
     }
 }
