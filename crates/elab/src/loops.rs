@@ -988,7 +988,7 @@ impl<'a> Lift<'a> {
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
             name: step.clone(),
@@ -1243,7 +1243,7 @@ impl Lift<'_> {
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
             value: false,
@@ -1515,7 +1515,7 @@ impl Lift<'_> {
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
-            is_interface: false,
+            is_interface: false, is_spec: false,
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
@@ -1718,7 +1718,7 @@ impl Lift<'_> {
         let decl = |kind: DeclKind, name: &str, params: Vec<Param>, result: Ty, body: Expr| Decl {
             kind,
             is_meta: false,
-            is_interface: false,
+            is_interface: false, is_spec: false,
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
@@ -2154,7 +2154,7 @@ impl Lift<'_> {
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
-            is_interface: false,
+            is_interface: false, is_spec: false,
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
@@ -2244,7 +2244,7 @@ impl Lift<'_> {
                 self.parts.push(Part::Decl(Decl {
                     kind: DeclKind::Theorem,
                     is_meta: false,
-                    is_interface: false,
+                    is_interface: false, is_spec: false,
                     partial: None,
                     unfolding: Vec::new(),
                     is_evidence: false,
@@ -2288,7 +2288,7 @@ impl Lift<'_> {
                 self.parts.push(Part::Decl(Decl {
                     kind: DeclKind::Theorem,
                     is_meta: false,
-                    is_interface: false,
+                    is_interface: false, is_spec: false,
                     partial: None,
                     unfolding: Vec::new(),
                     is_evidence: false,
@@ -2912,7 +2912,7 @@ impl Lift<'_> {
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
-            is_interface: false,
+            is_interface: false, is_spec: false,
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
@@ -3254,7 +3254,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
-        is_interface: false, partial: None,
+        is_interface: false, is_spec: false, partial: None,
         value: false,
         elaborates: None,
         name: measure::unfold_name(&decl.name),

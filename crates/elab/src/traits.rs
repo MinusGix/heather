@@ -72,6 +72,10 @@ pub(crate) struct ClassInfo {
     /// the class's own fields. Used to phrase the collision diagnostic and to
     /// decide which ancestor an inherited field is filled from.
     pub owner: Vec<Option<String>>,
+    /// The fields written `spec` (docs/language/spec-functions-design.md
+    /// §2), this class's own and those its untagged parents flatten in. An
+    /// instance's block member filling one is a `spec fn`.
+    pub spec_fields: Vec<String>,
 }
 
 impl ClassInfo {
@@ -1802,6 +1806,7 @@ impl ClassesMut<'_> {
         // operation fibers without collapsing either structure.
         let mut fields: Vec<FieldDecl> = Vec::new();
         let mut owner: Vec<Option<String>> = Vec::new();
+        let mut spec_fields: Vec<String> = d.spec_fields.clone();
         let mut ancestors: Vec<ClassRef> = Vec::new();
         // `direct` runs parallel to `ancestors`: whether the entry is one of
         // this class's own written parents rather than something one of them
@@ -1985,6 +1990,11 @@ impl ClassesMut<'_> {
                 continue;
             }
             let pnames: Vec<String> = pinfo.fields.iter().map(|f| f.name.clone().unwrap_or_default()).collect();
+            for n in &pinfo.spec_fields {
+                if !spec_fields.contains(n) {
+                    spec_fields.push(n.clone());
+                }
+            }
             for (k, (f, o)) in pinfo.fields.iter().zip(pinfo.owner.iter()).enumerate() {
                 let from = o.clone().unwrap_or_else(|| pinfo.name.clone());
                 let name = f.name.clone().unwrap_or_default();
@@ -2107,6 +2117,7 @@ impl ClassesMut<'_> {
             fields,
             ancestors,
             owner,
+            spec_fields,
         };
         let key = qkey(self.names.module(), &d.name);
         DeltasMut(self).semantic_commit_class(key, info);
@@ -2909,6 +2920,7 @@ impl ClassesMut<'_> {
                     valparams,
                     extends,
                     fields: Vec::new(),
+                    spec_fields: Vec::new(),
                     span,
                 })?,
             }
@@ -3725,7 +3737,11 @@ impl ClassesMut<'_> {
                     kind: m.kind,
                     is_meta: m.is_meta,
                     is_evidence: m.is_evidence,
-                    is_interface: m.is_interface, partial: None,
+                    is_interface: m.is_interface,
+                    // A member filling a `spec` field is specification-only
+                    // whether or not it says so (docs/language/spec-functions-design.md §2).
+                    is_spec: m.is_spec || class.spec_fields.contains(&m.name),
+                    partial: None,
                     value: m.value,
                     elaborates: m.elaborates.clone(),
                     name: full,
@@ -4742,7 +4758,7 @@ impl ClassesMut<'_> {
             kind,
             is_meta: false,
             is_evidence: false,
-            is_interface: false, partial: None,
+            is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
             name: name.to_string(),
