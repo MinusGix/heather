@@ -1959,8 +1959,8 @@ theorem Format::nearest_even_same(self F: Format, x: Rat, f, g: Finite(F), hf: F
                 Inr(eg) => match s {
                     Inl(e) => conv(e),
                     Inr(r) => match r {
-                        Inl(c) => false_elim(pa(c.right.left)(ef)(eg)),
-                        Inr(c) => false_elim(pb(c.right.left)(ef)(eg)),
+                        Inl(c) => false_elim(pa(c.right.left, ef, eg)),
+                        Inr(c) => false_elim(pb(c.right.left, ef, eg)),
                     },
                 },
             },
