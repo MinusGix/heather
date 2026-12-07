@@ -355,10 +355,11 @@ theorem c_max_refines<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin:
 "#;
 
 /// The negative control's claim at its arguments: the object called with
-/// `a` in RDI and `b` in RSI meets `max_spec`. `bv_decide` declines it (the
-/// CMOVBE's ZF is read bit by bit, past its blasting budget), and the
-/// refusal names a counterexample `counterexample.rs` found by evaluating
-/// small values, confirmed in the kernel's evaluator.
+/// `a` in RDI and `b` in RSI meets `max_spec`. `bv_decide` refutes it
+/// itself (split on the CMP's carry, the CMOVBE's ZF read with its helper
+/// calls shared), naming its model, and the refusal also names a
+/// counterexample `counterexample.rs` found by evaluating small values,
+/// confirmed in the kernel's evaluator.
 const AT_ARGS: &str = "
 fn c_max_at(a, b: u64) → u64 { read_gpr(Rax, c_max_popped(c_max_regs(write_gpr(Rdi, a, write_gpr(Rsi, b, zero_gprs()))))) }
 ";
@@ -370,6 +371,14 @@ theorem c_max_meets_spec_at(a, b: u64): c_max_at(a, b) = max_spec(a, b) { by bv_
 /// and the next line, `the goal is false there: LHS `…` = l, RHS `…` = r`,
 /// the object's answer and the specification's there.
 struct Witness { a: u64, b: u64, object: u64, spec: u64 }
+
+/// `bv_decide`'s own model, as it names one: `the claim is false at b = …,
+/// a = …`.
+fn blasted_counterexample(said: &str) -> Option<(u64, u64)> {
+    let named = said.lines().find_map(|l| l.split_once("bv_decide: the claim is false at ").map(|(_, r)| r))?;
+    let value = |name: &str| named.split(", ").find_map(|kv| kv.strip_prefix(name)?.strip_prefix(" = ")?.parse().ok());
+    Some((value("a")?, value("b")?))
+}
 
 fn counterexample(said: &str) -> Option<Witness> {
     let lines: Vec<&str> = said.lines().map(str::trim).collect();
@@ -427,8 +436,9 @@ fn lift_obj_mode1_meets_the_owned_fn() {
 
     // The negative control: `a < b ? a : b` lifts (a CMOVBE where GCC's
     // `max_u64` has CMOVAE) but does not meet the specification, so nothing
-    // after it is proved; the refusal at its arguments names a
-    // counterexample, found, not written here, and the theorem built from it
+    // after it is proved; the refusal at its arguments names two
+    // counterexamples, found, not written here (`bv_decide`'s model and
+    // `counterexample.rs`'s small values), and the theorem built from each
     // that the claim is false checks.
     let buggy = compiled(&dir, "buggy", BUGGY_C, BUGGY_S);
     let module = mode1_module(&dir, &buggy, "c_max_buggy.hthr", &[MODE1, AT_ARGS, CLAIM_AT_ARGS]);
@@ -436,12 +446,24 @@ fn lift_obj_mode1_meets_the_owned_fn() {
     let out = check_in(&MODE1_PATHS, &[&module]);
     let said = text(&out);
     assert!(!out.status.success() && said.contains("`by bv_decide(…)`: the tactic failed"), "{said}");
-    assert!(!said.contains("the claim is false at") && !said.contains("cannot read"), "{said}");
+    // The claim over a whole register file is not refuted outright: its
+    // registers are words read whole, whose values the model may not tie.
+    // Deciding that (a split on the CMP's carry, each case read past the
+    // blasting budget) stays inside the tactic's request budget.
+    assert!(said.contains("if those values are possible together") && !said.contains("requests without finishing"), "{said}");
+    assert!(!said.contains("cannot read"), "{said}");
     let w = counterexample(&said).unwrap_or_else(|| panic!("no counterexample named: {said}"));
     assert!(w.a != w.b && w.object != w.spec, "{said}");
-    let module = mode1_module(&dir, &buggy, "c_max_refuted.hthr", &[&refuted(&w)]);
-    let out = check_in(&MODE1_PATHS, &[&module]);
-    assert!(out.status.success(), "the counterexample a = {}, b = {} does not refute the claim: {}", w.a, w.b, text(&out));
+    // `bv_decide`'s model, with the answers the object (the minimum) and
+    // the specification (the maximum) give there: the kernel computes both.
+    let (a, b) = blasted_counterexample(&said).unwrap_or_else(|| panic!("bv_decide named no counterexample: {said}"));
+    assert!(a != b, "{said}");
+    let blasted = Witness { a, b, object: a.min(b), spec: a.max(b) };
+    for (out_name, w) in [("c_max_refuted.hthr", &w), ("c_max_refuted_blasted.hthr", &blasted)] {
+        let module = mode1_module(&dir, &buggy, out_name, &[&refuted(w)]);
+        let out = check_in(&MODE1_PATHS, &[&module]);
+        assert!(out.status.success(), "the counterexample a = {}, b = {} does not refute the claim: {}", w.a, w.b, text(&out));
+    }
     // The answers are the kernel's, not the report's: swapped, they are refused.
     let swapped = Witness { object: w.spec, spec: w.object, ..w };
     let module = mode1_module(&dir, &buggy, "c_max_not_refuted.hthr", &[&refuted(&swapped)]);
