@@ -285,13 +285,22 @@ fn unicode_spelling_is_a_stdlib_profile_not_a_language_rule() {
 #[test]
 fn consecutive_direct_calls_prefer_one_argument_list() {
     let mut e = Elaborator::with_prelude().expect("prelude");
-    let src = "fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }";
-    assert!(e.check_source(src).is_empty());
+    let src = "
+        record Foo { x: Nat }
+        fn Foo::bar(a: Nat, b: Nat, c: Nat) → Nat { a }
+        fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }
+        fn qualified_pair() → Nat → Nat { Foo::bar(0)(1) }
+        fn qualified_triple() → Nat { Foo::bar(0)(1)(2) }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
     let ws = e.take_warnings();
-    assert_eq!(ws.len(), 1, "{ws:?}");
-    assert_eq!(ws[0].lint, Lint::NestedCall);
-    assert_eq!(ws[0].lint.name(), "nested-call");
-    assert!(ws[0].msg.contains("`f(a, b)`"));
+    assert_eq!(ws.len(), 3, "{ws:?}");
+    for w in &ws {
+        assert_eq!(w.lint, Lint::NestedCall);
+        assert_eq!(w.lint.name(), "nested-call");
+        assert!(w.msg.contains("`f(a, b)`"));
+    }
 }
 
 #[test]

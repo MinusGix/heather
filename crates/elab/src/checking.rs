@@ -1507,6 +1507,27 @@ impl Checking<'_> {
             {
                 Rewrites(self).elab_rewrite(cx, args, named, expected, lvl, e.span)
             }
+            // `sym(h)` at a non-identity relation goal `R(a, b)` checks `h`
+            // at `R(b, a)` and applies `Symmetric`'s `rel_sym`.
+            ExprKind::App {
+                head,
+                args,
+                named,
+                explicit: false,
+                goal_oriented: false,
+            } if matches!(&head.kind, ExprKind::Var(name) if self.is_prelude_sym(cx, name))
+                && args.len() == 1
+                && named.is_empty()
+                && self.names.has_module("relation_props")
+                && self.names.has_module("algebra_rel")
+                && let Some(flipped) = crate::rewrite::Relations(self).flipped_goal(cx, expected, e.span) =>
+            {
+                let inner = self.elab_check(cx, &args[0], &flipped, lvl)?;
+                let (proof, _, _) = crate::rewrite::Relations(self)
+                    .sym_proof(cx, &inner, &flipped, e.span)?
+                    .expect("flipped goal is a non-identity relation");
+                Ok(proof)
+            }
             // `simp_only(r₁, …, rₙ)` normalises the goal by a list of laws and
             // closes it; `simp_show` reports the result (docs/tactics/simp-design.md).
             ExprKind::App {

@@ -72,11 +72,21 @@ fn string_eq_dec(s, t: String) → s = t ∨ ¬(s = t) {
     }
 }
 
-instance(s, t: String) Decide<s = t> { dec := string_eq_dec(s, t), bit := or_bit(string_eq_dec(s, t)), reflects := or_bit_reflects(string_eq_dec(s, t)) }
+fn string_eq_bit(s, t: String) → Bool { s.chars.list_eq_bit(t.chars) }
+
+theorem string_eq_bit_reflects(s, t: String): Reflects(s = t, string_eq_bit(s, t)) {
+    let r = s.chars.list_eq_bit_reflects(t.chars);
+    And(
+        λ e => chars_injective(s, t, r.left(e)),
+        λ e h => r.right(e)(cong_chars(s, t, h)),
+    )
+}
+
+instance(s, t: String) Decide<s = t> { dec := string_eq_dec(s, t), bit := string_eq_bit(s, t), reflects := string_eq_bit_reflects(s, t) }
 
 // The carrier-level form, as `char`'s `DecEq<Char>`: what a generic decider
 // (`List<String>`) or a derived equality's `String` field reads.
-instance DecEq<String> { eq_dec := string_eq_dec }
+instance DecEq<String> { eq_dec := string_eq_dec, eq_bit := string_eq_bit, eq_reflects := string_eq_bit_reflects }
 
 // ---------------------------------------------------------------------------
 // The literal class, `char`'s `CharLiteral` at the sequence level: at any

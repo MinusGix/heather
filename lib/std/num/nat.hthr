@@ -920,8 +920,12 @@ theorem Nat::equation_self(self n: Nat): n.equation(n) = Inl(refl) {
 instance(n, m: Nat) Decide<n = m> { dec := Nat::eq_dec(n, m), bit := n.same(m), reflects := And(n.same_sound(m), λ h => n.ne_of_same(m, h)) }
 
 // The same decision as a property of the carrier, which is what a polymorphic
-// container's decider requires of its element type (`logic::DecEq`).
-instance DecEq<Nat> { eq_dec := Nat::eq_dec }
+// container's decider requires of its element type (`bool::DecEq`).
+instance DecEq<Nat> {
+    eq_dec := Nat::eq_dec,
+    eq_bit := Nat::same,
+    eq_reflects := λ n m => And(n.same_sound(m), λ h => n.ne_of_same(m, h)),
+}
 
 // ---------------------------------------------------------------------------
 // The bridge to addition — route (c) of docs/library/nat-order-design.md §1, proved
@@ -1857,6 +1861,8 @@ evidence theorem Nat::add_pos_r({a, b: Nat}, pb: 0 < b := infer): 0 < a + b {
 // denominator's positivity with no argument.
 evidence theorem Nat::pow_pos({a, n: Nat}, pa: 0 < a := infer): 0 < a.pow(n) { a.one_le_pow(n, pa) }
 
+theorem Nat::pow_two_pos(k: Nat): 0 < Nat::pow(2, k) { Nat::pow_pos(a := 2, n := k) }
+
 // Powers, and the power-of-two fact words truncate by, under congruence
 // modulo a divisor (`add_mod` and the rest, above).
 theorem Nat::pow_mod(self a: Nat, d: Pos<Nat>, k: Nat): a.mod(d).pow(k).mod(d) = a.pow(k).mod(d) {
@@ -1967,6 +1973,10 @@ theorem Nat::le_succ_half_add(self n: Nat): n <= n.half() + n.half() + 1 {
 }
 
 theorem Nat::mul_two(self n: Nat): n * 2 = n + n { Nat::cong(λ (w: Nat) => w + n, n.add_left_zero()) }
+
+theorem Nat::pow_two_succ_add(k: Nat): Nat::pow(2, k + 1) = Nat::pow(2, k) + Nat::pow(2, k) {
+    Nat::pow(2, k).mul_two()
+}
 
 theorem Nat::mul_twice(self a, b: Nat): a * b.twice() = (a * b).twice() {
     trans(Nat::cong(λ (w: Nat) => a * w, b.twice_add_self()), trans(a.mul_add_distr(b, b), sym((a * b).twice_add_self())))

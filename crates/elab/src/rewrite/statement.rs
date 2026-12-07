@@ -31,7 +31,7 @@ use heather_kernel::rc::Rc;
 use heather_kernel::term::{Term, Type};
 use heather_syntax::{Item, Span, parse_file};
 
-use super::{Miss, Premise, Rewrites, instantiate, same_key};
+use super::{Miss, Premise, Rewrites, instantiate};
 use crate::inductive::Inductives;
 use crate::{Alias, Cx, ElabError, Elaborator, R, TyVar};
 
@@ -544,7 +544,7 @@ impl Walk<'_, '_, '_> {
                 return true;
             }
             return match (crate::code::code_of(left), crate::code::code_of(ty)) {
-                (Some(l), Some(t)) => same_key(&l, &t, 0) && self.e.conv_types(&self.cx, left, ty, lvl),
+                (Some(l), Some(t)) => Rewrites(self.e).same_key(&l, &t, 0) && self.e.conv_types(&self.cx, left, ty, lvl),
                 _ => false,
             };
         }
@@ -595,7 +595,7 @@ impl Walk<'_, '_, '_> {
         }
         let (Some(p), Some(t)) = (crate::code::code_of(pat), crate::code::code_of(ty)) else { return false };
         let t = crate::goal_combinators::beta_below(&t);
-        if !variable && !same_key(&p, &t, k) {
+        if !variable && !rw.same_key(&p, &t, k) {
             return false;
         }
         rw.match_spine(&self.cx, &p, &Rc::new(t), k, binds, deferred)
@@ -627,7 +627,7 @@ impl Walk<'_, '_, '_> {
         let Some(Item::Decl(d)) = file.items.pop() else { return false };
         let Ok((written, _)) = self.e.generated_scope(|e| e.elab_ty(&self.cx, &d.params[0].ty)) else { return false };
         match (crate::code::code_of(&written), crate::code::code_of(ty)) {
-            (Some(w), Some(t)) => same_key(&w, &t, 0),
+            (Some(w), Some(t)) => Rewrites(self.e).same_key(&w, &t, 0),
             _ => false,
         }
     }

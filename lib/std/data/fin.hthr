@@ -5,6 +5,7 @@
 // (docs/language/surface-fin-indexing-design.md §1.2); every recursion here is on `n`.
 
 import logic;
+import bool;
 import nat;
 import list;
 
@@ -78,7 +79,43 @@ fn Fin::eq_dec(n: Nat) → (a, b: Fin(n)) → a = b ∨ ¬(a = b) {
     }
 }
 
-instance(n: Nat) DecEq<Fin(n)> { eq_dec := Fin::eq_dec(n) }
+fn Fin::eq_bit(n: Nat) → Fin(n) → Fin(n) → Bool {
+    match n {
+        Zero => λ a _ => match a {},
+        Succ(k) => λ a b => match a {
+            FZ => match b { FZ => True, FS(_) => False },
+            FS(i) => match b { FZ => False, FS(j) => Fin::eq_bit(k, i, j) },
+        },
+    }
+}
+
+theorem Fin::eq_bit_reflects(n: Nat): (a, b: Fin(n)) → Reflects(a = b, Fin::eq_bit(n, a, b)) {
+    match n {
+        Zero => λ a _ => match a {},
+        Succ(k) => λ a b => match a {
+            FZ => match b {
+                FZ => And(λ _ => refl, λ (no: True = False) => absurd(no)),
+                FS(j) => And(λ (no: False = True) => absurd(no), λ _ => Fin::zero_ne_succ(j)),
+            },
+            FS(i) => match b {
+                FZ => And(λ (no: False = True) => absurd(no), λ _ e => Fin::zero_ne_succ(i, sym(e))),
+                FS(j) => {
+                    let r = Fin::eq_bit_reflects(k, i, j);
+                    And(
+                        λ e => cong_fn(λ (x: Fin(k)) => Fin::succ(x), r.left(e)),
+                        λ e eq => r.right(e)(Fin::succ_inj(i, j, eq)),
+                    )
+                },
+            },
+        },
+    }
+}
+
+instance(n: Nat) DecEq<Fin(n)> {
+    eq_dec := Fin::eq_dec(n),
+    eq_bit := Fin::eq_bit(n),
+    eq_reflects := Fin::eq_bit_reflects(n),
+}
 
 // An index as the number it is.
 fn Fin::to_nat(n: Nat) → Fin(n) → Nat {
@@ -88,9 +125,62 @@ fn Fin::to_nat(n: Nat) → Fin(n) → Nat {
     }
 }
 
+fn Fin::val({n: Nat}, self i: Fin(n)) → Nat { Fin::to_nat(n, i) }
+
 theorem Fin::to_nat_lt(n: Nat): (i: Fin(n)) → Fin::to_nat(n, i) < n {
     match n {
         Zero => λ i => match i {},
         Succ(k) => λ i => match i { FZ => trivial, FS(j) => Fin::to_nat_lt(k, j) },
     }
 }
+
+fn Fin::of_nat(n: Nat) → (k: Nat) → k < n → Fin(n) {
+    match n {
+        Zero => λ _ lt => false_elim(lt),
+        Succ(m) => λ k => match k {
+            Zero => λ _ => FZ,
+            Succ(j) => λ lt => FS(Fin::of_nat(m, j, lt)),
+        },
+    }
+}
+
+theorem Fin::to_nat_of_nat(n: Nat): (k: Nat) → (lt: k < n) → Fin::to_nat(n, Fin::of_nat(n, k, lt)) = k {
+    match n {
+        Zero => λ _ lt => false_elim(lt),
+        Succ(m) => λ k => match k {
+            Zero => λ _ => refl,
+            Succ(j) => λ lt => cong_fn(λ (t: Nat) => t + 1, Fin::to_nat_of_nat(m, j, lt)),
+        },
+    }
+}
+
+theorem Fin::to_nat_inj(n: Nat): (a, b: Fin(n)) → Fin::to_nat(n, a) = Fin::to_nat(n, b) → a = b {
+    match n {
+        Zero => λ a _ _ => match a {},
+        Succ(m) => λ a b => match a {
+            FZ => match b {
+                FZ => λ _ => refl,
+                FS(_) => λ eq => absurd(eq),
+            },
+            FS(i) => match b {
+                FZ => λ eq => absurd(eq),
+                FS(j) => λ eq => cong_fn(λ (x: Fin(m)) => Fin::succ(x),
+                    Fin::to_nat_inj(m, i, j, Nat::succ_inj(Fin::to_nat(m, i), Fin::to_nat(m, j), eq))),
+            },
+        },
+    }
+}
+
+fn Fin::Le({n: Nat}, self a, b: Fin(n)) → Type { Fin::to_nat(n, a) <= Fin::to_nat(n, b) }
+
+fn Fin::le_bit({n: Nat}, self a, b: Fin(n)) → Bool { Fin::to_nat(n, a).leb(Fin::to_nat(n, b)) }
+
+theorem Fin::le_reflects(n: Nat, a, b: Fin(n)): Reflects(Fin::Le(a, b), Fin::le_bit(a, b)) {
+    Nat::leb_reflects(Fin::to_nat(n, a), Fin::to_nat(n, b))
+}
+
+fn Fin::le_dec({n: Nat}, self a, b: Fin(n)) → Fin::Le(a, b) ∨ ¬Fin::Le(a, b) {
+    dec_of_reflects(Fin::le_bit(a, b), Fin::le_reflects(n, a, b))
+}
+
+designation <= at Fin(n) := Fin::Le

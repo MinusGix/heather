@@ -3540,6 +3540,7 @@ impl Elaborator {
         let use_site = USE_SITE.get_or_init(|| std::sync::Arc::from("#use-site"));
         fcx.names = fcx.names.all_named(use_site);
         fcx.aliases.clear();
+        fcx.record_fields.clear();
         let depth = cx.names.len();
         fcx.tyvars = ind
             .params
@@ -3651,7 +3652,11 @@ impl Inductives<'_> {
                 if let Some(default) = &ctor.defaults[k] {
                     Defaults(self).check_default_at_declaration(&fcx.hygienic(), &ind.name, &fname, default, &fty, &flvl)?;
                 }
+                let pos = fcx.names.len();
                 fcx.push(fname.clone(), fty.clone(), flvl);
+                if ind.is_record && name.is_some() {
+                    fcx.record_fields.push((fname.clone(), pos));
+                }
                 if let Type::Ty(level) = fty {
                     fcx.tyvars.push(TyVar {
                         name: fname,
@@ -3721,7 +3726,11 @@ impl Inductives<'_> {
             let (t, l) = self.elab_ty(&fcx, ty)?;
             entries.push((t.clone(), l.clone()));
             let fname = name.clone().unwrap_or_else(|| "#field".into());
+            let pos = fcx.names.len();
             fcx.push(fname.clone(), t.clone(), l);
+            if ind.is_record && name.is_some() {
+                fcx.record_fields.push((fname.clone(), pos));
+            }
             // A field *at a universe* — `record Mon { carrier: Type, unit:
             // carrier, … }` — is a type name for the fields after it, by the
             // same rule as a `Type`-valued parameter: a type name is any

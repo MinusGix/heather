@@ -56,7 +56,7 @@ theorem c_not_mem(): ¬Mem(7, [1, 2]) {
     }
 }
 
-// Decidable equality, the generic one: `logic::DecEq<A>` is the premise and
+// Decidable equality, the generic one: `bool::DecEq<A>` is the premise and
 // `list_eq_dec` the decision, so a list decides exactly when its element type
 // does. A literal and a neutral list, and a checking position.
 fn other() → List<Nat> { [1, 2, 4] }

@@ -32,6 +32,9 @@ theorem Option::unwrap_or_some<A>(self o: Option<A>, v, d: A, eq: o = Some(v)): 
     j(sym(eq), λ x _ => x.unwrap_or(d) = v, refl)
 }
 
+theorem Option::unwrap_or_of_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
+theorem Option::unwrap_or_of_none<A>(d: A): (None).unwrap_or(d) = d { refl }
+
 // Whether an option holds a value (Rust's `is_some`/`is_none`), and whether
 // it holds one that `f` accepts (`is_some_and`).
 fn Option::is_some<A>(self o: Option<A>) → Bool {

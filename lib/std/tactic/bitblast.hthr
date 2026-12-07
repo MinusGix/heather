@@ -299,7 +299,7 @@ theorem tseitin_holds(env: Nat → Nat → Bool, gs: List<Gate>, v: Nat → Bool
         Cons(g, rest) => {
             let m = values(env, rest);
             let x = rest.len();
-            let below: ((y: Nat) → y < x → v(y) = node_of(m, y)) = λ y lt => trans(agree(y, omega), node_of_set_other(m, x, gate_value(env, m, x, g), y, λ same => Nat::ne_of_lt(y, x, lt)(sym(same))));
+            let below: ((y: Nat) → y < x → v(y) = node_of(m, y)) = λ y lt => trans(agree(y, omega), node_of_set_other(m, x, gate_value(env, m, x, g), y, λ same => Nat::ne_of_lt(y, x, lt, sym(same))));
             let at: (v(x) = gate_value(env, m, x, g)) = trans(agree(x, omega), node_of_set_same(m, x, gate_value(env, m, x, g)));
             let here = gate_clauses_hold(env, m, x, v, below, g, at);
             trans(all_hold_append(gate_clauses(x, g), tseitin(rest, x), v), Bool::and_true_of(all_hold(gate_clauses(x, g), v), all_hold(tseitin(rest, x), v), here, tseitin_holds(env, rest, v, below)))
@@ -373,7 +373,7 @@ theorem Circ::grows_value(self c, d: Circ, g: c.Grows(d), l: Lit, valid: l.node(
 theorem Circ::push_grows(self c: Circ, good: c.Good(), g: Gate): c.Grows(c.push(g).fst) {
     let len: (c.gates.len() = c.size) = sym(good.left);
     let keeps: ((env: Nat → Nat → Bool) → (y: Nat) → y < c.size → c.push(g).fst.at(env)(y) = c.at(env)(y)) =
-        λ env y lt => node_of_set_other(values(env, c.gates), c.gates.len(), gate_value(env, values(env, c.gates), c.gates.len(), g), y, λ same => Nat::lt_irrefl(y)(j(sym(trans(sym(same), len)), λ z _ => y < z, lt)));
+        λ env y lt => node_of_set_other(values(env, c.gates), c.gates.len(), gate_value(env, values(env, c.gates), c.gates.len(), g), y, λ same => Nat::lt_irrefl(y, j(sym(trans(sym(same), len)), λ z _ => y < z, lt)));
     ⟨⟨Nat::cong_succ(good.left), ⟨trivial, λ env => trans(keeps(env, 0, good.right.left), good.right.right(env))⟩⟩,
         ⟨Nat::le_succ_r(c.size, c.size, Nat::le_refl(c.size)), keeps⟩⟩
 }
@@ -759,7 +759,7 @@ theorem input_lit_with_value(inside: Bool, k: Nat, v: Nat → Bool, z: v(0) = Fa
     }
 }
 
-theorem input_lit_value(K, k: Nat, v: Nat → Bool, z: v(0) = False): input_lit(K, k).value(v) = input_env(K, v)(k) {
+theorem input_lit_value(K, k: Nat, v: Nat → Bool, z: v(0) = False): input_lit(K, k).value(v) = input_env(K, v, k) {
     input_lit_with_value(Succ(k).leb(K), k, v, z)
 }
 
@@ -1559,7 +1559,7 @@ theorem Circ::sub_ok(n: Nat): Circ::Word2Ok(λ c xs ys => c.subtractor(xs, ys), 
 theorem Circ::neg_ok(n: Nat): Circ::WordOk(λ c xs => c.subtractor(word_repeat(Pos(0)), xs), λ a => a.neg(), m := n, n := n) {
     λ c good xs vx => Circ::makes_word_eq(n, c, c.subtractor(word_repeat(Pos(0)), xs),
         λ v => word_value(word_repeat(Pos(0), n := n), v).sub(word_value(xs, v)), λ v => word_value(xs, v).neg(),
-        Circ::sub_ok(n)(c, good, word_repeat(Pos(0)), xs, word_repeat_valid(n, Pos(0), c.size, good.right.left), vx),
+        Circ::sub_ok(n, c, good, word_repeat(Pos(0)), xs, word_repeat_valid(n, Pos(0), c.size, good.right.left), vx),
         λ v z => cong_fn(λ (x: BitVec(n)) => x.sub(word_value(xs, v)), word_zero_value(n, v, z)))
 }
 
@@ -1576,7 +1576,7 @@ fn Circ::signed_less({n: Nat}, self c: Circ, xs, ys: [Lit; n]) → Pair<Circ, Li
 theorem Circ::slt_ok(n: Nat): Circ::Lit2Ok(λ c xs ys => c.signed_less(xs, ys), λ a b => a.signed_lt_bit(b), m1 := n, m2 := n) {
     λ c good xs ys vx vy => {
         let r1 = c.subtractor(xs, ys);
-        let p1 = Circ::sub_ok(n)(c, good, xs, ys, vx, vy);
+        let p1 = Circ::sub_ok(n, c, good, xs, ys, vx, vy);
         let sa = word_at(xs, n.pred());
         let sb = word_at(ys, n.pred());
         let sd = word_at(r1.snd, n.pred());
@@ -2018,7 +2018,7 @@ theorem BVPred::blast_ok(self p: BVPred, K: Nat): Circ::BlastsLit(K, p.blast(K),
         PSlt(n, a, b) => Circ::lit2_blasts(n, n, K, a.blast(K, n), b.blast(K, n), λ v => a.eval(n, input_env(K, v)), λ v => b.eval(n, input_env(K, v)), a.blast_ok(K, n), b.blast_ok(K, n),
             λ c xs ys => c.signed_less(xs, ys), λ x y => x.signed_lt_bit(y), Circ::slt_ok(n)),
         PBit(n, a, k) => Circ::bit_blasts(n, K, a.blast(K, n), λ v => a.eval(n, input_env(K, v)), a.blast_ok(K, n), k),
-        PVar(o) => Circ::pure_lit_blasts(K, input_lit(K, o), λ v => input_env(K, v)(o), λ size kin => input_lit_valid(K, o, size, kin), λ v z => input_lit_value(K, o, v, z)),
+        PVar(o) => Circ::pure_lit_blasts(K, input_lit(K, o), λ v => input_env(K, v, o), λ size kin => input_lit_valid(K, o, size, kin), λ v z => input_lit_value(K, o, v, z)),
         PXor(q, r) => Circ::lit_blasts(K, q.blast(K), r.blast(K), λ v => q.eval(input_env(K, v)), λ v => r.eval(input_env(K, v)), q.blast_ok(K), r.blast_ok(K),
             λ c x y => c.xor(x, y), λ x y => x.xor(y), Circ::xor_ok()),
         PNatLe(m, a, n, b) => Circ::blasts_lit_eq(K, λ c => Circ::negated(Circ::ult_then(BFrom(b, n, 0).blast(K, m + n)(c), BFrom(a, m, 0).blast(K, m + n))),
@@ -2155,7 +2155,7 @@ theorem BVPred::unsat_sound(self p: BVPred, K: Nat, unsat: (v: Nat → Bool) →
     let v = r.fst.at(env);
     let out: (r.snd.value(v) = True) = circuit_unsat(env, r.fst.gates, r.snd, unsat);
     let meaning: (r.snd.value(v) = p.eval(input_env(K, v))) = m.right.right(r.fst, r.fst.grows_refl(m.left.left), env);
-    let same: ((k: Nat) → input_env(K, v)(k) = Succ(k).leb(K) && bits(k)) = λ k => Bool::and_cong_when(Succ(k).leb(K), λ e => {
+    let same: ((k: Nat) → input_env(K, v, k) = Succ(k).leb(K) && bits(k)) = λ k => Bool::and_cong_when(Succ(k).leb(K), λ e => {
         let le: (Succ(k) <= K) = Nat::le_of_leb(Succ(k), K, e);
         let lt: (Succ(k) < c0.size) = omega(le, ig.right.left);
         trans(m.left.right.right(env, Succ(k), lt), ig.right.right(env, k, le))
@@ -2200,17 +2200,17 @@ fn BitVec::pick_bit({n: Nat}, first: Bool, x, y: BitVec(n), k: Nat) → Bool {
 // Two words of width `n`, `x` at offset 0 and `y` at offset `n`.
 fn BitVec::pair_bits({n: Nat}, x, y: BitVec(n)) → Nat → Bool { λ k => BitVec::pick_bit((k + 1).leb(n), x, y, k) }
 
-theorem BitVec::pair_window_low(n: Nat, x, y: BitVec(n)): window(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y)(k), 0, n, n := n) = x {
-    window_of(n, λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y)(k), 0, x, λ i lt => {
+theorem BitVec::pair_window_low(n: Nat, x, y: BitVec(n)): window(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y, k), 0, n, n := n) = x {
+    window_of(n, λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y, k), 0, x, λ i lt => {
         let at: (0 + i = i) = omega;
         let both: (Succ(i) <= n + n) = omega(lt);
-        trans(cong_fn(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y)(k), at),
+        trans(cong_fn(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y, k), at),
             Bool::and_cong(Nat::leb_true(Succ(i), n + n, both), cong_fn(λ (t: Bool) => BitVec::pick_bit(t, x, y, i), Nat::leb_true(Succ(i), n, lt))))
     })
 }
 
-theorem BitVec::pair_window_high(n: Nat, x, y: BitVec(n)): window(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y)(k), n, n, n := n) = y {
-    window_of(n, λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y)(k), n, y, λ i lt => {
+theorem BitVec::pair_window_high(n: Nat, x, y: BitVec(n)): window(λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y, k), n, n, n := n) = y {
+    window_of(n, λ k => Succ(k).leb(n + n) && BitVec::pair_bits(x, y, k), n, y, λ i lt => {
         let both: (Succ(n + i) <= n + n) = omega(lt);
         let past: (n < Succ(n + i)) = omega;
         let back: ((n + i) - n = i) = omega;
@@ -2252,9 +2252,9 @@ theorem window_agree(n: Nat, b1, b2: Nat → Bool, o: Nat, same: (i: Nat) → i 
 }
 
 theorem window_lay_here(K, w: Nat, x: BitVec(w), o: Nat, rest: Nat → Bool, fits: (o + w).leb(K) = True):
-    window(λ k => (k + 1).leb(K) && lay_word(x, o, rest)(k), o, w, n := w) = x {
+    window(λ k => (k + 1).leb(K) && lay_word(x, o, rest, k), o, w, n := w) = x {
     let room = Nat::le_of_leb(o + w, K, fits);
-    window_of(w, λ k => (k + 1).leb(K) && lay_word(x, o, rest)(k), o, x, λ i lt => {
+    window_of(w, λ k => (k + 1).leb(K) && lay_word(x, o, rest, k), o, x, λ i lt => {
         let in_k = Nat::leb_true(o + i + 1, K, omega(lt, room));
         let from = Nat::leb_true(o, o + i, omega);
         let below = Nat::leb_true(o + i + 1, o + w, omega(lt));
@@ -2266,9 +2266,9 @@ theorem window_lay_here(K, w: Nat, x: BitVec(w), o: Nat, rest: Nat → Bool, fit
 }
 
 theorem window_lay_past(K, w: Nat, x: BitVec(w), o: Nat, rest: Nat → Bool, w2, o2: Nat, past: (o + w).leb(o2) = True):
-    window(λ k => (k + 1).leb(K) && lay_word(x, o, rest)(k), o2, w2, n := w2) = window(λ k => (k + 1).leb(K) && rest(k), o2, w2, n := w2) {
+    window(λ k => (k + 1).leb(K) && lay_word(x, o, rest, k), o2, w2, n := w2) = window(λ k => (k + 1).leb(K) && rest(k), o2, w2, n := w2) {
     let before = Nat::le_of_leb(o + w, o2, past);
-    window_agree(w2, λ k => (k + 1).leb(K) && lay_word(x, o, rest)(k), λ k => (k + 1).leb(K) && rest(k), o2, λ i lt => {
+    window_agree(w2, λ k => (k + 1).leb(K) && lay_word(x, o, rest, k), λ k => (k + 1).leb(K) && rest(k), o2, λ i lt => {
         let above = Nat::leb_false(o2 + i + 1, o + w, omega(before));
         let skipped = trans(cong_fn(λ (t: Bool) => BitVec::choose_bit(o.leb(o2 + i) && t, x.bit_at((o2 + i) - o), rest(o2 + i)), above),
             cong_fn(λ (t: Bool) => BitVec::choose_bit(t, x.bit_at((o2 + i) - o), rest(o2 + i)), Bool::and_false_r(o.leb(o2 + i))));
@@ -2370,7 +2370,7 @@ theorem layout_nle_hyp(n: Nat, a2, b2, a, b: BitVec(n), ea: a2 = a, eb: b2 = b, 
     }
 }
 theorem layout_nat_nle_hyp(a2, b2, a, b: Nat, ea: a2 = a, eb: b2 = b, h: ¬(a <= b)): Succ(b2).leb(a2) = True {
-    layout_nat_lt_hyp(b2, a2, b, a, eb, ea, Nat::lt_of_not_le(b)(a, h))
+    layout_nat_lt_hyp(b2, a2, b, a, eb, ea, Nat::lt_of_not_le(b, a, h))
 }
 theorem layout_nat_nlt_hyp(a2, b2, a, b: Nat, ea: a2 = a, eb: b2 = b, h: ¬(a < b)): b2.leb(a2) = True {
     layout_nat_le_hyp(b2, a2, b, a, eb, ea, a.le_of_not_lt(b, h))

@@ -843,18 +843,19 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
 }
 
 // A goal that is a transparent predicate alias (`fn HasKeyAt(…) → Type { … ∧ … }`,
-// `fn SwissHas(…) → Type { ∃ g, … }`) restated as the connective, equation
-// or `Π` it unfolds to, so the rest of the driver (pre-inversion included)
-// reads the goal's real shape. Data carriers, `Not` (handled by `intro_all`)
-// and a definition that unfolds to anything else (`Nat::Lt` to a `match`,
-// a record to itself) are left as they are.
+// `fn SwissHas(…) → Type { ∃ g, … }`) restated as the connective or equation
+// it unfolds to, so the rest of the driver (pre-inversion included) reads the
+// goal's real shape. Data carriers, `Not` (handled by `intro_all`), `Π`-aliases
+// (like `Span::Disjoint` / `Span::Within` or registered `LensRule` relations,
+// which domain solvers handle intact and which fall back to unfolding if
+// `solve_leaf` fails), and definitions that unfold to anything else (`Nat::Lt`
+// to a `match`, a record to itself) are left as they are.
 fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<Expr>) → Tac<Expr> {
     match is_primitive_carrier(name) || is_connective_name(name) {
         True => body,
         False => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => {
             let go = focus(GoalInfo(wt, g.locals), unfolded);
             match vw {
-                HPi(_) => go,
                 HEq(_, _) => focus(GoalInfo(wt, g.locals), body),
                 HGlobal(_, n2, _) => match is_connective_name(n2) { True => go, False => body },
                 _ => body,
@@ -919,26 +920,21 @@ fn core_frame_lemmas() → List<String> {
     ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
 }
 
-// `core_rule_names` once some rule is registered.
-fn core_rule_names_go(frames: List<FrameRule>, rules: List<GrindRule>) → Tac<List<String>> {
-    goal().bind(λ g => context_global_ids(g).bind(λ present =>
-        collect_rule_lemmas(present, frames, []).bind(λ fnames =>
+// `core_rule_names` once some rule is registered (or built-in sequence rules
+// match the goal, locals, or initial hints).
+fn core_rule_names_go(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<Expr>) → Tac<List<String>> {
+    goal().bind(λ g => context_global_ids_with_hints(g, hints).bind(λ present =>
+        collect_rule_lemmas(present, std_seq_rules() ++ frames, []).bind(λ fnames =>
             rl_active(present, rules, []).bind(λ active =>
                 available_names(fnames ++ rl_names_of(EMatch, active) ++ rl_names_of(Rewrite, active))))))
 }
 
 // The registered equations the native core is handed beside those: the
-// lemmas of each `FrameRule` and each `EMatch` / `Rewrite` `GrindRule` whose
-// trigger the goal or a local mentions where the run starts (its binders
-// included, so a leaf mentions no trigger the start did not).
-fn core_rule_names(frames: List<FrameRule>, rules: List<GrindRule>) → Tac<List<String>> {
-    match frames {
-        Nil => match rules {
-            Nil => pure([]),
-            Cons(_, _) => core_rule_names_go(frames, rules),
-        },
-        Cons(_, _) => core_rule_names_go(frames, rules),
-    }
+// lemmas of each built-in/registered `FrameRule` and each `EMatch` / `Rewrite`
+// `GrindRule` whose trigger the goal, a local, or a hint mentions where the
+// run starts.
+fn core_rule_names(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<Expr>) → Tac<List<String>> {
+    core_rule_names_go(frames, rules, hints)
 }
 
 // ---------------------------------------------------------------------------
@@ -1476,7 +1472,22 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, core: List<String>, bb: Blackb
                     try_exists_goal(g.target, g.locals, bb2.hints, sub(bb2),
                         whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, bb2.hints, sub(bb2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => solve_leaf(solvers, core, bb2),
+                                False => attempt(solve_leaf(solvers, core, bb2)).bind(λ lo => match lo {
+                                    Done(p) => pure(p),
+                                    Failed(msg, notes) => view(g.target).bind(λ vt => match vt {
+                                        HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
+                                            True => fail(msg, notes),
+                                            False => view(w).bind(λ vw => match vw {
+                                                HPi(_) => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, solvers, core, bb2, True))).bind(λ uo => match uo {
+                                                    Done(p) => pure(p),
+                                                    Failed(_, _) => fail(msg, notes),
+                                                }),
+                                                _ => fail(msg, notes),
+                                            }),
+                                        },
+                                        _ => fail(msg, notes),
+                                    }),
+                                }),
                                 True => chain_first(core_frame_lemmas() ++ core ++ bb2.names, bb2.hints, constructor(w).bind(λ sc => match sc {
                                     Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, core, bb2)),
                                     Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
@@ -1512,7 +1523,7 @@ fn push_inv_with(solvers: List<Solver>, bb: Blackboard, core: List<String> := []
 // `push_inv_with` with the default solvers over `frames`, `rules` and
 // `lenses`, the triggered rules' equations handed to the core too.
 fn push_inv_rules(frames: List<FrameRule>, rules: List<GrindRule>, lenses: List<LensRule>, bb: Blackboard) → Tac<Expr> {
-    core_rule_names(frames, rules).bind(λ core =>
+    core_rule_names(frames, rules, bb.hints).bind(λ core =>
         push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb, core := core))
 }
 

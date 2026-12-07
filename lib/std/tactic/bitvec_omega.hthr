@@ -245,7 +245,7 @@ theorem equal_true(n: Nat, a, b: BitVec(n), h: a.eq_bit(b) = bool::True): a.toNa
 }
 
 theorem equal_false(n: Nat, a, b: BitVec(n), h: a.eq_bit(b) = bool::False): a.toNat() ≠ b.toNat() {
-    λ same => BitVec::ne_of_eq_bit(n, a, b, h)(word_eq(n, a, b, same))
+    λ same => BitVec::ne_of_eq_bit(n, a, b, h, word_eq(n, a, b, same))
 }
 
 // The same bits as `omega`'s guards (issues/omega-if-bit-word-comparison.md):

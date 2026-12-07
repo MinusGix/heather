@@ -25,23 +25,18 @@ import grind;
 import blackboard;
 export import solver_laws;
 
-theorem seq_unwrap_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
-theorem seq_unwrap_none<A>(d: A): (None).unwrap_or(d) = d { refl }
-theorem seq_len_cons<A>(x: A, xs: List<A>): Cons(x, xs).len() = xs.len() + 1 { by grind() }
-theorem seq_len_nil<A>(): (Nil<A>).len() = 0 { refl }
-theorem seq_map_cons<A, B>(f: A → B, x: A, xs: List<A>): Cons(x, xs).map(f) = Cons(f(x), xs.map(f)) { refl }
-theorem seq_map_nil<A, B>(f: A → B): (Nil<A>).map(f) = [] { refl }
-
-// Built-in sequence/list rules.
+// Built-in sequence/list rules. All referenced lemmas live in `option` /
+// `list` (never inside `solver_seq`), so proofs produced under
+// `import tactics for tactics;` never cite a tactic-only module.
 fn std_seq_rules() → List<FrameRule> {
     [
         FrameRule(name_of(Option::unwrap_or), [
-            name_of(seq_unwrap_some),
-            name_of(seq_unwrap_none),
+            name_of(Option::unwrap_or_of_some),
+            name_of(Option::unwrap_or_of_none),
         ]),
         FrameRule(name_of(List::len), [
-            name_of(seq_len_cons),
-            name_of(seq_len_nil),
+            name_of(List::len_cons),
+            name_of(List::len_nil),
             name_of(List::len_update),
         ]),
         FrameRule(name_of(List::update), [
@@ -67,8 +62,8 @@ fn std_seq_rules() → List<FrameRule> {
             name_of(List::nth_append_r),
         ]),
         FrameRule(name_of(List::map), [
-            name_of(seq_map_cons),
-            name_of(seq_map_nil),
+            name_of(List::map_cons),
+            name_of(List::map_nil),
             name_of(List::len_map),
             name_of(List::nth_map),
             name_of(List::nth_map_some),
@@ -550,7 +545,7 @@ fn try_cons_nth_step(bb: Blackboard, g: GoalInfo, fallback: Tac<SolverStep>) →
             Nil => fallback,
             Cons(_, _) => cons_nth_hints(g.locals, bb.hints, cns, []).bind(λ chs =>
                 bb_add_hints(bb, chs).bind(λ cadd => match cadd.changed {
-                    True => bb_add_available_names(cadd.bb, ["solver_seq::seq_unwrap_some", "solver_seq::seq_unwrap_none"]).bind(λ uadd =>
+                    True => bb_add_available_names(cadd.bb, ["Option::unwrap_or_of_some", "Option::unwrap_or_of_none"]).bind(λ uadd =>
                         pure(SAdded(bb_add_note(uadd.bb, Tried("seq_frame", "reduced Cons.nth via omega"))))),
                     False => fallback,
                 })),
