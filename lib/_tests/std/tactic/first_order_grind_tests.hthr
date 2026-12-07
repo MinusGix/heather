@@ -108,3 +108,13 @@ theorem fo_maps_other(xs: List<Ent>, n, j, k, v, k2, v2: Nat,
 {
     by cs_grind()
 }
+
+// 7. A transparent `∀`-alias (not owned by a domain solver like `Span::Disjoint`)
+// still unfolds on fallback and closes through `cs_grind()`.
+fn KeysMatch(xs, ys: List<Ent>) → Type { (i: Nat) → ent_at(ys, i).key = ent_at(xs, i).key }
+
+theorem fo_pi_alias_goal(xs, ys: List<Ent>,
+    h: (i: Nat) → ent_at(xs, i) = ent_at(ys, i)): KeysMatch(xs, ys)
+{
+    by cs_grind()
+}

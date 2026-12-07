@@ -292,7 +292,7 @@ fn collect_step_hints_list(hs: List<Handle>, acc: StepHintsOut, go: Handle → S
     }
 }
 
-// Emit `solver_seq::seq_len_cons(x, xs) : Cons(x, xs).len() = xs.len() + 1`
+// Emit `List::len_cons(x, xs) : Cons(x, xs).len() = xs.len() + 1`
 // directly when `List::len` is applied to `Cons(x, xs)` (clean `+ 1` for
 // `omega`/`ring`/`grind`, avoiding `elimWf` from `next_spelling` on `List::len`).
 fn try_len_cons_hint(args: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
@@ -306,7 +306,7 @@ fn try_len_cons_hint(args: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
         Some(xs_h) => view(xs_h).bind(λ v => match v {
             HCtor(_, _, name, Cons(x, Cons(rest, Nil))) => match str_same(name, "Cons") {
                 False => pure(acc),
-                True => lookup_opt("solver_seq::seq_len_cons").bind(λ lo => match lo {
+                True => lookup_opt("List::len_cons").bind(λ lo => match lo {
                     None => pure(acc),
                     Some(g) => infer(Hd(x)).bind(λ ic => match ic {
                         Refused(_) => pure(acc),

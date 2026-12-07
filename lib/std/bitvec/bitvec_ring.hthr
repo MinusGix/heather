@@ -287,3 +287,73 @@ theorem BitVec::ofInt_negSucc(n, k: Nat): BitVec::ofInt(NegSucc(k), n := n) = Bi
     trans(@cong(λ (w: BitVec(n)) => w.neg(), BitVec::ofNat(k + 1), BitVec::ofNat(k).add(BitVec::ofNat(1)), sym(BitVec::ofNat_add(n, k, 1))),
         sym(BitVec::complement_eq_neg(n, BitVec::ofNat(k))))
 }
+
+// ---------------------------------------------------------------------------
+// Signed homomorphisms (`ofInt_neg`, `ofInt_sub`) and overflow-free `toInt` arithmetic
+
+theorem BitVec::ofInt_neg(n: Nat, z: Int):
+    BitVec::ofInt(-z, n := n) = BitVec::ofInt(z, n := n).neg() {
+    let sum: (BitVec::ofInt(-z, n := n).add(BitVec::ofInt(z, n := n)) = BitVec::ofNat(0)) =
+        trans(sym(BitVec::ofInt_add(n, -z, z)),
+            cong(Int::neg_add_self(z), f := λ (v: Int) => BitVec::ofInt(v, n := n)));
+    BitVec::eq_neg_of_add(n, BitVec::ofInt(-z, n := n), BitVec::ofInt(z, n := n), sum)
+}
+
+theorem BitVec::ofInt_sub(n: Nat, a, b: Int):
+    BitVec::ofInt(a.sub(b), n := n) = BitVec::ofInt(a, n := n).sub(BitVec::ofInt(b, n := n)) {
+    calc {
+        BitVec::ofInt(a.sub(b), n := n)
+            = BitVec::ofInt(a, n := n).add(BitVec::ofInt(-b, n := n)) := BitVec::ofInt_add(n, a, -b),
+            = BitVec::ofInt(a, n := n).add(BitVec::ofInt(b, n := n).neg()) := cong(BitVec::ofInt_neg(n, b), f := λ (w: BitVec(n)) => BitVec::ofInt(a, n := n).add(w)),
+            = BitVec::ofInt(a, n := n).sub(BitVec::ofInt(b, n := n)) := sym(BitVec::sub_eq_add_neg(n, BitVec::ofInt(a, n := n), BitVec::ofInt(b, n := n))),
+    }
+}
+
+theorem BitVec::toInt_add_of_fits(k: Nat, a, b: BitVec(k + 1),
+    fits: -OfNat(Nat::pow(2, k)) <= a.toInt() + b.toInt() ∧ a.toInt() + b.toInt() < OfNat(Nat::pow(2, k))):
+    a.add(b).toInt() = a.toInt() + b.toInt() {
+    let eq_of: (a.add(b) = BitVec::ofInt(a.toInt() + b.toInt(), n := k + 1)) = calc {
+        a.add(b)
+            = BitVec::ofInt(a.toInt(), n := k + 1).add(b) := cong(sym(BitVec::ofInt_toInt(k, a)), f := λ (w: BitVec(k + 1)) => w.add(b)),
+            = BitVec::ofInt(a.toInt(), n := k + 1).add(BitVec::ofInt(b.toInt(), n := k + 1)) := cong(sym(BitVec::ofInt_toInt(k, b)), f := λ (w: BitVec(k + 1)) => BitVec::ofInt(a.toInt(), n := k + 1).add(w)),
+            = BitVec::ofInt(a.toInt() + b.toInt(), n := k + 1) := sym(BitVec::ofInt_add(k + 1, a.toInt(), b.toInt())),
+    };
+    trans(cong(eq_of, f := λ (w: BitVec(k + 1)) => w.toInt()),
+        BitVec::toInt_ofInt_of_fits(k, a.toInt() + b.toInt(), fits))
+}
+
+theorem BitVec::toInt_sub_of_fits(k: Nat, a, b: BitVec(k + 1),
+    fits: -OfNat(Nat::pow(2, k)) <= a.toInt() - b.toInt() ∧ a.toInt() - b.toInt() < OfNat(Nat::pow(2, k))):
+    a.sub(b).toInt() = a.toInt() - b.toInt() {
+    let eq_of: (a.sub(b) = BitVec::ofInt(a.toInt() - b.toInt(), n := k + 1)) = calc {
+        a.sub(b)
+            = BitVec::ofInt(a.toInt(), n := k + 1).sub(b) := cong(sym(BitVec::ofInt_toInt(k, a)), f := λ (w: BitVec(k + 1)) => w.sub(b)),
+            = BitVec::ofInt(a.toInt(), n := k + 1).sub(BitVec::ofInt(b.toInt(), n := k + 1)) := cong(sym(BitVec::ofInt_toInt(k, b)), f := λ (w: BitVec(k + 1)) => BitVec::ofInt(a.toInt(), n := k + 1).sub(w)),
+            = BitVec::ofInt(a.toInt() - b.toInt(), n := k + 1) := sym(BitVec::ofInt_sub(k + 1, a.toInt(), b.toInt())),
+    };
+    trans(cong(eq_of, f := λ (w: BitVec(k + 1)) => w.toInt()),
+        BitVec::toInt_ofInt_of_fits(k, a.toInt() - b.toInt(), fits))
+}
+
+theorem BitVec::toInt_neg_of_fits(k: Nat, a: BitVec(k + 1),
+    fits: -OfNat(Nat::pow(2, k)) <= -a.toInt() ∧ -a.toInt() < OfNat(Nat::pow(2, k))):
+    a.neg().toInt() = -a.toInt() {
+    let eq_of: (a.neg() = BitVec::ofInt(-a.toInt(), n := k + 1)) =
+        trans(cong(sym(BitVec::ofInt_toInt(k, a)), f := λ (w: BitVec(k + 1)) => w.neg()),
+            sym(BitVec::ofInt_neg(k + 1, a.toInt())));
+    trans(cong(eq_of, f := λ (w: BitVec(k + 1)) => w.toInt()),
+        BitVec::toInt_ofInt_of_fits(k, -a.toInt(), fits))
+}
+
+theorem BitVec::toInt_mul_of_fits(k: Nat, a, b: BitVec(k + 1),
+    fits: -OfNat(Nat::pow(2, k)) <= a.toInt() * b.toInt() ∧ a.toInt() * b.toInt() < OfNat(Nat::pow(2, k))):
+    a.mul(b).toInt() = a.toInt() * b.toInt() {
+    let eq_of: (a.mul(b) = BitVec::ofInt(a.toInt() * b.toInt(), n := k + 1)) = calc {
+        a.mul(b)
+            = BitVec::ofInt(a.toInt(), n := k + 1).mul(b) := cong(sym(BitVec::ofInt_toInt(k, a)), f := λ (w: BitVec(k + 1)) => w.mul(b)),
+            = BitVec::ofInt(a.toInt(), n := k + 1).mul(BitVec::ofInt(b.toInt(), n := k + 1)) := cong(sym(BitVec::ofInt_toInt(k, b)), f := λ (w: BitVec(k + 1)) => BitVec::ofInt(a.toInt(), n := k + 1).mul(w)),
+            = BitVec::ofInt(a.toInt() * b.toInt(), n := k + 1) := sym(BitVec::ofInt_mul(k + 1, a.toInt(), b.toInt())),
+    };
+    trans(cong(eq_of, f := λ (w: BitVec(k + 1)) => w.toInt()),
+        BitVec::toInt_ofInt_of_fits(k, a.toInt() * b.toInt(), fits))
+}

@@ -8,12 +8,14 @@
 import logic;
 import bool;
 import nat;
+import algebra;
 import option;
 import pair;
 import list;
 import char;
 import string;
 import bitvec;
+import bitvec_nat;
 import when;
 import tactic;
 import dec_set;
@@ -222,7 +224,7 @@ theorem mh_grind_len_push(h: MinHeap, a, b: Nat): h.push(a).push(b).len() = h.le
 
 // ONE 1-parameter `Clear<C>` works identically across ALL 5 structures:
 // sequence (`RingBuffer`), handle map (`SlotMap`), set (`BitSet`), sorted seq (`SortedVec`), keyless heap (`MinHeap`)!
-theorem universal_clear<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(Cl.clear(c)) {
+theorem universal_clear<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(c.clear()) {
     Cl.clear_is_empty(c)
 }
 
@@ -231,3 +233,49 @@ theorem clear_slot(s: SlotMap<Nat>, k: SlotKey): ¬s.clear().Has(k) { let h = un
 theorem clear_bits(s: BitSet, x: Nat): ¬s.clear().Has(x) { let h = universal_clear(s); h(x) }
 theorem clear_svec(s: SortedVec): s.clear().len() = 0 { universal_clear(s) }
 theorem clear_heap(h: MinHeap): h.clear().len() = 0 { universal_clear(h) }
+
+// ---------------------------------------------------------------------------
+// 6. Receiver dispatch across `out`-parameterized collection classes +
+//    unified `DecEq::eq_bit` / `Cmp::le_bit` (zero intermediate sum types!)
+
+fn generic_push_twice<C, E>(c: C, a, b: E, Q: MinQueue<C, E> := infer) → C { c.push(a).push(b) }
+fn generic_peek_min<C, E>(c: C, Q: MinQueue<C, E> := infer, ne: ∥0 < c.len()∥) → E { c.peek_min(ne) }
+fn generic_alloc_val<C, H, V>(c: C, v: V, A: HandleAlloc<C, H, V> := infer) → Pair<C, H> { c.alloc(v) }
+fn generic_set_remove<C, E>(s: C, e: E, R: SetRemove<C, E> := infer) → C { s.remove(e) }
+fn generic_lower_bound<C, E>(s: C, x: E, O: OrderedSeq<C, E> := infer) → Nat { s.lower_bound(x) }
+fn generic_pop_front<C, V>(r: C, Q: QueuePop<C, V> := infer, ne: ∥0 < r.len()∥) → C { r.pop_front(ne) }
+
+theorem receiver_dispatch_min_heap():
+    generic_peek_min(generic_push_twice(MinHeap::empty(), 9, 4), ne := squash(trivial)) = 4 { refl }
+
+theorem receiver_dispatch_slot_map(s: SlotMap<Nat>, v: Nat):
+    generic_alloc_val(s, v) = s.alloc(v) { refl }
+
+theorem receiver_dispatch_bitset(s: BitSet, x: Nat):
+    generic_set_remove(s, x) = s.remove(x) { refl }
+
+theorem receiver_dispatch_sorted_vec(s: SortedVec, x: Nat):
+    generic_lower_bound(s, x) = s.lower_bound(x) { refl }
+
+theorem receiver_dispatch_ring_buffer(r: RingBuffer<Nat>, ne: ∥0 < r.len()∥):
+    generic_pop_front(r, ne := ne) = r.pop_front(ne := ne) { refl }
+
+// Unified `DecEq::eq_bit` and `Cmp::le_bit`: generic Boolean comparisons with
+// `Reflects` witnesses and zero `Inl`/`Inr` sum construction.
+fn generic_eq_bit<A: DecEq>(a, b: A) → Bool { a.eq_bit(b) }
+fn generic_le_bit<A: Cmp>(a, b: A) → Bool { a.le_bit(b) }
+
+theorem eq_bit_nat_eval(): generic_eq_bit(7, 7) = True ∧ generic_eq_bit(7, 8) = False { And(refl, refl) }
+theorem eq_bit_list_eval(): generic_eq_bit<List<Nat>>([1, 2, 3], [1, 2, 3]) = True ∧ generic_eq_bit<List<Nat>>([1, 2], [1, 3]) = False { And(refl, refl) }
+theorem eq_bit_string_eval(): generic_eq_bit("abc", "abc") = True ∧ generic_eq_bit("abc", "abd") = False { And(refl, refl) }
+theorem eq_bit_u64_eval(): generic_eq_bit((42: u64), (42: u64)) = True ∧ generic_eq_bit((42: u64), (43: u64)) = False { And(refl, refl) }
+theorem le_bit_nat_eval(): generic_le_bit(3, 5) = True ∧ generic_le_bit(5, 3) = False { And(refl, refl) }
+theorem le_bit_bool_eval(): generic_le_bit(False, True) = True ∧ generic_le_bit(True, False) = False { And(refl, refl) }
+
+theorem generic_eq_bit_sound<A: DecEq>(a, b: A, h: a.eq_bit(b) = True): a = b {
+    A.eq_reflects(a, b).left(h)
+}
+
+theorem generic_le_bit_sound<A: Cmp>(a, b: A, h: a.le_bit(b) = True): A.le(a, b) {
+    A.le_reflects(a, b).left(h)
+}

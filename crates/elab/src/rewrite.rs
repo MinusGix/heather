@@ -112,8 +112,8 @@ impl Rewrites<'_> {
         let Some((h, rest)) = equations.split_first() else {
             return self.elab_check(cx, body, goal, lvl);
         };
-        let (proof, proof_ty, _) = self.elab_infer(cx, h)?;
-        if let Some(mut step) = Relations(self).relation_step(cx, h, &proof, &proof_ty, goal, GOAL)? {
+        let (proof, proof_ty, flipped) = self.infer_law(cx, h)?;
+        if let Some(mut step) = Relations(self).relation_step(cx, h, &proof, &proof_ty, goal, GOAL, flipped)? {
             if at.is_some() {
                 return Err(relation_at_refused(h.span));
             }
@@ -122,7 +122,7 @@ impl Rewrites<'_> {
             let case = self.rewrite_from(cx, rest, None, body, &next, lvl)?;
             return Ok(Rc::unwrap_or_clone(step.emit(&plan, Polarity::Backward, Rc::new(case), 0)?));
         }
-        let (proof, Equation { level, ty, lhs, rhs }) = self.rewrite_instance(cx, h, proof, &proof_ty, goal, GOAL)?;
+        let (proof, Equation { level, ty, lhs, rhs }) = self.rewrite_instance(cx, h, proof, &proof_ty, goal, GOAL, flipped)?;
         let (lhs, motive) = match self.rewrite_motive(cx, h, at, goal, GOAL, &ty, &level, &lhs, &rhs, lvl) {
             Ok(motive) => (lhs, motive),
             // A left side that is a pattern variable — a projection of the
@@ -230,8 +230,8 @@ impl Rewrites<'_> {
         };
         let (mut term, mut ty_now, lvl) = self.elab_infer(cx, &hyp.expr)?;
         for h in args {
-            let (proof, proof_ty, _) = self.elab_infer(cx, h)?;
-            if let Some(mut step) = Relations(self).relation_step(cx, h, &proof, &proof_ty, &ty_now, HYPOTHESIS)? {
+            let (proof, proof_ty, flipped) = self.infer_law(cx, h)?;
+            if let Some(mut step) = Relations(self).relation_step(cx, h, &proof, &proof_ty, &ty_now, HYPOTHESIS, flipped)? {
                 if at.is_some() {
                     return Err(relation_at_refused(h.span));
                 }
@@ -242,7 +242,7 @@ impl Rewrites<'_> {
                 continue;
             }
             let (proof, Equation { level, ty, lhs, rhs }) =
-                self.rewrite_instance(cx, h, proof, &proof_ty, &ty_now, HYPOTHESIS)?;
+                self.rewrite_instance(cx, h, proof, &proof_ty, &ty_now, HYPOTHESIS, flipped)?;
             let motive =
                 self.rewrite_motive(cx, h, at.as_deref(), &ty_now, HYPOTHESIS, &ty, &level, &lhs, &rhs, &lvl)?;
             ty_now = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&rhs)));
@@ -347,12 +347,48 @@ impl Rewrites<'_> {
         })?;
         Ok(motive)
     }
+    /// Unwrap `sym(inner)` when `sym` resolves to `prelude::sym` and takes one
+    /// positional argument.
+    pub(super) fn unwrap_sym<'x>(&self, cx: &Cx, h: &'x Expr) -> Option<&'x Expr> {
+        let ExprKind::App { head, args, named, explicit: false, goal_oriented: false } = &h.kind else {
+            return None;
+        };
+        let ExprKind::Var(name) = &head.kind else { return None };
+        if args.len() == 1 && named.is_empty() && self.is_prelude_sym(cx, name) {
+            Some(&args[0])
+        } else {
+            None
+        }
+    }
+
+    /// Infer a rewrite or simp law, falling back to unwrapping `sym(lemma)`
+    /// for unapplied (possibly polymorphic) equation or relation lemmas when
+    /// ordinary `sym(…)` inference does not accept the unapplied Π type.
+    pub(super) fn infer_law(&self, cx: &Cx, h: &Expr) -> R<(Term, Type, bool)> {
+        let mark = self.attempt.mark();
+        match self.elab_infer(cx, h) {
+            Ok((proof, ty, _)) => Ok((proof, ty, false)),
+            Err(orig) => {
+                if let Some(inner) = self.unwrap_sym(cx, h) {
+                    self.attempt.restore(mark);
+                    let mark2 = self.attempt.mark();
+                    if let Ok((proof, ty, _)) = self.elab_infer(cx, inner) {
+                        return Ok((proof, ty, true));
+                    }
+                    self.attempt.restore(mark2);
+                }
+                Err(orig)
+            }
+        }
+    }
+
     /// The equation `h` proves, instantiated. A proof whose type is a Π
     /// telescope ending in an equation — a lemma left unapplied, or applied
     /// to fewer arguments than it takes — has its remaining arguments found
     /// by matching the left side against the goal: the first subterm, in the
     /// order [`Type::root_terms`] meets them, that has the left side's head
     /// and matches it fixes them, and the proof is applied to them.
+    #[allow(clippy::too_many_arguments)]
     fn rewrite_instance(
         &self,
         cx: &Cx,
@@ -361,6 +397,7 @@ impl Rewrites<'_> {
         proof_ty: &Type,
         goal: &Type,
         what: &str,
+        flipped: bool,
     ) -> R<(Term, Equation)> {
         // A side condition matching leaves open is found among the
         // hypotheses, as `simp_only`'s default discharger finds one: a
@@ -371,7 +408,8 @@ impl Rewrites<'_> {
         // is no side condition: any local of its type would do, and it stays
         // asked for.
         let hypothesis = |cx: &Cx, ty: &Type, level: &Level, dependent: bool| if dependent { None } else { self.hypothesis_of(cx, ty, level) };
-        self.rewrite_instance_or(cx, h, proof, proof_ty, goal, Some(&hypothesis)).map_err(|miss| miss.into_error(self, cx, goal, what, "equation", h.span))
+        self.rewrite_instance_or(cx, h, proof, proof_ty, goal, Some(&hypothesis), flipped)
+            .map_err(|miss| miss.into_error(self, cx, goal, what, "equation", h.span))
     }
 
     /// A local, or a `let`'s alias, whose type is `ty`: the innermost.
@@ -393,6 +431,7 @@ impl Rewrites<'_> {
     /// to become an instance told apart ([`Miss`]), and `premise` asked for
     /// an argument matching left open that nothing after it depends on: a
     /// conditional law's side condition (`docs/tactics/simp-design.md` §6).
+    #[allow(clippy::too_many_arguments)]
     fn rewrite_instance_or(
         &self,
         cx: &Cx,
@@ -401,6 +440,7 @@ impl Rewrites<'_> {
         proof_ty: &Type,
         goal: &Type,
         premise: Option<Premise<'_>>,
+        flipped: bool,
     ) -> Result<(Term, Equation), Miss> {
         let not_an_equation = |ty: &Type| ElabError::Elab {
             msg: format!(
@@ -428,10 +468,32 @@ impl Rewrites<'_> {
                 _ => return Err(not_an_equation(proof_ty).into()),
             }
         };
+        let flip_eq = |proof: Term, level: Level, ty: Rc<Type>, lhs: Rc<Term>, rhs: Rc<Term>| {
+            if !flipped {
+                return (proof, Equation { level, ty, lhs, rhs });
+            }
+            let symmetric = Term::J {
+                ty_level: level.clone(),
+                motive_level: level.clone(),
+                ty: Rc::clone(&ty),
+                lhs: Rc::clone(&lhs),
+                motive: Rc::new(Type::Id {
+                    level: level.clone(),
+                    ty: Rc::new(ty.shift_local(2)),
+                    lhs: Rc::new(Term::Var(LocalVar(1))),
+                    rhs: Rc::new(lhs.shift_local(2)),
+                }),
+                case: Rc::new(Term::Refl { level: level.clone(), ty: Rc::clone(&ty), tm: Rc::clone(&lhs) }),
+                rhs: Rc::clone(&rhs),
+                proof: Rc::new(proof),
+            };
+            (symmetric, Equation { level, ty, lhs: rhs, rhs: lhs })
+        };
         if k == 0 {
-            return Ok((proof, Equation { level, ty, lhs, rhs }));
+            return Ok(flip_eq(proof, level, ty, lhs, rhs));
         }
-        if matches!(&*lhs, Term::Var(x) if x.0 < k) {
+        let match_side = if flipped { &rhs } else { &lhs };
+        if matches!(&**match_side, Term::Var(x) if x.0 < k) {
             return Err(ElabError::Elab {
                 msg: "`rewrite`: this equation's left side is one of its own arguments, so it \
                       would match every subterm; apply it to that argument"
@@ -440,12 +502,12 @@ impl Rewrites<'_> {
             }
             .into());
         }
-        let found = goal_terms(goal, |t| same_key(&lhs, t, k), || crate::matching::expose(self.0, cx, goal, h.span))
+        let found = goal_terms(goal, |t| self.same_key(match_side, t, k), || crate::matching::expose(self.0, cx, goal, h.span))
             .into_iter()
             .take(CANDIDATES)
             .find_map(|t| {
                 let mut binds = vec![None; k as usize];
-                self.match_pattern(cx, &lhs, &t, k, &mut binds, &telescope, h.span).then_some(binds)
+                self.match_pattern(cx, match_side, &t, k, &mut binds, &telescope, h.span).then_some(binds)
             });
         let Some(binds) = found else {
             return Err(Miss::NoInstance);
@@ -454,7 +516,7 @@ impl Rewrites<'_> {
         let Type::Id { level, ty, lhs, rhs } = self.whnf(cx, &ty_now, h.span)? else {
             return Err(not_an_equation(proof_ty).into());
         };
-        Ok((term, Equation { level, ty, lhs, rhs }))
+        Ok(flip_eq(term, level, ty, lhs, rhs))
     }
 
     /// `proof` applied to the arguments matching bound, and its type there.
@@ -624,10 +686,11 @@ impl Rewrites<'_> {
             return self.match_spine(cx, &g, &t, k, binds, deferred);
         }
         // A class carrier's parent dictionary, minted over the law's own
-        // parameters (docs/language/classes/traits-layer2-design.md §8.1), is what a written
-        // record was before: compared by conversion once the dictionaries
-        // are bound, not spine by spine against the goal's instance.
-        if Resolution(self).is_open_app(pat) {
+        // parameters (docs/language/classes/traits-layer2-design.md §8.1), or a
+        // derived dictionary at the goal, is what a written record was before:
+        // compared by conversion once the dictionaries are bound, not spine by
+        // spine against the goal's instance.
+        if Resolution(self).is_open_app(pat) || Resolution(self).is_derived_app(t) {
             deferred.push((pat.clone(), Rc::clone(t)));
             return true;
         }
@@ -669,6 +732,21 @@ impl Rewrites<'_> {
         match (crate::spelling::app_of(pat), crate::spelling::app_of(t)) {
             (Some((pf, pa)), Some((tf, ta))) => {
                 let (tf, ta) = (Rc::clone(tf), Rc::clone(ta));
+                // A projected method call (`dict.view(x)`) may have a
+                // polymorphic instance or record literal on one side and a
+                // differently-spelled dictionary on the other; if matching the
+                // projection head structurally fails, defer it to conversion
+                // once the arguments and class dictionaries are bound.
+                if crate::spelling::proj_of(pf).is_some() && crate::spelling::proj_of(&tf).is_some() {
+                    let saved_binds = binds.to_vec();
+                    let saved_deferred = deferred.len();
+                    if !self.match_spine(cx, pf, &tf, k, binds, deferred) {
+                        binds.clone_from_slice(&saved_binds);
+                        deferred.truncate(saved_deferred);
+                        deferred.push(((**pf).clone(), tf));
+                    }
+                    return self.match_spine(cx, pa, &ta, k, binds, deferred);
+                }
                 self.match_spine(cx, pf, &tf, k, binds, deferred) && self.match_spine(cx, pa, &ta, k, binds, deferred)
             }
             (Some(_), None) => false,
@@ -798,7 +876,7 @@ impl Rewrites<'_> {
         if !keyable_head(head) {
             return out;
         }
-        for t in goal.root_terms().into_iter().filter(|t| same_key(lhs, t, 0)).take(CANDIDATES) {
+        for t in goal.root_terms().into_iter().filter(|t| self.same_key(lhs, t, 0)).take(CANDIDATES) {
             if !out.iter().any(|o| *o == *t)
                 && self.motive_candidate_converts(cx, &t, lhs, carrier, level)
             {
@@ -815,6 +893,74 @@ impl Rewrites<'_> {
             return false;
         };
         self.motive_candidate_converts(cx, b, a, &ty, &level)
+    }
+
+    /// The key a candidate must share with a pattern: the same application
+    /// head and the same number of arguments. `k` is how many binders the
+    /// pattern is scoped under beyond the candidate. A pattern headed by one of
+    /// its own variables — a class's operation, which a law stated in the
+    /// class's section takes as an argument — is keyed instead by its first
+    /// argument that is no variable of its own, which must share its key; a
+    /// pattern with no such argument has none, as it would match every
+    /// application. A projected class method call (`dict.view(x)`) is keyed by
+    /// its projection path and either the dictionary or its first non-variable
+    /// argument (since polymorphic and monomorphic dictionaries can have
+    /// distinct heads and arities).
+    pub(super) fn same_key(&self, pat: &Term, t: &Term, k: u32) -> bool {
+        let (ph, pargs) = crate::spelling::app_spine(pat);
+        let (th, targs) = crate::spelling::app_spine(t);
+        // A field read is keyed by what it reads from (`s.hash`'s `s`).
+        if pargs.is_empty()
+            && targs.is_empty()
+            && let (Some((pf, pp)), Some((tf, tp))) = (crate::spelling::proj_of(ph), crate::spelling::proj_of(th))
+        {
+            return pf == tf && self.same_key(pp, tp, k);
+        }
+        if pargs.len() != targs.len() {
+            return false;
+        }
+        let variable = |p: &Term| matches!(p, Term::Var(x) if x.0 < k);
+        if variable(ph) {
+            return pargs
+                .iter()
+                .zip(&targs)
+                .find(|(p, _)| !variable(p))
+                .is_some_and(|(p, t)| self.same_key(p, t, k));
+        }
+        // Projected function/method call (`fst(snd(dict))(x)`): same projection
+        // path, and either the projected receiver shares a key, or (for class
+        // dictionaries whose polymorphic/monomorphic spellings differ) the
+        // first non-variable argument shares a key.
+        if let (Some((pf, mut pp)), Some((tf, mut tp))) = (crate::spelling::proj_of(ph), crate::spelling::proj_of(th)) {
+            if pf != tf {
+                return false;
+            }
+            while let (Some((pf2, pp2)), Some((tf2, tp2))) = (crate::spelling::proj_of(pp), crate::spelling::proj_of(tp)) {
+                if pf2 != tf2 {
+                    return false;
+                }
+                pp = pp2;
+                tp = tp2;
+            }
+            if crate::spelling::proj_of(pp).is_some() || crate::spelling::proj_of(tp).is_some() {
+                return false;
+            }
+            if self.same_key(pp, tp, k) {
+                return true;
+            }
+            return match pargs.iter().zip(&targs).find(|(p, _)| !variable(p)) {
+                Some((p, t)) => self.same_key(p, t, k),
+                None => Resolution(self).is_derived_app(pp) || Resolution(self).is_derived_app(tp) || variable(pp),
+            };
+        }
+        match (ph, th) {
+            (Term::GlobalTm { var: a, .. }, Term::GlobalTm { var: b, .. }) => a == b,
+            // Codata constructors: whether they are the same one is the match's
+            // to say (`match_deep`).
+            (Term::Corec { .. }, Term::Corec { .. }) => true,
+            (Term::Var(a), Term::Var(b)) => a.0 >= k && a.0 - k == b.0,
+            _ => *ph == th.shift_local(k),
+        }
     }
 }
 
@@ -1023,47 +1169,12 @@ fn eta(t: &Term) -> Option<Term> {
 /// resolved at the law's section prefix, while the goal resolved it at its
 /// own, minted per prefix as an `#open` global (traits-layer2-design.md
 /// §8.1) or spelled by another compiler build in a replayed image.
-fn keyable_head(head: &Term) -> bool {
+fn keyable_head(mut head: &Term) -> bool {
+    while let Some((_, inner)) = crate::spelling::proj_of(head) {
+        head = inner;
+    }
+    let (head, _) = crate::spelling::app_spine(head);
     matches!(head, Term::GlobalTm { .. } | Term::Var(_))
-}
-
-/// The key a candidate must share with a pattern: the same application
-/// head and the same number of arguments. `k` is how many binders the
-/// pattern is scoped under beyond the candidate. A pattern headed by one of
-/// its own variables — a class's operation, which a law stated in the
-/// class's section takes as an argument — is keyed instead by its first
-/// argument that is no variable of its own, which must share its key; a
-/// pattern with no such argument has none, as it would match every
-/// application.
-fn same_key(pat: &Term, t: &Term, k: u32) -> bool {
-    let (ph, pargs) = crate::spelling::app_spine(pat);
-    let (th, targs) = crate::spelling::app_spine(t);
-    // A field read is keyed by what it reads from (`s.hash`'s `s`).
-    if pargs.is_empty()
-        && targs.is_empty()
-        && let (Some((pf, pp)), Some((tf, tp))) = (crate::spelling::proj_of(ph), crate::spelling::proj_of(th))
-    {
-        return pf == tf && same_key(pp, tp, k);
-    }
-    if pargs.len() != targs.len() {
-        return false;
-    }
-    let variable = |p: &Term| matches!(p, Term::Var(x) if x.0 < k);
-    if variable(ph) {
-        return pargs
-            .iter()
-            .zip(&targs)
-            .find(|(p, _)| !variable(p))
-            .is_some_and(|(p, t)| same_key(p, t, k));
-    }
-    match (ph, th) {
-        (Term::GlobalTm { var: a, .. }, Term::GlobalTm { var: b, .. }) => a == b,
-        // Codata constructors: whether they are the same one is the match's
-        // to say (`match_deep`).
-        (Term::Corec { .. }, Term::Corec { .. }) => true,
-        (Term::Var(a), Term::Var(b)) => a.0 >= k && a.0 - k == b.0,
-        _ => *ph == th.shift_local(k),
-    }
 }
 
 /// `at := k` or `at := [k, …]`: positive numerals, as written.

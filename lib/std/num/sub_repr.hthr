@@ -1,0 +1,35 @@
+// `SubRepr<C, M>(to_model)`: exact subobject / partial retraction of a model
+// carrier `M`, the inverse companion to `View<C, out V>`.
+//
+// Whereas `View<C, out V>` maps every `C` onto its unique canonical abstract
+// model (often many-to-one, often up to setoid `≈`), `SubRepr<C, M>(to_model)`
+// states that `to_model : C → M` embeds `C` injectively onto the representable
+// subset `Fits : M → Type`, with partial inverse `of_model : (m: M) → ∥Fits(m)∥ → C`.
+//
+// Indexing by `to_model` (like `Cast<A, B>(map)` and `Monoid<A>(op)`) lets one
+// carrier — such as `u64`, `Nat`, or `Fin(n + 1)` — faithfully represent a
+// subobject of both `Nat` and `Int` without conflicting with `View`'s `out`
+// parameter. Non-numeric examples (`Char` / `Ascii` in `Nat`, `Dyadic` /
+// `Float` in `Rat`, `NonZero<N>` in `Nat`) follow the same interface.
+
+import logic;
+import bool;
+
+class SubRepr<C, M>(to_model: C → M) {
+    Fits: M → Type,
+    fits_self: (x: C) → Fits(to_model(x)),
+    of_model: (m: M) → ∥Fits(m)∥ → C,
+    to_model_of_model: (m: M) → (ok: ∥Fits(m)∥) → to_model(of_model(m, ok)) = m,
+    to_model_inj: (a, b: C) → to_model(a) = to_model(b) → a = b,
+}
+
+theorem SubRepr::of_model_to_model<C, M>({to_model: C → M},
+    x: C, R: SubRepr<C, M>(to_model) := infer, ok: ∥R.Fits(to_model(x))∥ := known):
+    R.of_model(to_model(x), ok) = x {
+    R.to_model_inj(R.of_model(to_model(x), ok), x, R.to_model_of_model(to_model(x), ok))
+}
+
+theorem SubRepr::eq_iff_model<C, M>({to_model: C → M}, a, b: C, R: SubRepr<C, M>(to_model) := infer):
+    a = b ↔ to_model(a) = to_model(b) {
+    Iff(λ eq => cong(eq, f := to_model), λ eq => R.to_model_inj(a, b, eq))
+}

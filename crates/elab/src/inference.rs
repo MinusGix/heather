@@ -1596,7 +1596,15 @@ impl Inference<'_> {
                         args,
                     )
                 } else {
-                    application::apply_implicit(
+                    let setoid_sym = !*explicit
+                        && !*goal_oriented
+                        && named.is_empty()
+                        && args.len() == 1
+                        && self.is_prelude_sym(cx, name)
+                        && self.names.has_module("relation_props")
+                        && self.names.has_module("algebra_rel");
+                    let mark = setoid_sym.then(|| self.attempt.mark());
+                    let res = application::apply_implicit(
                         self.0,
                         cx,
                         name,
@@ -1612,7 +1620,25 @@ impl Inference<'_> {
                         expected,
                         *goal_oriented,
                         e.span,
-                    )
+                    );
+                    match res {
+                        Ok(ok) => Ok(ok),
+                        Err(orig_err) => {
+                            if let Some(mark) = mark {
+                                self.attempt.restore(mark);
+                                let mark2 = self.attempt.mark();
+                                if let Ok((proof, proof_ty, _)) = self.elab_infer(cx, &args[0]) {
+                                    match crate::rewrite::Relations(self).sym_proof(cx, &proof, &proof_ty, e.span) {
+                                        Ok(Some(flipped)) => return Ok(flipped),
+                                        Err(sym_err) => return Err(sym_err),
+                                        Ok(None) => {}
+                                    }
+                                }
+                                self.attempt.restore(mark2);
+                            }
+                            Err(orig_err)
+                        }
+                    }
                 }
             }
             ExprKind::Match {

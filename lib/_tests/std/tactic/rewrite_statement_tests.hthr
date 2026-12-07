@@ -48,11 +48,19 @@ theorem stmt_explicit_refl(a, b: Nat, h: a = b): b = a {
 // A local named `rewrite` is an ordinary name.
 fn rewrite_as_name(rewrite: Nat) → Nat { rewrite + rewrite }
 
-// `rewrite(h, refl)` at a calc step (a checking position) works as-is.
+// `rewrite(h, refl)` and `{ rewrite h; }` at a calc step (a checking position) both work.
 theorem calc_step(a, b, c: Nat, h: a = b, g: b + 0 = c): a + 0 = c {
     calc {
         a + 0
             = b + 0 := rewrite(h, refl),
+            = c := g,
+    }
+}
+
+theorem calc_block_step(a, b, c: Nat, h: a = b, g: b + 0 = c): a + 0 = c {
+    calc {
+        a + 0
+            = b + 0 := { rewrite h; },
             = c := g,
     }
 }
