@@ -1,6 +1,6 @@
 ---
 title: rewrite/calc: setoid `≈` ergonomics (reverse step, auto `rel_refl`, `calc` block rewrites)
-status: open
+status: closed
 labels: [tactics,elab,ergonomics,setoid]
 area: tactics
 created: 2026-12-07

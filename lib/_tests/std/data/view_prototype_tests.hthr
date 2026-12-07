@@ -256,10 +256,10 @@ theorem bitset_view_demorgan(a, b, c: BitSet):
     calc {
         a.minus(b.union(c)).view()
             ≈ a.view().minus(b.union(c).view())                        := BitSet::minus_view(a, b.union(c)),
-            ≈ a.view().minus(b.view().union(c.view()))                 := rewrite(BitSet::union_view(b, c), SetModel::same_refl(a.view().minus(b.view().union(c.view())))),
+            ≈ a.view().minus(b.view().union(c.view()))                 := { rewrite BitSet::union_view(b, c); },
             ≈ a.view().minus(b.view()).inter(a.view().minus(c.view())) := SetModel::minus_union_demorgan(a.view(), b.view(), c.view()),
-            ≈ a.minus(b).view().inter(a.minus(c).view())               := rewrite(SetModel::same_sym(BitSet::minus_view(a, b)), SetModel::same_sym(BitSet::minus_view(a, c)), SetModel::same_refl(a.minus(b).view().inter(a.minus(c).view()))),
-            ≈ a.minus(b).inter(a.minus(c)).view()                      := SetModel::same_sym(BitSet::inter_view(a.minus(b), a.minus(c))),
+            ≈ a.minus(b).view().inter(a.minus(c).view())               := { rewrite sym(BitSet::minus_view(a, b)), sym(BitSet::minus_view(a, c)); },
+            ≈ a.minus(b).inter(a.minus(c)).view()                      := sym(BitSet::inter_view(a.minus(b), a.minus(c))),
     }
 }
 
@@ -415,7 +415,7 @@ theorem MinHeap::pop_min_view(h: MinHeap): (ne: ∥0 < h.len()∥) →
     }
 }
 
-// Setoid `rewrite` over `MinHeap` bags — zero `HeapTree` induction!
+// Setoid `rewrite` over `MinHeap` bags — zero `HeapTree` induction, auto-closed via `Equivalence::rel_refl`!
 theorem min_heap_push_merge_comm(a, b: MinHeap, x, y: Nat):
     a.push(x).merge(b.push(y)).view() ≈ b.merge(a).push(y).push(x).view() {
     rewrite MinHeap::merge_view(a.push(x), b.push(y)),
@@ -427,7 +427,6 @@ theorem min_heap_push_merge_comm(a, b: MinHeap, x, y: Nat):
     rewrite BagModel::add_union_l(a.view(), b.view().add(y), x),
             BagModel::add_union_r(a.view(), b.view(), y),
             BagModel::union_comm(a.view(), b.view());
-    BagModel::same_refl(b.view().union(a.view()).add(y).add(x))
 }
 
 // ===========================================================================
@@ -477,7 +476,7 @@ theorem NatMap::set_view<V>(m: NatMap<V>, k: Nat, v: V):
     }
 }
 
-// Setoid `rewrite` chain on `AssocMap` — proving overwrite + commutativity purely in `MapModel`!
+// Setoid `rewrite` chain on `AssocMap` — proving overwrite + commutativity purely in `MapModel`, auto-closed!
 theorem assoc_set_comm_overwrite<K: DecEq, V>(m: AssocMap<K, V>, k1, k2: K, v1, v2, v3: V, ne: k1 ≠ k2):
     m.set(k1, v1).set(k2, v2).set(k1, v3).view() ≈ m.set(k2, v2).set(k1, v3).view() {
     rewrite AssocMap::set_view(m.set(k1, v1).set(k2, v2), k1, v3),
@@ -487,7 +486,6 @@ theorem assoc_set_comm_overwrite<K: DecEq, V>(m: AssocMap<K, V>, k1, k2: K, v1, 
             AssocMap::set_view(m, k2, v2),
             MapModel::put_comm(m.view(), k1, k2, v1, v2, ne),
             MapModel::put_overwrite(m.view().put(k2, v2), k1, v1, v3);
-    MapModel::same_refl(m.view().put(k2, v2).put(k1, v3))
 }
 
 // Generic `MapModel` law derivation via `View` (works on BOTH `AssocMap` and `NatMap` with inferred `out` params!):
@@ -510,16 +508,75 @@ theorem bitset_view_distrib_simp(a, b, c: BitSet):
     simp_only(BitSet::inter_view, BitSet::union_view, SetModel::inter_union_distrib)
 }
 
-// Probe: passing `NatMap::set_view<Nat>` instantiated vs bare `NatMap::set_view`:
+// Bare polymorphic view laws in `simp_only` (concrete `NatMap<Nat>`, polymorphic `NatMap<V>`,
+// concrete `AssocMap<Nat, Nat>`, and polymorphic `<K: DecEq, V>`):
 theorem nat_map_view_overwrite_simp(m: NatMap<Nat>, k, v1, v2: Nat):
     m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
-    simp_only(NatMap::set_view<Nat>, MapModel::put_overwrite<Nat, Nat>)
+    simp_only(NatMap::set_view, MapModel::put_overwrite)
 }
 
-// `simp_only` works along setoid `≈` even on polymorphic `<K: DecEq, V>` views once type args are supplied:
+theorem nat_map_view_overwrite_simp_poly<V>(m: NatMap<V>, k: Nat, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(NatMap::set_view, MapModel::put_overwrite)
+}
+
 theorem assoc_view_overwrite_simp<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):
     m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
-    simp_only(AssocMap::set_view<K, V>, MapModel::put_overwrite<K, V>)
+    simp_only(AssocMap::set_view, MapModel::put_overwrite)
+}
+
+theorem assoc_view_overwrite_simp_concrete(m: AssocMap<Nat, Nat>, k, v1, v2: Nat):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    simp_only(AssocMap::set_view, MapModel::put_overwrite)
+}
+
+theorem assoc_view_remove_set_simp<K: DecEq, V>(m: AssocMap<K, V>, k: K, v: V):
+    m.set(k, v).remove(k).view() ≈ m.remove(k).view() {
+    simp_only(AssocMap::remove_view, AssocMap::set_view, MapModel::del_put_same)
+}
+
+// Setoid reverse rewrite with `sym(...)` (both applied and unapplied laws) and
+// block-statement `rewrite` with `let` inside `calc`:
+theorem setoid_sym_unapplied_rewrite(a, b: BitSet):
+    a.view().inter(b.view()) ≈ a.inter(b).view() {
+    rewrite sym(BitSet::inter_view);
+}
+
+theorem setoid_sym_hypothesis_rewrite<K: DecEq, V>(m1, m2: MapModel<K, V>, k: K, v: V,
+    h: m1 ≈ m2, goal: m1.put(k, v) ≈ m2.put(k, v)):
+    m2.put(k, v) ≈ m1.put(k, v) {
+    rewrite sym(h);
+}
+
+theorem setoid_sym_in_hyp(a, b, c: SetModel<Nat>, h: a ≈ b, p: b.union(c) ≈ c):
+    a.union(c) ≈ c {
+    rewrite(sym(h), in := p)
+}
+
+theorem setoid_calc_block_with_let<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):
+    m.set(k, v1).set(k, v2).view() ≈ m.set(k, v2).view() {
+    calc {
+        m.set(k, v1).set(k, v2).view()
+            ≈ m.set(k, v1).view().put(k, v2) := AssocMap::set_view(m.set(k, v1), k, v2),
+            ≈ m.view().put(k, v1).put(k, v2) := {
+                let step = AssocMap::set_view(m, k, v1);
+                rewrite step;
+            },
+            ≈ m.view().put(k, v2)            := MapModel::put_overwrite(m.view(), k, v1, v2),
+            ≈ m.set(k, v2).view()            := sym(AssocMap::set_view(m, k, v2)),
+    }
+}
+
+// Negative controls for setoid `AutoRefl` and `sym`:
+// expect-error: unsolved
+theorem setoid_auto_refl_leaves_open(a, b, c: SetModel<Nat>, h: a ≈ b):
+    a.union(c) ≈ c {
+    rewrite h;
+}
+
+// expect-error: Symmetric
+theorem setoid_sym_refuses_non_symmetric(a, b: Nat, h: a <= b): b <= a {
+    sym(h)
 }
 
 theorem assoc_view_overwrite_rewrite<K: DecEq, V>(m: AssocMap<K, V>, k: K, v1, v2: V):

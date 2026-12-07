@@ -294,11 +294,22 @@ impl AppUnify<'_> {
                         .value_skel(cx, name)
                         .is_some_and(|s| s.leading_implicit() > 0)
             }
+            ExprKind::Block(block) => {
+                block.stmts.is_empty() && self.is_checking_only(cx, &block.result)
+            }
             // A cast takes its target from the checking position, as a
             // numeral does (docs/language/casting-design.md §5.2).
             ExprKind::App { .. } if surface::is_cast(e) => true,
             ExprKind::App { .. } => match e.as_named() {
                 Some(("absurd", _, _)) => !self.shadowed(cx, "absurd"),
+                Some(("rewrite", _, false)) => {
+                    !e.named_args().iter().any(|a| a.name == "in")
+                        && !self.shadowed(cx, "rewrite")
+                        && Constructors(self).ctor_here(cx, "rewrite").is_none()
+                }
+                Some((name @ ("simp_only" | "simp_show" | "subst"), _, false)) => {
+                    !self.shadowed(cx, name) && Constructors(self).ctor_here(cx, name).is_none()
+                }
                 Some((name @ ("rel_cong" | "rel_derive"), _, false)) => !self.shadowed(cx, name) && Constructors(self).ctor_here(cx, name).is_none(),
                 Some(("FS", _, false)) => {
                     !self.shadowed(cx, "FS") && Constructors(self).ctor_here(cx, "FS").is_none()

@@ -999,6 +999,10 @@ impl expr::EqualityCheckingElab for Elaborator {
             .is_ok()
     }
 
+    fn close_reflexive_relation(&self, cx: &Cx, expected: &Type, span: Span) -> Option<Term> {
+        crate::rewrite::Relations(self).close_reflexive(cx, expected, span)
+    }
+
     fn note_refl_mismatch(
         &self,
         cx: &Cx,
@@ -3321,6 +3325,24 @@ impl Elaborator {
             || cx.aliases.iter_inner().any(|a| a.name == "refl")
             || self.lookup_global("refl").is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
+    }
+
+    /// Whether `name` resolves to `prelude::sym` (not shadowed by a local,
+    /// alias, self-reference, constructor, or user-defined global).
+    pub(crate) fn is_prelude_sym(&self, cx: &Cx, name: &str) -> bool {
+        if name == "prelude::sym" {
+            return true;
+        }
+        if name != "sym" {
+            return false;
+        }
+        !cx.names.iter_inner().any(|n| n == "sym")
+            && !cx.aliases.iter_inner().any(|a| a.name == "sym")
+            && !cx.selfref.as_ref().is_some_and(|s| s.written_name == "sym")
+            && Constructors(self).ctor_here(cx, "sym").is_none()
+            && self
+                .lookup_global("sym")
+                .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::sym"))
     }
 
     // -- names --------------------------------------------------------------

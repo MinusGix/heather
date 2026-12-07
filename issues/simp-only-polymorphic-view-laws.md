@@ -1,6 +1,6 @@
 ---
 title: simp_only: bare polymorphic law names fail to instantiate type arguments under `View.view`
-status: open
+status: closed
 labels: [tactics,simp,ergonomics]
 area: tactics
 created: 2026-12-07
