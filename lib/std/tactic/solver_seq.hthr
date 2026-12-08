@@ -834,7 +834,7 @@ fn rw_eager_split(bb: Blackboard, test: Expr) → Tac<SolverStep> {
             Refused(_) => restore(m).bind(λ _ => fallback),
             Accepted(sp) => {
                 let t: Tac<Expr> = goal().bind(λ gb => extract_same_hints(gs.id, gb.locals, []).bind(λ shs => bb_add_hints(bb, shs).bind(λ add =>
-                    first_of<Expr>([complete(try_fast_close(add.bb)), complete(try_full_close(add.bb))]))));
+                    first_of<Expr>([complete(try_fast_close(add.bb)), complete(try_pre_split_close(add.bb))]))));
                 prove_bb_branches(sp.branches, g.locals, 0, t, 0).bind(λ bo => match bo.all {
                     True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                         Refused(_) => restore(m).bind(λ _ => fallback),

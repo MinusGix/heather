@@ -43,6 +43,13 @@ fn br_apply3(name: String, a, b, c: Expr) → Tac<Option<Expr>> {
     })
 }
 
+fn br_apply4(name: String, a, b, c, d: Expr) → Tac<Option<Expr>> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(None),
+        Some(g) => pure(Some(App(App(App(App(Global(g), a), b), c), d))),
+    })
+}
+
 fn br_sym_expr(h: Expr) → Tac<Expr> {
     lookup_opt("solver_bool::br_sym").bind(λ o => match o {
         None => pure(h),
@@ -102,6 +109,25 @@ fn reflect_bool_side(lhs: Handle, val: Bool, eq_proof: Expr) → Tac<List<Expr>>
                         },
                         False => pure([]),
                     }),
+                }),
+            }),
+        }),
+        HGlobal(r, _, [n, a, b]) => is_global(r, "BitVec::eq_bit").bind(λ is_bveq => match is_bveq {
+            True => {
+                let lem = match val { True => "BitVec::eq_of_eq_bit", False => "BitVec::ne_of_eq_bit" };
+                br_apply4(lem, Hd(n), Hd(a), Hd(b), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+            },
+            False => is_global(r, "BitVec::unsigned_lt_bit").bind(λ is_bvlt => match is_bvlt {
+                True => {
+                    let lem = match val { True => "BitVec::lt_of_unsigned_lt_bit", False => "BitVec::ge_of_unsigned_lt_bit_false" };
+                    br_apply4(lem, Hd(n), Hd(a), Hd(b), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+                },
+                False => is_global(r, "BitVec::unsigned_le_bit").bind(λ is_bvle => match is_bvle {
+                    True => {
+                        let lem = match val { True => "BitVec::le_of_unsigned_le_bit", False => "BitVec::gt_of_unsigned_le_bit_false" };
+                        br_apply4(lem, Hd(n), Hd(a), Hd(b), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+                    },
+                    False => pure([]),
                 }),
             }),
         }),
@@ -203,11 +229,12 @@ fn bool_hyp_step(bb: Blackboard) → Tac<SolverStep> {
 // ---------------------------------------------------------------------------
 // Finding undecided `Nat::leb` / `Nat::same` decisions in the goal
 
-fn is_nat_decision(r: GlobalRef) → Tac<Bool> {
-    is_global(r, "Nat::leb").bind(λ b1 => match b1 {
-        True => pure(True),
-        False => is_global(r, "Nat::same"),
-    })
+fn is_nat_decision_name(name: String) → Bool {
+    str_same(name, "Nat::leb") || str_same(name, "leb")
+        || str_same(name, "Nat::same") || str_same(name, "same")
+        || str_same(name, "BitVec::eq_bit") || str_same(name, "eq_bit")
+        || str_same(name, "BitVec::unsigned_lt_bit") || str_same(name, "unsigned_lt_bit")
+        || str_same(name, "BitVec::unsigned_le_bit") || str_same(name, "unsigned_le_bit")
 }
 
 fn find_in_list(hs: List<Handle>, go: Handle → Tac<Option<Handle>>) → Tac<Option<Handle>> {
@@ -229,13 +256,13 @@ fn find_decision(fuel: Nat, tried: List<Expr>, h: Handle) → Tac<Option<Handle>
         Succ(f) => {
             let sub = λ (x: Handle) => find_decision(f, tried, x);
             view(h).bind(λ v => match v {
-                HGlobal(r, _, args) => is_nat_decision(r).bind(λ hit => match hit {
+                HGlobal(_, name, args) => match is_nat_decision_name(name) {
                     True => expr_in(tried, Hd(h)).bind(λ seen => match seen {
                         True => pure(None),
                         False => pure(Some(h)),
                     }),
                     False => find_in_list(args, sub),
-                }),
+                },
                 HEq(l, r) => find_decision(f, tried, l).bind(λ o => match o {
                     Some(x) => pure(Some(x)),
                     None => find_decision(f, tried, r),

@@ -504,7 +504,7 @@ fn instantiate_ih_locals(ls: List<LocalInfo>, terms: List<Handle>, acc: List<Exp
 }
 
 fn run_induct_leaf(leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
-    intro_all(32, goal().bind(λ g => whnf_or(g.target).bind(λ wt =>
+    intro_all(32, goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt =>
         collect_step_hints(16, wt, StepHintsOut([], [])).bind(λ sout =>
             collect_rhss_subterms(sout.rhss, []).bind(λ terms =>
                 instantiate_ih_locals(g.locals, terms, sout.hints).bind(λ shints =>
@@ -516,38 +516,34 @@ fn run_induct_leaf(leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
 
 fn induct_nat_with_revs(var: LocalInfo, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => lookup_opt("solver_induct::induct_nat").bind(λ lo_ind =>
-        lookup_opt("solver_induct::NatBase").bind(λ lo_base =>
-            lookup_opt("solver_induct::NatStep").bind(λ lo_step => match lo_ind {
-                None => fail("induct_on: cannot resolve solver_induct::induct_nat", []),
-                Some(ind_g) => match lo_base {
-                    None => fail("induct_on: cannot resolve solver_induct::NatBase", []),
-                    Some(base_g) => match lo_step {
-                        None => fail("induct_on: cannot resolve solver_induct::NatStep", []),
-                        Some(step_g) => revert_hyps_go(g.target, revs, []).bind(λ rv =>
-                            abstract_over(rv.target, Local(var.ref)).bind(λ mc => match mc {
-                                Refused(why) => fail("induct_on: abstract_over failed: " ++ why, []),
-                                Accepted(motive) => as_type(App(Global(base_g), Hd(motive))).bind(λ bc => match bc {
-                                    Refused(why) => fail("induct_on: base type failed: " ++ why, []),
-                                    Accepted(base_ty) => as_type(App(Global(step_g), Hd(motive))).bind(λ sc => match sc {
-                                        Refused(why) => fail("induct_on: step type failed: " ++ why, []),
-                                        Accepted(step_ty) => whnf_or(base_ty).bind(λ wbase_ty =>
-                                            whnf_or(step_ty).bind(λ wstep_ty =>
-                                                attempt(focus(GoalInfo(wbase_ty, g.locals), run_induct_leaf(leaf))).bind(λ bo => match bo {
-                                                    Failed(msg, notes) => fail("induct_on (" ++ var.name ++ " : Nat) base case failed: " ++ msg, notes),
-                                                    Done(p_base) => attempt(focus(GoalInfo(wstep_ty, g.locals), run_induct_leaf(leaf))).bind(λ so => match so {
-                                                        Failed(msg, notes) => fail("induct_on (" ++ var.name ++ " : Nat) step case failed: " ++ msg, notes),
-                                                        Done(p_step) => {
-                                                            let pf = App(App(App(App(Global(ind_g), Hd(motive)), p_base), p_step), Local(var.ref));
-                                                            pure(app_locals(pf, rv.refs))
-                                                        },
-                                                    }),
-                                                }))),
-                                    }),
-                                }),
-                            })),
-                    },
-                },
-            }))))
+        lookup_opt("solver_induct::NatStep").bind(λ lo_step => match lo_ind {
+            None => fail("induct_on: cannot resolve solver_induct::induct_nat", []),
+            Some(ind_g) => match lo_step {
+                None => fail("induct_on: cannot resolve solver_induct::NatStep", []),
+                Some(step_g) => revert_hyps_go(g.target, revs, []).bind(λ rv =>
+                    abstract_over(rv.target, Local(var.ref)).bind(λ mc => match mc {
+                        Refused(why) => fail("induct_on: abstract_over failed: " ++ why, []),
+                        Accepted(motive) => as_type(App(Hd(motive), NatLit(0))).bind(λ bc => match bc {
+                            Refused(why) => fail("induct_on: base type failed: " ++ why, []),
+                            Accepted(base_ty) => as_type(App(Global(step_g), Hd(motive))).bind(λ sc => match sc {
+                                Refused(why) => fail("induct_on: step type failed: " ++ why, []),
+                                Accepted(step_ty) => whnf_or_non_order(base_ty).bind(λ wbase_ty =>
+                                    whnf_or(step_ty).bind(λ wstep_ty =>
+                                        attempt(focus(GoalInfo(wbase_ty, g.locals), run_induct_leaf(leaf))).bind(λ bo => match bo {
+                                            Failed(msg, notes) => fail("induct_on (" ++ var.name ++ " : Nat) base case failed: " ++ msg, notes),
+                                            Done(p_base) => attempt(focus(GoalInfo(wstep_ty, g.locals), run_induct_leaf(leaf))).bind(λ so => match so {
+                                                Failed(msg, notes) => fail("induct_on (" ++ var.name ++ " : Nat) step case failed: " ++ msg, notes),
+                                                Done(p_step) => {
+                                                    let pf = App(App(App(App(Global(ind_g), Hd(motive)), p_base), p_step), Local(var.ref));
+                                                    pure(app_locals(pf, rv.refs))
+                                                },
+                                            }),
+                                        }))),
+                            }),
+                        }),
+                    })),
+            },
+        })))
 }
 
 fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
@@ -566,7 +562,7 @@ fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, 
                                     Refused(why) => fail("induct_on: nil type failed: " ++ why, []),
                                     Accepted(nil_ty) => as_type(App(App(Global(step_g), Hd(elem_ty)), Hd(motive))).bind(λ sc => match sc {
                                         Refused(why) => fail("induct_on: cons type failed: " ++ why, []),
-                                        Accepted(cons_ty) => whnf_or(nil_ty).bind(λ wnil_ty =>
+                                        Accepted(cons_ty) => whnf_or_non_order(nil_ty).bind(λ wnil_ty =>
                                             whnf_or(cons_ty).bind(λ wcons_ty =>
                                                 attempt(focus(GoalInfo(wnil_ty, g.locals), run_induct_leaf(leaf))).bind(λ bo => match bo {
                                                     Failed(msg, notes) => fail("induct_on (" ++ var.name ++ " : List) Nil case failed: " ++ msg, notes),

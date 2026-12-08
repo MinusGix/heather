@@ -69,11 +69,10 @@ fn ls_rel_goal(fuel: Nat, lems: List<RlLemma>, hints: List<Expr>) → Tac<Expr> 
 
 fn lens_step(rules: List<LensRule>, bb: Blackboard) → Tac<SolverStep> {
     goal().bind(λ g => bb_present(bb, g).bind(λ present => ls_active(present, rules, []).bind(λ active =>
-        rl_lemmas(["solver_lens::ls_ne_symm"] ++ ls_symms(active)).bind(λ symms =>
-        rl_forwards(symms, g, rl_premise(bb.hints), []).bind(λ sym_facts =>
-        bb_add_hints(bb, sym_facts).bind(λ sadd => match sadd.changed {
-            True => pure(SAdded(bb_add_note(sadd.bb, Tried("lens_frame", "closed relations under symmetry")))),
-            False => match active {
+        has_global(present, "Not").bind(λ has_not => {
+            let ne_symm: List<String> = match has_not { True => ["solver_lens::ls_ne_symm"], False => [] };
+            let sym_names = ne_symm ++ ls_symms(active);
+            let run_active: Tac<SolverStep> = match active {
                 Nil => pure(SUnchanged),
                 Cons(_, _) => rl_lemmas(ls_symms(active) ++ ls_monos(active)).bind(λ back => {
                     let rel_goal = ls_rel_goal(2, back, bb.hints);
@@ -89,8 +88,17 @@ fn lens_step(rules: List<LensRule>, bb: Blackboard) → Tac<SolverStep> {
                         }),
                     })
                 }),
-            },
-        }))))))
+            };
+            match sym_names {
+                Nil => run_active,
+                Cons(_, _) => rl_lemmas(sym_names).bind(λ symms =>
+                    rl_forwards(symms, g, rl_premise(bb.hints), []).bind(λ sym_facts =>
+                    bb_add_hints(bb, sym_facts).bind(λ sadd => match sadd.changed {
+                        True => pure(SAdded(bb_add_note(sadd.bb, Tried("lens_frame", "closed relations under symmetry")))),
+                        False => run_active,
+                    }))),
+            }
+        }))))
 }
 
 // `lens_frame_with(rules)`: the built-in relations plus `rules`.

@@ -2797,13 +2797,41 @@ fn grind_stand_in_cap() → Nat { 32 }
 // by a round of matching.
 fn grind_spell_passes() → Nat { 8 }
 
+fn grind_str_eq(a, b: String) → Bool {
+    match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False }
+}
+
+// Do not spell fixed-width word primitives into their bit-by-bit `Vec`/`cons_bit`
+// representation (`BitVec::ofNat(64, 128)` -> 64 nested `odd_bit`/`half` terms).
+fn is_bv_bit_repr_name(name: String) → Bool {
+    grind_str_eq(name, "BitVec::cons_bit")
+        || grind_str_eq(name, "BitVec::from_bits")
+        || grind_str_eq(name, "BitVec::tail_bits")
+        || grind_str_eq(name, "BitVec::head_bit")
+        || grind_str_eq(name, "BitVec::borrow_sub_bit")
+        || grind_str_eq(name, "BitVec::shift_left_one")
+        || grind_str_eq(name, "BitVec::shift_right_one")
+        || grind_str_eq(name, "BitVec::zip_bits")
+        || grind_str_eq(name, "BitVec::map_bits")
+        || grind_str_eq(name, "cons_bit")
+        || grind_str_eq(name, "from_bits")
+        || grind_str_eq(name, "tail_bits")
+        || grind_str_eq(name, "head_bit")
+        || grind_str_eq(name, "borrow_sub_bit")
+        || grind_str_eq(name, "shift_left_one")
+        || grind_str_eq(name, "shift_right_one")
+        || grind_str_eq(name, "zip_bits")
+        || grind_str_eq(name, "map_bits")
+}
+
 // Is a spelling, viewed as `v`, a term worth a node: a call, a local, a
-// value (not a `match`, a `λ`, or a form `View` does not name)?
+// value (not a `match`, a `λ`, a bit-level `BitVec` unfolding, or a form
+// `View` does not name)?
 fn spelt_form(v: Head) → Bool {
     match v {
-        HGlobal(_, _, _) => True,
+        HGlobal(_, name, _) => !(is_bv_bit_repr_name(name)),
         HLocal(_, _) => True,
-        HCtor(_, _, _, _) => True,
+        HCtor(_, _, cname, _) => !(grind_str_eq(cname, "BitVec")),
         HLit(_) => True,
         HField(_, _, _) => True,
         _ => False,

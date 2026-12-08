@@ -31,16 +31,6 @@ import solver_rules;
 import solver_coll;
 import solver_lens;
 
-// The default CS micro-solver suite, with the domain rules registered where
-// the call is (`registered(T)` as a parameter default is read at the `by`,
-// docs/metaprogramming/registered-values-design.md §2): `FrameRule`s join
-// `seq_frame`, `LensRule`s `lens_frame`, and `GrindRule`s `rule_fire`. Each
-// rule fires only when its trigger appears in the goal or a local.
-fn default_solvers(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-                   lenses: List<LensRule> := registered(LensRule)) → List<Solver> {
-    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame_with(frames), mem_frame(), bv_mod(), coll_quant(), lens_frame_with(lenses), rule_fire(rules)]
-}
-
 // ---------------------------------------------------------------------------
 // Unpacking 1-constructor record / conjunction hypotheses via `fields`
 
@@ -115,7 +105,7 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
         Zero => pure(acc),
         Succ(f) => {
             let sub = λ (x: Expr) (t: Handle) (a: List<Expr>) => project_expr_fields(f, x, t, a);
-            whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+            whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
                 HGlobal(_, name, _) => match is_primitive_carrier(name) {
                     True => pure(acc),
                     False => fields(e).bind(λ c => match c {
@@ -132,19 +122,46 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
     }
 }
 
-// A local `∀` (`key_same: (idx: Nat) → slot_at(slots2, idx).key = …`, an
-// invariant's implication) handed to the native core as a lemma it
+// Does `ty` end in an equation `a = b` (after opening `∀`/`→` binders, without
+// unfolding non-equation aliases like `ValidCtrlWord`)?
+fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => view(ty).bind(λ v => match v {
+            HEq(_, _) => pure(True),
+            HPi(_) => open(ty, "x").bind(λ oc => match oc {
+                Refused(_) => pure(False),
+                Accepted(op) => pi_ends_in_eq_local(f, op.body),
+            }),
+            _ => pure(False),
+        }),
+    }
+}
+
+// A local `∀`-equation (`key_same: (idx: Nat) → slot_at(slots2, idx).key = …`,
+// an invariant's implication) handed to the native core as a lemma it
 // instantiates by E-matching (blackboard-solvers-design §6), beside the
-// record fields `project_expr_fields` reads. A negation stays a fact only.
+// record fields `project_expr_fields` reads. Non-equation `∀`s (like
+// `ValidCtrlWord` or `vc: ∀ g, g < len → ValidCtrlWord(…)`) and negations
+// stay locals only so `fo_close` / `rule_fire` don't process them twice.
 fn local_forall_hint(e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     view(ty).bind(λ v0 => match v0 {
-        HGlobal(r, _, _) => is_global(r, "Not").bind(λ is_not => match is_not {
-            True => pure(acc),
-            False => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v { HPi(_) => pure(Cons(e, acc)), _ => pure(acc) })),
+        HPi(_) => pi_ends_in_eq_local(8, ty).bind(λ is_eq => match is_eq {
+            True => pure(Cons(e, acc)),
+            False => pure(acc),
         }),
-        HPi(_) => pure(Cons(e, acc)),
         _ => pure(acc),
     })
+}
+
+fn non_local_exprs(es: List<Expr>) → List<Expr> {
+    match es {
+        Nil => [],
+        Cons(e, rest) => match e {
+            Local(_) => non_local_exprs(rest),
+            _ => Cons(e, non_local_exprs(rest)),
+        },
+    }
 }
 
 fn unpack_record_hyps(bb: Blackboard, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
@@ -274,16 +291,38 @@ fn join_names(xs: List<String>) → String {
 // the right type. Once no witness is a hole, each proof field is an ordinary
 // goal for the solver.
 
-// The equations `ty` reaches through `∧`, in order. An `Exists` inside is
-// left whole: its own witnesses are found when the solver reaches it.
+// The equations `ty` reaches through `∧` and 1-constructor records, in order.
+// An `Exists` inside is left whole: its own witnesses are found when the solver reaches it.
+fn hole_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<List<Handle>>) → Tac<List<Handle>> {
+    match fs {
+        Nil => pure([]),
+        Cons(fi, rest) => match fi.ty {
+            None => hole_leaves_fields(rest, go),
+            Some(ft) => go(ft).bind(λ la => hole_leaves_fields(rest, go).bind(λ lb => pure(la ++ lb))),
+        },
+    }
+}
+
 fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
     match fuel {
         Zero => pure([]),
-        Succ(f) => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+        Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
             HEq(_, _) => pure([w]),
-            HGlobal(_, name, Cons(a, Cons(b, Nil))) => match str_same(name, "And") {
-                True => hole_leaves(f, a).bind(λ la => hole_leaves(f, b).bind(λ lb => pure(la ++ lb))),
-                False => pure([]),
+            HGlobal(_, name, args) => match str_same(name, "And") {
+                True => match args {
+                    Cons(a, Cons(b, Nil)) => hole_leaves(f, a).bind(λ la => hole_leaves(f, b).bind(λ lb => pure(la ++ lb))),
+                    _ => pure([]),
+                },
+                False => match str_same(name, "Exists") || is_primitive_carrier(name) {
+                    True => pure([]),
+                    False => is_order_prop_handle(w).bind(λ ord => match ord {
+                        True => pure([]),
+                        False => ctors(w).bind(λ c => match c {
+                            Accepted(Cons(ci, Nil)) => hole_leaves_fields(ci.fields, λ ft => hole_leaves(f, ft)),
+                            _ => pure([]),
+                        }),
+                    }),
+                },
             },
             _ => pure([]),
         })),
@@ -354,24 +393,50 @@ fn locals_exprs(ls: List<LocalInfo>) → List<Expr> { ls.map(λ l => Local(l.ref
 // (`HasKeyAt(…)`, `SwissHas(…)`) that it would leave alone over a hole.
 record BinderLeaves { leaves: List<Handle>, binders: List<LocalInfo> }
 
+fn binder_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<BinderLeaves>) → Tac<BinderLeaves> {
+    match fs {
+        Nil => pure(BinderLeaves([], [])),
+        Cons(fi, rest) => match fi.ty {
+            None => binder_leaves_fields(rest, go),
+            Some(ft) => go(ft).bind(λ la => binder_leaves_fields(rest, go).bind(λ lb =>
+                pure(BinderLeaves(la.leaves ++ lb.leaves, la.binders ++ lb.binders)))),
+        },
+    }
+}
+
 fn binder_leaves(fuel: Nat, ty: Handle) → Tac<BinderLeaves> {
     match fuel {
         Zero => pure(BinderLeaves([], [])),
-        Succ(f) => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+        Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
             HEq(_, _) => pure(BinderLeaves([w], [])),
-            HGlobal(_, name, Cons(a, Cons(b, Nil))) => match str_same(name, "And") {
-                True => binder_leaves(f, a).bind(λ la => binder_leaves(f, b).bind(λ lb =>
-                    pure(BinderLeaves(la.leaves ++ lb.leaves, la.binders ++ lb.binders)))),
+            HGlobal(_, name, args) => match str_same(name, "And") {
+                True => match args {
+                    Cons(a, Cons(b, Nil)) => binder_leaves(f, a).bind(λ la => binder_leaves(f, b).bind(λ lb =>
+                        pure(BinderLeaves(la.leaves ++ lb.leaves, la.binders ++ lb.binders)))),
+                    _ => pure(BinderLeaves([], [])),
+                },
                 False => match str_same(name, "Exists") {
-                    True => open(b, "w").bind(λ oc => match oc {
-                        Refused(_) => pure(BinderLeaves([], [])),
-                        Accepted(op) => as_type(Hd(op.body)).bind(λ tc => match tc {
+                    True => match args {
+                        Cons(_, Cons(b, Nil)) => open(b, "w").bind(λ oc => match oc {
                             Refused(_) => pure(BinderLeaves([], [])),
-                            Accepted(body) => binder_leaves(f, body).bind(λ inner =>
-                                pure(BinderLeaves(inner.leaves, Cons(op.local, inner.binders)))),
+                            Accepted(op) => as_type(Hd(op.body)).bind(λ tc => match tc {
+                                Refused(_) => pure(BinderLeaves([], [])),
+                                Accepted(body) => binder_leaves(f, body).bind(λ inner =>
+                                    pure(BinderLeaves(inner.leaves, Cons(op.local, inner.binders)))),
+                            }),
                         }),
-                    }),
-                    False => pure(BinderLeaves([], [])),
+                        _ => pure(BinderLeaves([], [])),
+                    },
+                    False => match is_primitive_carrier(name) {
+                        True => pure(BinderLeaves([], [])),
+                        False => is_order_prop_handle(w).bind(λ ord => match ord {
+                            True => pure(BinderLeaves([], [])),
+                            False => ctors(w).bind(λ c => match c {
+                                Accepted(Cons(ci, Nil)) => binder_leaves_fields(ci.fields, λ ft => binder_leaves(f, ft)),
+                                _ => pure(BinderLeaves([], [])),
+                            }),
+                        }),
+                    },
                 },
             },
             _ => pure(BinderLeaves([], [])),
@@ -853,7 +918,7 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
 fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<Expr>) → Tac<Expr> {
     match is_primitive_carrier(name) || is_connective_name(name) {
         True => body,
-        False => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => {
+        False => whnf_or_non_order(g.target).bind(λ wt => view(wt).bind(λ vw => {
             let go = focus(GoalInfo(wt, g.locals), unfolded);
             match vw {
                 HEq(_, _) => focus(GoalInfo(wt, g.locals), body),
@@ -920,13 +985,25 @@ fn core_frame_lemmas() → List<String> {
     ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
 }
 
+fn str_dedup_go(xs, acc: List<String>) → List<String> {
+    match xs {
+        Nil => acc.rev(),
+        Cons(x, rest) => match str_in(acc, x) {
+            True => str_dedup_go(rest, acc),
+            False => str_dedup_go(rest, Cons(x, acc)),
+        },
+    }
+}
+
+fn str_dedup(xs: List<String>) → List<String> { str_dedup_go(xs, []) }
+
 // `core_rule_names` once some rule is registered (or built-in sequence rules
 // match the goal, locals, or initial hints).
 fn core_rule_names_go(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<Expr>) → Tac<List<String>> {
     goal().bind(λ g => context_global_ids_with_hints(g, hints).bind(λ present =>
         collect_rule_lemmas(present, std_seq_rules() ++ frames, []).bind(λ fnames =>
             rl_active(present, rules, []).bind(λ active =>
-                available_names(fnames ++ rl_names_of(EMatch, active) ++ rl_names_of(Rewrite, active))))))
+                available_names(str_dedup(fnames ++ rl_names_of(EMatch, active) ++ rl_names_of(Rewrite, active)))))))
 }
 
 // The registered equations the native core is handed beside those: the
@@ -943,6 +1020,43 @@ fn core_rule_names(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<
 
 record Diff { lhs: Handle, rhs: Handle, proof: Expr }
 
+// Collect direct local equations `(e, (lhs, rhs))` once per `transport_hyp`
+// call using `l.ty` directly (zero `infer` requests), then match `a = b` or
+// `b = a` against that small list without invoking the full E-graph solver.
+record EqFact { proof: Expr, lhs: Handle, rhs: Handle }
+
+fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact>> {
+    match ls {
+        Nil => pure(acc.rev()),
+        Cons(l, rest) => view(l.ty).bind(λ v => match v {
+            HEq(a, b) => collect_local_eqs(rest, Cons(EqFact(Local(l.ref), a, b), acc)),
+            _ => collect_local_eqs(rest, acc),
+        }),
+    }
+}
+
+fn direct_eq_among(eqs: List<EqFact>, a, b: Handle, sym_ref: Option<GlobalRef>) → Tac<Option<Expr>> {
+    match eqs {
+        Nil => pure(None),
+        Cons(ef, rest) => defeq_clean(Hd(ef.lhs), Hd(a)).bind(λ ml => match ml {
+            True => defeq_clean(Hd(ef.rhs), Hd(b)).bind(λ mr => match mr {
+                True => pure(Some(ef.proof)),
+                False => direct_eq_among(rest, a, b, sym_ref),
+            }),
+            False => match sym_ref {
+                None => direct_eq_among(rest, a, b, sym_ref),
+                Some(sr) => defeq_clean(Hd(ef.lhs), Hd(b)).bind(λ ml2 => match ml2 {
+                    True => defeq_clean(Hd(ef.rhs), Hd(a)).bind(λ mr2 => match mr2 {
+                        True => pure(Some(App(App(App(App(Global(sr), Blank), Blank), Blank), ef.proof))),
+                        False => direct_eq_among(rest, a, b, sym_ref),
+                    }),
+                    False => direct_eq_among(rest, a, b, sym_ref),
+                }),
+            },
+        }),
+    }
+}
+
 // The core's proof of `a = b`, at the current goal's context.
 fn core_equation(names: List<String>, hints: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
     goal().bind(λ g => as_type(Equation(Hd(a), Hd(b))).bind(λ ec => match ec {
@@ -954,18 +1068,18 @@ fn core_equation(names: List<String>, hints: List<Expr>, a, b: Handle) → Tac<O
     }))
 }
 
-fn diff_args(ps, qs: List<Handle>, names: List<String>, hints: List<Expr>, go: Handle → Handle → Tac<Option<Diff>>) → Tac<Option<Diff>> {
+fn diff_args(ps, qs: List<Handle>, eq_fn: Handle → Handle → Tac<Option<Expr>>, go: Handle → Handle → Tac<Option<Diff>>) → Tac<Option<Diff>> {
     match ps {
         Nil => pure(None),
         Cons(p, prest) => match qs {
             Nil => pure(None),
             Cons(q, qrest) => defeq_clean(Hd(p), Hd(q)).bind(λ same => match same {
-                True => diff_args(prest, qrest, names, hints, go),
-                False => core_equation(names, hints, p, q).bind(λ pf => match pf {
+                True => diff_args(prest, qrest, eq_fn, go),
+                False => eq_fn(p, q).bind(λ pf => match pf {
                     Some(e) => pure(Some(Diff(p, q, e))),
                     None => go(p, q).bind(λ inner => match inner {
                         Some(d) => pure(Some(d)),
-                        None => diff_args(prest, qrest, names, hints, go),
+                        None => diff_args(prest, qrest, eq_fn, go),
                     }),
                 }),
             }),
@@ -974,38 +1088,38 @@ fn diff_args(ps, qs: List<Handle>, names: List<String>, hints: List<Expr>, go: H
 }
 
 // The outermost subterms where `p` and `q` (laid over each other head by
-// head) differ and the core proves them equal: `probe_group(m,
+// head) differ and `eq_fn` proves them equal: `probe_group(m,
 // swiss_h1(slot_at(slots, i).key), s)` against its `slots2` spelling, not the
 // `slots`/`slots2` that no equation relates.
-fn diff_at(fuel: Nat, p, q: Handle, names: List<String>, hints: List<Expr>) → Tac<Option<Diff>> {
+fn diff_at(fuel: Nat, p, q: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Option<Diff>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
-          let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, names, hints);
+          let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, eq_fn);
           view(p).bind(λ vp => view(q).bind(λ vq => match vp {
             HGlobal(r, _, ps) => match vq {
                 HGlobal(r2, _, qs) => match r.id.same(r2.id) && ps.len().same(qs.len()) {
-                    True => diff_args(ps, qs, names, hints, go),
+                    True => diff_args(ps, qs, eq_fn, go),
                     False => pure(None),
                 },
                 _ => pure(None),
             },
             HField(o, nm, ps) => match vq {
                 HField(o2, nm2, qs) => match str_same(nm, nm2) && ps.len().same(qs.len()) {
-                    True => diff_args(Cons(o, ps), Cons(o2, qs), names, hints, go),
+                    True => diff_args(Cons(o, ps), Cons(o2, qs), eq_fn, go),
                     False => pure(None),
                 },
                 _ => pure(None),
             },
             HLocal(x, ps) => match vq {
                 HLocal(x2, qs) => match x.id.same(x2.id) && ps.len().same(qs.len()) {
-                    True => diff_args(ps, qs, names, hints, go),
+                    True => diff_args(ps, qs, eq_fn, go),
                     False => pure(None),
                 },
                 _ => pure(None),
             },
             HEq(a, b) => match vq {
-                HEq(c, d) => diff_args([a, b], [c, d], names, hints, go),
+                HEq(c, d) => diff_args([a, b], [c, d], eq_fn, go),
                 _ => pure(None),
             },
             _ => pure(None),
@@ -1014,15 +1128,48 @@ fn diff_at(fuel: Nat, p, q: Handle, names: List<String>, hints: List<Expr>) → 
     }
 }
 
+fn is_fits_handle(h: Handle) → Tac<Bool> {
+    view(h).bind(λ v => match v {
+        HGlobal(_, name, _) => pure(str_same(name, "Nat::fits") || str_same(name, "BitVec::fits") || str_same(name, "fits")),
+        _ => pure(False),
+    })
+}
+
+fn is_order_or_eq(h: Handle) → Tac<Bool> {
+    is_order_prop_handle(h).bind(λ ord => match ord {
+        True => pure(True),
+        False => view(h).bind(λ v => match v { HEq(_, _) => pure(True), _ => pure(False) }),
+    })
+}
+
+// Unfold a `spec fn` predicate alias (`SlotFull`, `SlotEmpty`, …) one step at a
+// time until it reaches an order predicate (`Lt`/`Le`) or equation (`=`),
+// stopping before `whnf` can blow past `Nat::Le` into a stuck `match`.
+fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => is_fits_handle(h).bind(λ isf => match isf {
+            True => pure(None),
+            False => next_spelling(Hd(h)).bind(λ sc => match sc {
+                Refused(_) => pure(None),
+                Accepted(h2) => is_order_or_eq(h2).bind(λ ok => match ok {
+                    True => pure(Some(h2)),
+                    False => unfold_to_order_or_eq(f, h2),
+                }),
+            }),
+        }),
+    }
+}
+
 // The goal from `e: src`, where the two statements differ only in subterms
-// the core proves equal: each difference rewritten (`logic::eq_subst_l` at
+// `eq_fn` proves equal: each difference rewritten (`logic::eq_subst_l` at
 // the goal abstracted over it) until the goal is `src`.
-fn transport_into(fuel: Nat, e: Expr, src: Handle, names: List<String>, hints: List<Expr>) → Tac<Expr> {
+fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Expr> {
     goal().bind(λ g => defeq_clean(Hd(src), Hd(g.target)).bind(λ same => match same {
         True => pure(e),
         False => match fuel {
             Zero => fail("transport: the statements still differ", []),
-            Succ(f) => diff_at(8, g.target, src, names, hints).bind(λ dc => match dc {
+            Succ(f) => diff_at(8, g.target, src, eq_fn).bind(λ dc => match dc {
                 None => fail("transport: no difference the core proves equal", []),
                 Some(d) => abstract_over(g.target, Hd(d.lhs)).bind(λ mc => match mc {
                     Refused(why) => fail("transport: " ++ why, []),
@@ -1030,7 +1177,7 @@ fn transport_into(fuel: Nat, e: Expr, src: Handle, names: List<String>, hints: L
                         Refused(why) => fail("transport: " ++ why, []),
                         Accepted(t2) => lookup_opt("logic::eq_subst_l").bind(λ lo => match lo {
                             None => fail("transport: `logic::eq_subst_l` is not in scope", []),
-                            Some(lem) => focus(GoalInfo(t2, g.locals), transport_into(f, e, src, names, hints)).bind(λ p2 =>
+                            Some(lem) => focus(GoalInfo(t2, g.locals), transport_into_eq(f, e, src, eq_fn)).bind(λ p2 =>
                                 pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), d.proof), p2))),
                         }),
                     }),
@@ -1038,6 +1185,10 @@ fn transport_into(fuel: Nat, e: Expr, src: Handle, names: List<String>, hints: L
             }),
         },
     }))
+}
+
+fn transport_into(fuel: Nat, e: Expr, src: Handle, names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    transport_into_eq(fuel, e, src, λ a b => core_equation(names, hints, a, b))
 }
 
 fn same_head(a, b: Handle) → Tac<Bool> {
@@ -1049,24 +1200,82 @@ fn same_head(a, b: Handle) → Tac<Bool> {
     }))
 }
 
-fn transport_among(es: List<Expr>, names: List<String>, hints: List<Expr>) → Tac<Expr> {
+fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>, names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    let has_eqs = match eqs { Nil => False, Cons(_, _) => True };
     match es {
         Nil => fail("transport: no hypothesis is the goal up to congruence", []),
-        Cons(e, rest) => goal().bind(λ g => infer(e).bind(λ ic => match ic {
-            Refused(_) => transport_among(rest, names, hints),
-            // An alias hypothesis (`GroupHasEmpty(…)`) is laid over an
-            // unfolded goal (its `∃`) at its own unfolding.
-            Accepted(ty0) => same_head(ty0, g.target).bind(λ sh0 => match sh0 {
-                True => pure(ty0),
-                False => whnf_or(ty0),
-            }).bind(λ ty => same_head(ty, g.target).bind(λ sh => match sh {
-                False => transport_among(rest, names, hints),
-                True => attempt(complete(transport_into(4, e, ty, names, hints))).bind(λ o => match o {
-                    Done(p) => pure(p),
-                    Failed(_, _) => transport_among(rest, names, hints),
+        Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
+            True => transport_among(rest, eqs, sym_ref, names, hints),
+            False => goal().bind(λ g => infer(e).bind(λ ic => match ic {
+                Refused(_) => transport_among(rest, eqs, sym_ref, names, hints),
+                // An alias hypothesis (`GroupHasEmpty(…)`) is laid over an
+                // unfolded goal (its `∃`) at its own unfolding. Never unfold
+                // `Nat::fits` / `BitVec::fits` (whose `BitVec::modulus(64)`
+                // forces unary `2^64` in `defeq`).
+                Accepted(ty0) => is_fits_handle(ty0).bind(λ is_f => match is_f {
+                    True => transport_among(rest, eqs, sym_ref, names, hints),
+                    False => same_head(ty0, g.target).bind(λ sh0 => match sh0 {
+                        True => pure(ty0),
+                        False => whnf_or_non_order(ty0),
+                    }).bind(λ ty => same_head(ty, g.target).bind(λ sh => match sh {
+                        False => match has_eqs {
+                            False => transport_among(rest, eqs, sym_ref, names, hints),
+                            True => is_order_or_eq(g.target).bind(λ oeq => match oeq {
+                                False => transport_among(rest, eqs, sym_ref, names, hints),
+                                True => view(ty0).bind(λ v0 => match v0 {
+                                    HGlobal(_, n0, _) => match is_primitive_carrier(n0) || is_connective_name(n0) {
+                                        True => transport_among(rest, eqs, sym_ref, names, hints),
+                                        False => unfold_to_order_or_eq(2, ty0).bind(λ ou => match ou {
+                                            None => transport_among(rest, eqs, sym_ref, names, hints),
+                                            Some(u) => same_head(u, g.target).bind(λ sh2 => match sh2 {
+                                                False => transport_among(rest, eqs, sym_ref, names, hints),
+                                                True => {
+                                                    let direct_eq = λ (a: Handle) (b: Handle) => direct_eq_among(eqs, a, b, sym_ref);
+                                                    attempt(complete(transport_into_eq(4, e, u, direct_eq))).bind(λ od => match od {
+                                                        Done(p) => pure(p),
+                                                        Failed(_, _) => transport_among(rest, eqs, sym_ref, names, hints),
+                                                    })
+                                                },
+                                            }),
+                                        }),
+                                    },
+                                    _ => transport_among(rest, eqs, sym_ref, names, hints),
+                                }),
+                            }),
+                        },
+                        True => {
+                            let direct_eq = λ (a: Handle) (b: Handle) => direct_eq_among(eqs, a, b, sym_ref);
+                            let try_core = attempt(complete(transport_into(4, e, ty, names, hints))).bind(λ o => match o {
+                                Done(p) => pure(p),
+                                Failed(_, _) => transport_among(rest, eqs, sym_ref, names, hints),
+                            });
+                            match has_eqs {
+                                False => try_core,
+                                True => attempt(complete(transport_into_eq(4, e, ty, direct_eq))).bind(λ od => match od {
+                                    Done(p) => pure(p),
+                                    Failed(_, _) => is_order_prop_handle(g.target).bind(λ ord_g => match ord_g {
+                                        True => try_core,
+                                        False => unfold_to_order_or_eq(3, g.target).bind(λ og => match og {
+                                            None => try_core,
+                                            Some(wg) => unfold_to_order_or_eq(3, ty).bind(λ os => match os {
+                                                None => try_core,
+                                                Some(ws) => same_head(wg, ws).bind(λ sh2 => match sh2 {
+                                                    False => try_core,
+                                                    True => attempt(complete(focus(GoalInfo(wg, g.locals), transport_into_eq(4, e, ws, direct_eq)))).bind(λ o2 => match o2 {
+                                                        Done(p2) => pure(p2),
+                                                        Failed(_, _) => try_core,
+                                                    }),
+                                                }),
+                                            }),
+                                        }),
+                                    }),
+                                }),
+                            }
+                        },
+                    })),
                 }),
             })),
-        })),
+        }),
     }
 }
 
@@ -1075,12 +1284,13 @@ fn transport_among(es: List<Expr>, names: List<String>, hints: List<Expr>) → T
 fn transport_hyp(names: List<String>, hints: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HEq(_, _) => fail("transport: an equation is the core's", []),
-        _ => transport_among(locals_exprs(g.locals) ++ hints, names, hints),
+        _ => collect_local_eqs(g.locals, []).bind(λ eqs => lookup_opt("solver_bool::br_sym").bind(λ sr =>
+            transport_among(locals_exprs(g.locals) ++ non_local_exprs(hints), eqs, sr, names, hints))),
     }))
 }
 
 // A premise of a hypothesis used backwards: by a local or hint, `omega`,
-// the core, or a hypothesis up to congruence.
+// `bv_omega`, the core, or a hypothesis up to congruence.
 fn chain_premise(names: List<String>, hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
@@ -1097,7 +1307,7 @@ fn is_pi_type(ty: Handle) → Tac<Bool> {
         HPi(_) => pure(True),
         HGlobal(r, _, _) => is_global(r, "Not").bind(λ n => match n {
             True => pure(True),
-            False => whnf_or(ty).bind(λ w => view(w).bind(λ vw => match vw { HPi(_) => pure(True), _ => pure(False) })),
+            False => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ vw => match vw { HPi(_) => pure(True), _ => pure(False) })),
         }),
         _ => pure(False),
     })
@@ -1106,11 +1316,14 @@ fn is_pi_type(ty: Handle) → Tac<Bool> {
 fn pi_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
     match es {
         Nil => pure(acc.rev()),
-        Cons(e, rest) => infer(e).bind(λ ic => match ic {
-            Refused(_) => pi_cands(rest, acc),
-            Accepted(ty) => is_pi_type(ty).bind(λ isp => match isp {
-                True => pi_cands(rest, Cons(Pair(e, ty), acc)),
-                False => pi_cands(rest, acc),
+        Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
+            True => pi_cands(rest, acc),
+            False => infer(e).bind(λ ic => match ic {
+                Refused(_) => pi_cands(rest, acc),
+                Accepted(ty) => is_pi_type(ty).bind(λ isp => match isp {
+                    True => pi_cands(rest, Cons(Pair(e, ty), acc)),
+                    False => pi_cands(rest, acc),
+                }),
             }),
         }),
     }
@@ -1136,7 +1349,7 @@ record Telescope { binders: List<Pair<LocalInfo, Bool>>, cod: Handle }
 fn telescope(fuel: Nat, ty: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
     match fuel {
         Zero => pure(Telescope(acc.rev(), ty)),
-        Succ(f) => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+        Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
             HPi(_) => open(w, "x").bind(λ oc => match oc {
                 Refused(_) => pure(Telescope(acc.rev(), w)),
                 Accepted(op) => telescope(f, op.body, Cons(Pair(op.local, op.dependent), acc)),
@@ -1241,14 +1454,114 @@ fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     }
 }
 
+// Walk a telescope's binders in order, instantiating each dependent binder
+// from `acc` and discharging each non-dependent premise with `prem`, so
+// interleaved telescopes like `(g: Nat) → g < n → (l: Nat) → l < 8 → P(g, l)`
+// are saturated completely.
+fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>,
+                 f: Expr, ty: Handle, locals: List<LocalInfo>, prem: Tac<Expr>) → Tac<Option<Pair<Expr, Handle>>> {
+    match bs {
+        Nil => pure(Some(Pair(f, ty))),
+        Cons(b, rest) => match b.snd {
+            True => match binding_of(acc, b.fst.ref) {
+                None => pure(None),
+                Some(val) => {
+                    let f2 = App(f, Hd(val));
+                    infer(f2).bind(λ ic => match ic {
+                        Refused(_) => pure(None),
+                        Accepted(ty2) => sat_telescope(rest, acc, f2, ty2, locals, prem),
+                    })
+                },
+            },
+            False => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+                HPi(_) => open(w, "p").bind(λ oc => match oc {
+                    Refused(_) => pure(None),
+                    Accepted(op) => attempt(focus(GoalInfo(op.local.ty, locals), prem)).bind(λ o => match o {
+                        Failed(_, _) => pure(None),
+                        Done(p) => {
+                            let f2 = App(f, p);
+                            infer(f2).bind(λ ic => match ic {
+                                Refused(_) => pure(None),
+                                Accepted(ty2) => sat_telescope(rest, acc, f2, ty2, locals, prem),
+                            })
+                        },
+                    }),
+                }),
+                _ => pure(None),
+            })),
+        },
+    }
+}
+
+// A non-equation goal by a hypothesis `∀ x̄, P₁ → … → Q(x̄)` whose conclusion
+// `Q(x̄)` matches the goal only up to congruence (e.g. `vc: ∀ g, g < ctrl.len()
+// → ValidCtrlWord(ctrl_at(ctrl, g))` against `ValidCtrlWord(ctrl_at(ctrl.put(…), g))`):
+// read the dependent parameters via `anti_match`, saturate the interleaved
+// telescope (discharging premises via `prem`), and transport the resulting
+// fact into the goal along congruent subterms.
+// Like `telescope`, but stops as soon as `ty` already shares a head with
+// `target` (e.g. stops at `ValidCtrlWord(ctrl_at(ctrl, g))` instead of
+// unfolding `ValidCtrlWord` through its `∀ lane` body into `ValidCtrlByte`).
+fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
+    match fuel {
+        Zero => pure(Telescope(acc.rev(), ty)),
+        Succ(f) => same_head(ty, target).bind(λ hit => match hit {
+            True => pure(Telescope(acc.rev(), ty)),
+            False => whnf_or_non_order(ty).bind(λ w => same_head(w, target).bind(λ hitw => match hitw {
+                True => pure(Telescope(acc.rev(), w)),
+                False => view(w).bind(λ v => match v {
+                    HPi(_) => open(w, "x").bind(λ oc => match oc {
+                        Refused(_) => pure(Telescope(acc.rev(), w)),
+                        Accepted(op) => telescope_to_target(f, op.body, target, Cons(Pair(op.local, op.dependent), acc)),
+                    }),
+                    _ => pure(Telescope(acc.rev(), w)),
+                }),
+            })),
+        }),
+    }
+}
+
+fn chain_transport(cs: List<Pair<Expr, Handle>>, names: List<String>, hints: List<Expr>, prem: Tac<Expr>) → Tac<Expr> {
+    match cs {
+        Nil => fail("chain: no hypothesis concludes the goal up to congruence", []),
+        Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => telescope_to_target(24, c.snd, g.target, []).bind(λ tel =>
+            same_head(tel.cod, g.target).bind(λ sh0 => match sh0 {
+                True => pure(Pair(True, tel.cod)),
+                False => whnf_or_non_order(tel.cod).bind(λ wc => same_head(wc, g.target).bind(λ sh1 => pure(Pair(sh1, wc)))),
+            }).bind(λ matched => match matched.fst {
+                False => restore(m).bind(λ _ => chain_transport(rest, names, hints, prem)),
+                True => match tel.binders {
+                    Cons(_, _) => {
+                        let bs = tel.binders.map(λ b => b.fst.ref);
+                        let prems = tel.binders.filter(λ b => !b.snd).map(λ b => b.fst);
+                        anti_match(12, matched.snd, g.target, bs, []).bind(λ acc0 =>
+                            anti_match_prems(prems, g.locals.map(λ l => l.ty), bs, acc0).bind(λ acc =>
+                                restore(m).bind(λ _ => sat_telescope(tel.binders, acc, c.fst, c.snd, g.locals, prem).bind(λ sat => match sat {
+                                    None => chain_transport(rest, names, hints, prem),
+                                    Some(res) => same_head(res.snd, g.target).bind(λ rsh => match rsh {
+                                        True => pure(res.snd),
+                                        False => whnf_or_non_order(res.snd),
+                                    }).bind(λ rty => attempt(complete(transport_into(4, res.fst, rty, names, hints))).bind(λ o => match o {
+                                        Done(p) => pure(p),
+                                        Failed(_, _) => chain_transport(rest, names, hints, prem),
+                                    })),
+                                }))))
+                    },
+                    Nil => restore(m).bind(λ _ => chain_transport(rest, names, hints, prem)),
+                },
+            })))),
+    }
+}
+
 // A non-equation goal by the first-order steps the core leaves: a local
 // `∀` or an invariant's implication used backwards (`v.no_dup` at
 // `g1 = g2 ∧ l1 = l2`), a `False` goal refuted by one whose parameters the
-// context fixes, or a hypothesis that states the goal up to congruence.
-fn fo_close(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+// context fixes, a local `∀` whose conclusion matches up to congruence, or a
+// hypothesis that states the goal up to congruence.
+fn fo_close_inner(names: List<String>, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HEq(_, _) => fail("first-order: an equation is the core's", []),
-        _ => pi_cands(locals_exprs(g.locals) ++ hints, []).bind(λ cs => {
+        _ => pi_cands(locals_exprs(g.locals) ++ non_local_exprs(hints), []).bind(λ cs => {
             let prem = chain_premise(names, hints);
             attempt(chain_among(cs, prem)).bind(λ o => match o {
                 Done(p) => pure(p),
@@ -1259,12 +1572,107 @@ fn fo_close(names: List<String>, hints: List<Expr>) → Tac<Expr> {
                             Done(p) => pure(p),
                             Failed(_, _) => tr,
                         }),
-                        False => tr,
+                        False => match allow_transport_chain {
+                            False => tr,
+                            True => attempt(tr).bind(λ o2 => match o2 {
+                                Done(p) => pure(p),
+                                Failed(_, _) => chain_transport(cs, names, hints, prem),
+                            }),
+                        },
                     }
                 }),
             })
         }),
     }))
+}
+
+fn fo_close_mode(names: List<String>, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
+    fo_close_inner(names, hints, allow_transport_chain)
+}
+
+fn fo_close(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    fo_close_mode(names, hints, False)
+}
+
+// Is `target` an equation, `False`, or an order predicate (where native
+// `congruence_with` — which checks assumptions and runs `omega` — should run
+// before first-order chaining), vs a named predicate / `∀` goal (where
+// `fo_close_mode` closes directly without saturating an E-graph on an `Or` body)?
+fn goal_prefers_congruence(target: Handle) → Tac<Bool> {
+    view(target).bind(λ v => match v {
+        HEq(_, _) => pure(True),
+        HGlobal(_, name, _) => pure(
+            str_same(name, "False")
+            || str_same(name, "Nat::Lt") || str_same(name, "Nat::Le")
+            || str_same(name, "Int::Lt") || str_same(name, "Int::Le")
+            || str_same(name, "Lt") || str_same(name, "Le")
+        ),
+        _ => pure(False),
+    })
+}
+
+fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
+    view(target).bind(λ v => match v {
+        HEq(_, _) => pure(True),
+        HGlobal(_, name, _) => pure(
+            str_same(name, "False") || str_same(name, "Not")
+            || str_same(name, "Nat::Lt") || str_same(name, "Nat::Le")
+            || str_same(name, "Int::Lt") || str_same(name, "Int::Le")
+            || str_same(name, "Lt") || str_same(name, "Le")
+        ),
+        _ => pure(False),
+    })
+}
+
+// Fast closer tried right before spending a case split (`ASplit`): includes
+// `congruence_with` (with `core` frame lemmas!) and `fo_close` (without
+// expensive `chain_transport`, which runs at stuck leaves in
+// `close_leaf_with_fo`).
+fn close_pre_split_with_fo(core: List<String>, bb: Blackboard) → Tac<Expr> {
+    let names = str_dedup(core_frame_lemmas() ++ core ++ bb.names);
+    goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false => match eq_or_false {
+        True => first_of<Expr>([
+            complete(congruence_with(names, bb.hints)),
+            complete(try_apply_locals(bb.hints)),
+            complete(ring_with(bb.hints)),
+            complete(fo_close(names, bb.hints)),
+        ]),
+        False => first_of<Expr>([
+            complete(try_apply_locals(bb.hints)),
+            complete(fo_close(names, bb.hints)),
+            complete(congruence_with(names, bb.hints)),
+        ]),
+    }))
+}
+
+// `fo_close` (including `chain_transport`) at a stuck leaf (after `seq_frame`
+// / `adt_invert` / `bool_reflect` have split and added their facts).
+fn close_leaf_with_fo(core: List<String>, bb: Blackboard) → Tac<Expr> {
+    let names = str_dedup(core_frame_lemmas() ++ core ++ bb.names);
+    goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false =>
+        goal_may_use_bv_omega(g.target).bind(λ try_bv => {
+            let bv_step = match try_bv {
+                True => complete(bv_arith_with(bb.hints)),
+                False => fail("bv_omega: skipped on non-arith goal", []),
+            };
+            match eq_or_false {
+                True => first_of<Expr>([
+                    complete(congruence_with(names, bb.hints)),
+                    complete(try_apply_locals(bb.hints)),
+                    complete(ring_with(bb.hints)),
+                    bv_step,
+                    complete(fo_close_mode(names, bb.hints, True)),
+                    complete(grind_using(names, bb.hints)),
+                ]),
+                False => first_of<Expr>([
+                    complete(try_apply_locals(bb.hints)),
+                    bv_step,
+                    complete(fo_close_mode(names, bb.hints, True)),
+                    complete(congruence_with(names, bb.hints)),
+                    complete(grind_using(names, bb.hints)),
+                ]),
+            }
+        })))
 }
 
 // A conjunction or record goal some hypothesis concludes whole (`v.no_dup`
@@ -1289,7 +1697,7 @@ fn chain_first(names: List<String>, hints: List<Expr>, by_fields: Tac<Expr>) →
 // a local `∀ i, … xs.put(…) … = …` before its `match` is split.
 fn try_core_first(core: List<String>, bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields => {
-        let names = core_frame_lemmas() ++ core ++ bb.names;
+        let names = str_dedup(core_frame_lemmas() ++ core ++ bb.names);
         let hints = bb.hints ++ hfields;
         view(g.target).bind(λ v => attempt(complete(match v {
             HEq(_, _) => congruence_with(names, hints),
@@ -1333,19 +1741,38 @@ fn is_inert(fuel: Nat, h: Handle) → Tac<Bool> {
     }
 }
 
+// Is `h` a constructor of a multi-constructor datatype (`Some(x)`, `True`,
+// `VOk(r)`, `Cons(a, b)`, …) — the shape of a step-inversion hypothesis
+// `f(s) = Some(s')` that pre-inversion should split once before splitting a
+// multi-field record goal?
+fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
+    whnf_or_non_order(h).bind(λ w => view(w).bind(λ v => match v {
+        HCtor(_, _, _, _) => infer(Hd(w)).bind(λ ic => match ic {
+            Refused(_) => pure(False),
+            Accepted(ty) => ctors(ty).bind(λ cc => match cc {
+                Accepted(Cons(_, Cons(_, _))) => pure(True),
+                _ => pure(False),
+            }),
+        }),
+        _ => pure(False),
+    }))
+}
+
 // A hypothesis split pre-inversion should leave to the leaves: the
-// reverted hypothesis is an equation one side of which is a bare local or a
-// record of them (`ent_at(xs, i).key = k`, `slot_at(slots2, i) =
-// SwissEntry(key, val)`). It names that value rather than inverting a step,
-// and splitting what its other side is stuck on (`xs`) would only take apart
-// the equation a leaf (or an `∃` witness) is matched against.
+// reverted hypothesis is an equation neither side of which is a
+// multi-constructor ADT value (`ent_at(xs, i).key = k`, `slot_at(slots2, i) =
+// SwissEntry(key, val)`, `slot_at(slots2, i) = slot_at(slots, i)`,
+// `ctrl_byte_at(ctrl2, g, l) = ctrl_byte_at(ctrl, g, l)`). It equates values
+// rather than inverting a step `f(s) = Some(s')`, so splitting what it is
+// stuck on (`xs`, `ctrl`) would only destroy the equation that congruence /
+// transport uses directly in the leaves.
 fn naming_equation_split(revs: List<LocalRef>, ls: List<LocalInfo>) → Tac<Bool> {
     match revs {
         Cons(r, Nil) => match ls.filter(λ l => l.ref.id.same(r.id)) {
-            Cons(h, _) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
-                HEq(a, b) => is_inert(4, a).bind(λ la => match la {
-                    True => pure(True),
-                    False => is_inert(4, b),
+            Cons(h, _) => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HEq(a, b) => is_multi_ctor_val(a).bind(λ ma => match ma {
+                    True => pure(False),
+                    False => is_multi_ctor_val(b).bind(λ mb => pure(!mb)),
                 }),
                 _ => pure(False),
             })),
@@ -1391,15 +1818,24 @@ fn pre_invert_and_push(inv_fuel: Nat, core: List<String>, bb: Blackboard, cont: 
                     let bb2 = bb_mark_subst_expr(bb, from, At(from, Tried("adt_invert", why)));
                     apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, pre_invert_and_push(f, core, bb2, cont), cont(bb2))
                 },
-                SUnpack(hyp, why) => whnf_or(hyp.ty).bind(λ wht => view(wht).bind(λ vh => match vh {
+                SUnpack(hyp, why) => whnf_or_non_order(hyp.ty).bind(λ wht => view(wht).bind(λ vh => match vh {
                     // `∧`, `∃` or a record: its fields read into the hints
                     // (`cases` would only restate it; an `∃`'s witness is
                     // `h.witness`, which `omega` and the core read), deep
-                    // enough for `∃ g, ∃ l, A ∧ B ∧ C`; `∨` is split below.
+                    // enough for `∃ g, ∃ l, A ∧ B ∧ C`; explicit `∨` is split
+                    // below, while opaque/named aliases whose WHNF is `Or`
+                    // (e.g. `ValidCtrlByte(b)`) are left to the leaf so
+                    // `seq_frame` / `fo_close` can close without splitting them.
                     HGlobal(_, hname, _) => match str_same(hname, "Or") {
                         False => project_expr_fields(6, Local(hyp.ref), hyp.ty, []).bind(λ fs => bb_add_hints(bb, fs).bind(λ added =>
                             pre_invert_and_push(f, core, bb_invalidate(bb_mark_unpacked(added.bb, hyp.ref.id)), cont))),
-                        True => unpack_split(hyp, why),
+                        True => view(hyp.ty).bind(λ vh0 => match vh0 {
+                            HGlobal(_, n0, _) => match str_same(n0, "Or") {
+                                True => unpack_split(hyp, why),
+                                False => cont(bb),
+                            },
+                            _ => unpack_split(hyp, why),
+                        }),
                     },
                     _ => unpack_split(hyp, why),
                 })),
@@ -1440,17 +1876,26 @@ fn pre_invert_and_push(inv_fuel: Nat, core: List<String>, bb: Blackboard, cont: 
     }
 }
 
-// A leaf: the host's blackboard core first (congruence closure, the goal's
+// A leaf: cheap direct close first (`assumption`, `try_hints`, `reflexivity`,
+// `omega`), then the host's blackboard core (congruence closure, the goal's
 // blockers split or rewritten, lemma instances; one request), then the
 // micro-solver loop where it does not close.
 fn solve_leaf(solvers: List<Solver>, core: List<String>, bb: Blackboard) → Tac<Expr> {
-    let names = core_frame_lemmas() ++ core ++ bb.names;
-    attempt(complete(congruence_with(names, bb.hints))).bind(λ o => match o {
+    attempt(try_fast_close(bb)).bind(λ fast => match fast {
         Done(p) => pure(p),
-        Failed(_, _) => attempt(complete(fo_close(names, bb.hints))).bind(λ o2 => match o2 {
-            Done(p) => pure(p),
-            Failed(_, _) => solve_with(solvers, bb),
-        }),
+        Failed(_, _) => {
+            let names = str_dedup(core_frame_lemmas() ++ core ++ bb.names);
+            goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false => {
+                let first_try = match eq_or_false {
+                    True => first_of<Expr>([complete(congruence_with(names, bb.hints)), complete(fo_close(names, bb.hints))]),
+                    False => first_of<Expr>([complete(fo_close(names, bb.hints)), complete(congruence_with(names, bb.hints))]),
+                };
+                attempt(first_try).bind(λ o => match o {
+                    Done(p) => pure(p),
+                    Failed(_, _) => solve_with_closers(solvers, λ bb2 => close_pre_split_with_fo(core, bb2), λ bb2 => close_leaf_with_fo(core, bb2), bb),
+                })
+            }))
+        },
     })
 }
 
@@ -1518,6 +1963,16 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, core: List<String>, bb: Blackb
 // is handed at every leaf beside the blackboard's.
 fn push_inv_with(solvers: List<Solver>, bb: Blackboard, core: List<String> := []) → Tac<Expr> {
     push_inv_go(16, solvers, core, bb, True)
+}
+
+// The default CS micro-solver suite, with the domain rules registered where
+// the call is (`registered(T)` as a parameter default is read at the `by`,
+// docs/metaprogramming/registered-values-design.md §2): `FrameRule`s join
+// `seq_frame`, `LensRule`s `lens_frame`, and `GrindRule`s `rule_fire`. Each
+// rule fires only when its trigger appears in the goal or a local.
+fn default_solvers(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
+                   lenses: List<LensRule> := registered(LensRule)) → List<Solver> {
+    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame_with(frames), mem_frame(), bv_mod(), coll_quant(), lens_frame_with(lenses), rule_fire(rules)]
 }
 
 // `push_inv_with` with the default solvers over `frames`, `rules` and

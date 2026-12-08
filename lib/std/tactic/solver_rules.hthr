@@ -38,11 +38,11 @@ theorem rl_clash(b: Bool, yes: b = True, no: b = False, G: Type): G { absurd(tra
 // ---------------------------------------------------------------------------
 // Heads, for finding where a lemma's side can match
 
-inductive RlKey { KGlobal(name: String), KField(name: String), KNone }
+inductive RlKey { KGlobal(id: Nat, name: String), KField(name: String), KNone }
 
 fn rl_key_of_view(v: Head) → RlKey {
     match v {
-        HGlobal(_, name, _) => KGlobal(name),
+        HGlobal(r, name, _) => KGlobal(r.id, name),
         HField(_, name, _) => KField(name),
         _ => KNone,
     }
@@ -50,9 +50,16 @@ fn rl_key_of_view(v: Head) → RlKey {
 
 fn rl_key_same(a, b: RlKey) → Bool {
     match a {
-        KGlobal(n) => match b { KGlobal(m) => str_same(n, m), _ => False },
+        KGlobal(id1, _) => match b { KGlobal(id2, _) => id1.same(id2), _ => False },
         KField(n) => match b { KField(m) => str_same(n, m), _ => False },
         KNone => False,
+    }
+}
+
+fn rl_key_in_present(k: RlKey, present: List<Nat>) → Bool {
+    match k {
+        KGlobal(id, _) => bb_nat_in(present, id),
+        _ => True,
     }
 }
 
@@ -154,7 +161,7 @@ fn rl_premise(hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
-        complete(reflexivity()),
+        complete(try_reflexivity_safe()),
         complete(arith_with(hints)),
         complete(congruence_with([], hints)),
     ])
@@ -257,9 +264,13 @@ fn rl_collect_spelled(n, depth: Nat, k: RlKey, h: Handle, acc: List<RlSite>) →
 
 // The goal's subterms headed by `k`: the target, and each side of an
 // equation target, read up to `spell` definitions deep.
-fn rl_goal_sites(spell: Nat, k: RlKey, target: Handle) → Tac<List<RlSite>> {
-    whnf_or(target).bind(λ wt => view(wt).bind(λ v => match v {
+fn rl_goal_sites(spell: Nat, k: RlKey, present: List<Nat>, target: Handle) → Tac<List<RlSite>> {
+    whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
         HEq(l, r) => rl_collect_spelled(spell, 0, k, l, []).bind(λ acc => rl_collect_spelled(spell, 0, k, r, acc)),
+        HPi(_) => match rl_key_in_present(k, present) {
+            False => pure([]),
+            True => rl_collect(24, k, target, []).bind(λ here => pure(rl_sites_at(here, 0, []))),
+        },
         _ => rl_collect_spelled(spell, 0, k, target, []),
     }))
 }
@@ -321,15 +332,19 @@ fn rl_rewrite_sites(lem: RlLemma, ts: List<RlSite>, locals: List<LocalInfo>, pre
 // locals (`local_eqs`).
 record RlRewrites { goal_eqs: List<RlEq>, local_eqs: List<RlEq> }
 
-fn rl_rewrites(lems: List<RlLemma>, g: GoalInfo, spell: Nat, premise: Tac<Expr>, acc: RlRewrites) → Tac<RlRewrites> {
+fn rl_rewrites(lems: List<RlLemma>, present: List<Nat>, g: GoalInfo, spell: Nat, premise: Tac<Expr>, acc: RlRewrites) → Tac<RlRewrites> {
     match lems {
         Nil => pure(acc),
         Cons(lem, rest) => match lem.concl {
-            KNone => rl_rewrites(rest, g, spell, premise, acc),
-            _ => rl_goal_sites(spell, lem.concl, g.target).bind(λ gs => rl_local_sites(lem.concl, g.locals, []).bind(λ lhs =>
+            KNone => rl_rewrites(rest, present, g, spell, premise, acc),
+            _ => rl_goal_sites(spell, lem.concl, present, g.target).bind(λ gs =>
+                (match rl_key_in_present(lem.concl, present) {
+                    False => pure([]),
+                    True => rl_local_sites(lem.concl, g.locals, []),
+                }).bind(λ lhs =>
                 rl_rewrite_sites(lem, gs, g.locals, premise, acc.goal_eqs).bind(λ geqs =>
                     rl_rewrite_sites(lem, rl_sites_at(lhs, 0, []), g.locals, premise, acc.local_eqs).bind(λ leqs =>
-                        rl_rewrites(rest, g, spell, premise, RlRewrites(geqs, leqs)))))),
+                        rl_rewrites(rest, present, g, spell, premise, RlRewrites(geqs, leqs)))))),
         },
     }
 }
@@ -356,7 +371,7 @@ fn rl_expand(fuel: Nat, todo: List<RlSrc>, acc: List<RlSrc>) → Tac<List<RlSrc>
         Zero => pure(acc),
         Succ(f) => match todo {
             Nil => pure(acc),
-            Cons(src, rest) => whnf_or(src.ty).bind(λ w => view(w).bind(λ v => match v {
+            Cons(src, rest) => whnf_or_non_order(src.ty).bind(λ w => view(w).bind(λ v => match v {
                 HGlobal(r, _, _) => is_global(r, "And").bind(λ is_and => match is_and {
                     False => rl_expand(f, rest, Cons(src, acc)),
                     True => fields(src.e).bind(λ fc => match fc {
@@ -393,7 +408,7 @@ fn rl_sources(ls: List<LocalInfo>, acc: List<RlSrc>) → Tac<List<RlSrc>> {
         Cons(l, rest) => {
             let src = RlSrc(Local(l.ref), l.ty);
             rl_and_parts(3, src, acc).bind(λ acc1 =>
-            whnf_or(l.ty).bind(λ w => view(w).bind(λ v => match v {
+            whnf_or_non_order(l.ty).bind(λ w => view(w).bind(λ v => match v {
                 HEq(_, r) => view(r).bind(λ vr => match vr {
                     HCtor(_, _, _, fs) => rl_payloads(fs, acc1).bind(λ acc2 => rl_sources(rest, acc2)),
                     _ => rl_sources(rest, acc1),
@@ -495,7 +510,7 @@ fn rl_backward(lems: List<RlLemma>, premise: Tac<Expr>) → Tac<Option<Expr>> {
 fn rl_splittable(e: Expr) → Tac<Bool> {
     infer(e).bind(λ ic => match ic {
         Refused(_) => pure(False),
-        Accepted(ty) => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+        Accepted(ty) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
             HGlobal(r, _, _) => is_global(r, "Or").bind(λ is_or => match is_or {
                 True => pure(True),
                 False => is_global(r, "Exists"),
@@ -534,7 +549,7 @@ fn rl_first_new_split(splits: List<Expr>, tried: List<Expr>) → Tac<Option<Expr
 record RlBoolFact { side: Handle, val: Bool, proof: Expr }
 
 fn rl_bool_fact(e: Expr, ty: Handle) → Tac<Option<RlBoolFact>> {
-    whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+    whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
         HEq(l, r) => bool_const_of(r).bind(λ c => match c {
             Some(b) => pure(Some(RlBoolFact(l, b, e))),
             None => pure(None),
@@ -676,8 +691,9 @@ fn rl_first_subst(eqs: List<RlEq>, tried: List<Expr>, best: Option<RlEq>) → Ta
 // Rewrite instances and forward facts into the blackboard: new hints first
 // (`SAdded`), then a new split, then a goal rewrite.
 fn rl_propagate(name: String, rw: List<RlLemma>, fw: List<RlLemma>, bb: Blackboard, g: GoalInfo, premise: Tac<Expr>) → Tac<SolverStep> {
+    bb_present(bb, g).bind(λ present =>
     rl_forwards(fw, g, premise, []).bind(λ facts => rl_sort_facts(facts, RlFacts([], [])).bind(λ sorted =>
-        rl_rewrites(rw, g, 3, premise, RlRewrites([], [])).bind(λ rws =>
+        rl_rewrites(rw, present, g, 3, premise, RlRewrites([], [])).bind(λ rws =>
             rl_hint_eqs(rws.goal_eqs, []).bind(λ goal_hints => bb_add_hints(bb, sorted.hints ++ rl_eq_proofs(rws.local_eqs) ++ goal_hints).bind(λ hadd => match hadd.changed {
                 True => pure(SAdded(bb_add_note(hadd.bb, Tried(name, "derived rule instances")))),
                 False => rl_first_new_split(sorted.splits, bb.tried_splits).bind(λ os => match os {
@@ -687,7 +703,7 @@ fn rl_propagate(name: String, rw: List<RlLemma>, fw: List<RlLemma>, bb: Blackboa
                         None => pure(SUnchanged),
                     }),
                 }),
-            })))))
+            }))))))
 }
 
 fn rules_step(rules: List<GrindRule>, bb: Blackboard) → Tac<SolverStep> {

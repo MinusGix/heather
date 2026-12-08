@@ -66,7 +66,7 @@ fn is_dependent_record_hyp(h: LocalInfo, wt: Handle, name: String) → Tac<Bool>
 fn find_scrut_ctor_eq(scrut: Expr, revs: List<LocalRef>, ls: List<LocalInfo>) → Tac<Option<SolverStep>> {
     match ls {
         Nil => pure(None),
-        Cons(eq_h, rest) => whnf_or(eq_h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+        Cons(eq_h, rest) => whnf_or_non_order(eq_h.ty).bind(λ wt => view(wt).bind(λ v => match v {
             HEq(l, r) => defeq_clean(scrut, Hd(l)).bind(λ ml => match ml {
                 True => whnf_or(r).bind(λ wr => view(wr).bind(λ vr => match vr {
                     HCtor(_, _, _, _) => pure(Some(SSubstExpr(scrut, Hd(wr), Local(eq_h.ref), True, revs, "rewrite scrutinee by " ++ eq_h.name))),
@@ -111,11 +111,14 @@ fn collect_inj_fields(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List
 }
 
 fn is_match_combinator(r: GlobalRef) → Tac<Bool> {
-    is_global(r, "Bool::then").bind(λ b1 => match b1 {
+    is_global(r, "Bool::not").bind(λ b0 => match b0 {
         True => pure(True),
-        False => is_global(r, "Option::map").bind(λ b2 => match b2 {
+        False => is_global(r, "Bool::then").bind(λ b1 => match b1 {
             True => pure(True),
-            False => is_global(r, "Option::and_then"),
+            False => is_global(r, "Option::map").bind(λ b2 => match b2 {
+                True => pure(True),
+                False => is_global(r, "Option::and_then"),
+            }),
         }),
     })
 }
@@ -150,32 +153,79 @@ fn peek_match_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
     }
 }
 
-// Skip inverting `Nat::leb` or `Nat::same` equations (`bool_reflect` already
-// extracts `<=`/`¬<=`/`=`/`≠` for `omega` and `grind`, whereas unfolding
-// `Nat::leb` / `Nat::same` splits `Nat` operands into exponential trees).
+// Skip inverting `Nat::leb`, `Nat::same`, or `BitVec` comparison equations
+// (`bool_reflect` already extracts `<=`/`<`/`=`/`≠` for `omega`/`bv_omega`/`grind`,
+// whereas unfolding them splits `Nat`/`BitVec` operands into exponential trees).
 fn is_bool_cmp_call(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
         HGlobal(r, _, _) => is_global(r, "Nat::leb").bind(λ b1 => match b1 {
             True => pure(True),
-            False => is_global(r, "Nat::same"),
+            False => is_global(r, "Nat::same").bind(λ b2 => match b2 {
+                True => pure(True),
+                False => is_global(r, "BitVec::eq_bit").bind(λ b3 => match b3 {
+                    True => pure(True),
+                    False => is_global(r, "BitVec::unsigned_lt_bit").bind(λ b4 => match b4 {
+                        True => pure(True),
+                        False => is_global(r, "BitVec::unsigned_le_bit"),
+                    }),
+                }),
+            }),
         }),
         _ => pure(False),
     })
 }
 
+// Arithmetic / numeric projection heads whose arguments should be searched for
+// an outermost blocking `match` without unfolding the arithmetic operator into
+// `elimNat` or bit operations (e.g. `byte_is_full(b) + byte_is_empty(b)` or
+// `(if c { x - 1 } else { x }).toNat()`).
+fn is_arith_wrapper(r: GlobalRef) → Tac<Bool> {
+    is_global(r, "Nat::add").bind(λ b1 => match b1 {
+        True => pure(True),
+        False => is_global(r, "Nat::sub").bind(λ b2 => match b2 {
+            True => pure(True),
+            False => is_global(r, "Nat::mul").bind(λ b3 => match b3 {
+                True => pure(True),
+                False => is_global(r, "BitVec::toNat").bind(λ b4 => match b4 {
+                    True => pure(True),
+                    False => is_global(r, "BitVec::add").bind(λ b5 => match b5 {
+                        True => pure(True),
+                        False => is_global(r, "BitVec::sub"),
+                    }),
+                }),
+            }),
+        }),
+    })
+}
+
+fn outer_blocker_list(hs: List<Handle>, go: Handle → Tac<Option<Handle>>) → Tac<Option<Handle>> {
+    match hs {
+        Nil => pure(None),
+        Cons(h, rest) => go(h).bind(λ o => match o {
+            Some(s) => pure(Some(s)),
+            None => outer_blocker_list(rest, go),
+        }),
+    }
+}
+
 // Find the outermost blocking `match` scrutinee of `h` by unfolding only the
 // outermost head (up to `fuel` steps) without unfolding the scrutinee itself.
-// This stops at `heap.read_bytes(loc, n)` instead of diving into `heap.fits`,
-// and at `s.ret(...)` instead of diving into `elimWf`.
-fn outer_blocker(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+// When `descend_arith` is `True` (goal splitting), also descend into arguments
+// of arithmetic/projection wrappers (`Nat::add`, `BitVec::toNat`, …) so a
+// goal like `byte_is_full(b) + byte_is_empty(b) <= 1` or
+// `t.empties() <= t.set(…).empties() + 1` splits cleanly on its `BitVec`
+// comparison guard instead of falling back to `whnf` bit-blasting.
+// Hypothesis inversion passes `False` so unrelated arithmetic hypotheses in
+// scope are not eagerly case-split before `congruence` / `omega` try the goal.
+fn outer_blocker_with(fuel: Nat, descend_arith: Bool, h: Handle) → Tac<Option<Handle>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => view(h).bind(λ v => match v {
             HMatch(scrut) => view(scrut).bind(λ sv => match sv {
                 HCtor(_, _, _, _) => unfold(h).bind(λ sc => match sc {
-                    Accepted(h2) => outer_blocker(f, h2),
+                    Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                     Refused(_) => next_spelling(Hd(h)).bind(λ sc2 => match sc2 {
-                        Accepted(h2) => outer_blocker(f, h2),
+                        Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                         Refused(_) => pure(None),
                     }),
                 }),
@@ -185,45 +235,52 @@ fn outer_blocker(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
                 // instead would give the same match back.
                 _ => peek_match_scrut(4, scrut).bind(λ best => view(best).bind(λ bv => match bv {
                     HCtor(_, _, _, _) => whnf(h).bind(λ wc => match wc {
-                        Accepted(h2) => outer_blocker(f, h2),
+                        Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                         Refused(_) => pure(None),
                     }),
                     _ => pure(Some(best)),
                 })),
             }),
-            HGlobal(_, _, _) => is_bool_cmp_call(h).bind(λ is_cmp => match is_cmp {
+            HGlobal(r, _, args) => is_bool_cmp_call(h).bind(λ is_cmp => match is_cmp {
                 True => pure(None),
-                False => unfold(h).bind(λ uc => match uc {
-                    Accepted(h2) => view(h2).bind(λ v2 => match v2 {
-                        HOther => unfold(h2).bind(λ u3 => match u3 {
-                            Accepted(h3) => outer_blocker(f, h3),
-                            Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
-                                Accepted(h3) => outer_blocker(f, h3),
-                                Refused(_) => pure(None),
+                False => (match descend_arith { True => is_arith_wrapper(r), False => pure(False) }).bind(λ is_ar => match is_ar {
+                    True => outer_blocker_list(args, λ x => outer_blocker_with(f, descend_arith, x)),
+                    False => unfold(h).bind(λ uc => match uc {
+                        Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+                            HOther => unfold(h2).bind(λ u3 => match u3 {
+                                Accepted(h3) => outer_blocker_with(f, descend_arith, h3),
+                                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                                    Accepted(h3) => outer_blocker_with(f, descend_arith, h3),
+                                    Refused(_) => pure(None),
+                                }),
                             }),
+                            _ => outer_blocker_with(f, descend_arith, h2),
                         }),
-                        _ => outer_blocker(f, h2),
-                    }),
-                    Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
-                        Accepted(h2) => outer_blocker(f, h2),
-                        Refused(_) => pure(None),
+                        Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                            Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
+                            Refused(_) => pure(None),
+                        }),
                     }),
                 }),
             }),
             HField(_, _, _) => unfold(h).bind(λ sc => match sc {
-                Accepted(h2) => outer_blocker(f, h2),
+                Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                 Refused(_) => next_spelling(Hd(h)).bind(λ sc2 => match sc2 {
-                    Accepted(h2) => outer_blocker(f, h2),
+                    Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                     Refused(_) => pure(None),
                 }),
             }),
             HOther => unfold(h).bind(λ sc => match sc {
-                Accepted(h2) => outer_blocker(f, h2),
+                Accepted(h2) => outer_blocker_with(f, descend_arith, h2),
                 Refused(_) => pure(None),
             }),
             _ => pure(None),
         }),
     }
+}
+
+fn outer_blocker(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+    outer_blocker_with(fuel, False, h)
 }
 
 fn hyp_blocker(h: Handle) → Tac<Option<Handle>> {
@@ -386,7 +443,7 @@ fn check_empty_hyp(h: LocalInfo, wt, target: Handle, fallback: Tac<SolverStep>) 
 fn scan_fast(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<SolverStep> {
     match ls {
         Nil => pure(SUnchanged),
-        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+        Cons(h, rest) => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
             HGlobal(_, name, _) => match str_same(name, "False") {
                 True => close_by_false_elim(h, target, scan_fast(bb, target, rest)),
                 False => check_empty_hyp(h, wt, target, scan_fast(bb, target, rest)),
@@ -422,40 +479,6 @@ fn scan_fast(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<Solver
     }
 }
 
-// For an equation goal `l = r`, check both sides' outermost blockers and
-// prefer a rewrite (`SSubstExpr` from an existing constructor equation like
-// `case : (l + 1).leb(s.na) = False`) over a fresh case split (`SSplit`).
-fn goal_split_or_rewrite(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle) → Tac<SolverStep> {
-    let pick_one = λ (h: Handle) => outer_blocker(8, h).bind(λ o => match o {
-        Some(s) => split_or_rewrite(bb, all_locals, Hd(s), [], "split goal match"),
-        None => pure(SUnchanged),
-    });
-    let fallback_full = goal_blocker(target).bind(λ gb => match gb {
-        Some(s) => split_or_rewrite(bb, all_locals, Hd(s), [], "split goal match"),
-        None => pure(SUnchanged),
-    });
-    whnf_or(target).bind(λ wt => view(wt).bind(λ v => match v {
-        HEq(l, r) => pick_one(l).bind(λ stl => match stl {
-            SSubstExpr(_, _, _, _, _, _) => pure(stl),
-            _ => pick_one(r).bind(λ str => match str {
-                SSubstExpr(_, _, _, _, _, _) => pure(str),
-                SUnchanged => match stl {
-                    SUnchanged => fallback_full,
-                    _ => pure(stl),
-                },
-                _ => match stl {
-                    SUnchanged => pure(str),
-                    _ => pure(stl),
-                },
-            }),
-        }),
-        _ => pick_one(target).bind(λ st => match st {
-            SUnchanged => fallback_full,
-            _ => pure(st),
-        }),
-    }))
-}
-
 fn is_order_pred(r: GlobalRef) → Tac<Bool> {
     is_global(r, "Nat::Le").bind(λ b1 => match b1 {
         True => pure(True),
@@ -469,17 +492,65 @@ fn is_order_pred(r: GlobalRef) → Tac<Bool> {
     })
 }
 
+// For an equation or order goal `l = r` / `l <= r`, check both sides' outermost
+// blockers and prefer a rewrite (`SSubstExpr` from an existing constructor
+// equation like `case : (l + 1).leb(s.na) = False`) over a fresh case split.
+fn goal_split_or_rewrite(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle) → Tac<SolverStep> {
+    let pick_one = λ (h: Handle) => outer_blocker_with(8, True, h).bind(λ o => match o {
+        Some(s) => split_or_rewrite(bb, all_locals, Hd(s), [], "split goal match"),
+        None => pure(SUnchanged),
+    });
+    let fallback_full = goal_blocker(target).bind(λ gb => match gb {
+        Some(s) => split_or_rewrite(bb, all_locals, Hd(s), [], "split goal match"),
+        None => pure(SUnchanged),
+    });
+    let pick_pair = λ (l: Handle) (r: Handle) => pick_one(l).bind(λ stl => match stl {
+        SSubstExpr(_, _, _, _, _, _) => pure(stl),
+        _ => pick_one(r).bind(λ str => match str {
+            SSubstExpr(_, _, _, _, _, _) => pure(str),
+            SUnchanged => match stl {
+                SUnchanged => fallback_full,
+                _ => pure(stl),
+            },
+            _ => match stl {
+                SUnchanged => pure(str),
+                _ => pure(stl),
+            },
+        }),
+    });
+    whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(l, r) => pick_pair(l, r),
+        HPi(_) => pure(SUnchanged),
+        _ => view(target).bind(λ tv => match tv {
+            HGlobal(r, _, [l, r_arg]) => is_order_pred(r).bind(λ is_ord => match is_ord {
+                True => pick_pair(l, r_arg),
+                False => pick_one(target).bind(λ st => match st {
+                    SUnchanged => fallback_full,
+                    _ => pure(st),
+                }),
+            }),
+            _ => pick_one(target).bind(λ st => match st {
+                SUnchanged => fallback_full,
+                _ => pure(st),
+            }),
+        }),
+    }))
+}
+
 // Pass 2 (structural): unpack `And`/`Or`/`Exists`/`Pair` and dependent record
 // hypotheses, invert match-defined predicate hypotheses (e.g. `Related`), or
 // split/rewrite a blocking `match` inside a hypothesis equation or the goal.
 fn scan_structural(bb: Blackboard, target: Handle, all_locals: List<LocalInfo>, ls: List<LocalInfo>) → Tac<SolverStep> {
     match ls {
         Nil => goal_split_or_rewrite(bb, all_locals, target),
-        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+        Cons(h, rest) => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
             HGlobal(_, name, _) => match bb_nat_in(bb.unpacked, h.ref.id) {
                 True => scan_structural(bb, target, all_locals, rest),
                 False => match is_unpackable_head(name) {
-                    True => pure(SUnpack(h, "unpack " ++ h.name ++ " (" ++ name ++ ")")),
+                    True => match str_same(name, "Or") {
+                        True => pure(SUnpack(h, "split Or")),
+                        False => pure(SUnpack(h, "unpack " ++ h.name ++ " (" ++ name ++ ")")),
+                    },
                     False => is_dependent_record_hyp(h, wt, name).bind(λ is_dep => match is_dep {
                         True => pure(SUnpack(h, "unpack dependent record " ++ h.name ++ " (" ++ name ++ ")")),
                         False => scan_structural(bb, target, all_locals, rest),
@@ -657,15 +728,18 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
 fn scan_hint_substs(bb: Blackboard, target: Handle, hs: List<Expr>) → Tac<SolverStep> {
     match hs {
         Nil => pure(SUnchanged),
-        Cons(e, rest) => infer(e).bind(λ ic => match ic {
-            Refused(_) => scan_hint_substs(bb, target, rest),
-            Accepted(ty) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
-                HEq(l, r) => check_eq_subst(bb, target, e, l, r).bind(λ st => match st {
-                    SUnchanged => scan_hint_substs(bb, target, rest),
-                    _ => pure(st),
-                }),
-                _ => scan_hint_substs(bb, target, rest),
-            })),
+        Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
+            True => scan_hint_substs(bb, target, rest),
+            False => infer(e).bind(λ ic => match ic {
+                Refused(_) => scan_hint_substs(bb, target, rest),
+                Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                    HEq(l, r) => check_eq_subst(bb, target, e, l, r).bind(λ st => match st {
+                        SUnchanged => scan_hint_substs(bb, target, rest),
+                        _ => pure(st),
+                    }),
+                    _ => scan_hint_substs(bb, target, rest),
+                })),
+            }),
         }),
     }
 }
@@ -675,7 +749,7 @@ fn scan_hint_substs(bb: Blackboard, target: Handle, hs: List<Expr>) → Tac<Solv
 fn scan_local_substs(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<SolverStep> {
     match ls {
         Nil => pure(SUnchanged),
-        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+        Cons(h, rest) => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
             HEq(l, r) => check_eq_subst(bb, target, Local(h.ref), l, r).bind(λ st => match st {
                 SUnchanged => scan_local_substs(bb, target, rest),
                 _ => pure(st),
@@ -721,7 +795,7 @@ fn mp_with_args(imp: LocalRef, args: List<LocalInfo>, acc: List<Expr>) → Tac<L
 fn pi_ends_in_eq(fuel: Nat, ty: Handle) → Tac<Bool> {
     match fuel {
         Zero => pure(False),
-        Succ(f) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+        Succ(f) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
             HEq(_, _) => pure(True),
             HPi(_) => open(wt, "x").bind(λ oc => match oc {
                 Refused(_) => pure(False),
@@ -737,7 +811,7 @@ fn scan_forward_mp(all_locals: List<LocalInfo>, ls: List<LocalInfo>, acc: List<E
         Nil => pure(acc),
         Cons(h, rest) => match unwritten(h.name) {
             True => scan_forward_mp(all_locals, rest, acc),
-            False => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            False => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
                 HPi(_) => pi_ends_in_eq(4, wt).bind(λ is_eq_fn => match is_eq_fn {
                     True => mp_with_args(h.ref, all_locals, acc).bind(λ acc2 => scan_forward_mp(all_locals, rest, acc2)),
                     False => scan_forward_mp(all_locals, rest, acc),
@@ -762,11 +836,12 @@ fn goal_rewrite_only(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle
             }),
         }),
     });
-    whnf_or(target).bind(λ wt => view(wt).bind(λ v => match v {
+    whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
         HEq(l, r) => try_side(l).bind(λ stl => match stl {
             SUnchanged => try_side(r),
             _ => pure(stl),
         }),
+        HPi(_) => pure(SUnchanged),
         _ => try_side(wt),
     }))
 }

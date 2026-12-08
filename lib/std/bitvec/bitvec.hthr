@@ -951,6 +951,18 @@ theorem BitVec::reflects_le(n: Nat, a, b: BitVec(n)): Reflects(a.unsigned_le(b),
         }(refl, e))
 }
 
+theorem BitVec::ge_of_unsigned_lt_bit_false({n: Nat}, self a, b: BitVec(n), h: a.unsigned_lt_bit(b) = False): b.toNat() <= a.toNat() {
+    BitVec::reflects_le(n, b, a).left(rewrite(h, refl))
+}
+
+theorem BitVec::le_of_unsigned_le_bit({n: Nat}, self a, b: BitVec(n), h: a.unsigned_le_bit(b) = True): a.toNat() <= b.toNat() {
+    BitVec::reflects_le(n, a, b).left(h)
+}
+
+theorem BitVec::gt_of_unsigned_le_bit_false({n: Nat}, self a, b: BitVec(n), h: a.unsigned_le_bit(b) = False): b.toNat() < a.toNat() {
+    BitVec::lt_of_unsigned_lt_bit(b, a, Bool::not_false_split(h))
+}
+
 instance(n: Nat, a, b: BitVec(n)) Decide<BitVec::unsigned_lt(a, b)> {
     dec := a.unsigned_lt_dec(b),
     bit := a.unsigned_lt_bit(b),
