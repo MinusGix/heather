@@ -265,22 +265,16 @@ theorem SlotMap::at_val_of_nth<V>(s: SlotMap<V>, k: SlotKey, v: V,
 theorem SlotMap::nth_of_at_val<V>(s: SlotMap<V>, k: SlotKey, ok: ∥s.Has(k)∥):
     s.entries.nth(k.idx) = Some(Occupied(k.gen, s.at(k).val(holds := ok))) {
     match h: s.entries.nth(k.idx) {
-        None => {
-            let ff: ∥False∥ = within Squash {
-                let ex <- ok;
-                absurd(trans(sym(ex.proof), h))
-            };
-            false_elim(unsquash_empty(ff))
-        },
+        None => false_elim(within Squash {
+            let ex <- ok;
+            absurd(trans(sym(ex.proof), h))
+        }),
         Some(en) => match he: en {
-            Vacant(vg) => {
-                let ff: ∥False∥ = within Squash {
-                    let ex <- ok;
-                    absurd(Option::some_inj(Occupied(k.gen, ex.witness), Vacant(vg),
-                        trans(sym(ex.proof), trans(h, cong_fn(Some, he)))))
-                };
-                false_elim(unsquash_empty(ff))
-            },
+            Vacant(vg) => false_elim(within Squash {
+                let ex <- ok;
+                absurd(Option::some_inj(Occupied(k.gen, ex.witness), Vacant(vg),
+                    trans(sym(ex.proof), trans(h, cong_fn(Some, he)))))
+            }),
             Occupied(g, v) => match Nat::eq_dec(g, k.gen) {
                 Inl(eq_g) => {
                     let h_occ: (s.entries.nth(k.idx) = Some(Occupied(g, v))) =
@@ -290,15 +284,12 @@ theorem SlotMap::nth_of_at_val<V>(s: SlotMap<V>, k: SlotKey, ok: ∥s.Has(k)∥)
                     let v_eq: (s.at(k).val(holds := ok) = v) = SlotMap::at_val_of_nth(s, k, v, h_eq, ok);
                     trans(sym(h_occ), rewrite(v_eq, h_eq))
                 },
-                Inr(ne_g) => {
-                    let ff: ∥False∥ = within Squash {
-                        let ex <- ok;
-                        let eq_e = Option::some_inj(Occupied(k.gen, ex.witness), Occupied(g, v),
-                            trans(sym(ex.proof), trans(h, cong_fn(Some, he))));
-                        ne_g(sym(SlotEntry::occ_inj_gen(k.gen, g, ex.witness, v, eq_e)))
-                    };
-                    false_elim(unsquash_empty(ff))
-                },
+                Inr(ne_g) => false_elim(within Squash {
+                    let ex <- ok;
+                    let eq_e = Option::some_inj(Occupied(k.gen, ex.witness), Occupied(g, v),
+                        trans(sym(ex.proof), trans(h, cong_fn(Some, he))));
+                    ne_g(sym(SlotEntry::occ_inj_gen(k.gen, g, ex.witness, v, eq_e)))
+                }),
             },
         },
     }
@@ -459,14 +450,11 @@ theorem slot_alloc_go_nth_fresh<V>(entries: List<SlotEntry<V>>, free: List<Nat>,
         Cons(idx, _) => {
             let g: Nat = match entries.nth(idx) { None => 0, Some(e) => e.gen() };
             match h: entries.nth(idx) as λ _ => entries.update(idx, λ _ => Occupied(g, v)).nth(idx) = Some(Occupied(g, v)) {
-                None => {
-                    let ff: ∥False∥ = within Squash {
-                        let sv <- valid;
-                        let ex_v = sv.right.left(idx, Inl(refl));
-                        absurd(trans(sym(ex_v.proof), h))
-                    };
-                    false_elim(unsquash_empty(ff))
-                },
+                None => false_elim(within Squash {
+                    let sv <- valid;
+                    let ex_v = sv.right.left(idx, Inl(refl));
+                    absurd(trans(sym(ex_v.proof), h))
+                }),
                 Some(en) => entries.nth_update_here(idx, λ _ => Occupied(g, v), en, h),
             }
         },
@@ -491,13 +479,10 @@ theorem slot_alloc_go_not_has_before<V>(entries: List<SlotEntry<V>>, free: List<
         Nil => λ ex => absurd(trans(sym(ex.proof), nth_past_none(entries, entries.len(), { omega }))),
         Cons(idx, _) => {
             let g: Nat = match entries.nth(idx) { None => 0, Some(e) => e.gen() };
-            λ ex => {
-                let ff: ∥False∥ = within Squash {
-                    let sv <- valid;
-                    let ex_v = sv.right.left(idx, Inl(refl));
-                    absurd(Option::some_inj(Occupied(g, ex.witness), Vacant(ex_v.witness), trans(sym(ex.proof), ex_v.proof)))
-                };
-                unsquash_empty(ff)
+            λ ex => within Squash {
+                let sv <- valid;
+                let ex_v = sv.right.left(idx, Inl(refl));
+                absurd(Option::some_inj(Occupied(g, ex.witness), Vacant(ex_v.witness), trans(sym(ex.proof), ex_v.proof)))
             }
         },
     }
@@ -539,26 +524,24 @@ theorem slot_alloc_go_nth_other<V>(entries: List<SlotEntry<V>>, free: List<Nat>,
                 Inl(eq_i) => {
                     let ne_g: (k.gen ≠ g) = λ eg => ne(SlotKey::ext(k, SlotKey(idx, g), eq_i, eg));
                     let no_before: (¬(∃ v0: V, entries.nth(k.idx) = Some(Occupied(k.gen, v0)))) =
-                        λ ex => {
-                            let ff: ∥False∥ = within Squash {
-                                let sv <- valid;
-                                let ex_v = sv.right.left(idx, Inl(refl));
+                        within Squash {
+                            let sv <- valid;
+                            let ex_v = sv.right.left(idx, Inl(refl));
+                            λ ex => {
                                 let ex_i = j(eq_i, λ x _ => entries.nth(x) = Some(Occupied(k.gen, ex.witness)), ex.proof);
                                 absurd(Option::some_inj(Occupied(k.gen, ex.witness), Vacant(ex_v.witness), trans(sym(ex_i), ex_v.proof)))
-                            };
-                            unsquash_empty(ff)
+                            }
                         };
                     let no_after: (¬(∃ v0: V, entries.update(idx, λ _ => Occupied(g, v)).nth(k.idx) = Some(Occupied(k.gen, v0)))) =
-                        λ ex => {
-                            let ff: ∥False∥ = within Squash {
-                                let sv <- valid;
-                                let ex_v = sv.right.left(idx, Inl(refl));
-                                let e_here = entries.nth_update_here(idx, λ _ => Occupied(g, v), Vacant(ex_v.witness), ex_v.proof);
+                        within Squash {
+                            let sv <- valid;
+                            let ex_v = sv.right.left(idx, Inl(refl));
+                            let e_here = entries.nth_update_here(idx, λ _ => Occupied(g, v), Vacant(ex_v.witness), ex_v.proof);
+                            λ ex => {
                                 let ex_i = j(eq_i, λ x _ => entries.update(idx, λ _ => Occupied(g, v)).nth(x) = Some(Occupied(k.gen, ex.witness)), ex.proof);
                                 let eq_e = Option::some_inj(Occupied(k.gen, ex.witness), Occupied(g, v), trans(sym(ex_i), e_here));
                                 ne_g(SlotEntry::occ_inj_gen(k.gen, g, ex.witness, v, eq_e))
-                            };
-                            unsquash_empty(ff)
+                            }
                         };
                     Inr(And(eq_i, And(ne_g, And(no_before, no_after))))
                 },
