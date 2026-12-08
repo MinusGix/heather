@@ -406,6 +406,25 @@ fn try_reflexivity_safe() → Tac<Expr> {
     }))
 }
 
+fn try_false_hint(target: Handle, hs: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("no False hint", []),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => try_false_hint(target, rest),
+            Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HGlobal(_, name, Nil) => match str_same(name, "False") {
+                    False => try_false_hint(target, rest),
+                    True => lookup_opt("logic::false_elim").bind(λ lo => match lo {
+                        None => try_false_hint(target, rest),
+                        Some(fe) => pure(App(App(Global(fe), Hd(target)), e)),
+                    }),
+                },
+                _ => try_false_hint(target, rest),
+            })),
+        }),
+    }
+}
+
 fn try_fast_close(bb: Blackboard) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
@@ -623,18 +642,24 @@ record BranchOut { proofs: List<Expr>, notes: List<Note>, all: Bool }
 
 fn branch_label(k: Nat) → String { "branch " ++ decimal_name(k + 2, k + 1) }
 
-fn prove_bb_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, t: Tac<Expr>, k: Nat) → Tac<BranchOut> {
+fn prove_bb_branches_with(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, t: List<Expr> → Tac<Expr>, k: Nat) → Tac<BranchOut> {
     match bs {
         Nil => pure(BranchOut([], [], True)),
         Cons(b, rest) => {
-            let sub = reopen_n(reopen, b.goal, b.locals ++ locals, λ tgt ls => focus(GoalInfo(tgt, ls), t));
+            let flds = b.fields.map(λ h => Hd(h));
+            let sub = reopen_n(reopen, b.goal, b.locals ++ locals, λ tgt ls =>
+                focus(GoalInfo(tgt, ls), t(flds)));
             attempt(sub).bind(λ o => match o {
                 Failed(msg, notes) => pure(BranchOut([], Cons(At(Hd(b.goal), Tried(branch_label(k), msg)), under_all(notes)), False)),
-                Done(p) => prove_bb_branches(rest, locals, reopen, t, k + 1).bind(λ more =>
+                Done(p) => prove_bb_branches_with(rest, locals, reopen, t, k + 1).bind(λ more =>
                     pure(BranchOut(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried(branch_label(k), "closed")), more.notes), more.all))),
             })
         },
     }
+}
+
+fn prove_bb_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, t: Tac<Expr>, k: Nat) → Tac<BranchOut> {
+    prove_bb_branches_with(bs, locals, reopen, λ _ => t, k)
 }
 
 // Transport the goal along `eq_proof` (`Local(var) = rhs` if `var_on_left`,
@@ -849,7 +874,8 @@ fn solve_loop_with(fuel: Nat, solvers: List<Solver>, close_pre: Blackboard → T
                             let bb3 = bb_invalidate(bb_mark_unpacked(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id), hyp2.ref.id));
                             cases(Local(hyp2.ref), g.target).bind(λ c => match c {
                                 Refused(_) => solve_loop_with(f, solvers, close_pre, close_stuck, bb3),
-                                Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, solve_loop_with(f, solvers, close_pre, close_stuck, bb3), 0).bind(λ bo => match bo.all {
+                                Accepted(sp) => prove_bb_branches_with(sp.branches, g.locals, 0, λ flds =>
+                                    bb_add_hints(bb3, flds).bind(λ added => solve_loop_with(f, solvers, close_pre, close_stuck, added.bb)), 0).bind(λ bo => match bo.all {
                                     True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                         Refused(w) => fail("blackboard: close after unpack: " ++ w, bo.notes),
                                         Accepted(h) => pure(Hd(h)),
@@ -866,7 +892,8 @@ fn solve_loop_with(fuel: Nat, solvers: List<Solver>, close_pre: Blackboard → T
                                     Refused(_) => solve_loop_with(f, solvers, close_pre, close_stuck, bb3),
                                     Accepted(sp) => {
                                         let nrev = rv.refs.len();
-                                        prove_bb_branches(sp.branches, g.locals, nrev, solve_loop_with(f, solvers, close_pre, close_stuck, bb3), 0).bind(λ bo => match bo.all {
+                                        prove_bb_branches_with(sp.branches, g.locals, nrev, λ flds =>
+                                            bb_add_hints(bb3, flds).bind(λ added => solve_loop_with(f, solvers, close_pre, close_stuck, added.bb)), 0).bind(λ bo => match bo.all {
                                             True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                                 Refused(w) => fail("blackboard: close after split: " ++ w, bo.notes),
                                                 Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),

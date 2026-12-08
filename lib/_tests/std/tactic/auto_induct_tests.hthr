@@ -1,0 +1,203 @@
+// End-to-end tests for Automatic Functional Induction + Generalization
+// (`auto_induct` / `auto_induct_with` / `induct_grind` / `induct_grind_with`).
+//
+// Uses `import solver_induct for tactics;` so every proof here is ALSO verified
+// to cite zero tactic-only symbols in its kernel proof term.
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import bitvec;
+import bitset;
+import assoc;
+import solver_induct for tactics;
+
+// ===========================================================================
+// 1. Accumulator generalization (accumulator BEFORE the recursive parameter)
+
+fn sum_list(xs: List<Nat>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(h, t) => h + sum_list(t),
+    }
+}
+
+fn sum_acc(acc: Nat, xs: List<Nat>) → Nat {
+    match xs {
+        Nil => acc,
+        Cons(h, t) => sum_acc(acc + h, t),
+    }
+}
+
+theorem sum_acc_spec(acc: Nat, xs: List<Nat>): sum_acc(acc, xs) = acc + sum_list(xs) {
+    by auto_induct()
+}
+
+fn rev_acc<A>(acc, xs: List<A>) → List<A> {
+    match xs {
+        Nil => acc,
+        Cons(h, t) => rev_acc(Cons(h, acc), t),
+    }
+}
+
+theorem rev_acc_len<A>(acc, xs: List<A>): rev_acc(acc, xs).len() = acc.len() + xs.len() {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 2. Multi-argument lockstep functional induction
+
+fn zip_add(xs, ys: List<Nat>) → List<Nat> {
+    match xs {
+        Nil => [],
+        Cons(x, xr) => match ys {
+            Nil => [],
+            Cons(y, yr) => Cons(x + y, zip_add(xr, yr)),
+        },
+    }
+}
+
+theorem zip_add_same_len(xs, ys: List<Nat>, h: xs.len() = ys.len()):
+    zip_add(xs, ys).len() = xs.len() {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 3. Varying extra index + coupled hypothesis (`ne: k ≠ idx`)
+
+theorem test_word_at_or_at_other(ws: List<u64>, idx: Nat, mask: u64, k: Nat, ne: k ≠ idx):
+    word_at(words_or_at(ws, idx, mask), k) = word_at(ws, k) {
+    by auto_induct()
+}
+
+theorem test_word_at_clear_at_other(ws: List<u64>, idx: Nat, mask: u64, k: Nat, ne: k ≠ idx):
+    word_at(words_clear_at(ws, idx, mask), k) = word_at(ws, k) {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 4. `Iff` / `Or` / `And` functional induction with decision-procedure guards
+
+fn s_ins(xs: List<Nat>, x: Nat) → List<Nat> {
+    match xs {
+        Nil => [x],
+        Cons(y, rest) => match x.eq_dec(y) {
+            Inl(_) => Cons(y, rest),
+            Inr(_) => match (x + 1).le_dec(y) {
+                Inl(_) => Cons(x, Cons(y, rest)),
+                Inr(_) => Cons(y, s_ins(rest, x)),
+            },
+        },
+    }
+}
+
+fn AllAbove(lo: Nat, xs: List<Nat>) → Type {
+    match xs {
+        Nil => True,
+        Cons(y, rest) => lo < y ∧ AllAbove(lo, rest),
+    }
+}
+
+theorem all_above_s_ins(lo, x: Nat, xs: List<Nat>, hlo: lo < x, h: AllAbove(lo, xs)):
+    AllAbove(lo, s_ins(xs, x)) {
+    by auto_induct()
+}
+
+theorem mem_s_ins_other(xs: List<Nat>, x, z: Nat, ne: z ≠ x):
+    Mem(z, s_ins(xs, x)) ↔ Mem(z, xs) {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 5. Generic `<K: DecEq, V>` dot-method functional induction
+
+theorem test_assoc_get_remove_same<K: DecEq, V>(xs: List<Pair<K, V>>, k: K):
+    xs.assoc_remove(k).assoc_get(k) = None {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 6. Hypothesis-driven functional induction (`nth` + `update` lockstep)
+
+inductive Cell { Vac, Occ }
+
+fn count_cells(xs: List<Cell>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(c, rest) => match c {
+            Vac => count_cells(rest),
+            Occ => count_cells(rest) + 1,
+        },
+    }
+}
+
+theorem count_cells_update_vac_to_occ(xs: List<Cell>, i: Nat, h: xs.nth(i) = Some(Vac)):
+    count_cells(xs.update(i, λ _ => Occ)) = count_cells(xs) + 1 {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 7. `auto_induct_with`: multi-index generalization + equality lemma hints
+
+theorem test_word_at_union_bit(a, b: List<u64>, idx, bit: Nat):
+    word_at(words_union(a, b), idx).bit_at(bit) =
+    (word_at(a, idx).bit_at(bit) || word_at(b, idx).bit_at(bit)) {
+    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [])
+}
+
+theorem test_word_at_inter_bit(a, b: List<u64>, idx, bit: Nat):
+    word_at(words_inter(a, b), idx).bit_at(bit) =
+    (word_at(a, idx).bit_at(bit) && word_at(b, idx).bit_at(bit)) {
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [])
+}
+
+theorem test_word_at_minus_bit(a, b: List<u64>, idx, bit: Nat, hb: bit < 64):
+    word_at(words_minus(a, b), idx).bit_at(bit) =
+    (word_at(a, idx).bit_at(bit) && !word_at(b, idx).bit_at(bit)) {
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_band", "bit_at_complement"], [])
+}
+
+// ===========================================================================
+// 8. Structural induction fallback on custom recursive ADT + implicit-length Nat
+
+inductive NTree {
+    NLeaf(v: Nat),
+    NBranch(l: NTree, r: NTree),
+}
+
+fn NTree::mirror(t: NTree) → NTree {
+    match t {
+        NLeaf(v) => NLeaf(v),
+        NBranch(l, r) => NBranch(r.mirror(), l.mirror()),
+    }
+}
+
+theorem test_ntree_mirror_mirror(t: NTree): t.mirror().mirror() = t {
+    by auto_induct()
+}
+
+fn vec_to_list({n: Nat}, xs: [Nat; n]) → List<Nat> {
+    match n {
+        Zero => [],
+        Succ(k) => Cons(head(xs), @vec_to_list(k, tail(xs))),
+    }
+}
+
+theorem test_vec_to_list_len({n: Nat}, xs: [Nat; n]): vec_to_list(xs).len() = n {
+    by auto_induct()
+}
+
+// ===========================================================================
+// 9. Negative controls: false statements fail cleanly without spinning
+
+// expect-error: no functional induction closed the goal
+theorem neg_false_sum_acc(acc: Nat, xs: List<Nat>): sum_acc(acc, xs) = acc {
+    by auto_induct()
+}
+
+// expect-error: no induction variable closed the goal
+theorem neg_false_len(xs: List<Nat>): xs.len() = 0 {
+    by auto_induct()
+}

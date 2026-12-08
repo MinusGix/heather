@@ -1086,7 +1086,7 @@ impl Engine<'_, '_> {
         }
         trace!("split {} reverting {} hypotheses", self.shown(run, scrut), reverted.len());
         let mark = run.trail.len();
-        let split = self.host.cases_request(run, &e, target, false)?;
+        let split = self.host.cases_request(run, &e, target, false, false)?;
         // A record's one branch is the goal again: its fields were already
         // the record's projections.
         if split.branches.len() < 2 {

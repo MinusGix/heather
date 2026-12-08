@@ -131,6 +131,12 @@ fn parse_ladder(spec: &str) -> Result<Vec<TacticSpec>, String> {
                 Some("solver_induct"),
                 true,
             ),
+            "auto_induct" | "by auto_induct()" => (
+                "by auto_induct()".to_string(),
+                "by auto_induct()".to_string(),
+                Some("solver_induct"),
+                true,
+            ),
             "simp" | "by simp()" => (
                 "by simp()".to_string(),
                 "by simp()".to_string(),

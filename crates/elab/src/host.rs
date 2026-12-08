@@ -3383,8 +3383,8 @@ impl Host<'_> {
                     self.compiled_artifact_gate(run, &name)?;
                     Answer::Global(self.lookup_request(run, &name))
                 }
-                Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false))?),
-                Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true))?),
+                Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false, false))?),
+                Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true, true))?),
                 Request::Constructor(goal) => Answer::Split(refusable(self.constructor_request(run, goal))?),
                 Request::Close(split, proofs) => Answer::Handle(refusable(self.close_request(run, split, &proofs))?),
                 Request::Assume(ty, name, under) => Answer::Local(refusable(self.assume_request(run, &ty, name, under))?),
@@ -4239,7 +4239,7 @@ impl Host<'_> {
         // `bv_decide` reads a word chosen by a test through. The body is
         // abstracted inside a type wrapper, the one form the abstraction
         // walks; the wrapper is not a type the result is ever read as.
-        if !matches!(x, RExpr::Local(_)) && self.root_local_position(run, x).is_err() {
+        if !matches!(x, RExpr::Local(_)) && self.local_position(run, x).is_err() {
             // `x` may live under more binders than `h` (an atom found inside
             // the goal, `h` a hypothesis's statement): both are read in the
             // deeper scope.
@@ -4303,8 +4303,11 @@ impl Host<'_> {
             }
             return Ok(run.issue(at, Held::Term(lam, pi, lam_lvl)));
         }
-        let p = self.root_local_position(run, x)?;
-        let gamma = run.cx(at)?.gamma;
+        let (s, p) = self.local_position(run, x)?;
+        let to = run.join(s, at)?;
+        let term = run.lift(at, to, |k| term.shift_local(k))?;
+        let ty = run.lift(at, to, |k| ty.shift_local(k))?;
+        let gamma = run.cx(to)?.gamma;
         let n = gamma.len();
         let entry = gamma.entries.get(p).expect("a local of the goal's context");
         let dom_level = entry.level.clone();
@@ -4318,7 +4321,7 @@ impl Host<'_> {
         if heather_kernel::typing::check_term(&self.goal_psi(), 0, Layer::Prog, &gamma, &lam, &pi, &lam_lvl, self.policy.fuel.min(16384)).is_err() {
             return Err(Fault::Ill("the abstracted motive is not well typed (another local depends on the abstracted local)".into()));
         }
-        Ok(run.issue(at, Held::Term(lam, pi, lam_lvl)))
+        Ok(run.issue(to, Held::Term(lam, pi, lam_lvl)))
     }
 
     /// `Revert(h, x)`: the type `(y: X) → h[y/x]` for `x` a local of the
@@ -4355,15 +4358,7 @@ impl Host<'_> {
             let pi = Type::Pi { dom_level: r.level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
             return Ok(run.issue(at, Held::Type(pi, Level::max(r.level, level))));
         }
-        let not_local = || Fault::Ill("only a local of the goal's context (not a `let`) can be abstracted".into());
-        let (s, p) = match x {
-            RExpr::Local(id) if run.let_local(*id).is_none() => run.local(*id)?,
-            RExpr::Hd(hd) => match run.held(*hd)? {
-                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => (s, run.len(s) - 1 - k as usize),
-                _ => return Err(not_local()),
-            },
-            _ => return Err(not_local()),
-        };
+        let (s, p) = self.local_position(run, x)?;
         let to = run.join(s, at)?;
         let ty = run.lift(at, to, |k| ty.shift_local(k))?;
         let gamma = run.cx(to)?.gamma;
@@ -4376,20 +4371,14 @@ impl Host<'_> {
         Ok(run.issue(to, Held::Type(pi, Level::max(dom_level, level))))
     }
 
-    /// The position in the goal's context of the local `x` names: a
-    /// `Local` of the goal, or a handle to one (a quoted `m`).
-    fn root_local_position(&self, run: &Run, x: &RExpr) -> Result<usize, Fault> {
+    /// The scope and context position of the local `x` names: any non-`let`
+    /// local (of the goal's context or an opened binder), or a handle to one.
+    fn local_position(&self, run: &Run, x: &RExpr) -> Result<(usize, usize), Fault> {
         let not_local = || Fault::Ill("only a local of the goal's context (not a `let`) can be abstracted".into());
         match x {
-            RExpr::Local(id) if run.let_local(*id).is_none() => match run.local(*id)? {
-                (0, i) => Ok(i),
-                _ => Err(not_local()),
-            },
-            RExpr::Hd(h) => match run.held(*h)? {
-                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => {
-                    let i = run.len(s) - 1 - k as usize;
-                    if i < run.len(0) { Ok(i) } else { Err(not_local()) }
-                }
+            RExpr::Local(id) if run.let_local(*id).is_none() => run.local(*id),
+            RExpr::Hd(hd) => match run.held(*hd)? {
+                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => Ok((s, run.len(s) - 1 - k as usize)),
                 _ => Err(not_local()),
             },
             _ => Err(not_local()),
@@ -6462,7 +6451,7 @@ impl Host<'_> {
     ///
     /// `Branches(e, goal)` (`plain`) is the same split by a plain `match`:
     /// no equation, and refused where the goal mentions `e`.
-    fn cases_request(&self, run: &mut Run, e: &RExpr, goal: u64, plain: bool) -> Result<SplitView, Fault> {
+    fn cases_request(&self, run: &mut Run, e: &RExpr, goal: u64, plain: bool, allow_nat: bool) -> Result<SplitView, Fault> {
         let at = run.join(run.scope_of(e)?, run.held(goal)?.0)?;
         let (_, goal_ty, lvl) = self.committed_goal(run, goal, Some(at), if plain { "Branches" } else { "Cases" })?;
         let mark = run.trail.len();
@@ -6471,14 +6460,17 @@ impl Host<'_> {
         let scrut = run.committed_tm(&r.term).ok_or_else(unsolved)?;
         let ty = run.committed_ty(&r.ty).ok_or_else(unsolved)?;
         let cx = run.cx(at)?;
-        let Some(ind) = self.inductive_of(&cx, &ty) else {
+        let ind = self.inductive_of(&cx, &ty);
+        let is_nat = allow_nat && ind.is_none() && matches!(self.goal_oracle().whnf_type(&cx.gamma, &ty), Ok(Type::Nat));
+        if let Some(ind) = &ind {
+            if ind.codata || ind.infinitary() || ind.index.is_some() {
+                return Err(Fault::Ill(format!(
+                    "`{}` is codata, has a function-typed recursive field, or has an index, and `Cases` splits only types without any",
+                    ind.name
+                )));
+            }
+        } else if !is_nat {
             return Err(Fault::Ill(format!("its type `{}` is not an inductive type", self.display_type(&cx, &ty))));
-        };
-        if ind.codata || ind.infinitary() || ind.index.is_some() {
-            return Err(Fault::Ill(format!(
-                "`{}` is codata, has a function-typed recursive field, or has an index, and `Cases` splits only types without any",
-                ind.name
-            )));
         }
         let goal_ty = crate::inductive::decoded(&goal_ty).into_owned();
         // A plain `match` on a local abstracts it out of the goal exactly:
@@ -6531,32 +6523,50 @@ impl Host<'_> {
         let motive = goal_ty.abstract_local_with_all(&pairs).unwrap_or_else(|| goal_ty.shift_local(1));
         let span = run.span;
         let equation = crate::goal_combinators::fresh(self, &cx, "case".to_string());
-        let arms = ind
-            .ctors
-            .iter()
-            .enumerate()
-            .map(|(k, ctor)| heather_syntax::Arm {
-                ctor: ctor.name.clone(),
-                default: false,
-                binders: ctor
-                    .fields
+        let (arms, n_arms, scrut_ty, scrut_lvl) = match ind {
+            Some(ind) => {
+                let arms = ind
+                    .ctors
                     .iter()
                     .enumerate()
-                    .map(|(f, (name, _))| heather_syntax::Pat::Var {
-                        name: crate::goal_combinators::fresh(self, &cx, name.clone().unwrap_or_else(|| format!("x{f}"))),
+                    .map(|(k, ctor)| heather_syntax::Arm {
+                        ctor: ctor.name.clone(),
+                        default: false,
+                        binders: ctor
+                            .fields
+                            .iter()
+                            .enumerate()
+                            .map(|(f, (name, _))| heather_syntax::Pat::Var {
+                                name: crate::goal_combinators::fresh(self, &cx, name.clone().unwrap_or_else(|| format!("x{f}"))),
+                                span,
+                            })
+                            .collect(),
+                        body: leaf_expr(k, span),
                         span,
                     })
-                    .collect(),
-                body: leaf_expr(k, span),
-                span,
-            })
-            .collect();
-        let skeleton = if plain {
-            Skeleton::Branches { scrut, ty, level: r.level, motive, arms }
-        } else {
-            Skeleton::Cases { scrut, ty, level: r.level, motive, equation, arms }
+                    .collect();
+                (arms, ind.ctors.len(), ty, r.level)
+            }
+            None => {
+                let k_name = crate::goal_combinators::fresh(self, &cx, "k".to_string());
+                let mut succ_binders = vec![heather_syntax::Pat::Var { name: k_name, span }];
+                if plain {
+                    let ih_name = crate::goal_combinators::fresh(self, &cx, "ih".to_string());
+                    succ_binders.push(heather_syntax::Pat::Var { name: ih_name, span });
+                }
+                let arms = vec![
+                    heather_syntax::Arm { ctor: "Zero".into(), default: false, binders: Vec::new(), body: leaf_expr(0, span), span },
+                    heather_syntax::Arm { ctor: "Succ".into(), default: false, binders: succ_binders, body: leaf_expr(1, span), span },
+                ];
+                (arms, 2, Type::Nat, Level::Zero)
+            }
         };
-        self.split(run, at, goal_ty, lvl, skeleton, ind.ctors.len())
+        let skeleton = if plain {
+            Skeleton::Branches { scrut, ty: scrut_ty, level: scrut_lvl, motive, arms }
+        } else {
+            Skeleton::Cases { scrut, ty: scrut_ty, level: scrut_lvl, motive, equation, arms }
+        };
+        self.split(run, at, goal_ty, lvl, skeleton, n_arms)
     }
 
     /// `Constructor(goal)`: split a goal whose type has one constructor into

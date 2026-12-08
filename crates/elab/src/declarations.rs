@@ -260,6 +260,7 @@ impl DeclarationsMut<'_> {
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
         let mut asked: Vec<String> = Vec::new();
+        let mut uses_auto_induct = false;
         let mut note = |e: &Expr| {
             let head = match &e.kind {
                 ExprKind::App { head, args, .. } => match &head.kind {
@@ -274,6 +275,19 @@ impl DeclarationsMut<'_> {
                             }
                             h.to_string()
                         })
+                    }
+                    ExprKind::Var(n) if n == heather_syntax::BY_TACTIC => {
+                        if let Some(tac) = args.first() {
+                            crate::surface::walk_expr(tac, &mut |sub: &Expr| {
+                                if let ExprKind::Var(v) = &sub.kind {
+                                    let base = v.rsplit("::").next().unwrap_or(v);
+                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with") {
+                                        uses_auto_induct = true;
+                                    }
+                                }
+                            });
+                        }
+                        None
                     }
                     _ => None,
                 },
@@ -312,6 +326,107 @@ impl DeclarationsMut<'_> {
         }
         crate::surface::walk_expr(&decl.body.result, &mut note);
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
+        // When the declaration uses `by induct_grind()` / `by auto_induct()`,
+        // demand functional induction principles for any structural recursive
+        // functions appearing in its statement (goal or hypotheses), including
+        // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.
+        if uses_auto_induct {
+            let mut stmt_vars: Vec<String> = Vec::new();
+            let mut dot_methods: Vec<String> = Vec::new();
+            let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+            let push_uniq = |v: &mut Vec<String>, s: String| {
+                if !v.contains(&s) {
+                    v.push(s);
+                }
+            };
+            fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
+                crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
+                    ExprKind::Var(n) => {
+                        if !stmt_vars.contains(n) {
+                            stmt_vars.push(n.clone());
+                        }
+                    }
+                    ExprKind::Dot { name, .. } => {
+                        if !dot_methods.contains(name) {
+                            dot_methods.push(name.clone());
+                        }
+                    }
+                    ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
+                        let s = "List::append".to_string();
+                        if !stmt_vars.contains(&s) {
+                            stmt_vars.push(s);
+                        }
+                    }
+                    _ => {}
+                });
+            }
+            fn walk_stmt_ty(
+                t: &heather_syntax::ast::Ty,
+                stmt_vars: &mut Vec<String>,
+                dot_methods: &mut Vec<String>,
+                owners: &mut Vec<String>,
+            ) {
+                match &t.kind {
+                    heather_syntax::ast::TyKind::OfExpr(e)
+                    | heather_syntax::ast::TyKind::TypeOf(e)
+                    | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
+                    heather_syntax::ast::TyKind::Eq(a, b) => {
+                        walk_stmt_expr(a, stmt_vars, dot_methods);
+                        walk_stmt_expr(b, stmt_vars, dot_methods);
+                    }
+                    heather_syntax::ast::TyKind::Named { name, args } => {
+                        if !stmt_vars.contains(name) {
+                            stmt_vars.push(name.clone());
+                        }
+                        let owner = name.rsplit("::").next().unwrap_or(name).to_string();
+                        if !owners.contains(&owner) {
+                            owners.push(owner);
+                        }
+                        for a in args {
+                            walk_stmt_ty(a, stmt_vars, dot_methods, owners);
+                        }
+                    }
+                    heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
+                        walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
+                        walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
+                    }
+                    heather_syntax::ast::TyKind::Vec { elem, len } => {
+                        walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
+                        walk_stmt_expr(len, stmt_vars, dot_methods);
+                    }
+                    heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
+                    heather_syntax::ast::TyKind::Tuple { fields, .. } => {
+                        for f in fields {
+                            walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for p in &decl.params {
+                walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
+            }
+            walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
+            for v in stmt_vars {
+                push_uniq(&mut heads, v);
+            }
+            if !dot_methods.is_empty() {
+                let own_recs: Vec<String> = self.pass.recursions.borrow().keys().cloned().collect();
+                for m in &dot_methods {
+                    for rec in &own_recs {
+                        if rec.rsplit("::").next() == Some(m.as_str()) {
+                            push_uniq(&mut heads, rec.clone());
+                        }
+                    }
+                    for owner in &owners {
+                        let cand = format!("{owner}::{m}");
+                        if NameLookup(self).key_of_kinds(&cand, crate::names::ANY_KIND).is_some() {
+                            push_uniq(&mut heads, cand);
+                        }
+                    }
+                }
+            }
+        }
         for head in heads {
             let designed = format!("{head}::induct");
             let lookup = NameLookup(self);
@@ -327,8 +442,15 @@ impl DeclarationsMut<'_> {
             // importer builds the principle from it, as the function's own
             // module would have.
             let recorded = if module == self.names.module() {
-                self.pass.recursions.borrow().get(&base).cloned()
-                    .or_else(|| asked.contains(&head).then(|| self.cases_only(&module, &base)).flatten())
+                self.pass.recursions.borrow().get(&base).cloned().or_else(|| {
+                    uses_auto_induct.then(|| {
+                        self.names.surface_decl_in(&module, &base).filter(|f| {
+                            f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
+                                && !loops::has_loop(f) && branch_equations::recursive(f, base_name(&f.name))
+                        }).map(|f| (Rc::new(f.clone()), branch_equations::Recursion::Structural))
+                    }).flatten()
+                })
+                .or_else(|| asked.contains(&head).then(|| self.cases_only(&module, &base)).flatten())
             } else {
                 self.names.surface_decl_in(&module, &base).filter(|f| {
                     f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)

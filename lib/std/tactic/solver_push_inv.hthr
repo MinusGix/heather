@@ -1807,6 +1807,17 @@ fn naming_equation_split(revs: List<LocalRef>, ls: List<LocalInfo>) → Tac<Bool
     }
 }
 
+fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => view(h).bind(λ v => match v {
+            HCtor(_, _, _, _) => pure(True),
+            HLit(_) => pure(True),
+            _ => push_inv_any_ctor_arg(rest),
+        }),
+    }
+}
+
 // Invert hypothesis matches / contradictions (`adt_invert`) once BEFORE
 // splitting a multi-field target record, so a step `f(s) = Some(s')` is
 // inverted once instead of N times across N invariant fields!
@@ -1818,7 +1829,11 @@ fn pre_invert_and_push(inv_fuel: Nat, core_exprs: List<Expr>, bb: Blackboard, co
                     let bb2 = bb_invalidate(bb_mark_unpacked(bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id), hyp2.ref.id));
                     cases(Local(hyp2.ref), g.target).bind(λ c => match c {
                         Refused(_) => cont(bb2),
-                        Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, core_exprs, bb2, cont), 0).bind(λ bo => match bo.all {
+                        Accepted(sp) => prove_bb_branches_with(sp.branches, g.locals, 0, λ flds =>
+                            goal().bind(λ gb => attempt(try_false_hint(gb.target, flds)).bind(λ fo => match fo {
+                                Done(p) => pure(p),
+                                Failed(_, _) => bb_add_hints(bb2, flds).bind(λ added => pre_invert_and_push(f, core_exprs, added.bb, cont)),
+                            })), 0).bind(λ bo => match bo.all {
                             True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                 Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
                                 Accepted(h) => pure(Hd(h)),
@@ -1827,7 +1842,7 @@ fn pre_invert_and_push(inv_fuel: Nat, core_exprs: List<Expr>, bb: Blackboard, co
                         }),
                     })
                 }));
-            attempt(first_of<Expr>([complete(assumption()), complete(reflexivity())])).bind(λ done => match done {
+            attempt(first_of<Expr>([complete(assumption()), complete(try_hints(bb.hints)), complete(reflexivity())])).bind(λ done => match done {
             Done(p) => pure(p),
             Failed(_, _) => bool_hyp_step(bb).bind(λ bst => match bst {
             SAdded(bb_b) => pre_invert_and_push(f, core_exprs, bb_b, cont),
@@ -1855,9 +1870,16 @@ fn pre_invert_and_push(inv_fuel: Nat, core_exprs: List<Expr>, bb: Blackboard, co
                         False => project_expr_fields(6, Local(hyp.ref), hyp.ty, []).bind(λ fs => bb_add_hints(bb, fs).bind(λ added =>
                             pre_invert_and_push(f, core_exprs, bb_invalidate(bb_mark_unpacked(added.bb, hyp.ref.id)), cont))),
                         True => view(hyp.ty).bind(λ vh0 => match vh0 {
-                            HGlobal(_, n0, _) => match str_same(n0, "Or") {
+                            HGlobal(_, n0, args0) => match str_same(n0, "Or") {
                                 True => unpack_split(hyp, why),
-                                False => cont(bb),
+                                // Also split constructor-applied disjunction
+                                // predicates (e.g. `Mem(z, Cons(x, xs))`,
+                                // `HNode(…).Mem(x)`), while leaving variable-
+                                // applied aliases like `ValidCtrlByte(b)` intact.
+                                False => push_inv_any_ctor_arg(args0).bind(λ has_c => match has_c {
+                                    True => unpack_split(hyp, why),
+                                    False => cont(bb),
+                                }),
                             },
                             _ => unpack_split(hyp, why),
                         }),
@@ -1875,7 +1897,8 @@ fn pre_invert_and_push(inv_fuel: Nat, core_exprs: List<Expr>, bb: Blackboard, co
                                 Refused(_) => cont(bb2),
                                 Accepted(sp) => {
                                     let nrev = rv.refs.len();
-                                    prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, core_exprs, bb2, cont), 0).bind(λ bo => match bo.all {
+                                    prove_bb_branches_with(sp.branches, g.locals, nrev, λ flds =>
+                                        bb_add_hints(bb2, flds).bind(λ added => pre_invert_and_push(f, core_exprs, added.bb, cont)), 0).bind(λ bo => match bo.all {
                                         True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                             Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
                                             Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
@@ -1922,6 +1945,108 @@ fn solve_leaf(solvers: List<Solver>, core_exprs: List<Expr>, bb: Blackboard) →
     })
 }
 
+// Close a disjunction goal `A ∨ B` (including transparent aliases like
+// `Mem(z, Cons(y, rest))` or `HNode(…).Mem(x)` that WHNF to `Or`) by trying
+// `Inl` then `Inr` with a fast, split-free closer (`or_close_leaf`), recursing
+// into right-nested `Or`s up to `fuel` levels. Uses `ctors(w)` directly so the
+// proof cites only `logic::Or::Inl`/`Inr` (safe under `import … for tactics;`).
+// Apply an implication hint (`ih.mp`, `ih.mpr`, etc. in `bb.hints`) whose
+// premise closes immediately from `assumption` or `try_hints(facts)`.
+fn try_apply_hints_go(hs: List<Expr>, facts: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("apply_hints: no hint implication matched the goal", []),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => try_apply_hints_go(rest, facts),
+            Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HPi(_) => attempt(complete(apply(e, first_of<Expr>([complete(assumption()), complete(try_hints(facts))])))).bind(λ o => match o {
+                    Done(p) => pure(p),
+                    Failed(_, _) => try_apply_hints_go(rest, facts),
+                }),
+                _ => try_apply_hints_go(rest, facts),
+            })),
+        }),
+    }
+}
+
+fn is_or_handle(w: Handle) → Tac<Bool> {
+    view(w).bind(λ v => match v {
+        HGlobal(_, name, Cons(_, Cons(_, Nil))) => pure(str_same(name, "Or")),
+        _ => pure(False),
+    })
+}
+
+// Ultra-fast split-free closer for Pass 1 of `Or` goals (no `all_lemma_exprs`,
+// no `fo_close`, no `Congruence` — costs ~5 requests so trying `Inl` before
+// `Inr` never wastes hundreds of requests on the wrong disjunct).
+fn or_close_fast(bb: Blackboard) → Tac<Expr> {
+    first_of<Expr>([
+        complete(assumption()),
+        complete(try_hints(bb.hints)),
+        complete(try_reflexivity_safe()),
+        complete(try_apply_hints_go(bb.hints, bb.hints)),
+        complete(try_apply_locals(bb.hints)),
+    ])
+}
+
+fn or_close_leaf(core_exprs: List<Expr>, bb: Blackboard) → Tac<Expr> {
+    attempt(or_close_fast(bb)).bind(λ f => match f {
+        Done(p) => pure(p),
+        Failed(_, _) => attempt(complete(congruence_with_exprs([], bb.hints))).bind(λ c0 => match c0 {
+            Done(p) => pure(p),
+            Failed(_, _) => all_lemma_exprs(core_exprs, bb).bind(λ lemmas =>
+                first_of<Expr>([
+                    complete(fo_close(lemmas, bb.hints)),
+                    complete(congruence_with_exprs(lemmas, bb.hints)),
+                ])),
+        }),
+    })
+}
+
+fn try_or_goal_with(fuel: Nat, w: Handle, locals: List<LocalInfo>, closer: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => fallback,
+        Succ(f) => view(w).bind(λ v => match v {
+            HGlobal(_, name, Cons(lhs, Cons(rhs, Nil))) => match str_same(name, "Or") {
+                False => fallback,
+                True => ctors(w).bind(λ cc => match cc {
+                    Accepted(Cons(c_inl, Cons(c_inr, Nil))) => match c_inl.ctor {
+                        None => fallback,
+                        Some(inl_f) => match c_inr.ctor {
+                            None => fallback,
+                            Some(inr_f) => {
+                                let try_side = λ (side: Handle) (ctor_f: Handle) =>
+                                    whnf_or_non_order(side).bind(λ ws =>
+                                        attempt(focus(GoalInfo(ws, locals),
+                                            attempt(closer).bind(λ o => match o {
+                                                Done(p) => pure(p),
+                                                Failed(msg, notes) => try_or_goal_with(f, ws, locals, closer, fail(msg, notes)),
+                                            }))).bind(λ res => match res {
+                                                Done(p) => pure(Done(App(Hd(ctor_f), p))),
+                                                Failed(msg, notes) => pure(Failed(msg, notes)),
+                                            }));
+                                try_side(lhs, inl_f).bind(λ ol => match ol {
+                                    Done(p) => pure(p),
+                                    Failed(_, _) => try_side(rhs, inr_f).bind(λ or_ => match or_ {
+                                        Done(p) => pure(p),
+                                        Failed(_, _) => fallback,
+                                    }),
+                                })
+                            },
+                        },
+                    },
+                    _ => fallback,
+                }),
+            },
+            _ => fallback,
+        }),
+    }
+}
+
+fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, core_exprs: List<Expr>, bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
+    try_or_goal_with(fuel, w, locals, or_close_fast(bb),
+        try_or_goal_with(fuel, w, locals, or_close_leaf(core_exprs, bb), fallback))
+}
+
 // Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
 // unpack invariant record hypotheses once, decompose record/conjunction goals
 // field-by-field, synthesize `Exists` witnesses, and solve leaves with
@@ -1940,22 +2065,38 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, core_exprs: List<Expr>, bb: Bl
                     try_exists_goal(g.target, g.locals, bb2.hints, sub(bb2),
                         whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, bb2.hints, sub(bb2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => attempt(solve_leaf(solvers, core_exprs, bb2)).bind(λ lo => match lo {
-                                    Done(p) => pure(p),
-                                    Failed(msg, notes) => view(g.target).bind(λ vt => match vt {
-                                        HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
-                                            True => fail(msg, notes),
-                                            False => view(w).bind(λ vw => match vw {
-                                                HPi(_) => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, solvers, core_exprs, bb2, True))).bind(λ uo => match uo {
-                                                    Done(p) => pure(p),
-                                                    Failed(_, _) => fail(msg, notes),
-                                                }),
+                                False => {
+                                    let run_leaf: Tac<Expr> = attempt(solve_leaf(solvers, core_exprs, bb2)).bind(λ lo => match lo {
+                                        Done(p) => pure(p),
+                                        Failed(msg, notes) => try_or_goal(4, w, g.locals, core_exprs, bb2,
+                                            view(g.target).bind(λ vt => match vt {
+                                                HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
+                                                    True => fail(msg, notes),
+                                                    False => view(w).bind(λ vw => match vw {
+                                                        HPi(_) => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, solvers, core_exprs, bb2, True))).bind(λ uo => match uo {
+                                                            Done(p) => pure(p),
+                                                            Failed(_, _) => fail(msg, notes),
+                                                        }),
+                                                        _ => fail(msg, notes),
+                                                    }),
+                                                },
                                                 _ => fail(msg, notes),
-                                            }),
-                                        },
-                                        _ => fail(msg, notes),
-                                    }),
-                                }),
+                                            })),
+                                    });
+                                    // For disjunction goals (`A ∨ B`, e.g. `Mem(z, Cons(…))`),
+                                    // try fast close and `try_or_goal` BEFORE the full 10-solver
+                                    // blackboard loop so `Inl`/`Inr` + `ih.mp`/`ih.mpr` close in ~10 reqs.
+                                    is_or_handle(w).bind(λ is_or => match is_or {
+                                        False => run_leaf,
+                                        True => attempt(first_of<Expr>([
+                                            complete(try_fast_close(bb2)),
+                                            complete(congruence_with_exprs([], bb2.hints)),
+                                        ])).bind(λ fast => match fast {
+                                            Done(p) => pure(p),
+                                            Failed(_, _) => try_or_goal(4, w, g.locals, core_exprs, bb2, run_leaf),
+                                        }),
+                                    })
+                                },
                                 True => all_lemma_exprs(core_exprs, bb2).bind(λ lemmas =>
                                     chain_first(lemmas, bb2.hints, constructor(w).bind(λ sc => match sc {
                                         Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, core_exprs, bb2)),
