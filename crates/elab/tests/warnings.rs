@@ -1026,11 +1026,16 @@ fn review_j_rewrite_nested_chains_inferred_and_controls() {
         }
 
         // 4. Non-dependent `j` in checking position where goal hides `a` behind a defined
-        //    proposition whose WHNF over-unfolds `wrap_nat`: falls back to `rewrite(..., in := ...)`.
+        //    proposition whose WHNF over-unfolds `wrap_nat`: single-step head unfolding in
+        //    `rewrite_motive` lets goal-form `rewrite` work directly (including when both
+        //    the source hypothesis and the goal are wrapped).
         fn wrap_nat(n: Nat) → Nat { match n { Zero => 0, Succ(k) => k } }
         fn WrapEq(n: Nat) → Type { wrap_nat(n) = 0 }
-        theorem defined_prop_fallback(a, b: Nat, eq: wrap_nat(a) = b, hb: b = 0): WrapEq(a) {
+        theorem defined_prop_goal(a, b: Nat, eq: wrap_nat(a) = b, hb: b = 0): WrapEq(a) {
             j(sym(eq), λ x _ => x = 0, hb)
+        }
+        theorem defined_prop_both_wrapped(a, b: Nat, eq: wrap_nat(a) = wrap_nat(b), ha: WrapEq(a)): WrapEq(b) {
+            j(eq, λ x _ => x = 0, ha)
         }
 
         // 5. Truly-dependent `j` and selective-occurrence controls: must stay silent.
@@ -1057,16 +1062,17 @@ fn review_j_rewrite_nested_chains_inferred_and_controls() {
         .into_iter()
         .filter(|w| w.lint == Lint::JRewrite)
         .collect();
-    // Expect exactly 5 findings: nested_check, nested_comment_withholds_fix,
-    // inferred_single, inferred_nested, defined_prop_fallback.
+    // Expect exactly 6 findings: nested_check, nested_comment_withholds_fix,
+    // inferred_single, inferred_nested, defined_prop_goal, defined_prop_both_wrapped.
     // `dep_only` and `selective_occurrence_inferred` must stay silent, and no
     // duplicate inner `j` warnings may appear.
-    assert_eq!(ws.len(), 5, "{ws:?}");
+    assert_eq!(ws.len(), 6, "{ws:?}");
     assert_eq!(ws[0].fix.as_ref().expect("nested_check fix").replacement, "rewrite(sym(e1), e2, h)");
     assert!(ws[1].fix.is_none(), "comment inside nested chain must withhold fix");
     assert_eq!(ws[2].fix.as_ref().expect("inferred_single fix").replacement, "rewrite(eq, in := h1)");
     assert_eq!(ws[3].fix.as_ref().expect("inferred_nested fix").replacement, "rewrite(e2, e1, in := h1)");
-    assert_eq!(ws[4].fix.as_ref().expect("defined_prop_fallback fix").replacement, "rewrite(sym(eq), in := hb)");
+    assert_eq!(ws[4].fix.as_ref().expect("defined_prop_goal fix").replacement, "rewrite(eq, hb)");
+    assert_eq!(ws[5].fix.as_ref().expect("defined_prop_both_wrapped fix").replacement, "rewrite(sym(eq), ha)");
 
     let mut fixes: Vec<_> = ws.iter().filter_map(|w| w.fix.clone()).collect();
     fixes.sort_by_key(|f| f.span.start);

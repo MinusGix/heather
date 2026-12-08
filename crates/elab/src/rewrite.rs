@@ -261,10 +261,50 @@ impl Rewrites<'_> {
         Ok((term, ty_now, lvl))
     }
 
+    /// Single-step head unfoldings of `goal` (or an equation's sides, one
+    /// step at a time, without reducing arguments' heads) via `Unfold::Proposition`.
+    /// Tried before full `whnf` (`matching::expose`) so rewriting inside a
+    /// defined proposition (`SlotFull(ctrl, g, lane)`) or a wrapper equation
+    /// (`t.has(k) = True`) stops as soon as the equation's left side appears,
+    /// rather than reducing the left side's own head away.
+    fn unfold_goal_steps(&self, cx: &Cx, goal: &Type) -> Vec<Type> {
+        const MAX_STEPS: usize = 8;
+        let oracle = self.goal_oracle();
+        let mut out = Vec::new();
+        match goal {
+            Type::El { level, tm } => {
+                for reduct in oracle.unfold(&cx.gamma, tm, crate::oracle::Unfold::Proposition).take(MAX_STEPS) {
+                    out.push(Type::El { level: level.clone(), tm: Rc::new(reduct) });
+                }
+            }
+            Type::Id { level, ty, lhs, rhs } => {
+                for reduct in oracle.unfold(&cx.gamma, lhs, crate::oracle::Unfold::Proposition).take(MAX_STEPS) {
+                    out.push(Type::Id {
+                        level: level.clone(),
+                        ty: Rc::clone(ty),
+                        lhs: Rc::new(reduct),
+                        rhs: Rc::clone(rhs),
+                    });
+                }
+                for reduct in oracle.unfold(&cx.gamma, rhs, crate::oracle::Unfold::Proposition).take(MAX_STEPS) {
+                    out.push(Type::Id {
+                        level: level.clone(),
+                        ty: Rc::clone(ty),
+                        lhs: Rc::clone(lhs),
+                        rhs: Rc::new(reduct),
+                    });
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     /// The goal with `a` abstracted: a type over `Γ, y : S` whose instance at
-    /// `a` is `goal`. The goal as written first, then its exposed form (the
-    /// head and an equation's sides one weak-head step down, the
-    /// match-motive synthesis's §4.3 rung) — and either way the motive must
+    /// `a` is `goal`. The goal as written first, then step-by-step head
+    /// unfoldings of a defined proposition or equation side, then its full
+    /// exposed form (the head and an equation's sides one weak-head step down,
+    /// the match-motive synthesis's §4.3 rung) — and either way the motive must
     /// be a type, which abstracting a term that something else's type depends
     /// on can break.
     #[allow(clippy::too_many_arguments)]
@@ -285,10 +325,17 @@ impl Rewrites<'_> {
         let exposed = || crate::matching::expose(self.0, cx, goal, h.span);
         let spellings = |g: &Type| self.spellings(cx, g, lhs, carrier, carrier_level);
         let motive = match at {
-            None => goal.abstract_local_any(&spellings(goal)).or_else(|| {
-                let g = exposed()?;
-                g.abstract_local_any(&spellings(&g))
-            }),
+            None => goal
+                .abstract_local_any(&spellings(goal))
+                .or_else(|| {
+                    self.unfold_goal_steps(cx, goal)
+                        .into_iter()
+                        .find_map(|g| g.abstract_local_any(&spellings(&g)))
+                })
+                .or_else(|| {
+                    let g = exposed()?;
+                    g.abstract_local_any(&spellings(&g))
+                }),
             // Numbered against the goal as written, and only that: a number
             // that meant one thing as written and another after reduction
             // would be worse than a refusal.
@@ -310,6 +357,7 @@ impl Rewrites<'_> {
         };
         let Some(motive) = motive else {
             let reversed = goal.abstract_local(rhs).is_some()
+                || self.unfold_goal_steps(cx, goal).iter().any(|g| g.abstract_local(rhs).is_some())
                 || exposed().is_some_and(|g| g.abstract_local(rhs).is_some());
             let hint = if reversed {
                 format!(

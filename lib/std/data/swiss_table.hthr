@@ -308,6 +308,11 @@ register def swiss_slot_at_frame: FrameRule =
         name_of(List::len_put),
     ]);
 
+register def swiss_set_ctrl_byte_rules: GrindRule = GrindRule(name_of(set_ctrl_byte), EMatch, [
+    name_of(set_ctrl_byte_same),
+    name_of(set_ctrl_byte_other),
+]);
+
 theorem slot_idx_inj(g1, l1, g2, l2: Nat, ll1: l1 < 8, ll2: l2 < 8, eq: 8 * g1 + l1 = 8 * g2 + l2):
     g1 = g2 ∧ l1 = l2
 {
@@ -333,26 +338,15 @@ fn dec_slot_pair(g, l, g0, l0: Nat) → (g = g0 ∧ l = l0) ∨ ((g = g0 ∧ l =
 theorem ctrl_byte_at_put_same(ctrl: List<u64>, g0, l0: Nat, tag: u64,
     g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, tag_ff: (tag & 0xff) = tag):
     ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g0, l0) = tag
-{
-    let w2 = set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag);
-    trans(cong_fn(λ (w: u64) => ctrl_byte(w, l0), ctrl_at_put_same(ctrl, g0, w2, g0_lt)),
-        trans(set_ctrl_byte_same(ctrl_at(ctrl, g0), tag, l0, l0_lt), tag_ff))
-}
+{ by cs_grind() }
 
 theorem ctrl_byte_at_put_other(ctrl: List<u64>, g0, l0: Nat, tag: u64, g, lane: Nat,
     g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, ll: lane < 8, ne: (g = g0 ∧ lane = l0) → False):
     ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g, lane) = ctrl_byte_at(ctrl, g, lane)
 {
-    let w = ctrl_at(ctrl, g0);
-    let w2 = set_ctrl_byte(w, BitVec::ofNat(l0), tag);
     match Nat::eq_dec(g, g0) {
-        Inl(eq_g) => {
-            let lne: (lane ≠ l0) = λ el => ne(And(eq_g, el));
-            rewrite eq_g;
-            trans(cong_fn(λ (x: u64) => ctrl_byte(x, lane), ctrl_at_put_same(ctrl, g0, w2, g0_lt)),
-                set_ctrl_byte_other(w, tag, l0, lane, l0_lt, ll, lne))
-        },
-        Inr(gne) => cong(ctrl_at_put_other(ctrl, g0, w2, g, gne)),
+        Inl(eq_g) => by cs_grind(),
+        Inr(gne) => cong(ctrl_at_put_other(ctrl, g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag), g, gne)),
     }
 }
 
@@ -370,7 +364,7 @@ spec fn SlotFull(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g,
 theorem slot_full_of_eq(ctrl1, ctrl2: List<u64>, g, lane: Nat,
     eq: ctrl_byte_at(ctrl1, g, lane) = ctrl_byte_at(ctrl2, g, lane),
     f: SlotFull(ctrl1, g, lane)): SlotFull(ctrl2, g, lane)
-{ j(eq, λ b _ => b < 0x80, f) }
+{ rewrite(sym(eq), f) }
 spec fn SlotEmpty(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0x80 }
 spec fn SlotDeleted(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) = 0xfe }
 spec fn SlotAvail(ctrl: List<u64>, g, lane: Nat) → Type { SlotEmpty(ctrl, g, lane) ∨ SlotDeleted(ctrl, g, lane) }
@@ -593,16 +587,7 @@ theorem group_slot_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: la
 // Helper: `(8 * g + lane) >> 3 = g` and `(8 * g + lane) & 7 = ofNat(lane)` for `lane < 8`.
 theorem slot_div8_mod8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
     (slot >> 3).toNat() = g ∧ (slot & 7) = BitVec::ofNat(lane)
-{
-    let shr = BitVec::toNat_shift_right(64, slot, 3);
-    let dm = slot.toNat().div_mul_add_mod(8);
-    let mlt = slot.toNat().mod_lt(8);
-    let lm: ((slot & 7).toNat() = slot.toNat().mod(8)) = BitVec::toNat_band_low_mask(64, 3, slot);
-    let u64_eq = U64_MOD_pow();
-    let lane_fits: lane.fits(64) = { omega };
-    let of_n = BitVec::toNat_ofNat(64, lane, lane_fits);
-    And({ omega }, BitVec::toNat_inj(64, { omega }))
-}
+{ by cs_grind() }
 
 // 4A. `swiss_scan_group` loop induction & exact specification.
 
@@ -2213,7 +2198,7 @@ theorem SwissTable::empties_with_log_groups(m: Nat, fits: ∥(16 * Nat::pow(2, m
 
 theorem SwissTable::has_iff_Has(t: SwissTable, k: u64): (t.has(k) = True) ↔ t.Has(k) {
     Iff(mp := λ h => BitVec::eq_of_eq_bit(64, swiss_has(t.ctrl, t.slots, k), 1, h),
-        mpr := λ e => j(sym(e), λ w _ => w.eq_bit(1) = True, BitVec::eq_bit_self(64, 1)))
+        mpr := λ e => rewrite(e, BitVec::eq_bit_self(64, 1)))
 }
 
 // ---------------------------------------------------------------------------

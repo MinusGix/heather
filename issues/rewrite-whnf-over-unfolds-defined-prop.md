@@ -1,6 +1,6 @@
 ---
 title: rewrite over-unfolds defined propositions and equation lhs in expose
-status: open
+status: closed
 labels: [frontend, tactics]
 area: tactics
 created: 2026-12-08
@@ -53,3 +53,4 @@ step without reducing its arguments' heads) before falling back to full `whnf`
 ## Log
 
 - 2026-12-08: Filed while auditing `JRewrite` misses on `lib/std/data/swiss_table.hthr`.
+- 2026-12-08: Fixed by adding `Rewrites::unfold_goal_steps` (`Unfold::Proposition`, up to 8 head steps on `Type::El` and `Type::Id` sides) between the goal-as-written check and `matching::expose` in `crates/elab/src/rewrite.rs`.

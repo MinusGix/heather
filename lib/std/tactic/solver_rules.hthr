@@ -203,28 +203,75 @@ fn rl_fill(hs: List<Handle>, deps: List<Bool>, locals: List<LocalInfo>, premise:
     }
 }
 
-fn rl_collect_in(hs: List<Handle>, acc: List<Handle>, go: Handle → List<Handle> → Tac<List<Handle>>) → Tac<List<Handle>> {
-    match hs {
-        Nil => pure(acc),
-        Cons(h, rest) => go(h, acc).bind(λ acc2 => rl_collect_in(rest, acc2, go)),
+// Never unfold BitVec/Nat arithmetic or comparison primitives when searching
+// for rewrite sites: unfolding `BitVec::band`/`shift_right`/`toNat` or
+// `Nat::pow`/`Lt`/`Le` expands into giant 64-bit `elimN` trees.
+fn rl_unfold_opaque(name: String) → Bool {
+    str_same(name, "BitVec") || str_same(name, "u64") || str_same(name, "u32")
+        || str_same(name, "u16") || str_same(name, "u8")
+        || str_same(name, "toNat") || str_same(name, "ofNat")
+        || str_same(name, "band") || str_same(name, "bor") || str_same(name, "bxor")
+        || str_same(name, "add") || str_same(name, "sub") || str_same(name, "mul")
+        || str_same(name, "shift_left") || str_same(name, "shift_right")
+        || str_same(name, "eq_bit") || str_same(name, "unsigned_lt_bit")
+        || str_same(name, "unsigned_le_bit") || str_same(name, "signed_lt_bit")
+        || str_same(name, "signed_le_bit") || str_same(name, "bit_at")
+        || str_same(name, "head_bit") || str_same(name, "pow")
+        || str_same(name, "Lt") || str_same(name, "Le")
+        || str_same(name, "Nat::Lt") || str_same(name, "Nat::Le")
+        || str_same(name, "Int::Lt") || str_same(name, "Int::Le")
+        || str_same(name, "leb") || str_same(name, "same") || str_same(name, "fits")
+}
+
+fn rl_key_in_list(k: RlKey, ks: List<RlKey>) → Bool {
+    match ks {
+        Nil => False,
+        Cons(k2, rest) => match rl_key_same(k, k2) { True => True, False => rl_key_in_list(k, rest) },
     }
 }
 
-// The subterms of `h` whose head is `k`, without unfolding anything.
-fn rl_collect(fuel: Nat, k: RlKey, h: Handle, acc: List<Handle>) → Tac<List<Handle>> {
+fn rl_lemma_keys(lems: List<RlLemma>, acc: List<RlKey>) → List<RlKey> {
+    match lems {
+        Nil => acc,
+        Cons(l, rest) => match l.concl {
+            KNone => rl_lemma_keys(rest, acc),
+            _ => match rl_key_in_list(l.concl, acc) {
+                True => rl_lemma_keys(rest, acc),
+                False => rl_lemma_keys(rest, Cons(l.concl, acc)),
+            },
+        },
+    }
+}
+
+record RlSite { at: Handle, depth: Nat }
+record RlTaggedSite { key: RlKey, site: RlSite }
+
+fn rl_collect_many_in(hs: List<Handle>, acc: List<RlTaggedSite>, go: Handle → List<RlTaggedSite> → Tac<List<RlTaggedSite>>) → Tac<List<RlTaggedSite>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => rl_collect_many_in(rest, acc2, go)),
+    }
+}
+
+// Collect subterms of `h` matching ANY key in `ks` in a single tree walk.
+fn rl_collect_many(fuel, depth: Nat, ks: List<RlKey>, h: Handle, acc: List<RlTaggedSite>) → Tac<List<RlTaggedSite>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
-            let sub = λ (x: Handle) (a: List<Handle>) => rl_collect(f, k, x, a);
+            let sub = λ (x: Handle) (a: List<RlTaggedSite>) => rl_collect_many(f, depth, ks, x, a);
             view(h).bind(λ v => {
-                let acc1 = match rl_key_same(k, rl_key_of_view(v)) { True => Cons(h, acc), False => acc };
+                let vk = rl_key_of_view(v);
+                let acc1 = match rl_key_in_list(vk, ks) {
+                    True => Cons(RlTaggedSite(vk, RlSite(h, depth)), acc),
+                    False => acc,
+                };
                 match v {
-                    HGlobal(_, _, args) => rl_collect_in(args, acc1, sub),
-                    HEq(l, r) => rl_collect(f, k, l, acc1).bind(λ acc2 => rl_collect(f, k, r, acc2)),
-                    HCtor(_, _, _, fs) => rl_collect_in(fs, acc1, sub),
-                    HLocal(_, args) => rl_collect_in(args, acc1, sub),
-                    HField(of, _, args) => rl_collect(f, k, of, acc1).bind(λ acc2 => rl_collect_in(args, acc2, sub)),
-                    HMatch(s) => rl_collect(f, k, s, acc1),
+                    HGlobal(_, _, args) => rl_collect_many_in(args, acc1, sub),
+                    HEq(l, r) => rl_collect_many(f, depth, ks, l, acc1).bind(λ acc2 => rl_collect_many(f, depth, ks, r, acc2)),
+                    HCtor(_, _, _, fs) => rl_collect_many_in(fs, acc1, sub),
+                    HLocal(_, args) => rl_collect_many_in(args, acc1, sub),
+                    HField(of, _, args) => rl_collect_many(f, depth, ks, of, acc1).bind(λ acc2 => rl_collect_many_in(args, acc2, sub)),
+                    HMatch(s) => rl_collect_many(f, depth, ks, s, acc1),
                     _ => pure(acc1),
                 }
             })
@@ -232,53 +279,80 @@ fn rl_collect(fuel: Nat, k: RlKey, h: Handle, acc: List<Handle>) → Tac<List<Ha
     }
 }
 
-// `h` and up to `n` of its unfoldings (a call's definition at its
-// arguments, nothing else reduced, as the coordinator's `unfold_to_match`
-// reads it), so a rule meets `read_bytes` inside `load`; past the last
-// unfolding, one spelling (which also reduces the scrutinee).
-// A site, with how many unfoldings it took to reach.
-record RlSite { at: Handle, depth: Nat }
-
-fn rl_sites_at(hs: List<Handle>, depth: Nat, acc: List<RlSite>) → List<RlSite> {
-    match hs { Nil => acc, Cons(h, rest) => rl_sites_at(rest, depth, Cons(RlSite(h, depth), acc)) }
-}
-
-fn rl_collect_spelled(n, depth: Nat, k: RlKey, h: Handle, acc: List<RlSite>) → Tac<List<RlSite>> {
-    rl_collect(24, k, h, []).bind(λ here => {
-        let acc2 = rl_sites_at(here, depth, acc);
-        match n {
-            Zero => pure(acc2),
-            Succ(m) => view(h).bind(λ v => match v {
-                HMatch(s) => rl_collect_spelled(m, depth + 1, k, s, acc2),
-                _ => unfold(h).bind(λ uc => match uc {
-                    Accepted(h2) => rl_collect_spelled(m, depth + 1, k, h2, acc2),
+// Unfold `h` up to `n` steps (stopping at opaque BitVec/Nat primitives),
+// collecting matching subterms for ALL keys in `ks` in one pass per layer.
+fn rl_collect_spelled_many(n, depth: Nat, ks: List<RlKey>, h: Handle, acc: List<RlTaggedSite>) → Tac<List<RlTaggedSite>> {
+    rl_collect_many(24, depth, ks, h, acc).bind(λ acc2 => match n {
+        Zero => pure(acc2),
+        Succ(m) => view(h).bind(λ v => match v {
+            HMatch(s) => rl_collect_spelled_many(m, depth + 1, ks, s, acc2),
+            HGlobal(_, name, _) => match rl_unfold_opaque(name) {
+                True => pure(acc2),
+                False => unfold(h).bind(λ uc => match uc {
+                    Accepted(h2) => rl_collect_spelled_many(m, depth + 1, ks, h2, acc2),
                     Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
                         Refused(_) => pure(acc2),
-                        Accepted(h2) => rl_collect(24, k, h2, []).bind(λ more => pure(rl_sites_at(more, depth + 1, acc2))),
+                        Accepted(h2) => rl_collect_many(24, depth + 1, ks, h2, acc2),
                     }),
                 }),
+            },
+            HField(_, _, _) => unfold(h).bind(λ uc => match uc {
+                Accepted(h2) => rl_collect_spelled_many(m, depth + 1, ks, h2, acc2),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Refused(_) => pure(acc2),
+                    Accepted(h2) => rl_collect_many(24, depth + 1, ks, h2, acc2),
+                }),
             }),
-        }
+            HOther => unfold(h).bind(λ uc => match uc {
+                Accepted(h2) => rl_collect_spelled_many(m, depth + 1, ks, h2, acc2),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Refused(_) => pure(acc2),
+                    Accepted(h2) => rl_collect_many(24, depth + 1, ks, h2, acc2),
+                }),
+            }),
+            _ => pure(acc2),
+        }),
     })
 }
 
-// The goal's subterms headed by `k`: the target, and each side of an
-// equation target, read up to `spell` definitions deep.
-fn rl_goal_sites(spell: Nat, k: RlKey, present: List<Nat>, target: Handle) → Tac<List<RlSite>> {
-    whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
-        HEq(l, r) => rl_collect_spelled(spell, 0, k, l, []).bind(λ acc => rl_collect_spelled(spell, 0, k, r, acc)),
-        HPi(_) => match rl_key_in_present(k, present) {
-            False => pure([]),
-            True => rl_collect(24, k, target, []).bind(λ here => pure(rl_sites_at(here, 0, []))),
+fn rl_any_key_in_present(ks: List<RlKey>, present: List<Nat>) → Bool {
+    match ks {
+        Nil => False,
+        Cons(k, rest) => match rl_key_in_present(k, present) {
+            True => True,
+            False => rl_any_key_in_present(rest, present),
         },
-        _ => rl_collect_spelled(spell, 0, k, target, []),
-    }))
+    }
 }
 
-fn rl_local_sites(k: RlKey, ls: List<LocalInfo>, acc: List<Handle>) → Tac<List<Handle>> {
+fn rl_goal_sites_many(spell: Nat, ks: List<RlKey>, present: List<Nat>, target: Handle) → Tac<List<RlTaggedSite>> {
+    match ks {
+        Nil => pure([]),
+        Cons(_, _) => whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => rl_collect_spelled_many(spell, 0, ks, l, []).bind(λ acc => rl_collect_spelled_many(spell, 0, ks, r, acc)),
+            HPi(_) => match rl_any_key_in_present(ks, present) {
+                False => pure([]),
+                True => rl_collect_many(24, 0, ks, target, []),
+            },
+            _ => rl_collect_spelled_many(spell, 0, ks, target, []),
+        })),
+    }
+}
+
+fn rl_local_sites_many(ks: List<RlKey>, ls: List<LocalInfo>, acc: List<RlTaggedSite>) → Tac<List<RlTaggedSite>> {
     match ls {
         Nil => pure(acc),
-        Cons(l, rest) => rl_collect(24, k, l.ty, acc).bind(λ acc2 => rl_local_sites(k, rest, acc2)),
+        Cons(l, rest) => rl_collect_many(24, 0, ks, l.ty, acc).bind(λ acc2 => rl_local_sites_many(ks, rest, acc2)),
+    }
+}
+
+fn rl_sites_for_key(k: RlKey, ts: List<RlTaggedSite>, acc: List<RlSite>) → List<RlSite> {
+    match ts {
+        Nil => acc,
+        Cons(t, rest) => match rl_key_same(k, t.key) {
+            True => rl_sites_for_key(k, rest, Cons(t.site, acc)),
+            False => rl_sites_for_key(k, rest, acc),
+        },
     }
 }
 
@@ -332,19 +406,33 @@ fn rl_rewrite_sites(lem: RlLemma, ts: List<RlSite>, locals: List<LocalInfo>, pre
 // locals (`local_eqs`).
 record RlRewrites { goal_eqs: List<RlEq>, local_eqs: List<RlEq> }
 
-fn rl_rewrites(lems: List<RlLemma>, present: List<Nat>, g: GoalInfo, spell: Nat, premise: Tac<Expr>, acc: RlRewrites) → Tac<RlRewrites> {
+fn rl_rewrites_go(lems: List<RlLemma>, gsites, lsites: List<RlTaggedSite>, locals: List<LocalInfo>, premise: Tac<Expr>, acc: RlRewrites) → Tac<RlRewrites> {
     match lems {
         Nil => pure(acc),
         Cons(lem, rest) => match lem.concl {
-            KNone => rl_rewrites(rest, present, g, spell, premise, acc),
-            _ => rl_goal_sites(spell, lem.concl, present, g.target).bind(λ gs =>
-                (match rl_key_in_present(lem.concl, present) {
-                    False => pure([]),
-                    True => rl_local_sites(lem.concl, g.locals, []),
-                }).bind(λ lhs =>
-                rl_rewrite_sites(lem, gs, g.locals, premise, acc.goal_eqs).bind(λ geqs =>
-                    rl_rewrite_sites(lem, rl_sites_at(lhs, 0, []), g.locals, premise, acc.local_eqs).bind(λ leqs =>
-                        rl_rewrites(rest, present, g, spell, premise, RlRewrites(geqs, leqs)))))),
+            KNone => rl_rewrites_go(rest, gsites, lsites, locals, premise, acc),
+            _ => {
+                let gs = rl_sites_for_key(lem.concl, gsites, []);
+                let ls = rl_sites_for_key(lem.concl, lsites, []);
+                rl_rewrite_sites(lem, gs, locals, premise, acc.goal_eqs).bind(λ geqs =>
+                    rl_rewrite_sites(lem, ls, locals, premise, acc.local_eqs).bind(λ leqs =>
+                        rl_rewrites_go(rest, gsites, lsites, locals, premise, RlRewrites(geqs, leqs))))
+            },
+        },
+    }
+}
+
+fn rl_rewrites(lems: List<RlLemma>, present: List<Nat>, g: GoalInfo, spell: Nat, premise: Tac<Expr>, acc: RlRewrites) → Tac<RlRewrites> {
+    match lems {
+        Nil => pure(acc),
+        Cons(_, _) => {
+            let ks = rl_lemma_keys(lems, []);
+            let present_ks = ks.filter(λ k => rl_key_in_present(k, present));
+            rl_goal_sites_many(spell, ks, present, g.target).bind(λ gsites =>
+                (match present_ks {
+                    Nil => pure([]),
+                    Cons(_, _) => rl_local_sites_many(present_ks, g.locals, []),
+                }).bind(λ lsites => rl_rewrites_go(lems, gsites, lsites, g.locals, premise, acc)))
         },
     }
 }

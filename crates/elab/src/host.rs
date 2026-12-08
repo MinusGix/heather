@@ -1183,8 +1183,8 @@ impl<B: Values> Interpreted<B> {
 
     fn string_value(&self, s: &str) -> Result<B::V, String> {
         let mut out = self.call("str_empty", vec![])?;
-        for c in s.chars() {
-            out = self.call("str_push", vec![out, self.lit(c as u64)])?;
+        for c in s.chars().rev() {
+            out = self.call("str_cons", vec![self.lit(c as u64), out])?;
         }
         Ok(out)
     }

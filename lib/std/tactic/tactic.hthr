@@ -2112,4 +2112,6 @@ fn char_of_code(code: Nat) → Char {
 
 fn str_empty() → String { String([]) }
 
+fn str_cons(code: Nat, s: String) → String { String(Cons(char_of_code(code), s.chars)) }
+
 fn str_push(s: String, code: Nat) → String { String(s.chars ++ [char_of_code(code)]) }
