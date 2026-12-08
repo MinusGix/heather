@@ -197,11 +197,11 @@ fn bv_step(extra: List<String>, bb: Blackboard) → Tac<SolverStep> {
             (match has_tonat { True => extract_bv_bounds(g.locals, []), False => pure([]) }).bind(λ bounds =>
             bb_add_hints(bb, bounds).bind(λ hadd =>
             bv_lemmas_for(present).bind(λ ls => bb_add_available_names(hadd.bb, ls ++ extra).bind(λ nadd =>
-                // `bv_omega` once per goal, on the first visit, when the
-                // bounds and lemmas are new (or on a word comparison/eq goal).
+                // `bv_omega` and `toNat_inj` once per goal, on the first visit,
+                // when the bounds and lemmas are new (never on every pass!).
                 (match hadd.changed || nadd.changed { True => try_bv_omega(nadd.bb, g), False => pure(None) }).bind(λ by_omega => match by_omega {
                     Some(p) => pure(SClosed(p)),
-                    None => try_bv_toNat_inj(nadd.bb, g.target).bind(λ closed => match closed {
+                    None => (match (hadd.changed || nadd.changed) && has_tonat { True => try_bv_toNat_inj(nadd.bb, g.target), False => pure(None) }).bind(λ closed => match closed {
                         Some(p) => pure(SClosed(p)),
                         None => match hadd.changed || nadd.changed {
                             True => pure(SAdded(bb_add_note(nadd.bb, Tried("bv_mod", "added BitVec bounds and lemmas")))),

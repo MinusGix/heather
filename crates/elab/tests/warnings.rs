@@ -981,3 +981,100 @@ fn review_redundant_match_convoy_probed_and_fixable() {
     let mut verify = Elaborator::with_prelude().expect("prelude");
     assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
 }
+
+#[test]
+fn review_j_rewrite_nested_chains_inferred_and_controls() {
+    let src = "
+        inductive PairNat { MkPair(x: Nat, y: Nat) }
+        fn pair_fn(a: Nat, b: Nat) → PairNat { MkPair(a, b) }
+
+        // 1. Nested non-dependent `j`-chain in checking position (mix of plain + `sym`):
+        //    must emit ONE warning (`rewrite(sym(e1), e2, h)`) and suppress inner duplicate.
+        theorem nested_check(a1, a2, b1, b2: Nat, e1: a1 = a2, e2: b2 = b1, h: pair_fn(a1, b1) = MkPair(0, 0)):
+            pair_fn(a2, b2) = MkPair(0, 0)
+        {
+            j(e1, λ gx _ => pair_fn(gx, b2) = MkPair(0, 0),
+                j(sym(e2), λ lx _ => pair_fn(a1, lx) = MkPair(0, 0), h))
+        }
+
+        // 2. Comment inside an inner motive of a nested chain withholds the fix.
+        theorem nested_comment_withholds_fix(a1, a2, b1, b2: Nat, e1: a1 = a2, e2: b1 = b2, h: pair_fn(a1, b1) = MkPair(0, 0)):
+            pair_fn(a2, b2) = MkPair(0, 0)
+        {
+            j(e1, λ gx _ => pair_fn(gx, b2) = MkPair(0, 0),
+                j(e2, // keep comment
+                    λ lx _ => pair_fn(a1, lx) = MkPair(0, 0), h))
+        }
+
+        // 3. True inference position (unannotated `let` RHS): single `j` and nested `j`-chain
+        //    use `in :=` with innermost equation applied first (`rewrite(e2, e1, in := h)`),
+        //    and suppress duplicate inner warnings.
+        theorem inferred_single(a, b: Nat, c: PairNat, eq: a = b, h1: pair_fn(a, 0) = c, h2: c = MkPair(0, 0)):
+            pair_fn(b, 0) = MkPair(0, 0)
+        {
+            let step = j(eq, λ x _ => pair_fn(x, 0) = c, h1);
+            trans(step, h2)
+        }
+
+        theorem inferred_nested(a1, a2, b1, b2: Nat, c: PairNat, e1: a1 = a2, e2: b1 = b2,
+            h1: pair_fn(a1, b1) = c, h2: c = MkPair(0, 0)):
+            pair_fn(a2, b2) = MkPair(0, 0)
+        {
+            let step = j(e1, λ gx _ => pair_fn(gx, b2) = c,
+                j(e2, λ lx _ => pair_fn(a1, lx) = c, h1));
+            trans(step, h2)
+        }
+
+        // 4. Non-dependent `j` in checking position where goal hides `a` behind a defined
+        //    proposition whose WHNF over-unfolds `wrap_nat`: falls back to `rewrite(..., in := ...)`.
+        fn wrap_nat(n: Nat) → Nat { match n { Zero => 0, Succ(k) => k } }
+        fn WrapEq(n: Nat) → Type { wrap_nat(n) = 0 }
+        theorem defined_prop_fallback(a, b: Nat, eq: wrap_nat(a) = b, hb: b = 0): WrapEq(a) {
+            j(sym(eq), λ x _ => x = 0, hb)
+        }
+
+        // 5. Truly-dependent `j` and selective-occurrence controls: must stay silent.
+        theorem dep_only(a, b: Nat, h: a = b): j(h, λ y _ => a = y, refl) = h {
+            j(h, λ y q => j(q, λ z _ => a = z, refl) = q, refl)
+        }
+        theorem selective_occurrence_inferred(a, b: Nat, eq: a = b, h1: pair_fn(a, a) = MkPair(0, 0)):
+            pair_fn(b, a) = MkPair(0, 0)
+        {
+            // Unannotated `let` (inference position): only rewrites the first occurrence of `a`;
+            // `rewrite(eq, in := h1)` would rewrite both and infer `pair_fn(b, b) = MkPair(0, 0)`,
+            // which does not convert to `pair_fn(b, a) = MkPair(0, 0)`, so JRewrite must stay silent.
+            let step = j(eq, λ x _ => pair_fn(x, a) = MkPair(0, 0), h1);
+            step
+        }
+    ";
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::JRewrite)
+        .collect();
+    // Expect exactly 5 findings: nested_check, nested_comment_withholds_fix,
+    // inferred_single, inferred_nested, defined_prop_fallback.
+    // `dep_only` and `selective_occurrence_inferred` must stay silent, and no
+    // duplicate inner `j` warnings may appear.
+    assert_eq!(ws.len(), 5, "{ws:?}");
+    assert_eq!(ws[0].fix.as_ref().expect("nested_check fix").replacement, "rewrite(sym(e1), e2, h)");
+    assert!(ws[1].fix.is_none(), "comment inside nested chain must withhold fix");
+    assert_eq!(ws[2].fix.as_ref().expect("inferred_single fix").replacement, "rewrite(eq, in := h1)");
+    assert_eq!(ws[3].fix.as_ref().expect("inferred_nested fix").replacement, "rewrite(e2, e1, in := h1)");
+    assert_eq!(ws[4].fix.as_ref().expect("defined_prop_fallback fix").replacement, "rewrite(sym(eq), in := hb)");
+
+    let mut fixes: Vec<_> = ws.iter().filter_map(|w| w.fix.clone()).collect();
+    fixes.sort_by_key(|f| f.span.start);
+    let mut fixed = src.to_string();
+    for f in fixes.iter().rev() {
+        fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+    }
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    let verrs = verify.check_source(&fixed);
+    assert!(verrs.is_empty(), "fixed source failed to check:\n{}\n---\n{fixed}", verrs[0].render(&fixed));
+}

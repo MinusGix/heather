@@ -3432,35 +3432,15 @@ impl Classes<'_> {
     pub(crate) fn designations_at(&self, head_key: &str) -> Vec<(String, String)> {
         self.traits.designations_at(head_key)
     }
-}
 
-impl ClassesMut<'_> {
-    // -- instances ----------------------------------------------------------
-
-    /// `instance C<T⃗> { … }` (design §4).
-    ///
-    /// All-or-nothing, like every other declaration form: an instance emits
-    /// several globals (its members, its value, its synthesized parents, its
-    /// agreement certificates) and a failure at any of them must leave none of
-    /// them behind. `Elaborator` is cheaply clonable exactly so that this kind
-    /// of speculative work is expressible (`lib.rs`, the `Clone` note).
-    pub(crate) fn elab_instance(&mut self, d: &InstanceDecl) -> R<()> {
-        let snapshot = self.0.clone();
-        let r = self.elab_instance_inner(d);
-        if r.is_err() {
-            // Through `restore_from_clone`, never `*self = snapshot`: the
-            // kernel gate is the module's, not this declaration's, and a
-            // clone's is inline and empty (`lib.rs`, and
-            // `docs/kernel/parallel-kernel-gate-design.md` §5.1).
-            self.restore_from_clone(snapshot);
-        }
-        r
+    /// Resolve an instance header's class, canonical carrier head, index
+    /// spelling, and namespace prefix without committing anything. Shared by
+    /// `elab_instance_inner` and `heather probe` for block-body instances.
+    pub(crate) fn instance_block_header(&self, d: &InstanceDecl) -> R<(Rc<ClassInfo>, String)> {
+        let header = self.resolve_instance_header(d)?;
+        Ok((header.class, header.prefix))
     }
 
-    /// The carrier head of a generated instance whose carrier is spelled
-    /// by a host leaf: the global at the head of the leaf's type, by its
-    /// base name and its qualified key. `None` for any other spelling, and
-    /// for a leaf whose type has no global at its head.
     fn host_leaf_carrier(&self, d: &InstanceDecl, carrier: &Ty) -> R<Option<(String, String)>> {
         let TyKind::Named { name, args } = &carrier.kind else { return Ok(None) };
         let Some(k) = crate::host::leaf_index(name) else { return Ok(None) };
@@ -3477,16 +3457,14 @@ impl ClassesMut<'_> {
         let crate::Term::GlobalTm { var, .. } = head else { return Ok(None) };
         let Some(abs) = self.global_abs_of(*var) else { return Ok(None) };
         let Some(key) = self.names.global_name_at(abs as u32) else { return Ok(None) };
-        // The name as its module declares it (`SInt::Lt`, `scalar`): what a
-        // written head spells, and what the canonical name is built from.
         let base = key.split_once("::").map_or(key, |(_, rest)| rest).to_string();
         Ok(Some((base, key.to_string())))
     }
 
-    fn elab_instance_inner(&mut self, d: &InstanceDecl) -> R<()> {
-        let class = match Classes(self).lookup_class(&d.class.name) {
+    fn resolve_instance_header(&self, d: &InstanceDecl) -> R<ResolvedInstanceHeader> {
+        let class = match self.lookup_class(&d.class.name) {
             Some(c) => c,
-            None => return Err(Classes(self).not_a_class(&d.class.name, "instance", d.class.span)),
+            None => return Err(self.not_a_class(&d.class.name, "instance", d.class.span)),
         };
         let class_key = self
             .key_of(&d.class.name)
@@ -3503,13 +3481,7 @@ impl ClassesMut<'_> {
             );
         }
         let carrier = &d.class.args[0];
-        Classes(self).check_binders(d)?;
-        // Most carriers own an ordinary namespace (`Le::Decide`). Equality is
-        // the one headless former whose instances have a better owner: the
-        // endpoints' inferred type. The registry therefore distinguishes Nat
-        // equality from Bool equality by the same resolved declaration keys
-        // every other carrier uses, while the full instance type remains what
-        // candidate trial checks against a goal.
+        self.check_binders(d)?;
         let (head, head_key, headless_suffix) = if matches!(carrier.kind, TyKind::Eq(..)) {
             let cx = Declarations(self).instance_head_cx(d)?;
             let (lowered, _) = self.elab_ty(&cx, carrier)?;
@@ -3528,24 +3500,13 @@ impl ClassesMut<'_> {
                     carrier.span,
                 );
             };
-            // `Decide<Nat>` and `Decide<n = m>` must not share a key. `#`
-            // cannot begin a source name, so this is a structural registry
-            // component rather than a spelling that could resolve elsewhere.
             let equality_key = format!("#Eq@{}", owner.key);
             (owner.written, equality_key, "#Eq")
         } else if matches!(carrier.kind, TyKind::Fn { binder: None, implicit: false, .. }) {
-            // Implication is the other headless former a class is for:
-            // `Decide<P → Q>` decides a guard's side condition as written
-            // (issues/decide-bit-is-the-comparison.md). An arrow has no
-            // endpoint type to own it, so the class owns it: one structural
-            // key per class, `Decide::Decide#Fn`, which `#` keeps unwritable.
             let owner = d.class.name.clone();
             let key = format!("#Fn@{}", class_key);
             (owner, key, "#Fn")
         } else if let Some((head, key)) = self.host_leaf_carrier(d, carrier)? {
-            // A generated instance's carrier is a leaf (`host.rs`,
-            // `publish_instance_member`): keyed by the head of the type the
-            // leaf holds, the definition a derived `Decide<F(x̄)>` is for.
             (head, key, "")
         } else {
             let Some(head) = head_name(carrier) else {
@@ -3572,9 +3533,6 @@ impl ClassesMut<'_> {
             let key = self.carrier_key(&head);
             (head, key, "")
         };
-        // The index (docs/language/classes/operation-indexed-classes-design.md §3.1). Its
-        // spelling joins the registry key, so it is computed from the
-        // declaration alone and an unspellable one is refused here.
         if class.valparams.len() != d.class.index.len() {
             return err(
                 format!(
@@ -3595,13 +3553,7 @@ impl ClassesMut<'_> {
                 d.class.span,
             );
         }
-        let index = Classes(self).index_spelling(&d.class, &class, d)?;
-        // A class named through its module's qualifier because its bare name
-        // is another class here (`instance collection_api::Cap<T>` beside an
-        // imported `owned::Cap`) owns a canonical name of its own: `T::Cap`
-        // would be both instances' name. The qualifier joins it after `#`,
-        // unwritable like every generated suffix; the instance is reached by
-        // resolution, which never spells it.
+        let index = self.index_spelling(&d.class, &class, d)?;
         let headless_suffix = if self.key_of(&class.name).as_deref() == Some(class_key.as_str()) {
             headless_suffix.to_string()
         } else {
@@ -3611,16 +3563,87 @@ impl ClassesMut<'_> {
         let prefix = if index.is_empty() {
             format!("{head}::{}{headless_suffix}", class.name)
         } else {
-            // Two instances of one class at one carrier are the point (§3), so
-            // the canonical name carries the index. `#` never begins an
-            // identifier, so the suffix is unwritable and `Bool::Monoid(or)`
-            // — the `T::C(args)` spelling of §5.1 — is how it is reached.
             format!(
                 "{head}::{}{headless_suffix}#{}",
                 class.name,
                 name_suffix(&index)
             )
         };
+        Ok(ResolvedInstanceHeader { class, class_key, head, head_key, index, prefix })
+    }
+}
+
+struct ResolvedInstanceHeader {
+    class: Rc<ClassInfo>,
+    class_key: String,
+    head: String,
+    head_key: String,
+    index: String,
+    prefix: String,
+}
+
+/// Expand one member of an `InstanceBody::Block` into the top-level `Decl`
+/// shape under `prefix`, prepending the instance's type and solver parameters.
+pub(crate) fn expand_instance_member(
+    d: &InstanceDecl,
+    class: &ClassInfo,
+    prefix: &str,
+    m: &Decl,
+) -> Decl {
+    Decl {
+        kind: m.kind,
+        is_meta: m.is_meta,
+        is_evidence: m.is_evidence,
+        is_interface: m.is_interface,
+        // A member filling a `spec` field is specification-only
+        // whether or not it says so (docs/language/spec-functions-design.md §2).
+        is_spec: m.is_spec || class.spec_fields.contains(&m.name),
+        partial: None,
+        value: m.value,
+        elaborates: m.elaborates.clone(),
+        name: format!("{prefix}::{}", m.name),
+        tyvars: d
+            .tyvars
+            .iter()
+            .cloned()
+            .chain(m.tyvars.iter().cloned())
+            .collect(),
+        params: instance_params(d)
+            .into_iter()
+            .chain(m.params.iter().cloned())
+            .collect(),
+        result: m.result.clone(),
+        return_view: m.return_view.clone(),
+        decreases: m.decreases.clone(),
+        depth: m.depth.clone(),
+        unfolding: m.unfolding.clone(),
+        body: m.body.clone(),
+        span: m.span,
+    }
+}
+
+impl ClassesMut<'_> {
+    /// Elaborate an instance declaration. If any step fails, restore the
+    /// elaborator to the state before the declaration so partial block members
+    /// (which are real globals in Ψ under the instance's prefix) are not left
+    /// behind. `Elaborator` is cheaply clonable exactly so that this kind
+    /// of speculative work is expressible (`lib.rs`, the `Clone` note).
+    pub(crate) fn elab_instance(&mut self, d: &InstanceDecl) -> R<()> {
+        let snapshot = self.0.clone();
+        let r = self.elab_instance_inner(d);
+        if r.is_err() {
+            // Through `restore_from_clone`, never `*self = snapshot`: the
+            // kernel gate is the module's, not this declaration's, and a
+            // clone's is inline and empty (`lib.rs`, and
+            // `docs/kernel/parallel-kernel-gate-design.md` §5.1).
+            self.restore_from_clone(snapshot);
+        }
+        r
+    }
+
+    fn elab_instance_inner(&mut self, d: &InstanceDecl) -> R<()> {
+        let ResolvedInstanceHeader { class, class_key, head, head_key, index, prefix } =
+            Classes(self).resolve_instance_header(d)?;
         // The carrier as the registry keys it: the *declaration* the head
         // names, not the head's spelling
         // (docs/elaborator/instance-resolved-key-design.md §3). `head` itself stays the
@@ -3732,37 +3755,7 @@ impl ClassesMut<'_> {
                         m.span,
                     );
                 }
-                let full = format!("{prefix}::{}", m.name);
-                let decl = Decl {
-                    kind: m.kind,
-                    is_meta: m.is_meta,
-                    is_evidence: m.is_evidence,
-                    is_interface: m.is_interface,
-                    // A member filling a `spec` field is specification-only
-                    // whether or not it says so (docs/language/spec-functions-design.md §2).
-                    is_spec: m.is_spec || class.spec_fields.contains(&m.name),
-                    partial: None,
-                    value: m.value,
-                    elaborates: m.elaborates.clone(),
-                    name: full,
-                    tyvars: d
-                        .tyvars
-                        .iter()
-                        .cloned()
-                        .chain(m.tyvars.iter().cloned())
-                        .collect(),
-                    params: instance_params(d)
-                        .into_iter()
-                        .chain(m.params.iter().cloned())
-                        .collect(),
-                    result: m.result.clone(),
-                    return_view: m.return_view.clone(),
-                    decreases: m.decreases.clone(),
-                    depth: m.depth.clone(),
-                    unfolding: m.unfolding.clone(),
-                    body: m.body.clone(),
-                    span: m.span,
-                };
+                let decl = expand_instance_member(d, &class, &prefix, m);
                 DeclarationsMut(self).elab_decl_unowned(&decl)?;
                 // Only *after* it lands does the name become visible to the
                 // members after it (design §4.2): a member cannot reference

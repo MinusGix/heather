@@ -2255,7 +2255,8 @@ impl SemanticSession {
         let mut world = stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, canon)).map_err(placed)?;
         world.set_lint_profile(lint_profile);
         let mut notices = Vec::new();
-        if self.images_usable {
+        let force_fresh = self.force_fresh.contains(&module.name);
+        if self.images_usable && !force_fresh {
             let images = self.images.as_ref().expect("usable images have a cache");
             let decoded = stats::timed(stats::Timer::ImageDecode, || {
                 images.load(key, world.psi().clone(), module.src.len(), self.freshness)
@@ -3369,7 +3370,7 @@ impl SemanticSession {
             eprintln!("relocation-debug {}: no world view", module.name);
         }
         let mut audited = None;
-        if let Some(view) = &view {
+        if !force_fresh && let Some(view) = &view {
             match self.freshness {
                 ImageFreshness::AcceptStale => {
                     match stats::timed(stats::Timer::ImageRelocate, || {
@@ -3758,7 +3759,8 @@ impl SemanticSession {
         }
         // The accepted declarations of an image of this source, moved here.
         let mut moved = None;
-        if let (Some(view), ImageFreshness::AcceptStale) = (&view, self.freshness) {
+        let force_fresh = self.force_fresh.contains(&module.name);
+        if !force_fresh && let (Some(view), ImageFreshness::AcceptStale) = (&view, self.freshness) {
             match stats::timed(stats::Timer::ImageRelocate, || {
                 self.relocation(&world, &mut merkle, elab, module, source, &dependencies, view, true)
             }) {

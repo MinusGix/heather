@@ -405,8 +405,31 @@ impl NameLookup<'_> {
 
     pub(crate) fn run_source_lints(&self, item: &Item, source: &lint::Source<'_>, warn_mark: usize) {
         let findings = lint::check_item(item, source);
+        let j_plans: std::collections::HashMap<(usize, usize), lint::JRewritePlan> = {
+            let mut plans = self.pass.j_rewrite_plans.borrow_mut();
+            let map = plans.iter().map(|&(s, p)| ((s.start, s.end), p)).collect();
+            plans.clear();
+            map
+        };
         {
             let mut warnings = self.pass.warnings.borrow_mut();
+            // Collect inner `j(…)` spans owned by any surviving multi-step
+            // `JRewrite` chain in this item so duplicate inner warnings (e.g.
+            // from inference-position chains where `case` elaborated before
+            // the outer `j`) are suppressed cleanly.
+            let mut owned_j_inners: std::collections::HashSet<(usize, usize)> =
+                std::collections::HashSet::new();
+            for w in &warnings[warn_mark..] {
+                if w.lint == Lint::JRewrite
+                    && source.has_written_j(item, w.span)
+                    && let Some(plan) = j_plans.get(&(w.span.start, w.span.end))
+                    && plan.depth > 1
+                {
+                    for inner in source.j_chain_inner_spans(item, w.span, plan.depth) {
+                        owned_j_inners.insert((inner.start, inner.end));
+                    }
+                }
+            }
             let mut idx = 0usize;
             warnings.retain(|w| {
                 let keep = if idx < warn_mark {
@@ -415,7 +438,10 @@ impl NameLookup<'_> {
                     match w.lint {
                         Lint::NumeralDefaultCarrier => source.holds_numeral_notation(w.span),
                         Lint::RedundantMatchMotive => source.has_written_match_motive(item, w.span),
-                        Lint::JRewrite => source.has_written_j(item, w.span),
+                        Lint::JRewrite => {
+                            source.has_written_j(item, w.span)
+                                && !owned_j_inners.contains(&(w.span.start, w.span.end))
+                        }
                         Lint::RedundantCongFn => source.has_written_cong_fn(item, w.span),
                         Lint::ManualListConstruction => source.has_written_cons(item, w.span),
                         Lint::RedundantMatchConvoy => {
@@ -457,7 +483,11 @@ impl NameLookup<'_> {
                     }
                     Lint::JRewrite => {
                         if let Some(fix) = &mut warning.fix && fix.replacement.is_empty() {
-                            if let Some(replacement) = source.complete_j_rewrite_fix(item, fix.span) {
+                            let plan = j_plans
+                                .get(&(fix.span.start, fix.span.end))
+                                .copied()
+                                .unwrap_or(lint::JRewritePlan { depth: 1, use_in: false });
+                            if let Some(replacement) = source.complete_j_rewrite_fix(item, fix.span, plan) {
                                 fix.replacement = replacement;
                             } else {
                                 warning.fix = None;

@@ -89,6 +89,10 @@ pub(crate) struct ModulePass {
     /// belongs to whoever has the source text to render it against, and that
     /// is the caller (§3).
     pub(crate) warnings: RefCell<Vec<Warning>>,
+    /// Verified `Lint::JRewrite` rewrite plans keyed by the outer `j(…)` span,
+    /// consumed by `run_source_lints` when suppressing nested inner `j` warnings
+    /// and formatting multi-step or `in :=` fixes.
+    pub(crate) j_rewrite_plans: RefCell<Vec<(Span, crate::lint::JRewritePlan)>>,
     /// While `Some`, every omitted parameter default that is elaborated is
     /// recorded with its goal as source, in elaboration order: how the
     /// `decreases` lowering learns what a call's found proof proves
@@ -140,6 +144,7 @@ impl ModulePass {
             container_decls: RefCell::new(Vec::new()),
             container_at: Cell::new(0),
             warnings: RefCell::new(Vec::new()),
+            j_rewrite_plans: RefCell::new(Vec::new()),
             default_goals: RefCell::new(None),
             omega_reports: RefCell::new(Vec::new()),
             omega_failure_reports: RefCell::new(Vec::new()),
@@ -177,6 +182,7 @@ impl ModulePass {
             container_decls,
             container_at,
             warnings,
+            j_rewrite_plans,
             // The recording query's own: a rollback inside it keeps the record.
             default_goals: _,
             omega_reports,
@@ -193,6 +199,7 @@ impl ModulePass {
         self.container_decls = container_decls;
         self.container_at = container_at;
         self.warnings = warnings;
+        self.j_rewrite_plans = j_rewrite_plans;
         self.omega_reports = omega_reports;
         self.omega_failure_reports = omega_failure_reports;
         self.pending_derived = pending_derived;
@@ -206,6 +213,7 @@ impl ModulePass {
 /// `&self` path appends to ([`ModulePass::probe_mark`]).
 pub(crate) struct PassMark {
     warnings: usize,
+    j_rewrite_plans: usize,
     omega_reports: usize,
     omega_failure_reports: usize,
     pending_derived: usize,
@@ -229,6 +237,7 @@ impl ModulePass {
             container_decls: _,
             container_at: _,
             warnings,
+            j_rewrite_plans,
             // Set by a query on its own clone.
             default_goals: _,
             omega_reports,
@@ -242,6 +251,7 @@ impl ModulePass {
         } = self;
         PassMark {
             warnings: warnings.borrow().len(),
+            j_rewrite_plans: j_rewrite_plans.borrow().len(),
             omega_reports: omega_reports.borrow().len(),
             omega_failure_reports: omega_failure_reports.borrow().len(),
             pending_derived: pending_derived.borrow().len(),
@@ -255,6 +265,7 @@ impl ModulePass {
     /// diagnostic).
     pub(crate) fn probe_restore(&self, mark: PassMark) {
         self.warnings.borrow_mut().truncate(mark.warnings);
+        self.j_rewrite_plans.borrow_mut().truncate(mark.j_rewrite_plans);
         self.omega_reports.borrow_mut().truncate(mark.omega_reports);
         self.omega_failure_reports.borrow_mut().truncate(mark.omega_failure_reports);
         self.pending_derived.borrow_mut().truncate(mark.pending_derived);
@@ -286,6 +297,7 @@ impl Clone for ModulePass {
             container_decls: self.container_decls.clone(),
             container_at: self.container_at.clone(),
             warnings: self.warnings.clone(),
+            j_rewrite_plans: self.j_rewrite_plans.clone(),
             default_goals: RefCell::new(None),
             omega_reports: self.omega_reports.clone(),
             omega_failure_reports: self.omega_failure_reports.clone(),

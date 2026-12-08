@@ -703,7 +703,7 @@ impl<T: Clone> DerefMut for Shared<T> {
 }
 
 pub use module_image::{DECODE_THREAD_STACK, mark_thread_has_decode_stack, run_on_decode_stack};
-pub use module_pass::{ProbeLimits, ProbeModule, ProbeOutcome};
+pub use module_pass::{ProbeInstanceBlock, ProbeLimits, ProbeModule, ProbeOutcome};
 
 /// Release thread-local elaborator caches (`ORACLE_MEMO`, `INSTANCES`,
 /// `VERIFIED`, and any per-thread module-image decode worker).

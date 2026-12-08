@@ -160,6 +160,11 @@ pub(super) struct DeclAttempt {
     /// every level doubled the work per level of nesting — `step_mono`'s
     /// three levels cost 8.5x its elaboration (2026-09-17).
     pub(super) motive_redundancy_probe: Cell<bool>,
+    /// `j(…)` spans already probed in checking position (or owned by an outer
+    /// nested `j`-chain that already emitted `Lint::JRewrite`), so falling
+    /// through to `elab_infer` or descending into owned inner `j`s does not
+    /// duplicate work or warnings.
+    pub(super) j_rewrite_checked: RefCell<Vec<Span>>,
     /// The pending match equations (docs/language/matching/dependent-match-compiler-design.md
     /// §4.3): the next identity to hand out, and the identities a reader of
     /// hypotheses (`omega`, `linarith`) asked for while their match's arms
@@ -273,6 +278,7 @@ impl DeclAttempt {
         self.spine_head_types.get_mut().clear();
         self.match_eq_wanted.get_mut().clear();
         self.match_eq_carried.get_mut().clear();
+        self.j_rewrite_checked.get_mut().clear();
         self.resolve_memo.get_mut().clear();
         self.goal_arena.prepare();
     }
@@ -301,6 +307,7 @@ impl DeclAttempt {
         self.decide_uses.get_mut().clear();
         self.trivial_uses.get_mut().clear();
         self.telescope.get_mut().clear();
+        self.j_rewrite_checked.get_mut().clear();
         self.resolve_memo.get_mut().clear();
     }
 
@@ -340,6 +347,7 @@ impl DeclAttempt {
             checked_probe: _,
             in_arithmetic_default: _,
             motive_redundancy_probe,
+            j_rewrite_checked,
             match_eq_next,
             match_eq_wanted,
             match_eq_no_defer: _,
@@ -371,6 +379,7 @@ impl DeclAttempt {
             slot_probe_target: slot_probe_target.get(),
             motive_speculation: motive_speculation.get(),
             motive_redundancy_probe: motive_redundancy_probe.get(),
+            j_rewrite_checked: j_rewrite_checked.borrow().len(),
             match_eq_next: match_eq_next.get(),
             match_eq_wanted: match_eq_wanted.borrow().len(),
             match_eq_carried: match_eq_carried.borrow().len(),
@@ -424,6 +433,7 @@ impl DeclAttempt {
             checked_probe: _,
             in_arithmetic_default: _,
             motive_redundancy_probe,
+            j_rewrite_checked,
             match_eq_next,
             match_eq_wanted,
             match_eq_no_defer: _,
@@ -455,6 +465,7 @@ impl DeclAttempt {
         slot_probe_target.set(mark.slot_probe_target);
         motive_speculation.set(mark.motive_speculation);
         motive_redundancy_probe.set(mark.motive_redundancy_probe);
+        j_rewrite_checked.borrow_mut().truncate(mark.j_rewrite_checked);
         // As the clone probe did before #372: a probe's match equations,
         // handed out or asked for, go with it.
         match_eq_next.set(mark.match_eq_next);
@@ -483,6 +494,7 @@ pub(super) struct AttemptMark {
     slot_probe_target: Option<Span>,
     motive_speculation: bool,
     motive_redundancy_probe: bool,
+    j_rewrite_checked: usize,
     match_eq_next: u32,
     match_eq_wanted: usize,
     match_eq_carried: usize,

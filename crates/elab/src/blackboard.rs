@@ -570,8 +570,15 @@ impl Engine<'_, '_> {
         self.host.is_order_prop_handle(run, h)
     }
 
+    fn deadline_exceeded(&self) -> bool {
+        self.host.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    }
+
     /// A proof of the type `goal` stands for, at its scope.
     fn solve(&self, run: &mut Run, goal: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
+        if self.deadline_exceeded() {
+            return Err(ill("congruence: exceeded the probe time limit"));
+        }
         match self.work.get() {
             0 => return Err(ill("congruence: the request's goal budget is spent")),
             w => self.work.set(w - 1),
@@ -773,6 +780,9 @@ impl Engine<'_, '_> {
         // relates them).
         let mut goal = site.goal;
         for (k, &scrut) in site.chain.iter().enumerate() {
+            if self.deadline_exceeded() {
+                return Err(ill("congruence: exceeded the probe time limit"));
+            }
             let at_k = goal;
             if let Some(Some(u)) = site.unfolded.get(k).copied() {
                 let mark = run.trail.len();
@@ -785,10 +795,14 @@ impl Engine<'_, '_> {
                     _ => run.restore(mark),
                 }
             }
+            let before_nodes = g.nodes.len();
             let Some(n) = self.node(run, g, scrut, READ_DEPTH) else { continue };
             // The lemmas too: a registered rewrite of the scrutinee
             // (`renamed.fits(…) = m.fits(…)`) relates it to the other side's.
-            self.close_graph(run, g, true, None);
+            // Only re-close when reading `scrut` actually introduced new nodes.
+            if g.nodes.len() > before_nodes {
+                self.close_graph(run, g, true, None);
+            }
             let c = match g.ctor_of[g.find(n)] {
                 Some(c) => c,
                 // A comparison bit no class decides (`x.unsigned_lt_bit(n)`
@@ -1072,6 +1086,10 @@ impl Engine<'_, '_> {
         }
         let mut proofs = Vec::with_capacity(split.branches.len());
         for b in &split.branches {
+            if self.deadline_exceeded() {
+                run.restore(mark);
+                return Err(ill("congruence: exceeded the probe time limit"));
+            }
             proofs.push(self.solve(run, b.goal, splits - 1, rewrites)?);
         }
         let closed = self.host.close_request(run, split.id, &proofs)?;
@@ -1088,6 +1106,9 @@ impl Engine<'_, '_> {
             let (_, level) = self.host.kernel_type(run, at, &t)?;
             if (Type::El { level, tm: t }).mentions_local(&pat) {
                 return Some(h);
+            }
+            if self.host.is_unspellable_handle(run, h) {
+                return None;
             }
             h = self.host.unfold_request(run, h).ok().or_else(|| self.host.spell_request(run, &RExpr::Hd(h)).ok())?;
         }
@@ -1263,7 +1284,7 @@ impl Engine<'_, '_> {
         for _ in 0..UNFOLD_FUEL {
             // A well-founded recursion's eliminator is the encoding, not a
             // `match` the source wrote: nothing past it reads as the goal.
-            if self.wf_head(run, h) {
+            if self.wf_head(run, h) || self.host.is_unspellable_handle(run, h) {
                 return None;
             }
             let step = |run: &mut Run, h: u64| {
@@ -1968,6 +1989,9 @@ impl Engine<'_, '_> {
     fn instantiate(&self, run: &mut Run, g: &mut Graph, target: Option<(NodeId, NodeId)>) -> bool {
         let mut added = false;
         for (li, (lemma, n)) in self.lemmas.clone().into_iter().enumerate() {
+            if self.deadline_exceeded() {
+                return added;
+            }
             // The pattern's head: the lemma at fresh holes, its conclusion's
             // left side.
             let cached = self.heads.borrow().get(&li).cloned();
@@ -1985,7 +2009,7 @@ impl Engine<'_, '_> {
             let candidates: Vec<NodeId> = (0..g.nodes.len()).filter(|&k| g.nodes[k].global.as_deref() == Some(head.as_str())).collect();
             trace!("  lemma {li} head {head}: {} candidates of {} nodes", candidates.len(), g.nodes.len());
             for k in candidates {
-                if g.instances >= INSTANCE_BUDGET {
+                if g.instances >= INSTANCE_BUDGET || self.deadline_exceeded() {
                     return added;
                 }
                 if g.instanced.contains(&(li, k)) {

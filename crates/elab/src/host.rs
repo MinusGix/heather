@@ -1147,15 +1147,18 @@ impl<B: Values> Interpreted<B> {
     }
 
     fn string(&self, s: B::V) -> Result<String, String> {
-        let len = self.nat_of("str_len", vec![s])?;
-        let shown = (len as usize).min(READ_BUDGET);
-        let mut out = String::with_capacity(shown);
-        for i in 0..shown {
-            let code = self.nat_of("str_code", vec![s, self.lit(i as u64)])?;
+        let mut out = String::new();
+        let mut rest = s;
+        let mut count = 0;
+        while self.nat_of("str_more", vec![rest])? != 0 {
+            if count >= READ_BUDGET {
+                out.push('…');
+                break;
+            }
+            let code = self.nat_of("str_first", vec![rest])?;
             out.push(char::from_u32(code as u32).unwrap_or('\u{FFFD}'));
-        }
-        if shown < len as usize {
-            out.push('…');
+            rest = self.call("str_rest", vec![rest])?;
+            count += 1;
         }
         Ok(out)
     }
@@ -5055,16 +5058,36 @@ impl Host<'_> {
     /// facts kept are the equations at the goal's carrier, passed as
     /// `ring(h, …)`'s arguments, since `ring` reads no local of its own.
     fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], decider: Decider, span: Span) -> Result<u64, Fault> {
+        if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
+        }
         let unsolved = || Fault::Ill(format!("`{}` needs a goal that mentions no unsolved hole", decider.request()));
         let (at, ty, level) = match run.held(h)? {
             (s, Held::Type(t, l)) => (s, run.committed_ty(&t).ok_or_else(unsolved)?, l),
             (_, Held::Term(..)) => return Err(Fault::Ill(format!("handle {h} stands for a term, not a type"))),
         };
         let cx = run.cx(at)?;
+        // Reject non-integral equality goals for `omega` BEFORE reifying and
+        // reflecting every blackboard hint (e.g., `u64 = u64` goals with
+        // unpacked `SwissValid`/`SlotFull` hints would otherwise pay 1+ second
+        // unfolding `BitVec` propositions only for `omega` to refuse the goal).
+        if matches!(decider, Decider::Omega) {
+            let decoded_ty = crate::inductive::decoded(&ty);
+            if let Type::Id { ty: carrier, .. } = &*decoded_ty {
+                let shown = self.display_type(&cx, carrier);
+                if shown != "Nat" && shown != "Int" && shown != "Bool" {
+                    crate::inference::Inference(self.0).want_match_equations(&cx);
+                    return Err(Fault::Ill(format!("`omega`: non-integral equality at `{shown}`")));
+                }
+            }
+        }
         let mut inner = cx.clone();
         let mut values = Vec::new();
         let mut names = Vec::new();
         for (i, fact) in facts.iter().enumerate() {
+            if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
+            }
             let Ok(s) = run.scope_of(fact) else { continue };
             if !run.encloses(s, at) {
                 continue;
@@ -5076,7 +5099,7 @@ impl Host<'_> {
             run.drop_holes_since(holes);
             let Some((term, fty, flevel)) = reified else { continue };
             let fits = match decider {
-                Decider::Omega => crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
+                Decider::Omega => !matches!(fty, Type::Squash { .. }) && crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
                 Decider::Ring => crate::ring::fact_fits(self, &cx, &ty, &fty),
                 Decider::BvOmega => true,
             };
@@ -5104,10 +5127,17 @@ impl Host<'_> {
                 let t = crate::statements::LetValue::discard_around(self.0, &inner, values, t, &ty, &level);
                 Ok(run.issue(at, Held::Term(t, ty, level)))
             }
-            Err(e) => Err(Fault::Ill(match e {
-                crate::ElabError::Elab { msg, .. } => msg,
-                other => other.to_string(),
-            })),
+            Err(e) => {
+                let mut msg = match e {
+                    crate::ElabError::Elab { msg, .. } => msg,
+                    other => other.to_string(),
+                };
+                if msg.chars().count() > 1024 {
+                    msg = msg.chars().take(1024).collect();
+                    msg.push('…');
+                }
+                Err(Fault::Ill(msg))
+            }
         }
     }
 

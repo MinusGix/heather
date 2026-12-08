@@ -153,24 +153,24 @@ fn peek_match_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
     }
 }
 
-// Skip inverting `Nat::leb`, `Nat::same`, or `BitVec` comparison equations
-// (`bool_reflect` already extracts `<=`/`<`/`=`/`≠` for `omega`/`bv_omega`/`grind`,
-// whereas unfolding them splits `Nat`/`BitVec` operands into exponential trees).
+// Skip inverting `Nat::leb`, `Nat::same`, or `BitVec` boolean/bit calls
+// (`bool_reflect` / `bv_omega` handle comparisons and bits, whereas unfolding
+// `BitVec::bit_at` or `eq_bit` bit-blasts 64 levels of `elimN`!).
+fn is_bool_cmp_name(name: String) → Bool {
+    str_same(name, "leb") || str_same(name, "Nat::leb")
+        || str_same(name, "same") || str_same(name, "Nat::same")
+        || str_same(name, "eq_bit") || str_same(name, "BitVec::eq_bit")
+        || str_same(name, "unsigned_lt_bit") || str_same(name, "BitVec::unsigned_lt_bit")
+        || str_same(name, "unsigned_le_bit") || str_same(name, "BitVec::unsigned_le_bit")
+        || str_same(name, "signed_lt_bit") || str_same(name, "BitVec::signed_lt_bit")
+        || str_same(name, "signed_le_bit") || str_same(name, "BitVec::signed_le_bit")
+        || str_same(name, "bit_at") || str_same(name, "BitVec::bit_at")
+        || str_same(name, "head_bit") || str_same(name, "BitVec::head_bit")
+}
+
 fn is_bool_cmp_call(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
-        HGlobal(r, _, _) => is_global(r, "Nat::leb").bind(λ b1 => match b1 {
-            True => pure(True),
-            False => is_global(r, "Nat::same").bind(λ b2 => match b2 {
-                True => pure(True),
-                False => is_global(r, "BitVec::eq_bit").bind(λ b3 => match b3 {
-                    True => pure(True),
-                    False => is_global(r, "BitVec::unsigned_lt_bit").bind(λ b4 => match b4 {
-                        True => pure(True),
-                        False => is_global(r, "BitVec::unsigned_le_bit"),
-                    }),
-                }),
-            }),
-        }),
+        HGlobal(_, name, _) => pure(is_bool_cmp_name(name)),
         _ => pure(False),
     })
 }
@@ -380,8 +380,35 @@ fn unless_split(bb: Blackboard, e: Handle, fs: List<Handle>, go: Tac<SolverStep>
     }
 }
 
+fn is_bv_type_name(name: String) → Bool {
+    str_same(name, "BitVec") || str_same(name, "u64") || str_same(name, "u32")
+        || str_same(name, "u16") || str_same(name, "u8")
+}
+
+// Never WHNF a `BitVec` value in `adt_invert`: `BitVec` is a 1-constructor
+// bit-vector wrapper, so `whnf` bit-blasts `tag & 0xff` / `a + b` / `set_ctrl_byte`
+// into a giant 64-bit unary `elimN` constructor term `BitVec(bits_vec)`.
+fn is_bv_value_handle(h: Handle) → Tac<Bool> {
+    infer(Hd(h)).bind(λ ic => match ic {
+        Refused(_) => pure(False),
+        Accepted(ty) => view(ty).bind(λ tv => match tv {
+            HGlobal(_, name, _) => pure(is_bv_type_name(name)),
+            _ => pure(False),
+        }),
+    })
+}
+
+fn whnf_pair_non_bv(l, r: Handle) → Tac<Pair<Handle, Handle>> {
+    is_bv_value_handle(l).bind(λ is_bv => match is_bv {
+        True => pure(Pair(l, r)),
+        False => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr => pure(Pair(wl, wr)))),
+    })
+}
+
 fn check_eq_hyp(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle, h: LocalInfo, l, r: Handle) → Tac<SolverStep> {
-    whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+    is_bv_value_handle(l).bind(λ is_bv => match is_bv {
+        True => pure(SUnchanged),
+        False => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
     view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
         HCtor(ty1, c1, _, fs1) => match vr {
             HCtor(ty2, c2, _, _) => match ty1.id.same(ty2.id) {
@@ -418,7 +445,8 @@ fn check_eq_hyp(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle, h: 
                 None => pure(SUnchanged),
             }),
         },
-    }))))
+    })))),
+    })
 }
 
 fn close_by_false_elim(h: LocalInfo, target: Handle, fallback: Tac<SolverStep>) → Tac<SolverStep> {
@@ -448,7 +476,9 @@ fn scan_fast(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<Solver
                 True => close_by_false_elim(h, target, scan_fast(bb, target, rest)),
                 False => check_empty_hyp(h, wt, target, scan_fast(bb, target, rest)),
             },
-            HEq(l, r) => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+            HEq(l, r) => is_bv_value_handle(l).bind(λ is_bv => match is_bv {
+                True => scan_fast(bb, target, rest),
+                False => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
                 view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
                     HCtor(ty1, c1, _, fs1) => match vr {
                         HCtor(ty2, c2, _, _) => match ty1.id.same(ty2.id) {
@@ -474,6 +504,7 @@ fn scan_fast(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<Solver
                     },
                     _ => scan_fast(bb, target, rest),
                 })))),
+            }),
             _ => check_empty_hyp(h, wt, target, scan_fast(bb, target, rest)),
         })),
     }
@@ -655,14 +686,16 @@ fn field_subst(bb: Blackboard, target: Handle, of: Handle, from, to, eq_proof: E
 // constructor value (`x = Ctor(...)` or `Ctor(...) = x`) OR identifies two
 // distinct locals (`x = y`) where one appears in `target`.
 fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) → Tac<SolverStep> {
-    whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+    whnf_pair_non_bv(l, r).bind(λ wp => {
+    let wl = wp.fst;
+    let wr = wp.snd;
     view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
         HLocal(x, Nil) => match vr {
             HCtor(_, _, _, _) => match bb_nat_in(bb.injected, x.id) {
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wr).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wr, r).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(wr), eq_proof, True, "substitute constructor equality")),
                     }),
@@ -698,7 +731,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wl).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wl, l).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(wl), eq_proof, False, "substitute constructor equality")),
                     }),
@@ -720,7 +753,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
             },
             _ => pure(SUnchanged),
         },
-    }))))
+    }))})
 }
 
 // Scan `bb.hints` for any injected constructor/variable equality ready to

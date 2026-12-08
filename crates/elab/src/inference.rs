@@ -1923,6 +1923,49 @@ impl Inference<'_> {
                     rhs,
                     proof: proof_rc,
                 };
+                // Review-mode probe for non-dependent `j` in inference position
+                // (e.g. argument of `trans`/`cong_fn` or unannotated `let` RHS):
+                // try `rewrite(pₙ, …, p₁, in := tail)` and require the inferred
+                // type to convert to `result` and kernel-check at `result`.
+                if self.policy.review_lints
+                    && !self.in_generated()
+                    && !self.attempt.motive_redundancy_probe.get()
+                    && !self.shadowed(cx, "rewrite")
+                    && !self.attempt.j_rewrite_checked.borrow().contains(&e.span)
+                    && let Some(chain) = crate::lint::peel_non_dependent_j_chain(e)
+                {
+                    self.attempt.j_rewrite_checked.borrow_mut().push(e.span);
+                    for depth in (1..=chain.len()).rev() {
+                        let proofs: Vec<&Expr> = chain[..depth].iter().map(|s| s.0).collect();
+                        let tail = chain[depth - 1].2;
+                        let candidate = crate::lint::build_j_rewrite_in_candidate(e.span, &proofs, tail);
+                        let ok = self.probe(|| {
+                            self.attempt.motive_redundancy_probe.set(true);
+                            let Ok((cand_t, cand_ty, cand_lvl)) = self.elab_infer(cx, &candidate) else {
+                                return false;
+                            };
+                            cand_lvl == mlvl
+                                && self.conv_types(cx, &cand_ty, &result, &mlvl)
+                                && self
+                                    .kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &cand_t, &result, &mlvl)
+                                    .is_ok()
+                        });
+                        if ok {
+                            let plan = crate::lint::JRewritePlan { depth, use_in: true };
+                            self.pass.j_rewrite_plans.borrow_mut().push((e.span, plan));
+                            NameLookup(self).emit_lint_with_fix(
+                                crate::Lint::JRewrite,
+                                "this non-dependent `j` transport can be written with `rewrite(…, in := …)` without spelling a motive",
+                                e.span,
+                                Some(crate::LintFix {
+                                    span: e.span,
+                                    replacement: String::new(),
+                                }),
+                            );
+                            break;
+                        }
+                    }
+                }
                 Ok((t, result, mlvl))
             }
             // Rule 2 again, in inference position: a bound `refl` is the

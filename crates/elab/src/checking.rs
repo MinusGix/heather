@@ -643,64 +643,74 @@ impl Checking<'_> {
                 );
             }
         }
-        // Review-mode probe for non-dependent `j(proof, λ x _ => P, case)` → `rewrite(…, case)`.
+        // Review-mode probe for non-dependent `j` (single or nested chain):
+        // prefers checking-position `rewrite(eq₁, …, tail)` and falls back to
+        // hypothesis-transport `rewrite(pₙ, …, p₁, in := tail)` when the goal
+        // hides the rewritten term behind a defined proposition (`SlotFull`, …).
         if self.policy.review_lints
             && !self.in_generated()
             && !self.attempt.motive_redundancy_probe.get()
             && !self.shadowed(cx, "rewrite")
-            && let ExprKind::J { proof, motive, case } = &e.kind
-            && let ExprKind::Lam { binders, body } = &motive.kind
-            && binders.len() == 2
-            && (binders[1].name == "_" || !crate::lint::mentions_binder(body, &binders[1].name))
+            && !self.attempt.j_rewrite_checked.borrow().contains(&e.span)
+            && let Some(chain) = crate::lint::peel_non_dependent_j_chain(e)
         {
+            // Mark `e.span` so falling through to `elab_infer` will not
+            // re-probe the same outer `j`.
+            self.attempt.j_rewrite_checked.borrow_mut().push(e.span);
             let sym_local = cx.names.iter_inner().any(|n| n == "sym")
                 || cx.aliases.iter_inner().any(|a| a.name == "sym");
-            let unwrapped_sym = match &proof.kind {
-                ExprKind::App { head, args, named, explicit: false, .. }
-                    if named.is_empty()
-                        && args.len() == 1
-                        && matches!(&head.kind, ExprKind::Var(n) if n == "sym")
-                        && !sym_local =>
+            let try_check = |candidate: &Expr| {
+                self.probe(|| {
+                    self.attempt.motive_redundancy_probe.set(true);
+                    self.elab_check_skel_slots(cx, candidate, expected, lvl, hint, skel, capture_slots)
+                        .is_ok_and(|term| {
+                            self.kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &term, expected, lvl)
+                                .is_ok()
+                        })
+                })
+            };
+            let mut chosen: Option<crate::lint::JRewritePlan> = None;
+            // 1. Prefer goal-form `rewrite(eq₁, …, tail)` (longest chain first).
+            for depth in (1..=chain.len()).rev() {
+                let proofs: Vec<&Expr> = chain[..depth].iter().map(|s| s.0).collect();
+                let tail = chain[depth - 1].2;
+                if let Some(candidate) =
+                    crate::lint::build_j_rewrite_goal_candidate(e.span, &proofs, tail, sym_local)
+                    && try_check(&candidate)
                 {
-                    Some(args[0].clone())
+                    chosen = Some(crate::lint::JRewritePlan { depth, use_in: false });
+                    break;
                 }
-                _ => None,
-            };
-            let eq_arg = match unwrapped_sym {
-                Some(inner) => inner,
-                None => Expr {
-                    kind: ExprKind::App {
-                        head: Box::new(Expr { kind: ExprKind::Var("sym".into()), span: proof.span }),
-                        args: vec![(**proof).clone()],
-                        named: Vec::new(),
-                        explicit: false,
-                        goal_oriented: false,
-                    },
-                    span: proof.span,
-                },
-            };
-            let candidate = Expr {
-                kind: ExprKind::App {
-                    head: Box::new(Expr { kind: ExprKind::Var("rewrite".into()), span: e.span }),
-                    args: vec![eq_arg, (**case).clone()],
-                    named: Vec::new(),
-                    explicit: false,
-                    goal_oriented: false,
-                },
-                span: e.span,
-            };
-            let ok = self.probe(|| {
-                self.attempt.motive_redundancy_probe.set(true);
-                self.elab_check_skel_slots(cx, &candidate, expected, lvl, hint, skel, capture_slots)
-                    .is_ok_and(|term| {
-                        self.kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &term, expected, lvl)
-                            .is_ok()
-                    })
-            });
-            if ok {
+            }
+            // 2. Fallback: hypothesis-form `rewrite(pₙ, …, p₁, in := tail)`.
+            if chosen.is_none() {
+                for depth in (1..=chain.len()).rev() {
+                    let proofs: Vec<&Expr> = chain[..depth].iter().map(|s| s.0).collect();
+                    let tail = chain[depth - 1].2;
+                    let candidate = crate::lint::build_j_rewrite_in_candidate(e.span, &proofs, tail);
+                    if try_check(&candidate) {
+                        chosen = Some(crate::lint::JRewritePlan { depth, use_in: true });
+                        break;
+                    }
+                }
+            }
+            if let Some(plan) = chosen {
+                // Suppress duplicate probes/warnings on inner `j` layers owned by this chain.
+                {
+                    let mut checked = self.attempt.j_rewrite_checked.borrow_mut();
+                    for step in &chain[1..plan.depth] {
+                        checked.push(step.1);
+                    }
+                }
+                self.pass.j_rewrite_plans.borrow_mut().push((e.span, plan));
+                let msg = if plan.use_in {
+                    "this non-dependent `j` transport can be written with `rewrite(…, in := …)` without spelling a motive"
+                } else {
+                    "this non-dependent `j` transport can be written with `rewrite(…, …)` without spelling a motive"
+                };
                 NameLookup(self).emit_lint_with_fix(
                     Lint::JRewrite,
-                    "this non-dependent `j` transport can be written with `rewrite(…, …)` without spelling a motive",
+                    msg,
                     e.span,
                     Some(LintFix {
                         span: e.span,

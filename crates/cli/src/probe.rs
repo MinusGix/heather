@@ -38,14 +38,14 @@ use heather_elab::ElabError;
 use heather_elab::gate::{Except, KernelGate};
 use heather_elab::{Elaborator, ProbeLimits};
 use heather_syntax::{
-    Block, Decl, DeclKind, Expr, ExprKind, Item, Span, Stmt, Ty, TyKind,
+    Block, Decl, DeclKind, Expr, ExprKind, InstanceBody, Item, Span, Stmt, Ty, TyKind,
     CASES_HYPOTHESIS, INDUCT_CASES, INVERT_HYPOTHESIS, RECORD_REST, SUFFICES,
 };
 
 use crate::color;
 
 const DEFAULT_MIN_LINES: usize = 4;
-const DEFAULT_MAX_DEPTH: usize = 1;
+const DEFAULT_MAX_DEPTH: usize = 2;
 const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 const DEFAULT_MAX_REQUESTS: usize = 5_000;
 const DEFAULT_MAX_SLOWDOWN: f64 = 5.0;
@@ -423,12 +423,29 @@ fn is_obvious_data_ty(ty: &Ty) -> bool {
 enum TargetPath {
     /// Replace the entire theorem body `{ ... }` with `{ <tactic> }`.
     WholeBody,
-    /// Replace the RHS of statement `stmt_idx` inside the top-level block (after peeling `peel_lams` lambdas).
-    TopLetRhs { stmt_idx: usize, peel_lams: usize },
-    /// Replace the RHS of `on` discharge `on_idx` inside the top-level block.
-    TopOnExpr { on_idx: usize, peel_lams: usize },
+    /// Replace a sub-expression inside the RHS of statement `stmt_idx` in the top-level block.
+    TopLetRhs { stmt_idx: usize, steps: Vec<ResultStep> },
+    /// Replace a sub-expression inside `on` discharge `on_idx` in the top-level block.
+    TopOnExpr { on_idx: usize, steps: Vec<ResultStep> },
     /// Replace a sub-expression inside `body.result` along a deterministic path.
     InResult(Vec<ResultStep>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TargetRoot {
+    Result,
+    TopLet(usize),
+    TopOn(usize),
+}
+
+impl TargetRoot {
+    fn into_path(self, steps: Vec<ResultStep>) -> TargetPath {
+        match self {
+            Self::Result => TargetPath::InResult(steps),
+            Self::TopLet(stmt_idx) => TargetPath::TopLetRhs { stmt_idx, steps },
+            Self::TopOn(on_idx) => TargetPath::TopOnExpr { on_idx, steps },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -509,10 +526,43 @@ fn peel_lams_ref<'a>(mut expr: &'a Expr) -> (&'a Expr, usize) {
     (expr, n)
 }
 
-fn peel_lams_mut<'a>(mut expr: &'a mut Expr, n: usize) -> Option<&'a mut Expr> {
-    for _ in 0..n {
-        match &mut expr.kind {
-            ExprKind::Lam { body, .. } => expr = body,
+fn get_result_expr<'a>(mut expr: &'a Expr, steps: &[ResultStep]) -> Option<&'a Expr> {
+    for step in steps {
+        match (step, &expr.kind) {
+            (ResultStep::LamBody, ExprKind::Lam { body, .. }) => expr = body,
+            (ResultStep::BlockResult, ExprKind::Block(b)) => expr = &b.result,
+            (ResultStep::BlockLetRhs(idx), ExprKind::Block(b)) => match b.stmts.get(*idx)? {
+                Stmt::Let { expr: rhs, .. } => expr = rhs,
+                _ => return None,
+            },
+            (ResultStep::BlockOnExpr(idx), ExprKind::Block(b)) => {
+                expr = &b.ons.get(*idx)?.expr;
+            }
+            (ResultStep::MatchArm(idx), ExprKind::Match { arms, .. }) => {
+                expr = &arms.get(*idx)?.body;
+            }
+            (ResultStep::InductCaseArm(idx), ExprKind::App { args, .. }) => {
+                let m = args.first()?;
+                match &m.kind {
+                    ExprKind::Match { arms, .. } => expr = &arms.get(*idx)?.body,
+                    _ => return None,
+                }
+            }
+            (ResultStep::RecordLitField(idx), ExprKind::RecordLit { fields, .. }) => {
+                expr = &fields.get(*idx)?.expr;
+            }
+            (ResultStep::RecordUpdateField(idx), ExprKind::RecordUpdate { fields, .. }) => {
+                expr = &fields.get(*idx)?.expr;
+            }
+            (ResultStep::NamedArg(idx), ExprKind::App { named, .. }) => {
+                expr = &named.get(*idx)?.expr;
+            }
+            (ResultStep::PosArg(idx), ExprKind::App { args, .. }) => {
+                expr = args.get(*idx)?;
+            }
+            (ResultStep::WrapperCont(arg_idx), ExprKind::App { args, .. }) => {
+                expr = args.get(*arg_idx)?;
+            }
             _ => return None,
         }
     }
@@ -576,27 +626,27 @@ fn build_probed_decl(orig: &Decl, target: &ProbeTarget, tactic: &TacticSpec) -> 
             };
             Some(decl)
         }
-        TargetPath::TopLetRhs { stmt_idx, peel_lams } => {
+        TargetPath::TopLetRhs { stmt_idx, steps } => {
             // Truncate everything AFTER `stmt_idx` so probing a typed `let h: T = ...;`
-            // never re-runs downstream `by cs_grind()` / body checks! Keeping
-            // `stmts[0..=stmt_idx]` with `result = 0 = 0` and body `refl` preserves
-            // every earlier local in scope (even if `T` mentions an earlier `let`).
+            // (or any sub-block inside it) never re-runs downstream `by cs_grind()` /
+            // body checks! Keeping `stmts[0..=stmt_idx]` with `result = 0 = 0` and
+            // body `refl` preserves every earlier local in scope.
             let stmt_idx = *stmt_idx;
             if stmt_idx >= decl.body.stmts.len() {
                 return None;
             }
             decl.body.stmts.truncate(stmt_idx + 1);
             let Stmt::Let { expr, .. } = decl.body.stmts.get_mut(stmt_idx)? else { return None };
-            *peel_lams_mut(expr, *peel_lams)? = rep;
+            *apply_result_steps(expr, steps)? = rep;
             let zero = Expr { kind: ExprKind::Num(heather_syntax::Numeral::from(0u64)), span: target.span };
             decl.result = Ty { kind: TyKind::Eq(Box::new(zero.clone()), Box::new(zero)), span: target.span };
             decl.body.result = Box::new(Expr { kind: ExprKind::Refl, span: target.span });
             decl.body.ons.clear();
             Some(decl)
         }
-        TargetPath::TopOnExpr { on_idx, peel_lams } => {
+        TargetPath::TopOnExpr { on_idx, steps } => {
             let on = decl.body.ons.get_mut(*on_idx)?;
-            *peel_lams_mut(&mut on.expr, *peel_lams)? = rep;
+            *apply_result_steps(&mut on.expr, steps)? = rep;
             Some(decl)
         }
         TargetPath::InResult(steps) => {
@@ -606,65 +656,160 @@ fn build_probed_decl(orig: &Decl, target: &ProbeTarget, tactic: &TacticSpec) -> 
     }
 }
 
+/// Extract direct proof-typed child sub-targets of `parent` inside `decl`.
+/// Only returns targets whose byte span is strictly smaller than `parent.span`
+/// so recursive descent is guaranteed to shrink and terminate.
+fn extract_children(
+    decl: &Decl,
+    parent: &ProbeTarget,
+    src: &str,
+    min_lines: usize,
+) -> Vec<ProbeTarget> {
+    let mut out = Vec::new();
+    match &parent.path {
+        TargetPath::WholeBody => {
+            // 1. Typed `let` / `have` statements in the top-level block.
+            for (idx, stmt) in decl.body.stmts.iter().enumerate() {
+                if let Stmt::Let { name, ty: Some(ty), expr, .. } = stmt {
+                    if is_obvious_data_ty(ty) {
+                        continue;
+                    }
+                    let (inner, peel_lams) = peel_lams_ref(expr);
+                    let lines = span_lines(src, inner.span);
+                    if lines >= min_lines {
+                        out.push(ProbeTarget {
+                            label: format!("let {name}"),
+                            path: TargetPath::TopLetRhs {
+                                stmt_idx: idx,
+                                steps: vec![ResultStep::LamBody; peel_lams],
+                            },
+                            span: inner.span,
+                            wrap_braces: false,
+                            lines,
+                            goal_head: ty_goal_head(ty),
+                        });
+                    }
+                }
+            }
+            // 2. `on` goal-discharge statements in the top-level block.
+            for (idx, on) in decl.body.ons.iter().enumerate() {
+                let (inner, peel_lams) = peel_lams_ref(&on.expr);
+                let lines = span_lines(src, inner.span);
+                if lines >= min_lines {
+                    let (label, gh) = match &on.target {
+                        heather_syntax::OnTarget::Name(n) => (format!("on ?{n}"), parent.goal_head.clone()),
+                        heather_syntax::OnTarget::Stmt(ty) => ("on stmt".to_string(), ty_goal_head(ty)),
+                        heather_syntax::OnTarget::Ctor { ctor, .. } => (format!("on {ctor}"), parent.goal_head.clone()),
+                    };
+                    out.push(ProbeTarget {
+                        label,
+                        path: TargetPath::TopOnExpr {
+                            on_idx: idx,
+                            steps: vec![ResultStep::LamBody; peel_lams],
+                        },
+                        span: inner.span,
+                        wrap_braces: false,
+                        lines,
+                        goal_head: gh,
+                    });
+                }
+            }
+            // 3. Descend into `decl.body.result`.
+            let mut prefix = Vec::new();
+            collect_expr_children(
+                &decl.body.result,
+                TargetRoot::Result,
+                &mut prefix,
+                src,
+                min_lines,
+                &parent.goal_head,
+                &mut out,
+            );
+        }
+        TargetPath::TopLetRhs { stmt_idx, steps } => {
+            if let Some(Stmt::Let { expr, .. }) = decl.body.stmts.get(*stmt_idx)
+                && let Some(cur) = get_result_expr(expr, steps)
+            {
+                let mut prefix = steps.clone();
+                collect_expr_children(
+                    cur,
+                    TargetRoot::TopLet(*stmt_idx),
+                    &mut prefix,
+                    src,
+                    min_lines,
+                    &parent.goal_head,
+                    &mut out,
+                );
+            }
+        }
+        TargetPath::TopOnExpr { on_idx, steps } => {
+            if let Some(on) = decl.body.ons.get(*on_idx)
+                && let Some(cur) = get_result_expr(&on.expr, steps)
+            {
+                let mut prefix = steps.clone();
+                collect_expr_children(
+                    cur,
+                    TargetRoot::TopOn(*on_idx),
+                    &mut prefix,
+                    src,
+                    min_lines,
+                    &parent.goal_head,
+                    &mut out,
+                );
+            }
+        }
+        TargetPath::InResult(steps) => {
+            if let Some(cur) = get_result_expr(&decl.body.result, steps) {
+                let mut prefix = steps.clone();
+                collect_expr_children(
+                    cur,
+                    TargetRoot::Result,
+                    &mut prefix,
+                    src,
+                    min_lines,
+                    &parent.goal_head,
+                    &mut out,
+                );
+            }
+        }
+    }
+    // Enforce strict span containment so we never re-probe the exact same node.
+    out.retain(|t| {
+        t.span != parent.span
+            && t.span.start >= parent.span.start
+            && t.span.end <= parent.span.end
+    });
+    if parent.label != "whole" {
+        for child in &mut out {
+            child.label = format!("{} > {}", parent.label, child.label);
+        }
+    }
+    out
+}
+
 /// Extract one level of proof-typed sub-block targets from a theorem body
 /// when the whole theorem did not close.
+#[cfg(test)]
 fn extract_sub_targets(
     decl: &Decl,
     src: &str,
     min_lines: usize,
     decl_goal_head: &str,
 ) -> Vec<ProbeTarget> {
-    let mut out = Vec::new();
-    // 1. Typed `let` / `have` statements in the top-level block.
-    for (idx, stmt) in decl.body.stmts.iter().enumerate() {
-        if let Stmt::Let { name, ty: Some(ty), expr, .. } = stmt {
-            if is_obvious_data_ty(ty) {
-                continue;
-            }
-            let (inner, peel_lams) = peel_lams_ref(expr);
-            let lines = span_lines(src, inner.span);
-            if lines >= min_lines {
-                out.push(ProbeTarget {
-                    label: format!("let {name}"),
-                    path: TargetPath::TopLetRhs { stmt_idx: idx, peel_lams },
-                    span: inner.span,
-                    wrap_braces: false,
-                    lines,
-                    goal_head: ty_goal_head(ty),
-                });
-            }
-        }
-    }
-    // 2. `on` goal-discharge statements in the top-level block.
-    for (idx, on) in decl.body.ons.iter().enumerate() {
-        let (inner, peel_lams) = peel_lams_ref(&on.expr);
-        let lines = span_lines(src, inner.span);
-        if lines >= min_lines {
-            let (label, gh) = match &on.target {
-                heather_syntax::OnTarget::Name(n) => (format!("on ?{n}"), decl_goal_head.to_string()),
-                heather_syntax::OnTarget::Stmt(ty) => ("on stmt".to_string(), ty_goal_head(ty)),
-                heather_syntax::OnTarget::Ctor { ctor, .. } => (format!("on {ctor}"), decl_goal_head.to_string()),
-            };
-            out.push(ProbeTarget {
-                label,
-                path: TargetPath::TopOnExpr { on_idx: idx, peel_lams },
-                span: inner.span,
-                wrap_braces: false,
-                lines,
-                goal_head: gh,
-            });
-        }
-    }
-    // 3. Descend into `decl.body.result` (peeling outer `λ`, wrappers, blocks).
-    let mut prefix = Vec::new();
-    collect_result_children(&decl.body.result, &mut prefix, src, min_lines, decl_goal_head, &mut out);
-    // Avoid duplicating a sub-target that covers the exact same span as the whole body.
-    out.retain(|t| t.span != decl.body.span);
-    out
+    let whole = ProbeTarget {
+        label: "whole".into(),
+        path: TargetPath::WholeBody,
+        span: decl.body.span,
+        wrap_braces: true,
+        lines: span_lines(src, decl.body.span),
+        goal_head: decl_goal_head.to_string(),
+    };
+    extract_children(decl, &whole, src, min_lines)
 }
 
-fn collect_result_children(
+fn collect_expr_children(
     mut expr: &Expr,
+    root: TargetRoot,
     prefix: &mut Vec<ResultStep>,
     src: &str,
     min_lines: usize,
@@ -710,7 +855,7 @@ fn collect_result_children(
         if lines >= min_lines {
             out.push(ProbeTarget {
                 label,
-                path: TargetPath::InResult(path),
+                path: root.into_path(path),
                 span: inner.span,
                 wrap_braces: false,
                 lines,
@@ -766,7 +911,7 @@ fn collect_result_children(
             if lines >= min_lines {
                 out.push(ProbeTarget {
                     label: "result".into(),
-                    path: TargetPath::InResult(prefix.clone()),
+                    path: root.into_path(prefix.clone()),
                     span: expr.span,
                     wrap_braces: false,
                     lines,
@@ -819,7 +964,7 @@ fn collect_result_children(
             if lines >= min_lines {
                 out.push(ProbeTarget {
                     label: "result".into(),
-                    path: TargetPath::InResult(prefix.clone()),
+                    path: root.into_path(prefix.clone()),
                     span: expr.span,
                     wrap_braces: false,
                     lines,
@@ -1393,19 +1538,34 @@ fn probe_file(path: &Path, opts: &ProbeOpts) -> Result<FileSummary, String> {
         .map_err(|e| format!("failed to parse/enter `{}`: {}", root.name, e.render(&root.src)))?;
     drop(previous_delta);
 
-    // Collect the names and last index of candidate theorems so `Except` forces
-    // them through the real kernel during baseline timing and we stop walking
-    // immediately after the last candidate.
+    // Collect the names and last index of candidate theorems (both top-level
+    // and inside `instance` blocks) so `Except` forces them through the real
+    // kernel during baseline timing and we stop walking after the last candidate.
     let mut probed_names = BTreeSet::new();
     let mut last_candidate_idx: Option<usize> = None;
     let mut total_theorems_in_file = 0usize;
     for (idx, item) in pm.file.items.iter().enumerate() {
-        if let Item::Decl(d) = item && d.kind == DeclKind::Theorem && !d.is_meta {
-            total_theorems_in_file += 1;
-            if is_candidate_theorem(d, &pm, idx, &root.src, opts) {
-                probed_names.insert(d.name.clone());
-                last_candidate_idx = Some(idx);
+        match item {
+            Item::Decl(d) if d.kind == DeclKind::Theorem && !d.is_meta => {
+                total_theorems_in_file += 1;
+                if is_candidate_theorem(d, &pm, idx, &root.src, opts) {
+                    probed_names.insert(d.name.clone());
+                    last_candidate_idx = Some(idx);
+                }
             }
+            Item::Instance(inst) => {
+                if let InstanceBody::Block(members) = &inst.body {
+                    for m in members {
+                        if m.kind == DeclKind::Theorem && !m.is_meta {
+                            total_theorems_in_file += 1;
+                            if is_candidate_instance_member_prescan(m, &root.src, opts) {
+                                last_candidate_idx = Some(idx);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     if let Some(store) = &verdicts {
@@ -1444,188 +1604,150 @@ fn probe_file(path: &Path, opts: &ProbeOpts) -> Result<FileSummary, String> {
 
     let stop_after = last_candidate_idx.map(|i| i + 1).unwrap_or(0);
     for idx in 0..stop_after {
-        let candidate_decl = match &pm.file.items[idx] {
-            Item::Decl(d) if is_candidate_theorem(d, &pm, idx, &root.src, opts) => Some(d.clone()),
-            _ => None,
-        };
+        match &pm.file.items[idx] {
+            Item::Decl(d) if is_candidate_theorem(d, &pm, idx, &root.src, opts) => {
+                let decl = d.clone();
+                summary.theorems_probed += 1;
+                let decl_goal_head = ty_goal_head(&decl.result);
+                let body_lines = span_lines(&root.src, decl.body.span);
+                let decl_line = line_of(&root.src, decl.span.start);
 
-        let Some(decl) = candidate_decl else {
-            let (res, _, replayed) = elab.probe_commit_item(&pm, idx, true);
-            if replayed {
-                summary.replayed_items += 1;
-            }
-            if res.is_err() {
-                summary.baseline_errors += 1;
-            }
-            continue;
-        };
+                let whole_target = ProbeTarget {
+                    label: "whole".into(),
+                    path: TargetPath::WholeBody,
+                    span: decl.body.span,
+                    wrap_braces: true,
+                    lines: body_lines,
+                    goal_head: decl_goal_head,
+                };
 
-        summary.theorems_probed += 1;
-        let decl_goal_head = ty_goal_head(&decl.result);
-        let body_lines = span_lines(&root.src, decl.body.span);
-        let decl_line = line_of(&root.src, decl.span.start);
-
-        // Snapshot pre-theorem world by O(1) Rc clone (actually we pass `&elab`
-        // directly to `probe_decl_speculative` BEFORE committing `decl`!).
-        // First time & commit `decl`? Wait: if we probe BEFORE committing `decl`,
-        // we don't even need an extra `SemanticImage` — `&elab` IS the exact
-        // pre-theorem world! Let's measure `old_ms` right after probing `decl`
-        // (and before moving to `idx + 1`), OR measure baseline on a clone?
-        // Measuring baseline when committing `decl` right after probing has the
-        // exact same pre-theorem world AND avoids keeping any extra clone alive!
-        let whole_target = ProbeTarget {
-            label: "whole".into(),
-            path: TargetPath::WholeBody,
-            span: decl.body.span,
-            wrap_braces: true,
-            lines: body_lines,
-            goal_head: decl_goal_head.clone(),
-        };
-
-        if opts.verbose {
-            eprintln!("probing {}:{decl_line} {} ({body_lines} lines)...", summary.file, decl.name);
-        }
-
-        // Run baseline commit AFTER probing so `&elab` is untouched pre-theorem state.
-        // We collect raw probe outcomes first, then attach exact `old_ms` once baseline runs.
-        enum PendingOutcome {
-            Win {
-                target: ProbeTarget,
-                tactic: TacticSpec,
-                new_ms: f64,
-                requests: usize,
-            },
-            Fail {
-                target: ProbeTarget,
-                attempts: Vec<RungAttempt>,
-            },
-        }
-
-        let mut pending_outcomes: Vec<PendingOutcome> = Vec::new();
-        let (whole_win, whole_attempts) =
-            run_ladder(&elab, &decl, &whole_target, &active_ladder, &root.src, limits, &mut summary.probes_run);
-
-        if let Some((tactic, new_ms, requests)) = whole_win {
-            pending_outcomes.push(PendingOutcome::Win {
-                target: whole_target,
-                tactic,
-                new_ms,
-                requests,
-            });
-        } else {
-            // Whole theorem failed: record failure or descend one level if sub-targets exist.
-            let sub_targets = if opts.max_depth >= 1 {
-                extract_sub_targets(&decl, &root.src, opts.min_lines, &decl_goal_head)
-            } else {
-                Vec::new()
-            };
-
-            if sub_targets.is_empty() {
-                if !whole_attempts.is_empty() {
-                    pending_outcomes.push(PendingOutcome::Fail {
-                        target: whole_target,
-                        attempts: whole_attempts,
-                    });
+                if opts.verbose {
+                    eprintln!("probing {}:{decl_line} {} ({body_lines} lines)...", summary.file, decl.name);
                 }
-            } else {
-                // Also record whole-theorem perf bugs (if any) so we never lose a top-level timeout.
-                let whole_had_perf_bug = whole_attempts.iter().any(|a| {
-                    classify_attempt(a).0 == FailureCategory::PerfBug
-                });
-                if whole_had_perf_bug {
-                    pending_outcomes.push(PendingOutcome::Fail {
-                        target: whole_target,
-                        attempts: whole_attempts,
-                    });
+
+                let mut pending_outcomes: Vec<PendingOutcome> = Vec::new();
+                probe_node(
+                    &|probed_decl, lim| elab.probe_decl_speculative(probed_decl, lim),
+                    &decl,
+                    whole_target,
+                    0,
+                    &active_ladder,
+                    &root.src,
+                    opts,
+                    limits,
+                    &mut summary.probes_run,
+                    &mut pending_outcomes,
+                );
+
+                // Only pay for baseline re-elaboration (`old_ms`) when at least one probe
+                // won; when all probes failed, slice-replay the original theorem in <1ms!
+                let has_win = pending_outcomes.iter().any(|o| matches!(o, PendingOutcome::Win { .. }));
+                let (base_res, base_elapsed, base_replayed) = elab.probe_commit_item(&pm, idx, !has_win);
+                if base_replayed {
+                    summary.replayed_items += 1;
                 }
-                for sub in sub_targets {
-                    let (sub_win, sub_attempts) =
-                        run_ladder(&elab, &decl, &sub, &active_ladder, &root.src, limits, &mut summary.probes_run);
-                    if let Some((tactic, new_ms, requests)) = sub_win {
-                        pending_outcomes.push(PendingOutcome::Win {
-                            target: sub,
-                            tactic,
-                            new_ms,
-                            requests,
-                        });
-                    } else if !sub_attempts.is_empty() {
-                        pending_outcomes.push(PendingOutcome::Fail {
-                            target: sub,
-                            attempts: sub_attempts,
-                        });
+                let old_ms = base_elapsed.as_secs_f64() * 1e3;
+                if base_res.is_err() {
+                    summary.baseline_errors += 1;
+                }
+
+                record_outcomes(
+                    &mut summary,
+                    &file_display,
+                    &decl.name,
+                    &root.src,
+                    file_has_cs_grind,
+                    opts,
+                    old_ms,
+                    pending_outcomes,
+                );
+            }
+            Item::Instance(inst)
+                if matches!(
+                    &inst.body,
+                    InstanceBody::Block(members)
+                        if members.iter().any(|m| is_candidate_instance_member_prescan(m, &root.src, opts))
+                ) =>
+            {
+                let InstanceBody::Block(members) = &inst.body else { unreachable!() };
+                if let Ok(mut inst_block) = elab.begin_probe_instance_block(inst) {
+                    let prefix = inst_block.prefix().to_string();
+                    for member in members {
+                        let full_name = format!("{prefix}::{}", member.name);
+                        if !is_candidate_instance_member(member, &full_name, &root.src, opts) {
+                            let _ = inst_block.commit_member(member);
+                            continue;
+                        }
+                        let expanded = inst_block.expanded_member(member);
+                        summary.theorems_probed += 1;
+                        let decl_goal_head = ty_goal_head(&expanded.result);
+                        let body_lines = span_lines(&root.src, expanded.body.span);
+                        let decl_line = line_of(&root.src, expanded.span.start);
+
+                        let whole_target = ProbeTarget {
+                            label: "whole".into(),
+                            path: TargetPath::WholeBody,
+                            span: expanded.body.span,
+                            wrap_braces: true,
+                            lines: body_lines,
+                            goal_head: decl_goal_head,
+                        };
+
+                        if opts.verbose {
+                            eprintln!("probing {}:{decl_line} {full_name} ({body_lines} lines)...", summary.file);
+                        }
+
+                        let mut pending_outcomes: Vec<PendingOutcome> = Vec::new();
+                        probe_node(
+                            &|probed_decl, lim| inst_block.probe_member_speculative(probed_decl, lim),
+                            &expanded,
+                            whole_target,
+                            0,
+                            &active_ladder,
+                            &root.src,
+                            opts,
+                            limits,
+                            &mut summary.probes_run,
+                            &mut pending_outcomes,
+                        );
+
+                        let (base_res, base_elapsed) = inst_block.commit_member(member);
+                        let old_ms = base_elapsed.as_secs_f64() * 1e3;
+                        if base_res.is_err() {
+                            summary.baseline_errors += 1;
+                        }
+
+                        record_outcomes(
+                            &mut summary,
+                            &file_display,
+                            &full_name,
+                            &root.src,
+                            file_has_cs_grind,
+                            opts,
+                            old_ms,
+                            pending_outcomes,
+                        );
                     }
+                    drop(inst_block);
+                    heather_elab::clear_probe_caches();
+                }
+
+                // Commit (or slice-replay) the whole instance item on the main world.
+                let (res, _, replayed) = elab.probe_commit_item(&pm, idx, true);
+                if replayed {
+                    summary.replayed_items += 1;
+                }
+                if res.is_err() {
+                    summary.baseline_errors += 1;
                 }
             }
-        }
-
-        // Only pay for baseline re-elaboration (`old_ms`) when at least one probe
-        // won; when all probes failed, slice-replay the original theorem in <1ms!
-        let has_win = pending_outcomes.iter().any(|o| matches!(o, PendingOutcome::Win { .. }));
-        let (base_res, base_elapsed, base_replayed) = elab.probe_commit_item(&pm, idx, !has_win);
-        if base_replayed {
-            summary.replayed_items += 1;
-        }
-        let old_ms = base_elapsed.as_secs_f64() * 1e3;
-        if base_res.is_err() {
-            summary.baseline_errors += 1;
-        }
-
-        for outcome in pending_outcomes {
-            match outcome {
-                PendingOutcome::Win { target, tactic, new_ms, requests } => {
-                    let lines_saved = target.lines.saturating_sub(1);
-                    let slowdown_ratio = if old_ms > 0.1 { new_ms / old_ms } else { new_ms };
-                    let slow_regression = new_ms > SLOW_FLOOR_MS && new_ms > old_ms * opts.max_slowdown;
-                    let requires_cs_grind_import =
-                        tactic.required_module == Some("solver_push_inv") && !file_has_cs_grind;
-                    summary.wins.push(WinRecord {
-                        file: file_display.clone(),
-                        decl: decl.name.clone(),
-                        target_label: target.label,
-                        line: line_of(&root.src, target.span.start),
-                        span: target.span,
-                        wrap_braces: target.wrap_braces,
-                        tactic_label: tactic.label,
-                        tactic_expr: tactic.expr_src,
-                        requires_cs_grind_import,
-                        old_lines: target.lines,
-                        lines_saved,
-                        old_ms,
-                        new_ms,
-                        requests,
-                        slow_regression,
-                        slowdown_ratio,
-                    });
+            _ => {
+                let (res, _, replayed) = elab.probe_commit_item(&pm, idx, true);
+                if replayed {
+                    summary.replayed_items += 1;
                 }
-                PendingOutcome::Fail { target, attempts } => {
-                    if let Some((category, failure_kind, excerpt, primary)) = pick_primary_failure(&attempts) {
-                        let tried_summary = attempts
-                            .iter()
-                            .map(|a| {
-                                if a.requests > 0 {
-                                    format!("{}({:.0}ms,{}r)", a.tactic, a.ms, a.requests)
-                                } else {
-                                    format!("{}({:.0}ms)", a.tactic, a.ms)
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        summary.failures.push(FailureRecord {
-                            file: file_display.clone(),
-                            decl: decl.name.clone(),
-                            target_label: target.label,
-                            line: line_of(&root.src, target.span.start),
-                            lines_blocked: target.lines,
-                            goal_head: target.goal_head,
-                            category,
-                            failure_kind,
-                            tactic: primary.tactic.clone(),
-                            ms: primary.ms,
-                            requests: primary.requests,
-                            excerpt,
-                            tried_summary,
-                        });
-                    }
+                if res.is_err() {
+                    summary.baseline_errors += 1;
                 }
             }
         }
@@ -1648,16 +1770,23 @@ fn probe_file(path: &Path, opts: &ProbeOpts) -> Result<FileSummary, String> {
                     && w.new_ms <= opts.apply_max_ms as f64
             })
             .collect();
-        // Sort by span start descending and filter out any overlapping spans.
-        safe_wins.sort_by(|a, b| b.span.start.cmp(&a.span.start));
+        // Prefer outermost (larger) spans first when filtering overlaps, then
+        // apply disjoint edits in reverse byte order so earlier offsets stay valid.
+        safe_wins.sort_by(|a, b| {
+            a.span
+                .start
+                .cmp(&b.span.start)
+                .then_with(|| b.span.end.cmp(&a.span.end))
+        });
         let mut non_overlapping: Vec<&WinRecord> = Vec::new();
-        let mut last_start = usize::MAX;
+        let mut prev_end = 0usize;
         for w in safe_wins {
-            if w.span.end <= last_start {
-                last_start = w.span.start;
+            if w.span.start >= prev_end {
+                prev_end = w.span.end;
                 non_overlapping.push(w);
             }
         }
+        non_overlapping.sort_by(|a, b| b.span.start.cmp(&a.span.start));
         if !non_overlapping.is_empty() {
             let mut updated = root.src.clone();
             let mut needs_cs_import = false;
@@ -1700,6 +1829,155 @@ fn probe_file(path: &Path, opts: &ProbeOpts) -> Result<FileSummary, String> {
     Ok(summary)
 }
 
+enum PendingOutcome {
+    Win {
+        target: ProbeTarget,
+        tactic: TacticSpec,
+        new_ms: f64,
+        requests: usize,
+    },
+    Fail {
+        target: ProbeTarget,
+        attempts: Vec<RungAttempt>,
+    },
+}
+
+/// Top-down recursive probe over a theorem body: stops descending into a node's
+/// children the moment a ladder rung closes the node cleanly.
+#[allow(clippy::too_many_arguments)]
+fn probe_node(
+    probe_fn: &dyn Fn(&Decl, ProbeLimits) -> heather_elab::ProbeOutcome,
+    decl: &Decl,
+    target: ProbeTarget,
+    depth: usize,
+    active_ladder: &[&TacticSpec],
+    src: &str,
+    opts: &ProbeOpts,
+    limits: ProbeLimits,
+    probes_run: &mut usize,
+    pending_outcomes: &mut Vec<PendingOutcome>,
+) {
+    let (win, attempts) = run_ladder(probe_fn, decl, &target, active_ladder, src, limits, probes_run);
+    if let Some((tactic, new_ms, requests)) = win {
+        pending_outcomes.push(PendingOutcome::Win {
+            target,
+            tactic,
+            new_ms,
+            requests,
+        });
+        return;
+    }
+
+    let children = if depth < opts.max_depth {
+        extract_children(decl, &target, src, opts.min_lines)
+    } else {
+        Vec::new()
+    };
+
+    if children.is_empty() {
+        if !attempts.is_empty() {
+            pending_outcomes.push(PendingOutcome::Fail { target, attempts });
+        }
+        return;
+    }
+
+    // Preserve any perf bug at this level even when descending so runaway
+    // tactics at an enclosing block are never hidden by leaf failures.
+    let had_perf_bug = attempts
+        .iter()
+        .any(|a| classify_attempt(a).0 == FailureCategory::PerfBug);
+    if had_perf_bug {
+        pending_outcomes.push(PendingOutcome::Fail { target, attempts });
+    }
+
+    for child in children {
+        probe_node(
+            probe_fn,
+            decl,
+            child,
+            depth + 1,
+            active_ladder,
+            src,
+            opts,
+            limits,
+            probes_run,
+            pending_outcomes,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_outcomes(
+    summary: &mut FileSummary,
+    file_display: &str,
+    decl_name: &str,
+    src: &str,
+    file_has_cs_grind: bool,
+    opts: &ProbeOpts,
+    old_ms: f64,
+    pending_outcomes: Vec<PendingOutcome>,
+) {
+    for outcome in pending_outcomes {
+        match outcome {
+            PendingOutcome::Win { target, tactic, new_ms, requests } => {
+                let lines_saved = target.lines.saturating_sub(1);
+                let slowdown_ratio = if old_ms > 0.1 { new_ms / old_ms } else { new_ms };
+                let slow_regression = new_ms > SLOW_FLOOR_MS && new_ms > old_ms * opts.max_slowdown;
+                let requires_cs_grind_import =
+                    tactic.required_module == Some("solver_push_inv") && !file_has_cs_grind;
+                summary.wins.push(WinRecord {
+                    file: file_display.to_string(),
+                    decl: decl_name.to_string(),
+                    target_label: target.label,
+                    line: line_of(src, target.span.start),
+                    span: target.span,
+                    wrap_braces: target.wrap_braces,
+                    tactic_label: tactic.label,
+                    tactic_expr: tactic.expr_src,
+                    requires_cs_grind_import,
+                    old_lines: target.lines,
+                    lines_saved,
+                    old_ms,
+                    new_ms,
+                    requests,
+                    slow_regression,
+                    slowdown_ratio,
+                });
+            }
+            PendingOutcome::Fail { target, attempts } => {
+                if let Some((category, failure_kind, excerpt, primary)) = pick_primary_failure(&attempts) {
+                    let tried_summary = attempts
+                        .iter()
+                        .map(|a| {
+                            if a.requests > 0 {
+                                format!("{}({:.0}ms,{}r)", a.tactic, a.ms, a.requests)
+                            } else {
+                                format!("{}({:.0}ms)", a.tactic, a.ms)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    summary.failures.push(FailureRecord {
+                        file: file_display.to_string(),
+                        decl: decl_name.to_string(),
+                        target_label: target.label,
+                        line: line_of(src, target.span.start),
+                        lines_blocked: target.lines,
+                        goal_head: target.goal_head,
+                        category,
+                        failure_kind,
+                        tactic: primary.tactic.clone(),
+                        ms: primary.ms,
+                        requests: primary.requests,
+                        excerpt,
+                        tried_summary,
+                    });
+                }
+            }
+        }
+    }
+}
+
 fn is_candidate_theorem(
     decl: &Decl,
     pm: &heather_elab::ProbeModule,
@@ -1718,8 +1996,40 @@ fn is_candidate_theorem(
     span_lines(src, decl.body.span) >= opts.min_lines
 }
 
+fn is_candidate_instance_member_prescan(member: &Decl, src: &str, opts: &ProbeOpts) -> bool {
+    if member.kind != DeclKind::Theorem || member.is_meta {
+        return false;
+    }
+    if span_lines(src, member.body.span) < opts.min_lines {
+        return false;
+    }
+    if let Some(only) = &opts.only {
+        let suffix = format!("::{}", member.name);
+        if !only.contains(&member.name) && !only.iter().any(|o| o.ends_with(&suffix)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_candidate_instance_member(member: &Decl, full_name: &str, src: &str, opts: &ProbeOpts) -> bool {
+    if member.kind != DeclKind::Theorem || member.is_meta {
+        return false;
+    }
+    if span_lines(src, member.body.span) < opts.min_lines {
+        return false;
+    }
+    if let Some(only) = &opts.only
+        && !only.contains(&member.name)
+        && !only.contains(full_name)
+    {
+        return false;
+    }
+    true
+}
+
 fn run_ladder(
-    elab: &Elaborator,
+    probe_fn: &dyn Fn(&Decl, ProbeLimits) -> heather_elab::ProbeOutcome,
     decl: &Decl,
     target: &ProbeTarget,
     ladder: &[&TacticSpec],
@@ -1736,7 +2046,7 @@ fn run_ladder(
             continue;
         };
         *probes_run += 1;
-        let outcome = elab.probe_decl_speculative(&probed_decl, limits);
+        let outcome = probe_fn(&probed_decl, limits);
         let ms = outcome.elapsed.as_secs_f64() * 1e3;
         match outcome.result {
             Ok(()) => {

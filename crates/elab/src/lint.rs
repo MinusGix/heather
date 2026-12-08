@@ -128,6 +128,119 @@ impl Lint {
     }
 }
 
+/// Verified rewrite shape for a `Lint::JRewrite` finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JRewritePlan {
+    /// Number of nested non-dependent `j(…)` layers consumed (`>= 1`).
+    pub depth: usize,
+    /// `false` = checking goal form `rewrite(eq₁, …, body)`;
+    /// `true` = hypothesis form `rewrite(pₙ, …, p₁, in := body)`.
+    pub use_in: bool,
+}
+
+fn is_non_dependent_j_motive(motive: &Expr) -> bool {
+    match &motive.kind {
+        ExprKind::Lam { binders, body } if binders.len() == 2 => {
+            binders[1].name == "_" || !mentions_binder(body, &binders[1].name)
+        }
+        ExprKind::Lam { binders, body } if binders.len() == 1 => matches!(
+            &body.kind,
+            ExprKind::Lam { binders: inner, body: inner_body }
+                if inner.len() == 1
+                    && (inner[0].name == "_" || !mentions_binder(inner_body, &inner[0].name))
+        ),
+        _ => false,
+    }
+}
+
+/// Peel a maximal nested chain of non-dependent `j(p₁, λ x₁ _ => P₁, j(p₂, …, tail))`
+/// calls, returning each layer's `(proof, j_span, case_expr)` outermost-first.
+/// Returns `None` if `e` is not a non-dependent `j(…)`.
+pub(crate) fn peel_non_dependent_j_chain(e: &Expr) -> Option<Vec<(&Expr, Span, &Expr)>> {
+    let mut steps = Vec::new();
+    let mut cur = e;
+    while let ExprKind::J { proof, motive, case } = &cur.kind
+        && is_non_dependent_j_motive(motive)
+    {
+        steps.push((proof.as_ref(), cur.span, case.as_ref()));
+        cur = case;
+    }
+    if steps.is_empty() {
+        None
+    } else {
+        Some(steps)
+    }
+}
+
+/// Build the checking-position candidate `rewrite(eq₁, …, eqₙ, tail)` from a
+/// non-dependent `j`-chain, peeling `sym(…)` on each proof argument when `sym`
+/// is not locally shadowed.
+pub(crate) fn build_j_rewrite_goal_candidate(
+    span: Span,
+    proofs: &[&Expr],
+    tail: &Expr,
+    sym_local: bool,
+) -> Option<Expr> {
+    if sym_local {
+        return None;
+    }
+    let mut args = Vec::with_capacity(proofs.len() + 1);
+    for proof in proofs {
+        let eq_arg = match &proof.kind {
+            ExprKind::App { head, args, named, explicit: false, .. }
+                if named.is_empty()
+                    && args.len() == 1
+                    && matches!(&head.kind, ExprKind::Var(n) if n == "sym") =>
+            {
+                args[0].clone()
+            }
+            _ => Expr {
+                kind: ExprKind::App {
+                    head: Box::new(Expr { kind: ExprKind::Var("sym".into()), span: proof.span }),
+                    args: vec![(*proof).clone()],
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span: proof.span,
+            },
+        };
+        args.push(eq_arg);
+    }
+    args.push(tail.clone());
+    Some(Expr {
+        kind: ExprKind::App {
+            head: Box::new(Expr { kind: ExprKind::Var("rewrite".into()), span }),
+            args,
+            named: Vec::new(),
+            explicit: false,
+            goal_oriented: false,
+        },
+        span,
+    })
+}
+
+/// Build the hypothesis-transport candidate `rewrite(pₙ, …, p₁, in := tail)`
+/// from a non-dependent `j`-chain (innermost proof applied first).
+pub(crate) fn build_j_rewrite_in_candidate(span: Span, proofs: &[&Expr], tail: &Expr) -> Expr {
+    let args = proofs.iter().rev().map(|p| (*p).clone()).collect();
+    Expr {
+        kind: ExprKind::App {
+            head: Box::new(Expr { kind: ExprKind::Var("rewrite".into()), span }),
+            args,
+            named: vec![heather_syntax::NamedArg {
+                name: "in".into(),
+                name_span: span,
+                expr: tail.clone(),
+                span: tail.span,
+            }],
+            explicit: false,
+            goal_oriented: false,
+        },
+        span,
+    }
+}
+
 pub(crate) struct Finding {
     pub lint: Lint,
     pub msg: String,
@@ -371,38 +484,88 @@ impl<'a> Source<'a> {
         Some(format!("[{}]", rendered.join(", ")))
     }
 
-    /// Complete a verified `j(proof, λ x _ => P, case)` → `rewrite(…, case)` edit,
-    /// withholding the fix if any comment sits inside the removed motive or gaps.
-    pub fn complete_j_rewrite_fix(&self, item: &Item, target: Span) -> Option<String> {
-        let e = find_expr_in_item(item, target, |x| matches!(x.kind, ExprKind::J { .. }))?;
-        let ExprKind::J { proof, motive, case } = &e.kind else { return None };
-        let slots = self.call_arg_spans(target, target.start + 1, &[proof, motive, case])?;
-        let (proof_slot, case_slot) = (slots[0], slots[2]);
-        if self.has_comment(target.start, proof_slot.start)
-            || self.has_comment(proof_slot.end, case_slot.start)
-            || self.has_comment(case_slot.end, target.end)
-        {
+    /// Spans of the `depth - 1` inner `j(…)` layers owned by a verified
+    /// nested `JRewrite` chain starting at `outer`.
+    pub fn j_chain_inner_spans(&self, item: &Item, outer: Span, depth: usize) -> Vec<Span> {
+        let mut out = Vec::new();
+        if depth <= 1 {
+            return out;
+        }
+        let Some(mut cur) = find_expr_in_item(item, outer, |x| matches!(x.kind, ExprKind::J { .. })) else {
+            return out;
+        };
+        for _ in 1..depth {
+            let ExprKind::J { case, .. } = &cur.kind else { break };
+            if matches!(case.kind, ExprKind::J { .. }) {
+                out.push(case.span);
+                cur = case;
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Complete a verified `j(proof, λ x _ => P, case)` (or nested chain) →
+    /// `rewrite(…, case)` / `rewrite(…, in := case)` edit, withholding the fix
+    /// if any comment sits inside a removed motive or gap.
+    pub fn complete_j_rewrite_fix(&self, item: &Item, target: Span, plan: JRewritePlan) -> Option<String> {
+        if plan.depth == 0 {
             return None;
         }
-        let eq_text = match &proof.kind {
-            ExprKind::App { head, args, named, explicit: false, .. }
-                if named.is_empty()
-                    && args.len() == 1
-                    && matches!(&head.kind, ExprKind::Var(n) if n == "sym") =>
+        let mut cur = find_expr_in_item(item, target, |x| matches!(x.kind, ExprKind::J { .. }))?;
+        let mut eq_texts = Vec::with_capacity(plan.depth);
+        let mut final_case_slot = None;
+        for step in 0..plan.depth {
+            let ExprKind::J { proof, motive, case } = &cur.kind else { return None };
+            let slots = self.call_arg_spans(cur.span, cur.span.start + 1, &[proof, motive, case])?;
+            let (proof_slot, case_slot) = (slots[0], slots[2]);
+            if self.has_comment(cur.span.start, proof_slot.start)
+                || self.has_comment(proof_slot.end, case_slot.start)
+                || self.has_comment(case_slot.end, cur.span.end)
             {
-                let inner_slots = self.call_arg_spans(proof.span, head.span.end, &[&args[0]])?;
-                let inner_slot = inner_slots[0];
-                if self.has_comment(proof.span.start, inner_slot.start)
-                    || self.has_comment(inner_slot.end, proof.span.end)
+                return None;
+            }
+            let eq_text = if plan.use_in {
+                self.slice(proof_slot)?.to_string()
+            } else {
+                match &proof.kind {
+                    ExprKind::App { head, args, named, explicit: false, .. }
+                        if named.is_empty()
+                            && args.len() == 1
+                            && matches!(&head.kind, ExprKind::Var(n) if n == "sym") =>
+                    {
+                        let inner_slots = self.call_arg_spans(proof.span, head.span.end, &[&args[0]])?;
+                        let inner_slot = inner_slots[0];
+                        if self.has_comment(proof.span.start, inner_slot.start)
+                            || self.has_comment(inner_slot.end, proof.span.end)
+                        {
+                            return None;
+                        }
+                        self.slice(inner_slot)?.to_string()
+                    }
+                    _ => format!("sym({})", self.slice(proof_slot)?),
+                }
+            };
+            eq_texts.push(eq_text);
+            if step + 1 < plan.depth {
+                if self.has_comment(case_slot.start, case.span.start)
+                    || self.has_comment(case.span.end, case_slot.end)
                 {
                     return None;
                 }
-                self.slice(inner_slot)?.to_string()
+                cur = case;
+            } else {
+                final_case_slot = Some(case_slot);
             }
-            _ => format!("sym({})", self.slice(proof_slot)?),
-        };
-        let case_text = self.slice(case_slot)?;
-        Some(format!("rewrite({eq_text}, {case_text})"))
+        }
+        let case_text = self.slice(final_case_slot?)?;
+        if plan.use_in {
+            eq_texts.reverse();
+            Some(format!("rewrite({}, in := {case_text})", eq_texts.join(", ")))
+        } else {
+            Some(format!("rewrite({}, {case_text})", eq_texts.join(", ")))
+        }
     }
 
     /// Complete a verified `cong_fn(λ x => C[x], h)` / `T::cong(λ x => C[x], h)` → `cong(h)` edit,

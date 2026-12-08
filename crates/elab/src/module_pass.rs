@@ -789,6 +789,15 @@ impl Elaborator {
     /// inline kernel gate with tight deadline and tactic-request caps, then
     /// immediately drop all per-probe state and clear thread-local caches.
     pub fn probe_decl_speculative(&self, decl: &Decl, limits: ProbeLimits) -> ProbeOutcome {
+        self.probe_decl_speculative_mode(decl, limits, false)
+    }
+
+    fn probe_decl_speculative_mode(
+        &self,
+        decl: &Decl,
+        limits: ProbeLimits,
+        unowned: bool,
+    ) -> ProbeOutcome {
         let reqs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut probe = self.clone();
         probe.policy.gate = None;
@@ -796,6 +805,7 @@ impl Elaborator {
         let _ = probe.pass.module_journal.borrow_mut().take();
         probe.pass.kernel_pool.set_workers(1);
         probe.pass.warnings.borrow_mut().clear();
+        probe.pass.j_rewrite_plans.borrow_mut().clear();
         probe.pass.omega_reports.borrow_mut().clear();
         probe.pass.omega_failure_reports.borrow_mut().clear();
         probe.pass.pending_derived.borrow_mut().clear();
@@ -809,7 +819,11 @@ impl Elaborator {
         let start = std::time::Instant::now();
         let result = {
             let _item = crate::counterexample::CheckedItem::enter(decl);
-            probe.elab_decl(decl)
+            if unowned {
+                DeclarationsMut(&mut probe).elab_decl_unowned(decl)
+            } else {
+                probe.elab_decl(decl)
+            }
         };
         let elapsed = start.elapsed();
         let tactic_requests = reqs.load(std::sync::atomic::Ordering::Relaxed);
@@ -823,5 +837,90 @@ impl Elaborator {
             matches!(e, ElabError::Elab { msg, .. } if msg.contains("requests without finishing"))
         });
         ProbeOutcome { result, elapsed, tactic_requests, timed_out, hit_request_cap }
+    }
+
+    /// Prepare a speculative clone positioned at the start of an
+    /// `InstanceBody::Block`, resolving its canonical namespace prefix so
+    /// `heather probe` can step through and probe `theorem` members inside
+    /// `instance` blocks without duplicating instance-lowering logic.
+    pub fn begin_probe_instance_block(
+        &self,
+        inst: &heather_syntax::InstanceDecl,
+    ) -> R<ProbeInstanceBlock> {
+        let (class, prefix) = crate::traits::Classes(self).instance_block_header(inst)?;
+        let mut elab = self.clone();
+        elab.policy.gate = None;
+        elab.pass.slice_plan = None;
+        let _ = elab.pass.module_journal.borrow_mut().take();
+        elab.pass.kernel_pool.set_workers(1);
+        elab.pass.warnings.borrow_mut().clear();
+        elab.pass.j_rewrite_plans.borrow_mut().clear();
+        elab.pass.omega_reports.borrow_mut().clear();
+        elab.pass.omega_failure_reports.borrow_mut().clear();
+        elab.pass.pending_derived.borrow_mut().clear();
+        elab.memos.omega_memo.borrow_mut().clear();
+        elab.memos.scope_memo.borrow_mut().clear();
+        elab.memos.collection_memo.borrow_mut().clear();
+        elab.scope.instance_scope.clear();
+        Ok(ProbeInstanceBlock {
+            elab,
+            prefix,
+            class,
+            inst: inst.clone(),
+        })
+    }
+}
+
+/// Stepwise speculative probe state for `theorem` members inside an
+/// `InstanceBody::Block`.
+pub struct ProbeInstanceBlock {
+    elab: Elaborator,
+    prefix: String,
+    class: heather_kernel::rc::Rc<crate::traits::ClassInfo>,
+    inst: heather_syntax::InstanceDecl,
+}
+
+impl ProbeInstanceBlock {
+    /// Canonical namespace prefix of the instance (e.g. `Nat::Monoid`).
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    /// Expand a block member into its full `Decl` (carrying the instance's
+    /// type/value/solver parameters and canonical prefix).
+    pub fn expanded_member(&self, member: &Decl) -> Decl {
+        crate::traits::expand_instance_member(&self.inst, &self.class, &self.prefix, member)
+    }
+
+    /// Speculatively probe an already-expanded instance member against the
+    /// current member prefix world (including earlier `instance_scope` members).
+    pub fn probe_member_speculative(&self, probed_decl: &Decl, limits: ProbeLimits) -> ProbeOutcome {
+        self.elab.probe_decl_speculative_mode(probed_decl, limits, true)
+    }
+
+    /// Elaborate and commit one original instance member into the temporary
+    /// instance-block world so subsequent members can reference it by short
+    /// name, returning `(result, elapsed)` for baseline timing.
+    pub fn commit_member(&mut self, member: &Decl) -> (R<()>, std::time::Duration) {
+        let expanded = self.expanded_member(member);
+        self.elab.memos.omega_memo.borrow_mut().clear();
+        self.elab.pass.warnings.borrow_mut().clear();
+        self.elab.pass.j_rewrite_plans.borrow_mut().clear();
+        self.elab.pass.omega_reports.borrow_mut().clear();
+        self.elab.pass.omega_failure_reports.borrow_mut().clear();
+        let start = std::time::Instant::now();
+        let res = DeclarationsMut(&mut self.elab).elab_decl_unowned(&expanded);
+        let elapsed = start.elapsed();
+        if res.is_ok() {
+            ResolutionMut(&mut self.elab).mint_pending();
+            self.elab
+                .scope
+                .instance_scope
+                .push((member.name.clone(), expanded.name));
+        } else {
+            self.elab.pass.pending_derived.borrow_mut().clear();
+            self.elab.pass.warnings.borrow_mut().clear();
+        }
+        (res, elapsed)
     }
 }
