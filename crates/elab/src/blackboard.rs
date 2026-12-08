@@ -1549,22 +1549,13 @@ impl Engine<'_, '_> {
         g.pending.push((a, b, why));
     }
 
-    /// Close the graph: merge, instantiate lemmas, spell, merge again.
+    /// Close the graph: merge, spell, instantiate lemmas, merge again.
     /// Stops as soon as a clash appears or `target` `(l, r)` joins one class.
     fn close_graph(&self, run: &mut Run, g: &mut Graph, lemmas: bool, target: Option<(NodeId, NodeId)>) {
         let done = |g: &mut Graph| g.clash.is_some() || target.is_some_and(|(a, b)| g.same(a, b));
         self.saturate(g);
         if done(g) {
             return;
-        }
-        // Try lemmas once on the un-spelled graph first so local/library
-        // equations (`key_same`, `len_put`, `nth_put_same`, ...) close the goal
-        // before `spell_round` unfolds wrapper definitions into large terms.
-        if lemmas && !self.lemmas.is_empty() && self.instantiate(run, g, target) {
-            self.saturate(g);
-            if done(g) {
-                return;
-            }
         }
         for _ in 0..SPELL_ROUNDS {
             if done(g) {
@@ -1883,7 +1874,7 @@ impl Engine<'_, '_> {
                 })
                 .collect();
             for &(n, a) in &matching {
-                if g.cancelled.contains(&(li, n)) || g.instances >= INSTANCE_BUDGET {
+                if g.cancel_made.contains(&n) || g.cancelled.contains(&(li, n)) || g.instances >= INSTANCE_BUDGET {
                     continue;
                 }
                 // Only an injectivity question (another `F(b)` in the class)
