@@ -3375,6 +3375,24 @@ impl Elaborator {
                 .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::sym"))
     }
 
+    /// Whether `name` resolves to `prelude::cong` (not shadowed by a local,
+    /// alias, self-reference, constructor, or user-defined global).
+    pub(crate) fn is_prelude_cong(&self, cx: &Cx, name: &str) -> bool {
+        if name == "prelude::cong" {
+            return true;
+        }
+        if name != "cong" {
+            return false;
+        }
+        !cx.names.iter_inner().any(|n| n == "cong")
+            && !cx.aliases.iter_inner().any(|a| a.name == "cong")
+            && !cx.selfref.as_ref().is_some_and(|s| s.written_name == "cong")
+            && Constructors(self).ctor_here(cx, "cong").is_none()
+            && self
+                .lookup_global("cong")
+                .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::cong"))
+    }
+
     // -- names --------------------------------------------------------------
 
     /// `name` as the expression being elaborated: its term goes into the

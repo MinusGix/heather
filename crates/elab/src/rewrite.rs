@@ -32,11 +32,14 @@ use crate::{Cx, ElabError, Elaborator, R};
 
 mod relation;
 mod simp;
+mod squash;
 mod statement;
 pub(crate) use relation::Relations;
 pub(crate) use simp::Simps;
+pub(crate) use squash::SpineArgKind;
 
 use relation::Polarity;
+use squash::RewriteMotive;
 use crate::subst_local::LocalSubsts;
 use crate::resolve::Resolution;
 
@@ -148,38 +151,20 @@ impl Rewrites<'_> {
                 }
             }
         };
-        // The goal after this step: `M[b/y]`.
-        let next = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&rhs)));
+        // The goal after this step: `M[b/y]` (or `M[b/y, proof/q]`).
+        let proof_rc = Rc::new(proof);
+        let next = motive.next(cx, &rhs, &proof_rc);
         let case = self.rewrite_from(cx, rest, None, body, &next, lvl)?;
-        // `J(sym h; y q. M; e) : M[a/y]`, which is the goal. `sym h` is
-        // `J(h; y q. y = a; refl a) : b = a`, written out so the rewrite needs
-        // no library.
-        let symmetric = Term::J {
-            ty_level: level.clone(),
-            motive_level: level.clone(),
-            ty: Rc::clone(&ty),
-            lhs: Rc::clone(&lhs),
-            motive: Rc::new(Type::Id {
-                level: level.clone(),
-                ty: Rc::new(ty.shift_local(2)),
-                lhs: Rc::new(Term::Var(LocalVar(1))),
-                rhs: Rc::new(lhs.shift_local(2)),
-            }),
-            case: Rc::new(Term::Refl { level: level.clone(), ty: Rc::clone(&ty), tm: Rc::clone(&lhs) }),
-            rhs: Rc::clone(&rhs),
-            proof: Rc::new(proof),
-        };
-        Ok(Term::J {
-            ty_level: level,
-            motive_level: lvl.clone(),
+        Ok(motive.transport_backward(
+            level,
+            lvl.clone(),
             ty,
-            lhs: rhs,
-            // Weakened past `q`, which the motive does not mention.
-            motive: Rc::new(motive.shift_local(1)),
-            case: Rc::new(case),
-            rhs: lhs,
-            proof: Rc::new(symmetric),
-        })
+            lhs,
+            rhs,
+            Rc::unwrap_or_clone(proof_rc),
+            goal,
+            case,
+        ))
     }
 
     /// `rewrite(h₁, …, hₙ, in := hyp)`: `hyp : P` transported along each
@@ -245,18 +230,17 @@ impl Rewrites<'_> {
                 self.rewrite_instance(cx, h, proof, &proof_ty, &ty_now, HYPOTHESIS, flipped)?;
             let motive =
                 self.rewrite_motive(cx, h, at.as_deref(), &ty_now, HYPOTHESIS, &ty, &level, &lhs, &rhs, &lvl)?;
-            ty_now = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&rhs)));
-            term = Term::J {
-                ty_level: level,
-                motive_level: lvl.clone(),
+            let proof_rc = Rc::new(proof);
+            ty_now = motive.next(cx, &rhs, &proof_rc);
+            term = motive.transport_forward(
+                level,
+                lvl.clone(),
                 ty,
                 lhs,
-                // Weakened past `q`, which the motive does not mention.
-                motive: Rc::new(motive.shift_local(1)),
-                case: Rc::new(term),
                 rhs,
-                proof: Rc::new(proof),
-            };
+                Rc::unwrap_or_clone(proof_rc),
+                term,
+            );
         }
         Ok((term, ty_now, lvl))
     }
@@ -333,21 +317,23 @@ impl Rewrites<'_> {
         lhs: &Rc<Term>,
         rhs: &Rc<Term>,
         lvl: &Level,
-    ) -> R<Type> {
+    ) -> R<RewriteMotive> {
         let shown = |t: &Term| self.spell_term_clean(cx, t).map_or_else(String::new, |s| format!(" `{s}`"));
         let exposed = || crate::matching::expose(self.0, cx, goal, h.span);
         let spellings = |g: &Type| self.spellings(cx, g, lhs, carrier, carrier_level);
-        let motive = match at {
+        let found: Option<(Type, Type)> = match at {
             None => goal
                 .abstract_local_any(&spellings(goal))
+                .map(|m| (goal.clone(), m))
                 .or_else(|| {
                     self.unfold_goal_steps(cx, goal)
                         .into_iter()
-                        .find_map(|g| g.abstract_local_any(&spellings(&g)))
+                        .find_map(|g| g.abstract_local_any(&spellings(&g)).map(|m| (g, m)))
                 })
                 .or_else(|| {
                     let g = exposed()?;
-                    g.abstract_local_any(&spellings(&g))
+                    let m = g.abstract_local_any(&spellings(&g))?;
+                    Some((g, m))
                 }),
             // Numbered against the goal as written, and only that: a number
             // that meant one thing as written and another after reduction
@@ -365,10 +351,10 @@ impl Rewrites<'_> {
                         span: h.span,
                     });
                 }
-                motive
+                motive.map(|m| (goal.clone(), m))
             }
         };
-        let Some(motive) = motive else {
+        let Some((orig_goal, motive)) = found else {
             let reversed = goal.abstract_local(rhs).is_some()
                 || self.unfold_goal_steps(cx, goal).iter().any(|g| g.abstract_local(rhs).is_some())
                 || exposed().is_some_and(|g| g.abstract_local(rhs).is_some());
@@ -395,18 +381,23 @@ impl Rewrites<'_> {
         let mut mcx = cx.clone();
         mcx.push("_".to_string(), (**carrier).clone(), carrier_level.clone());
         let psi = self.goal_psi();
-        typing::check_type(&psi, 0, Layer::Prog, &mcx.gamma, &motive, lvl, self.policy.fuel).map_err(|_| {
-            ElabError::Elab {
-                msg: format!(
-                    "`rewrite`: abstracting the left side{} from {what} does not leave a type: \
-                     something else in it depends on it being exactly that term\n  \
-                     hint: write the motive by hand with `j`",
-                    shown(lhs)
-                ),
-                span: h.span,
-            }
-        })?;
-        Ok(motive)
+        if typing::check_type(&psi, 0, Layer::Prog, &mcx.gamma, &motive, lvl, self.policy.fuel).is_ok() {
+            return Ok(RewriteMotive::Plain(motive));
+        }
+        // When plain abstraction breaks a dependent `Type::Squash` argument,
+        // transport that squashed argument along `q : lhs = y`.
+        if let Some(repaired) = self.repair_squashed_motive(cx, &orig_goal, &motive, carrier, carrier_level, lhs, lvl) {
+            return Ok(RewriteMotive::Dependent(repaired));
+        }
+        Err(ElabError::Elab {
+            msg: format!(
+                "`rewrite`: abstracting the left side{} from {what} does not leave a type: \
+                 something else in it depends on it being exactly that term\n  \
+                 hint: write the motive by hand with `j`",
+                shown(lhs)
+            ),
+            span: h.span,
+        })
     }
     /// Unwrap `sym(inner)` when `sym` resolves to `prelude::sym` and takes one
     /// positional argument.

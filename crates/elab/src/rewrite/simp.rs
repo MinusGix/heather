@@ -28,7 +28,7 @@
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::Rc;
-use heather_kernel::term::{LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{LocalVar, Term, Type};
 use heather_syntax::{Expr, ExprKind, Item, NamedArg, Span, parse_file};
 use heather_syntax::ast::TyKind;
 
@@ -85,7 +85,7 @@ struct Rule<'x> {
 /// One step taken: what `rewrite` needs to build its proof.
 enum Fired<'a> {
     Relation { step: Box<RelationRewrite<'a>>, plan: Plan },
-    Equation { level: Level, ty: Rc<Type>, lhs: Rc<Term>, rhs: Rc<Term>, proof: Term, motive: Type },
+    Equation { level: Level, ty: Rc<Type>, lhs: Rc<Term>, rhs: Rc<Term>, proof: Term, motive: super::RewriteMotive, before: Type },
     Statement(Box<StatementStep>),
 }
 
@@ -776,7 +776,7 @@ impl Simps<'_> {
             }
             // `J(h; y q. M[a] → M[y]; λ p. p) : M[a] → M[b]`, and the same
             // with the arrow turned round.
-            Fired::Equation { level, ty, lhs, rhs, proof, motive } => {
+            Fired::Equation { level, ty, lhs, rhs, proof, motive, .. } => {
                 let arrow = |dom: Type, cod: Type| Type::Pi {
                     dom_level: lvl.clone(),
                     cod_level: lvl.clone(),
@@ -794,8 +794,12 @@ impl Simps<'_> {
                     proof: Rc::new(proof.clone()),
                 };
                 // Under `y`, `q`, and the arrow's own binder.
-                let forward = transport(arrow(from.shift_local(2), motive.shift_local(2)));
-                let backward = transport(arrow(motive.shift_local(1), from.shift_local(3)));
+                let m_yq = match motive {
+                    super::RewriteMotive::Plain(m) => m.shift_local(1),
+                    super::RewriteMotive::Dependent(m) => m.clone(),
+                };
+                let forward = transport(arrow(from.shift_local(2), m_yq.shift_local(1)));
+                let backward = transport(arrow(m_yq, from.shift_local(3)));
                 (forward, backward)
             }
         })
@@ -884,12 +888,25 @@ impl Simps<'_> {
             Err(_) if rule_is_applied(&rule.ty) => return Ok(Outcome::Miss),
             Err(e) => return soft(e).map(Outcome::Blocked),
         };
-        let next = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&rhs)));
+        let proof_rc = Rc::new(proof);
+        let next = motive.next(cx, &rhs, &proof_rc);
         if next == *ty {
             return Ok(Outcome::Miss);
         }
         let sides = Some(Sides::Terms(Rc::clone(&lhs), Rc::clone(&rhs)));
-        Ok(Outcome::Fired(Fired::Equation { level, ty: carrier, lhs, rhs, proof, motive }, next, sides))
+        Ok(Outcome::Fired(
+            Fired::Equation {
+                level,
+                ty: carrier,
+                lhs,
+                rhs,
+                proof: Rc::unwrap_or_clone(proof_rc),
+                motive,
+                before: ty.clone(),
+            },
+            next,
+            sides,
+        ))
     }
 
     /// An equation at `ty` as a step of the identity relation
@@ -1082,46 +1099,27 @@ impl Simps<'_> {
                     )
                 }
                 Fired::Relation { step, plan } => Rc::unwrap_or_clone(step.emit(plan, polarity, Rc::new(term), 0)?),
-                Fired::Equation { level, ty, lhs, rhs, proof, motive } => match polarity {
+                Fired::Equation { level, ty, lhs, rhs, proof, motive, before } => match polarity {
                     // `J(h; y q. M; hyp) : M[b/y]`.
-                    Polarity::Forward => Term::J {
-                        ty_level: level.clone(),
-                        motive_level: lvl.clone(),
-                        ty: Rc::clone(ty),
-                        lhs: Rc::clone(lhs),
-                        motive: Rc::new(motive.shift_local(1)),
-                        case: Rc::new(term),
-                        rhs: Rc::clone(rhs),
-                        proof: Rc::new(proof.clone()),
-                    },
-                    // `J(sym h; y q. M; e) : M[a/y]`, as `rewrite` builds it.
-                    Polarity::Backward => {
-                        let symmetric = Term::J {
-                            ty_level: level.clone(),
-                            motive_level: level.clone(),
-                            ty: Rc::clone(ty),
-                            lhs: Rc::clone(lhs),
-                            motive: Rc::new(Type::Id {
-                                level: level.clone(),
-                                ty: Rc::new(ty.shift_local(2)),
-                                lhs: Rc::new(Term::Var(LocalVar(1))),
-                                rhs: Rc::new(lhs.shift_local(2)),
-                            }),
-                            case: Rc::new(Term::Refl { level: level.clone(), ty: Rc::clone(ty), tm: Rc::clone(lhs) }),
-                            rhs: Rc::clone(rhs),
-                            proof: Rc::new(proof.clone()),
-                        };
-                        Term::J {
-                            ty_level: level.clone(),
-                            motive_level: lvl.clone(),
-                            ty: Rc::clone(ty),
-                            lhs: Rc::clone(rhs),
-                            motive: Rc::new(motive.shift_local(1)),
-                            case: Rc::new(term),
-                            rhs: Rc::clone(lhs),
-                            proof: Rc::new(symmetric),
-                        }
-                    }
+                    Polarity::Forward => motive.transport_forward(
+                        level.clone(),
+                        lvl.clone(),
+                        Rc::clone(ty),
+                        Rc::clone(lhs),
+                        Rc::clone(rhs),
+                        proof.clone(),
+                        term,
+                    ),
+                    Polarity::Backward => motive.transport_backward(
+                        level.clone(),
+                        lvl.clone(),
+                        Rc::clone(ty),
+                        Rc::clone(lhs),
+                        Rc::clone(rhs),
+                        proof.clone(),
+                        before,
+                        term,
+                    ),
                 },
             };
         }

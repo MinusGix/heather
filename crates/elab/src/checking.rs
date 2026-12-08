@@ -214,21 +214,70 @@ impl Checking<'_> {
                 let squashed = Type::Squash { level: level.clone(), ty: Rc::new(expected.clone()) };
                 self.elab_check(cx, e, &squashed, lvl).map(|q| Term::UnsquashEmpty { level, scrut: Rc::new(q) })
             }
-            _ => {
-                let recover = Expr {
-                    kind: ExprKind::App {
-                        head: Box::new(Expr { kind: ExprKind::Var("bool::Squash::recover".to_string()), span }),
-                        args: vec![e.clone()],
-                        named: vec![],
-                        explicit: false,
-                        goal_oriented: false,
-                    },
-                    span,
+            Type::Pi { dom_level, cod_level, dom, cod } if {
+                let mut inner_cx = cx.clone();
+                inner_cx.push("__sq_neg".to_string(), (*dom).clone(), dom_level.clone());
+                matches!(self.whnf(&inner_cx, &cod, span), Ok(Type::Empty { .. }))
+            } => {
+                let mut inner_cx = cx.clone();
+                inner_cx.push("__sq_neg".to_string(), (*dom).clone(), dom_level.clone());
+                let Ok(Type::Empty { level: empty_lvl }) = self.whnf(&inner_cx, &cod, span) else {
+                    unreachable!("checked in match guard")
                 };
-                if self.key_of("bool::Squash::recover").is_none() {
-                    return None;
+                let squashed = Type::Squash {
+                    level: empty_lvl.clone(),
+                    ty: Rc::new(Type::Empty { level: empty_lvl.clone() }),
+                };
+                self.elab_check(&inner_cx, e, &squashed, &empty_lvl).map(|q| Term::Lam {
+                    dom_level,
+                    cod_level,
+                    dom,
+                    body: Rc::new(Term::UnsquashEmpty {
+                        level: empty_lvl,
+                        scrut: Rc::new(q),
+                    }),
+                })
+            }
+            _ => {
+                let recovered = if self.key_of("bool::Squash::recover").is_some() {
+                    let recover = Expr {
+                        kind: ExprKind::App {
+                            head: Box::new(Expr { kind: ExprKind::Var("bool::Squash::recover".to_string()), span }),
+                            args: vec![e.clone()],
+                            named: vec![],
+                            explicit: false,
+                            goal_oriented: false,
+                        },
+                        span,
+                    };
+                    self.elab_check(cx, &recover, expected, lvl).ok()
+                } else {
+                    None
+                };
+                match recovered {
+                    Some(t) => Ok(t),
+                    None => {
+                        self.pass.warnings.borrow_mut().truncate(mark.0);
+                        self.attempt.goal_arena.rollback(mark.1);
+                        self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                        // Even when `expected` is not `Decide` (e.g. an open type `V` or
+                        // equality at an open type), contradictory squashed facts prove
+                        // `∥False∥`, which eliminates into any goal at any level.
+                        let sq_empty = Type::Squash {
+                            level: Level::Zero,
+                            ty: Rc::new(Type::Empty { level: Level::Zero }),
+                        };
+                        self.elab_check(cx, e, &sq_empty, &Level::Zero).map(|q| Term::ElimEmpty {
+                            scrut_level: Level::Zero,
+                            level: lvl.clone(),
+                            motive: Rc::new(expected.shift_local(1)),
+                            scrut: Rc::new(Term::UnsquashEmpty {
+                                level: Level::Zero,
+                                scrut: Rc::new(q),
+                            }),
+                        })
+                    }
                 }
-                self.elab_check(cx, &recover, expected, lvl)
             }
         };
         match opened {
@@ -362,6 +411,28 @@ impl Checking<'_> {
     fn check_condition_squashed(&self, cx: &Cx, e: &Expr, expected: &Type, prop: &Rc<Type>, level: &Level, lvl: &Level) -> R<Squashed> {
         if let ExprKind::App { head, .. } = &e.kind
             && matches!(&head.kind, ExprKind::Var(name) if name == "squash")
+        {
+            return Ok(Squashed::Neither);
+        }
+        // Let `rewrite` / `subst` / `simp_only` run at `∥P∥` directly so their
+        // body checks at the rewritten `∥Q∥` (accepting both `h : ∥Q∥` and
+        // `h : Q`, auto-squashing the latter).
+        if let ExprKind::App { head, named, .. } = &e.kind
+            && let ExprKind::Var(name) = &head.kind
+            && matches!(name.as_str(), "rewrite" | "subst" | "simp_only")
+            && !named.iter().any(|a| a.name == "in")
+            && !self.shadowed(cx, name)
+        {
+            return Ok(Squashed::Neither);
+        }
+        // Let `known` handle `∥P∥` goals directly so it can match an existing
+        // `h : ∥P∥` hypothesis in scope or release squashed facts via
+        // `ElimSquash` without requiring `Decide<P>`.
+        if let ExprKind::Var(name) = &e.kind
+            && (name == crate::tested::KNOWN_GENERATED
+                || (name == crate::tested::KNOWN
+                    && !self.shadowed(cx, name)
+                    && Constructors(self).ctor_here_expected(cx, name, expected).is_none()))
         {
             return Ok(Squashed::Neither);
         }
@@ -2275,8 +2346,28 @@ impl Checking<'_> {
                     && skel.is_some_and(|s| s.params.first().is_some_and(|b| b.implicit));
                 // Keep the named relation/application structure for inference;
                 // the expected-type solver performs its own reduction retry.
-                let (t, got, _) =
-                    Inference(self).elab_infer_at(cx, e, if suppress { None } else { Some(expected) })?;
+                let inferred = Inference(self).elab_infer_at(cx, e, if suppress { None } else { Some(expected) });
+                let (t, got, _) = match inferred {
+                    Ok(ok) => ok,
+                    Err(orig) => {
+                        if let ExprKind::App {
+                            head: app_head,
+                            args,
+                            named,
+                            explicit: false,
+                            goal_oriented: false,
+                        } = &e.kind
+                            && let ExprKind::Var(name) = &app_head.kind
+                            && args.len() == 1
+                            && named.is_empty()
+                            && self.is_prelude_cong(cx, name)
+                            && let Some(term) = Rewrites(self).elab_cong_modulo_squash(cx, &args[0], expected, lvl, e.span)
+                        {
+                            return Ok(term);
+                        }
+                        return Err(orig);
+                    }
+                };
                 // A *type* where a value is expected — the proposition `n = 0`
                 // where a `Bool` is — is refused here rather than noted: the
                 // kernel's verdict on it is `LevelMismatch`, which the notes

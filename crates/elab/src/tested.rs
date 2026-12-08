@@ -486,13 +486,101 @@ pub(crate) const KNOWN_GENERATED: &str = "__known";
 impl Tested<'_> {
     /// `known` at `expected`: the innermost hypothesis of that type, or a
     /// side of a conjunction in scope, else the arithmetic searches a
-    /// `decreases` obligation runs.
+    /// `decreases` obligation runs. Handles `Type::Squash` goals directly
+    /// (matching `h : ∥P∥` in scope, wrapping a proof of `P`, or releasing
+    /// squashed facts via `ElimSquash`) and refutes `Empty` / `∥Empty∥`
+    /// hypotheses in scope.
     pub(crate) fn known(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<heather_kernel::term::Term> {
-        // Binders and `let`/pattern aliases, innermost first within each.
-        let names: Vec<String> = cx.aliases.iter_inner().map(|a| a.name.clone())
-            .chain(cx.names.iter_inner().map(str::to_string))
+        // When the goal is `∥P∥`: first check for a direct `h : ∥P∥` hypothesis,
+        // then try proving `P` outright (wrapping in `Term::Squash`), and if
+        // that fails with squashed facts in scope, release them via `ElimSquash`.
+        if let Ok(Type::Squash { level: dst_level, ty: inner_goal }) = self.whnf(cx, expected, span) {
+            let names: Vec<String> = cx.aliases.iter_inner().map(|a| a.name.clone())
+                .chain(cx.names.iter_inner().map(str::to_string))
+                .collect();
+            if let Some(hit) = self.known_direct_hyp(cx, &names, expected, lvl, span) {
+                return Ok(hit);
+            }
+            let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark(), self.attempt.check_notes.borrow().len());
+            match self.known_plain(cx, &inner_goal, &dst_level, span) {
+                Ok(pf) => {
+                    return Ok(heather_kernel::term::Term::Squash {
+                        level: dst_level,
+                        ty: inner_goal,
+                        tm: Rc::new(pf),
+                    });
+                }
+                Err(first_err) => {
+                    let squashed = crate::omega_cert::squashed_fact_entries(self, cx);
+                    if !squashed.is_empty() {
+                        self.pass.warnings.borrow_mut().truncate(mark.0);
+                        self.attempt.goal_arena.rollback(mark.1);
+                        self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                        if let Ok(term) = self.known_under_released(cx, &squashed, &dst_level, &inner_goal, span) {
+                            return Ok(term);
+                        }
+                        self.pass.warnings.borrow_mut().truncate(mark.0);
+                        self.attempt.goal_arena.rollback(mark.1);
+                        self.attempt.check_notes.borrow_mut().truncate(mark.2);
+                    }
+                    return Err(first_err);
+                }
+            }
+        }
+        self.known_plain(cx, expected, lvl, span)
+    }
+
+    /// Release all `entries` (squashed hypotheses/fields in scope) via nested
+    /// `ElimSquash` into `∥inner_goal∥`, and discharge `inner_goal` at the leaf.
+    fn known_under_released(
+        &self,
+        cx: &Cx,
+        entries: &[(String, Rc<heather_kernel::term::Term>, Level, Rc<Type>)],
+        dst_level: &Level,
+        inner_goal: &Type,
+        span: Span,
+    ) -> R<heather_kernel::term::Term> {
+        let Some(((released, scrut, src_level, payload), rest)) = entries.split_first() else {
+            let pf = self.known_plain(cx, inner_goal, dst_level, span)?;
+            return Ok(heather_kernel::term::Term::Squash {
+                level: dst_level.clone(),
+                ty: Rc::new(inner_goal.clone()),
+                tm: Rc::new(pf),
+            });
+        };
+        let payload = match crate::bv_omega::aliased_goal(self, cx, payload) {
+            Some(read) => Rc::new(read),
+            None => Rc::clone(payload),
+        };
+        let mut inner_cx = cx.clone();
+        inner_cx.push(released.clone(), (*payload).clone(), src_level.clone());
+        let shifted_rest: Vec<_> = rest
+            .iter()
+            .map(|(n, t, l, ty)| (n.clone(), Rc::new(t.shift_local(1)), l.clone(), Rc::new(ty.shift_local(1))))
             .collect();
-        for name in &names {
+        let shifted_goal = inner_goal.shift_local(1);
+        let case = self.known_under_released(&inner_cx, &shifted_rest, dst_level, &shifted_goal, span)?;
+        Ok(heather_kernel::term::Term::ElimSquash {
+            src_level: src_level.clone(),
+            dst_level: dst_level.clone(),
+            src_ty: payload,
+            motive: Rc::new(shifted_goal),
+            case: Rc::new(case),
+            scrut: Rc::clone(scrut),
+        })
+    }
+
+    /// Look up a hypothesis (or a side of a conjunction in scope) whose type
+    /// converts directly to `expected`.
+    fn known_direct_hyp(
+        &self,
+        cx: &Cx,
+        names: &[String],
+        expected: &Type,
+        lvl: &Level,
+        span: Span,
+    ) -> Option<heather_kernel::term::Term> {
+        for name in names {
             let var = Expr { kind: ExprKind::Var(name.clone()), span };
             let side = |field: &str| Expr {
                 kind: ExprKind::Dot { recv: Box::new(var.clone()), name: field.to_string(), tyargs: vec![], args: None, named: vec![] },
@@ -509,13 +597,76 @@ impl Tested<'_> {
                     self.elab_infer(cx, &candidate).is_ok_and(|(_, ty, _)| self.conv_types(cx, &ty, expected, lvl))
                 });
                 if fits {
-                    return self.elab_check(cx, &candidate, expected, lvl);
+                    return self.elab_check(cx, &candidate, expected, lvl).ok();
                 }
             }
+        }
+        None
+    }
+
+    fn known_plain(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<heather_kernel::term::Term> {
+        // Binders and `let`/pattern aliases, innermost first within each.
+        let names: Vec<String> = cx.aliases.iter_inner().map(|a| a.name.clone())
+            .chain(cx.names.iter_inner().map(str::to_string))
+            .collect();
+        if let Some(hit) = self.known_direct_hyp(cx, &names, expected, lvl, span) {
+            return Ok(hit);
         }
         // `True` is proved outright.
         if let Ok(Type::Unit { level }) = self.goal_oracle().bounded(256).whnf_type(&cx.gamma, expected) {
             return Ok(heather_kernel::term::Term::Triv { level });
+        }
+        // A hypothesis of type `Empty` / `∥Empty∥` proves any goal, and a
+        // squashed hypothesis `h : ∥expected∥` recovers when `Decide<expected>` holds.
+        let oracle = self.goal_oracle().bounded(256);
+        let empty_oracle = self.goal_oracle().bounded(4096);
+        let has_recover = self.key_of("bool::Squash::recover").is_some();
+        for name in &names {
+            let Ok((term, ty, _)) = self.resolve_reading(cx, name, span) else { continue };
+            match oracle.whnf_type(&cx.gamma, &ty) {
+                Ok(Type::Empty { level }) => {
+                    return Ok(heather_kernel::term::Term::ElimEmpty {
+                        scrut_level: level,
+                        level: lvl.clone(),
+                        motive: Rc::new(expected.shift_local(1)),
+                        scrut: Rc::new(term),
+                    });
+                }
+                Ok(Type::Squash { level, ty: inner }) => {
+                    if let Ok(Type::Empty { level: el }) = empty_oracle.whnf_type(&cx.gamma, &inner)
+                        && el == level
+                    {
+                        return Ok(heather_kernel::term::Term::ElimEmpty {
+                            scrut_level: level.clone(),
+                            level: lvl.clone(),
+                            motive: Rc::new(expected.shift_local(1)),
+                            scrut: Rc::new(heather_kernel::term::Term::UnsquashEmpty {
+                                level,
+                                scrut: Rc::new(term),
+                            }),
+                        });
+                    }
+                    if has_recover && level == *lvl && self.conv_types(cx, &inner, expected, lvl) {
+                        let recover = Expr {
+                            kind: ExprKind::App {
+                                head: Box::new(Expr { kind: ExprKind::Var("bool::Squash::recover".to_string()), span }),
+                                args: vec![Expr { kind: ExprKind::Var(name.clone()), span }],
+                                named: vec![],
+                                explicit: false,
+                                goal_oriented: false,
+                            },
+                            span,
+                        };
+                        if let Some(t) = self.probe_unless(|| match self.elab_check(cx, &recover, expected, lvl) {
+                            Ok(t) => (Some(t), true),
+                            Err(_) => (None, false),
+                        }) {
+                            return Ok(t);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         // A hypothesis equating two different constructors, or (through
         // `inj`) whose fields do, proves anything: the arm of a refused test

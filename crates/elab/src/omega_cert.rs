@@ -1231,14 +1231,30 @@ fn push_conjuncts(
     out: &mut Vec<LocalFact>,
 ) {
     let ty = crate::spelling::beta_head_ty(&ty).unwrap_or(ty);
-    if let Some(ind) = elab.display_tag_of(&ty)
+    // Unfold a transparent defined predicate whose head is `logic::And`
+    // (e.g. `RingValid(cap, head, count) := … ∧ count <= cap`) so its
+    // conjuncts are visible to `omega` without a manual `let _ = rv.right.right;`.
+    let conj_ty = if elab.display_tag_of(&ty).is_none()
+        && matches!(ty, Type::El { .. })
+        && name.matches('.').count() < 8
+    {
+        elab.goal_oracle()
+            .bounded(64)
+            .whnf_type(&cx.gamma, &ty)
+            .ok()
+            .filter(|w| elab.display_tag_of(w).is_some_and(|ind| crate::goal_combinators::conjunction(&ind)))
+    } else {
+        None
+    };
+    let check_ty = conj_ty.as_ref().unwrap_or(&ty);
+    if let Some(ind) = elab.display_tag_of(check_ty)
         && crate::goal_combinators::conjunction(&ind)
     {
         let sides: Option<Vec<_>> = ["left", "right"]
             .into_iter()
             .enumerate()
             .map(|(idx, field)| {
-                elab.project_field(cx, &ind, &ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 })
+                elab.project_field(cx, &ind, check_ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 })
                     .ok()
                     .map(|(side, side_ty, side_level)| (format!("{name}.{field}"), Rc::new(side), side_ty, side_level))
             })

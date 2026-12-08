@@ -100,6 +100,9 @@ enum Just {
     Given(RExpr),
     /// Applications whose heads and arguments are one class pairwise.
     Cong,
+    /// Applications with identical head whose non-squash arguments are one
+    /// class pairwise, transporting later `Type::Squash` arguments along `J`.
+    SquashCong,
     /// Definitionally equal: one is the other's spelling.
     Defn,
     /// Field `k` of the constructor values `lhs` and `rhs`, one class.
@@ -128,6 +131,9 @@ struct Node {
     /// The application's head and arguments, each with whether the
     /// function's type depends on it; `None` for a leaf.
     app: Option<(NodeId, Vec<(NodeId, bool)>)>,
+    /// Present only when the spine has at least one `SquashDep` argument
+    /// (depended on solely by later `Type::Squash` arguments).
+    squash_args: Option<Vec<crate::rewrite::SpineArgKind>>,
     /// A constructor value: its type's reference, its constructor's number
     /// and its fields.
     ctor: Option<(u64, u64, Vec<NodeId>)>,
@@ -1543,7 +1549,7 @@ impl Engine<'_, '_> {
                     run.issue(g.at, Held::Term((*t).clone(), ty, level))
                 };
                 let id = g.nodes.len();
-                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, field: None, global: None, global_ref: None, spelled: false, read: false });
+                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, squash_args: None, ctor: None, field: None, global: None, global_ref: None, spelled: false, read: false });
                 g.index.entry(shape(&t, 3)).or_default().push(id);
                 g.parent.push(id);
                 g.size.push(1);
@@ -1615,12 +1621,18 @@ impl Engine<'_, '_> {
             && !sp.args.is_empty()
         {
             let head = self.node(run, g, sp.head, 0)?;
+            let squash_args = self.host.squash_spine_kinds(run, h, &sp);
             let mut args = Vec::with_capacity(sp.args.len());
-            for (a, dependent) in sp.args {
-                let n = if dependent { self.node(run, g, a, 0) } else { self.node(run, g, a, depth - 1) };
+            for (idx, (a, dependent)) in sp.args.into_iter().enumerate() {
+                let expand = !dependent
+                    || squash_args
+                        .as_ref()
+                        .is_some_and(|ks| ks[idx] == crate::rewrite::SpineArgKind::SquashDep);
+                let n = if expand { self.node(run, g, a, depth - 1) } else { self.node(run, g, a, 0) };
                 args.push((n?, dependent));
             }
             g.nodes[id].app = Some((head, args));
+            g.nodes[id].squash_args = squash_args;
         }
         Some(id)
     }
@@ -1827,7 +1839,14 @@ impl Engine<'_, '_> {
     /// non-dependent arguments one class pairwise (dependent ones one node)
     /// are queued. Whether any was.
     fn congruences(&self, g: &mut Graph) -> bool {
+        #[derive(Hash, PartialEq, Eq)]
+        enum SquashSigArg {
+            Class(NodeId),
+            Rigid(NodeId),
+            Squash,
+        }
         let mut sigs: HashMap<(NodeId, Vec<usize>), NodeId> = HashMap::new();
+        let mut squash_sigs: HashMap<(NodeId, Vec<SquashSigArg>), NodeId> = HashMap::new();
         let mut ctors: HashMap<(u64, u64, Vec<NodeId>), NodeId> = HashMap::new();
         let mut reads: HashMap<(String, NodeId), NodeId> = HashMap::new();
         let mut found = false;
@@ -1881,6 +1900,32 @@ impl Engine<'_, '_> {
                 continue;
             }
             let Some((head, args)) = &g.nodes[n].app else { continue };
+            if let Some(kinds) = &g.nodes[n].squash_args {
+                let skey = (
+                    *head,
+                    args.iter()
+                        .zip(kinds.iter())
+                        .map(|(&(a, _), &k)| match k {
+                            crate::rewrite::SpineArgKind::Plain | crate::rewrite::SpineArgKind::SquashDep => {
+                                SquashSigArg::Class(g.find(a))
+                            }
+                            crate::rewrite::SpineArgKind::Rigid => SquashSigArg::Rigid(a),
+                            crate::rewrite::SpineArgKind::Squash => SquashSigArg::Squash,
+                        })
+                        .collect(),
+                );
+                match squash_sigs.get(&skey) {
+                    Some(&m) => {
+                        if !g.same(m, n) {
+                            g.pending.push((m, n, Just::SquashCong));
+                            found = true;
+                        }
+                    }
+                    None => {
+                        squash_sigs.insert(skey, n);
+                    }
+                }
+            }
             let key = (g.find(*head), args.iter().map(|&(a, dep)| if dep { usize::MAX - a } else { g.find(a) }).collect());
             match sigs.get(&key) {
                 Some(&m) => {
@@ -2546,6 +2591,7 @@ impl Engine<'_, '_> {
                 self.rfl(g, from),
             ])),
             Just::Cong => self.cong_proof(run, g, from, to, fuel)?,
+            Just::SquashCong => self.squash_cong_proof(run, g, from, to, fuel)?,
             Just::CtorCong => self.ctor_cong_proof(run, g, from, to, fuel)?,
             // `cong(λ r => r.f, p)`, the λ the read abstracted over its
             // record; its two instances are the reads up to β.
@@ -2695,5 +2741,42 @@ impl Engine<'_, '_> {
             right = RExpr::App(Box::new(right), Box::new(hy));
         }
         Ok(pf)
+    }
+
+    /// `f(a…) = f(b…)` modulo `Type::Squash` proof arguments that depend on
+    /// earlier arguments (`Just::SquashCong`).
+    fn squash_cong_proof(&self, run: &mut Run, g: &Graph, a: NodeId, b: NodeId, fuel: &mut u32) -> Result<Pf, Fault> {
+        let (Some((_, xs)), Some((_, ys)), Some(kinds)) = (
+            g.nodes[a].app.clone(),
+            g.nodes[b].app.clone(),
+            g.nodes[a].squash_args.clone(),
+        ) else {
+            return Err(ill("congruence: a squash congruence at a non-application"));
+        };
+        let mut steps = Vec::new();
+        for (idx, ((&(x, _), &(y, _)), &kind)) in xs.iter().zip(ys.iter()).zip(kinds.iter()).enumerate() {
+            if !matches!(kind, crate::rewrite::SpineArgKind::Plain | crate::rewrite::SpineArgKind::SquashDep) {
+                continue;
+            }
+            if let Pf::Of(eq_rexpr) = self.explain(run, g, x, y, fuel)? {
+                let r = self.host.reify(run, &eq_rexpr, g.at)?;
+                let (Some(tm), Some(ty)) = (run.committed_tm(&r.term), run.committed_ty(&r.ty)) else {
+                    return Err(ill("congruence: squash congruence step mentions an unsolved hole"));
+                };
+                steps.push((idx, tm, ty));
+            }
+        }
+        if steps.is_empty() {
+            return Ok(Pf::Of(apps(RExpr::Global(self.laws.defn), vec![
+                RExpr::Blank,
+                RExpr::Hd(g.nodes[a].h),
+                RExpr::Hd(g.nodes[b].h),
+                self.rfl(g, a),
+            ])));
+        }
+        let Some(pf_h) = self.host.squash_cong_proof(run, g.at, g.nodes[a].h, g.nodes[b].h, &steps) else {
+            return Err(ill("congruence: could not build squash congruence proof"));
+        };
+        Ok(Pf::Of(RExpr::Hd(pf_h)))
     }
 }

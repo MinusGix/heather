@@ -96,6 +96,10 @@ class SquashOut<P> { out: ∥P∥ → P }
 
 instance SquashOut<False> { out := λ q => unsquash_empty(q) }
 
+instance<P> SquashOut<Not(P)> {
+    out := λ q p => unsquash_empty(squash_map(q, λ f => f(p)))
+}
+
 instance<P, Q> SquashOut<And<P, Q>> requires sp: SquashOut<P>, sq: SquashOut<Q> {
     out := λ q => And(
         sp.out(squash_map(q, λ h => h.left)),

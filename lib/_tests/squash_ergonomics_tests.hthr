@@ -1,0 +1,129 @@
+// End-to-end tests for Squash (`∥P∥`) ergonomics and congruence modulo `∥P∥`:
+// 1. `rewrite` / `rewrite(..., in := hyp)` / `simp_only` transporting `∥P∥` arguments
+// 2. `cong(eq)` modulo `∥P∥` arguments
+// 3. `by grind()` / `by cs_grind()` congruence closure modulo `∥P∥` arguments
+// 4. Auto-lifting `∥P∥` in `omega`, `known`, `:= infer`, and `SquashOut<Not(P)>`
+
+import logic;
+import bool;
+import nat;
+import list;
+import world;
+import omega;
+import solver_push_inv;
+import ring_buffer;
+import bounded_list;
+
+// ---------------------------------------------------------------------------
+// 1. `rewrite` and `cong` modulo `∥P∥` on `List::at_squashed` and `RingBuffer::at`
+
+theorem at_squashed_rewrite_goal<V>(xs: List<V>, i, j: Nat, eq: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < xs.len()∥):
+    xs.at_squashed(i, h1) = xs.at_squashed(j, h2) {
+    rewrite(eq, refl)
+}
+
+theorem at_squashed_cong<V>(xs: List<V>, i, j: Nat, eq: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < xs.len()∥):
+    xs.at_squashed(i, h1) = xs.at_squashed(j, h2) {
+    cong(eq)
+}
+
+theorem at_squashed_rewrite_hyp<V>(xs: List<V>, i, j: Nat, v: V, eq: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < xs.len()∥, hyp: xs.at_squashed(i, h1) = v):
+    xs.at_squashed(j, h2) = v {
+    rewrite(eq, in := hyp)
+}
+
+theorem at_squashed_rewrite_both_xs_and_i<V>(xs, ys: List<V>, i, j: Nat,
+    eq_xs: xs = ys, eq_i: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < ys.len()∥):
+    xs.at_squashed(i, h1) = ys.at_squashed(j, h2) {
+    rewrite(eq_xs, eq_i, refl)
+}
+
+theorem ring_at_cong<V>(r: RingBuffer<V>, i, j: Nat, eq: i = j,
+    h1: ∥i < r.len()∥, h2: ∥j < r.len()∥):
+    r.at(i, inside := h1) = r.at(j, inside := h2) {
+    cong(eq)
+}
+
+// ---------------------------------------------------------------------------
+// 2. `by cs_grind()` congruence closure modulo `∥P∥` (`blackboard.rs`)
+
+theorem cs_grind_at_squashed_index<V>(xs: List<V>, i, j: Nat, eq: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < xs.len()∥):
+    xs.at_squashed(i, h1) = xs.at_squashed(j, h2) {
+    by cs_grind()
+}
+
+theorem cs_grind_at_squashed_both<V>(xs, ys: List<V>, i, j: Nat,
+    eq_xs: xs = ys, eq_i: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < ys.len()∥):
+    xs.at_squashed(i, h1) = ys.at_squashed(j, h2) {
+    by cs_grind()
+}
+
+theorem cs_grind_ring_at<V>(r1, r2: RingBuffer<V>, i, j: Nat,
+    eq_r: r1 = r2, eq_i: i = j,
+    h1: ∥i < r1.len()∥, h2: ∥j < r2.len()∥):
+    r1.at(i, inside := h1) = r2.at(j, inside := h2) {
+    by cs_grind()
+}
+
+theorem cs_grind_at_squashed_chain<V>(xs: List<V>, i, j: Nat, v: V,
+    eq: i = j,
+    h1: ∥i < xs.len()∥, h2: ∥j < xs.len()∥,
+    hv: xs.at_squashed(j, h2) = v):
+    xs.at_squashed(i, h1) = v {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Auto-lifting `∥P∥` in `omega`, `known`, `:= infer`, and `SquashOut<Not(P)>`
+
+// `omega` refutes contradictory squashed arithmetic at an open (non-Decide) type `V`.
+theorem omega_refutes_squashed_at_open_type<V>(i: Nat, h: ∥i < 0∥): V {
+    omega
+}
+
+// `omega` proves a negation `a ≠ b` directly from squashed arithmetic facts.
+theorem omega_negation_from_squashed(a, b: Nat, h: ∥a < b∥): a ≠ b {
+    omega
+}
+
+// `omega` unfolds transparent `And`-headed predicates (like `RingValid`) inside `∥…∥`.
+theorem omega_unfolds_defined_and_in_squash<V>(r: RingBuffer<V>):
+    r.count <= r.buf.len() {
+    omega
+}
+
+// `known` discharges `∥P∥` from `h : ∥P ∧ Q∥` without `Decide<P>` or `squash_map`.
+theorem known_projects_squashed_conjunct(P, Q: Type, h: ∥P ∧ Q∥): ∥P∥ {
+    known
+}
+
+// `known` matches `h : ∥P∥` directly at `∥P∥` without `Decide<P>`.
+theorem known_matches_squashed_directly(P: Type, h: ∥P∥): ∥P∥ {
+    known
+}
+
+// `:= infer` recovers a decidable squashed hypothesis `h : ∥i < xs.len()∥`
+// (`issues/infer-through-squash-hypothesis.md`).
+fn infer_through_squash<V>(xs: List<V>, i: Nat, h: ∥i < xs.len()∥) → V {
+    xs.at(i)
+}
+
+// `within Squash` exits directly at `Not(P)` via `SquashOut<Not(P)>`.
+theorem within_squash_exits_at_not(P, Q: Type, h: ∥P → ¬Q∥): ¬(P ∧ Q) {
+    within Squash {
+        let f <- h;
+        λ pq => f(pq.left, pq.right)
+    }
+}
+
+// `rewrite` at a `∥P∥` goal preserves `∥…∥` so a squashed proof closes it directly.
+theorem rewrite_at_squashed_goal<V>(xs: List<V>, v: V, room: ∥xs.len() < 10∥):
+    ∥(xs ++ [v]).len() <= 10∥ {
+    rewrite(xs.len_append([v]), room)
+}

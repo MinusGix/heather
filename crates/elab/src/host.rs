@@ -4296,7 +4296,12 @@ impl Host<'_> {
             let cod = ty.abstract_local(&pat).unwrap_or_else(|| ty.shift_local(1));
             let lam = Term::Lam { dom_level: r.level.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(body) };
             let pi = Type::Pi { dom_level: r.level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
-            return Ok(run.issue(at, Held::Term(lam, pi, Level::max(r.level, level))));
+            let lam_lvl = Level::max(r.level, level);
+            let gamma = run.cx(at)?.gamma;
+            if heather_kernel::typing::check_term(&self.goal_psi(), 0, Layer::Prog, &gamma, &lam, &pi, &lam_lvl, self.policy.fuel.min(16384)).is_err() {
+                return Err(Fault::Ill("the abstracted motive is not well typed (another subterm depends on the abstracted term)".into()));
+            }
+            return Ok(run.issue(at, Held::Term(lam, pi, lam_lvl)));
         }
         let p = self.root_local_position(run, x)?;
         let gamma = run.cx(at)?.gamma;
@@ -4309,7 +4314,11 @@ impl Host<'_> {
         let cod = ty.apply_local(&sigma);
         let lam = Term::Lam { dom_level: dom_level.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(body) };
         let pi = Type::Pi { dom_level: dom_level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
-        Ok(run.issue(at, Held::Term(lam, pi, Level::max(dom_level, level))))
+        let lam_lvl = Level::max(dom_level, level);
+        if heather_kernel::typing::check_term(&self.goal_psi(), 0, Layer::Prog, &gamma, &lam, &pi, &lam_lvl, self.policy.fuel.min(16384)).is_err() {
+            return Err(Fault::Ill("the abstracted motive is not well typed (another local depends on the abstracted local)".into()));
+        }
+        Ok(run.issue(at, Held::Term(lam, pi, lam_lvl)))
     }
 
     /// `Revert(h, x)`: the type `(y: X) → h[y/x]` for `x` a local of the
@@ -4801,6 +4810,51 @@ impl Host<'_> {
         let (hty, hlevel) = self.kernel_type(run, at, head).ok_or_else(|| Fault::Ill("the head has no type".into()))?;
         let head = run.issue_shared(at, head, hty, hlevel);
         Ok(SpineView { head, args })
+    }
+
+    /// Classify the arguments of `h`'s application spine for congruence closure
+    /// modulo `Type::Squash` (`blackboard.rs`). Returns `Some` only when at
+    /// least one dependent argument is solely depended on by later `Squash`
+    /// arguments.
+    fn squash_spine_kinds(&self, run: &Run, h: u64, sp: &SpineView) -> Option<Vec<crate::rewrite::SpineArgKind>> {
+        let (at, Held::Term(t, ..)) = run.held(h).ok()? else { return None };
+        let t = run.committed_tm(&t)?;
+        let cx = run.cx(at).ok()?;
+        let mut arg_deps = Vec::with_capacity(sp.args.len());
+        for &(ah, dep) in &sp.args {
+            let (_, Held::Term(at_tm, at_ty, _)) = run.held(ah).ok()? else { return None };
+            let at_tm = run.committed_tm(&at_tm)?;
+            let at_ty = run.committed_ty(&at_ty)?;
+            arg_deps.push((Rc::new(at_tm), at_ty, dep));
+        }
+        crate::rewrite::Rewrites(self.0).classify_squash_spine(&cx, &t, &arg_deps)
+    }
+
+    /// Build a kernel-checked equality proof `a = b` modulo `Type::Squash`
+    /// arguments, returning a handle in scope `at`.
+    fn squash_cong_proof(
+        &self,
+        run: &mut Run,
+        at: usize,
+        a_h: u64,
+        b_h: u64,
+        steps: &[(usize, Term, Type)],
+    ) -> Option<u64> {
+        let (_, Held::Term(ta, ty_a, lvl_a)) = run.held(a_h).ok()? else { return None };
+        let (_, Held::Term(tb, ..)) = run.held(b_h).ok()? else { return None };
+        let ta = run.committed_tm(&ta)?;
+        let tb = run.committed_tm(&tb)?;
+        let ty_a = run.committed_ty(&ty_a)?;
+        let cx = run.cx(at).ok()?;
+        let pf = crate::rewrite::Rewrites(self.0)
+            .build_squash_cong_proof(&cx, &ta, &tb, &ty_a, &lvl_a, steps)?;
+        let eq_ty = Type::Id {
+            level: lvl_a.clone(),
+            ty: Rc::new(ty_a),
+            lhs: Rc::new(ta),
+            rhs: Rc::new(tb),
+        };
+        Some(run.issue(at, Held::Term(pf, eq_ty, lvl_a)))
     }
 
     /// `Fields(e)`: the term `e`, of a non-indexed inductive type
