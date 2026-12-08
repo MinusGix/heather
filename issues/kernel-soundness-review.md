@@ -40,9 +40,10 @@ claim is about what `check_term` accepts.
 ## Owed by the fixes
 
 - [[soundness-fixes-x86-fuel-regression]]: with the fixes in,
-  `lib/std/arch/x86_64/x86_64.hthr` runs out of kernel fuel in several
-  `decode_*_complete` proofs and the plain `scripts/test` lane stops there.
-  Which fix costs it is not yet measured; the memo key is the suspect.
+  `lib/std/arch/x86_64/x86_64.hthr` ran out of kernel fuel in several
+  `decode_*_complete` proofs because `Env::push_entry` minted a fresh
+  `scope_id` per push. Fixed by interning `(parent_scope_id, vty.scope_key(),
+  level)` in `ValueArena::push_scope_id`. Closed.
 
 ## Covered, nothing found
 

@@ -1151,6 +1151,48 @@ impl<'v> Dom<'v> for Values {
         // (`issues/conv-verdict-memo-crosses-scopes.md`). A scope id is
         // fresh at every binder or telescope push and at every change of Γ,
         // so one id is one Γ, read under one Ψ.
+        // When either closure carries pending binders (`sat > home`), `open_tm`
+        // supplies `Γ[home..sat]` from `env`, so only that pending window's
+        // binder types can differ between two calls with the exact same pair of
+        // `TmClo` pointers (any capture already inside `a.clo`/`b.clo` predates
+        // any branch divergence because `ValueArena::tm_syn` keys shared syntax
+        // on the full `env.scope_id`). When both are already saturated, only
+        // the arena-wide `var(l)` singletons depend on `Γ[0..=l]`.
+        let var_depth = |clo: &'v TmClo<'v>| match clo.view() {
+            crate::value::TmCloView::Val(Val::Neutral(n)) if n.spine.is_empty() => match n.head {
+                crate::value::Head::Var(l) => Some(l.0 + 1),
+                _ => None,
+            },
+            _ => None,
+        };
+        let max_var = match (var_depth(a.clo), var_depth(b.clo)) {
+            (Some(d1), Some(d2)) => Some(d1.max(d2)),
+            (Some(d), None) | (None, Some(d)) => Some(d),
+            (None, None) => None,
+        };
+        let scope_key = if a.sat > a.home || b.sat > b.home {
+            let min_home = match (a.sat > a.home, b.sat > b.home) {
+                (true, true) => a.home.min(b.home),
+                (true, false) => a.home,
+                (false, true) => b.home,
+                (false, false) => unreachable!(),
+            };
+            let max_sat = match (a.sat > a.home, b.sat > b.home) {
+                (true, true) => a.sat.max(b.sat),
+                (true, false) => a.sat,
+                (false, true) => b.sat,
+                (false, false) => unreachable!(),
+            };
+            match max_var {
+                Some(d) => env.scope_at(max_sat.max(d)),
+                None => env.pending_scope_id(min_home, max_sat),
+            }
+        } else {
+            match max_var {
+                Some(d) => env.scope_at(d),
+                None => env.base_scope_id,
+            }
+        };
         Some((
             a.clo as *const TmClo<'v> as usize,
             a.home,
@@ -1160,7 +1202,7 @@ impl<'v> Dom<'v> for Values {
             b.sat,
             env.psi.bindings.len(),
             env.layer as u8,
-            env.scope_id,
+            scope_key,
         ))
     }
 

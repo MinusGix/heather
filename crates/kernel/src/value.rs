@@ -378,6 +378,26 @@ impl<'v> Env<'v> {
     }
 }
 
+/// Structural identity of a pushed binder's type closure for
+/// [`ValueArena::push_scope_id`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ScopeTyKey {
+    Nat,
+    Unit(Level),
+    Empty(Level),
+    SEmpty(Level),
+    Ty(Level),
+    /// Closed `El(level, Global(Const(p), []))`: a non-polymorphic named type
+    /// (`Bool`, `Int`, `Rat`, `Dyadic`, ...), canonical across `Rc` allocations
+    /// and `Syn`/`El` representations.
+    ElConst(Level, u32),
+    /// Syntactic closure `(body_ptr, scope_env_id, gshift)`.
+    Syn(usize, u64, u32),
+    Val(usize),
+    El(Level, usize),
+    Vec(Level, usize, usize),
+}
+
 /// Region storage for one conversion/evaluation query. Semantic graph edges
 /// borrow this region, so releasing a query drops flat arena storage rather
 /// than recursively walking a reference-counted graph.
@@ -406,6 +426,15 @@ pub struct ValueArena<'v> {
     /// from crossing between unrelated binder branches that share an
     /// `Env::identity(depth)` closure.
     scope_gen: Cell<u64>,
+    /// Structural interning of `push_entry` scopes: `(parent_scope_id,
+    /// entry_type_identity, level) -> scope_id`. Two pushes of the exact same
+    /// binder type under one parent scope represent the exact same `Γ` and
+    /// share verdicts, while pushes of different binder types stay distinct
+    /// (`issues/soundness-fixes-x86-fuel-regression.md`).
+    scope_intern: RefCell<PtrMap<(u64, ScopeTyKey, Level), u64>>,
+    /// Structural interning of the observable local-env prefix for
+    /// [`ScopeTyKey::Syn`]: `(parent_env_id, tm_clo_ptr) -> env_id`.
+    scope_env_intern: RefCell<PtrMap<(u64, usize), u64>>,
     /// Closed closures' values, by [`TmClo::closed_ident`]
     /// ([`ValueArena::memo_closed`]); kept, like a closure's own memo, for
     /// the query, and alive by the same argument as `transducers`' keys.
@@ -1114,6 +1143,8 @@ impl<'v> ValueArena<'v> {
             fold_classes: RefCell::new(PtrMap::default()),
             probe_depth: Cell::new(0),
             scope_gen: Cell::new(0),
+            scope_intern: RefCell::new(PtrMap::default()),
+            scope_env_intern: RefCell::new(PtrMap::default()),
             closed_values: RefCell::new(PtrMap::default()),
             closed_any: Cell::new(false),
             bit_types: RefCell::new(PtrMap::default()),
@@ -1167,7 +1198,9 @@ impl<'v> ValueArena<'v> {
                 forced: (Cell::new(0), Cell::new(0)),
                 fold_classes: RefCell::new(PtrMap::default()),
                 probe_depth: Cell::new(0),
-            scope_gen: Cell::new(0),
+                scope_gen: Cell::new(0),
+                scope_intern: RefCell::new(PtrMap::default()),
+                scope_env_intern: RefCell::new(PtrMap::default()),
                 closed_values: RefCell::new(PtrMap::default()),
                 closed_any: Cell::new(false),
                 bit_types: RefCell::new(PtrMap::default()),
@@ -1553,6 +1586,76 @@ impl<'v> ValueArena<'v> {
         let next = self.scope_gen.get().wrapping_add(1);
         self.scope_gen.set(next);
         next
+    }
+
+    /// Structural id for the slice of `env` observable by a syntax node with
+    /// `used = type_local_use(body)`. Two environments with the same id answer
+    /// every `env.lookup(arena, i)` identically for `i < used.bound` (and agree
+    /// on `env.len()` whenever `used.has_wk` or `used.bound > env.len()`), so
+    /// re-opening the same type closure via `open_ty` / `extend_vars` produces
+    /// the same scope key instead of minting a fresh scope per `EnvNode`.
+    fn scope_env_id(&'v self, env: Env<'v>, used: crate::bounds::LocalUse) -> u64 {
+        if used.bound == 0 && !used.has_wk {
+            return 0;
+        }
+        let len = env.len();
+        let k = if used.has_wk { len } else { used.bound.min(len) } as usize;
+        // Tag bit 63 separates base tags from interned trie ids (1, 2, ...).
+        let base_tag: u64 = if used.has_wk || used.bound > len {
+            (1u64 << 63) | (len as u64 + 1)
+        } else {
+            1u64 << 63
+        };
+        if k == 0 {
+            return base_tag;
+        }
+        let mut stack_buf = [0usize; 16];
+        let mut heap_buf: Vec<usize> = Vec::new();
+        let entries: &mut [usize] = if k <= stack_buf.len() {
+            &mut stack_buf[..k]
+        } else {
+            heap_buf.resize(k, 0);
+            &mut heap_buf[..k]
+        };
+        let mut cur = env.node;
+        for (i, slot) in entries.iter_mut().enumerate() {
+            let clo = match cur {
+                Some(n) => {
+                    cur = n.rest;
+                    n.val
+                }
+                None => self.var(LocalLevel(len - 1 - i as u32)),
+            };
+            *slot = clo as *const TmClo<'v> as usize;
+        }
+        let mut map = self.scope_env_intern.borrow_mut();
+        let mut id = base_tag;
+        for &ptr in entries.iter().rev() {
+            if let Some(&next) = map.get(&(id, ptr)) {
+                id = next;
+            } else {
+                let next = (map.len() as u64) + 1;
+                map.insert((id, ptr), next);
+                id = next;
+            }
+        }
+        id
+    }
+
+    /// Structural scope id for `Env::push_entry`: interns `(parent, vty, level)`
+    /// so re-entering the same binder type under the same parent scope reuses
+    /// the same scope id (and conversion verdicts), while distinct binder types
+    /// receive distinct ids.
+    #[inline]
+    pub(crate) fn push_scope_id(&'v self, parent: u64, vty: &'v TyClo<'v>, level: Level) -> u64 {
+        let key = (parent, vty.scope_key(self), level);
+        let mut map = self.scope_intern.borrow_mut();
+        if let Some(&id) = map.get(&key) {
+            return id;
+        }
+        let id = self.next_scope_id();
+        map.insert(key, id);
+        id
     }
 
     /// The decided bit criterion for `elem`, if it has been decided; the
@@ -1984,6 +2087,62 @@ impl<'v> TyClo<'v> {
                 (Rc::as_ptr(body) as usize, node, len, gshift)
             }
             _ => (self as *const TyClo<'v> as usize, usize::MAX, u32::MAX, u32::MAX),
+        }
+    }
+
+    /// Structural key identifying this binder type closure for
+    /// [`ValueArena::push_scope_id`]. Atomic closed types (`Nat`, `Unit`,
+    /// `Empty`, `SEmpty`, `Ty`) and closed monomorphic `El(Global(Const(p)))`
+    /// types canonicalize across representations; closed syntactic types ignore
+    /// irrelevant local captures and `OWNER` tags (keying on `env.gshift()`).
+    fn scope_key(&self, arena: &'v ValueArena<'v>) -> ScopeTyKey {
+        match self.view() {
+            TyCloView::Syn { env, body } => match &**body {
+                Type::Nat => ScopeTyKey::Nat,
+                Type::Unit { level } => ScopeTyKey::Unit(*level),
+                Type::Empty { level } => ScopeTyKey::Empty(*level),
+                Type::SEmpty { level } => ScopeTyKey::SEmpty(*level),
+                Type::Ty(level) => ScopeTyKey::Ty(*level),
+                Type::El { level, tm } => {
+                    if let Term::GlobalTm { var, subst } = &**tm
+                        && subst.terms.is_empty()
+                        && matches!(subst.tail, crate::term::SubstTail::Empty)
+                        && let GlobalRef::Const(p) = var.view()
+                    {
+                        return ScopeTyKey::ElConst(*level, p);
+                    }
+                    let used = crate::bounds::type_local_use(body);
+                    let env_id = arena.scope_env_id(*env, used);
+                    ScopeTyKey::Syn(Rc::as_ptr(body) as usize, env_id, env.gshift())
+                }
+                _ => {
+                    let used = crate::bounds::type_local_use(body);
+                    let env_id = arena.scope_env_id(*env, used);
+                    ScopeTyKey::Syn(Rc::as_ptr(body) as usize, env_id, env.gshift())
+                }
+            },
+            TyCloView::Val(v) => match v {
+                VTy::Nat => ScopeTyKey::Nat,
+                VTy::Unit { level } => ScopeTyKey::Unit(*level),
+                VTy::Empty { level } => ScopeTyKey::Empty(*level),
+                VTy::SEmpty { level } => ScopeTyKey::SEmpty(*level),
+                VTy::Ty(level) => ScopeTyKey::Ty(*level),
+                _ => ScopeTyKey::Val(v as *const VTy<'v> as usize),
+            },
+            TyCloView::El { level, tm } => {
+                if let TmCloView::Syn { body, .. } = tm.view()
+                    && let Term::GlobalTm { var, subst } = &**body
+                    && subst.terms.is_empty()
+                    && matches!(subst.tail, crate::term::SubstTail::Empty)
+                    && let GlobalRef::Const(p) = var.view()
+                {
+                    return ScopeTyKey::ElConst(*level, p);
+                }
+                ScopeTyKey::El(*level, tm as *const TmClo<'v> as usize)
+            }
+            TyCloView::Vec { level, elem, len } => {
+                ScopeTyKey::Vec(*level, elem as *const TyClo<'v> as usize, len as *const TmClo<'v> as usize)
+            }
         }
     }
 
@@ -3541,5 +3700,135 @@ mod tests {
             metrics.reset();
             assert_eq!(metrics.snapshot(), Default::default());
         }
+    }
+
+    #[test]
+    fn structural_push_scope_id_shares_same_binder_type_and_separates_distinct_ones() {
+        use crate::level::Level;
+        use crate::term::Type;
+
+        let arena = ValueArena::new();
+        let z = Level::Zero;
+        let one = Level::succ(z);
+        let root = arena.next_scope_id();
+        let other_root = arena.next_scope_id();
+
+        let env0 = super::Env::identity(1);
+        let env1 = super::Env::identity(2);
+
+        // Atomic closed types canonicalize across Syn and Val under the same parent.
+        let unit_syn = arena.ty(super::TyClo::new(env0, Rc::new(Type::Unit { level: z })));
+        let unit_val = arena.ty(super::TyClo::val(arena.vty(super::VTy::Unit { level: z })));
+        let nat_syn = arena.ty(super::TyClo::new(env0, Rc::new(Type::Nat)));
+        let nat_val = arena.ty(super::TyClo::val(arena.vty(super::VTy::Nat)));
+        let unit1_syn = arena.ty(super::TyClo::new(env0, Rc::new(Type::Unit { level: one })));
+
+        let s_unit_syn = arena.push_scope_id(root, unit_syn, z);
+        let s_unit_val = arena.push_scope_id(root, unit_val, z);
+        assert_eq!(s_unit_syn, s_unit_val, "Unit Syn and Val share a scope id");
+
+        let s_nat_syn = arena.push_scope_id(root, nat_syn, z);
+        let s_nat_val = arena.push_scope_id(root, nat_val, z);
+        assert_eq!(s_nat_syn, s_nat_val, "Nat Syn and Val share a scope id");
+
+        // Distinct types, levels, or parents get distinct scope ids.
+        assert_ne!(s_unit_syn, s_nat_syn);
+        assert_ne!(s_unit_syn, arena.push_scope_id(root, unit1_syn, z));
+        assert_ne!(s_unit_syn, arena.push_scope_id(root, unit_syn, one));
+        assert_ne!(s_unit_syn, arena.push_scope_id(other_root, unit_syn, z));
+
+        // Closed compound types ignore irrelevant local captures and OWNER tags;
+        // open compound types separate distinct environments.
+        let closed_pi = Rc::new(Type::Pi {
+            dom_level: z,
+            cod_level: z,
+            dom: Rc::new(Type::Nat),
+            cod: Rc::new(Type::Unit { level: z }),
+        });
+        let pi_a = arena.ty(super::TyClo::new(env0, Rc::clone(&closed_pi)));
+        let pi_b = arena.ty(super::TyClo::new(env1, closed_pi));
+        assert_eq!(arena.push_scope_id(root, pi_a, z), arena.push_scope_id(root, pi_b, z));
+
+        let open_id = Rc::new(Type::Id {
+            level: z,
+            ty: Rc::new(Type::Nat),
+            lhs: Rc::new(crate::term::Term::Var(crate::term::LocalVar(0))),
+            rhs: Rc::new(crate::term::Term::Zero),
+        });
+        let id_a = arena.ty(super::TyClo::new(env0, Rc::clone(&open_id)));
+        let id_b = arena.ty(super::TyClo::new(env0, Rc::clone(&open_id)));
+        let id_other_env = arena.ty(super::TyClo::new(env1, open_id));
+        assert_eq!(arena.push_scope_id(root, id_a, z), arena.push_scope_id(root, id_b, z));
+        assert_ne!(arena.push_scope_id(root, id_a, z), arena.push_scope_id(root, id_other_env, z));
+
+        // Monomorphic named types `El(Global(Const(p), []))` canonicalize across Rc allocations.
+        let empty_subst = || crate::term::LocalSubst {
+            tail: crate::term::SubstTail::Empty,
+            terms: Vec::new(),
+        };
+        let el1 = arena.ty(super::TyClo::new(
+            env0,
+            Rc::new(Type::El {
+                level: z,
+                tm: Rc::new(crate::term::Term::GlobalTm {
+                    var: crate::term::GlobalVar::constant(42),
+                    subst: empty_subst(),
+                }),
+            }),
+        ));
+        let el2 = arena.ty(super::TyClo::new(
+            env1,
+            Rc::new(Type::El {
+                level: z,
+                tm: Rc::new(crate::term::Term::GlobalTm {
+                    var: crate::term::GlobalVar::constant(42),
+                    subst: empty_subst(),
+                }),
+            }),
+        ));
+        let el_other = arena.ty(super::TyClo::new(
+            env0,
+            Rc::new(Type::El {
+                level: z,
+                tm: Rc::new(crate::term::Term::GlobalTm {
+                    var: crate::term::GlobalVar::constant(43),
+                    subst: empty_subst(),
+                }),
+            }),
+        ));
+        assert_eq!(arena.push_scope_id(root, el1, z), arena.push_scope_id(root, el2, z));
+        assert_ne!(arena.push_scope_id(root, el1, z), arena.push_scope_id(root, el_other, z));
+
+        // Separately allocated `EnvNode` spines holding the same observable
+        // `TmClo` entries (as `open_ty` / `extend_vars` produces on re-entry)
+        // share one scope id, and an explicit push of `var(0)` matches
+        // `Env::identity(1)`.
+        let open_id2 = Rc::new(Type::Id {
+            level: z,
+            ty: Rc::new(Type::Nat),
+            lhs: Rc::new(crate::term::Term::Var(crate::term::LocalVar(0))),
+            rhs: Rc::new(crate::term::Term::Zero),
+        });
+        let v0 = arena.var(super::LocalLevel(0));
+        let v1 = arena.var(super::LocalLevel(1));
+        let ext_a = Env::empty().push(&arena, v1);
+        let ext_b = Env::empty().push(&arena, v1);
+        assert!(!Env::ptr_eq(&ext_a, &ext_b));
+        let ext_id = Env::identity(1);
+        let ext_diff = Env::empty().push(&arena, v0);
+        // Unobserved older slot (index 1, while `open_id2` has `used.bound == 1`).
+        let ext_unobs_a = Env::empty().push(&arena, v0).push(&arena, v1);
+        let ext_unobs_b = Env::empty().push(&arena, v1).push(&arena, v1);
+        let s_a = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_a, Rc::clone(&open_id2))), z);
+        let s_b = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_b, Rc::clone(&open_id2))), z);
+        let s_id = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_id, Rc::clone(&open_id2))), z);
+        let s_diff = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_diff, Rc::clone(&open_id2))), z);
+        let s_ua = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_unobs_a, Rc::clone(&open_id2))), z);
+        let s_ub = arena.push_scope_id(root, arena.ty(super::TyClo::new(ext_unobs_b, open_id2)), z);
+        assert_eq!(s_a, s_b);
+        assert_eq!(s_id, s_diff);
+        assert_eq!(s_a, s_ua);
+        assert_eq!(s_ua, s_ub);
+        assert_ne!(s_a, s_diff);
     }
 }

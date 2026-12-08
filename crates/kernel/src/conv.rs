@@ -1922,7 +1922,10 @@ struct Env<'v> {
     /// `(univs, globals, locals)`. Read by [`Dom::embed_ty_at`], which has to
     /// carry a recursor's stored environment across exactly that telescope.
     tele: (u32, u32, u32),
-    /// Monotonic id for this `Γ`/`Ψ` branch (`ValueArena::next_scope_id`),
+    /// Scope id at the base prefix `vbase` (before any `vtys` entry was
+    /// pushed); `0` at the root query and fresh at each `in_ctx` / `push_tele`.
+    base_scope_id: u64,
+    /// Structural id for this `Γ`/`Ψ` branch (`ValueArena::push_scope_id`),
     /// bumped whenever `in_ctx`, `push_entry`, or `push_tele` changes the
     /// ambient binder types.
     scope_id: u64,
@@ -1936,6 +1939,7 @@ struct TyEnv<'v>(Option<Rc<TyEnvNode<'v>>>);
 struct TyEnvNode<'v> {
     ty: &'v TyClo<'v>,
     level: Level,
+    scope_id: u64,
     rest: TyEnv<'v>,
 }
 
@@ -1944,8 +1948,22 @@ impl<'v> TyEnv<'v> {
         TyEnv(None)
     }
 
-    fn push(&self, ty: &'v TyClo<'v>, level: Level) -> TyEnv<'v> {
-        TyEnv(Some(Rc::new(TyEnvNode { ty, level, rest: self.clone() })))
+    fn push(&self, ty: &'v TyClo<'v>, level: Level, scope_id: u64) -> TyEnv<'v> {
+        TyEnv(Some(Rc::new(TyEnvNode { ty, level, scope_id, rest: self.clone() })))
+    }
+
+    /// The `scope_id` recorded `i` binders out from the innermost one.
+    fn scope_nth(&self, i: u32) -> Option<u64> {
+        let mut cur = self;
+        let mut k = i;
+        loop {
+            let n = cur.0.as_ref()?;
+            if k == 0 {
+                return Some(n.scope_id);
+            }
+            k -= 1;
+            cur = &n.rest;
+        }
     }
 
     /// The entry `i` binders out from the innermost one.
@@ -2004,7 +2022,69 @@ impl<'v> Env<'v> {
             vtys: TyEnv::empty(),
             vbase: gamma.entries.len() as u32,
             tele: (0, 0, 0),
+            base_scope_id: 0,
             scope_id: 0,
+        }
+    }
+
+    /// Scope id for the `Γ`-prefix of length `depth`. Two closures whose
+    /// `sat` bounds are both `<= depth` cannot reference any binder at level
+    /// `>= depth`, so their verdict depends only on `Γ[0..depth]`.
+    #[inline]
+    fn scope_at(&self, depth: u32) -> u64 {
+        if depth >= self.len {
+            self.scope_id
+        } else if depth <= self.vbase {
+            self.base_scope_id
+        } else {
+            self.vtys.scope_nth(self.len - depth).unwrap_or(self.base_scope_id)
+        }
+    }
+
+    /// Structural scope id covering only the pending binder window
+    /// `Γ[from..to]`, rooted at `self.base_scope_id`. Used by
+    /// `Values::tm_memo_key` when `sat > home`: any capture already inside a
+    /// shared `TmClo` predates any sibling branch that diverged before `from`
+    /// (`ValueArena::tm_syn` keys shared syntax on the full `env.scope_id`),
+    /// so only the pending binders `from..to` that `open_tm` supplies from
+    /// `env` can differ between two calls on the same closure pair.
+    fn pending_scope_id(&self, from: u32, to: u32) -> u64 {
+        let to = to.min(self.len);
+        let from = from.max(self.vbase).min(to);
+        if from >= to {
+            return self.base_scope_id;
+        }
+        let skip = self.len - to;
+        let count = (to - from) as usize;
+        let mut cur = &self.vtys;
+        for _ in 0..skip {
+            let Some(n) = cur.0.as_ref() else { return self.base_scope_id };
+            cur = &n.rest;
+        }
+        if count <= 4 {
+            let mut slice: [Option<(&'v TyClo<'v>, Level)>; 4] = [None; 4];
+            for slot in slice[..count].iter_mut().rev() {
+                let Some(n) = cur.0.as_ref() else { break };
+                *slot = Some((n.ty, n.level));
+                cur = &n.rest;
+            }
+            let mut sid = self.base_scope_id;
+            for (ty, level) in slice[..count].iter().flatten() {
+                sid = self.arena.push_scope_id(sid, ty, *level);
+            }
+            sid
+        } else {
+            let mut entries = Vec::with_capacity(count);
+            for _ in 0..count {
+                let Some(n) = cur.0.as_ref() else { break };
+                entries.push((n.ty, n.level));
+                cur = &n.rest;
+            }
+            let mut sid = self.base_scope_id;
+            for (ty, level) in entries.into_iter().rev() {
+                sid = self.arena.push_scope_id(sid, ty, level);
+            }
+            sid
         }
     }
 
@@ -2042,6 +2122,7 @@ impl<'v> Env<'v> {
     /// variables, at levels of its own.
     fn in_ctx(&self, gamma: LocalCtx, layer: Layer) -> Env<'v> {
         let vbase = gamma.entries.len() as u32;
+        let sid = self.arena.next_scope_id();
         Env {
             gamma,
             len: vbase,
@@ -2049,7 +2130,8 @@ impl<'v> Env<'v> {
             vtys: TyEnv::empty(),
             vbase,
             tele: (0, 0, 0),
-            scope_id: self.arena.next_scope_id(),
+            base_scope_id: sid,
+            scope_id: sid,
             ..self.clone()
         }
     }
@@ -2067,14 +2149,15 @@ impl<'v> Env<'v> {
 
     fn push_entry(&self, ty: Option<Rc<Type>>, vty: &'v TyClo<'v>, level: Level) -> Env<'v> {
         let mut e = self.clone();
-        e.vtys = e.vtys.push(vty, level.clone());
+        let sid = self.arena.push_scope_id(self.scope_id, vty, level);
+        e.vtys = e.vtys.push(vty, level, sid);
         if let Some(ty) = ty
             && e.gamma.entries.len() as u32 == e.len
         {
             e.gamma.entries.push(CtxEntry { ty, level });
         }
         e.len += 1;
-        e.scope_id = self.arena.next_scope_id();
+        e.scope_id = sid;
         e
     }
 
@@ -2089,9 +2172,13 @@ impl<'v> Env<'v> {
         let cache = Rc::new(GlobalCache::for_psi(&psi));
         let psi = Rc::new(psi);
         let o = Outer { arena: self.arena, univs: tu, globals: tg };
+        let base_sid = self.arena.next_scope_id();
+        let mut sid = base_sid;
         let mut vtys = TyEnv::empty();
         for (t, l) in self.vtys.to_vec() {
-            vtys = vtys.push(value::shift::ty_clo(&t, o), l);
+            let shifted = value::shift::ty_clo(&t, o);
+            sid = self.arena.push_scope_id(sid, shifted, l);
+            vtys = vtys.push(shifted, l, sid);
         }
         Env {
             arena: self.arena,
@@ -2103,7 +2190,8 @@ impl<'v> Env<'v> {
             vtys,
             vbase: self.vbase,
             tele: (tu, tg, 0),
-            scope_id: self.arena.next_scope_id(),
+            base_scope_id: base_sid,
+            scope_id: sid,
         }
     }
 

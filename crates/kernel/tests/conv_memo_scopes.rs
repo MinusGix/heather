@@ -427,3 +427,81 @@ fn sigma_code_body_verdict_stays_at_its_binder_type() {
         Err(ConvError::NotConvertible),
     );
 }
+
+// ---------------------------------------------------------------------------
+// Identical sibling binder types still share memoized verdicts
+// ---------------------------------------------------------------------------
+//
+// `issues/soundness-fixes-x86-fuel-regression.md`: every enum lowers to a
+// nested sum of `Unit`. When sibling `case` branches bind the *same* type
+// under the *same* parent scope, `push_entry` interns `(parent, vty, level)`
+// to one scope id so shared sub-comparisons hit the verdict memo instead of
+// re-checking exponentially across the case tree.
+
+#[test]
+fn identical_sibling_binder_types_share_verdict_memo() {
+    let depth: usize = 16;
+    let bool_ty = Type::Sum {
+        lhs_level: z(),
+        rhs_level: z(),
+        lhs: rty(unit()),
+        rhs: rty(unit()),
+    };
+    // Context: `(w : Nat, b_0 : Unit + Unit, ..., b_{depth-1} : Unit + Unit)`.
+    let mut tys = Vec::with_capacity(depth + 1);
+    tys.push(Type::Nat);
+    for _ in 0..depth {
+        tys.push(bool_ty.clone());
+    }
+    let gamma = ctx(tys);
+
+    // At depth `d` inside `d` nested `case` binders, `w` is at de Bruijn index
+    // `depth + d` (since `w` is outermost, followed by `depth` bools and `d`
+    // branch binders), and `b_d` is at index `(depth - 1 - d) + d = depth - 1`.
+    let w_at_leaf = v((2 * depth) as u32);
+    let id_nat = Term::Lam { dom_level: z(), cod_level: z(), dom: rty(Type::Nat), body: rt(v(0)) };
+    let mut lhs = rt(Term::App {
+        fun: rt(id_nat),
+        dom_level: z(),
+        cod_level: z(),
+        dom: rty(Type::Nat),
+        cod: rty(Type::Nat),
+        arg: rt(w_at_leaf.clone()),
+    });
+    let mut rhs = rt(w_at_leaf);
+
+    for _ in (0..depth).rev() {
+        let scrut = rt(v((depth - 1) as u32));
+        lhs = rt(Term::Case {
+            lhs_level: z(),
+            rhs_level: z(),
+            motive_level: z(),
+            lhs: rty(unit()),
+            rhs: rty(unit()),
+            motive: rty(Type::Nat),
+            case_l: Rc::clone(&lhs),
+            case_r: lhs,
+            scrut: Rc::clone(&scrut),
+        });
+        rhs = rt(Term::Case {
+            lhs_level: z(),
+            rhs_level: z(),
+            motive_level: z(),
+            lhs: rty(unit()),
+            rhs: rty(unit()),
+            motive: rty(Type::Nat),
+            case_l: Rc::clone(&rhs),
+            case_r: rhs,
+            scrut,
+        });
+    }
+
+    // With 2^16 = 65,536 paths and distinct leaf syntax on the two sides,
+    // failing to share memo verdicts across identical `Unit` branches exhausts
+    // a 5,000-step budget; structural `push_scope_id` finishes in O(depth).
+    assert_eq!(
+        conv_term(&psi(), &gamma, Layer::Prog, &lhs, &rhs, &Type::Nat, &z(), 5_000),
+        Ok(()),
+        "identical sibling Unit branches must share verdict memo hits",
+    );
+}
