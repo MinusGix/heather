@@ -236,7 +236,7 @@ impl ModulePassMut<'_> {
                 self.pass.omega_reports.borrow_mut().truncate(omega_mark);
             } else {
                 ResolutionMut(self).mint_pending();
-                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source));
+                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source, warn_mark));
                 if let Some(mark) = slice_mark {
                     DeltasMut(self).slice_elaborated();
                     DeltasMut(self).slice_end(mark, slice_source, slice_start, false, unsealing.finish());
@@ -595,7 +595,7 @@ impl ModulePassMut<'_> {
                 DeltasMut(self).slice_failed(slice_mark, slice_source, slice_start);
             } else {
                 ResolutionMut(self).mint_pending();
-                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source));
+                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source, warn_mark));
                 if let Some(mark) = slice_mark {
                     DeltasMut(self).slice_elaborated();
                     DeltasMut(self).slice_end(mark, slice_source, slice_start, false, unsealing.finish());
@@ -636,5 +636,192 @@ fn item_is_inert(item: &Item, idx: usize, plan: &ItemPlan) -> bool {
         Item::Import(_) => true,
         Item::Decl(_) | Item::Inductive(_) => plan.in_group.get(&idx).is_some_and(|&g| plan.groups[g][0] != idx),
         _ => false,
+    }
+}
+
+/// A parsed module prepared for stepwise item-by-item elaboration and
+/// speculative per-declaration probing (`heather probe`).
+pub struct ProbeModule {
+    pub file: heather_syntax::File,
+    plan: ItemPlan,
+    pub module: String,
+    src: String,
+}
+
+impl ProbeModule {
+    /// Whether item `idx` belongs to a mutual recursion or mutual inductive group.
+    pub fn in_mutual_group(&self, idx: usize) -> bool {
+        self.plan.in_group.contains_key(&idx)
+    }
+}
+
+/// Resource bounds for a single speculative probe attempt.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProbeLimits {
+    pub timeout: Option<std::time::Duration>,
+    pub max_requests: Option<usize>,
+}
+
+/// Outcome of a single speculative probe attempt.
+pub struct ProbeOutcome {
+    pub result: R<()>,
+    pub elapsed: std::time::Duration,
+    pub tactic_requests: usize,
+    pub timed_out: bool,
+    pub hit_request_cap: bool,
+}
+
+impl Elaborator {
+    /// Parse `src`, enter `module`'s scope (plus any loaded `extra_tactic_imports`
+    /// added as tactic-only imports), and prepare for stepwise item elaboration.
+    /// If `previous` is supplied (from a cached semantic image of this module),
+    /// non-probed items can replay their stored slices instead of re-elaborating.
+    pub fn begin_probe_module(
+        &mut self,
+        module: &str,
+        src: &str,
+        extra_tactic_imports: &[&str],
+        previous: Option<&crate::ModuleDelta>,
+    ) -> R<ProbeModule> {
+        let mut file = parse_file(src)?;
+        crate::return_tuples::expand(&mut file.items)?;
+        if let Some(prev) = previous {
+            let psi_base = self.psi.bindings.len();
+            *self.pass.module_journal.borrow_mut() = Some(crate::module_delta::ModuleJournal::new(
+                psi_base,
+                self.pass.warnings.borrow().len(),
+            ));
+            self.pass.slice_plan = Some(crate::module_delta::SlicePlan {
+                previous: heather_kernel::rc::Rc::new(prev.clone()),
+                exact: false,
+                report: Default::default(),
+                force: Default::default(),
+                met: Default::default(),
+                changed: Default::default(),
+            });
+        }
+        ModulePassMut(self).enter_module(module, &file, src)?;
+        if previous.is_some() {
+            DeltasMut(self).slice_enter(module);
+        }
+        if !extra_tactic_imports.is_empty() {
+            let mut scope = self.names.scope().clone();
+            let mut changed = false;
+            for &extra in extra_tactic_imports {
+                if extra != module
+                    && self.names.has_module(extra)
+                    && !scope.imports_module(extra)
+                    && !scope.tactics.iter().any(|t| t == extra)
+                {
+                    scope.tactics.push(extra.to_string());
+                    changed = true;
+                }
+            }
+            if changed {
+                self.names.enter_scope(scope);
+            }
+        }
+        let plan = ModulePassMut(self).begin_container(&file);
+        Ok(ProbeModule { file, plan, module: module.to_string(), src: src.to_string() })
+    }
+
+    /// Elaborate (or, when `allow_replay` is true and a previous module delta
+    /// matches, slice-replay) and commit item `idx` of a [`ProbeModule`],
+    /// returning `(result, elapsed, replayed)`.
+    pub fn probe_commit_item(
+        &mut self,
+        pm: &ProbeModule,
+        idx: usize,
+        allow_replay: bool,
+    ) -> (R<()>, std::time::Duration, bool) {
+        self.memos.omega_memo.borrow_mut().clear();
+        self.pass.warnings.borrow_mut().clear();
+        self.pass.omega_reports.borrow_mut().clear();
+        self.pass.omega_failure_reports.borrow_mut().clear();
+        let item = &pm.file.items[idx];
+        let has_slice = self.pass.slice_plan.is_some();
+        let slice_src = has_slice.then(|| slice_source(&pm.file, &pm.src, idx, &pm.plan));
+        let slice_start = lint::item_span(item).start;
+        let slice_mark = Deltas(self).slice_begin();
+        let unsealing = heather_kernel::unseal::Recording::start();
+
+        if allow_replay
+            && let Some(src_slice) = slice_src.as_deref()
+            && DeltasMut(self).try_replay_slice(idx, src_slice, slice_start, item_is_inert(item, idx, &pm.plan))
+        {
+            if let Some(mark) = slice_mark {
+                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish());
+            }
+            return (Ok(()), std::time::Duration::ZERO, true);
+        }
+
+        let start = std::time::Instant::now();
+        let r = ModulePassMut(self).elab_item_at(&pm.file, idx, item, &pm.plan);
+        let elapsed = start.elapsed();
+        if r.is_err() {
+            self.pass.pending_derived.borrow_mut().clear();
+            self.pass.warnings.borrow_mut().clear();
+            if let Some(src_slice) = slice_src {
+                DeltasMut(self).slice_failed(slice_mark, src_slice, slice_start);
+            }
+            if let Some(g) = self.policy.gate.as_ref() {
+                g.abandon(&self.psi);
+            }
+        } else {
+            ResolutionMut(self).mint_pending();
+            if let (Some(mark), Some(src_slice)) = (slice_mark, slice_src) {
+                DeltasMut(self).slice_elaborated();
+                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish());
+            }
+        }
+        (r, elapsed, false)
+    }
+
+    /// Clean up per-container state after stepping through a [`ProbeModule`].
+    pub fn finish_probe_module(&mut self) {
+        self.pass.container_decls.borrow_mut().clear();
+        self.pass.slice_plan = None;
+        let _ = self.pass.module_journal.borrow_mut().take();
+    }
+
+    /// Speculatively elaborate `decl` in a fresh clone over the current
+    /// committed world (`Rc<CommittedWorld>` copy-on-write), running the real
+    /// inline kernel gate with tight deadline and tactic-request caps, then
+    /// immediately drop all per-probe state and clear thread-local caches.
+    pub fn probe_decl_speculative(&self, decl: &Decl, limits: ProbeLimits) -> ProbeOutcome {
+        let reqs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut probe = self.clone();
+        probe.policy.gate = None;
+        probe.pass.slice_plan = None;
+        let _ = probe.pass.module_journal.borrow_mut().take();
+        probe.pass.kernel_pool.set_workers(1);
+        probe.pass.warnings.borrow_mut().clear();
+        probe.pass.omega_reports.borrow_mut().clear();
+        probe.pass.omega_failure_reports.borrow_mut().clear();
+        probe.pass.pending_derived.borrow_mut().clear();
+        probe.memos.omega_memo.borrow_mut().clear();
+        probe.memos.scope_memo.borrow_mut().clear();
+        probe.memos.collection_memo.borrow_mut().clear();
+        probe.policy.probe_deadline = limits.timeout.map(|d| std::time::Instant::now() + d);
+        probe.policy.probe_max_requests = limits.max_requests;
+        probe.policy.probe_requests_made = Some(std::sync::Arc::clone(&reqs));
+
+        let start = std::time::Instant::now();
+        let result = {
+            let _item = crate::counterexample::CheckedItem::enter(decl);
+            probe.elab_decl(decl)
+        };
+        let elapsed = start.elapsed();
+        let tactic_requests = reqs.load(std::sync::atomic::Ordering::Relaxed);
+        drop(probe);
+        crate::clear_probe_caches();
+
+        let timed_out = result.as_ref().is_err_and(|e| {
+            matches!(e, ElabError::Elab { msg, .. } if msg.contains("exceeded the probe time limit"))
+        });
+        let hit_request_cap = result.as_ref().is_err_and(|e| {
+            matches!(e, ElabError::Elab { msg, .. } if msg.contains("requests without finishing"))
+        });
+        ProbeOutcome { result, elapsed, tactic_requests, timed_out, hit_request_cap }
     }
 }

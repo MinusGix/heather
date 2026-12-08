@@ -77,3 +77,9 @@ application arguments in order, and an explicit function-valued motive.
   initial stdlib census is 35 findings: 12 in `std/nat` and 23 in `std/int`,
   with the other std modules clean. Those rewrites and their genuine controls
   remain the open cleanup portion of this issue.
+- 2026-12-08: Attached a beta-eta-safe, comment-safe `LintFix` to
+  `MatchFunctionApplication` (dropping trailing applied binders when they do
+  not occur free in the `match`, so `--fix` moves the `match` into checking
+  position and a follow-up `--review --fix` pass removes any redundant motive).
+  Also added review-mode probed `RedundantMatchConvoy` (`redundant-match-convoy`)
+  for non-lambda immediately-applied hypothesis and `refl` convoys.

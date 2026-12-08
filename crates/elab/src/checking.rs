@@ -595,11 +595,11 @@ impl Checking<'_> {
         // in a library that adopted the lint's findings. So it is a
         // review-mode lint (`set_review_lints`), not part of a check.
         if self.policy.review_lints
+            && !self.in_generated()
             && let ExprKind::Match {
             generated: false,
             scrut,
             motive: Some(motive),
-            eqbind: None,
             ..
         } = &e.kind
             && !self.attempt.motive_redundancy_probe.get()
@@ -638,6 +638,155 @@ impl Checking<'_> {
                     motive.span,
                     Some(LintFix {
                         span: Span { start: scrut.span.end, end: motive.span.end },
+                        replacement: String::new(),
+                    }),
+                );
+            }
+        }
+        // Review-mode probe for non-dependent `j(proof, λ x _ => P, case)` → `rewrite(…, case)`.
+        if self.policy.review_lints
+            && !self.in_generated()
+            && !self.attempt.motive_redundancy_probe.get()
+            && !self.shadowed(cx, "rewrite")
+            && let ExprKind::J { proof, motive, case } = &e.kind
+            && let ExprKind::Lam { binders, body } = &motive.kind
+            && binders.len() == 2
+            && (binders[1].name == "_" || !crate::lint::mentions_binder(body, &binders[1].name))
+        {
+            let sym_local = cx.names.iter_inner().any(|n| n == "sym")
+                || cx.aliases.iter_inner().any(|a| a.name == "sym");
+            let unwrapped_sym = match &proof.kind {
+                ExprKind::App { head, args, named, explicit: false, .. }
+                    if named.is_empty()
+                        && args.len() == 1
+                        && matches!(&head.kind, ExprKind::Var(n) if n == "sym")
+                        && !sym_local =>
+                {
+                    Some(args[0].clone())
+                }
+                _ => None,
+            };
+            let eq_arg = match unwrapped_sym {
+                Some(inner) => inner,
+                None => Expr {
+                    kind: ExprKind::App {
+                        head: Box::new(Expr { kind: ExprKind::Var("sym".into()), span: proof.span }),
+                        args: vec![(**proof).clone()],
+                        named: Vec::new(),
+                        explicit: false,
+                        goal_oriented: false,
+                    },
+                    span: proof.span,
+                },
+            };
+            let candidate = Expr {
+                kind: ExprKind::App {
+                    head: Box::new(Expr { kind: ExprKind::Var("rewrite".into()), span: e.span }),
+                    args: vec![eq_arg, (**case).clone()],
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span: e.span,
+            };
+            let ok = self.probe(|| {
+                self.attempt.motive_redundancy_probe.set(true);
+                self.elab_check_skel_slots(cx, &candidate, expected, lvl, hint, skel, capture_slots)
+                    .is_ok_and(|term| {
+                        self.kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &term, expected, lvl)
+                            .is_ok()
+                    })
+            });
+            if ok {
+                NameLookup(self).emit_lint_with_fix(
+                    Lint::JRewrite,
+                    "this non-dependent `j` transport can be written with `rewrite(…, …)` without spelling a motive",
+                    e.span,
+                    Some(LintFix {
+                        span: e.span,
+                        replacement: String::new(),
+                    }),
+                );
+            }
+        }
+        // Review-mode probe for `cong_fn(λ x => C[x], h)` and `T::cong(λ x => C[x], h)` → `cong(h)`.
+        if self.policy.review_lints
+            && !self.in_generated()
+            && !self.attempt.motive_redundancy_probe.get()
+            && let ExprKind::App { head, args, named, explicit: false, .. } = &e.kind
+            && named.is_empty()
+            && args.len() == 2
+            && matches!(&args[0].kind, ExprKind::Lam { .. })
+            && matches!(&head.kind, ExprKind::Var(n) if crate::lint::is_explicit_cong_callee(n))
+            && !cx.names.iter_inner().any(|n| n == "cong_fn" || n == "cong")
+            && !cx.aliases.iter_inner().any(|a| a.name == "cong_fn" || a.name == "cong")
+        {
+            let candidate = Expr {
+                kind: ExprKind::App {
+                    head: Box::new(Expr { kind: ExprKind::Var("cong".into()), span: e.span }),
+                    args: vec![args[1].clone()],
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span: e.span,
+            };
+            let ok = self.probe(|| {
+                self.attempt.motive_redundancy_probe.set(true);
+                self.elab_check_skel_slots(cx, &candidate, expected, lvl, hint, skel, capture_slots)
+                    .is_ok_and(|term| {
+                        self.kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &term, expected, lvl)
+                            .is_ok()
+                    })
+            });
+            if ok {
+                let callee = match &head.kind {
+                    ExprKind::Var(n) => n.as_str(),
+                    _ => "cong_fn",
+                };
+                NameLookup(self).emit_lint_with_fix(
+                    Lint::RedundantCongFn,
+                    format!("this `{callee}` context lambda is redundant: `cong(…)` synthesizes it from the expected equation"),
+                    e.span,
+                    Some(LintFix {
+                        span: e.span,
+                        replacement: String::new(),
+                    }),
+                );
+            }
+        }
+        // Review-mode probe for immediately-applied convoy matches
+        // `(match scrut as λ y => P(y) → … { … })(args)` → `match [eq:] scrut { … }`.
+        if self.policy.review_lints
+            && !self.in_generated()
+            && !self.attempt.motive_redundancy_probe.get()
+            && let Some(plan) = crate::lint::build_unconvoyed_match(e)
+        {
+            let redundant = self.probe(|| {
+                self.attempt.motive_redundancy_probe.set(true);
+                self.elab_check_skel_slots(cx, &plan.candidate, expected, lvl, hint, skel, capture_slots)
+                    .is_ok_and(|term| {
+                        self.kernel_check_term(&self.goal_psi(), Layer::Prog, &cx.gamma, &term, expected, lvl)
+                            .is_ok()
+                    })
+            });
+            if redundant {
+                let msg = if plan.uses_refl {
+                    match &plan.chosen_eq {
+                        Some(eq) => format!(
+                            "this hand-rolled equality convoy `(match … as λ …)(refl, …)` can be written directly as `match {eq}: …` without an explicit motive"
+                        ),
+                        None => "this hand-rolled equality convoy `(match … as λ …)(refl, …)` can be written as a plain `match` without an explicit motive".to_string(),
+                    }
+                } else {
+                    "this immediately-applied convoy `match` is redundant: a plain `match` refines the applied hypotheses without an explicit motive".to_string()
+                };
+                NameLookup(self).emit_lint_with_fix(
+                    Lint::RedundantMatchConvoy,
+                    msg,
+                    e.span,
+                    Some(LintFix {
+                        span: e.span,
                         replacement: String::new(),
                     }),
                 );
@@ -1793,212 +1942,7 @@ impl Checking<'_> {
                     && !self.shadowed(cx, name)
                     && Constructors(self).ctor_here_expected(cx, name, expected).is_none() =>
             {
-                if self.key_of("bitvec_omega::add_form").is_none() {
-                    return err("`bv_omega` requires its lemmas; add `import bitvec_omega;`", e.span);
-                }
-                // A negated word fact (`¬(x < lo)`, `x = y → False`), such as
-                // a branch equation's side condition: assume it and refute
-                // the assumption, which the inner call reads as a fact in
-                // scope, as `omega` does at a negated Nat relation.
-                if omega_cert::negated_domain(self, cx, expected).is_some() {
-                    let assumed = Expr {
-                        kind: ExprKind::Lam {
-                            binders: vec![heather_syntax::LamBinder { name: "__bv_assumed".into(), ty: None, implicit: false, span: e.span }],
-                            body: Box::new(e.clone()),
-                        },
-                        span: e.span,
-                    };
-                    return self.elab_check(cx, &assumed, expected, lvl);
-                }
-                let can_memo = self.scope.omega_depth.get() == 0
-                    && !self.under_quotation()
-                    && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil)
-                    && self.scope.omega_settled_guards.borrow().is_empty()
-                    && self.scope.omega_only.borrow().is_none()
-                    && Self::omega_memo_eligible(cx, expected);
-                if can_memo {
-                    if let Some(replayed) = self.omega_memo_hit(
-                        crate::lifetimes::OmegaMemoKind::BvOmega,
-                        cx,
-                        expected,
-                        lvl,
-                        e.span,
-                    )? {
-                        return Ok(self
-                            .attempt
-                            .goal_arena
-                            .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), replayed.clone(), e.span)
-                            .unwrap_or(replayed));
-                    }
-                }
-                let bv_dep_mark = self.attempt.direct_dependencies.borrow().mark();
-                let bv_omega_mark = self.pass.omega_reports.borrow().len();
-                let bv_dec_mark = self.attempt.decide_uses.borrow().len();
-                let bv_triv_mark = self.attempt.trivial_uses.borrow().len();
-                let bv_warn_mark = self.pass.warnings.borrow().len();
-                let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
-                let bv_depth = self.scope.omega_depth.get() - 1;
-                // Shadowed binders named apart, as `omega` writes its
-                // certificate (`omega_cert::source_context`): a local `found`
-                // under a loop's `found` would otherwise spell the inner one
-                // where the proof cites the outer one's fact
-                // (issues/omega-not-and-and-bv-omega-induct-shadow.md). Only
-                // the name table changes, so the proof checked here is a term
-                // of `cx` as well.
-                let source_cx = omega_cert::source_context(cx);
-                let scx = source_cx.as_ref();
-                let generate = |careful, opaque: &std::collections::HashSet<String>, wrapped: &std::collections::HashSet<String>| {
-                    bv_omega::generate(self, scx, expected, careful, opaque, wrapped).map_err(|detail| {
-                        self.record_counterexample(bv_depth, scx, expected, e.span);
-                        ElabError::Elab { msg: format!("`bv_omega` got stuck: {detail}"), span: e.span }
-                    })
-                };
-                let mut opaque = std::collections::HashSet::new();
-                let mut wrapped = std::collections::HashSet::new();
-                let mut generated = generate(false, &opaque, &wrapped)?;
-                let parse = |source: &str| {
-                    omega_cert::parse_generated_expr(source).map_err(|detail| ElabError::Elab {
-                        msg: format!("`bv_omega` wrote a proof that does not parse: {detail}\n  generated: {source}"),
-                        span: e.span,
-                    })
-                };
-                let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
-                let mut checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
-                // The first proof is optimistic (a goal read off a word's
-                // fact, facts restated untried); where it is refused, the
-                // careful one is the answer, and its failure the diagnosis.
-                // The refused attempt's named atom lists go with it.
-                if checked.is_err() && self.attempt.goal_arena.restart_requested() {
-                    return checked;
-                }
-                if checked.is_err() && generated.retry {
-                    self.pass.warnings.borrow_mut().truncate(mark.0);
-                    self.attempt.goal_arena.rollback(mark.1);
-                    generated = generate(true, &opaque, &wrapped)?;
-                    checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
-                    if checked.is_err() && self.attempt.goal_arena.restart_requested() {
-                        return checked;
-                    }
-                }
-                // Each side condition alone, in the context its bundle had.
-                let side = |obligation: &bv_omega::Obligation, prelude: &str| -> Result<Result<(), ElabError>, ElabError> {
-                    let (statement, proof) = obligation.alone();
-                    let probe = parse(&format!("{{\n{prelude}\nhave __bv_side: ({statement}) = {proof};\n__bv_side\n}}"))?;
-                    let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
-                    let result = self.generated_scope(|me| me.elab_infer(scx, &probe)).map(|_| ());
-                    self.pass.warnings.borrow_mut().truncate(mark.0);
-                    self.attempt.goal_arena.rollback(mark.1);
-                    Ok(result)
-                };
-                // A word whose side conditions fail is kept as an atom, its
-                // value bounded by its range and the facts that mention it
-                // (docs/tactics/bv-omega-design.md §5.1), and the proof is
-                // written again. Each round keeps more words whole, so this
-                // ends; a refusal still diagnoses the first attempt's proof.
-                // Past the first failing side condition (the diagnosis), only
-                // those that would keep a word are probed.
-                let diagnosed = generated.clone();
-                let refused = checked.as_ref().err().cloned();
-                let mut diagnosis: Option<(usize, ElabError)> = None;
-                let mut kept = generated.clone();
-                let mut rounds = 0;
-                // Sums met where a fact was left out because they may wrap
-                // (§5.2): the refusal says so.
-                let mut sums: Vec<(String, String)> = Vec::new();
-                while checked.is_err()
-                    && !self.attempt.goal_arena.restart_requested()
-                    && rounds < bv_omega::ATOM_ROUNDS
-                {
-                    let mut more = Vec::new();
-                    // A sum or difference a fact mentions, left out because
-                    // it may wrap, is kept whole and read through its wrap.
-                    let mut wrap = false;
-                    for (word, sum) in &kept.wrapping {
-                        if let Some(width) = sum
-                            && !sums.iter().any(|(w, _)| w == word)
-                        {
-                            sums.push((word.clone(), width.clone()));
-                        }
-                        wrap |= wrapped.insert(word.clone());
-                    }
-                    for (i, obligation) in kept.obligations.iter().enumerate() {
-                        let first = rounds == 0 && diagnosis.is_none();
-                        if !first && obligation.atoms.iter().all(|w| opaque.contains(w)) {
-                            continue;
-                        }
-                        if let Err(failure) = side(obligation, &kept.prelude)? {
-                            if first {
-                                diagnosis = Some((i, failure));
-                            }
-                            for word in &obligation.atoms {
-                                if !opaque.contains(word) && !more.contains(word) {
-                                    more.push(word.clone());
-                                }
-                            }
-                        }
-                    }
-                    rounds += 1;
-                    if more.is_empty() && !wrap {
-                        break;
-                    }
-                    opaque.extend(more);
-                    self.pass.warnings.borrow_mut().truncate(mark.0);
-                    self.attempt.goal_arena.rollback(mark.1);
-                    kept = generate(true, &opaque, &wrapped)?;
-                    checked = self.generated_scope(|me| me.elab_check(scx, &parse(&kept.source)?, expected, lvl));
-                }
-                match checked {
-                    // Lifted into a lemma of its own where the declaration
-                    // reserved a slot (docs/tactics/bv-omega-design.md §7): the
-                    // kernel checks it once, in its context, and the body
-                    // carries only a reference.
-                    Ok(term) => {
-                        if can_memo
-                            && self.attempt.decide_uses.borrow().len() == bv_dec_mark
-                            && self.attempt.trivial_uses.borrow().len() == bv_triv_mark
-                            && self.pass.warnings.borrow().len() == bv_warn_mark
-                        {
-                            self.omega_memo_store(
-                                crate::lifetimes::OmegaMemoKind::BvOmega,
-                                cx,
-                                expected,
-                                lvl,
-                                &term,
-                                bv_dep_mark,
-                                bv_omega_mark,
-                            );
-                        }
-                        Ok(self
-                            .attempt
-                            .goal_arena
-                            .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), term.clone(), e.span)
-                            .unwrap_or(term))
-                    }
-                    Err(last) => {
-                        self.record_counterexample(bv_depth, cx, expected, e.span);
-                        // Name the side condition that failed, not only the goal
-                        // (§5).
-                        let generated = diagnosed;
-                        let error = refused.unwrap_or(last);
-                        if let Some((i, failure)) = diagnosis {
-                            let obligation = &generated.obligations[i];
-                            return err(
-                                format!("`bv_omega`: {}; `omega` could not prove `{}`:\n{failure}", obligation.why, obligation.shown),
-                                e.span,
-                            );
-                        }
-                        // A fact about a sum that may wrap was left out, or
-                        // read through its wrap: that is why, most often.
-                        let wraps = match sums.first() {
-                            Some((sum, width)) => format!("\n  `bv_omega`: `{sum}` may overflow {width} bits, and the facts about it say nothing where it does: {}", bv_omega::sum_wraps(width)),
-                            None => String::new(),
-                        };
-                        Err(ElabError::Elab {
-                            msg: format!("{error}{wraps}\n  generated `bv_omega` proof: {}", generated.source),
-                            span: e.span,
-                        })
-                    }
-                }
+                self.elab_bv_omega(cx, expected, lvl, e.span)
             }
             ExprKind::App { .. }
                 if matches!(e.as_named(), Some(("FS", _, false)))
@@ -2112,7 +2056,7 @@ impl Checking<'_> {
                 let (ind, i, args, named) = Constructors(self)
                     .ctor_spine_expected(cx, e, expected)
                     .expect("just checked");
-                Constructors(self).lint_manual_list_construction(cx, e, &ind, i);
+                Constructors(self).lint_manual_list_construction(cx, e, &ind, i, true);
                 let written: Vec<(&str, &Expr, Span)> = named.iter().map(|na| (na.name.as_str(), &na.expr, na.name_span)).collect();
                 if let Some(filled) = Constructors(self).with_field_defaults(&ind, i, &args, &written, e.span)? {
                     return Inductives(self).build_ctor_value(cx, &ind, i, &filled, expected, lvl, e.span);
@@ -2587,7 +2531,381 @@ impl Checking<'_> {
     /// `omega` at `expected`, reading its facts from `cx`: reconstruction
     /// writes a certificate and this checks it like any other source.
     /// `name` is `omega` or one of the certificate's own branch markers.
-    fn elab_omega(&self, cx: &Cx, name: &str, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
+    pub(crate) fn elab_bv_omega(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
+        if self.key_of("bitvec_omega::add_form").is_none() {
+            return err("`bv_omega` requires its lemmas; add `import bitvec_omega;`", span);
+        }
+        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return err("`bv_omega` exceeded the probe time limit", span);
+        }
+        // A negated word fact (`¬(x < lo)`, `x = y → False`), such as
+        // a branch equation's side condition: assume it and refute
+        // the assumption, which the inner call reads as a fact in
+        // scope, as `omega` does at a negated Nat relation.
+        if omega_cert::negated_domain(self, cx, expected).is_some() {
+            if self.emits_at_forms()
+                && let Ok(Type::Pi { dom_level, cod_level, dom, cod }) = self.whnf(cx, expected, span)
+            {
+                let mut inner = cx.clone();
+                inner.push("__bv_assumed".into(), (*dom).clone(), dom_level.clone());
+                let body = self.elab_bv_omega(&inner, &cod, &cod_level, span)?;
+                return Ok(Term::Lam {
+                    dom_level,
+                    cod_level,
+                    dom,
+                    body: Rc::new(body),
+                });
+            }
+            let assumed = Expr {
+                kind: ExprKind::Lam {
+                    binders: vec![heather_syntax::LamBinder { name: "__bv_assumed".into(), ty: None, implicit: false, span }],
+                    body: Box::new(Expr { kind: ExprKind::Var("bv_omega".into()), span }),
+                },
+                span,
+            };
+            return self.elab_check(cx, &assumed, expected, lvl);
+        }
+        let can_memo = self.scope.omega_depth.get() == 0
+            && !self.under_quotation()
+            && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil)
+            && self.scope.omega_settled_guards.borrow().is_empty()
+            && self.scope.omega_only.borrow().is_none()
+            && Self::omega_memo_eligible(cx, expected);
+        if can_memo {
+            if let Some(replayed) = self.omega_memo_hit(
+                crate::lifetimes::OmegaMemoKind::BvOmega,
+                cx,
+                expected,
+                lvl,
+                span,
+            )? {
+                return Ok(self
+                    .attempt
+                    .goal_arena
+                    .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), replayed.clone(), span)
+                    .unwrap_or(replayed));
+            }
+        }
+        let bv_dep_mark = self.attempt.direct_dependencies.borrow().mark();
+        let bv_omega_mark = self.pass.omega_reports.borrow().len();
+        let bv_dec_mark = self.attempt.decide_uses.borrow().len();
+        let bv_triv_mark = self.attempt.trivial_uses.borrow().len();
+        let bv_warn_mark = self.pass.warnings.borrow().len();
+        let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
+        let bv_depth = self.scope.omega_depth.get() - 1;
+        let source_cx = omega_cert::source_context(cx);
+        let scx = source_cx.as_ref();
+
+        // Direct kernel-Term path (zero rendering, parsing, or surface re-elaboration).
+        if self.emits_at_forms() && crate::bv_term::BvTemplates::get(self).is_some() {
+            let mut opaque: Vec<Rc<Term>> = Vec::new();
+            let mut wrapped: Vec<Rc<Term>> = Vec::new();
+            let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+            let mut outcome = match crate::bv_term::solve_direct_attempt(
+                self, scx, expected, lvl, span, false, &opaque, &wrapped,
+            ) {
+                Ok(out) => out,
+                Err(err) => {
+                    if !self.attempt.goal_arena.restart_requested() {
+                        self.record_counterexample(bv_depth, scx, expected, span);
+                    }
+                    return Err(err);
+                }
+            };
+            if let crate::bv_term::DirectAttempt::Failed { retry: true, .. } = &outcome {
+                self.pass.warnings.borrow_mut().truncate(mark.0);
+                self.attempt.goal_arena.rollback(mark.1);
+                outcome = match crate::bv_term::solve_direct_attempt(
+                    self, scx, expected, lvl, span, true, &opaque, &wrapped,
+                ) {
+                    Ok(out) => out,
+                    Err(err) => {
+                        if !self.attempt.goal_arena.restart_requested() {
+                            self.record_counterexample(bv_depth, scx, expected, span);
+                        }
+                        return Err(err);
+                    }
+                };
+            }
+            let mut first_diagnosis: Option<(crate::bv_term::DirectObligationInfo, ElabError)> = None;
+            let mut first_error: Option<ElabError> = None;
+            let mut sums: Vec<(String, String)> = Vec::new();
+            let mut rounds = 0;
+            loop {
+                match outcome {
+                    crate::bv_term::DirectAttempt::Proved(term) => {
+                        if can_memo
+                            && self.attempt.decide_uses.borrow().len() == bv_dec_mark
+                            && self.attempt.trivial_uses.borrow().len() == bv_triv_mark
+                            && self.pass.warnings.borrow().len() == bv_warn_mark
+                        {
+                            self.omega_memo_store(
+                                crate::lifetimes::OmegaMemoKind::BvOmega,
+                                cx,
+                                expected,
+                                lvl,
+                                &term,
+                                bv_dep_mark,
+                                bv_omega_mark,
+                            );
+                        }
+                        return Ok(self
+                            .attempt
+                            .goal_arena
+                            .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), term.clone(), span)
+                            .unwrap_or(term));
+                    }
+                    crate::bv_term::DirectAttempt::Failed {
+                        wrapping,
+                        failed_obligations,
+                        error,
+                        ..
+                    } => {
+                        if first_error.is_none() {
+                            first_error = Some(error.clone());
+                        }
+                        if rounds == 0 && first_diagnosis.is_none() {
+                            if let Some(first) = failed_obligations.first() {
+                                first_diagnosis = Some(first.clone());
+                            }
+                        }
+                        if rounds >= bv_omega::ATOM_ROUNDS
+                            || self.attempt.goal_arena.restart_requested()
+                        {
+                            self.record_counterexample(bv_depth, cx, expected, span);
+                            if let Some((obligation, failure)) = first_diagnosis {
+                                return err(
+                                    format!(
+                                        "`bv_omega`: {}; `omega` could not prove `{}`:\n{failure}",
+                                        obligation.why, obligation.shown
+                                    ),
+                                    span,
+                                );
+                            }
+                            let wraps = match sums.first() {
+                                Some((sum, width)) => format!(
+                                    "\n  `bv_omega`: `{sum}` may overflow {width} bits, and the facts about it say nothing where it does: {}",
+                                    bv_omega::sum_wraps(width)
+                                ),
+                                None => String::new(),
+                            };
+                            let err_out = first_error.unwrap_or(error);
+                            let err_str = err_out.to_string();
+                            let msg = if err_str.contains("bv_omega") {
+                                format!("{err_str}{wraps}")
+                            } else {
+                                format!("`bv_omega`: {err_str}{wraps}")
+                            };
+                            return Err(ElabError::Elab { msg, span });
+                        }
+                        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                            return err("`bv_omega` exceeded the probe time limit", span);
+                        }
+                        let mut wrap = false;
+                        for (word_tm, word_str, sum) in &wrapping {
+                            if let Some(width) = sum
+                                && !sums.iter().any(|(w, _)| w == word_str)
+                            {
+                                sums.push((word_str.clone(), width.clone()));
+                            }
+                            if !wrapped.iter().any(|w| omega_cert::terms_same_atom(w, word_tm)) {
+                                wrapped.push(Rc::clone(word_tm));
+                                wrap = true;
+                            }
+                        }
+                        let mut more = false;
+                        for (info, _) in &failed_obligations {
+                            for word_tm in &info.atoms {
+                                if !opaque.iter().any(|w| omega_cert::terms_same_atom(w, word_tm)) {
+                                    opaque.push(Rc::clone(word_tm));
+                                    more = true;
+                                }
+                            }
+                        }
+                        rounds += 1;
+                        if !more && !wrap {
+                            self.record_counterexample(bv_depth, cx, expected, span);
+                            if let Some((obligation, failure)) = first_diagnosis {
+                                return err(
+                                    format!(
+                                        "`bv_omega`: {}; `omega` could not prove `{}`:\n{failure}",
+                                        obligation.why, obligation.shown
+                                    ),
+                                    span,
+                                );
+                            }
+                            let wraps = match sums.first() {
+                                Some((sum, width)) => format!(
+                                    "\n  `bv_omega`: `{sum}` may overflow {width} bits, and the facts about it say nothing where it does: {}",
+                                    bv_omega::sum_wraps(width)
+                                ),
+                                None => String::new(),
+                            };
+                            let err_out = first_error.unwrap_or(error);
+                            let err_str = err_out.to_string();
+                            let msg = if err_str.contains("bv_omega") {
+                                format!("{err_str}{wraps}")
+                            } else {
+                                format!("`bv_omega`: {err_str}{wraps}")
+                            };
+                            return Err(ElabError::Elab { msg, span });
+                        }
+                        self.pass.warnings.borrow_mut().truncate(mark.0);
+                        self.attempt.goal_arena.rollback(mark.1);
+                        outcome = match crate::bv_term::solve_direct_attempt(
+                            self, scx, expected, lvl, span, true, &opaque, &wrapped,
+                        ) {
+                            Ok(out) => out,
+                            Err(err) => {
+                                if !self.attempt.goal_arena.restart_requested() {
+                                    self.record_counterexample(bv_depth, scx, expected, span);
+                                }
+                                return Err(err);
+                            }
+                        };
+                    }
+                }
+            }
+        }
+
+        // Surface-source fallback when `@`-forms are disabled (e.g. under `box` quotation).
+        let generate = |careful, opaque: &std::collections::HashSet<String>, wrapped: &std::collections::HashSet<String>| {
+            bv_omega::generate(self, scx, expected, careful, opaque, wrapped).map_err(|detail| {
+                self.record_counterexample(bv_depth, scx, expected, span);
+                ElabError::Elab { msg: format!("`bv_omega` got stuck: {detail}"), span }
+            })
+        };
+        let mut opaque = std::collections::HashSet::new();
+        let mut wrapped = std::collections::HashSet::new();
+        let mut generated = generate(false, &opaque, &wrapped)?;
+        let parse = |source: &str| {
+            omega_cert::parse_generated_expr(source).map_err(|detail| ElabError::Elab {
+                msg: format!("`bv_omega` wrote a proof that does not parse: {detail}\n  generated: {source}"),
+                span,
+            })
+        };
+        let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+        let mut checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
+        if checked.is_err() && self.attempt.goal_arena.restart_requested() {
+            return checked;
+        }
+        if checked.is_err() && generated.retry {
+            self.pass.warnings.borrow_mut().truncate(mark.0);
+            self.attempt.goal_arena.rollback(mark.1);
+            generated = generate(true, &opaque, &wrapped)?;
+            checked = self.generated_scope(|me| me.elab_check(scx, &parse(&generated.source)?, expected, lvl));
+            if checked.is_err() && self.attempt.goal_arena.restart_requested() {
+                return checked;
+            }
+        }
+        let side = |obligation: &bv_omega::Obligation, prelude: &str| -> Result<Result<(), ElabError>, ElabError> {
+            let (statement, proof) = obligation.alone();
+            let probe = parse(&format!("{{\n{prelude}\nhave __bv_side: ({statement}) = {proof};\n__bv_side\n}}"))?;
+            let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+            let result = self.generated_scope(|me| me.elab_infer(scx, &probe)).map(|_| ());
+            self.pass.warnings.borrow_mut().truncate(mark.0);
+            self.attempt.goal_arena.rollback(mark.1);
+            Ok(result)
+        };
+        let diagnosed = generated.clone();
+        let refused = checked.as_ref().err().cloned();
+        let mut diagnosis: Option<(usize, ElabError)> = None;
+        let mut kept = generated.clone();
+        let mut rounds = 0;
+        let mut sums: Vec<(String, String)> = Vec::new();
+        while checked.is_err()
+            && !self.attempt.goal_arena.restart_requested()
+            && rounds < bv_omega::ATOM_ROUNDS
+        {
+            if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                return err("`bv_omega` exceeded the probe time limit", span);
+            }
+            let mut more = Vec::new();
+            let mut wrap = false;
+            for (word, sum) in &kept.wrapping {
+                if let Some(width) = sum
+                    && !sums.iter().any(|(w, _)| w == word)
+                {
+                    sums.push((word.clone(), width.clone()));
+                }
+                wrap |= wrapped.insert(word.clone());
+            }
+            for (i, obligation) in kept.obligations.iter().enumerate() {
+                if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    return err("`bv_omega` exceeded the probe time limit", span);
+                }
+                let first = rounds == 0 && diagnosis.is_none();
+                if !first && obligation.atoms.iter().all(|w| opaque.contains(w)) {
+                    continue;
+                }
+                if let Err(failure) = side(obligation, &kept.prelude)? {
+                    if first {
+                        diagnosis = Some((i, failure));
+                    }
+                    for word in &obligation.atoms {
+                        if !opaque.contains(word) && !more.contains(word) {
+                            more.push(word.clone());
+                        }
+                    }
+                }
+            }
+            rounds += 1;
+            if more.is_empty() && !wrap {
+                break;
+            }
+            opaque.extend(more);
+            self.pass.warnings.borrow_mut().truncate(mark.0);
+            self.attempt.goal_arena.rollback(mark.1);
+            kept = generate(true, &opaque, &wrapped)?;
+            checked = self.generated_scope(|me| me.elab_check(scx, &parse(&kept.source)?, expected, lvl));
+        }
+        match checked {
+            Ok(term) => {
+                if can_memo
+                    && self.attempt.decide_uses.borrow().len() == bv_dec_mark
+                    && self.attempt.trivial_uses.borrow().len() == bv_triv_mark
+                    && self.pass.warnings.borrow().len() == bv_warn_mark
+                {
+                    self.omega_memo_store(
+                        crate::lifetimes::OmegaMemoKind::BvOmega,
+                        cx,
+                        expected,
+                        lvl,
+                        &term,
+                        bv_dep_mark,
+                        bv_omega_mark,
+                    );
+                }
+                Ok(self
+                    .attempt
+                    .goal_arena
+                    .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), term.clone(), span)
+                    .unwrap_or(term))
+            }
+            Err(last) => {
+                self.record_counterexample(bv_depth, cx, expected, span);
+                let generated = diagnosed;
+                let error = refused.unwrap_or(last);
+                if let Some((i, failure)) = diagnosis {
+                    let obligation = &generated.obligations[i];
+                    return err(
+                        format!("`bv_omega`: {}; `omega` could not prove `{}`:\n{failure}", obligation.why, obligation.shown),
+                        span,
+                    );
+                }
+                let wraps = match sums.first() {
+                    Some((sum, width)) => format!("\n  `bv_omega`: `{sum}` may overflow {width} bits, and the facts about it say nothing where it does: {}", bv_omega::sum_wraps(width)),
+                    None => String::new(),
+                };
+                Err(ElabError::Elab {
+                    msg: format!("{error}{wraps}\n  generated `bv_omega` proof: {}", generated.source),
+                    span,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn elab_omega(&self, cx: &Cx, name: &str, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
         if self.scope.omega_depth.get() == 0 && self.key_of("omega::nat_le_of_not_not_le").is_none() {
             return err(
                 "`omega` requires its certificate library; add `import omega;`",
@@ -2595,6 +2913,9 @@ impl Checking<'_> {
             );
         }
         let outer_depth = self.scope.omega_depth.get();
+        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return err("`omega` exceeded the probe time limit", span);
+        }
         let written_cx = cx;
         let diseq_split = name != "__omega_diseq_branch";
         let memo_kind = crate::lifetimes::OmegaMemoKind::Omega { diseq_split };
@@ -2652,6 +2973,9 @@ impl Checking<'_> {
         }
         let cx = source_cx.as_ref();
         let mut cert = cert.map_err(|detail| {
+            if detail == crate::omega_term::OMEGA_ATOMS_RESTART {
+                return ElabError::Elab { msg: detail, span };
+            }
             // Stuck: an arm equation not yet in scope might be the missing
             // fact (docs/language/matching/dependent-match-compiler-design.md §4.3.1).
             Inference(self).want_match_equations(written_cx);
@@ -2666,101 +2990,330 @@ impl Checking<'_> {
         phases.reconstruct_ns = reconstruct_ns;
         phases.depth = outer_depth;
         phases.source_len = cert.source.len();
-        // The certificate is parsed from generated text: its spans index
-        // that text, not the user's file, and a lint about how the
-        // generator spells a list is the generator's problem, not the
-        // reader's. Same rule as datarepr emissions (`emit_lint`).
-        let check_guard = stats::guard(stats::Timer::OmegaCheck);
-        // The certificate names its atom list rather than spelling it
-        // at every row: elaborated once here, and a transparent slot
-        // of the declaration's where there is one, so the kernel
-        // checks one list per certificate, not one per use.
-        let named;
-        let cx = match &cert.atoms {
-            Some(literal) => {
-                let (list_ty, parsed) = omega_cert::parse_atom_list(literal).map_err(|detail| ElabError::Elab {
-                    msg: format!("`omega` wrote an atom list that does not parse: {detail}\n  generated: {literal}"),
-                    span: span,
-                })?;
-                let checked = self.generated_scope(|me| {
-                    let (ty, level) = me.elab_ty(cx, &list_ty)?;
-                    let atoms = me.elab_check(cx, &parsed, &ty, &level)?;
-                    Ok((atoms, ty, level))
-                });
-                let (atoms, ty, level) = checked.map_err(|error: ElabError| ElabError::Elab {
-                    msg: format!("{error}\n  generated Omega atom list: {literal}"),
-                    span: span,
-                })?;
-                let term = self
-                    .attempt
-                    .goal_arena
-                    .allocate_transparent(&Declarations(self).emitted_cx(cx), ty.clone(), level.clone(), atoms.clone());
-                let term = match term {
-                    goals::Named::Slot(reference) => reference,
-                    goals::Named::Inline => atoms,
-                    goals::Named::Restart => {
-                        return err("internal: restarting declaration to reserve a slot for `omega`'s atoms", span);
-                    }
+        let term = match cert.body {
+            omega_cert::CertBody::Direct(direct_tm) => (*direct_tm).clone(),
+            omega_cert::CertBody::DirectGoal(step) => {
+                let g = |n: &str| -> R<Rc<Term>> {
+                    crate::omega_term::global_const_term(self, n)
+                        .ok_or_else(|| ElabError::Elab { msg: format!("`omega` could not resolve `{n}`"), span })
                 };
-                let mut inner = cx.clone();
-                inner.aliases.push(Rc::new(Alias {
-                    name: omega_cert::ATOMS.to_string(),
-                    depth: cx.names.len(),
-                    term: Rc::new(term),
-                    ty,
-                    level,
-                    skel: None,
-                    spliced: None,
-                    shifted: Default::default(),
-                }));
-                named = inner;
-                &named
-            }
-            None => cx,
-        };
-        // A guard round binds the guards it reads at their unfolding, and
-        // settles the facts it reads for the omegas inside it.
-        let guarded;
-        let guard_round = cert.guards.take();
-        let cx = match &guard_round {
-            Some(round) => {
-                let mut inner = cx.clone();
-                for alias in &round.aliases {
-                    inner.aliases.push(Rc::new(Alias {
-                        name: alias.name.clone(),
-                        depth: cx.names.len(),
-                        term: Rc::clone(&alias.term),
-                        ty: alias.ty.clone(),
-                        level: alias.level.clone(),
-                        skel: None,
-                        spliced: None,
-                        shifted: Default::default(),
-                    }));
+                let app = |mut fun: Rc<Term>, args: &[Rc<Term>]| -> Rc<Term> {
+                    for arg in args {
+                        fun = Rc::new(Term::AppAt { fun, arg: Rc::clone(arg) });
+                    }
+                    fun
+                };
+                let false_ty = Type::Empty { level: Level::Zero };
+                let checked: R<Term> = self.generated_scope(|me| match step {
+                    omega_cert::DirectGoalStep::Trivial => Ok(Term::Triv { level: lvl.clone() }),
+                    omega_cert::DirectGoalStep::NatLe { left, right } => {
+                        let rel_tm = app(g("nat::Nat::Le")?, &[Rc::clone(&left), Rc::clone(&right)]);
+                        let rel_ty = Type::El { level: Level::Zero, tm: rel_tm };
+                        let dom = Type::Pi {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(rel_ty),
+                            cod: Rc::new(false_ty.clone()),
+                        };
+                        let mut inner = cx.clone();
+                        inner.push("__omega_negated_goal".to_string(), dom.clone(), Level::Zero);
+                        let body = Checking(me).elab_omega(&inner, "omega", &false_ty, &Level::Zero, span)?;
+                        let lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(dom),
+                            body: Rc::new(body),
+                        });
+                        Ok((*app(g("omega::nat_le_of_not_not_le")?, &[left, right, lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::NatLt { left, right } => {
+                        let rel_tm = app(g("nat::Nat::Lt")?, &[Rc::clone(&left), Rc::clone(&right)]);
+                        let rel_ty = Type::El { level: Level::Zero, tm: rel_tm };
+                        let dom = Type::Pi {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(rel_ty),
+                            cod: Rc::new(false_ty.clone()),
+                        };
+                        let mut inner = cx.clone();
+                        inner.push("__omega_negated_goal".to_string(), dom.clone(), Level::Zero);
+                        let body = Checking(me).elab_omega(&inner, "omega", &false_ty, &Level::Zero, span)?;
+                        let lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(dom),
+                            body: Rc::new(body),
+                        });
+                        Ok((*app(g("omega::nat_lt_of_not_not_lt")?, &[left, right, lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::IntLt { left, right } => {
+                        let dom_tm = app(g("int::Int::Le")?, &[Rc::clone(&right), Rc::clone(&left)]);
+                        let dom = Type::El { level: Level::Zero, tm: dom_tm };
+                        let mut inner = cx.clone();
+                        inner.push("__omega_negated_goal".to_string(), dom.clone(), Level::Zero);
+                        let body = Checking(me).elab_omega(&inner, "omega", &false_ty, &Level::Zero, span)?;
+                        let lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(dom),
+                            body: Rc::new(body),
+                        });
+                        Ok((*app(g("int::Int::lt_of_not_le")?, &[left, right, lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::IntLe { left, right } => {
+                        let templates = crate::omega_term::OmegaTemplates::get(me)
+                            .ok_or_else(|| ElabError::Elab { msg: "`omega` could not load Int templates".into(), span })?;
+                        let one = templates.int_lit(1);
+                        let rhs_plus_1 = app(g("int::Int::add")?, &[Rc::clone(&right), one]);
+                        let dom_tm = app(g("int::Int::Le")?, &[rhs_plus_1, Rc::clone(&left)]);
+                        let dom = Type::El { level: Level::Zero, tm: dom_tm };
+                        let mut inner = cx.clone();
+                        inner.push("__omega_negated_goal".to_string(), dom.clone(), Level::Zero);
+                        let body = Checking(me).elab_omega(&inner, "omega", &false_ty, &Level::Zero, span)?;
+                        let lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(dom),
+                            body: Rc::new(body),
+                        });
+                        Ok((*app(g("int::Int::le_of_not_lt")?, &[right, left, lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::NatEq { left, right } => {
+                        let nat_le = g("nat::Nat::Le")?;
+                        let le_ty = Type::El { level: Level::Zero, tm: app(Rc::clone(&nat_le), &[Rc::clone(&left), Rc::clone(&right)]) };
+                        let ge_ty = Type::El { level: Level::Zero, tm: app(nat_le, &[Rc::clone(&right), Rc::clone(&left)]) };
+                        let h1 = Rc::new(Checking(me).elab_omega(cx, "omega", &le_ty, &Level::Zero, span)?);
+                        let h2 = Rc::new(Checking(me).elab_omega(cx, "omega", &ge_ty, &Level::Zero, span)?);
+                        Ok((*app(g("nat::Nat::le_antisym")?, &[left, right, h1, h2])).clone())
+                    }
+                    omega_cert::DirectGoalStep::IntEq { left, right } => {
+                        let int_le = g("int::Int::Le")?;
+                        let le_ty = Type::El { level: Level::Zero, tm: app(Rc::clone(&int_le), &[Rc::clone(&left), Rc::clone(&right)]) };
+                        let ge_ty = Type::El { level: Level::Zero, tm: app(int_le, &[Rc::clone(&right), Rc::clone(&left)]) };
+                        let h1 = Rc::new(Checking(me).elab_omega(cx, "omega", &le_ty, &Level::Zero, span)?);
+                        let h2 = Rc::new(Checking(me).elab_omega(cx, "omega", &ge_ty, &Level::Zero, span)?);
+                        Ok((*app(g("int::Int::le_antisym")?, &[left, right, h1, h2])).clone())
+                    }
+                    omega_cert::DirectGoalStep::Negated { dom } => {
+                        let mut inner = cx.clone();
+                        inner.push("__omega_assumed".to_string(), dom.clone(), Level::Zero);
+                        let body = Checking(me).elab_omega(&inner, "omega", &false_ty, &Level::Zero, span)?;
+                        Ok(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(dom),
+                            body: Rc::new(body),
+                        })
+                    }
+                    omega_cert::DirectGoalStep::NatSubElim { k, a, b } => {
+                        let nat_le = g("nat::Nat::Le")?;
+                        let nat_lt = g("nat::Nat::Lt")?;
+                        let nat_sub = g("nat::Nat::sub")?;
+                        let nat_add = g("nat::Nat::add")?;
+                        let sub_ab = app(nat_sub, &[Rc::clone(&a), Rc::clone(&b)]);
+                        let l_case_ty = Type::El { level: Level::Zero, tm: app(nat_le, &[Rc::clone(&b), Rc::clone(&a)]) };
+                        let l_lhs = app(nat_add, &[Rc::clone(&sub_ab), Rc::clone(&b)]);
+                        let l_eq_ty = Type::Id {
+                            level: Level::Zero,
+                            ty: Rc::new(Type::Nat),
+                            lhs: l_lhs,
+                            rhs: Rc::clone(&a),
+                        };
+                        let l_eq_shifted = l_eq_ty.shift_local(1);
+                        let mut l_cx = cx.clone();
+                        l_cx.push(format!("__omega_sub{k}_case"), l_case_ty.clone(), Level::Zero);
+                        l_cx.push(format!("__omega_sub{k}_eq"), l_eq_shifted.clone(), Level::Zero);
+                        let l_body = Checking(me).elab_omega(&l_cx, "omega", &false_ty, &Level::Zero, span)?;
+                        let l_inner = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(l_eq_shifted),
+                            body: Rc::new(l_body),
+                        });
+                        let l_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(l_case_ty),
+                            body: l_inner,
+                        });
+                        let r_case_ty = Type::El { level: Level::Zero, tm: app(nat_lt, &[Rc::clone(&a), Rc::clone(&b)]) };
+                        let r_eq_ty = Type::Id {
+                            level: Level::Zero,
+                            ty: Rc::new(Type::Nat),
+                            lhs: sub_ab,
+                            rhs: Rc::new(Term::Zero),
+                        };
+                        let r_eq_shifted = r_eq_ty.shift_local(1);
+                        let mut r_cx = cx.clone();
+                        r_cx.push(format!("__omega_sub{k}_case"), r_case_ty.clone(), Level::Zero);
+                        r_cx.push(format!("__omega_sub{k}_eq"), r_eq_shifted.clone(), Level::Zero);
+                        let r_body = Checking(me).elab_omega(&r_cx, "omega", &false_ty, &Level::Zero, span)?;
+                        let r_inner = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(r_eq_shifted),
+                            body: Rc::new(r_body),
+                        });
+                        let r_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(r_case_ty),
+                            body: r_inner,
+                        });
+                        Ok((*app(g("omega::nat_sub_elim")?, &[a, b, l_lam, r_lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::NatDiseqElim { left, right, proof } => {
+                        let nat_lt = g("nat::Nat::Lt")?;
+                        let l_dom = Type::El { level: Level::Zero, tm: app(Rc::clone(&nat_lt), &[Rc::clone(&left), Rc::clone(&right)]) };
+                        let mut l_cx = cx.clone();
+                        l_cx.push("__omega_diseq_left".to_string(), l_dom.clone(), Level::Zero);
+                        let l_body = Checking(me).elab_omega(&l_cx, "__omega_diseq_branch", &false_ty, &Level::Zero, span)?;
+                        let l_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(l_dom),
+                            body: Rc::new(l_body),
+                        });
+                        let r_dom = Type::El { level: Level::Zero, tm: app(nat_lt, &[Rc::clone(&right), Rc::clone(&left)]) };
+                        let mut r_cx = cx.clone();
+                        r_cx.push("__omega_diseq_right".to_string(), r_dom.clone(), Level::Zero);
+                        let r_body = Checking(me).elab_omega(&r_cx, "__omega_diseq_branch", &false_ty, &Level::Zero, span)?;
+                        let r_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(r_dom),
+                            body: Rc::new(r_body),
+                        });
+                        Ok((*app(g("omega::nat_diseq_elim")?, &[left, right, proof, l_lam, r_lam])).clone())
+                    }
+                    omega_cert::DirectGoalStep::IntDiseqElim { left, right, proof } => {
+                        let int_lt = g("int::Int::Lt")?;
+                        let l_dom = Type::El { level: Level::Zero, tm: app(Rc::clone(&int_lt), &[Rc::clone(&left), Rc::clone(&right)]) };
+                        let mut l_cx = cx.clone();
+                        l_cx.push("__omega_diseq_left".to_string(), l_dom.clone(), Level::Zero);
+                        let l_body = Checking(me).elab_omega(&l_cx, "__omega_diseq_branch", &false_ty, &Level::Zero, span)?;
+                        let l_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(l_dom),
+                            body: Rc::new(l_body),
+                        });
+                        let r_dom = Type::El { level: Level::Zero, tm: app(int_lt, &[Rc::clone(&right), Rc::clone(&left)]) };
+                        let mut r_cx = cx.clone();
+                        r_cx.push("__omega_diseq_right".to_string(), r_dom.clone(), Level::Zero);
+                        let r_body = Checking(me).elab_omega(&r_cx, "__omega_diseq_branch", &false_ty, &Level::Zero, span)?;
+                        let r_lam = Rc::new(Term::Lam {
+                            dom_level: Level::Zero,
+                            cod_level: Level::Zero,
+                            dom: Rc::new(r_dom),
+                            body: Rc::new(r_body),
+                        });
+                        Ok((*app(g("omega::diseq_elim")?, &[left, right, proof, l_lam, r_lam])).clone())
+                    }
+                });
+                if checked.is_err() {
+                    self.record_counterexample(outer_depth, written_cx, expected, span);
                 }
-                self.scope.omega_settled_guards.borrow_mut().push(round.settles.clone());
-                guarded = inner;
-                &guarded
+                checked?
             }
-            None => cx,
+            omega_cert::CertBody::Expr(expr) => {
+                // The certificate is parsed from generated text: its spans index
+                // that text, not the user's file, and a lint about how the
+                // generator spells a list is the generator's problem, not the
+                // reader's. Same rule as datarepr emissions (`emit_lint`).
+                let check_guard = stats::guard(stats::Timer::OmegaCheck);
+                // The certificate names its atom list rather than spelling it
+                // at every row: elaborated once here, and a transparent slot
+                // of the declaration's where there is one, so the kernel
+                // checks one list per certificate, not one per use.
+                let named;
+                let cx = match &cert.atoms {
+                    Some(literal) => {
+                        let (list_ty, parsed) = omega_cert::parse_atom_list(literal).map_err(|detail| ElabError::Elab {
+                            msg: format!("`omega` wrote an atom list that does not parse: {detail}\n  generated: {literal}"),
+                            span: span,
+                        })?;
+                        let checked = self.generated_scope(|me| {
+                            let (ty, level) = me.elab_ty(cx, &list_ty)?;
+                            let atoms = me.elab_check(cx, &parsed, &ty, &level)?;
+                            Ok((atoms, ty, level))
+                        });
+                        let (atoms, ty, level) = checked.map_err(|error: ElabError| ElabError::Elab {
+                            msg: format!("{error}\n  generated Omega atom list: {literal}"),
+                            span: span,
+                        })?;
+                        let term = self
+                            .attempt
+                            .goal_arena
+                            .allocate_transparent(&Declarations(self).emitted_cx(cx), ty.clone(), level.clone(), atoms.clone());
+                        let term = match term {
+                            goals::Named::Slot(reference) => reference,
+                            goals::Named::Inline => atoms,
+                            goals::Named::Restart => {
+                                return err("internal: restarting declaration to reserve a slot for `omega`'s atoms", span);
+                            }
+                        };
+                        let mut inner = cx.clone();
+                        inner.aliases.push(Rc::new(Alias {
+                            name: omega_cert::ATOMS.to_string(),
+                            depth: cx.names.len(),
+                            term: Rc::new(term),
+                            ty,
+                            level,
+                            skel: None,
+                            spliced: None,
+                            shifted: Default::default(),
+                        }));
+                        named = inner;
+                        &named
+                    }
+                    None => cx,
+                };
+                // A guard round binds the guards it reads at their unfolding, and
+                // settles the facts it reads for the omegas inside it.
+                let guarded;
+                let guard_round = cert.guards.take();
+                let cx = match &guard_round {
+                    Some(round) => {
+                        let mut inner = cx.clone();
+                        for alias in &round.aliases {
+                            inner.aliases.push(Rc::new(Alias {
+                                name: alias.name.clone(),
+                                depth: cx.names.len(),
+                                term: Rc::clone(&alias.term),
+                                ty: alias.ty.clone(),
+                                level: alias.level.clone(),
+                                skel: None,
+                                spliced: None,
+                                shifted: Default::default(),
+                            }));
+                        }
+                        self.scope.omega_settled_guards.borrow_mut().push(round.settles.clone());
+                        guarded = inner;
+                        &guarded
+                    }
+                    None => cx,
+                };
+                let checked = self
+                    .generated_scope(|me| me.elab_check(cx, &expr, expected, lvl));
+                if guard_round.is_some() {
+                    self.scope.omega_settled_guards.borrow_mut().pop();
+                }
+                phases.check_ns = check_guard.finish();
+                // A certificate that re-invokes `omega` (a negated goal's wrapper)
+                // fails inside it; the counterexample is the written goal's.
+                if checked.is_err() {
+                    self.record_counterexample(outer_depth, written_cx, expected, span);
+                }
+                checked.map_err(|error| ElabError::Elab {
+                    msg: match &cert.atoms {
+                        Some(atoms) => format!("{error}\n  generated Omega certificate: {}\n  where {} = {atoms}", cert.source, omega_cert::ATOMS),
+                        None => format!("{error}\n  generated Omega certificate: {}", cert.source),
+                    },
+                    span: span,
+                })?
+            }
         };
-        let checked = self
-            .generated_scope(|me| me.elab_check(cx, &cert.expr, expected, lvl));
-        if guard_round.is_some() {
-            self.scope.omega_settled_guards.borrow_mut().pop();
-        }
-        phases.check_ns = check_guard.finish();
-        // A certificate that re-invokes `omega` (a negated goal's wrapper)
-        // fails inside it; the counterexample is the written goal's.
-        if checked.is_err() {
-            self.record_counterexample(outer_depth, written_cx, expected, span);
-        }
-        let term = checked.map_err(|error| ElabError::Elab {
-            msg: match &cert.atoms {
-                Some(atoms) => format!("{error}\n  generated Omega certificate: {}\n  where {} = {atoms}", cert.source, omega_cert::ATOMS),
-                None => format!("{error}\n  generated Omega certificate: {}", cert.source),
-            },
-            span: span,
-        })?;
         cert.report.phases = phases;
         self.pass.omega_reports.borrow_mut().push(cert.report);
         if can_memo

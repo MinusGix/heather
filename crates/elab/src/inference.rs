@@ -822,6 +822,24 @@ impl Inference<'_> {
                     .infer_form(self.0, cx, e)
                     .expect("classified as an ExprElab inference form")
             }
+            // Internal `omega` branch markers always inhabit `logic::False`.
+            // Handle them in inference position too so a branch lambda whose
+            // callee leaves an implicit unsolved (e.g. `not_and_elim_false`)
+            // never reports `unbound name __omega_connective_branch`.
+            ExprKind::Var(name)
+                if (name == "__omega_diseq_branch" || name == "__omega_connective_branch")
+                    && !self.shadowed(cx, name) =>
+            {
+                let (false_ty, false_lvl) = self.elab_ty(
+                    cx,
+                    &heather_syntax::Ty {
+                        kind: heather_syntax::TyKind::Named { name: "logic::False".into(), args: Vec::new() },
+                        span: e.span,
+                    },
+                )?;
+                let tm = self.elab_check(cx, e, &false_ty, &false_lvl)?;
+                Ok((tm, false_ty, false_lvl))
+            }
             // A bare reference to a polymorphic declaration, met in
             // *checking* position, is the zero-explicit-argument case of
             // expected-type-directed instantiation
@@ -1243,7 +1261,7 @@ impl Inference<'_> {
             // the whole spine does (docs/language/constructor-function-values.md §3).
             ExprKind::App { .. } if e.as_named().is_none() && Constructors(self).ctor_spine(cx, e).is_some() => {
                 let (ind, i, args, named) = Constructors(self).ctor_spine(cx, e).expect("just checked");
-                Constructors(self).lint_manual_list_construction(cx, e, &ind, i);
+                Constructors(self).lint_manual_list_construction(cx, e, &ind, i, false);
                 if let Some(r) = Constructors(self).infer_defaulted_ctor(cx, &ind, i, args.len() + named.len(), e) {
                     return r;
                 }
@@ -1475,7 +1493,7 @@ impl Inference<'_> {
                     );
                 }
                 if let Some((ind, i)) = Constructors(self).ctor_here(cx, name) {
-                    Constructors(self).lint_manual_list_construction(cx, e, &ind, i);
+                    Constructors(self).lint_manual_list_construction(cx, e, &ind, i, false);
                     if let Some(r) = Constructors(self).infer_defaulted_ctor(cx, &ind, i, args.len() + named.len(), e) {
                         return r;
                     }

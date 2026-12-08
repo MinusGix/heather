@@ -52,12 +52,14 @@ use heather_cli::{expect, loader, semantic::SemanticSession};
 mod color;
 mod daemon;
 mod eval;
+mod fix;
 mod fmt;
 mod limits;
 mod lift_obj;
 mod audit_obj;
 mod native;
 mod owned;
+mod probe;
 mod sat;
 
 /// Where the standard library lives when nobody says otherwise
@@ -220,11 +222,12 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "lift-obj" => lift_obj::run(rest),
         Some((cmd, rest)) if cmd == "audit-obj" => audit_obj::run(rest),
         Some((cmd, rest)) if cmd == "export-k0" => heather_cli::export_k0::run(rest),
+        Some((cmd, rest)) if cmd == "probe" => probe::run(rest),
         _ => usage(),
     }
 }
 
-pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
+pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--fix] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
                      \x20      heather daemon [--socket <path>] [--idle-secs <n>] | status [--socket <path>] | stop [--socket <path>]\n\
                      \x20      heather watch [-L <dir>]... [--cache] [--cache-dir <dir>] [--review] [--meaning-check] [--expectations] [--deny-axioms] [--interval-ms <n>] <file-or-dir>...\n\
                      \x20      heather obligations [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file.hthr>...\n\
@@ -241,6 +244,7 @@ pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon 
                      \x20      heather lift-obj <file.o> <symbol> [-o <output.hthr>] [--name <prefix>]\n\
                      \x20      heather audit-obj <file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check] [--work <dir>] [--cache-dir <dir>] [--accept-stale-images]\n\
                      \x20      heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [-o <file.k0>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...\n\
+                     \x20      heather probe [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--min-lines <n>] [--max-depth <n>] [--timeout-ms <ms>] [--max-requests <n>] [--ladder <t1,t2,...>] [--only <decl>[,<decl>...]] [--json <file>] [--apply] <file-or-dir>...\n\
                      \n\
                      \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\
                      \x20      resource limits for development runs, off unless asked for (`dev` is memory=8G,cpu=120,core=0).";
@@ -251,6 +255,7 @@ fn usage() -> ExitCode {
 }
 
 /// Everything the flags decide.
+#[derive(Clone)]
 pub(crate) struct Opts {
     pub(crate) search: Vec<PathBuf>,
     /// `--cache`: trust cache entries and record new ones. Off means the run
@@ -266,6 +271,9 @@ pub(crate) struct Opts {
     /// `--review`: the review-mode lints too (a second elaboration per
     /// written match motive), off for an ordinary check.
     pub(crate) review: bool,
+    /// `--fix`: apply mechanically fixable lint edits to the explicitly
+    /// checked target files, then re-check them (`issues/lint-mechanical-fix-mode.md`).
+    pub(crate) fix: bool,
     /// `--meaning-check`: refuse a structurally recursive `fn` whose compiled
     /// definition does not unfold to its source
     /// (issues/recursion-meaning-check.md). Off for an ordinary check until
@@ -347,6 +355,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         json: false,
         deny_axioms: false,
         review: false,
+        fix: false,
         meaning_check: false,
         only: None,
         timings: stats::Dest::from_env(),
@@ -422,6 +431,10 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         }
         if a == "--review" {
             opts.review = true;
+            continue;
+        }
+        if a == "--fix" {
+            opts.fix = true;
             continue;
         }
         if a == "--meaning-check" {
@@ -550,10 +563,121 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     Ok((opts, files))
 }
 
+type PendingFixes = std::collections::BTreeMap<PathBuf, (String, Vec<heather_elab::LintFix>)>;
+
 fn check(opts: &Opts, files: &[String]) -> ExitCode {
     if opts.unbuilt {
         return unbuilt(opts, files);
     }
+    let stderr_color = color::stderr_enabled();
+    let (code, mut pending_fixes) = check_pass(opts, files);
+    if !opts.fix || code != ExitCode::SUCCESS || pending_fixes.is_empty() {
+        return code;
+    }
+
+    const MAX_FIX_PASSES: usize = 6;
+    let mut originals: std::collections::BTreeMap<PathBuf, String> =
+        std::collections::BTreeMap::new();
+    let mut total_applied = 0usize;
+    let mut passes = 0usize;
+    let mut last_skipped = 0usize;
+    let mut recheck_opts = opts.clone();
+    recheck_opts.timings = None;
+    recheck_opts.build_jobs = None;
+
+    while passes < MAX_FIX_PASSES && !pending_fixes.is_empty() {
+        let mut modified_this_pass: Vec<PathBuf> = Vec::new();
+        let mut pass_applied = 0usize;
+        let mut pass_skipped = 0usize;
+        for (file_path, (orig_src, fixes)) in std::mem::take(&mut pending_fixes) {
+            match fix::apply_fixes(&orig_src, &fixes) {
+                Ok(applied) if applied.text != orig_src => {
+                    originals.entry(file_path.clone()).or_insert_with(|| orig_src.clone());
+                    if let Err(e) = std::fs::write(&file_path, &applied.text) {
+                        for (p, orig) in &originals {
+                            let _ = std::fs::write(p, orig);
+                        }
+                        eprintln!(
+                            "{}: could not write {}: {e}",
+                            color::error_label(stderr_color),
+                            file_path.display(),
+                        );
+                        return ExitCode::from(1);
+                    }
+                    pass_applied += applied.applied;
+                    pass_skipped += applied.skipped_nested;
+                    modified_this_pass.push(file_path);
+                }
+                Ok(_) => {}
+                Err(msg) => {
+                    for (p, orig) in &originals {
+                        let _ = std::fs::write(p, orig);
+                    }
+                    eprintln!(
+                        "{}: {}: {msg}",
+                        color::error_label(stderr_color),
+                        file_path.display(),
+                    );
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        if modified_this_pass.is_empty() {
+            break;
+        }
+        passes += 1;
+        total_applied += pass_applied;
+        last_skipped = pass_skipped;
+        let modified_files: Vec<String> = modified_this_pass
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let (recheck, next_pending) = check_pass(&recheck_opts, &modified_files);
+        if recheck != ExitCode::SUCCESS {
+            for (file_path, orig_src) in &originals {
+                let _ = std::fs::write(file_path, orig_src);
+            }
+            eprintln!(
+                "{}: --fix produced code that failed to re-check; restored {} file{}",
+                color::error_label(stderr_color),
+                originals.len(),
+                if originals.len() == 1 { "" } else { "s" },
+            );
+            return ExitCode::from(1);
+        }
+        pending_fixes = next_pending;
+    }
+
+    if !originals.is_empty() {
+        let pass_note = if passes > 1 {
+            format!(" across {passes} passes")
+        } else {
+            String::new()
+        };
+        let remaining: usize = if !pending_fixes.is_empty() {
+            pending_fixes.values().map(|(_, f)| f.len()).sum()
+        } else {
+            last_skipped
+        };
+        let deferred = if remaining > 0 && !pending_fixes.is_empty() {
+            format!(
+                " ({remaining} fix{} remaining — re-run with `--fix` to continue)",
+                if remaining == 1 { "" } else { "es" },
+            )
+        } else {
+            String::new()
+        };
+        println!(
+            "fix: applied {total_applied} fix{} in {} file{}{pass_note} (re-checked ok){deferred}",
+            if total_applied == 1 { "" } else { "es" },
+            originals.len(),
+            if originals.len() == 1 { "" } else { "s" },
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     let stderr_color = color::stderr_enabled();
     let stdout_color = color::stdout_enabled();
     if opts.timings.is_some() {
@@ -590,6 +714,8 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
     // module again (`issues/cacheless-run-rechecks-loaded-modules.md`).
     let own = (!opts.cache).then(|| Arc::new(Cache::in_process()));
     let mut failed = false;
+    let mut pending_fixes: std::collections::BTreeMap<PathBuf, (String, Vec<heather_elab::LintFix>)> =
+        std::collections::BTreeMap::new();
     for path in files {
         // A fresh elaborator per **path**: two file paths re-elaborate a shared
         // import, which at prelude sizes costs milliseconds (caching is
@@ -601,7 +727,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                     "{}: the prelude failed to check: {e}",
                     color::internal_error_label(stderr_color)
                 );
-                return ExitCode::from(2);
+                return (ExitCode::from(2), PendingFixes::new());
             }
         };
         elab.set_review_lints(opts.review);
@@ -641,10 +767,14 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             Ok(roots) => roots,
             Err(msg) => {
                 eprintln!("{}: {msg}", color::error_label(stderr_color));
-                return ExitCode::from(2);
+                return (ExitCode::from(2), PendingFixes::new());
             }
         };
         let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+        let target_paths: std::collections::HashSet<PathBuf> = roots
+            .iter()
+            .map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()))
+            .collect();
         // Every module is checked over its own import closure
         // (`docs/infrastructure/module-dag-design.md`), so the closure is all a check loads:
         // `--world` no longer changes what a module means or how its image is
@@ -654,7 +784,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             Ok(g) => g,
             Err(e) => {
                 eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
-                return ExitCode::from(2);
+                return (ExitCode::from(2), PendingFixes::new());
             }
         };
         let modules = graph.modules;
@@ -687,7 +817,12 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             });
         let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
             .with_freshness(opts.images)
-            .with_only(only);
+            .with_only(only)
+            .with_force_fresh(
+                opts.review
+                    .then(|| modules.last().map(|m| m.name.clone()))
+                    .flatten(),
+            );
         // Only `--deny-axioms` reads the checked world back.
         if !opts.deny_axioms {
             semantic = semantic.without_process_world();
@@ -782,7 +917,24 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             // (docs/elaborator/diagnostic-warnings-design.md §3). They do not fail the
             // run and they do not touch the `ok` line — a warned file is a
             // checked file (§4).
-            let warns = outcome.warnings;
+            let mut warns = outcome.warnings;
+            if !opts.review {
+                warns.retain(|w| !w.lint.is_review_only());
+            }
+            if opts.fix && errs.is_empty() {
+                let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                if target_paths.contains(&canonical) {
+                    let fixes: Vec<heather_elab::LintFix> =
+                        warns.iter().filter_map(|w| w.fix.clone()).collect();
+                    if !fixes.is_empty() {
+                        pending_fixes
+                            .entry(m.path.clone())
+                            .or_insert_with(|| (m.src.clone(), Vec::new()))
+                            .1
+                            .extend(fixes);
+                    }
+                }
+            }
             if !warns.is_empty() {
                 let shown = display_path(&m.path, path);
                 for w in &warns {
@@ -1156,7 +1308,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         // looks exactly like a cache that never helps.
         eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
     }
-    ExitCode::from(if failed { 1 } else { 0 })
+    (ExitCode::from(if failed { 1 } else { 0 }), pending_fixes)
 }
 
 /// Populate an elaborator for a read-only inspection command. These commands

@@ -15,7 +15,7 @@ use heather_kernel::rc::Rc;
 
 use heather_kernel::term::{Term, Type};
 
-use crate::omega_cert::{integer_source, local_facts, named_args, nat_term_source, parse_generated_expr};
+use crate::omega_cert::{free_vars_of_type, integer_source, local_facts, named_args, nat_term_source, parse_generated_expr};
 use crate::oracle::Unfold;
 use crate::{Cx, Elaborator};
 
@@ -833,16 +833,16 @@ enum Shape {
 /// `c₁ * a₁ + (… + k)`: literal coefficients over atoms in index order,
 /// zero coefficients left out.
 #[derive(Clone, Default, PartialEq)]
-struct Form {
-    terms: Vec<(usize, i128)>,
-    k: i128,
+pub(crate) struct Form {
+    pub(crate) terms: Vec<(usize, i128)>,
+    pub(crate) k: i128,
 }
 
 impl Form {
-    fn atom(i: usize) -> Form {
+    pub(crate) fn atom(i: usize) -> Form {
         Form { terms: vec![(i, 1)], k: 0 }
     }
-    fn is_zero(&self) -> bool {
+    pub(crate) fn is_zero(&self) -> bool {
         self.terms.is_empty() && self.k == 0
     }
 }
@@ -924,7 +924,7 @@ struct Emitter<'w, 'a> {
     lines: Vec<String>,
 }
 
-fn merge_forms(f: &Form, g: &Form) -> Form {
+pub(crate) fn merge_forms(f: &Form, g: &Form) -> Form {
     let mut terms: Vec<(usize, i128)> = Vec::new();
     let (mut i, mut j) = (0, 0);
     while i < f.terms.len() || j < g.terms.len() {
@@ -1804,6 +1804,53 @@ fn bridge_goal(elab: &Elaborator, cx: &Cx, expected: &Type) -> Option<String> {
 /// them failed is retried with them as leaves (§5.1). `wrapped` are sums and
 /// differences kept whole and read through their wrap, where a fact about
 /// one was left out because it may wrap (§5.2).
+/// Fast zero-unfolding relevance pre-filter for `bv_omega`'s initial optimistic
+/// attempt: keep facts in the 2-hop free-variable component of `expected` (or,
+/// when `expected` is `False`, the innermost non-empty-var fact) plus 0-var
+/// facts, skipping universally-quantified non-negation functions. If the
+/// optimistic proof fails, `checking.rs` automatically retries with `careful = true`
+/// over all facts in scope.
+fn filter_relevant_bv_facts(elab: &Elaborator, expected: &Type, all: &[(String, Type)]) -> Vec<(String, Type)> {
+    let is_non_neg_pi = |ty: &Type| match ty {
+        Type::Pi { cod, .. } => {
+            !matches!(&**cod, Type::El { tm, .. } if named_args(elab, tm, "logic::False").is_some())
+                && !matches!(&**cod, Type::Empty { .. } | Type::SEmpty { .. })
+        }
+        _ => false,
+    };
+    let fvars: Vec<Option<HashSet<u32>>> = all
+        .iter()
+        .map(|(_, ty)| if is_non_neg_pi(ty) { None } else { Some(free_vars_of_type(ty)) })
+        .collect();
+    let mut reach = free_vars_of_type(expected);
+    if reach.is_empty() {
+        if let Some(last_vars) = fvars.iter().rev().flatten().find(|s| !s.is_empty()) {
+            reach = last_vars.clone();
+        } else {
+            return all.to_vec();
+        }
+    }
+    for _ in 0..2 {
+        let mut next = reach.clone();
+        for fv in fvars.iter().flatten() {
+            if !fv.is_empty() && !fv.is_disjoint(&reach) {
+                next.extend(fv.iter().copied());
+            }
+        }
+        if next.len() == reach.len() {
+            break;
+        }
+        reach = next;
+    }
+    all.iter()
+        .zip(fvars.iter())
+        .filter_map(|(fact, fv_opt)| {
+            let fv = fv_opt.as_ref()?;
+            fv.is_subset(&reach).then(|| fact.clone())
+        })
+        .collect()
+}
+
 pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: bool, opaque: &HashSet<String>, wrapped: &HashSet<String>) -> Result<Generated, String> {
     // A goal that is a defined proposition (`p.Holds()` of a step whose
     // match is on a constructor) is read as the word relation it unfolds
@@ -1835,7 +1882,19 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
         opaque: opaque.clone(),
         wrapped: wrapped.clone(),
     };
-    let facts_in_scope = local_facts(elab, cx);
+    let all_facts_in_scope = local_facts(elab, cx);
+    let mut optimistic = false;
+    let facts_in_scope = if !careful && all_facts_in_scope.len() > 8 {
+        let filtered = filter_relevant_bv_facts(elab, expected, &all_facts_in_scope);
+        if !filtered.is_empty() && filtered.len() < all_facts_in_scope.len() {
+            optimistic = true;
+            filtered
+        } else {
+            all_facts_in_scope
+        }
+    } else {
+        all_facts_in_scope
+    };
     let worded_facts = facts_in_scope.iter().any(|(_, ty)| mentions_word(elab, ty));
     for (name, ty) in &facts_in_scope {
         stated_words(elab, cx, ty, &mut walk.stated);
@@ -1857,7 +1916,6 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
     // Carefully, its new side conditions are tried first, and the fact is
     // left alone when one fails.
     let mut restated: Vec<(String, Type)> = Vec::new();
-    let mut optimistic = false;
     // A fact refused carefully is tried again once a later one is taken:
     // its side conditions may follow from that one's comparison (`1 < n - i`
     // written before `i < n`).
@@ -2144,7 +2202,7 @@ pub(crate) fn generate(elab: &Elaborator, cx: &Cx, expected: &Type, careful: boo
 }
 
 /// The unsigned moduli and maxima (`bitvec_bounds`), each with its value.
-const WIDTH_CONSTANTS: [(&str, &str); 8] = [
+pub(crate) const WIDTH_CONSTANTS: [(&str, &str); 8] = [
     ("bitvec_bounds::U8_MOD", "256"),
     ("bitvec_bounds::U16_MOD", "65536"),
     ("bitvec_bounds::U32_MOD", "4294967296"),

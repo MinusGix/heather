@@ -606,6 +606,14 @@ pub(crate) struct Policy {
     /// evaluator, as `HEATHER_READS=kernel` asks for, so a test can state a
     /// property of that evaluator's runs ([`Elaborator::run_tactics_on_kernel`]).
     pub(crate) tactics_on_kernel: bool,
+    /// Optional wall-clock deadline for speculative tactic probing (`heather probe`).
+    /// `None` on every ordinary check (zero overhead).
+    pub(crate) probe_deadline: Option<std::time::Instant>,
+    /// Optional tactic request cap for speculative probing (`heather probe`).
+    /// `None` uses the default `REQUEST_BUDGET`.
+    pub(crate) probe_max_requests: Option<usize>,
+    /// Optional counter of tactic host requests answered during a speculative probe.
+    pub(crate) probe_requests_made: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl Policy {
@@ -622,6 +630,9 @@ impl Policy {
             owed_checks_forgotten: false,
             recursion_plan_skipped: false,
             tactics_on_kernel: false,
+            probe_deadline: None,
+            probe_max_requests: None,
+            probe_requests_made: None,
         }
     }
 }
@@ -683,6 +694,14 @@ pub(crate) struct Memos {
     /// term (still kernel-checked through `allocate_proved`). Cleared on any Ψ
     /// rollback.
     pub(crate) omega_memo: RefCell<Vec<OmegaMemoEntry>>,
+    /// Cached closed constructor templates (`int::OfNat`, `int::NegSucc`,
+    /// `list::Nil`, `list::Cons`) for direct kernel [`Term`] emission in `omega`.
+    /// Cleared on any Ψ rollback.
+    pub(crate) omega_templates: RefCell<Option<Rc<crate::omega_term::OmegaTemplates>>>,
+    /// Cached closed templates (`bool::Bool`, `bool::True`, `bool::False`,
+    /// `logic::False`) for direct kernel [`Term`] emission in `bv_omega`.
+    /// Cleared on any Ψ rollback.
+    pub(crate) bv_templates: RefCell<Option<Rc<crate::bv_term::BvTemplates>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -770,6 +789,9 @@ impl Memos {
             canon_abs,
             // Holds tactic proofs keyed by committed Ψ.
             omega_memo,
+            // Holds closed constructor templates referencing committed Ψ globals.
+            omega_templates,
+            bv_templates,
         } = self;
         scope_memo.borrow_mut().clear();
         collection_memo.borrow_mut().clear();
@@ -778,6 +800,8 @@ impl Memos {
         type_names.borrow_mut().clear();
         canon_abs.borrow_mut().clear();
         omega_memo.borrow_mut().clear();
+        omega_templates.borrow_mut().take();
+        bv_templates.borrow_mut().take();
     }
 }
 

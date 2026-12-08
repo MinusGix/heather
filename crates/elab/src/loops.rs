@@ -2231,7 +2231,7 @@ impl Lift<'_> {
                 let cases = Expr {
                     kind: ExprKind::Match {
                         form: MatchForm::Match,
-                        generated: false,
+                        generated: true,
                         scrut: Box::new(result.clone()),
                         eqbind: None,
                         motive: None,
@@ -2892,7 +2892,7 @@ impl Lift<'_> {
         let branch = Expr {
             kind: ExprKind::Match {
                 form: MatchForm::If,
-                generated: false,
+                generated: true,
                 scrut: Box::new(bit),
                 eqbind: Some(format!("__if_bit_for{}", self.next_if)),
                 motive: None,

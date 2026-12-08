@@ -566,6 +566,10 @@ impl Engine<'_, '_> {
         })
     }
 
+    fn is_order_prop(&self, run: &Run, h: u64) -> bool {
+        self.host.is_order_prop_handle(run, h)
+    }
+
     /// A proof of the type `goal` stands for, at its scope.
     fn solve(&self, run: &mut Run, goal: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
         match self.work.get() {
@@ -575,6 +579,7 @@ impl Engine<'_, '_> {
         let mut form = self.form(run, goal)?;
         let mut goal = goal;
         if matches!(form, GoalForm::Other)
+            && !self.is_order_prop(run, goal)
             && let Ok(w) = self.host.whnf_request(run, goal)
         {
             let f = self.form(run, w)?;
@@ -618,6 +623,17 @@ impl Engine<'_, '_> {
             _ => None,
         };
         if goal_has_holes && sides.is_none() {
+            self.saturate(&mut g);
+        } else if matches!(form, GoalForm::Other)
+            && !self.is_order_prop(run, goal)
+            && g.diseqs.is_empty()
+            && g.negs.is_empty()
+        {
+            // A non-equation, non-`False`, non-order goal (e.g. `Or<…>` from an
+            // unfolded predicate) with no disequalities or negated hypotheses in
+            // scope can only close by a constructor clash, which cheap
+            // congruence saturation finds without spelling or instantiating
+            // lemmas over hundreds of nodes.
             self.saturate(&mut g);
         } else {
             self.close_graph(run, &mut g, true, sides);
@@ -1337,15 +1353,18 @@ impl Engine<'_, '_> {
             run.restore(mark);
             return;
         };
+        let ty_is_order = self.is_order_prop(run, ty);
         let view = match self.host.view_request(run, ty) {
             // `Other`, or `¬P` (a definition whose body is the arrow).
-            Ok(HeadView::Other) | Ok(HeadView::Global(_, _, _)) if self.negation_or_other(run, ty) => match self.host.whnf_request(run, ty).and_then(|w| self.host.view_request(run, w)) {
+            Ok(HeadView::Other) | Ok(HeadView::Global(_, _, _)) if !ty_is_order && self.negation_or_other(run, ty) => match self.host.whnf_request(run, ty).and_then(|w| self.host.view_request(run, w)) {
                 Ok(v) => v,
                 Err(_) => return,
             },
             // A transparent alias of an equation (`SlotEmpty(ctrl, g, l)`,
             // `ctrl_byte_at(…) = 0x80`) is read as the equation, as `solve`
-            // reads such a goal; any other definition stays a fact.
+            // reads such a goal; any other definition stays a fact. Never WHNF
+            // order predicates (`Nat::Lt(x, Nat::pow(2, 64))` forces unary 2^64).
+            Ok(HeadView::Global(r, name, args)) if ty_is_order => HeadView::Global(r, name, args),
             Ok(HeadView::Global(r, name, args)) => match self.host.whnf_request(run, ty).and_then(|w| self.host.view_request(run, w)) {
                 Ok(HeadView::Eq(l, r)) => HeadView::Eq(l, r),
                 _ => HeadView::Global(r, name, args),
@@ -1355,8 +1374,20 @@ impl Engine<'_, '_> {
         };
         // Check whether this hypothesis satisfies any negation `¬P` already
         // in scope (`fails(e) : False`), before dispatching on its shape.
+        // Never feed `Nat::fits`/`BitVec::fits` or unrelated order predicates
+        // into full `defeq` (which unfolds `Nat::Le` / `2^64` into unary!).
         if g.clash.is_none() {
+            let ty_is_fits = self.host.is_fits_handle(run, ty);
             for (neg_dom, neg_e) in &g.negs {
+                if ty_is_order != self.is_order_prop(run, *neg_dom) {
+                    continue;
+                }
+                if ty_is_fits || self.host.is_fits_handle(run, *neg_dom) {
+                    continue;
+                }
+                if ty_is_order && !self.same_type_syntax(run, ty, *neg_dom) {
+                    continue;
+                }
                 if self.host.defeq(run, &RExpr::Hd(ty), &RExpr::Hd(*neg_dom)).unwrap_or(false) {
                     g.clash = Some(Clash::False(RExpr::App(Box::new(neg_e.clone()), Box::new(e.clone()))));
                     return;
@@ -1399,7 +1430,18 @@ impl Engine<'_, '_> {
                     g.diseqs.push(Diseq { a, b, proof: e.clone() });
                 }
                 if g.clash.is_none() {
+                    let dom_is_order = self.is_order_prop(run, dom);
+                    let dom_is_fits = self.host.is_fits_handle(run, dom);
                     for (hyp_ty, hyp_e) in &g.hyps {
+                        if dom_is_order != self.is_order_prop(run, *hyp_ty) {
+                            continue;
+                        }
+                        if dom_is_fits || self.host.is_fits_handle(run, *hyp_ty) {
+                            continue;
+                        }
+                        if dom_is_order && !self.same_type_syntax(run, *hyp_ty, dom) {
+                            continue;
+                        }
                         if self.host.defeq(run, &RExpr::Hd(*hyp_ty), &RExpr::Hd(dom)).unwrap_or(false) {
                             g.clash = Some(Clash::False(RExpr::App(Box::new(e.clone()), Box::new(hyp_e.clone()))));
                             return;
@@ -1408,7 +1450,7 @@ impl Engine<'_, '_> {
                 }
                 g.negs.push((dom, e.clone()));
             }
-            HeadView::Global(..) if depth > 0 => {
+            HeadView::Global(..) if depth > 0 && !ty_is_order => {
                 let mark = run.trail.len();
                 match self.host.fields_request(run, e) {
                     Ok((_, fields)) => {
@@ -1425,6 +1467,17 @@ impl Engine<'_, '_> {
 
     // -----------------------------------------------------------------
     // Reading terms into nodes
+
+    /// Fast syntactic equality on committed types, used before calling `defeq`
+    /// on order predicates so `defeq` never unfolds `Nat::Le` / `2^64` into unary.
+    fn same_type_syntax(&self, run: &Run, a: u64, b: u64) -> bool {
+        let Ok((_, Held::Type(ta, _))) = run.held(a) else { return false };
+        let Ok((_, Held::Type(tb, _))) = run.held(b) else { return false };
+        match (run.committed_ty(&ta), run.committed_ty(&tb)) {
+            (Some(ta), Some(tb)) => ta == tb,
+            _ => false,
+        }
+    }
 
     /// The committed term `h` stands for, at scope `at`.
     fn term_at(&self, run: &Run, h: u64, at: usize) -> Option<Rc<Term>> {
@@ -1729,7 +1782,9 @@ impl Engine<'_, '_> {
             }
             g.nodes[n].spelled = true;
             let h = g.nodes[n].h;
-            let spellable = matches!(self.host.view_request(run, h), Ok(HeadView::Global(..) | HeadView::Field(..)));
+            let spellable = !self.host.is_unspellable_handle(run, h)
+                && (matches!(self.host.view_request(run, h), Ok(HeadView::Global(..) | HeadView::Field(..)))
+                    || crate::spelling::proj_of(&g.nodes[n].term).is_some());
             if !spellable {
                 continue;
             }
@@ -1983,9 +2038,23 @@ impl Engine<'_, '_> {
             .map(|&(a, dependent)| {
                 let mut c = vec![a];
                 if !dependent && let Some(ms) = classes.get(&g.find(a)) {
+                    // Prefer compound/constructor members first (e.g. `update(xs, i, f)`),
+                    // then atomic/local members so non-linear patterns like
+                    // `ctrl_at(ctrl.put(g0, w), g0)` match `ctrl_at(ctrl.put(g0, w), g)`
+                    // when `g = g0` is in the graph.
                     c.extend(ms.iter().copied().filter(|&m| {
                         m != a && (g.nodes[m].app.is_some() || g.nodes[m].ctor.is_some()) && !g.cancel_made.contains(&m)
                     }));
+                    let is_bare_local = |id: NodeId| {
+                        g.nodes[id].app.is_none()
+                            && g.nodes[id].ctor.is_none()
+                            && matches!(run.held(g.nodes[id].h), Ok((_, Held::Term(Term::Var(_), _, _))))
+                    };
+                    if is_bare_local(a) {
+                        c.extend(ms.iter().copied().filter(|&m| {
+                            m != a && is_bare_local(m) && !g.cancel_made.contains(&m)
+                        }));
+                    }
                 }
                 c
             })
@@ -2191,6 +2260,7 @@ impl Engine<'_, '_> {
                 }
                 // `a = a -> False` (or two sides already equal in `g`) cannot
                 // be refuted; skip building an inner graph.
+                let eq_premise = matches!(self.host.view_request(run, op.local.ty), Ok(HeadView::Eq(..)));
                 if let Ok(HeadView::Eq(l, r)) = self.host.view_request(run, op.local.ty) {
                     let same_in_g = self
                         .term_at(run, l, g.at)
@@ -2208,13 +2278,25 @@ impl Engine<'_, '_> {
                     self.saturate(&mut inner);
                 }
                 trace!("    refuting: {} nodes, {} diseqs, clash {}", inner.nodes.len(), inner.diseqs.len(), inner.clash.is_some());
-                let clash = inner.clash.clone()?;
-                let p = match self.clash_proof(run, &inner, &clash, op.body) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        trace!("    clash proof failed: {}", e.msg());
-                        return None;
+                let p = if let Some(clash) = inner.clash.clone() {
+                    match self.clash_proof(run, &inner, &clash, op.body) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            trace!("    clash proof failed: {}", e.msg());
+                            return None;
+                        }
                     }
+                } else if eq_premise {
+                    let amark = run.trail.len();
+                    match self.host.arith_request(run, op.body, &[&self.facts[..], &inner.arith[..]].concat(), Decider::Omega, self.span) {
+                        Ok(h) => RExpr::Hd(h),
+                        Err(_) => {
+                            run.restore(amark);
+                            return None;
+                        }
+                    }
+                } else {
+                    return None;
                 };
                 Some(RExpr::Lam(op.local.id, Box::new(p)))
             }

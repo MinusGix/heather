@@ -159,7 +159,9 @@ pub mod cutsat;
 mod cutsat_cert;
 pub mod omega;
 mod omega_cert;
+mod omega_term;
 mod bv_omega;
+mod bv_term;
 mod ring;
 mod linarith;
 mod rewrite;
@@ -701,6 +703,7 @@ impl<T: Clone> DerefMut for Shared<T> {
 }
 
 pub use module_image::{DECODE_THREAD_STACK, mark_thread_has_decode_stack, run_on_decode_stack};
+pub use module_pass::{ProbeLimits, ProbeModule, ProbeOutcome};
 
 /// Release thread-local elaborator caches (`ORACLE_MEMO`, `INSTANCES`,
 /// `VERIFIED`, and any per-thread module-image decode worker).
@@ -709,6 +712,16 @@ pub fn clear_thread_caches() {
     gendefs::clear_instances();
     refold::clear_verified();
     module_image::clear_decode_worker();
+}
+
+/// Release per-probe thread-local caches without tearing down the module-image
+/// decode worker, so RSS stays flat across hundreds of speculative probes.
+pub fn clear_probe_caches() {
+    oracle::clear_memo();
+    gendefs::clear_instances();
+    refold::clear_verified();
+    counterexample::forget();
+    counterexample::reset_searches();
 }
 
 #[derive(Clone)]
@@ -2147,6 +2160,22 @@ impl Elaborator {
     /// implementation lives.
     pub fn set_gate(&mut self, gate: Arc<dyn gate::KernelGate>) {
         self.policy.gate = Some(gate);
+    }
+
+    /// Remove any installed kernel gate oracle so subsequent items face the kernel directly.
+    pub fn clear_gate(&mut self) {
+        self.policy.gate = None;
+    }
+
+    /// Whether `module` has been loaded into this elaborator's world.
+    pub fn has_module(&self, module: &str) -> bool {
+        self.names.has_module(module)
+    }
+
+    /// Whether the currently active module's scope imports `target` (ordinary or tactic-only).
+    pub fn active_scope_imports(&self, target: &str) -> bool {
+        let scope = self.names.scope();
+        scope.imports_module(target) || scope.tactics.iter().any(|m| m == target)
     }
 
     /// The installed kernel gate oracle, if any.

@@ -305,9 +305,8 @@ fn the_recursive_binder_spells_at_an_open_element_type() {
 #[test]
 fn a_rebound_arm_binder_is_not_spelled_by_its_old_name() {
     // After `let chunk: Nat = …` the fact `capped` is about the *field*, and
-    // `chunk` now names a number: spelling the field `chunk` would hand the
-    // certificate a different term. Mis-spelling `capped` would assert
-    // `5000 <= 4096` and let omega prove this impossible goal.
+    // `chunk` now names a number: mis-spelling the field as `chunk` would
+    // assert `5000 <= 4096` and let omega prove this impossible goal.
     let msg = elab_err(&format!(
         "{SHORT}\n\
          theorem shadow(chunks: List<List<Nat>>, carry: Nat, room: carry + 4096 < 10000): Short(chunks) → Nat {{\n\
@@ -322,7 +321,25 @@ fn a_rebound_arm_binder_is_not_spelled_by_its_old_name() {
              }}\n\
          }}"
     ));
-    assert!(msg.contains("skipped unspellable facts") && msg.contains("capped"), "{msg}");
+    assert!(msg.contains("got stuck"), "{msg}");
+    // With direct kernel-term emission, `capped` still refers to the shadowed
+    // field by de Bruijn index and can safely close a true contradiction.
+    ok(&format!(
+        "{SHORT}\n\
+         theorem shadow_usable(chunks: List<List<Nat>>): Short(chunks) → Nat {{\n\
+             match chunks as λ cs => Short(cs) → Nat {{\n\
+                 Nil => λ ok => 0,\n\
+                 Cons(chunk, _) => λ ok => {{\n\
+                     let capped = ok.left;\n\
+                     let helper: (4096 < chunk.len() → False) = λ big => {{\n\
+                         let chunk: Nat = 5000;\n\
+                         omega\n\
+                     }};\n\
+                     0\n\
+                 }}\n\
+             }}\n\
+         }}"
+    ));
 }
 
 // -- omega inside match arms --------------------------------------------------
@@ -411,7 +428,7 @@ fn an_arm_measure_recovers_both_recursive_children_in_declaration_order() {
 }
 
 #[test]
-fn a_skipped_fact_rolls_back_atoms_interned_before_its_unspellable_operand() {
+fn a_shadowed_fact_does_not_confuse_or_close_an_impossible_goal() {
     let msg = elab_err(&format!(
         "{SHORT}\n\
          theorem partial(chunks: List<List<Nat>>, f: Nat → Nat): Short(chunks) → Nat {{\n\
@@ -426,8 +443,7 @@ fn a_skipped_fact_rolls_back_atoms_interned_before_its_unspellable_operand() {
              }}\n\
          }}"
     ));
-    assert!(msg.contains("skipped unspellable facts") && msg.contains("stale"), "{msg}");
-    assert!(msg.contains("atoms []"), "the declined fact leaked an atom: {msg}");
+    assert!(msg.contains("got stuck"), "{msg}");
 }
 
 #[test]

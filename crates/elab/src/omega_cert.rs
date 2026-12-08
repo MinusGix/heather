@@ -44,8 +44,33 @@ impl Drop for CertificateScope<'_> {
     }
 }
 
+pub(crate) enum DirectGoalStep {
+    Trivial,
+    NatLe { left: Rc<Term>, right: Rc<Term> },
+    NatLt { left: Rc<Term>, right: Rc<Term> },
+    IntLe { left: Rc<Term>, right: Rc<Term> },
+    IntLt { left: Rc<Term>, right: Rc<Term> },
+    NatEq { left: Rc<Term>, right: Rc<Term> },
+    IntEq { left: Rc<Term>, right: Rc<Term> },
+    Negated { dom: Type },
+    NatSubElim { k: usize, a: Rc<Term>, b: Rc<Term> },
+    NatDiseqElim { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term> },
+    IntDiseqElim { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term> },
+}
+
+pub(crate) enum CertBody {
+    /// Kernel term constructed directly by [`crate::omega_term::OmegaTermBuilder`]
+    /// without text rendering, parsing, or surface re-elaboration.
+    Direct(Rc<Term>),
+    /// Direct top-level goal wrapper elaborated without parsing or re-elaborating
+    /// goal operands from surface text.
+    DirectGoal(DirectGoalStep),
+    /// Surface expression for logical splits, CutSat, and quotation fallback.
+    Expr(Expr),
+}
+
 pub(crate) struct Certificate {
-    pub expr: Expr,
+    pub body: CertBody,
     pub source: String,
     pub report: OmegaReport,
     /// The atom list `source` names [`ATOMS`] for, spelled out: the caller
@@ -221,73 +246,7 @@ fn wrapper_report(lemma: &'static str, logical_splits: usize) -> OmegaReport {
 }
 
 fn reconstruction_lemmas(source: &str) -> Vec<&'static str> {
-    const CANDIDATES: &[&str] = &[
-        "int::Int::cong_ofnat",
-        "int::Int::le_trans",
-        "int::Int::negsucc_lt_of_lt",
-        "int::Int::negsucc_lt_ofnat",
-        "int::Int::not_lt_of_ge",
-        "int::Int::zero_le_ofNat",
-        "omega::atom_nonnegative",
-        "omega::divide_lower",
-        "omega::divide_upper",
-        "omega::div_lower",
-        "omega::div_lower_nonzero",
-        "omega::div_upper",
-        "omega::div_upper_nonzero",
-        "omega::eq_of_bounds",
-        "omega::exact_combo",
-        "omega::impossible_constant_lower",
-        "omega::impossible_constant_upper",
-        "omega::lower_combo",
-        "omega::lower_neg_combo",
-        "omega::lower_of_eq",
-        "omega::lower_to_negated_upper",
-        "omega::normalize_mod",
-        "omega::normalize_div_zero",
-        "omega::normalize_mod_zero",
-        "omega::nat_div_lower",
-        "omega::nat_div_upper",
-        "omega::nat_diseq_elim",
-        "omega::normalize_nat_mod",
-        "omega::normalize_nat_div_zero",
-        "omega::normalize_nat_mod_zero",
-        "omega::lower_upper_combo",
-        "omega::nat_le_of_not_lt",
-        "omega::nat_le_to_int",
-        "omega::nat_lt_of_not_le",
-        "omega::nat_lt_to_int",
-        "omega::normalize_add",
-        "omega::normalize_atom",
-        "omega::normalize_const",
-        "omega::normalize_nat_add",
-        "omega::normalize_nat_scale_left",
-        "omega::normalize_nat_scale_right",
-        "omega::normalize_neg",
-        "omega::normalize_scale",
-        "omega::normalize_scale_right",
-        "omega::normalized_eq_value",
-        "omega::normalized_le_upper",
-        "omega::normalized_ne_value",
-        "omega::upper_combo",
-        "omega::upper_neg_combo",
-        "omega::upper_lower_combo",
-        "omega::upper_lower_lower_combo",
-        "omega::lower_upper_upper_combo",
-        "omega::upper_of_eq",
-        "omega::upper_to_negated_lower",
-        "omega::below_succ",
-        "omega::cut_constant_diseq",
-        "omega::cut_constant_dvd",
-        "omega::cut_constant_upper",
-        "omega::cut_cooper_left",
-        "omega::cut_cooper_right",
-        "omega::cut_diseq",
-        "omega::cut_dvd_combo",
-        "omega::cut_dvd_drop",
-        "omega::cut_dvd_one",
-        "omega::cut_resolve",
-    ];
+    use crate::omega_term::RECONSTRUCTION_CANDIDATES as CANDIDATES;
     // Single-pass scan over `source` for `omega::…(` and `int::Int::…(` calls,
     // preserving `CANDIDATES`'s canonical order with zero per-lemma allocations.
     let mut seen = [false; CANDIDATES.len()];
@@ -333,7 +292,9 @@ fn reconstruction_lemmas(source: &str) -> Vec<&'static str> {
 #[derive(Clone)]
 struct ReflectedAssumption {
     name: String,
+    term: Rc<Term>,
     coeffs: Coeffs,
+    coeffs_term: Rc<Term>,
     coeffs_source: String,
     interval: Interval,
     atoms: Rc<Term>,
@@ -342,9 +303,7 @@ struct ReflectedAssumption {
 
 #[derive(Clone)]
 struct InitialAssumption {
-    coeffs: Coeffs,
     row_source: String,
-    interval: Interval,
     lower: Option<String>,
     upper: Option<String>,
     exact: Option<String>,
@@ -353,14 +312,6 @@ struct InitialAssumption {
     /// CutSat reads it; such facts come after every bounded one, so Omega's
     /// assumption indices are positions in the bounded prefix.
     disequality: Option<String>,
-}
-
-fn reflected_atom_count(facts: &[InitialAssumption]) -> usize {
-    facts
-        .iter()
-        .map(|fact| fact.coeffs.as_slice().len())
-        .max()
-        .unwrap_or(0)
 }
 
 fn indexed_atom_labels(count: usize) -> Vec<String> {
@@ -419,43 +370,54 @@ fn render_residual(
 }
 
 #[derive(Clone)]
+enum Evidence {
+    /// Fact already proving the reflected Int relation (`Int::Le`, `Int::Lt`, `Int::Eq`, `Int::Ne`).
+    Direct { term: Rc<Term>, name: String },
+    NatLeToInt { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NatLtToInt { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NatEqToInt { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NotIntLe { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NotIntLt { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NotNatLe { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NotNatLt { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    NotNatEq { left: Rc<Term>, right: Rc<Term>, proof: Rc<Term>, name: String },
+    WordRange { nat_term: Rc<Term>, width: Z, word_term: Rc<Term> },
+    NatDivLower { dividend: Rc<Term>, divisor_pred: Z },
+    NatDivUpper { dividend: Rc<Term>, divisor_pred: Z },
+    IntDivLower { dividend: Rc<Term>, divisor: Z },
+    IntDivUpper { dividend: Rc<Term>, divisor: Z },
+}
+
+#[derive(Clone)]
 enum AffineSyntax {
     Const {
         value: Z,
-        source: String,
     },
     Atom {
         index: AtomId,
-        source: String,
     },
     Mod {
-        source: String,
-        dividend_source: String,
-        divisor_source: String,
+        dividend_term: Rc<Term>,
+        divisor: Z,
         expanded: Box<AffineSyntax>,
     },
     DivZero {
-        source: String,
-        dividend_source: String,
+        dividend_term: Rc<Term>,
     },
     ModZero {
-        source: String,
-        dividend_source: String,
+        dividend_term: Rc<Term>,
         dividend: Box<AffineSyntax>,
     },
     NatMod {
-        source: String,
-        dividend_source: String,
-        divisor_source: String,
+        dividend_term: Rc<Term>,
+        divisor_term: Rc<Term>,
         expanded: Box<AffineSyntax>,
     },
     NatDivZero {
-        source: String,
-        dividend_source: String,
+        dividend_term: Rc<Term>,
     },
     NatModZero {
-        source: String,
-        dividend_source: String,
+        dividend_term: Rc<Term>,
         dividend: Box<AffineSyntax>,
     },
     Add {
@@ -466,16 +428,16 @@ enum AffineSyntax {
         inner: Box<AffineSyntax>,
     },
     NatAdd {
-        left_nat: String,
-        right_nat: String,
+        left_nat: Rc<Term>,
+        right_nat: Rc<Term>,
         left: Box<AffineSyntax>,
         right: Box<AffineSyntax>,
     },
     NatScale {
         factor: Z,
         factor_on_left: bool,
-        factor_nat: String,
-        inner_nat: String,
+        factor_nat: Rc<Term>,
+        inner_nat: Rc<Term>,
         inner: Box<AffineSyntax>,
     },
     Scale {
@@ -492,18 +454,26 @@ struct Normalized {
     proof: String,
 }
 
+struct NormalizedTerm {
+    term: Rc<Term>,
+    linear: LinearExpr,
+    row: Rc<Term>,
+    proof: Rc<Term>,
+}
+
 #[derive(Clone)]
 struct ReflectedAtom {
+    /// Underlying `Nat` term if `is_nat`, else `Int` term.
+    /// For `Int::mod` / `Nat::mod`, this is the quotient `div(dividend, divisor)` term.
     term: Rc<Term>,
-    source: String,
-    nat_source: Option<String>,
+    is_nat: bool,
     division: Option<DivisionAtom>,
 }
 
 #[derive(Clone)]
 struct DivisionAtom {
     dividend: AffineSyntax,
-    dividend_source: String,
+    dividend_term: Rc<Term>,
     divisor: Z,
     natural: bool,
 }
@@ -515,6 +485,74 @@ struct BoundProof {
     lower: Option<String>,
     upper: Option<String>,
     exact: Option<String>,
+}
+
+#[derive(Clone)]
+struct BoundTermProof {
+    row: Rc<Term>,
+    interval: Interval,
+    lower: Option<Rc<Term>>,
+    upper: Option<Rc<Term>>,
+    exact: Option<Rc<Term>>,
+}
+
+/// Read a syntactic natural literal (`Zero`, `NatLit`, `Succ^k(...)`) directly from a kernel [`Term`].
+pub(crate) fn term_nat_value(tm: &Term) -> Option<Z> {
+    let mut succs: Z = 0;
+    let mut cur = tm;
+    while let Term::Succ(inner) = cur {
+        succs = succs.checked_add(1)?;
+        cur = inner;
+    }
+    let base = match cur {
+        Term::Zero => 0,
+        Term::NatLit(n) => Z::try_from(n.as_u128()?).ok()?,
+        _ => return None,
+    };
+    base.checked_add(succs)
+}
+
+/// Read a syntactic integer literal (`OfNat(k)` or `NegSucc(k)`) directly from a kernel [`Term`].
+fn term_int_value(elab: &Elaborator, tm: &Term) -> Option<Z> {
+    let (of_nat, inner) = int_ctor_payload(elab, tm)?;
+    let n = term_nat_value(inner)?;
+    if of_nat {
+        Some(n)
+    } else {
+        n.checked_add(1)?.checked_neg()
+    }
+}
+
+/// Syntactic equality for atom interning that ignores `@` vs annotated projection/application variants.
+pub(crate) fn terms_same_atom(a: &Term, b: &Term) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Some((fa, pa)), Some((fb, pb))) = (crate::spelling::proj_of(a), crate::spelling::proj_of(b)) {
+        return fa == fb && terms_same_atom(pa, pb);
+    }
+    if let (Some((fa, aa)), Some((fb, ab))) = (crate::spelling::app_of(a), crate::spelling::app_of(b)) {
+        return terms_same_atom(fa, fb) && terms_same_atom(aa, ab);
+    }
+    false
+}
+
+fn atom_label(elab: &Elaborator, cx: &Cx, atom: &ReflectedAtom) -> String {
+    if atom.is_nat {
+        nat_term_source(elab, cx, &atom.term)
+            .unwrap_or_else(|_| elab.display_rough_term(cx, &atom.term, &[]))
+    } else {
+        int_term_source(elab, cx, &atom.term)
+            .unwrap_or_else(|_| elab.display_rough_term(cx, &atom.term, &[]))
+    }
+}
+
+fn atom_source(elab: &Elaborator, cx: &Cx, atom: &ReflectedAtom) -> Result<String, String> {
+    if atom.is_nat {
+        Ok(format!("int::OfNat({})", nat_term_source(elab, cx, &atom.term)?))
+    } else {
+        int_term_source(elab, cx, &atom.term)
+    }
 }
 
 pub(crate) fn named_args<'a>(elab: &Elaborator, t: &'a Term, wanted: &str) -> Option<Vec<&'a Rc<Term>>> {
@@ -1278,25 +1316,28 @@ fn push_conjuncts(
 fn reflect_assumption(
     elab: &Elaborator,
     cx: &Cx,
-    name: &str,
-    ty: &Type,
+    fact: &LocalFact,
 ) -> Result<Option<ReflectedAssumption>, String> {
+    let name = &fact.name;
+    let ty = &fact.ty;
     let Some((left, right)) = relation_args(elab, ty) else {
         return Ok(None);
     };
     let (coeff_term, atoms, interval) = if let Some((coeffs, atoms)) = dot_args(elab, right) {
-        let lower_source = elab
-            .spell_term_source(cx, left)
-            .ok_or_else(|| format!("Omega could not spell the lower bound in `{}`", name))?;
-        let lower = integer_source(&lower_source)
-            .ok_or_else(|| format!("Omega requires a literal lower bound, got `{lower_source}`"))?;
+        let lower = term_int_value(elab, left).ok_or_else(|| {
+            let lower_source = elab
+                .spell_term_source(cx, left)
+                .unwrap_or_else(|| elab.display_rough_term(cx, left, &[]));
+            format!("Omega requires a literal lower bound, got `{lower_source}`")
+        })?;
         (coeffs, atoms, Interval::lower(lower))
     } else if let Some((coeffs, atoms)) = dot_args(elab, left) {
-        let upper_source = elab
-            .spell_term_source(cx, right)
-            .ok_or_else(|| format!("Omega could not spell the upper bound in `{}`", name))?;
-        let upper = integer_source(&upper_source)
-            .ok_or_else(|| format!("Omega requires a literal upper bound, got `{upper_source}`"))?;
+        let upper = term_int_value(elab, right).ok_or_else(|| {
+            let upper_source = elab
+                .spell_term_source(cx, right)
+                .unwrap_or_else(|| elab.display_rough_term(cx, right, &[]));
+            format!("Omega requires a literal upper bound, got `{upper_source}`")
+        })?;
         (coeffs, atoms, Interval::upper(upper))
     } else {
         return Ok(None);
@@ -1315,10 +1356,12 @@ fn reflect_assumption(
     }
     let atoms_source = elab
         .spell_term_source(cx, atoms)
-        .ok_or_else(|| format!("Omega could not spell the atom row in `{}`", name))?;
+        .unwrap_or_else(|| elab.display_rough_term(cx, atoms, &[]));
     Ok(Some(ReflectedAssumption {
         name: name.to_string(),
+        term: Rc::clone(&fact.term),
         coeffs: Coeffs::new(coeffs),
+        coeffs_term: Rc::clone(coeff_term),
         coeffs_source: coeff_source,
         interval,
         atoms: Rc::clone(atoms),
@@ -1332,15 +1375,21 @@ fn affine_syntax(
     tm: &Rc<Term>,
     atoms: &mut AtomTable<ReflectedAtom>,
 ) -> Result<AffineSyntax, String> {
-    let source = int_term_source(elab, cx, tm)?;
-    if let Some(value) = integer_source(&source) {
+    let mut beta_storage;
+    let tm = if let Some(contracted) = crate::spelling::beta_head(tm) {
+        beta_storage = Rc::new(contracted);
+        while let Some(next) = crate::spelling::beta_head(&beta_storage) {
+            beta_storage = Rc::new(next);
+        }
+        &beta_storage
+    } else {
+        tm
+    };
+    if let Some(value) = term_int_value(elab, tm) {
         if value == Z::MIN {
             return Err("Omega cannot reconstruct the minimum `i128` literal".into());
         }
-        return Ok(AffineSyntax::Const {
-            value,
-            source: int_ctor(value),
-        });
+        return Ok(AffineSyntax::Const { value });
     }
     // An Int `OfNat(e)` is read through the Nat side, which is how a Nat fact
     // arrives: otherwise `OfNat(x)` in an Int fact and `x` in a Nat fact are
@@ -1384,9 +1433,7 @@ fn affine_syntax(
     }
     if let Some(args) = named_args(elab, tm, "int::Int::mul") {
         if let [left, right] = args.as_slice() {
-            let left_source = elab.spell_term_source(cx, left);
-            let right_source = elab.spell_term_source(cx, right);
-            if let Some(factor) = left_source.as_deref().and_then(integer_source) {
+            if let Some(factor) = term_int_value(elab, left) {
                 if factor == Z::MIN {
                     return Err("Omega cannot reconstruct the minimum `i128` literal".into());
                 }
@@ -1396,7 +1443,7 @@ fn affine_syntax(
                     inner: Box::new(affine_syntax(elab, cx, right, atoms)?),
                 });
             }
-            if let Some(factor) = right_source.as_deref().and_then(integer_source) {
+            if let Some(factor) = term_int_value(elab, right) {
                 if factor == Z::MIN {
                     return Err("Omega cannot reconstruct the minimum `i128` literal".into());
                 }
@@ -1423,126 +1470,119 @@ fn affine_syntax(
     if let Some(args) = named_args(elab, tm, "int::Int::mod")
         && let [dividend, divisor] = args.as_slice()
     {
-        let divisor_source = int_term_source(elab, cx, divisor)?;
-        if let Some(divisor) = integer_source(&divisor_source) {
-            let dividend_source = int_term_source(elab, cx, dividend)?;
+        if let Some(divisor_val) = term_int_value(elab, divisor) {
             let dividend_syntax = affine_syntax(elab, cx, dividend, atoms)?;
-            if divisor == 0 {
+            if divisor_val == 0 {
                 return Ok(AffineSyntax::ModZero {
-                    source,
-                    dividend_source,
+                    dividend_term: Rc::clone(dividend),
                     dividend: Box::new(dividend_syntax),
                 });
             }
-            divisor
+            divisor_val
                 .checked_abs()
                 .ok_or("Omega cannot reflect division by the minimum `i128` literal")?;
-            let quotient_source = format!("int::Int::div({}, {})", dividend_source, int(divisor));
-            let quotient_index = atoms.intern_by(
-                |atom| atom.source == quotient_source,
-                || ReflectedAtom {
-                    term: Rc::clone(tm),
-                    source: quotient_source.clone(),
-                    nat_source: None,
-                    division: Some(DivisionAtom {
-                        dividend: dividend_syntax.clone(),
-                        dividend_source: dividend_source.clone(),
-                        divisor,
-                        natural: false,
+            if let Some(div_fn) = crate::omega_term::global_const_term(elab, "int::Int::div") {
+                let quotient_tm = Rc::new(Term::AppAt {
+                    fun: Rc::new(Term::AppAt {
+                        fun: div_fn,
+                        arg: Rc::clone(dividend),
                     }),
-                },
-            );
-            let quotient = AffineSyntax::Atom {
-                index: quotient_index,
-                source: quotient_source,
-            };
-            let expanded = AffineSyntax::Add {
-                left: Box::new(dividend_syntax),
-                right: Box::new(AffineSyntax::Neg {
-                    inner: Box::new(AffineSyntax::Scale {
-                        factor: divisor,
-                        factor_on_left: false,
-                        inner: Box::new(quotient),
+                    arg: Rc::clone(divisor),
+                });
+                let quotient_index = atoms.intern_by(
+                    |atom| !atom.is_nat && terms_same_atom(&atom.term, &quotient_tm),
+                    || ReflectedAtom {
+                        term: Rc::clone(&quotient_tm),
+                        is_nat: false,
+                        division: Some(DivisionAtom {
+                            dividend: dividend_syntax.clone(),
+                            dividend_term: Rc::clone(dividend),
+                            divisor: divisor_val,
+                            natural: false,
+                        }),
+                    },
+                );
+                let quotient = AffineSyntax::Atom {
+                    index: quotient_index,
+                };
+                let expanded = AffineSyntax::Add {
+                    left: Box::new(dividend_syntax),
+                    right: Box::new(AffineSyntax::Neg {
+                        inner: Box::new(AffineSyntax::Scale {
+                            factor: divisor_val,
+                            factor_on_left: false,
+                            inner: Box::new(quotient),
+                        }),
                     }),
-                }),
-            };
-            return Ok(AffineSyntax::Mod {
-                source,
-                dividend_source,
-                divisor_source: int(divisor),
-                expanded: Box::new(expanded),
-            });
+                };
+                return Ok(AffineSyntax::Mod {
+                    dividend_term: Rc::clone(dividend),
+                    divisor: divisor_val,
+                    expanded: Box::new(expanded),
+                });
+            }
         }
     }
     if let Some(args) = named_args(elab, tm, "int::Int::div")
         && let [dividend, divisor] = args.as_slice()
     {
-        let divisor_source = int_term_source(elab, cx, divisor)?;
-        if let Some(divisor) = integer_source(&divisor_source) {
-            let dividend_source = int_term_source(elab, cx, dividend)?;
+        if let Some(divisor_val) = term_int_value(elab, divisor) {
             let dividend_syntax = affine_syntax(elab, cx, dividend, atoms)?;
-            if divisor == 0 {
+            if divisor_val == 0 {
                 return Ok(AffineSyntax::DivZero {
-                    source,
-                    dividend_source,
+                    dividend_term: Rc::clone(dividend),
                 });
             }
-            divisor
+            divisor_val
                 .checked_abs()
                 .ok_or("Omega cannot reflect division by the minimum `i128` literal")?;
             let index = atoms.intern_by(
-                |atom| *atom.term == **tm || atom.source == source,
+                |atom| !atom.is_nat && terms_same_atom(&atom.term, tm),
                 || ReflectedAtom {
                     term: Rc::clone(tm),
-                    source: source.clone(),
-                    nat_source: None,
+                    is_nat: false,
                     division: Some(DivisionAtom {
                         dividend: dividend_syntax,
-                        dividend_source,
-                        divisor,
+                        dividend_term: Rc::clone(dividend),
+                        divisor: divisor_val,
                         natural: false,
                     }),
                 },
             );
-            return Ok(AffineSyntax::Atom { index, source });
+            return Ok(AffineSyntax::Atom { index });
         }
     }
 
     // The Nat side's two questions (issues/omega-int-atoms-up-to-computation.md),
-    // asked only of a spelling the table has not met.
-    if let Some(index) = atoms.find(|atom| *atom.term == **tm || atom.source == source) {
-        return Ok(AffineSyntax::Atom { index, source });
+    // asked only of a term the table has not met.
+    if let Some(index) = atoms.find(|atom| !atom.is_nat && terms_same_atom(&atom.term, tm)) {
+        return Ok(AffineSyntax::Atom { index });
     }
     if let Some(value) = int_value(elab, cx, tm) {
-        return Ok(AffineSyntax::Const {
-            value,
-            source: int_ctor(value),
-        });
+        return Ok(AffineSyntax::Const { value });
     }
     if let Some(reduct) = computed_of_nat(elab, cx, tm) {
         return affine_syntax(elab, cx, &reduct, atoms);
     }
     // A field of a call that unfolds to a constructor (`(x + y).num`), read
-    // as the expression put there when that spells.
+    // as the expression put there.
     if is_field_read(elab, tm)
         && let Some(field) = field_as_put(elab, cx, tm)
-        && int_term_source(elab, cx, &field).is_ok()
     {
         return affine_syntax(elab, cx, &field, atoms);
     }
     if let Some(index) = convertible_atom(elab, cx, tm, atoms, Carrier::Int) {
-        return Ok(AffineSyntax::Atom { index, source });
+        return Ok(AffineSyntax::Atom { index });
     }
     let index = atoms.intern_by(
-        |atom| *atom.term == **tm || atom.source == source,
+        |atom| !atom.is_nat && terms_same_atom(&atom.term, tm),
         || ReflectedAtom {
             term: Rc::clone(tm),
-            source: source.clone(),
-            nat_source: None,
+            is_nat: false,
             division: None,
         },
     );
-    Ok(AffineSyntax::Atom { index, source })
+    Ok(AffineSyntax::Atom { index })
 }
 
 /// The integer a global-headed Int term, or a field of one, computes to: its bounded weak head
@@ -1564,6 +1604,9 @@ fn int_value(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Option<Z> {
 /// `Le`/`Lt` fact does not carry its carrier, so it is elaborated from its
 /// name, and only once a comparison has passed every syntactic gate.
 fn int_carrier(elab: &Elaborator, cx: &Cx) -> Option<(Type, Level)> {
+    if let Some(templates) = crate::omega_term::OmegaTemplates::get(elab) {
+        return Some(((*templates.int_ty).clone(), templates.int_lvl.clone()));
+    }
     let file = parse_file("theorem __omega_generated(): int::Int { 0 }").ok()?;
     let Some(Item::Decl(decl)) = file.items.last() else {
         return None;
@@ -1754,6 +1797,15 @@ fn field_as_put_within(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, depth: u32) ->
     }
     let named = GeneratedDefs(elab).named_field_read(tm);
     let (_, receiver) = named.clone().unwrap_or_else(|| projection_path(tm));
+    if let Some(arm) = case_on_constructor(cx, receiver) {
+        let read = match named {
+            Some((path, _)) => path.into_iter().rev().fold(arm, |pair, first| {
+                Rc::new(if first { Term::FstAt { pair } } else { Term::SndAt { pair } })
+            }),
+            None => with_receiver(tm, &arm),
+        };
+        return field_as_put_within(elab, cx, &read, depth.checked_sub(1)?).or(Some(read));
+    }
     if !head_is_global(receiver) {
         return None;
     }
@@ -1823,6 +1875,16 @@ fn nat_affine_syntax_within(
     atoms: &mut AtomTable<ReflectedAtom>,
     depth: u32,
 ) -> Result<AffineSyntax, String> {
+    let mut beta_storage;
+    let tm = if let Some(contracted) = crate::spelling::beta_head(tm) {
+        beta_storage = Rc::new(contracted);
+        while let Some(next) = crate::spelling::beta_head(&beta_storage) {
+            beta_storage = Rc::new(next);
+        }
+        &beta_storage
+    } else {
+        tm
+    };
     // A projection out of a value is reflected as its reduct, so that a
     // field computing to `Succ(…)` or a sum keeps its arithmetic (§10).
     if depth > 0
@@ -1830,39 +1892,36 @@ fn nat_affine_syntax_within(
     {
         return nat_affine_syntax_within(elab, cx, &reduct, atoms, depth - 1);
     }
-    let nat_source = nat_term_source(elab, cx, tm)?;
-    if let Some(value) = integer_source(&nat_source)
+    let contracted_storage;
+    let tm = if let Some(arm) = case_on_constructor(cx, tm) {
+        contracted_storage = arm;
+        &contracted_storage
+    } else {
+        tm
+    };
+    if let Some(value) = term_nat_value(tm)
         .filter(|value| *value >= 0)
         .or_else(|| closed_power(elab, cx, tm))
     {
-        return Ok(AffineSyntax::Const {
-            value,
-            source: int(value),
-        });
+        return Ok(AffineSyntax::Const { value });
     }
     // An open successor is `inner + 1`: pattern variables arrive as `Succ(k)`
     // from every `match` on a `Nat`, and a measure obligation is nothing but
     // those (docs/language/recursion/termination-measures-design.md §3). `nat::Nat::add(k, 1)` reduces
     // to `Succ(k)`, so a certificate stated over the sum checks at the goal.
     if let Term::Succ(inner) = &**tm {
-        let left_nat = nat_term_source(elab, cx, inner)?;
         return Ok(AffineSyntax::NatAdd {
-            left_nat,
-            right_nat: "1".into(),
+            left_nat: Rc::clone(inner),
+            right_nat: Rc::new(Term::NatLit(heather_kernel::term::Numeral::from_u64(1))),
             left: Box::new(nat_affine_syntax_within(elab, cx, inner, atoms, depth)?),
-            right: Box::new(AffineSyntax::Const {
-                value: 1,
-                source: int(1),
-            }),
+            right: Box::new(AffineSyntax::Const { value: 1 }),
         });
     }
     if let Some(args) = named_args(elab, tm, "nat::Nat::add") {
         if let [left, right] = args.as_slice() {
-            let left_nat = nat_term_source(elab, cx, left)?;
-            let right_nat = nat_term_source(elab, cx, right)?;
             return Ok(AffineSyntax::NatAdd {
-                left_nat,
-                right_nat,
+                left_nat: Rc::clone(left),
+                right_nat: Rc::clone(right),
                 left: Box::new(nat_affine_syntax_within(elab, cx, left, atoms, depth)?),
                 right: Box::new(nat_affine_syntax_within(elab, cx, right, atoms, depth)?),
             });
@@ -1870,61 +1929,45 @@ fn nat_affine_syntax_within(
     }
     if let Some(args) = named_args(elab, tm, "nat::Nat::mul") {
         if let [left, right] = args.as_slice() {
-            let left_source = nat_term_source(elab, cx, left).ok();
-            let right_source = nat_term_source(elab, cx, right).ok();
-            if let Some(factor) = left_source
-                .as_deref()
-                .and_then(integer_source)
-                .filter(|value| *value >= 0)
-            {
+            if let Some(factor) = term_nat_value(left).filter(|value| *value >= 0) {
                 return Ok(AffineSyntax::NatScale {
                     factor,
                     factor_on_left: true,
-                    factor_nat: left_source.unwrap(),
-                    inner_nat: right_source
-                        .ok_or("Omega could not spell a natural multiplication operand")?,
+                    factor_nat: Rc::clone(left),
+                    inner_nat: Rc::clone(right),
                     inner: Box::new(nat_affine_syntax_within(elab, cx, right, atoms, depth)?),
                 });
             }
-            if let Some(factor) = right_source
-                .as_deref()
-                .and_then(integer_source)
-                .filter(|value| *value >= 0)
-            {
+            if let Some(factor) = term_nat_value(right).filter(|value| *value >= 0) {
                 return Ok(AffineSyntax::NatScale {
                     factor,
                     factor_on_left: false,
-                    factor_nat: right_source.unwrap(),
-                    inner_nat: left_source
-                        .ok_or("Omega could not spell a natural multiplication operand")?,
+                    factor_nat: Rc::clone(right),
+                    inner_nat: Rc::clone(left),
                     inner: Box::new(nat_affine_syntax_within(elab, cx, left, atoms, depth)?),
                 });
             }
             // A factor that computes to a numeral (`Rat::ofInt(1).den`) is that
-            // numeral, as on the Int side; it keeps its own spelling, which
+            // numeral, as on the Int side; it keeps its own term, which
             // the checker's conversion computes.
-            if let (Some(left_nat), Some(right_nat)) = (left_source, right_source) {
-                for (factor, factor_nat, inner, inner_nat, factor_on_left) in
-                    [(left, &left_nat, right, &right_nat, true), (right, &right_nat, left, &left_nat, false)]
-                {
-                    if matches!(&***factor, Term::Var(_)) {
-                        continue;
-                    }
-                    let Some(value) = elab
-                        .goal_oracle()
-                        .nat_value(&cx.gamma, factor, ATOM_COMPUTATION_STEPS)
-                        .and_then(|value| Z::try_from(value).ok())
-                    else {
-                        continue;
-                    };
-                    return Ok(AffineSyntax::NatScale {
-                        factor: value,
-                        factor_on_left,
-                        factor_nat: factor_nat.clone(),
-                        inner_nat: inner_nat.clone(),
-                        inner: Box::new(nat_affine_syntax_within(elab, cx, inner, atoms, depth)?),
-                    });
+            for (factor, inner, factor_on_left) in [(left, right, true), (right, left, false)] {
+                if matches!(&***factor, Term::Var(_)) {
+                    continue;
                 }
+                let Some(value) = elab
+                    .goal_oracle()
+                    .nat_value(&cx.gamma, factor, ATOM_COMPUTATION_STEPS)
+                    .and_then(|value| Z::try_from(value).ok())
+                else {
+                    continue;
+                };
+                return Ok(AffineSyntax::NatScale {
+                    factor: value,
+                    factor_on_left,
+                    factor_nat: Rc::clone(factor),
+                    inner_nat: Rc::clone(inner),
+                    inner: Box::new(nat_affine_syntax_within(elab, cx, inner, atoms, depth)?),
+                });
             }
             // `a * Succ(b)` is `a * b + a` by `mul`'s definition, which
             // recurses on its right: the product of a variable and a pattern
@@ -1932,11 +1975,9 @@ fn nat_affine_syntax_within(
             // variable, which the induction hypothesis states.
             if let Term::Succ(pred) = &***right {
                 let product = with_arg_at(tm, 0, pred);
-                let left_nat = nat_term_source(elab, cx, &product)?;
-                let right_nat = nat_term_source(elab, cx, left)?;
                 return Ok(AffineSyntax::NatAdd {
-                    left_nat,
-                    right_nat,
+                    left_nat: Rc::clone(&product),
+                    right_nat: Rc::clone(left),
                     left: Box::new(nat_affine_syntax_within(elab, cx, &product, atoms, depth)?),
                     right: Box::new(nat_affine_syntax_within(elab, cx, left, atoms, depth)?),
                 });
@@ -1946,84 +1987,79 @@ fn nat_affine_syntax_within(
     if let Some(args) = named_args(elab, tm, "nat::Nat::mod")
         && let [dividend, divisor] = args.as_slice()
     {
-        let divisor_source = nat_term_source(elab, cx, divisor)?;
-        if let Some(divisor) = integer_source(&divisor_source).filter(|value| *value >= 0) {
-            let dividend_source = nat_term_source(elab, cx, dividend)?;
+        if let Some(divisor_val) = term_nat_value(divisor).filter(|value| *value >= 0) {
             let dividend_syntax = nat_affine_syntax_within(elab, cx, dividend, atoms, depth)?;
-            let source = format!("int::OfNat({nat_source})");
-            if divisor == 0 {
+            if divisor_val == 0 {
                 return Ok(AffineSyntax::NatModZero {
-                    source,
-                    dividend_source,
+                    dividend_term: Rc::clone(dividend),
                     dividend: Box::new(dividend_syntax),
                 });
             }
-            let quotient_nat = format!("nat::Nat::div({}, {})", dividend_source, divisor_source);
-            let quotient_source = format!("int::OfNat({quotient_nat})");
-            let quotient_index = atoms.intern_by(
-                |atom| atom.nat_source.as_deref() == Some(quotient_nat.as_str()),
-                || ReflectedAtom {
-                    term: Rc::clone(tm),
-                    source: quotient_source.clone(),
-                    nat_source: Some(quotient_nat.clone()),
-                    division: Some(DivisionAtom {
-                        dividend: dividend_syntax.clone(),
-                        dividend_source: dividend_source.clone(),
-                        divisor,
-                        natural: true,
+            if let Some(div_fn) = crate::omega_term::global_const_term(elab, "nat::Nat::div") {
+                let quotient_tm = Rc::new(Term::AppAt {
+                    fun: Rc::new(Term::AppAt {
+                        fun: div_fn,
+                        arg: Rc::clone(dividend),
                     }),
-                },
-            );
-            let expanded = AffineSyntax::Add {
-                left: Box::new(dividend_syntax),
-                right: Box::new(AffineSyntax::Neg {
-                    inner: Box::new(AffineSyntax::Scale {
-                        factor: divisor,
-                        factor_on_left: false,
-                        inner: Box::new(AffineSyntax::Atom {
-                            index: quotient_index,
-                            source: quotient_source,
+                    arg: Rc::clone(divisor),
+                });
+                let quotient_index = atoms.intern_by(
+                    |atom| atom.is_nat && terms_same_atom(&atom.term, &quotient_tm),
+                    || ReflectedAtom {
+                        term: Rc::clone(&quotient_tm),
+                        is_nat: true,
+                        division: Some(DivisionAtom {
+                            dividend: dividend_syntax.clone(),
+                            dividend_term: Rc::clone(dividend),
+                            divisor: divisor_val,
+                            natural: true,
+                        }),
+                    },
+                );
+                let expanded = AffineSyntax::Add {
+                    left: Box::new(dividend_syntax),
+                    right: Box::new(AffineSyntax::Neg {
+                        inner: Box::new(AffineSyntax::Scale {
+                            factor: divisor_val,
+                            factor_on_left: false,
+                            inner: Box::new(AffineSyntax::Atom {
+                                index: quotient_index,
+                            }),
                         }),
                     }),
-                }),
-            };
-            return Ok(AffineSyntax::NatMod {
-                source,
-                dividend_source,
-                divisor_source,
-                expanded: Box::new(expanded),
-            });
+                };
+                return Ok(AffineSyntax::NatMod {
+                    dividend_term: Rc::clone(dividend),
+                    divisor_term: Rc::clone(divisor),
+                    expanded: Box::new(expanded),
+                });
+            }
         }
     }
     if let Some(args) = named_args(elab, tm, "nat::Nat::div")
         && let [dividend, divisor] = args.as_slice()
     {
-        let divisor_source = nat_term_source(elab, cx, divisor)?;
-        if let Some(divisor) = integer_source(&divisor_source).filter(|value| *value >= 0) {
-            let dividend_source = nat_term_source(elab, cx, dividend)?;
-            let source = format!("int::OfNat({nat_source})");
-            if divisor == 0 {
+        if let Some(divisor_val) = term_nat_value(divisor).filter(|value| *value >= 0) {
+            if divisor_val == 0 {
                 return Ok(AffineSyntax::NatDivZero {
-                    source,
-                    dividend_source,
+                    dividend_term: Rc::clone(dividend),
                 });
             }
             let dividend_syntax = nat_affine_syntax_within(elab, cx, dividend, atoms, depth)?;
             let index = atoms.intern_by(
-                |atom| atom.nat_source.as_deref() == Some(nat_source.as_str()),
+                |atom| atom.is_nat && terms_same_atom(&atom.term, tm),
                 || ReflectedAtom {
                     term: Rc::clone(tm),
-                    source: source.clone(),
-                    nat_source: Some(nat_source.clone()),
+                    is_nat: true,
                     division: Some(DivisionAtom {
                         dividend: dividend_syntax,
-                        dividend_source,
-                        divisor,
+                        dividend_term: Rc::clone(dividend),
+                        divisor: divisor_val,
                         natural: true,
                     }),
                 },
             );
-            return Ok(AffineSyntax::Atom { index, source });
+            return Ok(AffineSyntax::Atom { index });
         }
     }
     // A sum at a successor bound is its last term added on, by its
@@ -2032,25 +2068,20 @@ fn nat_affine_syntax_within(
     if let Some(peeled) = crate::range_sum::peel(elab, tm)
         && crate::range_sum::op_is(elab, &peeled.op, "nat::Nat::add")
     {
-        let left_nat = nat_term_source(elab, cx, &peeled.rest)?;
-        let right_nat = nat_term_source(elab, cx, &peeled.last)?;
         return Ok(AffineSyntax::NatAdd {
-            left_nat,
-            right_nat,
+            left_nat: Rc::clone(&peeled.rest),
+            right_nat: Rc::clone(&peeled.last),
             left: Box::new(nat_affine_syntax_within(elab, cx, &peeled.rest, atoms, depth)?),
             right: Box::new(nat_affine_syntax_within(elab, cx, &peeled.last, atoms, depth)?),
         });
     }
-    let source = format!("int::OfNat({nat_source})");
-    // An atom already met under this spelling was already asked everything
+    // An atom already met under this term was already asked everything
     // below, and answered "atom".
-    if let Some(index) = atoms.find(|atom| atom.nat_source.as_deref() == Some(nat_source.as_str())) {
-        return Ok(AffineSyntax::Atom { index, source });
+    if let Some(index) = atoms.find(|atom| atom.is_nat && terms_same_atom(&atom.term, tm)) {
+        return Ok(AffineSyntax::Atom { index });
     }
     // A term that computes to a numeral is that constant
-    // (issues/omega-atoms-up-to-computation.md): `of_bit(True)` is `1`. The
-    // certificate still spells the term, and the checker's conversion
-    // computes it again.
+    // (issues/omega-atoms-up-to-computation.md): `of_bit(True)` is `1`.
     if head_is_global(tm) {
         // A power keeps the probe's budget: `closed_power` is the gate on
         // what the kernel is asked to evaluate there.
@@ -2062,14 +2093,22 @@ fn nat_affine_syntax_within(
         match elab.goal_oracle().nat_value_within(&cx.gamma, tm, steps) {
             Ok(Some(value)) => {
                 let value = Z::from(value);
-                return Ok(AffineSyntax::Const {
-                    value,
-                    source: int(value),
-                });
+                return Ok(AffineSyntax::Const { value });
             }
             Ok(None) => {}
-            Err(()) => stopped(format!("`{nat_source}` did not compute within {steps} steps")),
+            Err(()) => stopped(format!("`{}` did not compute within {steps} steps", elab.display_rough_term(cx, tm, &[]))),
         }
+    } else if matches!(
+        app_spine(tm).0,
+        Term::ElimWf { .. }
+            | Term::ElimW { .. }
+            | Term::ElimIWf { .. }
+            | Term::ElimNat { .. }
+            | Term::Case { .. }
+            | Term::Lam { .. }
+    ) && let Some(value) = elab.goal_oracle().nat_value(&cx.gamma, tm, ATOM_COMPUTATION_STEPS)
+    {
+        return Ok(AffineSyntax::Const { value: Z::from(value) });
     }
     // The atom fallback (docs/tactics/omega-measure-reduction-design.md §2): before a
     // measure at a constructor pattern becomes an opaque atom, ask whether
@@ -2091,18 +2130,17 @@ fn nat_affine_syntax_within(
         return nat_affine_syntax_within(elab, cx, &successor, atoms, depth - 1);
     }
     if let Some(index) = convertible_atom(elab, cx, tm, atoms, Carrier::Nat) {
-        return Ok(AffineSyntax::Atom { index, source });
+        return Ok(AffineSyntax::Atom { index });
     }
     let index = atoms.intern_by(
-        |atom| atom.nat_source.as_deref() == Some(nat_source.as_str()),
+        |atom| atom.is_nat && terms_same_atom(&atom.term, tm),
         || ReflectedAtom {
             term: Rc::clone(tm),
-            source: source.clone(),
-            nat_source: Some(nat_source.clone()),
+            is_nat: true,
             division: None,
         },
     );
-    Ok(AffineSyntax::Atom { index, source })
+    Ok(AffineSyntax::Atom { index })
 }
 
 /// Evaluation steps an atom may spend proving it is a numeral, or that it
@@ -2167,7 +2205,7 @@ fn convertible_atom(
     let oracle = crate::interfaces::InterfaceDefs(elab).gate_oracle().bounded(ATOM_COMPUTATION_STEPS);
     let mut carrier_ty: Option<Option<(Type, Level)>> = None;
     atoms.find(|atom| {
-        if atom.nat_source.is_some() != (carrier == Carrier::Nat) || atom.division.is_some() {
+        if atom.is_nat != (carrier == Carrier::Nat) || atom.division.is_some() {
             return false;
         }
         let (other_path, other_receiver) = projection_path(&atom.term);
@@ -2678,43 +2716,416 @@ fn peeled_successors(elab: &Elaborator, cx: &Cx, leaf: &Rc<Term>, candidates: &[
 /// The successors [`peeled_successors`] takes off before it gives up.
 const SUCCESSOR_PEELS: usize = 16;
 
-fn atom_list_source(atoms: &AtomTable<ReflectedAtom>) -> String {
-    atoms
-        .iter()
-        .rev()
-        .fold("list::Nil".to_string(), |tail, atom| {
-            format!("list::Cons({}, {tail})", atom.source)
-        })
+fn atom_list_source(elab: &Elaborator, cx: &Cx, atoms: &AtomTable<ReflectedAtom>) -> Result<String, String> {
+    let mut acc = "list::Nil".to_string();
+    for atom in atoms.iter().rev() {
+        let src = atom_source(elab, cx, atom)?;
+        acc = format!("list::Cons({src}, {acc})");
+    }
+    Ok(acc)
 }
 
-fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normalized, String> {
+/// Purely numeric linear evaluation of an [`AffineSyntax`] tree (no proof or string building).
+fn eval_linear(syntax: &AffineSyntax) -> Result<LinearExpr, String> {
     match syntax {
-        AffineSyntax::Const { value, source } => {
+        AffineSyntax::Const { value } => Ok(LinearExpr::constant(*value)),
+        AffineSyntax::Atom { index } => Ok(LinearExpr::atom(index.index())),
+        AffineSyntax::DivZero { .. } | AffineSyntax::NatDivZero { .. } => {
+            Ok(LinearExpr::constant(0))
+        }
+        AffineSyntax::Mod { expanded, .. } | AffineSyntax::NatMod { expanded, .. } => {
+            eval_linear(expanded)
+        }
+        AffineSyntax::ModZero { dividend, .. } | AffineSyntax::NatModZero { dividend, .. } => {
+            eval_linear(dividend)
+        }
+        AffineSyntax::Add { left, right } | AffineSyntax::NatAdd { left, right, .. } => {
+            let l = eval_linear(left)?;
+            let r = eval_linear(right)?;
+            l.checked_add(&r).map_err(|failure| failure.to_string())
+        }
+        AffineSyntax::Neg { inner } => {
+            let i = eval_linear(inner)?;
+            i.checked_scale(-1).map_err(|failure| failure.to_string())
+        }
+        AffineSyntax::Scale { factor, inner, .. } | AffineSyntax::NatScale { factor, inner, .. } => {
+            let i = eval_linear(inner)?;
+            i.checked_scale(*factor).map_err(|failure| failure.to_string())
+        }
+    }
+}
+
+/// Emit a direct kernel [`Term`] normalization proof for an [`AffineSyntax`] node.
+fn normalize_syntax_term(
+    b: &mut crate::omega_term::OmegaTermBuilder<'_>,
+    syntax: &AffineSyntax,
+    atoms_tm: &Rc<Term>,
+    atom_int_terms: &[Rc<Term>],
+) -> Result<NormalizedTerm, String> {
+    match syntax {
+        AffineSyntax::Const { value } => {
+            let c = b.int_lit(*value);
+            let row = b.call("omega::zeros", &[Rc::clone(atoms_tm)])?;
+            let proof = b.call("omega::normalize_const", &[Rc::clone(&c), Rc::clone(atoms_tm)])?;
+            Ok(NormalizedTerm {
+                term: c,
+                linear: LinearExpr::constant(*value),
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::Atom { index } => {
+            let idx = index.index();
+            let idx_tm = b.nat_lit(idx as Z);
+            let row = b.call("omega::basis", &[Rc::clone(&idx_tm), Rc::clone(atoms_tm)])?;
+            let proof = b.call("omega::normalize_atom", &[idx_tm, Rc::clone(atoms_tm)])?;
+            Ok(NormalizedTerm {
+                term: Rc::clone(&atom_int_terms[idx]),
+                linear: LinearExpr::atom(idx),
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::Mod {
+            dividend_term,
+            divisor,
+            expanded,
+        } => {
+            let exp = normalize_syntax_term(b, expanded, atoms_tm, atom_int_terms)?;
+            let div_tm = b.int_lit(*divisor);
+            let term = b.call("int::Int::mod", &[Rc::clone(dividend_term), Rc::clone(&div_tm)])?;
+            let c_tm = b.int_lit(exp.linear.constant);
+            let proof = b.call(
+                "omega::normalize_mod",
+                &[
+                    Rc::clone(dividend_term),
+                    div_tm,
+                    c_tm,
+                    Rc::clone(&exp.row),
+                    Rc::clone(atoms_tm),
+                    exp.proof,
+                ],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: exp.linear,
+                row: exp.row,
+                proof,
+            })
+        }
+        AffineSyntax::DivZero { dividend_term } => {
+            let zero = b.int_lit(0);
+            let term = b.call("int::Int::div", &[Rc::clone(dividend_term), zero])?;
+            let row = b.call("omega::zeros", &[Rc::clone(atoms_tm)])?;
+            let proof = b.call(
+                "omega::normalize_div_zero",
+                &[Rc::clone(dividend_term), Rc::clone(atoms_tm)],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: LinearExpr::constant(0),
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::ModZero {
+            dividend_term,
+            dividend,
+        } => {
+            let d = normalize_syntax_term(b, dividend, atoms_tm, atom_int_terms)?;
+            let zero = b.int_lit(0);
+            let term = b.call("int::Int::mod", &[Rc::clone(dividend_term), zero])?;
+            let c_tm = b.int_lit(d.linear.constant);
+            let proof = b.call(
+                "omega::normalize_mod_zero",
+                &[
+                    Rc::clone(dividend_term),
+                    c_tm,
+                    Rc::clone(&d.row),
+                    Rc::clone(atoms_tm),
+                    d.proof,
+                ],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: d.linear,
+                row: d.row,
+                proof,
+            })
+        }
+        AffineSyntax::NatMod {
+            dividend_term,
+            divisor_term,
+            expanded,
+        } => {
+            let exp = normalize_syntax_term(b, expanded, atoms_tm, atom_int_terms)?;
+            let mod_nat = b.call(
+                "nat::Nat::mod",
+                &[Rc::clone(dividend_term), Rc::clone(divisor_term)],
+            )?;
+            let term = b.of_nat(&mod_nat);
+            let c_tm = b.int_lit(exp.linear.constant);
+            let proof = b.call(
+                "omega::normalize_nat_mod",
+                &[
+                    Rc::clone(dividend_term),
+                    Rc::clone(divisor_term),
+                    c_tm,
+                    Rc::clone(&exp.row),
+                    Rc::clone(atoms_tm),
+                    exp.proof,
+                ],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: exp.linear,
+                row: exp.row,
+                proof,
+            })
+        }
+        AffineSyntax::NatDivZero { dividend_term } => {
+            let zero = b.nat_lit(0);
+            let div_nat = b.call("nat::Nat::div", &[Rc::clone(dividend_term), zero])?;
+            let term = b.of_nat(&div_nat);
+            let row = b.call("omega::zeros", &[Rc::clone(atoms_tm)])?;
+            let proof = b.call(
+                "omega::normalize_nat_div_zero",
+                &[Rc::clone(dividend_term), Rc::clone(atoms_tm)],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: LinearExpr::constant(0),
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::NatModZero {
+            dividend_term,
+            dividend,
+        } => {
+            let d = normalize_syntax_term(b, dividend, atoms_tm, atom_int_terms)?;
+            let zero = b.nat_lit(0);
+            let mod_nat = b.call("nat::Nat::mod", &[Rc::clone(dividend_term), zero])?;
+            let term = b.of_nat(&mod_nat);
+            let c_tm = b.int_lit(d.linear.constant);
+            let proof = b.call(
+                "omega::normalize_nat_mod_zero",
+                &[
+                    Rc::clone(dividend_term),
+                    c_tm,
+                    Rc::clone(&d.row),
+                    Rc::clone(atoms_tm),
+                    d.proof,
+                ],
+            )?;
+            Ok(NormalizedTerm {
+                term,
+                linear: d.linear,
+                row: d.row,
+                proof,
+            })
+        }
+        AffineSyntax::Add { left, right } => {
+            let l = normalize_syntax_term(b, left, atoms_tm, atom_int_terms)?;
+            let r = normalize_syntax_term(b, right, atoms_tm, atom_int_terms)?;
+            let linear = l
+                .linear
+                .checked_add(&r.linear)
+                .map_err(|failure| failure.to_string())?;
+            let row = b.call("omega::add_coeffs", &[Rc::clone(&l.row), Rc::clone(&r.row)])?;
+            let lc = b.int_lit(l.linear.constant);
+            let rc = b.int_lit(r.linear.constant);
+            let proof = b.call(
+                "omega::normalize_add",
+                &[
+                    Rc::clone(&l.term),
+                    Rc::clone(&r.term),
+                    lc,
+                    rc,
+                    l.row,
+                    r.row,
+                    Rc::clone(atoms_tm),
+                    l.proof,
+                    r.proof,
+                ],
+            )?;
+            let term = b.call("int::Int::add", &[l.term, r.term])?;
+            Ok(NormalizedTerm {
+                term,
+                linear,
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::NatAdd {
+            left_nat,
+            right_nat,
+            left,
+            right,
+        } => {
+            let l = normalize_syntax_term(b, left, atoms_tm, atom_int_terms)?;
+            let r = normalize_syntax_term(b, right, atoms_tm, atom_int_terms)?;
+            let linear = l
+                .linear
+                .checked_add(&r.linear)
+                .map_err(|failure| failure.to_string())?;
+            let row = b.call("omega::add_coeffs", &[Rc::clone(&l.row), Rc::clone(&r.row)])?;
+            let lc = b.int_lit(l.linear.constant);
+            let rc = b.int_lit(r.linear.constant);
+            let proof = b.call(
+                "omega::normalize_nat_add",
+                &[
+                    Rc::clone(left_nat),
+                    Rc::clone(right_nat),
+                    lc,
+                    rc,
+                    l.row,
+                    r.row,
+                    Rc::clone(atoms_tm),
+                    l.proof,
+                    r.proof,
+                ],
+            )?;
+            let sum_nat = b.call("nat::Nat::add", &[Rc::clone(left_nat), Rc::clone(right_nat)])?;
+            let term = b.of_nat(&sum_nat);
+            Ok(NormalizedTerm {
+                term,
+                linear,
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::Neg { inner } => {
+            let i = normalize_syntax_term(b, inner, atoms_tm, atom_int_terms)?;
+            let linear = i
+                .linear
+                .checked_scale(-1)
+                .map_err(|failure| failure.to_string())?;
+            let neg1 = b.int_lit(-1);
+            let row = b.call("omega::scale", &[neg1, Rc::clone(&i.row)])?;
+            let ic = b.int_lit(i.linear.constant);
+            let proof = b.call(
+                "omega::normalize_neg",
+                &[Rc::clone(&i.term), ic, i.row, Rc::clone(atoms_tm), i.proof],
+            )?;
+            let term = b.call("int::Int::neg", &[i.term])?;
+            Ok(NormalizedTerm {
+                term,
+                linear,
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::Scale {
+            factor,
+            factor_on_left,
+            inner,
+        } => {
+            let i = normalize_syntax_term(b, inner, atoms_tm, atom_int_terms)?;
+            let linear = i
+                .linear
+                .checked_scale(*factor)
+                .map_err(|failure| failure.to_string())?;
+            let f_tm = b.int_lit(*factor);
+            let row = b.call("omega::scale", &[Rc::clone(&f_tm), Rc::clone(&i.row)])?;
+            let ic = b.int_lit(i.linear.constant);
+            let (lemma, a0, a1) = if *factor_on_left {
+                ("omega::normalize_scale", Rc::clone(&f_tm), Rc::clone(&i.term))
+            } else {
+                ("omega::normalize_scale_right", Rc::clone(&i.term), Rc::clone(&f_tm))
+            };
+            let proof = b.call(
+                lemma,
+                &[Rc::clone(&a0), Rc::clone(&a1), ic, i.row, Rc::clone(atoms_tm), i.proof],
+            )?;
+            let term = b.call("int::Int::mul", &[a0, a1])?;
+            Ok(NormalizedTerm {
+                term,
+                linear,
+                row,
+                proof,
+            })
+        }
+        AffineSyntax::NatScale {
+            factor,
+            factor_on_left,
+            factor_nat,
+            inner_nat,
+            inner,
+        } => {
+            let i = normalize_syntax_term(b, inner, atoms_tm, atom_int_terms)?;
+            let linear = i
+                .linear
+                .checked_scale(*factor)
+                .map_err(|failure| failure.to_string())?;
+            let f_tm = b.int_lit(*factor);
+            let row = b.call("omega::scale", &[f_tm, Rc::clone(&i.row)])?;
+            let ic = b.int_lit(i.linear.constant);
+            let (lemma, a0, a1) = if *factor_on_left {
+                (
+                    "omega::normalize_nat_scale_left",
+                    Rc::clone(factor_nat),
+                    Rc::clone(inner_nat),
+                )
+            } else {
+                (
+                    "omega::normalize_nat_scale_right",
+                    Rc::clone(inner_nat),
+                    Rc::clone(factor_nat),
+                )
+            };
+            let proof = b.call(
+                lemma,
+                &[Rc::clone(&a0), Rc::clone(&a1), ic, i.row, Rc::clone(atoms_tm), i.proof],
+            )?;
+            let prod_nat = b.call("nat::Nat::mul", &[a0, a1])?;
+            let term = b.of_nat(&prod_nat);
+            Ok(NormalizedTerm {
+                term,
+                linear,
+                row,
+                proof,
+            })
+        }
+    }
+}
+
+fn normalize_syntax(
+    elab: &Elaborator,
+    cx: &Cx,
+    syntax: &AffineSyntax,
+    atoms_source: &str,
+    atoms: &AtomTable<ReflectedAtom>,
+) -> Result<Normalized, String> {
+    match syntax {
+        AffineSyntax::Const { value } => {
             let row_source = format!("omega::zeros({atoms_source})");
             Ok(Normalized {
-                source: source.clone(),
+                source: int(*value),
                 linear: LinearExpr::constant(*value),
                 proof: format!("omega::normalize_const({}, {})", int(*value), atoms_source),
                 row_source,
             })
         }
-        AffineSyntax::Atom { index, source } => {
-            let index = index.index();
-            let row_source = format!("omega::basis({index}, {atoms_source})");
+        AffineSyntax::Atom { index } => {
+            let idx = index.index();
+            let source = atom_source(elab, cx, atoms.get(*index))?;
+            let row_source = format!("omega::basis({idx}, {atoms_source})");
             Ok(Normalized {
-                source: source.clone(),
-                linear: LinearExpr::atom(index),
-                proof: format!("omega::normalize_atom({index}, {atoms_source})"),
+                source,
+                linear: LinearExpr::atom(idx),
+                proof: format!("omega::normalize_atom({idx}, {atoms_source})"),
                 row_source,
             })
         }
         AffineSyntax::Mod {
-            source,
-            dividend_source,
-            divisor_source,
+            dividend_term,
+            divisor,
             expanded,
         } => {
-            let expanded = normalize_syntax(expanded, atoms_source)?;
+            let expanded = normalize_syntax(elab, cx, expanded, atoms_source, atoms)?;
+            let dividend_source = int_term_source(elab, cx, dividend_term)?;
+            let divisor_source = int(*divisor);
             let proof = format!(
                 "omega::normalize_mod({}, {}, {}, {}, {}, {})",
                 dividend_source,
@@ -2725,19 +3136,17 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
                 expanded.proof,
             );
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::Int::mod({dividend_source}, {divisor_source})"),
                 linear: expanded.linear,
                 row_source: expanded.row_source,
                 proof,
             })
         }
-        AffineSyntax::DivZero {
-            source,
-            dividend_source,
-        } => {
+        AffineSyntax::DivZero { dividend_term } => {
+            let dividend_source = int_term_source(elab, cx, dividend_term)?;
             let row_source = format!("omega::zeros({atoms_source})");
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::Int::div({dividend_source}, int::OfNat(0))"),
                 linear: LinearExpr::constant(0),
                 proof: format!(
                     "omega::normalize_div_zero({}, {})",
@@ -2747,11 +3156,11 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             })
         }
         AffineSyntax::ModZero {
-            source,
-            dividend_source,
+            dividend_term,
             dividend,
         } => {
-            let dividend = normalize_syntax(dividend, atoms_source)?;
+            let dividend_source = int_term_source(elab, cx, dividend_term)?;
+            let dividend = normalize_syntax(elab, cx, dividend, atoms_source, atoms)?;
             let proof = format!(
                 "omega::normalize_mod_zero({}, {}, {}, {}, {})",
                 dividend_source,
@@ -2761,19 +3170,20 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
                 dividend.proof,
             );
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::Int::mod({dividend_source}, int::OfNat(0))"),
                 linear: dividend.linear,
                 row_source: dividend.row_source,
                 proof,
             })
         }
         AffineSyntax::NatMod {
-            source,
-            dividend_source,
-            divisor_source,
+            dividend_term,
+            divisor_term,
             expanded,
         } => {
-            let expanded = normalize_syntax(expanded, atoms_source)?;
+            let dividend_source = nat_term_source(elab, cx, dividend_term)?;
+            let divisor_source = nat_term_source(elab, cx, divisor_term)?;
+            let expanded = normalize_syntax(elab, cx, expanded, atoms_source, atoms)?;
             let proof = format!(
                 "omega::normalize_nat_mod({}, {}, {}, {}, {}, {})",
                 dividend_source,
@@ -2784,19 +3194,17 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
                 expanded.proof,
             );
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::OfNat(nat::Nat::mod({dividend_source}, {divisor_source}))"),
                 linear: expanded.linear,
                 row_source: expanded.row_source,
                 proof,
             })
         }
-        AffineSyntax::NatDivZero {
-            source,
-            dividend_source,
-        } => {
+        AffineSyntax::NatDivZero { dividend_term } => {
+            let dividend_source = nat_term_source(elab, cx, dividend_term)?;
             let row_source = format!("omega::zeros({atoms_source})");
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::OfNat(nat::Nat::div({dividend_source}, 0))"),
                 linear: LinearExpr::constant(0),
                 proof: format!(
                     "omega::normalize_nat_div_zero({}, {})",
@@ -2806,11 +3214,11 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             })
         }
         AffineSyntax::NatModZero {
-            source,
-            dividend_source,
+            dividend_term,
             dividend,
         } => {
-            let dividend = normalize_syntax(dividend, atoms_source)?;
+            let dividend_source = nat_term_source(elab, cx, dividend_term)?;
+            let dividend = normalize_syntax(elab, cx, dividend, atoms_source, atoms)?;
             let proof = format!(
                 "omega::normalize_nat_mod_zero({}, {}, {}, {}, {})",
                 dividend_source,
@@ -2820,15 +3228,15 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
                 dividend.proof,
             );
             Ok(Normalized {
-                source: source.clone(),
+                source: format!("int::OfNat(nat::Nat::mod({dividend_source}, 0))"),
                 linear: dividend.linear,
                 row_source: dividend.row_source,
                 proof,
             })
         }
         AffineSyntax::Add { left, right } => {
-            let left = normalize_syntax(left, atoms_source)?;
-            let right = normalize_syntax(right, atoms_source)?;
+            let left = normalize_syntax(elab, cx, left, atoms_source, atoms)?;
+            let right = normalize_syntax(elab, cx, right, atoms_source, atoms)?;
             let linear = left
                 .linear
                 .checked_add(&right.linear)
@@ -2862,8 +3270,10 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             left,
             right,
         } => {
-            let left = normalize_syntax(left, atoms_source)?;
-            let right = normalize_syntax(right, atoms_source)?;
+            let left_nat_s = nat_term_source(elab, cx, left_nat)?;
+            let right_nat_s = nat_term_source(elab, cx, right_nat)?;
+            let left = normalize_syntax(elab, cx, left, atoms_source, atoms)?;
+            let right = normalize_syntax(elab, cx, right, atoms_source, atoms)?;
             let linear = left
                 .linear
                 .checked_add(&right.linear)
@@ -2874,8 +3284,8 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             );
             let proof = format!(
                 "omega::normalize_nat_add({}, {}, {}, {}, {}, {}, {}, {}, {})",
-                left_nat,
-                right_nat,
+                left_nat_s,
+                right_nat_s,
                 int(left.linear.constant),
                 int(right.linear.constant),
                 left.row_source,
@@ -2885,14 +3295,14 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
                 right.proof,
             );
             Ok(Normalized {
-                source: format!("int::OfNat(nat::Nat::add({}, {}))", left_nat, right_nat),
+                source: format!("int::OfNat(nat::Nat::add({}, {}))", left_nat_s, right_nat_s),
                 linear,
                 row_source,
                 proof,
             })
         }
         AffineSyntax::Neg { inner } => {
-            let inner = normalize_syntax(inner, atoms_source)?;
+            let inner = normalize_syntax(elab, cx, inner, atoms_source, atoms)?;
             let linear = inner
                 .linear
                 .checked_scale(-1)
@@ -2918,7 +3328,7 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             factor_on_left,
             inner,
         } => {
-            let inner = normalize_syntax(inner, atoms_source)?;
+            let inner = normalize_syntax(elab, cx, inner, atoms_source, atoms)?;
             let linear = inner
                 .linear
                 .checked_scale(*factor)
@@ -2964,7 +3374,9 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             inner_nat,
             inner,
         } => {
-            let inner = normalize_syntax(inner, atoms_source)?;
+            let factor_nat_s = nat_term_source(elab, cx, factor_nat)?;
+            let inner_nat_s = nat_term_source(elab, cx, inner_nat)?;
+            let inner = normalize_syntax(elab, cx, inner, atoms_source, atoms)?;
             let linear = inner
                 .linear
                 .checked_scale(*factor)
@@ -2978,14 +3390,14 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             let proof = format!(
                 "{lemma}({}, {}, {}, {}, {}, {})",
                 if *factor_on_left {
-                    factor_nat
+                    &factor_nat_s
                 } else {
-                    inner_nat
+                    &inner_nat_s
                 },
                 if *factor_on_left {
-                    inner_nat
+                    &inner_nat_s
                 } else {
-                    factor_nat
+                    &factor_nat_s
                 },
                 int(inner.linear.constant),
                 inner.row_source,
@@ -2994,9 +3406,9 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
             );
             Ok(Normalized {
                 source: if *factor_on_left {
-                    format!("int::OfNat(nat::Nat::mul({}, {}))", factor_nat, inner_nat)
+                    format!("int::OfNat(nat::Nat::mul({}, {}))", factor_nat_s, inner_nat_s)
                 } else {
-                    format!("int::OfNat(nat::Nat::mul({}, {}))", inner_nat, factor_nat)
+                    format!("int::OfNat(nat::Nat::mul({}, {}))", inner_nat_s, factor_nat_s)
                 },
                 linear,
                 row_source,
@@ -3006,12 +3418,149 @@ fn normalize_syntax(syntax: &AffineSyntax, atoms_source: &str) -> Result<Normali
     }
 }
 
+impl Evidence {
+    fn to_term(&self, b: &mut crate::omega_term::OmegaTermBuilder<'_>) -> Result<Rc<Term>, String> {
+        match self {
+            Evidence::Direct { term, .. } => Ok(Rc::clone(term)),
+            Evidence::NatLeToInt { left, right, proof, .. } => {
+                b.call("omega::nat_le_to_int", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])
+            }
+            Evidence::NatLtToInt { left, right, proof, .. } => {
+                b.call("omega::nat_lt_to_int", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])
+            }
+            Evidence::NatEqToInt { left, right, proof, .. } => {
+                b.call("int::Int::cong_ofnat", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])
+            }
+            Evidence::NotIntLe { left, right, proof, .. } => {
+                b.call("int::Int::lt_of_not_le", &[Rc::clone(right), Rc::clone(left), Rc::clone(proof)])
+            }
+            Evidence::NotIntLt { left, right, proof, .. } => {
+                b.call("int::Int::le_of_not_lt", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])
+            }
+            Evidence::NotNatLe { left, right, proof, .. } => {
+                let inner = b.call("omega::nat_lt_of_not_le", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])?;
+                b.call("omega::nat_lt_to_int", &[Rc::clone(right), Rc::clone(left), inner])
+            }
+            Evidence::NotNatLt { left, right, proof, .. } => {
+                let inner = b.call("omega::nat_le_of_not_lt", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])?;
+                b.call("omega::nat_le_to_int", &[Rc::clone(right), Rc::clone(left), inner])
+            }
+            Evidence::NotNatEq { left, right, proof, .. } => {
+                b.call("int::Int::ofnat_ne", &[Rc::clone(left), Rc::clone(right), Rc::clone(proof)])
+            }
+            Evidence::WordRange { nat_term, width, word_term } => {
+                let w = b.nat_lit(*width);
+                let two = b.nat_lit(2);
+                let pow = b.call("nat::Nat::pow", &[two, Rc::clone(&w)])?;
+                let lt = b.call(WORD_RANGE_LEMMA, &[w, Rc::clone(word_term)])?;
+                b.call("omega::nat_lt_to_int", &[Rc::clone(nat_term), pow, lt])
+            }
+            Evidence::NatDivLower { dividend, divisor_pred } => {
+                let dp = b.nat_lit(*divisor_pred);
+                b.call("omega::nat_div_lower", &[Rc::clone(dividend), dp])
+            }
+            Evidence::NatDivUpper { dividend, divisor_pred } => {
+                let dp = b.nat_lit(*divisor_pred);
+                b.call("omega::nat_div_upper", &[Rc::clone(dividend), dp])
+            }
+            Evidence::IntDivLower { dividend, divisor } => {
+                let d = b.int_lit(*divisor);
+                let nz = b.literal_int_nonzero(*divisor)?;
+                b.call("omega::div_lower_nonzero", &[Rc::clone(dividend), d, nz])
+            }
+            Evidence::IntDivUpper { dividend, divisor } => {
+                let d = b.int_lit(*divisor);
+                let nz = b.literal_int_nonzero(*divisor)?;
+                b.call("omega::div_upper_nonzero", &[Rc::clone(dividend), d, nz])
+            }
+        }
+    }
+
+    fn to_source(&self, elab: &Elaborator, cx: &Cx) -> Result<String, String> {
+        match self {
+            Evidence::Direct { name, .. } => Ok(name.clone()),
+            Evidence::NatLeToInt { left, right, name, .. } => Ok(format!(
+                "omega::nat_le_to_int({}, {}, {})",
+                nat_term_source(elab, cx, left)?,
+                nat_term_source(elab, cx, right)?,
+                name,
+            )),
+            Evidence::NatLtToInt { left, right, name, .. } => Ok(format!(
+                "omega::nat_lt_to_int({}, {}, {})",
+                nat_term_source(elab, cx, left)?,
+                nat_term_source(elab, cx, right)?,
+                name,
+            )),
+            Evidence::NatEqToInt { name, .. } => Ok(format!("int::Int::cong_ofnat({name})")),
+            Evidence::NotIntLe { left, right, name, .. } => Ok(format!(
+                "int::Int::lt_of_not_le({}, {}, {})",
+                int_term_source(elab, cx, right)?,
+                int_term_source(elab, cx, left)?,
+                name,
+            )),
+            Evidence::NotIntLt { left, right, name, .. } => Ok(format!(
+                "int::Int::le_of_not_lt({}, {}, {})",
+                int_term_source(elab, cx, left)?,
+                int_term_source(elab, cx, right)?,
+                name,
+            )),
+            Evidence::NotNatLe { left, right, name, .. } => {
+                let ls = nat_term_source(elab, cx, left)?;
+                let rs = nat_term_source(elab, cx, right)?;
+                Ok(format!(
+                    "omega::nat_lt_to_int({rs}, {ls}, omega::nat_lt_of_not_le({ls}, {rs}, {name}))"
+                ))
+            }
+            Evidence::NotNatLt { left, right, name, .. } => {
+                let ls = nat_term_source(elab, cx, left)?;
+                let rs = nat_term_source(elab, cx, right)?;
+                Ok(format!(
+                    "omega::nat_le_to_int({rs}, {ls}, omega::nat_le_of_not_lt({ls}, {rs}, {name}))"
+                ))
+            }
+            Evidence::NotNatEq { name, .. } => Ok(format!("int::Int::ofnat_ne({name})")),
+            Evidence::WordRange { nat_term, width, word_term } => {
+                let ns = nat_term_source(elab, cx, nat_term)?;
+                let ws = elab
+                    .spell_term_source(cx, word_term)
+                    .ok_or_else(|| "Omega could not spell a word range term".to_string())?;
+                let w = nat_lit(*width);
+                Ok(format!(
+                    "omega::nat_lt_to_int({ns}, nat::Nat::pow(2, {w}), {WORD_RANGE_LEMMA}({w}, {ws}))"
+                ))
+            }
+            Evidence::NatDivLower { dividend, divisor_pred } => Ok(format!(
+                "omega::nat_div_lower({}, {})",
+                nat_term_source(elab, cx, dividend)?,
+                nat_lit(*divisor_pred),
+            )),
+            Evidence::NatDivUpper { dividend, divisor_pred } => Ok(format!(
+                "omega::nat_div_upper({}, {})",
+                nat_term_source(elab, cx, dividend)?,
+                nat_lit(*divisor_pred),
+            )),
+            Evidence::IntDivLower { dividend, divisor } => Ok(format!(
+                "omega::div_lower_nonzero({}, {}, {})",
+                int_term_source(elab, cx, dividend)?,
+                int(*divisor),
+                literal_int_nonzero(*divisor)?,
+            )),
+            Evidence::IntDivUpper { dividend, divisor } => Ok(format!(
+                "omega::div_upper_nonzero({}, {}, {})",
+                int_term_source(elab, cx, dividend)?,
+                int(*divisor),
+                literal_int_nonzero(*divisor)?,
+            )),
+        }
+    }
+}
+
 /// What an ordinary reflection read, before any of it is rendered: one
 /// relation per local that states one, the local's name beside it, over one
 /// atom table.
 struct Collected {
     atoms: AtomTable<ReflectedAtom>,
-    relations: Vec<ReflectedConstraint<AffineSyntax, String>>,
+    relations: Vec<ReflectedConstraint<AffineSyntax, Evidence>>,
     names: Vec<String>,
     skipped: Vec<String>,
     ranges: Vec<WordRange>,
@@ -3024,7 +3573,9 @@ struct Collected {
 struct WordRange {
     atom: AtomId,
     top: Z,
-    evidence: String,
+    nat_term: Rc<Term>,
+    width: Z,
+    word_term: Rc<Term>,
 }
 
 /// Widths past this have no `i128` range to state.
@@ -3032,30 +3583,27 @@ const WORD_RANGE_WIDTH: u32 = 126;
 
 /// The range of every word atom of the table whose width is a literal and
 /// whose range lemma is in scope.
-fn word_ranges(elab: &Elaborator, cx: &Cx, atoms: &AtomTable<ReflectedAtom>) -> Vec<WordRange> {
+fn word_ranges(elab: &Elaborator, _cx: &Cx, atoms: &AtomTable<ReflectedAtom>) -> Vec<WordRange> {
     if elab.lookup_global(WORD_RANGE_LEMMA).is_none() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for (atom, entry) in atoms.iter_with_ids() {
-        let Some(nat_source) = entry.nat_source.as_deref() else { continue };
-        if entry.division.is_some() {
+        if !entry.is_nat || entry.division.is_some() {
             continue;
         }
         let Some(args) = named_args(elab, &entry.term, "bitvec::BitVec::toNat") else { continue };
         let [width, word] = args.as_slice() else { continue };
-        let Some(width) = nat_term_source(elab, cx, width).ok().as_deref().and_then(integer_source) else { continue };
+        let Some(width) = term_nat_value(width) else { continue };
         let Some(top) = u32::try_from(width).ok().filter(|w| *w <= WORD_RANGE_WIDTH).and_then(|w| 2i128.checked_pow(w)) else {
             continue;
         };
-        let Some(word) = elab.spell_term_source(cx, word) else { continue };
-        let width = nat_lit(width);
         out.push(WordRange {
             atom,
             top,
-            evidence: format!(
-                "omega::nat_lt_to_int({nat_source}, nat::Nat::pow(2, {width}), {WORD_RANGE_LEMMA}({width}, {word}))"
-            ),
+            nat_term: Rc::clone(&entry.term),
+            width,
+            word_term: Rc::clone(word),
         });
     }
     out
@@ -3080,7 +3628,7 @@ fn length_links(
     cx: &Cx,
     facts: &[LocalFact],
     atoms: &mut AtomTable<ReflectedAtom>,
-    relations: &mut Vec<ReflectedConstraint<AffineSyntax, String>>,
+    relations: &mut Vec<ReflectedConstraint<AffineSyntax, Evidence>>,
     names: &mut Vec<String>,
 ) {
     if elab.lookup_global(LENGTH_WORD).is_none() {
@@ -3097,12 +3645,6 @@ fn length_links(
         }
     }
     let mut proofs: Vec<String> = lists.into_iter().map(|xs| format!("list_words::List::len_u64_le({xs})")).collect();
-    // A write keeps the length: for each equation `ys = xs.put_at(…)` in
-    // scope (`xs[i] := v` rebinds `xs` so), `ys.len() = xs.len()`
-    // (`List::len_eq_put_at`, its implicits read off the equation, so the
-    // write's own proof is never spelled). A second write under the test
-    // that bounded the first is then bounded by it too
-    // (issues/word-index-write-forgets-length.md).
     if elab.lookup_global(LENGTH_OF_WRITE).is_some() {
         for fact in facts {
             let decoded = crate::inductive::decoded(&fact.ty);
@@ -3118,25 +3660,86 @@ fn length_links(
         let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
         let inferred = elab.generated_scope(|me| me.elab_infer(cx, &expr)).ok();
         elab.pass.warnings.borrow_mut().truncate(mark.0);
+        let Some((tm, ty, _)) = inferred else {
+            elab.attempt.goal_arena.rollback(mark.1);
+            continue;
+        };
+        let tm_rc = Rc::new(tm);
+        if heather_kernel::subst::global_var_bound_tm(&tm_rc) != 0 {
+            elab.attempt.goal_arena.rollback(mark.1);
+            continue;
+        }
         elab.attempt.goal_arena.rollback(mark.1);
-        let Some((_, ty, _)) = inferred else { continue };
         let saved = atoms.iter().len();
-        match reflect_ordinary_relation(elab, cx, &format!("({proof})"), &ty, atoms) {
+        let label = format!("({proof})");
+        match reflect_ordinary_relation(elab, cx, &label, &tm_rc, &ty, atoms) {
             Ok(Some(relation)) => {
                 relations.push(relation);
-                names.push(format!("({proof})"));
+                names.push(label);
             }
             _ => atoms.truncate(saved),
         }
     }
 }
 
-/// An ordinary reflection, rendered: the facts, the atom list's source, the
-/// atoms' labels, and each atom's own source for CutSat.
-/// The facts, the atom list's spelling in them, the atom labels, the atom
-/// sources a CutSat fallback needs, and the literal list when the spelling
-/// is [`ATOMS`].
-type Reflection = (Vec<InitialAssumption>, String, Vec<String>, Option<Vec<String>>, Option<String>);
+/// Numeric-only prepared assumption: carries its reflected [`AffineSyntax`] and
+/// [`Evidence`] without eagerly rendering proof terms or strings.
+enum PreparedAssumption {
+    Relation {
+        constraint: ReflectedConstraint<AffineSyntax, Evidence>,
+        coeffs: Coeffs,
+        interval: Interval,
+    },
+    AtomNonneg {
+        index: usize,
+        nat_term: Rc<Term>,
+        coeffs: Coeffs,
+        interval: Interval,
+    },
+    ExplicitDot {
+        name: String,
+        proof_term: Rc<Term>,
+        row_term: Rc<Term>,
+        row_source: String,
+        coeffs: Coeffs,
+        interval: Interval,
+    },
+}
+
+impl PreparedAssumption {
+    fn coeffs(&self) -> &Coeffs {
+        match self {
+            PreparedAssumption::Relation { coeffs, .. }
+            | PreparedAssumption::AtomNonneg { coeffs, .. }
+            | PreparedAssumption::ExplicitDot { coeffs, .. } => coeffs,
+        }
+    }
+
+    fn interval(&self) -> Interval {
+        match self {
+            PreparedAssumption::Relation { interval, .. }
+            | PreparedAssumption::AtomNonneg { interval, .. }
+            | PreparedAssumption::ExplicitDot { interval, .. } => *interval,
+        }
+    }
+}
+
+struct PreparedSystem {
+    assumptions: Vec<PreparedAssumption>,
+    disequalities: Vec<PreparedAssumption>,
+    atoms: Option<AtomTable<ReflectedAtom>>,
+    explicit_atoms: Option<(Rc<Term>, String)>,
+    atom_count: usize,
+}
+
+impl PreparedSystem {
+    fn atom_labels(&self, elab: &Elaborator, cx: &Cx) -> Vec<String> {
+        match &self.atoms {
+            Some(atoms) => atoms.iter().map(|a| atom_label(elab, cx, a)).collect(),
+            None => indexed_atom_labels(self.atom_count),
+        }
+    }
+}
 
 /// The relations among the locals, or only among those `keep` names.
 /// `None` when a local is already a reflected `dot` row (the explicit
@@ -3192,11 +3795,12 @@ fn reflect_ordinary_relation_fact(
     cx: &Cx,
     fact: &LocalFact,
     atoms: &mut AtomTable<ReflectedAtom>,
-) -> Result<Option<ReflectedConstraint<AffineSyntax, String>>, String> {
+) -> Result<Option<ReflectedConstraint<AffineSyntax, Evidence>>, String> {
     let name = &fact.name;
+    let term = &fact.term;
     let ty = &fact.ty;
     let saved_atoms = atoms.iter().len();
-    match reflect_stated_relation(elab, cx, name, ty, atoms) {
+    match reflect_stated_relation(elab, cx, name, term, ty, atoms) {
         Ok(Some(relation)) => return Ok(Some(relation)),
         Ok(None) => {}
         Err(error) if error.contains("could not spell") => {
@@ -3212,36 +3816,32 @@ fn reflect_ordinary_relation_fact(
             }
             let simplified = crate::goal_combinators::simplify_goal(elab, cx, &decoded);
             atoms.truncate(saved_atoms);
-            return reflect_stated_relation(elab, cx, name, &simplified, atoms);
+            return reflect_stated_relation(elab, cx, name, term, &simplified, atoms);
         }
         Err(error) => return Err(error),
     }
     match fact.unfolded_relation(elab, cx) {
-        Some(unfolded) => reflect_stated_relation(elab, cx, name, unfolded, atoms),
+        Some(unfolded) => reflect_stated_relation(elab, cx, name, term, unfolded, atoms),
         None => Ok(None),
     }
 }
 
-/// Reflect one fact. The caller rolls back its atoms if source spelling fails.
+/// Reflect one fact. The caller rolls back its atoms if reflection fails.
 /// A fact whose head is a defined proposition is reflected as the relation
-/// it unfolds to; its evidence is still the fact's name, which the checker
+/// it unfolds to; its evidence is still the fact's term, which the checker
 /// converts to the unfolded statement at every use.
 fn reflect_ordinary_relation(
     elab: &Elaborator,
     cx: &Cx,
     name: &str,
+    term: &Rc<Term>,
     ty: &Type,
     atoms: &mut AtomTable<ReflectedAtom>,
-) -> Result<Option<ReflectedConstraint<AffineSyntax, String>>, String> {
+) -> Result<Option<ReflectedConstraint<AffineSyntax, Evidence>>, String> {
     let saved_atoms = atoms.iter().len();
-    match reflect_stated_relation(elab, cx, name, ty, atoms) {
+    match reflect_stated_relation(elab, cx, name, term, ty, atoms) {
         Ok(Some(relation)) => return Ok(Some(relation)),
         Ok(None) => {}
-        // A side the speller cannot name may be a redex it can once
-        // simplified: `Int::cong(λ (t: Int) => e * t, p)` states
-        // `(λ t => e * t)(a) = (λ t => e * t)(b)`.
-        // Only that shape is retried: an unspellable fact is skipped on
-        // every call, and simplifying one costs a reduction per node.
         Err(error) if error.contains("could not spell") => {
             let beta_redex = |tm: &Rc<Term>| {
                 crate::spelling::app_of(tm).is_some_and(|(fun, _)| matches!(&**fun, Term::Lam { .. }))
@@ -3255,13 +3855,13 @@ fn reflect_ordinary_relation(
             }
             let simplified = crate::goal_combinators::simplify_goal(elab, cx, &decoded);
             atoms.truncate(saved_atoms);
-            return reflect_stated_relation(elab, cx, name, &simplified, atoms);
+            return reflect_stated_relation(elab, cx, name, term, &simplified, atoms);
         }
         Err(error) => return Err(error),
     }
     let reads = |ty: &Type| reads_as_relation(elab, cx, ty) || negated_domain(elab, cx, ty).is_some();
     match unfolded_proposition(elab, cx, ty, reads) {
-        Some(unfolded) => reflect_stated_relation(elab, cx, name, &unfolded, atoms),
+        Some(unfolded) => reflect_stated_relation(elab, cx, name, term, &unfolded, atoms),
         None => Ok(None),
     }
 }
@@ -3270,78 +3870,82 @@ fn reflect_stated_relation(
     elab: &Elaborator,
     cx: &Cx,
     name: &str,
+    term: &Rc<Term>,
     ty: &Type,
     atoms: &mut AtomTable<ReflectedAtom>,
-) -> Result<Option<ReflectedConstraint<AffineSyntax, String>>, String> {
-    let decoded_ty = crate::inductive::decoded(&ty);
+) -> Result<Option<ReflectedConstraint<AffineSyntax, Evidence>>, String> {
+    let decoded_ty = crate::inductive::decoded(ty);
     let (domain, left, right, relation, proof) =
-        if let Some((left, right)) = relation_args(elab, &ty) {
+        if let Some((left, right)) = relation_args(elab, ty) {
             (
                 Domain::Int,
                 affine_syntax(elab, cx, left, atoms)?,
                 affine_syntax(elab, cx, right, atoms)?,
                 Relation::Le,
-                name.to_string(),
+                Evidence::Direct {
+                    term: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
-        } else if let Some((left, right)) = strict_relation_args(elab, &ty) {
+        } else if let Some((left, right)) = strict_relation_args(elab, ty) {
             let left = AffineSyntax::Add {
                 left: Box::new(affine_syntax(elab, cx, left, atoms)?),
-                right: Box::new(AffineSyntax::Const {
-                    value: 1,
-                    source: int(1),
-                }),
+                right: Box::new(AffineSyntax::Const { value: 1 }),
             };
             (
                 Domain::Int,
                 left,
                 affine_syntax(elab, cx, right, atoms)?,
                 Relation::Le,
-                name.to_string(),
+                Evidence::Direct {
+                    term: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
         } else if let Some((left, right)) =
-            equality_args(elab, cx, &ty).or_else(|| equality_args(elab, cx, &decoded_ty))
+            equality_args(elab, cx, ty).or_else(|| equality_args(elab, cx, &decoded_ty))
         {
             (
                 Domain::Int,
                 affine_syntax(elab, cx, left, atoms)?,
                 affine_syntax(elab, cx, right, atoms)?,
                 Relation::Eq,
-                name.to_string(),
+                Evidence::Direct {
+                    term: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
-        } else if let Some((left, right)) = nat_relation_args(elab, &ty) {
-            let left_source = nat_term_source(elab, cx, left)?;
-            let right_source = nat_term_source(elab, cx, right)?;
+        } else if let Some((left, right)) = nat_relation_args(elab, ty) {
             (
                 Domain::NatEmbedded,
                 nat_affine_syntax(elab, cx, left, atoms)?,
                 nat_affine_syntax(elab, cx, right, atoms)?,
                 Relation::Le,
-                format!(
-                    "omega::nat_le_to_int({}, {}, {})",
-                    left_source, right_source, name
-                ),
+                Evidence::NatLeToInt {
+                    left: Rc::clone(left),
+                    right: Rc::clone(right),
+                    proof: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
-        } else if let Some((left, right)) = nat_strict_relation_args(elab, &ty) {
-            let left_source = nat_term_source(elab, cx, left)?;
-            let right_source = nat_term_source(elab, cx, right)?;
-            let left = AffineSyntax::Add {
+        } else if let Some((left, right)) = nat_strict_relation_args(elab, ty) {
+            let left_syntax = AffineSyntax::Add {
                 left: Box::new(nat_affine_syntax(elab, cx, left, atoms)?),
-                right: Box::new(AffineSyntax::Const {
-                    value: 1,
-                    source: int(1),
-                }),
+                right: Box::new(AffineSyntax::Const { value: 1 }),
             };
             (
                 Domain::NatEmbedded,
-                left,
+                left_syntax,
                 nat_affine_syntax(elab, cx, right, atoms)?,
                 Relation::Le,
-                format!(
-                    "omega::nat_lt_to_int({}, {}, {})",
-                    left_source, right_source, name
-                ),
+                Evidence::NatLtToInt {
+                    left: Rc::clone(left),
+                    right: Rc::clone(right),
+                    proof: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
-        } else if let Some((left, right)) = nat_equality_args(elab, cx, &ty)
+        } else if let Some((left, right)) = nat_equality_args(elab, cx, ty)
             .or_else(|| nat_equality_args(elab, cx, &decoded_ty))
         {
             (
@@ -3349,9 +3953,14 @@ fn reflect_stated_relation(
                 nat_affine_syntax(elab, cx, left, atoms)?,
                 nat_affine_syntax(elab, cx, right, atoms)?,
                 Relation::Eq,
-                format!("int::Int::cong_ofnat({})", name),
+                Evidence::NatEqToInt {
+                    left: Rc::clone(left),
+                    right: Rc::clone(right),
+                    proof: Rc::clone(term),
+                    name: name.to_string(),
+                },
             )
-        } else if let Some(domain) = negated_domain(elab, cx, &ty) {
+        } else if let Some(domain) = negated_domain(elab, cx, ty) {
             // `¬(x <= y)` at a defined `<=` reads the relation underneath.
             let domain = if reads_as_relation(elab, cx, &domain) {
                 domain
@@ -3361,82 +3970,77 @@ fn reflect_stated_relation(
             };
             let decoded_domain = crate::inductive::decoded(&domain);
             if let Some((left, right)) = relation_args(elab, &domain) {
-                let left_source = int_term_source(elab, cx, left)?;
-                let right_source = int_term_source(elab, cx, right)?;
                 let strict_left = AffineSyntax::Add {
                     left: Box::new(affine_syntax(elab, cx, right, atoms)?),
-                    right: Box::new(AffineSyntax::Const {
-                        value: 1,
-                        source: int(1),
-                    }),
+                    right: Box::new(AffineSyntax::Const { value: 1 }),
                 };
                 (
                     Domain::Int,
                     strict_left,
                     affine_syntax(elab, cx, left, atoms)?,
                     Relation::Le,
-                    format!(
-                        "int::Int::lt_of_not_le({}, {}, {})",
-                        right_source, left_source, name
-                    ),
+                    Evidence::NotIntLe {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else if let Some((left, right)) = strict_relation_args(elab, &domain) {
-                let left_source = int_term_source(elab, cx, left)?;
-                let right_source = int_term_source(elab, cx, right)?;
                 (
                     Domain::Int,
                     affine_syntax(elab, cx, right, atoms)?,
                     affine_syntax(elab, cx, left, atoms)?,
                     Relation::Le,
-                    format!(
-                        "int::Int::le_of_not_lt({}, {}, {})",
-                        left_source, right_source, name
-                    ),
+                    Evidence::NotIntLt {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else if let Some((left, right)) = nat_relation_args(elab, &domain) {
-                let left_source = nat_term_source(elab, cx, left)?;
-                let right_source = nat_term_source(elab, cx, right)?;
                 let strict_left = AffineSyntax::Add {
                     left: Box::new(nat_affine_syntax(elab, cx, right, atoms)?),
-                    right: Box::new(AffineSyntax::Const {
-                        value: 1,
-                        source: int(1),
-                    }),
+                    right: Box::new(AffineSyntax::Const { value: 1 }),
                 };
                 (
                     Domain::NatEmbedded,
                     strict_left,
                     nat_affine_syntax(elab, cx, left, atoms)?,
                     Relation::Le,
-                    format!(
-                        "omega::nat_lt_to_int({}, {}, omega::nat_lt_of_not_le({}, {}, {}))",
-                        right_source, left_source, left_source, right_source, name,
-                    ),
+                    Evidence::NotNatLe {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else if let Some((left, right)) = nat_strict_relation_args(elab, &domain) {
-                let left_source = nat_term_source(elab, cx, left)?;
-                let right_source = nat_term_source(elab, cx, right)?;
                 (
                     Domain::NatEmbedded,
                     nat_affine_syntax(elab, cx, right, atoms)?,
                     nat_affine_syntax(elab, cx, left, atoms)?,
                     Relation::Le,
-                    format!(
-                        "omega::nat_le_to_int({}, {}, omega::nat_le_of_not_lt({}, {}, {}))",
-                        right_source, left_source, left_source, right_source, name,
-                    ),
+                    Evidence::NotNatLt {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else if let Some((left, right)) = equality_args(elab, cx, &domain)
                 .or_else(|| equality_args(elab, cx, &decoded_domain))
             {
-                // A disequality goes to CutSat whole, in place of the two
-                // strict cases an up-front split would re-run Omega on.
                 (
                     Domain::Int,
                     affine_syntax(elab, cx, left, atoms)?,
                     affine_syntax(elab, cx, right, atoms)?,
                     Relation::Ne,
-                    name.to_string(),
+                    Evidence::Direct {
+                        term: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else if let Some((left, right)) = nat_equality_args(elab, cx, &domain)
                 .or_else(|| nat_equality_args(elab, cx, &decoded_domain))
@@ -3446,7 +4050,12 @@ fn reflect_stated_relation(
                     nat_affine_syntax(elab, cx, left, atoms)?,
                     nat_affine_syntax(elab, cx, right, atoms)?,
                     Relation::Ne,
-                    format!("int::Int::ofnat_ne({})", name),
+                    Evidence::NotNatEq {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(term),
+                        name: name.to_string(),
+                    },
                 )
             } else {
                 return Ok(None);
@@ -3565,6 +4174,197 @@ fn relevant_layers(collected: &Collected) -> Vec<std::collections::HashSet<Strin
     layers
 }
 
+/// Collect free De Bruijn local variable indices (relative to `cx`) occurring
+/// anywhere in `ty`, with pointer memoization so shared DAG subterms stay linear.
+pub(crate) fn free_vars_of_type(ty: &Type) -> std::collections::HashSet<u32> {
+    use std::collections::HashSet;
+    fn walk_tm(tm: &Rc<Term>, depth: u32, seen: &mut HashSet<(usize, u32)>, out: &mut HashSet<u32>) {
+        let key = (Rc::as_ptr(tm) as usize, depth);
+        if !seen.insert(key) {
+            return;
+        }
+        match &**tm {
+            Term::Var(v) => {
+                if v.0 >= depth {
+                    out.insert(v.0 - depth);
+                }
+            }
+            Term::Succ(inner) | Term::TmSquash { ty: inner, .. } | Term::Squash { tm: inner, .. } | Term::TmFin { len: inner } => {
+                walk_tm(inner, depth, seen, out);
+            }
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+                walk_tm(fun, depth, seen, out);
+                walk_tm(arg, depth, seen, out);
+            }
+            Term::Fst { pair, .. } | Term::Snd { pair, .. } | Term::FstAt { pair } | Term::SndAt { pair } => {
+                walk_tm(pair, depth, seen, out);
+            }
+            Term::Pair { fst, snd, .. }
+            | Term::PairAt { fst, snd, .. }
+            | Term::TmSum { lhs: fst, rhs: snd, .. }
+            | Term::TmVec { elem: fst, len: snd, .. } => {
+                walk_tm(fst, depth, seen, out);
+                walk_tm(snd, depth, seen, out);
+            }
+            Term::Inl { val, .. } | Term::Inr { val, .. } | Term::InlAt { val, .. } | Term::InrAt { val, .. } => {
+                walk_tm(val, depth, seen, out);
+            }
+            Term::Lam { dom, body, .. } => {
+                walk_ty(dom, depth, seen, out);
+                walk_tm(body, depth + 1, seen, out);
+            }
+            Term::TmPi { dom, cod, .. } | Term::TmSigma { fst: dom, snd: cod, .. } | Term::TmW { shape: dom, pos: cod, .. } | Term::TmWf { shape: dom, arity: cod, .. } | Term::TmDVec { len: dom, fam: cod, .. } => {
+                walk_tm(dom, depth, seen, out);
+                walk_tm(cod, depth + 1, seen, out);
+            }
+            Term::TmId { ty, lhs, rhs, .. } | Term::TmSEq { ty, lhs, rhs, .. } => {
+                walk_tm(ty, depth, seen, out);
+                walk_tm(lhs, depth, seen, out);
+                walk_tm(rhs, depth, seen, out);
+            }
+            Term::GlobalTm { subst, .. } => {
+                for t in &subst.terms {
+                    walk_tm(t, depth, seen, out);
+                }
+            }
+            Term::ElimNat { motive, base, step, scrut, .. } => {
+                walk_ty(motive, depth + 1, seen, out);
+                walk_tm(base, depth, seen, out);
+                walk_tm(step, depth + 2, seen, out);
+                walk_tm(scrut, depth, seen, out);
+            }
+            Term::Case { motive, case_l, case_r, scrut, .. } => {
+                walk_ty(motive, depth + 1, seen, out);
+                walk_tm(case_l, depth + 1, seen, out);
+                walk_tm(case_r, depth + 1, seen, out);
+                walk_tm(scrut, depth, seen, out);
+            }
+            Term::J { motive, lhs, case, rhs, proof, .. } => {
+                walk_ty(motive, depth + 2, seen, out);
+                walk_tm(lhs, depth, seen, out);
+                walk_tm(case, depth, seen, out);
+                walk_tm(rhs, depth, seen, out);
+                walk_tm(proof, depth, seen, out);
+            }
+            Term::ElimEmpty { motive, scrut, .. } | Term::ElimSEmpty { motive, scrut, .. } => {
+                walk_ty(motive, depth + 1, seen, out);
+                walk_tm(scrut, depth, seen, out);
+            }
+            Term::ElimW { scrut, .. } | Term::ElimWf { scrut, .. } | Term::ElimIWf { scrut, .. } => {
+                walk_tm(scrut, depth, seen, out);
+            }
+            _ => {}
+        }
+    }
+    fn walk_ty(ty: &Type, depth: u32, seen: &mut HashSet<(usize, u32)>, out: &mut HashSet<u32>) {
+        match ty {
+            Type::El { tm, .. } => walk_tm(tm, depth, seen, out),
+            Type::Id { ty, lhs, rhs, .. } | Type::SEq { ty, lhs, rhs, .. } => {
+                walk_ty(ty, depth, seen, out);
+                walk_tm(lhs, depth, seen, out);
+                walk_tm(rhs, depth, seen, out);
+            }
+            Type::Pi { dom, cod, .. } | Type::Sigma { fst: dom, snd: cod, .. } => {
+                walk_ty(dom, depth, seen, out);
+                walk_ty(cod, depth + 1, seen, out);
+            }
+            Type::Sum { lhs, rhs, .. } => {
+                walk_ty(lhs, depth, seen, out);
+                walk_ty(rhs, depth, seen, out);
+            }
+            Type::Squash { ty, .. } => walk_ty(ty, depth, seen, out),
+            Type::Vec { elem, len, .. } => {
+                walk_ty(elem, depth, seen, out);
+                walk_tm(len, depth, seen, out);
+            }
+            Type::Fin { len } => walk_tm(len, depth, seen, out),
+            _ => {}
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = HashSet::new();
+    walk_ty(ty, 0, &mut seen, &mut out);
+    out
+}
+
+/// Fast zero-unfolding check: could `fact.ty` possibly be reflected as an
+/// ordinary arithmetic relation or length link? Skips universally-quantified
+/// non-negation functions (`∀ x, …`) and inductive/record carrier values.
+fn is_pre_arith_candidate(elab: &Elaborator, ty: &Type) -> bool {
+    match ty {
+        Type::Pi { cod, .. } => matches!(&**cod, Type::El { tm, .. } if named_args(elab, tm, "logic::False").is_some()) || matches!(&**cod, Type::Empty { .. } | Type::SEmpty { .. }),
+        Type::El { .. } | Type::Id { .. } | Type::SEq { .. } => true,
+        _ => false,
+    }
+}
+
+/// Cheap syntactic free-variable relevance layers built *before* reflecting or
+/// unfolding facts in `collect_ordinary`. Each layer is a strict subset of
+/// `all_facts` tried first; if none refutes the goal, the caller falls back to
+/// reflecting every fact.
+fn syntactic_pre_layers(elab: &Elaborator, all_facts: &[LocalFact]) -> Vec<std::collections::HashSet<String>> {
+    use std::collections::HashSet;
+    if all_facts.len() <= 10 {
+        return Vec::new();
+    }
+    let seed_idx = all_facts
+        .iter()
+        .position(|f| f.name == "__omega_negated_goal")
+        .or_else(|| {
+            all_facts
+                .iter()
+                .rposition(|f| !f.name.starts_with("__cutsat_") && is_pre_arith_candidate(elab, &f.ty))
+        });
+    let Some(seed_idx) = seed_idx else {
+        return Vec::new();
+    };
+    let fvars: Vec<Option<HashSet<u32>>> = all_facts
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if i == seed_idx || is_pre_arith_candidate(elab, &f.ty) {
+                Some(free_vars_of_type(&f.ty))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let Some(seed_vars) = fvars[seed_idx].as_ref() else {
+        return Vec::new();
+    };
+    let mut layers: Vec<HashSet<String>> = Vec::new();
+    let mut reach = seed_vars.clone();
+    // Try tight (vars ⊆ seed_vars) then 1-hop widening.
+    for hop in 0..2 {
+        let mut layer: HashSet<String> = HashSet::new();
+        layer.insert(all_facts[seed_idx].name.clone());
+        for (i, fv_opt) in fvars.iter().enumerate() {
+            let Some(fv) = fv_opt else { continue };
+            if fv.is_subset(&reach) {
+                layer.insert(all_facts[i].name.clone());
+            }
+        }
+        if layer.len() < all_facts.len()
+            && layers.last().is_none_or(|prev| prev.len() < layer.len())
+        {
+            layers.push(layer);
+        }
+        if hop == 0 {
+            let mut next = reach.clone();
+            for fv in fvars.iter().flatten() {
+                if !fv.is_empty() && !fv.is_disjoint(&reach) {
+                    next.extend(fv.iter().copied());
+                }
+            }
+            if next.len() == reach.len() {
+                break;
+            }
+            reach = next;
+        }
+    }
+    layers
+}
+
 /// Subset an already-reflected [`Collected`] to the relations named in `keep`,
 /// compacting the atom table and remapping atom indices without re-running
 /// reflection, unfolding, `length_links`, or `word_ranges`.
@@ -3604,42 +4404,32 @@ fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -
     }
     fn remap_syntax(syntax: &AffineSyntax, remap: &[Option<AtomId>]) -> AffineSyntax {
         match syntax {
-            AffineSyntax::Const { value, source } => AffineSyntax::Const {
-                value: *value,
-                source: source.clone(),
-            },
-            AffineSyntax::Atom { index, source } => AffineSyntax::Atom {
+            AffineSyntax::Const { value } => AffineSyntax::Const { value: *value },
+            AffineSyntax::Atom { index } => AffineSyntax::Atom {
                 index: remap[index.index()].expect("kept atom must be remapped"),
-                source: source.clone(),
             },
-            AffineSyntax::Mod { source, dividend_source, divisor_source, expanded } => AffineSyntax::Mod {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
-                divisor_source: divisor_source.clone(),
+            AffineSyntax::Mod { dividend_term, divisor, expanded } => AffineSyntax::Mod {
+                dividend_term: Rc::clone(dividend_term),
+                divisor: *divisor,
                 expanded: Box::new(remap_syntax(expanded, remap)),
             },
-            AffineSyntax::DivZero { source, dividend_source } => AffineSyntax::DivZero {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
+            AffineSyntax::DivZero { dividend_term } => AffineSyntax::DivZero {
+                dividend_term: Rc::clone(dividend_term),
             },
-            AffineSyntax::ModZero { source, dividend_source, dividend } => AffineSyntax::ModZero {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
+            AffineSyntax::ModZero { dividend_term, dividend } => AffineSyntax::ModZero {
+                dividend_term: Rc::clone(dividend_term),
                 dividend: Box::new(remap_syntax(dividend, remap)),
             },
-            AffineSyntax::NatMod { source, dividend_source, divisor_source, expanded } => AffineSyntax::NatMod {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
-                divisor_source: divisor_source.clone(),
+            AffineSyntax::NatMod { dividend_term, divisor_term, expanded } => AffineSyntax::NatMod {
+                dividend_term: Rc::clone(dividend_term),
+                divisor_term: Rc::clone(divisor_term),
                 expanded: Box::new(remap_syntax(expanded, remap)),
             },
-            AffineSyntax::NatDivZero { source, dividend_source } => AffineSyntax::NatDivZero {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
+            AffineSyntax::NatDivZero { dividend_term } => AffineSyntax::NatDivZero {
+                dividend_term: Rc::clone(dividend_term),
             },
-            AffineSyntax::NatModZero { source, dividend_source, dividend } => AffineSyntax::NatModZero {
-                source: source.clone(),
-                dividend_source: dividend_source.clone(),
+            AffineSyntax::NatModZero { dividend_term, dividend } => AffineSyntax::NatModZero {
+                dividend_term: Rc::clone(dividend_term),
                 dividend: Box::new(remap_syntax(dividend, remap)),
             },
             AffineSyntax::Add { left, right } => AffineSyntax::Add {
@@ -3650,16 +4440,16 @@ fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -
                 inner: Box::new(remap_syntax(inner, remap)),
             },
             AffineSyntax::NatAdd { left_nat, right_nat, left, right } => AffineSyntax::NatAdd {
-                left_nat: left_nat.clone(),
-                right_nat: right_nat.clone(),
+                left_nat: Rc::clone(left_nat),
+                right_nat: Rc::clone(right_nat),
                 left: Box::new(remap_syntax(left, remap)),
                 right: Box::new(remap_syntax(right, remap)),
             },
             AffineSyntax::NatScale { factor, factor_on_left, factor_nat, inner_nat, inner } => AffineSyntax::NatScale {
                 factor: *factor,
                 factor_on_left: *factor_on_left,
-                factor_nat: factor_nat.clone(),
-                inner_nat: inner_nat.clone(),
+                factor_nat: Rc::clone(factor_nat),
+                inner_nat: Rc::clone(inner_nat),
                 inner: Box::new(remap_syntax(inner, remap)),
             },
             AffineSyntax::Scale { factor, factor_on_left, inner } => AffineSyntax::Scale {
@@ -3698,11 +4488,10 @@ fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -
         let entry = &all_atoms[old_idx];
         atoms.push(ReflectedAtom {
             term: Rc::clone(&entry.term),
-            source: entry.source.clone(),
-            nat_source: entry.nat_source.clone(),
+            is_nat: entry.is_nat,
             division: entry.division.as_ref().map(|d| DivisionAtom {
                 dividend: remap_syntax(&d.dividend, &remap),
-                dividend_source: d.dividend_source.clone(),
+                dividend_term: Rc::clone(&d.dividend_term),
                 divisor: d.divisor,
                 natural: d.natural,
             }),
@@ -3730,7 +4519,9 @@ fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -
             Some(WordRange {
                 atom,
                 top: r.top,
-                evidence: r.evidence.clone(),
+                nat_term: Rc::clone(&r.nat_term),
+                width: r.width,
+                word_term: Rc::clone(&r.word_term),
             })
         })
         .collect();
@@ -3743,19 +4534,23 @@ fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -
     })
 }
 
-/// Render collected relations as Omega's initial facts over their atom list.
-fn reflect_collected(collected: Collected) -> Result<Reflection, String> {
+/// Prepare collected relations numerically for Omega/CutSat without rendering proofs yet.
+fn prepare_collected(collected: Collected) -> Result<PreparedSystem, String> {
     let Collected { atoms, mut relations, ranges, .. } = collected;
     for range in ranges {
         relations.push(ReflectedConstraint {
             domain: Domain::NatEmbedded,
             lhs: AffineSyntax::Add {
-                left: Box::new(AffineSyntax::Atom { index: range.atom, source: atoms.get(range.atom).source.clone() }),
-                right: Box::new(AffineSyntax::Const { value: 1, source: int(1) }),
+                left: Box::new(AffineSyntax::Atom { index: range.atom }),
+                right: Box::new(AffineSyntax::Const { value: 1 }),
             },
             relation: Relation::Le,
-            rhs: AffineSyntax::Const { value: range.top, source: int(range.top) },
-            evidence: range.evidence,
+            rhs: AffineSyntax::Const { value: range.top },
+            evidence: Evidence::WordRange {
+                nat_term: range.nat_term,
+                width: range.width,
+                word_term: range.word_term,
+            },
         });
     }
     let divisions = atoms
@@ -3763,10 +4558,7 @@ fn reflect_collected(collected: Collected) -> Result<Reflection, String> {
         .filter_map(|(index, atom)| atom.division.clone().map(|division| (index, division)))
         .collect::<Vec<_>>();
     for (index, division) in divisions {
-        let quotient = AffineSyntax::Atom {
-            index,
-            source: atoms.get(index).source.clone(),
-        };
+        let quotient = AffineSyntax::Atom { index };
         let product = AffineSyntax::Scale {
             factor: division.divisor,
             factor_on_left: false,
@@ -3776,36 +4568,31 @@ fn reflect_collected(collected: Collected) -> Result<Reflection, String> {
             .divisor
             .checked_abs()
             .ok_or("Omega cannot reconstruct the minimum `i128` divisor")?;
-        let (lower_proof, upper_proof) = if division.natural {
+        let (lower_ev, upper_ev) = if division.natural {
             let divisor_pred = division
                 .divisor
                 .checked_sub(1)
                 .ok_or("Omega positive natural divisor predecessor overflowed")?;
             (
-                format!(
-                    "omega::nat_div_lower({}, {})",
-                    division.dividend_source, nat_lit(divisor_pred)
-                ),
-                format!(
-                    "omega::nat_div_upper({}, {})",
-                    division.dividend_source, nat_lit(divisor_pred)
-                ),
+                Evidence::NatDivLower {
+                    dividend: Rc::clone(&division.dividend_term),
+                    divisor_pred,
+                },
+                Evidence::NatDivUpper {
+                    dividend: division.dividend_term,
+                    divisor_pred,
+                },
             )
         } else {
-            let nonzero = literal_int_nonzero(division.divisor)?;
             (
-                format!(
-                    "omega::div_lower_nonzero({}, {}, {})",
-                    division.dividend_source,
-                    int(division.divisor),
-                    nonzero,
-                ),
-                format!(
-                    "omega::div_upper_nonzero({}, {}, {})",
-                    division.dividend_source,
-                    int(division.divisor),
-                    nonzero,
-                ),
+                Evidence::IntDivLower {
+                    dividend: Rc::clone(&division.dividend_term),
+                    divisor: division.divisor,
+                },
+                Evidence::IntDivUpper {
+                    dividend: division.dividend_term,
+                    divisor: division.divisor,
+                },
             )
         };
         let domain = if division.natural {
@@ -3818,170 +4605,291 @@ fn reflect_collected(collected: Collected) -> Result<Reflection, String> {
             lhs: product.clone(),
             relation: Relation::Le,
             rhs: division.dividend.clone(),
-            evidence: lower_proof,
+            evidence: lower_ev,
         });
         relations.push(ReflectedConstraint {
             domain,
             lhs: AffineSyntax::Add {
                 left: Box::new(division.dividend),
-                right: Box::new(AffineSyntax::Const {
-                    value: 1,
-                    source: int(1),
-                }),
+                right: Box::new(AffineSyntax::Const { value: 1 }),
             },
             rhs: AffineSyntax::Add {
                 left: Box::new(product),
-                right: Box::new(AffineSyntax::Const {
-                    value: magnitude,
-                    source: int(magnitude),
-                }),
+                right: Box::new(AffineSyntax::Const { value: magnitude }),
             },
             relation: Relation::Le,
-            evidence: upper_proof,
+            evidence: upper_ev,
         });
     }
-    let atoms_literal = atom_list_source(&atoms);
-    let atoms_source = ATOMS.to_string();
-    let mut facts = Vec::with_capacity(relations.len());
+    let mut assumptions = Vec::with_capacity(relations.len() + atoms.iter().len());
     let mut disequalities = Vec::new();
-    for reflected in relations {
-        let left = normalize_syntax(&reflected.lhs, &atoms_source)?;
-        let right = normalize_syntax(&reflected.rhs, &atoms_source)?;
-        let reflected = ReflectedConstraint {
-            domain: reflected.domain,
-            lhs: left.linear.clone(),
-            relation: reflected.relation,
-            rhs: right.linear.clone(),
-            evidence: reflected.evidence,
-        };
-        let linear = reflected
-            .lhs
-            .checked_sub(&reflected.rhs)
+    for constraint in relations {
+        let left_lin = eval_linear(&constraint.lhs)?;
+        let right_lin = eval_linear(&constraint.rhs)?;
+        let linear = left_lin
+            .checked_sub(&right_lin)
             .map_err(|failure| failure.to_string())?;
-        let upper = right
-            .linear
+        let upper = right_lin
             .constant
-            .checked_sub(left.linear.constant)
+            .checked_sub(left_lin.constant)
             .ok_or("Omega bound arithmetic overflowed")?;
-        let row_source = format!(
-            "omega::sub_coeffs({}, {})",
-            left.row_source, right.row_source
-        );
-        if reflected.relation == Relation::Eq {
-            let equality = format!(
-                "omega::normalized_eq_value({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-                left.source,
-                right.source,
-                int(left.linear.constant),
-                int(right.linear.constant),
-                left.row_source,
-                right.row_source,
-                atoms_source,
-                left.proof,
-                right.proof,
-                reflected.evidence,
-            );
-            facts.push(InitialAssumption {
-                coeffs: linear.coeffs,
-                row_source: row_source.clone(),
-                interval: Interval::exact(upper),
-                lower: Some(format!(
-                    "omega::lower_of_eq({}, {}, {}, {})",
-                    row_source,
-                    atoms_source,
-                    int(upper),
-                    equality,
-                )),
-                upper: Some(format!(
-                    "omega::upper_of_eq({}, {}, {}, {})",
-                    row_source,
-                    atoms_source,
-                    int(upper),
-                    equality,
-                )),
-                exact: Some(equality),
-                disequality: None,
-            });
-        } else if reflected.relation == Relation::Le {
-            let proof = format!(
-                "omega::normalized_le_upper({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-                left.source,
-                right.source,
-                int(left.linear.constant),
-                int(right.linear.constant),
-                left.row_source,
-                right.row_source,
-                atoms_source,
-                left.proof,
-                right.proof,
-                reflected.evidence,
-            );
-            facts.push(InitialAssumption {
-                coeffs: linear.coeffs,
-                row_source,
-                interval: Interval::upper(upper),
-                lower: None,
-                upper: Some(proof),
-                exact: None,
-                disequality: None,
-            });
-        } else if reflected.relation == Relation::Ne {
-            let proof = format!(
-                "omega::normalized_ne_value({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-                left.source,
-                right.source,
-                int(left.linear.constant),
-                int(right.linear.constant),
-                left.row_source,
-                right.row_source,
-                atoms_source,
-                left.proof,
-                right.proof,
-                reflected.evidence,
-            );
-            disequalities.push(InitialAssumption {
-                coeffs: linear.coeffs,
-                row_source,
-                interval: Interval::exact(upper),
-                lower: None,
-                upper: None,
-                exact: None,
-                disequality: Some(proof),
-            });
-        } else {
-            return Err("Omega reflected a non-canonical affine relation".into());
+        match constraint.relation {
+            Relation::Eq => {
+                assumptions.push(PreparedAssumption::Relation {
+                    constraint,
+                    coeffs: linear.coeffs,
+                    interval: Interval::exact(upper),
+                });
+            }
+            Relation::Le => {
+                assumptions.push(PreparedAssumption::Relation {
+                    constraint,
+                    coeffs: linear.coeffs,
+                    interval: Interval::upper(upper),
+                });
+            }
+            Relation::Ne => {
+                disequalities.push(PreparedAssumption::Relation {
+                    constraint,
+                    coeffs: linear.coeffs,
+                    interval: Interval::exact(upper),
+                });
+            }
+            _ => return Err("Omega reflected a non-canonical affine relation".into()),
         }
     }
     for (index, atom) in atoms.iter_with_ids() {
-        let Some(nat_source) = &atom.nat_source else {
+        if !atom.is_nat {
             continue;
-        };
-        let index = index.index();
-        let row_source = format!("omega::basis({index}, {atoms_source})");
-        facts.push(InitialAssumption {
-            coeffs: LinearExpr::atom(index).coeffs,
-            row_source: row_source.clone(),
+        }
+        let idx = index.index();
+        assumptions.push(PreparedAssumption::AtomNonneg {
+            index: idx,
+            nat_term: Rc::clone(&atom.term),
+            coeffs: LinearExpr::atom(idx).coeffs,
             interval: Interval::lower(0),
-            lower: Some(format!(
-                "omega::atom_nonnegative({}, {}, int::Int::zero_le_ofNat({}))",
-                index, atoms_source, nat_source,
-            )),
-            upper: None,
-            exact: None,
-            disequality: None,
         });
     }
-    let atom_labels = atoms
-        .iter()
-        .map(|atom| {
-            atom.nat_source
-                .clone()
-                .unwrap_or_else(|| atom.source.clone())
-        })
-        .collect();
-    let atom_sources = atoms.iter().map(|atom| atom.source.clone()).collect();
-    facts.extend(disequalities);
-    Ok((facts, atoms_source, atom_labels, Some(atom_sources), Some(atoms_literal)))
+    let atom_count = atoms.iter().len();
+    Ok(PreparedSystem {
+        assumptions,
+        disequalities,
+        atoms: Some(atoms),
+        explicit_atoms: None,
+        atom_count,
+    })
+}
+
+/// Materialize one [`PreparedAssumption`] as a text [`InitialAssumption`] (lazy CutSat / quotation fallback).
+fn materialize_assumption_source(
+    elab: &Elaborator,
+    cx: &Cx,
+    assumption: &PreparedAssumption,
+    atoms_source: &str,
+    atoms: Option<&AtomTable<ReflectedAtom>>,
+) -> Result<InitialAssumption, String> {
+    match assumption {
+        PreparedAssumption::Relation { constraint, .. } => {
+            let atoms = atoms.ok_or("Omega source fallback missing atom table")?;
+            let left = normalize_syntax(elab, cx, &constraint.lhs, atoms_source, atoms)?;
+            let right = normalize_syntax(elab, cx, &constraint.rhs, atoms_source, atoms)?;
+            let upper = right
+                .linear
+                .constant
+                .checked_sub(left.linear.constant)
+                .ok_or("Omega bound arithmetic overflowed")?;
+            let row_source = format!("omega::sub_coeffs({}, {})", left.row_source, right.row_source);
+            let evidence = constraint.evidence.to_source(elab, cx)?;
+            match constraint.relation {
+                Relation::Eq => {
+                    let equality = format!(
+                        "omega::normalized_eq_value({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+                        left.source, right.source,
+                        int(left.linear.constant), int(right.linear.constant),
+                        left.row_source, right.row_source,
+                        atoms_source, left.proof, right.proof, evidence,
+                    );
+                    Ok(InitialAssumption {
+                        row_source: row_source.clone(),
+                        lower: Some(format!(
+                            "omega::lower_of_eq({}, {}, {}, {})",
+                            row_source, atoms_source, int(upper), equality,
+                        )),
+                        upper: Some(format!(
+                            "omega::upper_of_eq({}, {}, {}, {})",
+                            row_source, atoms_source, int(upper), equality,
+                        )),
+                        exact: Some(equality),
+                        disequality: None,
+                    })
+                }
+                Relation::Le => {
+                    let proof = format!(
+                        "omega::normalized_le_upper({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+                        left.source, right.source,
+                        int(left.linear.constant), int(right.linear.constant),
+                        left.row_source, right.row_source,
+                        atoms_source, left.proof, right.proof, evidence,
+                    );
+                    Ok(InitialAssumption {
+                        row_source,
+                        lower: None,
+                        upper: Some(proof),
+                        exact: None,
+                        disequality: None,
+                    })
+                }
+                Relation::Ne => {
+                    let proof = format!(
+                        "omega::normalized_ne_value({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+                        left.source, right.source,
+                        int(left.linear.constant), int(right.linear.constant),
+                        left.row_source, right.row_source,
+                        atoms_source, left.proof, right.proof, evidence,
+                    );
+                    Ok(InitialAssumption {
+                        row_source,
+                        lower: None,
+                        upper: None,
+                        exact: None,
+                        disequality: Some(proof),
+                    })
+                }
+                _ => Err("Omega reflected a non-canonical affine relation".into()),
+            }
+        }
+        PreparedAssumption::AtomNonneg { index, nat_term, .. } => {
+            let nat_src = nat_term_source(elab, cx, nat_term)?;
+            Ok(InitialAssumption {
+                row_source: format!("omega::basis({index}, {atoms_source})"),
+                lower: Some(format!(
+                    "omega::atom_nonnegative({}, {}, int::Int::zero_le_ofNat({}))",
+                    index, atoms_source, nat_src,
+                )),
+                upper: None,
+                exact: None,
+                disequality: None,
+            })
+        }
+        PreparedAssumption::ExplicitDot { name, row_source, interval, .. } => {
+            Ok(InitialAssumption {
+                row_source: row_source.clone(),
+                lower: interval.lower.map(|_| name.clone()),
+                upper: interval.upper.map(|_| name.clone()),
+                exact: None,
+                disequality: None,
+            })
+        }
+    }
+}
+
+/// Materialize one [`PreparedAssumption`] directly into a kernel [`BoundTermProof`].
+fn materialize_assumption_term(
+    b: &mut crate::omega_term::OmegaTermBuilder<'_>,
+    assumption: &PreparedAssumption,
+    atoms_tm: &Rc<Term>,
+    atom_int_terms: &[Rc<Term>],
+) -> Result<BoundTermProof, String> {
+    match assumption {
+        PreparedAssumption::Relation { constraint, interval, .. } => {
+            let left = normalize_syntax_term(b, &constraint.lhs, atoms_tm, atom_int_terms)?;
+            let right = normalize_syntax_term(b, &constraint.rhs, atoms_tm, atom_int_terms)?;
+            let upper = right
+                .linear
+                .constant
+                .checked_sub(left.linear.constant)
+                .ok_or("Omega bound arithmetic overflowed")?;
+            let row = b.call("omega::sub_coeffs", &[Rc::clone(&left.row), Rc::clone(&right.row)])?;
+            let ev = constraint.evidence.to_term(b)?;
+            let lc = b.int_lit(left.linear.constant);
+            let rc = b.int_lit(right.linear.constant);
+            match constraint.relation {
+                Relation::Eq => {
+                    let equality = b.call(
+                        "omega::normalized_eq_value",
+                        &[
+                            left.term,
+                            right.term,
+                            lc,
+                            rc,
+                            left.row,
+                            right.row,
+                            Rc::clone(atoms_tm),
+                            left.proof,
+                            right.proof,
+                            ev,
+                        ],
+                    )?;
+                    let val_tm = b.int_lit(upper);
+                    let lower_tm = b.call(
+                        "omega::lower_of_eq",
+                        &[Rc::clone(&row), Rc::clone(atoms_tm), Rc::clone(&val_tm), Rc::clone(&equality)],
+                    )?;
+                    let upper_tm = b.call(
+                        "omega::upper_of_eq",
+                        &[Rc::clone(&row), Rc::clone(atoms_tm), val_tm, Rc::clone(&equality)],
+                    )?;
+                    Ok(BoundTermProof {
+                        row,
+                        interval: *interval,
+                        lower: Some(lower_tm),
+                        upper: Some(upper_tm),
+                        exact: Some(equality),
+                    })
+                }
+                Relation::Le => {
+                    let proof = b.call(
+                        "omega::normalized_le_upper",
+                        &[
+                            left.term,
+                            right.term,
+                            lc,
+                            rc,
+                            left.row,
+                            right.row,
+                            Rc::clone(atoms_tm),
+                            left.proof,
+                            right.proof,
+                            ev,
+                        ],
+                    )?;
+                    Ok(BoundTermProof {
+                        row,
+                        interval: *interval,
+                        lower: None,
+                        upper: Some(proof),
+                        exact: None,
+                    })
+                }
+                _ => Err("Omega assumption cannot be a disequality".into()),
+            }
+        }
+        PreparedAssumption::AtomNonneg { index, nat_term, interval, .. } => {
+            let idx_tm = b.nat_lit(*index as Z);
+            let row = b.call("omega::basis", &[Rc::clone(&idx_tm), Rc::clone(atoms_tm)])?;
+            let nonneg = b.call("int::Int::zero_le_ofNat", &[Rc::clone(nat_term)])?;
+            let proof = b.call(
+                "omega::atom_nonnegative",
+                &[idx_tm, Rc::clone(atoms_tm), nonneg],
+            )?;
+            Ok(BoundTermProof {
+                row,
+                interval: *interval,
+                lower: Some(proof),
+                upper: None,
+                exact: None,
+            })
+        }
+        PreparedAssumption::ExplicitDot { proof_term, row_term, interval, .. } => {
+            Ok(BoundTermProof {
+                row: Rc::clone(row_term),
+                interval: *interval,
+                lower: interval.lower.map(|_| Rc::clone(proof_term)),
+                upper: interval.upper.map(|_| Rc::clone(proof_term)),
+                exact: None,
+            })
+        }
+    }
 }
 
 pub(crate) fn int(value: Z) -> String {
@@ -4082,7 +4990,21 @@ fn parent<'a>(
 /// The first `≠` fact as a two-way split. `cutsat_read_equalities` skips
 /// equation disequalities: CutSat already had them (`Relation::Ne`).
 fn split_disequality(elab: &Elaborator, cx: &Cx, facts: &[LocalFact], cutsat_read_equalities: bool) -> Result<Option<Certificate>, String> {
-    for fact in facts {
+    // Prioritize disequalities that share at least one free variable with
+    // `__omega_negated_goal` (when present) before unrelated ones in scope.
+    let goal_vars = facts
+        .iter()
+        .find(|f| f.name == "__omega_negated_goal")
+        .map(|f| free_vars_of_type(&f.ty));
+    let mut order: Vec<usize> = (0..facts.len()).collect();
+    if let Some(gvars) = &goal_vars {
+        order.sort_by_key(|&i| {
+            let fvars = free_vars_of_type(&facts[i].ty);
+            if fvars.is_empty() || !fvars.is_disjoint(gvars) { 0u8 } else { 1u8 }
+        });
+    }
+    for idx in order {
+        let fact = &facts[idx];
         let name = &fact.name;
         let ty = &fact.ty;
         let Some(domain) = negated_domain(elab, cx, ty) else {
@@ -4094,6 +5016,40 @@ fn split_disequality(elab: &Elaborator, cx: &Cx, facts: &[LocalFact], cutsat_rea
             && (equality_args(elab, cx, &decoded).is_some() || nat_equality_args(elab, cx, &decoded).is_some())
         {
             continue;
+        }
+        if elab.emits_at_forms() {
+            if let Some((left, right)) = equality_args(elab, cx, &decoded)
+                && elab.key_of("omega::diseq_elim").is_some()
+                && elab.key_of("int::Int::Lt").is_some()
+            {
+                return Ok(Some(Certificate {
+                    atoms: None,
+                    guards: None,
+                    body: CertBody::DirectGoal(DirectGoalStep::IntDiseqElim {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(&fact.term),
+                    }),
+                    source: String::new(),
+                    report: wrapper_report("omega::diseq_elim", 1),
+                }));
+            }
+            if let Some((left, right)) = nat_equality_args(elab, cx, &decoded)
+                && elab.key_of("omega::nat_diseq_elim").is_some()
+                && elab.key_of("nat::Nat::Lt").is_some()
+            {
+                return Ok(Some(Certificate {
+                    atoms: None,
+                    guards: None,
+                    body: CertBody::DirectGoal(DirectGoalStep::NatDiseqElim {
+                        left: Rc::clone(left),
+                        right: Rc::clone(right),
+                        proof: Rc::clone(&fact.term),
+                    }),
+                    source: String::new(),
+                    report: wrapper_report("omega::nat_diseq_elim", 1),
+                }));
+            }
         }
         let try_spell = |r: Result<String, String>| -> Result<Option<String>, String> {
             match r {
@@ -4136,7 +5092,7 @@ fn split_disequality(elab: &Elaborator, cx: &Cx, facts: &[LocalFact], cutsat_rea
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: OmegaReport {
                 atoms: 0,
@@ -4180,7 +5136,21 @@ fn split_connective(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<O
     if split.len() >= CONNECTIVE_SPLITS {
         return Ok(None);
     }
-    for fact in facts {
+    // Prioritize connectives that share at least one free variable with
+    // `__omega_negated_goal` (when present) before unrelated ones in scope.
+    let goal_vars = facts
+        .iter()
+        .find(|f| f.name == "__omega_negated_goal")
+        .map(|f| free_vars_of_type(&f.ty));
+    let mut order: Vec<usize> = (0..facts.len()).collect();
+    if let Some(gvars) = &goal_vars {
+        order.sort_by_key(|&i| {
+            let fvars = free_vars_of_type(&facts[i].ty);
+            if fvars.is_empty() || !fvars.is_disjoint(gvars) { 0u8 } else { 1u8 }
+        });
+    }
+    for idx in order {
+        let fact = &facts[idx];
         let name = &fact.name;
         let ty = &fact.ty;
         let key = split_key(name);
@@ -4236,7 +5206,7 @@ fn split_connective(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<O
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: OmegaReport {
                 atoms: 0,
@@ -4311,6 +5281,59 @@ fn split_nat_subtraction(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Res
     if elab.key_of("omega::nat_sub_elim").is_none() {
         return Ok(None);
     }
+    let case_equations: Vec<_> = facts
+        .iter()
+        .filter(|f| f.name.starts_with(SUB_CASE) && f.name.ends_with("_eq"))
+        .collect();
+    if case_equations.len() >= SUB_SPLIT_LIMIT {
+        return Ok(None);
+    }
+    let k = case_equations.len();
+    if elab.emits_at_forms()
+        && elab.key_of("nat::Nat::Le").is_some()
+        && elab.key_of("nat::Nat::Lt").is_some()
+        && elab.key_of("nat::Nat::sub").is_some()
+        && elab.key_of("nat::Nat::add").is_some()
+    {
+        let term_subtractions = |fact: &LocalFact| {
+            let mut found = Vec::new();
+            if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
+                let mut terms = Vec::new();
+                nat_subtractions(elab, cx, left, &mut terms);
+                nat_subtractions(elab, cx, right, &mut terms);
+                for tm in terms {
+                    if let Some(args) = named_args(elab, &tm, "nat::Nat::sub")
+                        && args.len() == 2
+                    {
+                        found.push((Rc::clone(&tm), Rc::clone(args[0]), Rc::clone(args[1])));
+                    }
+                }
+            }
+            found
+        };
+        let settled: Vec<Rc<Term>> = case_equations
+            .iter()
+            .filter_map(|f| term_subtractions(f).into_iter().next())
+            .map(|(tm, _, _)| tm)
+            .collect();
+        for fact in facts.iter().rev() {
+            let Some((_, a, b)) = term_subtractions(fact)
+                .into_iter()
+                .rev()
+                .find(|(tm, _, _)| !settled.iter().any(|s| terms_same_atom(s, tm)))
+            else {
+                continue;
+            };
+            return Ok(Some(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::NatSubElim { k, a, b }),
+                source: String::new(),
+                report: wrapper_report("omega::nat_sub_elim", 1),
+            }));
+        }
+        return Ok(None);
+    }
     let spelled_subtractions = |fact: &LocalFact| {
         let mut found = Vec::new();
         if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
@@ -4328,19 +5351,11 @@ fn split_nat_subtraction(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Res
         }
         found
     };
-    let case_equations: Vec<_> = facts
-        .iter()
-        .filter(|f| f.name.starts_with(SUB_CASE) && f.name.ends_with("_eq"))
-        .collect();
-    if case_equations.len() >= SUB_SPLIT_LIMIT {
-        return Ok(None);
-    }
     let settled: std::collections::HashSet<String> = case_equations
         .iter()
         .filter_map(|f| spelled_subtractions(f).into_iter().next())
         .map(|(source, _, _)| source)
         .collect();
-    let k = case_equations.len();
     for fact in facts.iter().rev() {
         // Split the innermost unsettled subtraction first so nested chains like
         // `(a - 1) - b` close dead branches immediately without re-splitting
@@ -4358,7 +5373,7 @@ fn split_nat_subtraction(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Res
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("omega::nat_sub_elim", 1),
         }));
@@ -4446,7 +5461,7 @@ fn split_int_to_nat(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<O
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("omega::int_to_nat_elim", 1),
         }));
@@ -4555,7 +5570,7 @@ fn split_max_min(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Opti
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report(lemma, 1),
         }));
@@ -4647,7 +5662,7 @@ fn split_nat_division(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result
         return Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report(LEMMA, 1),
         }));
@@ -5008,7 +6023,7 @@ fn split_bool_guards(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<
     Ok(Some(Certificate {
         atoms: None,
         guards: Some(GuardRound { aliases, settles }),
-        expr: parse_generated_expr(&source)?,
+        body: CertBody::Expr(parse_generated_expr(&source)?),
         source,
         report,
     }))
@@ -5026,53 +6041,50 @@ enum CutAnswer {
 }
 
 /// CutSat over the facts Omega reflected, when Omega's real shadow left
-/// them satisfiable: each fact's bounds become `p <= 0` rows, and each `≠`
-/// fact a `p ≠ 0` row, whose proofs are the reflection's own; a
-/// contradiction comes back as CutSat's certificate (`cutsat_cert`).
+/// them satisfiable: runs purely numerically first, and renders source proofs
+/// only for assumptions referenced by a contradiction.
 fn reconstruct_cutsat(
-    reflected: &[InitialAssumption],
+    elab: &Elaborator,
+    cx: &Cx,
+    system: &PreparedSystem,
     atoms_source: &str,
-    atom_count: usize,
 ) -> Result<CutAnswer, String> {
+    enum CutSlot {
+        Upper(usize),
+        Lower(usize, Z),
+        Diseq(usize),
+    }
     let mut problem = CutProblem::new();
-    let mut proofs = Vec::new();
-    for fact in reflected {
+    let mut slots: Vec<CutSlot> = Vec::new();
+    for (idx, fact) in system.assumptions.iter().enumerate() {
         let row = Affine {
             constant: 0,
-            coeffs: AffineCoeffs::new(fact.coeffs.as_slice().to_vec()),
+            coeffs: AffineCoeffs::new(fact.coeffs().as_slice().to_vec()),
         };
-        if let Some(proof) = &fact.disequality {
-            let value = fact.interval.upper.ok_or("CutSat: a reflected disequality has no value")?;
+        let iv = fact.interval();
+        if let Some(upper) = iv.upper {
             problem
-                .assume_ne(row.checked_sub(&Affine::constant(value)).map_err(|f| f.to_string())?, proofs.len())
+                .assume_le(row.checked_sub(&Affine::constant(upper)).map_err(|f| f.to_string())?, slots.len())
                 .map_err(|failure| failure.to_string())?;
-            proofs.push(proof.clone());
-            continue;
+            slots.push(CutSlot::Upper(idx));
         }
-        if let Some(upper) = fact.interval.upper {
-            let proof = fact
-                .upper
-                .clone()
-                .ok_or("CutSat: a reflected upper bound has no proof")?;
+        if let Some(lower) = iv.lower {
             problem
-                .assume_le(row.checked_sub(&Affine::constant(upper)).map_err(|f| f.to_string())?, proofs.len())
+                .assume_le(Affine::constant(lower).checked_sub(&row).map_err(|f| f.to_string())?, slots.len())
                 .map_err(|failure| failure.to_string())?;
-            proofs.push(proof);
+            slots.push(CutSlot::Lower(idx, lower));
         }
-        if let Some(lower) = fact.interval.lower {
-            let proof = fact
-                .lower
-                .as_ref()
-                .ok_or("CutSat: a reflected lower bound has no proof")?;
-            problem
-                .assume_le(Affine::constant(lower).checked_sub(&row).map_err(|f| f.to_string())?, proofs.len())
-                .map_err(|failure| failure.to_string())?;
-            proofs.push(format!(
-                "omega::lower_to_negated_upper({}, {atoms_source}, {}, {proof})",
-                fact.row_source,
-                int(lower),
-            ));
-        }
+    }
+    for (idx, fact) in system.disequalities.iter().enumerate() {
+        let row = Affine {
+            constant: 0,
+            coeffs: AffineCoeffs::new(fact.coeffs().as_slice().to_vec()),
+        };
+        let value = fact.interval().upper.ok_or("CutSat: a reflected disequality has no value")?;
+        problem
+            .assume_ne(row.checked_sub(&Affine::constant(value)).map_err(|f| f.to_string())?, slots.len())
+            .map_err(|failure| failure.to_string())?;
+        slots.push(CutSlot::Diseq(idx));
     }
     let (problem, outcome) = timed(
         |p| &mut p.cutsat_search_ns,
@@ -5086,7 +6098,77 @@ fn reconstruct_cutsat(
         CutOutcome::ResourceLimit { .. } => return Ok(CutAnswer::Unknown),
     };
     let render_started = std::time::Instant::now();
-    let source = crate::cutsat_cert::certificate(problem.derivations(), root, &reachable, &proofs, atom_count, atoms_source)?;
+    // Only materialize source proofs for assumptions actually cited by the contradiction.
+    let mut needed = vec![false; slots.len()];
+    for &id in &reachable {
+        match problem.derivations().nodes()[id] {
+            crate::cutsat::Derivation::Assumption { index, .. }
+            | crate::cutsat::Derivation::DiseqAssumption { index }
+            | crate::cutsat::Derivation::DvdAssumption { index } => {
+                if let Some(flag) = needed.get_mut(index) {
+                    *flag = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut cached_assumptions: Vec<Option<InitialAssumption>> = vec![None; system.assumptions.len()];
+    let mut proofs = vec![String::new(); slots.len()];
+    for (slot_idx, slot) in slots.iter().enumerate() {
+        if !needed[slot_idx] {
+            continue;
+        }
+        proofs[slot_idx] = match *slot {
+            CutSlot::Upper(i) => {
+                if cached_assumptions[i].is_none() {
+                    cached_assumptions[i] = Some(materialize_assumption_source(
+                        elab,
+                        cx,
+                        &system.assumptions[i],
+                        atoms_source,
+                        system.atoms.as_ref(),
+                    )?);
+                }
+                cached_assumptions[i]
+                    .as_ref()
+                    .and_then(|a| a.upper.clone())
+                    .ok_or("CutSat: a reflected upper bound has no proof")?
+            }
+            CutSlot::Lower(i, lower) => {
+                if cached_assumptions[i].is_none() {
+                    cached_assumptions[i] = Some(materialize_assumption_source(
+                        elab,
+                        cx,
+                        &system.assumptions[i],
+                        atoms_source,
+                        system.atoms.as_ref(),
+                    )?);
+                }
+                let a = cached_assumptions[i].as_ref().unwrap();
+                let proof = a
+                    .lower
+                    .as_ref()
+                    .ok_or("CutSat: a reflected lower bound has no proof")?;
+                format!(
+                    "omega::lower_to_negated_upper({}, {atoms_source}, {}, {proof})",
+                    a.row_source,
+                    int(lower),
+                )
+            }
+            CutSlot::Diseq(i) => {
+                let a = materialize_assumption_source(
+                    elab,
+                    cx,
+                    &system.disequalities[i],
+                    atoms_source,
+                    system.atoms.as_ref(),
+                )?;
+                a.disequality
+                    .ok_or("CutSat: a reflected disequality has no proof")?
+            }
+        };
+    }
+    let source = crate::cutsat_cert::certificate(problem.derivations(), root, &reachable, &proofs, system.atom_count, atoms_source)?;
     let render_ns = render_started.elapsed().as_nanos() as u64;
     crate::stats::add(crate::stats::Timer::OmegaRender, render_ns);
     add_phase(|p| &mut p.render_ns, render_ns);
@@ -5241,7 +6323,7 @@ fn goal_connective_step(elab: &Elaborator, cx: &Cx, expected: &Type) -> Result<O
         Ok(Some(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report(lemma, splits),
         }))
@@ -5344,7 +6426,7 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("logic::And", 0),
         });
@@ -5360,7 +6442,7 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("int::Int::le_antisym", 0),
         });
@@ -5373,7 +6455,7 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("nat::Nat::le_antisym", 0),
         });
@@ -5381,12 +6463,12 @@ pub(crate) fn reconstruct(
     if let Some((left_tm, right_tm)) =
         equality_args(elab, cx, expected).or_else(|| equality_args(elab, cx, &decoded_expected))
     {
-        let left = int_term_source(elab, cx, left_tm)?;
-        let right = int_term_source(elab, cx, right_tm)?;
         if (has_split_op(elab, left_tm) || has_split_op(elab, right_tm))
             && elab.key_of("logic::or_resolve").is_some()
             && elab.key_of("omega::int_eq_em").is_some()
         {
+            let left = int_term_source(elab, cx, left_tm)?;
+            let right = int_term_source(elab, cx, right_tm)?;
             let source = format!(
                 "logic::or_resolve(omega::int_eq_em({}, {}), __omega_negated_goal ⊢ omega)",
                 left, right,
@@ -5394,19 +6476,30 @@ pub(crate) fn reconstruct(
             return Ok(Certificate {
                 atoms: None,
                 guards: None,
-                expr: parse_generated_expr(&source)?,
+                body: CertBody::Expr(parse_generated_expr(&source)?),
                 source,
                 report: wrapper_report("omega::int_eq_em", 0),
             });
         }
-        // Antisymmetry keeps equality goal closure inside the already
-        // certified inequality frontend. Each recursive invocation builds and
-        // kernel-checks its own contradiction under the opposite strict bound.
+        if elab.emits_at_forms() && elab.key_of("int::Int::le_antisym").is_some() && elab.key_of("int::Int::Le").is_some() {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::IntEq {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("int::Int::le_antisym", 0),
+            });
+        }
+        let left = int_term_source(elab, cx, left_tm)?;
+        let right = int_term_source(elab, cx, right_tm)?;
         let source = format!("int::Int::le_antisym({}, {}, omega, omega)", left, right);
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("int::Int::le_antisym", 0),
         });
@@ -5414,12 +6507,12 @@ pub(crate) fn reconstruct(
     if let Some((left_tm, right_tm)) = nat_equality_args(elab, cx, expected)
         .or_else(|| nat_equality_args(elab, cx, &decoded_expected))
     {
-        let left = nat_term_source(elab, cx, left_tm)?;
-        let right = nat_term_source(elab, cx, right_tm)?;
         if (has_split_op(elab, left_tm) || has_split_op(elab, right_tm))
             && elab.key_of("logic::or_resolve").is_some()
             && elab.key_of("omega::nat_eq_em").is_some()
         {
+            let left = nat_term_source(elab, cx, left_tm)?;
+            let right = nat_term_source(elab, cx, right_tm)?;
             let source = format!(
                 "logic::or_resolve(omega::nat_eq_em({}, {}), __omega_negated_goal ⊢ omega)",
                 left, right,
@@ -5427,23 +6520,49 @@ pub(crate) fn reconstruct(
             return Ok(Certificate {
                 atoms: None,
                 guards: None,
-                expr: parse_generated_expr(&source)?,
+                body: CertBody::Expr(parse_generated_expr(&source)?),
                 source,
                 report: wrapper_report("omega::nat_eq_em", 0),
             });
         }
+        if elab.emits_at_forms() && elab.key_of("nat::Nat::le_antisym").is_some() && elab.key_of("nat::Nat::Le").is_some() {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::NatEq {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("nat::Nat::le_antisym", 0),
+            });
+        }
+        let left = nat_term_source(elab, cx, left_tm)?;
+        let right = nat_term_source(elab, cx, right_tm)?;
         let source = format!("nat::Nat::le_antisym({}, {}, omega, omega)", left, right);
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("nat::Nat::le_antisym", 0),
         });
     }
-    if let Some((left, right)) = strict_relation_args(elab, expected) {
-        let left = int_term_source(elab, cx, left)?;
-        let right = int_term_source(elab, cx, right)?;
+    if let Some((left_tm, right_tm)) = strict_relation_args(elab, expected) {
+        if elab.emits_at_forms() && elab.key_of("int::Int::lt_of_not_le").is_some() && elab.key_of("int::Int::Le").is_some() {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::IntLt {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("int::Int::lt_of_not_le", 0),
+            });
+        }
+        let left = int_term_source(elab, cx, left_tm)?;
+        let right = int_term_source(elab, cx, right_tm)?;
         let source = format!(
             "int::Int::lt_of_not_le({}, {}, (__omega_negated_goal: int::Int::Le({}, {})) ⊢ omega)",
             left, right, right, left,
@@ -5451,18 +6570,31 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("int::Int::lt_of_not_le", 0),
         });
     }
-    if let Some((left, right)) = relation_args(elab, expected) {
-        let left = int_term_source(elab, cx, left)?;
-        let right = int_term_source(elab, cx, right)?;
-        // `right < left` is definitionally `right + 1 <= left`. Writing the
-        // latter lets the recursive `omega` invocation use the same affine
-        // `Le` frontend as ordinary hypotheses. Spelled qualified, as the
-        // `lt` case above: a module need not import `int` for its operators.
+    if let Some((left_tm, right_tm)) = relation_args(elab, expected) {
+        if elab.emits_at_forms()
+            && elab.key_of("int::Int::le_of_not_lt").is_some()
+            && elab.key_of("int::Int::Le").is_some()
+            && elab.key_of("int::Int::add").is_some()
+            && crate::omega_term::OmegaTemplates::get(elab).is_some()
+        {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::IntLe {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("int::Int::le_of_not_lt", 0),
+            });
+        }
+        let left = int_term_source(elab, cx, left_tm)?;
+        let right = int_term_source(elab, cx, right_tm)?;
         let source = format!(
             "int::Int::le_of_not_lt({}, {}, (__omega_negated_goal: int::Int::Le(int::Int::add({}, int::OfNat(1)), {})) ⊢ omega)",
             right, left, right, left,
@@ -5470,14 +6602,29 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("int::Int::le_of_not_lt", 0),
         });
     }
-    if let Some((left, right)) = nat_strict_relation_args(elab, expected) {
-        let left = nat_term_source(elab, cx, left)?;
-        let right = nat_term_source(elab, cx, right)?;
+    if let Some((left_tm, right_tm)) = nat_strict_relation_args(elab, expected) {
+        if elab.emits_at_forms()
+            && elab.key_of("omega::nat_lt_of_not_not_lt").is_some()
+            && elab.key_of("nat::Nat::Lt").is_some()
+        {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::NatLt {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("omega::nat_lt_of_not_not_lt", 0),
+            });
+        }
+        let left = nat_term_source(elab, cx, left_tm)?;
+        let right = nat_term_source(elab, cx, right_tm)?;
         let source = format!(
             "omega::nat_lt_of_not_not_lt({}, {}, (__omega_negated_goal: logic::Not(nat::Nat::Lt({}, {}))) ⊢ omega)",
             left, right, left, right,
@@ -5485,14 +6632,29 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("omega::nat_lt_of_not_not_lt", 0),
         });
     }
-    if let Some((left, right)) = nat_relation_args(elab, expected) {
-        let left = nat_term_source(elab, cx, left)?;
-        let right = nat_term_source(elab, cx, right)?;
+    if let Some((left_tm, right_tm)) = nat_relation_args(elab, expected) {
+        if elab.emits_at_forms()
+            && elab.key_of("omega::nat_le_of_not_not_le").is_some()
+            && elab.key_of("nat::Nat::Le").is_some()
+        {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::NatLe {
+                    left: Rc::clone(left_tm),
+                    right: Rc::clone(right_tm),
+                }),
+                source: String::new(),
+                report: wrapper_report("omega::nat_le_of_not_not_le", 0),
+            });
+        }
+        let left = nat_term_source(elab, cx, left_tm)?;
+        let right = nat_term_source(elab, cx, right_tm)?;
         let source = format!(
             "omega::nat_le_of_not_not_le({}, {}, (__omega_negated_goal: logic::Not(nat::Nat::Le({}, {}))) ⊢ omega)",
             left, right, left, right,
@@ -5500,7 +6662,7 @@ pub(crate) fn reconstruct(
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("omega::nat_le_of_not_not_le", 0),
         });
@@ -5510,11 +6672,20 @@ pub(crate) fn reconstruct(
     if let Some(domain) = negated_domain(elab, cx, expected)
         && (reads_as_relation(elab, cx, &domain) || is_true_arg(elab, &domain).is_some())
     {
+        if elab.emits_at_forms() {
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                body: CertBody::DirectGoal(DirectGoalStep::Negated { dom: domain }),
+                source: String::new(),
+                report: wrapper_report("λ", 0),
+            });
+        }
         let source = "λ __omega_assumed => omega".to_string();
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
+            body: CertBody::Expr(parse_generated_expr(&source)?),
             source,
             report: wrapper_report("λ", 0),
         });
@@ -5530,12 +6701,11 @@ pub(crate) fn reconstruct(
     let expected_is_unit = matches!(expected, Type::Unit { .. })
         || matches!(expected, Type::El { tm, .. } if matches!(&**tm, Term::TmUnit { .. }));
     if expected_is_unit || (!expected_is_empty && elab.display_type(cx, expected) == "True") {
-        let source = "trivial".to_string();
         return Ok(Certificate {
             atoms: None,
             guards: None,
-            expr: parse_generated_expr(&source)?,
-            source,
+            body: CertBody::DirectGoal(DirectGoalStep::Trivial),
+            source: String::new(),
             report: wrapper_report("trivial", 0),
         });
     }
@@ -5553,7 +6723,7 @@ pub(crate) fn reconstruct(
                     return Ok(Certificate {
                         atoms: None,
                         guards: None,
-                        expr: parse_generated_expr(&source)?,
+                        body: CertBody::Expr(parse_generated_expr(&source)?),
                         source,
                         report: wrapper_report("trivial", 0),
                     });
@@ -5580,7 +6750,7 @@ pub(crate) fn reconstruct(
             return Ok(Certificate {
                 atoms: None,
                 guards: None,
-                expr: parse_generated_expr(&source)?,
+                body: CertBody::Expr(parse_generated_expr(&source)?),
                 source,
                 report: wrapper_report("omega::guard_goal", 0),
             });
@@ -5595,12 +6765,33 @@ pub(crate) fn reconstruct(
     let all_facts = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
         local_fact_entries_with(elab, cx, false)
     });
+    let flags = (allow_disequality_split, allow_connective_split, allow_cutsat);
+    // Never fire disequality/connective splits during partial relevance layers:
+    // splitting an unrelated `Or` / `¬(A ∧ B)` before widening to all facts
+    // explodes the proof tree and wastes whole solver rounds.
+    let layer_flags = (false, false, allow_cutsat);
+    for pre_keep in syntactic_pre_layers(elab, &all_facts) {
+        let Ok(Some(pre_collected)) = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
+            collect_ordinary(elab, cx, &all_facts, Some(&pre_keep))
+        }) else {
+            continue;
+        };
+        let Ok(pre_system) = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
+            prepare_collected(pre_collected)
+        }) else {
+            continue;
+        };
+        match refute_prepared(elab, cx, &all_facts, layer_flags, pre_system, false) {
+            Ok(certificate) => return Ok(certificate),
+            Err(e) if e == crate::omega_term::OMEGA_ATOMS_RESTART => return Err(e),
+            Err(_) => {}
+        }
+    }
     let ordinary = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
         collect_ordinary(elab, cx, &all_facts, None)
     })?;
     let skipped = ordinary.as_ref().map(|all| all.skipped.clone()).unwrap_or_default();
-    let flags = (allow_disequality_split, allow_connective_split, allow_cutsat);
-    let reflection = if let Some(all) = ordinary {
+    let system = if let Some(all) = ordinary {
         // The facts nearest the goal first, widening; every fact only if no
         // layer refutes it (see `relevant_layers`). Only the last attempt
         // records a failure: it is the one that answers.
@@ -5611,23 +6802,20 @@ pub(crate) fn reconstruct(
             else {
                 continue;
             };
-            let reflection = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
-                reflect_collected(relevant)
+            let sub_system = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
+                prepare_collected(relevant)
             })?;
-            if let Ok(certificate) = refute(elab, cx, &all_facts, flags, reflection, false) {
-                return Ok(certificate);
+            match refute_prepared(elab, cx, &all_facts, layer_flags, sub_system, false) {
+                Ok(certificate) => return Ok(certificate),
+                Err(e) if e == crate::omega_term::OMEGA_ATOMS_RESTART => return Err(e),
+                Err(_) => {}
             }
         }
-        timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || reflect_collected(all))?
+        timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || prepare_collected(all))?
     } else {
             let mut explicit = Vec::new();
             for fact in &all_facts {
-                // A hypothesis this renderer cannot spell is one Omega cannot
-                // use, not a reason to abandon the goal: skip it and reflect
-                // the rest (issues/omega-renders-member-by-base-name.md). The
-                // context of a generated body holds entries with no surface
-                // form at all — a `decreases` group's ih is one.
-                if let Ok(Some(fact)) = reflect_assumption(elab, cx, &fact.name, &fact.ty) {
+                if let Ok(Some(fact)) = reflect_assumption(elab, cx, fact) {
                     explicit.push(fact);
                 }
             }
@@ -5655,24 +6843,36 @@ pub(crate) fn reconstruct(
                     "Omega's explicit certificate frontend requires one shared atom row".into(),
                 );
             }
-            let atoms_source = first.atoms_source.clone();
-            let facts: Vec<_> = explicit
+            let explicit_atoms = (Rc::clone(&first.atoms), first.atoms_source.clone());
+            let atom_count = explicit
+                .iter()
+                .map(|fact| fact.coeffs.as_slice().len())
+                .max()
+                .unwrap_or(0);
+            let assumptions = explicit
                 .into_iter()
-                .map(|fact| InitialAssumption {
-                    coeffs: fact.coeffs,
+                .map(|fact| PreparedAssumption::ExplicitDot {
+                    name: fact.name,
+                    proof_term: fact.term,
+                    row_term: fact.coeffs_term,
                     row_source: fact.coeffs_source,
+                    coeffs: fact.coeffs,
                     interval: fact.interval,
-                    lower: fact.interval.lower.map(|_| fact.name.clone()),
-                    upper: fact.interval.upper.map(|_| fact.name),
-                    exact: None,
-                    disequality: None,
                 })
                 .collect();
-            let atom_count = reflected_atom_count(&facts);
-            (facts, atoms_source, indexed_atom_labels(atom_count), None, None)
+            PreparedSystem {
+                assumptions,
+                disequalities: Vec::new(),
+                atoms: None,
+                explicit_atoms: Some(explicit_atoms),
+                atom_count,
+            }
         };
     let stops = take_stopped();
-    refute(elab, cx, &all_facts, flags, reflection, true).map_err(|error| {
+    refute_prepared(elab, cx, &all_facts, flags, system, true).map_err(|error| {
+        if error == crate::omega_term::OMEGA_ATOMS_RESTART {
+            return error;
+        }
         let error = if skipped.is_empty() { error } else {
             format!("{error}; skipped unspellable facts [{}]", skipped.join(", "))
         };
@@ -5682,39 +6882,872 @@ pub(crate) fn reconstruct(
     })
 }
 
-/// Omega's search and certificate over one reflection, with the splits it
-/// falls back to. `record_failure` is off for an attempt that has a retry
-/// behind it.
-fn refute(
-    elab: &Elaborator,
-    cx: &Cx,
-    all_facts: &[LocalFact],
-    flags: (bool, bool, bool),
-    (reflected, atoms_source, atom_labels, cut_atom_sources, atoms_literal): Reflection,
-    record_failure: bool,
-) -> Result<Certificate, String> {
-    let mut certificate =
-        refute_spelled(elab, cx, all_facts, flags, (reflected, atoms_source, atom_labels, cut_atom_sources), record_failure)?;
-    if certificate.source.contains(ATOMS) {
-        certificate.atoms = atoms_literal;
-    }
-    Ok(certificate)
+fn parent_term<'a>(
+    proofs: &'a [Option<BoundTermProof>],
+    id: DerivationId,
+) -> Result<&'a BoundTermProof, String> {
+    proofs
+        .get(id)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| format!("Omega derivation {id} was referenced before reconstruction"))
 }
 
-fn refute_spelled(
+/// Emit a direct kernel [`Term`] certificate for an Omega contradiction without
+/// text rendering, reparsing, or surface re-elaboration.
+fn emit_direct_term(
+    elab: &Elaborator,
+    cx: &Cx,
+    system: &PreparedSystem,
+    problem: &Problem,
+    derivation: DerivationId,
+    reachable_derivations: &[DerivationId],
+    stats: crate::omega::Stats,
+) -> Result<Option<Certificate>, String> {
+    let Some(mut b) = crate::omega_term::OmegaTermBuilder::new(elab) else {
+        return Ok(None);
+    };
+    let render_started = std::time::Instant::now();
+    let (atoms_tm, atom_int_terms) = if let Some(atoms) = &system.atoms {
+        let int_terms: Vec<Rc<Term>> = atoms
+            .iter()
+            .map(|a| {
+                if a.is_nat {
+                    b.of_nat(&a.term)
+                } else {
+                    Rc::clone(&a.term)
+                }
+            })
+            .collect();
+        let list_tm = b.int_list(&int_terms);
+        let slot_tm = b.allocate_atoms_slot(cx, list_tm)?;
+        (slot_tm, int_terms)
+    } else if let Some((atoms_tm, _)) = &system.explicit_atoms {
+        (Rc::clone(atoms_tm), Vec::new())
+    } else {
+        return Ok(None);
+    };
+
+    let atom_count = system.atom_count;
+    let mut proofs: Vec<Option<BoundTermProof>> = vec![None; problem.dag.nodes().len()];
+    for &id in reachable_derivations {
+        let raw_fact = problem.replay(id).map_err(|failure| failure.to_string())?;
+        let fact = problem
+            .project_fact(&raw_fact)
+            .map_err(|failure| failure.to_string())?;
+        let mut proof = match problem.dag.nodes()[id] {
+            Derivation::Assumption { index } => {
+                let assumption = system
+                    .assumptions
+                    .get(index)
+                    .ok_or_else(|| format!("Omega assumption {index} was not reflected"))?;
+                materialize_assumption_term(&mut b, assumption, &atoms_tm, &atom_int_terms)?
+            }
+            Derivation::Positivize { parent: source } => {
+                let src = parent_term(&proofs, source)?;
+                let src_row = Rc::clone(&src.row);
+                let src_iv = src.interval;
+                let src_lower = src.lower.clone();
+                let src_upper = src.upper.clone();
+                let neg1 = b.int_lit(-1);
+                let row = b.call("omega::scale", &[neg1, Rc::clone(&src_row)])?;
+                let (lower, upper) = match (src_iv.lower, src_iv.upper) {
+                    (None, Some(bound)) => {
+                        let b_tm = b.int_lit(bound);
+                        let u = src_upper.ok_or("Omega positivization lost its upper proof")?;
+                        let l = b.call(
+                            "omega::upper_to_negated_lower",
+                            &[src_row, Rc::clone(&atoms_tm), b_tm, u],
+                        )?;
+                        (Some(l), None)
+                    }
+                    (Some(bound), None) => {
+                        let b_tm = b.int_lit(bound);
+                        let l = src_lower.ok_or("Omega positivization lost its lower proof")?;
+                        let u = b.call(
+                            "omega::lower_to_negated_upper",
+                            &[src_row, Rc::clone(&atoms_tm), b_tm, l],
+                        )?;
+                        (None, Some(u))
+                    }
+                    (Some(lo), Some(hi)) => {
+                        let hi_tm = b.int_lit(hi);
+                        let lo_tm = b.int_lit(lo);
+                        let u_p = src_upper.ok_or("Omega positivization lost its upper proof")?;
+                        let l_p = src_lower.ok_or("Omega positivization lost its lower proof")?;
+                        let new_l = b.call(
+                            "omega::upper_to_negated_lower",
+                            &[Rc::clone(&src_row), Rc::clone(&atoms_tm), hi_tm, u_p],
+                        )?;
+                        let new_u = b.call(
+                            "omega::lower_to_negated_upper",
+                            &[src_row, Rc::clone(&atoms_tm), lo_tm, l_p],
+                        )?;
+                        (Some(new_l), Some(new_u))
+                    }
+                    (None, None) => return Err("Omega cannot positivize an unbounded row".into()),
+                };
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower,
+                    upper,
+                    exact: None,
+                }
+            }
+            Derivation::DivideGcd {
+                parent: source,
+                divisor,
+            } => {
+                let src = parent_term(&proofs, source)?;
+                let src_row = Rc::clone(&src.row);
+                let src_iv = src.interval;
+                let src_lower = src.lower.clone();
+                let src_upper = src.upper.clone();
+                let row = b.coeffs_list(&fact.coeffs, atom_count);
+                let div_nat = b.nat_lit(divisor);
+                let div_int = b.int_lit(divisor);
+                let nonneg = b.call("int::Int::zero_le_ofNat", &[div_nat])?;
+                let decomp = b.list_refl(&src_row);
+                let lower = match (src_iv.lower, fact.interval.lower) {
+                    (Some(original), Some(rounded)) => {
+                        let before = rounded
+                            .checked_sub(1)
+                            .ok_or("Omega GCD lower predecessor overflowed")?;
+                        let threshold = divisor
+                            .checked_mul(before)
+                            .ok_or("Omega GCD lower threshold overflowed")?;
+                        let orig_tm = b.int_lit(original);
+                        let rnd_tm = b.int_lit(rounded);
+                        let thr_pf = b.literal_lt_proof(threshold, original)?;
+                        let bound = src_lower.ok_or("Omega GCD division lost its lower proof")?;
+                        Some(b.call(
+                            "omega::divide_lower",
+                            &[
+                                Rc::clone(&src_row),
+                                Rc::clone(&row),
+                                Rc::clone(&atoms_tm),
+                                Rc::clone(&div_int),
+                                orig_tm,
+                                rnd_tm,
+                                Rc::clone(&decomp),
+                                Rc::clone(&nonneg),
+                                thr_pf,
+                                bound,
+                            ],
+                        )?)
+                    }
+                    (None, None) => None,
+                    _ => return Err("Omega GCD division changed lower-bound presence".into()),
+                };
+                let upper = match (src_iv.upper, fact.interval.upper) {
+                    (Some(original), Some(rounded)) => {
+                        let after = rounded
+                            .checked_add(1)
+                            .ok_or("Omega GCD upper successor overflowed")?;
+                        let threshold = divisor
+                            .checked_mul(after)
+                            .ok_or("Omega GCD upper threshold overflowed")?;
+                        let orig_tm = b.int_lit(original);
+                        let rnd_tm = b.int_lit(rounded);
+                        let thr_pf = b.literal_lt_proof(original, threshold)?;
+                        let bound = src_upper.ok_or("Omega GCD division lost its upper proof")?;
+                        Some(b.call(
+                            "omega::divide_upper",
+                            &[
+                                src_row,
+                                Rc::clone(&row),
+                                Rc::clone(&atoms_tm),
+                                div_int,
+                                orig_tm,
+                                rnd_tm,
+                                decomp,
+                                nonneg,
+                                thr_pf,
+                                bound,
+                            ],
+                        )?)
+                    }
+                    (None, None) => None,
+                    _ => return Err("Omega GCD division changed upper-bound presence".into()),
+                };
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower,
+                    upper,
+                    exact: None,
+                }
+            }
+            Derivation::Balanced { parent: source, .. } => {
+                let source_proof = parent_term(&proofs, source)?;
+                let source_fact = problem
+                    .replay(source)
+                    .and_then(|fact| problem.project_fact(&fact))
+                    .map_err(|failure| failure.to_string())?;
+                if source_fact.coeffs != fact.coeffs || source_fact.interval != fact.interval {
+                    return Err(format!(
+                        "Omega balanced projection did not erase to its parent: {:?} {:?} versus {:?} {:?}",
+                        source_fact.coeffs, source_fact.interval, fact.coeffs, fact.interval,
+                    ));
+                }
+                source_proof.clone()
+            }
+            Derivation::Intersect { left, right } => {
+                let l = parent_term(&proofs, left)?;
+                let r = parent_term(&proofs, right)?;
+                let lower = match fact.interval.lower {
+                    Some(bound) if l.interval.lower == Some(bound) => l.lower.clone(),
+                    Some(bound) if r.interval.lower == Some(bound) => r.lower.clone(),
+                    Some(bound) => return Err(format!("Omega could not source lower bound {bound}")),
+                    None => None,
+                };
+                let upper = match fact.interval.upper {
+                    Some(bound) if l.interval.upper == Some(bound) => l.upper.clone(),
+                    Some(bound) if r.interval.upper == Some(bound) => r.upper.clone(),
+                    Some(bound) => return Err(format!("Omega could not source upper bound {bound}")),
+                    None => None,
+                };
+                BoundTermProof {
+                    row: Rc::clone(&l.row),
+                    interval: fact.interval,
+                    lower,
+                    upper,
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if fact.interval.is_exact() => {
+                let l = parent_term(&proofs, left)?;
+                let r = parent_term(&proofs, right)?;
+                let l_row = Rc::clone(&l.row);
+                let r_row = Rc::clone(&r.row);
+                let left_value = l
+                    .interval
+                    .lower
+                    .filter(|v| l.interval.upper == Some(*v))
+                    .ok_or("Omega exact combination has a non-exact left parent")?;
+                let right_value = r
+                    .interval
+                    .lower
+                    .filter(|v| r.interval.upper == Some(*v))
+                    .ok_or("Omega exact combination has a non-exact right parent")?;
+                let value = fact
+                    .interval
+                    .lower
+                    .ok_or("Omega exact combination lost its value")?;
+                let left_eq = l
+                    .exact
+                    .clone()
+                    .ok_or("Omega exact combination lost its left equality proof")?;
+                let right_eq = r
+                    .exact
+                    .clone()
+                    .ok_or("Omega exact combination lost its right equality proof")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let row = b.call(
+                    "omega::combo",
+                    &[Rc::clone(&ls_tm), Rc::clone(&l_row), Rc::clone(&rs_tm), Rc::clone(&r_row)],
+                )?;
+                let lv_tm = b.int_lit(left_value);
+                let rv_tm = b.int_lit(right_value);
+                let exact_tm = b.call(
+                    "omega::exact_combo",
+                    &[ls_tm, rs_tm, l_row, r_row, Rc::clone(&atoms_tm), lv_tm, rv_tm, left_eq, right_eq],
+                )?;
+                let val_tm = b.int_lit(value);
+                let lower_tm = b.call(
+                    "omega::lower_of_eq",
+                    &[Rc::clone(&row), Rc::clone(&atoms_tm), Rc::clone(&val_tm), Rc::clone(&exact_tm)],
+                )?;
+                let upper_tm = b.call(
+                    "omega::upper_of_eq",
+                    &[Rc::clone(&row), Rc::clone(&atoms_tm), val_tm, Rc::clone(&exact_tm)],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: Some(upper_tm),
+                    exact: Some(exact_tm),
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale > 0
+                && right_scale < 0
+                && fact.interval.lower.is_some()
+                && fact.interval.upper.is_some() =>
+            {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let ll = l.interval.lower.ok_or("Omega two-sided combination lost its left lower value")?;
+                let lu = l.interval.upper.ok_or("Omega two-sided combination lost its left upper value")?;
+                let rl = r.interval.lower.ok_or("Omega two-sided combination lost its right lower value")?;
+                let ru = r.interval.upper.ok_or("Omega two-sided combination lost its right upper value")?;
+                let mag = right_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let mag_tm = b.int_lit(mag);
+                let row = b.call("omega::combo", &[Rc::clone(&ls_tm), Rc::clone(&l.row), rs_tm, Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(left_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(mag)])?;
+                let lower_tm = b.call(
+                    "omega::lower_upper_combo",
+                    &[
+                        Rc::clone(&ls_tm), Rc::clone(&mag_tm),
+                        Rc::clone(&l.row), Rc::clone(&r.row),
+                        Rc::clone(&atoms_tm), b.int_lit(ll), b.int_lit(ru),
+                        Rc::clone(&ha), Rc::clone(&hb),
+                        l.lower.ok_or("Omega two-sided combination lost its left lower proof")?,
+                        r.upper.ok_or("Omega two-sided combination lost its right upper proof")?,
+                    ],
+                )?;
+                let upper_tm = b.call(
+                    "omega::lower_upper_upper_combo",
+                    &[
+                        ls_tm, mag_tm,
+                        l.row, r.row,
+                        Rc::clone(&atoms_tm), b.int_lit(rl), b.int_lit(lu),
+                        ha, hb,
+                        l.upper.ok_or("Omega two-sided combination lost its left upper proof")?,
+                        r.lower.ok_or("Omega two-sided combination lost its right lower proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0
+                && right_scale > 0
+                && fact.interval.lower.is_some()
+                && fact.interval.upper.is_some() =>
+            {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let ll = l.interval.lower.ok_or("Omega two-sided combination lost its left lower value")?;
+                let lu = l.interval.upper.ok_or("Omega two-sided combination lost its left upper value")?;
+                let rl = r.interval.lower.ok_or("Omega two-sided combination lost its right lower value")?;
+                let ru = r.interval.upper.ok_or("Omega two-sided combination lost its right upper value")?;
+                let mag = left_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let mag_tm = b.int_lit(mag);
+                let row = b.call("omega::combo", &[ls_tm, Rc::clone(&l.row), Rc::clone(&rs_tm), Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(mag)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let lower_tm = b.call(
+                    "omega::upper_lower_lower_combo",
+                    &[
+                        Rc::clone(&mag_tm), Rc::clone(&rs_tm),
+                        Rc::clone(&l.row), Rc::clone(&r.row),
+                        Rc::clone(&atoms_tm), b.int_lit(rl), b.int_lit(lu),
+                        Rc::clone(&ha), Rc::clone(&hb),
+                        l.upper.ok_or("Omega two-sided combination lost its left upper proof")?,
+                        r.lower.ok_or("Omega two-sided combination lost its right lower proof")?,
+                    ],
+                )?;
+                let upper_tm = b.call(
+                    "omega::upper_lower_combo",
+                    &[
+                        mag_tm, rs_tm,
+                        l.row, r.row,
+                        Rc::clone(&atoms_tm), b.int_lit(ll), b.int_lit(ru),
+                        ha, hb,
+                        l.lower.ok_or("Omega two-sided combination lost its left lower proof")?,
+                        r.upper.ok_or("Omega two-sided combination lost its right upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale > 0 && right_scale < 0 && fact.interval.upper.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let lv = l.interval.lower.ok_or("Omega combination has no lower value")?;
+                let uv = r.interval.upper.ok_or("Omega combination has no upper value")?;
+                let mag = right_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let mag_tm = b.int_lit(mag);
+                let row = b.call("omega::combo", &[Rc::clone(&ls_tm), Rc::clone(&l.row), rs_tm, Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(left_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(mag)])?;
+                let lower_tm = b.call(
+                    "omega::lower_upper_combo",
+                    &[
+                        ls_tm, mag_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lv), b.int_lit(uv), ha, hb,
+                        l.lower.ok_or("Omega combination is missing its lower proof")?,
+                        r.upper.ok_or("Omega combination is missing its upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: None,
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0 && right_scale > 0 && fact.interval.upper.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let uv = l.interval.upper.ok_or("Omega equality combination has no upper value")?;
+                let lv = r.interval.lower.ok_or("Omega equality combination has no lower value")?;
+                let mag = left_scale.checked_neg().ok_or("Omega equality combination scale overflowed")?;
+                let rs_tm = b.int_lit(right_scale);
+                let ls_tm = b.int_lit(left_scale);
+                let mag_tm = b.int_lit(mag);
+                let row = b.call("omega::combo", &[Rc::clone(&rs_tm), Rc::clone(&r.row), ls_tm, Rc::clone(&l.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(mag)])?;
+                let lower_tm = b.call(
+                    "omega::lower_upper_combo",
+                    &[
+                        rs_tm, mag_tm, r.row, l.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lv), b.int_lit(uv), ha, hb,
+                        r.lower.ok_or("Omega equality combination is missing its lower proof")?,
+                        l.upper.ok_or("Omega equality combination is missing its upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: None,
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0 && right_scale > 0 && fact.interval.lower.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let lv = l.interval.lower.ok_or("Omega upper equality combination has no lower value")?;
+                let uv = r.interval.upper.ok_or("Omega upper equality combination has no upper value")?;
+                let mag = left_scale.checked_neg().ok_or("Omega upper equality combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let mag_tm = b.int_lit(mag);
+                let row = b.call("omega::combo", &[ls_tm, Rc::clone(&l.row), Rc::clone(&rs_tm), Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(mag)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let upper_tm = b.call(
+                    "omega::upper_lower_combo",
+                    &[
+                        mag_tm, rs_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lv), b.int_lit(uv), ha, hb,
+                        l.lower.ok_or("Omega upper equality combination is missing its lower proof")?,
+                        r.upper.ok_or("Omega upper equality combination is missing its upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: None,
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0
+                && right_scale < 0
+                && fact.interval.lower.is_some()
+                && fact.interval.upper.is_some() =>
+            {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let a = left_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let b_val = right_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let a_tm = b.int_lit(a);
+                let b_tm = b.int_lit(b_val);
+                let row = b.call("omega::combo", &[ls_tm, Rc::clone(&l.row), rs_tm, Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(a)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(b_val)])?;
+                let lu = l.interval.upper.ok_or("Omega negative combination lost its left upper value")?;
+                let ru = r.interval.upper.ok_or("Omega negative combination lost its right upper value")?;
+                let ll = l.interval.lower.ok_or("Omega negative combination lost its left lower value")?;
+                let rl = r.interval.lower.ok_or("Omega negative combination lost its right lower value")?;
+                let lower_tm = b.call(
+                    "omega::lower_neg_combo",
+                    &[
+                        Rc::clone(&a_tm), Rc::clone(&b_tm),
+                        Rc::clone(&l.row), Rc::clone(&r.row),
+                        Rc::clone(&atoms_tm), b.int_lit(lu), b.int_lit(ru),
+                        Rc::clone(&ha), Rc::clone(&hb),
+                        l.upper.ok_or("Omega negative combination lost its left upper proof")?,
+                        r.upper.ok_or("Omega negative combination lost its right upper proof")?,
+                    ],
+                )?;
+                let upper_tm = b.call(
+                    "omega::upper_neg_combo",
+                    &[
+                        a_tm, b_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(ll), b.int_lit(rl), ha, hb,
+                        l.lower.ok_or("Omega negative combination lost its left lower proof")?,
+                        r.lower.ok_or("Omega negative combination lost its right lower proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0 && right_scale < 0 && fact.interval.upper.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let a = left_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let b_val = right_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let a_tm = b.int_lit(a);
+                let b_tm = b.int_lit(b_val);
+                let row = b.call("omega::combo", &[ls_tm, Rc::clone(&l.row), rs_tm, Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(a)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(b_val)])?;
+                let lu = l.interval.upper.ok_or("Omega negative combination lost its left upper value")?;
+                let ru = r.interval.upper.ok_or("Omega negative combination lost its right upper value")?;
+                let lower_tm = b.call(
+                    "omega::lower_neg_combo",
+                    &[
+                        a_tm, b_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lu), b.int_lit(ru), ha, hb,
+                        l.upper.ok_or("Omega negative combination lost its left upper proof")?,
+                        r.upper.ok_or("Omega negative combination lost its right upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: None,
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale < 0 && right_scale < 0 && fact.interval.lower.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let a = left_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let b_val = right_scale.checked_neg().ok_or("Omega combination scale overflowed")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let a_tm = b.int_lit(a);
+                let b_tm = b.int_lit(b_val);
+                let row = b.call("omega::combo", &[ls_tm, Rc::clone(&l.row), rs_tm, Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(a)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(b_val)])?;
+                let ll = l.interval.lower.ok_or("Omega negative combination lost its left lower value")?;
+                let rl = r.interval.lower.ok_or("Omega negative combination lost its right lower value")?;
+                let upper_tm = b.call(
+                    "omega::upper_neg_combo",
+                    &[
+                        a_tm, b_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(ll), b.int_lit(rl), ha, hb,
+                        l.lower.ok_or("Omega negative combination lost its left lower proof")?,
+                        r.lower.ok_or("Omega negative combination lost its right lower proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: None,
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale > 0
+                && right_scale > 0
+                && fact.interval.lower.is_some()
+                && fact.interval.upper.is_some() =>
+            {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let row = b.call("omega::combo", &[Rc::clone(&ls_tm), Rc::clone(&l.row), Rc::clone(&rs_tm), Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(left_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let ll = l.interval.lower.ok_or("Omega bounded combination lost its left endpoint")?;
+                let rl = r.interval.lower.ok_or("Omega bounded combination lost its right endpoint")?;
+                let lu = l.interval.upper.ok_or("Omega bounded combination lost its left endpoint")?;
+                let ru = r.interval.upper.ok_or("Omega bounded combination lost its right endpoint")?;
+                let lower_tm = b.call(
+                    "omega::lower_combo",
+                    &[
+                        Rc::clone(&ls_tm), Rc::clone(&rs_tm),
+                        Rc::clone(&l.row), Rc::clone(&r.row),
+                        Rc::clone(&atoms_tm), b.int_lit(ll), b.int_lit(rl),
+                        Rc::clone(&ha), Rc::clone(&hb),
+                        l.lower.ok_or("Omega bounded combination lost its left proof")?,
+                        r.lower.ok_or("Omega bounded combination lost its right proof")?,
+                    ],
+                )?;
+                let upper_tm = b.call(
+                    "omega::upper_combo",
+                    &[
+                        ls_tm, rs_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lu), b.int_lit(ru), ha, hb,
+                        l.upper.ok_or("Omega bounded combination lost its left proof")?,
+                        r.upper.ok_or("Omega bounded combination lost its right proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale > 0 && right_scale > 0 && fact.interval.upper.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let lv = l.interval.lower.ok_or("Omega positive combination has no left lower value")?;
+                let rv = r.interval.lower.ok_or("Omega positive combination has no right lower value")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let row = b.call("omega::combo", &[Rc::clone(&ls_tm), Rc::clone(&l.row), Rc::clone(&rs_tm), Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(left_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let lower_tm = b.call(
+                    "omega::lower_combo",
+                    &[
+                        ls_tm, rs_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lv), b.int_lit(rv), ha, hb,
+                        l.lower.ok_or("Omega positive combination is missing its left lower proof")?,
+                        r.lower.ok_or("Omega positive combination is missing its right lower proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: Some(lower_tm),
+                    upper: None,
+                    exact: None,
+                }
+            }
+            Derivation::Combo {
+                left,
+                left_scale,
+                right,
+                right_scale,
+            } if left_scale > 0 && right_scale > 0 && fact.interval.lower.is_none() => {
+                let l = parent_term(&proofs, left)?.clone();
+                let r = parent_term(&proofs, right)?.clone();
+                let lv = l.interval.upper.ok_or("Omega positive combination has no left upper value")?;
+                let rv = r.interval.upper.ok_or("Omega positive combination has no right upper value")?;
+                let ls_tm = b.int_lit(left_scale);
+                let rs_tm = b.int_lit(right_scale);
+                let row = b.call("omega::combo", &[Rc::clone(&ls_tm), Rc::clone(&l.row), Rc::clone(&rs_tm), Rc::clone(&r.row)])?;
+                let ha = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(left_scale)])?;
+                let hb = b.call("int::Int::zero_le_ofNat", &[b.nat_lit(right_scale)])?;
+                let upper_tm = b.call(
+                    "omega::upper_combo",
+                    &[
+                        ls_tm, rs_tm, l.row, r.row, Rc::clone(&atoms_tm),
+                        b.int_lit(lv), b.int_lit(rv), ha, hb,
+                        l.upper.ok_or("Omega positive combination is missing its left upper proof")?,
+                        r.upper.ok_or("Omega positive combination is missing its right upper proof")?,
+                    ],
+                )?;
+                BoundTermProof {
+                    row,
+                    interval: fact.interval,
+                    lower: None,
+                    upper: Some(upper_tm),
+                    exact: None,
+                }
+            }
+            Derivation::Constant {
+                parent: source,
+                impossible,
+            } if impossible => {
+                let src = parent_term(&proofs, source)?;
+                BoundTermProof {
+                    row: Rc::clone(&src.row),
+                    interval: fact.interval,
+                    lower: src.lower.clone(),
+                    upper: src.upper.clone(),
+                    exact: src.exact.clone(),
+                }
+            }
+            ref unsupported => {
+                return Err(format!(
+                    "Omega proof reconstruction does not yet support derivation {unsupported:?}"
+                ));
+            }
+        };
+        if proof.interval.is_exact() && proof.exact.is_none() {
+            let value = proof.interval.lower.ok_or("Omega exact proof lost its value")?;
+            let val_tm = b.int_lit(value);
+            let l_pf = proof.lower.clone().ok_or("Omega exact proof lost its lower bound")?;
+            let u_pf = proof.upper.clone().ok_or("Omega exact proof lost its upper bound")?;
+            proof.exact = Some(b.call(
+                "omega::eq_of_bounds",
+                &[Rc::clone(&proof.row), Rc::clone(&atoms_tm), val_tm, l_pf, u_pf],
+            )?);
+        }
+        proofs[id] = Some(proof);
+    }
+
+    let result_tm = if let Derivation::Constant {
+        parent: source_id,
+        impossible: true,
+    } = problem.dag.nodes()[derivation]
+    {
+        let constant = parent_term(&proofs, source_id)?.clone();
+        let dot_zeros = b.call("omega::dot_zeros", &[Rc::clone(&atoms_tm)])?;
+        if let Some(lower) = constant.interval.lower.filter(|lower| *lower > 0) {
+            let l_tm = b.int_lit(lower);
+            let l_pf = constant.lower.ok_or("Omega constant contradiction lost its lower proof")?;
+            let pos = b.literal_lt_proof(0, lower)?;
+            b.call(
+                "omega::impossible_constant_lower",
+                &[constant.row, atoms_tm, l_tm, l_pf, dot_zeros, pos],
+            )?
+        } else if let Some(upper) = constant.interval.upper.filter(|upper| *upper < 0) {
+            let u_tm = b.int_lit(upper);
+            let u_pf = constant.upper.ok_or("Omega constant contradiction lost its upper proof")?;
+            let neg = b.literal_lt_proof(upper, 0)?;
+            b.call(
+                "omega::impossible_constant_upper",
+                &[constant.row, atoms_tm, u_tm, u_pf, dot_zeros, neg],
+            )?
+        } else {
+            return Err("Omega constant contradiction still contains zero".into());
+        }
+    } else {
+        let root = parent_term(&proofs, derivation)?.clone();
+        let lower = root.interval.lower.ok_or("Omega contradiction has no lower bound")?;
+        let upper = root.interval.upper.ok_or("Omega contradiction has no upper bound")?;
+        if upper >= lower {
+            return Err("Omega contradiction did not contain crossed bounds".into());
+        }
+        let lower_proof = root.lower.ok_or("Omega contradiction lost its lower proof")?;
+        let upper_proof = root.upper.ok_or("Omega contradiction lost its upper proof")?;
+        let l_tm = b.int_lit(lower);
+        let u_tm = b.int_lit(upper);
+        let dot_tm = b.call("omega::dot", &[root.row, atoms_tm])?;
+        let trans = b.call(
+            "int::Int::le_trans",
+            &[Rc::clone(&l_tm), dot_tm, Rc::clone(&u_tm), lower_proof, upper_proof],
+        )?;
+        let lt_pf = b.literal_lt_proof(upper, lower)?;
+        b.call("int::Int::not_lt_of_ge", &[l_tm, u_tm, trans, lt_pf])?
+    };
+
+    let render_ns = render_started.elapsed().as_nanos() as u64;
+    crate::stats::add(crate::stats::Timer::OmegaRender, render_ns);
+    add_phase(|p| &mut p.render_ns, render_ns);
+    let used_lemmas = b.used_lemmas();
+    let atom_labels = system.atom_labels(elab, cx);
+    Ok(Some(Certificate {
+        atoms: None,
+        guards: None,
+        body: CertBody::Direct(result_tm),
+        source: String::new(),
+        report: OmegaReport {
+            atoms: atom_count,
+            atom_labels,
+            assumptions: system.assumptions.len() + system.disequalities.len(),
+            reachable_derivations: reachable_derivations.len(),
+            total_derivations: problem.dag.nodes().len(),
+            discarded_derivations: problem
+                .dag
+                .nodes()
+                .len()
+                .saturating_sub(reachable_derivations.len()),
+            logical_splits: 0,
+            stats,
+            used_lemmas,
+            residual: Vec::new(),
+            cutsat: None,
+            phases: OmegaPhases::default(),
+        },
+    }))
+}
+
+/// Omega's search and certificate over one prepared system, with the splits it
+/// falls back to. `record_failure` is off for an attempt that has a retry
+/// behind it.
+fn refute_prepared(
     elab: &Elaborator,
     cx: &Cx,
     all_facts: &[LocalFact],
     (allow_disequality_split, allow_connective_split, allow_cutsat): (bool, bool, bool),
-    (reflected, atoms_source, atom_labels, cut_atom_sources): (Vec<InitialAssumption>, String, Vec<String>, Option<Vec<String>>),
+    system: PreparedSystem,
     record_failure: bool,
 ) -> Result<Certificate, String> {
-    let atom_count = atom_labels.len();
+    let atom_count = system.atom_count;
 
     let mut problem = Problem::new();
-    for fact in reflected.iter().filter(|fact| fact.disequality.is_none()) {
+    for fact in &system.assumptions {
         problem
-            .assume(fact.coeffs.as_slice().to_vec(), fact.interval)
+            .assume(fact.coeffs().as_slice().to_vec(), fact.interval())
             .map_err(|failure| failure.to_string())?;
     }
     let (problem, outcome) = timed(|p| &mut p.omega_search_ns, crate::stats::Timer::OmegaSearch, || problem.solve())
@@ -5728,8 +7761,8 @@ fn refute_spelled(
         let Outcome::NoContradiction { residual, stats } = &outcome else {
             unreachable!()
         };
-        let cut_answer = if allow_cutsat && cut_atom_sources.is_some() {
-            reconstruct_cutsat(&reflected, &atoms_source, atom_count)?
+        let cut_answer = if allow_cutsat && system.atoms.is_some() {
+            reconstruct_cutsat(elab, cx, &system, ATOMS)?
         } else {
             CutAnswer::Unknown
         };
@@ -5741,15 +7774,25 @@ fn refute_spelled(
             let expr = parse_generated_expr(&source)
                 .map_err(|error| format!("{error}\n  generated CutSat source: {source}"))?;
             let used_lemmas = reconstruction_lemmas(&source);
+            let atoms_literal = if source.contains(ATOMS) {
+                system
+                    .atoms
+                    .as_ref()
+                    .map(|atoms| atom_list_source(elab, cx, atoms))
+                    .transpose()?
+            } else {
+                None
+            };
+            let atom_labels = system.atom_labels(elab, cx);
             return Ok(Certificate {
-                atoms: None,
+                atoms: atoms_literal,
                 guards: None,
-                expr,
+                body: CertBody::Expr(expr),
                 source,
                 report: OmegaReport {
                     atoms: atom_count,
-                    atom_labels: atom_labels.clone(),
-                    assumptions: reflected.len(),
+                    atom_labels,
+                    assumptions: system.assumptions.len() + system.disequalities.len(),
                     reachable_derivations: 0,
                     total_derivations: problem.dag.nodes().len(),
                     discarded_derivations: problem.dag.nodes().len(),
@@ -5802,9 +7845,12 @@ fn refute_spelled(
             // widens to the next layer, so skip formatting every local's type.
             return Err(String::new());
         }
-        let reflected_debug = reflected
+        let atom_labels = system.atom_labels(elab, cx);
+        let reflected_debug = system
+            .assumptions
             .iter()
-            .map(|fact| format!("{:?} {:?}", fact.coeffs, fact.interval))
+            .chain(system.disequalities.iter())
+            .map(|fact| format!("{:?} {:?}", fact.coeffs(), fact.interval()))
             .collect::<Vec<_>>()
             .join(", ");
         let local_types = all_facts
@@ -5836,7 +7882,7 @@ fn refute_spelled(
             elab.record_omega_failure_report(OmegaReport {
                 atoms: atom_count,
                 atom_labels: atom_labels.clone(),
-                assumptions: reflected.len(),
+                assumptions: system.assumptions.len() + system.disequalities.len(),
                 reachable_derivations: 0,
                 total_derivations,
                 discarded_derivations: total_derivations,
@@ -5867,6 +7913,45 @@ fn refute_spelled(
     let derivation = *derivation;
     let reachable_derivations = reachable_derivations.clone();
 
+    // Fast path: emit kernel Term directly without rendering, reparsing, or surface elaboration.
+    if let Some(cert) = emit_direct_term(
+        elab,
+        cx,
+        &system,
+        &problem,
+        derivation,
+        &reachable_derivations,
+        *stats,
+    )? {
+        return Ok(cert);
+    }
+
+    // Fallback (e.g. under quotation where `@` forms are disallowed): materialize source text.
+    let atoms_source = match &system.explicit_atoms {
+        Some((_, src)) => src.clone(),
+        None => ATOMS.to_string(),
+    };
+    let atoms_literal = match &system.atoms {
+        Some(atoms) => Some(atom_list_source(elab, cx, atoms)?),
+        None => None,
+    };
+    let atom_labels = system.atom_labels(elab, cx);
+    let mut reflected_cache: Vec<Option<InitialAssumption>> = vec![None; system.assumptions.len()];
+    for &id in &reachable_derivations {
+        if let Derivation::Assumption { index } = problem.dag.nodes()[id] {
+            if reflected_cache.get(index).is_some_and(Option::is_none) {
+                reflected_cache[index] = Some(materialize_assumption_source(
+                    elab,
+                    cx,
+                    &system.assumptions[index],
+                    &atoms_source,
+                    system.atoms.as_ref(),
+                )?);
+            }
+        }
+    }
+    let assumption_count = system.assumptions.len() + system.disequalities.len();
+
     let mut proofs: Vec<Option<BoundProof>> = vec![None; problem.dag.nodes().len()];
     let mut bindings = Vec::new();
     for &id in &reachable_derivations {
@@ -5876,8 +7961,9 @@ fn refute_spelled(
             .map_err(|failure| failure.to_string())?;
         let mut proof = match problem.dag.nodes()[id] {
             Derivation::Assumption { index } => {
-                let source = reflected
+                let source = reflected_cache
                     .get(index)
+                    .and_then(Option::as_ref)
                     .ok_or_else(|| format!("Omega assumption {index} was not reflected"))?;
                 let (lower, upper, exact) = if let Some(equality) = &source.exact {
                     let value = fact
@@ -6825,14 +8911,14 @@ fn refute_spelled(
             .map_err(|error| format!("{error}\n  generated Omega source: {source}"))?;
         let used_lemmas = reconstruction_lemmas(&source);
         return Ok(Certificate {
-            atoms: None,
+            atoms: source.contains(ATOMS).then_some(atoms_literal).flatten(),
             guards: None,
-            expr,
+            body: CertBody::Expr(expr),
             source,
             report: OmegaReport {
                 atoms: atom_count,
                 atom_labels: atom_labels.clone(),
-                assumptions: reflected.len(),
+                assumptions: assumption_count,
                 reachable_derivations: reachable_derivations.len(),
                 total_derivations: problem.dag.nodes().len(),
                 discarded_derivations: problem
@@ -6896,14 +8982,14 @@ fn refute_spelled(
         .map_err(|error| format!("{error}\n  generated Omega source: {source}"))?;
     let used_lemmas = reconstruction_lemmas(&source);
     Ok(Certificate {
-        atoms: None,
+        atoms: source.contains(ATOMS).then_some(atoms_literal).flatten(),
         guards: None,
-        expr,
+        body: CertBody::Expr(expr),
         source,
         report: OmegaReport {
             atoms: atom_count,
             atom_labels,
-            assumptions: reflected.len(),
+            assumptions: assumption_count,
             reachable_derivations: reachable_derivations.len(),
             total_derivations: problem.dag.nodes().len(),
             discarded_derivations: problem

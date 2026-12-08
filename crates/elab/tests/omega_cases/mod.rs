@@ -136,18 +136,25 @@ theorem eliminated_affine(x, y: Int,
         .iter()
         .find(|row| row.item == "eliminated")
         .expect("a declaration row for the omega theorem");
-    // `omega_render` and `omega_cutsat` belong to the cut-satisfaction route,
-    // which this Fourier-Motzkin probe does not take.
+    // `omega_render`, `omega_cutsat`, `omega_parse`, and `omega_check` belong
+    // to the surface-certificate fallback (CutSat / non-`@`-form route);
+    // direct Fourier-Motzkin emission constructs kernel terms without parsing
+    // or surface re-elaboration.
     for timer in [
         stats::Timer::OmegaReflect,
         stats::Timer::OmegaSearch,
-        stats::Timer::OmegaParse,
         stats::Timer::OmegaReconstruct,
-        stats::Timer::OmegaCheck,
     ] {
         assert!(
             eliminated.timers[timer as usize] > 0,
             "{timer:?} must be attributed to `eliminated`: {:?}",
+            eliminated.timers,
+        );
+    }
+    for timer in [stats::Timer::OmegaParse, stats::Timer::OmegaCheck] {
+        assert_eq!(
+            eliminated.timers[timer as usize], 0,
+            "{timer:?} should be 0 under direct kernel-term emission: {:?}",
             eliminated.timers,
         );
     }
@@ -223,15 +230,15 @@ theorem audited(x, y: Int,
     assert!(report.stats.fourier_motzkin_eliminations >= 1);
     assert!(report.used_lemmas.contains(&"omega::lower_upper_combo"));
     // Phase attribution (issues/omega-per-goal-elaboration-cost.md): the
-    // report says where its own wall time went. A `False` goal is a depth-0
-    // invocation whose reconstruction searched and parsed something, and
-    // whose certificate check is timed inclusively.
+    // report says where its own wall time went. A `False` goal solved by
+    // direct kernel-term emission spends zero bytes/time on surface rendering,
+    // parsing, or surface re-checking.
     let phases = report.phases;
     assert_eq!(phases.depth, 0);
-    assert!(phases.source_len > 0);
-    assert!(phases.parse_ns > 0);
-    assert!(phases.reconstruct_ns >= phases.parse_ns + phases.omega_search_ns);
-    assert!(phases.check_ns > 0);
+    assert_eq!(phases.source_len, 0);
+    assert_eq!(phases.parse_ns, 0);
+    assert!(phases.reconstruct_ns >= phases.omega_search_ns);
+    assert_eq!(phases.check_ns, 0);
     assert_eq!(phases.cutsat_search_ns, 0);
 }
 
@@ -995,6 +1002,8 @@ theorem shared_atoms(sv, r, h, c, rest, b: Nat,
         .map(|row| row.kernel.eval_steps)
         .sum();
     let source_len: usize = reports.iter().map(|report| report.phases.source_len).sum();
+    let parse_ns: u64 = reports.iter().map(|report| report.phases.parse_ns).sum();
+    let check_ns: u64 = reports.iter().map(|report| report.phases.check_ns).sum();
     eprintln!("shared atom list: {steps} evaluator steps, {source_len} certificate bytes");
     // A coarse deterministic rail: headroom over the shared certificate,
     // well below its former cost. A timing assertion would depend on load.
@@ -1002,8 +1011,16 @@ theorem shared_atoms(sv, r, h, c, rest, b: Nat,
         steps > 0 && steps < 50_000,
         "atom list copies returned: {steps} steps"
     );
-    assert!(
-        source_len > 0 && source_len < 25_000,
-        "atom list copies returned: {source_len} certificate bytes"
+    assert_eq!(
+        source_len, 0,
+        "direct term emission should not render surface certificate source: {source_len} bytes"
+    );
+    assert_eq!(
+        parse_ns, 0,
+        "direct term emission should not reparse certificate source: {parse_ns} ns"
+    );
+    assert_eq!(
+        check_ns, 0,
+        "direct term emission should not surface-check certificate source: {check_ns} ns"
     );
 }

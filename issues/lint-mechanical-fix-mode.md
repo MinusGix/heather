@@ -4,7 +4,7 @@ status: open
 labels: [tooling,lint,frontend,ergonomics]
 area: language
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-08
 ---
 
 Some lints determine their own fix. When the runner says
@@ -54,3 +54,4 @@ formatter is in progress and owns all of that.
 
 - 2026-09-16: Filed after applying eighteen `write \`_\` instead` fixes by hand
   in one file.
+- 2026-12-08: Implemented `heather check --fix` (`crates/cli/src/fix.rs`, `crates/cli/src/main.rs`, bypassing the daemon in `crates/cli/src/daemon.rs`): non-overlapping edit application with automatic bounded multi-pass convergence (up to 6 passes so nested fixes and newly-exposed chains like `JRewrite` → `NestedRewrite` or nested convoys settle in one command; partial/conflicting overlaps are refused), restricted strictly to explicitly checked target paths (never imported dependencies), with automatic re-check after every pass and full rollback to the original pre-`--fix` files on any failure. Also attached structured `LintFix` edits to `NestedCall`, `ManualListConstruction` (checking position only), `MatchFunctionApplication`, `RedundantFalseElim`, `NestedRewrite`, `RedundantEqCombinator`, `JRewrite`, `RedundantCongFn`, and `RedundantMatchConvoy`. Pinned by `fix::tests` and `crates/cli/tests/check.rs::check_fix_rewrites_target_only_and_rechecks`.

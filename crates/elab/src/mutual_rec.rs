@@ -817,7 +817,7 @@ impl MutualRec<'_> {
         let body = Expr {
             kind: ExprKind::Match {
                 form: MatchForm::Match,
-                generated: false,
+                generated: true,
                 scrut: Box::new(z),
                 eqbind: None,
                 motive: None,

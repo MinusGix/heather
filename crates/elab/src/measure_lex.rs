@@ -211,7 +211,7 @@ impl<'a> Lex<'a> {
         Expr {
             kind: ExprKind::Match {
                 form: MatchForm::Match,
-                generated: false,
+                generated: true,
                 scrut: Box::new(scrut),
                 eqbind: None,
                 motive: motive.map(Box::new),

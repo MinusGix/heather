@@ -3936,7 +3936,7 @@ impl Inductives<'_> {
     /// components of a sum (the decode of its whole-type code) — and the same
     /// exact inverse lookup restores those
     /// (`issues/inductive-spelling-codes-nonrecursive.md`).
-    fn display_shape(&self, ty: &Type) -> Type {
+    pub(crate) fn display_shape(&self, ty: &Type) -> Type {
         // A whole-type reference first — since
         // `docs/inductives/per-instantiation-type-codes-design.md` a *parameterized*
         // instantiation has one too, and the constructor spine display reads

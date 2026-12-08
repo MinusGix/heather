@@ -254,11 +254,10 @@ theorem binder_checking(xs: List<BitVec(8)>, k, t: Nat, byte: BitVec(8),
     let h: (t < xs.update(k, λ (_: BitVec(8)) => byte).len() + 2) = omega;
     h
 }
-// Negative control: a value argument no field mentions cannot be read back
-// off the type, so the spelling declines rather than write the bare name.
+// Direct kernel-term emission handles even a value argument no field mentions,
+// without needing to spell the binder type back to surface source.
 record Phantom(n: Nat) { tag: Nat }
-// expect-error: could not spell
-theorem binder_phantom_declines(xs: List<Phantom(3)>, k, t: Nat, v: Phantom(3),
+theorem binder_phantom_succeeds(xs: List<Phantom(3)>, k, t: Nat, v: Phantom(3),
     short: t < xs.update(k, λ (_: Phantom(3)) => v).len()): t < xs.update(k, λ (_: Phantom(3)) => v).len() + 1 {
     omega
 }

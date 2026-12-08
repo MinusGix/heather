@@ -546,3 +546,438 @@ fn generated_source_raises_no_warnings() {
         .expect("the user declaration checks");
     assert_eq!(e.take_warnings().len(), 1);
 }
+
+fn apply_one_fix(src: &str, fix: &heather_elab::LintFix) -> String {
+    format!("{}{}{}", &src[..fix.span.start], fix.replacement, &src[fix.span.end..])
+}
+
+#[test]
+fn review_redundant_motive_ignores_measure_lowered_matches() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let nat_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/num/nat.hthr"))
+        .expect("read nat.hthr");
+    let logic_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/core/logic.hthr"))
+        .expect("read logic.hthr");
+    let bool_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/core/bool.hthr"))
+        .expect("read bool.hthr");
+    let option_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/core/option.hthr"))
+        .expect("read option.hthr");
+    e.elab_module_source("logic", &logic_src).expect("logic");
+    e.elab_module_source("bool", &bool_src).expect("bool");
+    e.elab_module_source("option", &option_src).expect("option");
+    e.elab_module_source("nat", &nat_src).expect("nat");
+    let _ = e.take_warnings();
+    e.set_review_lints(true);
+    let src = "
+        import nat;
+        fn down(n: Nat) → Nat decreases n {
+            match n {
+                Zero => 0,
+                Succ(k) => down(k),
+            }
+            on ?dec1 := Nat::lt_succ_self(k);
+        }
+    ";
+    e.elab_module_source("measure_review_clean", src).expect("decreases fn checks");
+    assert!(
+        e.take_warnings().iter().all(|w| w.lint != Lint::RedundantMatchMotive),
+        "measure lowering's generated matches must not fire redundant-match-motive",
+    );
+}
+
+#[test]
+fn unused_pattern_binder_respects_type_args_underscore_prefix_and_ambient_tactics() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = format!(
+        "{TOK}
+         fn id<A>(x: A) → A {{ x }}
+         inductive TyWrap {{ Wrap(Type) }}
+         fn id_type<A>() → Type {{ A }}
+         fn use_only_as_tyarg(w: TyWrap) → Type {{
+             match w {{ Wrap(t) => id_type<t>() }}
+         }}
+         fn unused_tyarg(w: TyWrap) → Nat {{
+             match w {{ Wrap(t) => 0 }}
+         }}
+         fn underscore_prefix(p: P) → Nat {{
+             match p {{ Mk(_x, y) => match y {{ TA => 0, TB => 1 }} }}
+         }}
+         inductive ProofWrap {{ PW(0 = 1) }}
+         fn ambient_known(w: ProofWrap) → Nat {{
+             match w {{ PW(h) => known }}
+         }}"
+    );
+    let errs = e.check_source(&src);
+    assert!(errs.is_empty(), "{}", errs[0].render(&src));
+    let unused: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::UnusedPatternBinder)
+        .collect();
+    // Only `unused_tyarg`'s `t` should warn; `use_only_as_tyarg`,
+    // `underscore_prefix`, and `ambient_known` must stay silent.
+    assert_eq!(unused.len(), 1, "{unused:?}");
+    assert!(unused[0].msg.contains("`t`"), "{}", unused[0].msg);
+}
+
+#[test]
+fn nested_call_emits_exact_fixes_and_withholds_across_comments() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        record Foo { x: Nat }
+        fn Foo::bar(a: Nat, b: Nat, c: Nat) → Nat { a }
+        fn pair() → Nat → Nat { Foo::bar(0)(1) }
+        fn triple() → Nat { Foo::bar(0)(1)(2) }
+        fn commented() → Nat {
+            Foo::bar(0) // keep
+                (1)(2)
+        }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e.take_warnings().into_iter().filter(|w| w.lint == Lint::NestedCall).collect();
+    assert_eq!(ws.len(), 3, "{ws:?}");
+    let pair_fix = ws[0].fix.as_ref().expect("pair fix");
+    assert!(apply_one_fix(src, pair_fix).contains("Foo::bar(0, 1)"));
+    let triple_fix = ws[1].fix.as_ref().expect("triple fix");
+    let fixed_triple = apply_one_fix(src, triple_fix);
+    assert!(fixed_triple.contains("Foo::bar(0, 1, 2)"), "{fixed_triple}");
+    assert!(ws[2].fix.is_none(), "comment between `)` and `(` withholds fix");
+
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    let mut all_fixed = src.to_string();
+    for fix in [triple_fix, pair_fix] {
+        all_fixed.replace_range(fix.span.start..fix.span.end, &fix.replacement);
+    }
+    assert!(verify.check_source(&all_fixed).is_empty(), "{all_fixed}");
+}
+
+#[test]
+fn manual_list_construction_emits_fix_only_in_checking_position_and_without_comments() {
+    let mut e = with_standard_list();
+    let src = r#"
+        import list;
+        fn checked() → List<Nat> { Cons(1, Cons(2, Nil)) }
+        fn inferred() → List<Nat> { let xs = Cons(1, Nil); xs }
+        fn commented() → List<Nat> {
+            Cons(
+                // keep
+                1,
+                Nil
+            )
+        }
+    "#;
+    e.elab_module_source("manual_list_fixes", src).expect("source checks");
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::ManualListConstruction)
+        .collect();
+    assert_eq!(ws.len(), 3, "{ws:?}");
+    let checked_fix = ws[0].fix.as_ref().expect("checking-position list fix");
+    assert_eq!(checked_fix.replacement, "[1, 2]");
+    let fixed = apply_one_fix(src, checked_fix);
+    let mut verify = with_standard_list();
+    verify.elab_module_source("manual_list_fixes_v", &fixed).expect("fixed checks");
+    assert!(ws[1].fix.is_none(), "inferring-position list literal cannot be autofixed safely");
+    assert!(ws[2].fix.is_none(), "comment inside Cons spine withholds fix");
+}
+
+#[test]
+fn redundant_false_elim_warns_and_fixes_to_absurd() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        inductive Empty {}
+        theorem false_elim<P>(h: Empty): P { match h {} }
+        theorem drop_it(h: 0 = 1): Nat { false_elim(absurd(h)) }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::RedundantFalseElim)
+        .collect();
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert_eq!(ws[0].lint.name(), "redundant-false-elim");
+    let fix = ws[0].fix.as_ref().expect("exact fix");
+    assert_eq!(fix.replacement, "absurd(h)");
+    let fixed = apply_one_fix(src, fix);
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn nested_rewrite_warns_on_call_form_and_ignores_block_statements() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        theorem nested(a: Nat, b: Nat, c: Nat, p: a = b, q: b = c): a = c {
+            rewrite(p, rewrite(q, refl))
+        }
+        theorem stmts(a: Nat, b: Nat, c: Nat, p: a = b, q: b = c): a = c {
+            rewrite p;
+            rewrite q;
+            refl
+        }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::NestedRewrite)
+        .collect();
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert_eq!(ws[0].lint.name(), "nested-rewrite");
+    let fix = ws[0].fix.as_ref().expect("exact fix");
+    assert_eq!(fix.replacement, "rewrite(p, q, refl)");
+    let fixed = apply_one_fix(src, fix);
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn review_j_rewrite_and_cong_fn_probed_and_fixable() {
+    let src = "
+        theorem cong_fn<A, B>(f: A → B, {a: A}, {b: A}, p: a = b): f(a) = f(b) {
+            j(p, λ y _ => f(a) = f(y), refl)
+        }
+        theorem via_j_sym(a: Nat, b: Nat, h: a = b): Succ(a) = Succ(b) {
+            j(sym(h), λ x _ => Succ(x) = Succ(b), refl)
+        }
+        theorem via_j_plain(a: Nat, b: Nat, h: a = b): Succ(b) = Succ(a) {
+            j(h, λ x _ => Succ(x) = Succ(a), refl)
+        }
+        theorem via_cong_fn(a: Nat, b: Nat, h: a = b): Succ(a) = Succ(b) {
+            cong_fn(λ x => Succ(x), h)
+        }
+        theorem Nat::cong(f: Nat → Nat, {a: Nat}, {b: Nat}, p: a = b): f(a) = f(b) {
+            j(p, λ y _ => f(a) = f(y), refl)
+        }
+        theorem via_nat_cong(a: Nat, b: Nat, h: a = b): Succ(a) = Succ(b) {
+            Nat::cong(λ x => Succ(x), h)
+        }
+        fn Nat::keep_eq(self n: Nat, m: Nat, h: n = m) → n = m { h }
+        theorem j_with_paren_receiver_case(a: Nat, b: Nat, h: a = b): b = a {
+            j(h, λ y _ => y = a, (a).keep_eq(a, refl))
+        }
+        theorem dependent_j_uses_proof(a: Nat, b: Nat, h: a = b): j(h, λ y _ => a = y, refl) = h {
+            j(h, λ y q => j(q, λ z _ => a = z, refl) = q, refl)
+        }
+    ";
+    // Silent outside review mode.
+    let mut plain = Elaborator::with_prelude().expect("prelude");
+    let errs = plain.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    assert!(plain.take_warnings().iter().all(|w| w.lint != Lint::JRewrite && w.lint != Lint::RedundantCongFn));
+
+    // Verified findings and fixes in review mode.
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws = e.take_warnings();
+    let j_ws: Vec<_> = ws.iter().filter(|w| w.lint == Lint::JRewrite).collect();
+    let c_ws: Vec<_> = ws.iter().filter(|w| w.lint == Lint::RedundantCongFn).collect();
+    // `cong_fn`, `via_j_sym`, `via_j_plain`, `Nat::cong`, and `j_with_paren_receiver_case`
+    // rewrite; `dependent_j_uses_proof` uses its 2nd binder `q` and stays silent.
+    assert_eq!(j_ws.len(), 5, "{j_ws:?}");
+    assert_eq!(c_ws.len(), 2, "{c_ws:?}");
+    assert_eq!(j_ws[1].fix.as_ref().expect("fix").replacement, "rewrite(h, refl)");
+    assert_eq!(j_ws[2].fix.as_ref().expect("fix").replacement, "rewrite(sym(h), refl)");
+    assert_eq!(j_ws[4].fix.as_ref().expect("fix").replacement, "rewrite(sym(h), (a).keep_eq(a, refl))");
+    assert_eq!(c_ws[0].fix.as_ref().expect("fix").replacement, "cong(h)");
+    assert_eq!(c_ws[1].fix.as_ref().expect("fix").replacement, "cong(h)");
+
+    let mut fixes: Vec<_> = ws.iter().filter_map(|w| w.fix.clone()).collect();
+    fixes.sort_by_key(|f| f.span.start);
+    let mut fixed = src.to_string();
+    for f in fixes.iter().rev() {
+        fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+    }
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn redundant_eq_combinator_warns_and_fixes_outside_types() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        theorem t_refl_l(a: Nat, b: Nat, h: a = b): a = b { trans(refl, h) }
+        theorem t_refl_r(a: Nat, b: Nat, h: a = b): a = b { trans(h, refl) }
+        theorem s_sym(a: Nat, b: Nat, h: a = b): a = b { sym(sym(h)) }
+        theorem s_refl(a: Nat): a = a { sym(refl) }
+        // In a type signature, `sym(sym(h))` and `trans(h, refl)` are under test, not redundant proof noise.
+        theorem in_sig(a: Nat, b: Nat, h: a = b, p: sym(sym(h)) = trans(h, refl)): sym(sym(h)) = trans(h, refl) { p }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::RedundantEqCombinator)
+        .collect();
+    assert_eq!(ws.len(), 4, "{ws:?}");
+    assert_eq!(ws[0].lint.name(), "redundant-eq-combinator");
+    assert_eq!(ws[0].fix.as_ref().expect("fix").replacement, "h");
+    assert_eq!(ws[1].fix.as_ref().expect("fix").replacement, "h");
+    assert_eq!(ws[2].fix.as_ref().expect("fix").replacement, "h");
+    assert_eq!(ws[3].fix.as_ref().expect("fix").replacement, "refl");
+
+    let mut fixed = src.to_string();
+    for w in ws.iter().rev() {
+        let f = w.fix.as_ref().expect("fix");
+        fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+    }
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn match_function_application_emits_safe_fix() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        inductive Ok { MkOk }
+        inductive No {}
+        inductive Bit { B0, B1 }
+        fn Bit::is0(b: Bit) → Type { match b { B0 => Ok, B1 => No } }
+        theorem drop_all(b: Bit): Bit::is0(b) → Bit::is0(b) {
+            λ h => (match b as λ x => Bit::is0(x) → Bit::is0(x) {
+                B0 => λ u => u,
+                B1 => λ no => no,
+            })(h)
+        }
+        theorem drop_partial(): (b: Bit) → Bit::is0(b) → Bit::is0(b) {
+            λ b h => (match b as λ x => Bit::is0(x) → Bit::is0(x) {
+                B0 => λ u => u,
+                B1 => λ no => no,
+            })(h)
+        }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::MatchFunctionApplication)
+        .collect();
+    assert_eq!(ws.len(), 2, "{ws:?}");
+    let mut fixed = src.to_string();
+    for w in ws.iter().rev() {
+        let f = w.fix.as_ref().expect("exact fix");
+        fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+    }
+    assert!(!fixed.contains(")(h)"), "{fixed}");
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn redundant_match_motive_handles_parenthesized_scrutinee_and_eqbind() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let src = "
+        inductive Bit { B0, B1 }
+        fn paren_scrut(b: Bit) → Bit {
+            match (b) as λ _ => Bit {
+                B0 => B1,
+                B1 => B0,
+            }
+        }
+        fn eq_scrut(b: Bit) → b = b {
+            match h: b as λ x => x = x {
+                B0 => refl,
+                B1 => refl,
+            }
+        }
+        fn with_comment(b: Bit) → Bit {
+            match (b) // keep comment
+            as λ _ => Bit {
+                B0 => B1,
+                B1 => B0,
+            }
+        }
+    ";
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws: Vec<_> = e
+        .take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == Lint::RedundantMatchMotive)
+        .collect();
+    assert_eq!(ws.len(), 3, "{ws:?}");
+    assert!(ws[0].fix.is_some(), "paren_scrut should have a fix");
+    assert!(ws[1].fix.is_some(), "eq_scrut should have a fix");
+    assert!(ws[2].fix.is_none(), "comment inside motive gap must withhold fix");
+
+    let mut fixed = src.to_string();
+    for w in ws.iter().rev() {
+        if let Some(f) = &w.fix {
+            fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+        }
+    }
+    assert!(fixed.contains("match (b) {"), "{fixed}");
+    assert!(fixed.contains("match h: b {"), "{fixed}");
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}
+
+#[test]
+fn review_redundant_match_convoy_probed_and_fixable() {
+    let src = "
+        inductive Ok { MkOk }
+        inductive No {}
+        inductive Bit { B0, B1 }
+        fn Bit::flip(b: Bit) → Bit { match b { B0 => B1, B1 => B0 } }
+        fn Bit::is0(b: Bit) → Type { match b { B0 => Ok, B1 => No } }
+
+        theorem hyp_convoy(b: Bit, h: Bit::is0(b)): Bit::is0(b) {
+            (match b as λ s => Bit::is0(s) → Bit::is0(s) {
+                B0 => λ (u: Ok) => u,
+                B1 => λ no => no,
+            })(h)
+        }
+
+        theorem eq_convoy(b: Bit): Bit::flip(b) = Bit::flip(b) {
+            (match Bit::flip(b) as λ s => Bit::flip(b) = s → Bit::flip(b) = Bit::flip(b) {
+                B0 => λ eq => trans(eq, sym(eq)),
+                B1 => λ _ => refl,
+            })(refl)
+        }
+
+        // Covered by MatchFunctionApplication, must not double-warn as RedundantMatchConvoy.
+        theorem via_lam(b: Bit): Bit::is0(b) → Bit::is0(b) {
+            λ h => (match b as λ s => Bit::is0(s) → Bit::is0(s) {
+                B0 => λ u => u,
+                B1 => λ no => no,
+            })(h)
+        }
+    ";
+    // Silent outside review mode.
+    let mut plain = Elaborator::with_prelude().expect("prelude");
+    let errs = plain.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    assert!(plain.take_warnings().iter().all(|w| w.lint != Lint::RedundantMatchConvoy));
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let errs = e.check_source(src);
+    assert!(errs.is_empty(), "{}", errs[0].render(src));
+    let ws = e.take_warnings();
+    let convoys: Vec<_> = ws.iter().filter(|w| w.lint == Lint::RedundantMatchConvoy).collect();
+    assert_eq!(convoys.len(), 2, "{convoys:?}");
+    assert_eq!(convoys[0].lint.name(), "redundant-match-convoy");
+    let f0 = convoys[0].fix.as_ref().expect("hyp convoy fix");
+    let f1 = convoys[1].fix.as_ref().expect("eq convoy fix");
+    assert!(f0.replacement.contains("match b {"), "{}", f0.replacement);
+    assert!(f0.replacement.contains("B0 => h,"), "{}", f0.replacement);
+    assert!(f1.replacement.contains("match eq: Bit::flip(b) {"), "{}", f1.replacement);
+    assert!(f1.replacement.contains("B0 => trans(eq, sym(eq)),"), "{}", f1.replacement);
+
+    let mut fixed = src.to_string();
+    for f in [f1, f0] {
+        fixed.replace_range(f.span.start..f.span.end, &f.replacement);
+    }
+    let mut verify = Elaborator::with_prelude().expect("prelude");
+    assert!(verify.check_source(&fixed).is_empty(), "{fixed}");
+}

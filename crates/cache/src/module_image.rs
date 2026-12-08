@@ -1251,6 +1251,12 @@ fn encode_warnings(
             Lint::TacticReport => 11,
             Lint::RecursionMeaning => 12,
             Lint::NumeralDefaultCarrier => 13,
+            Lint::RedundantFalseElim => 14,
+            Lint::NestedRewrite => 15,
+            Lint::JRewrite => 16,
+            Lint::RedundantCongFn => 17,
+            Lint::RedundantEqCombinator => 18,
+            Lint::RedundantMatchConvoy => 19,
         });
         put_warning_string(out, &warning.msg, limits)?;
         put_span(out, warning.span);
@@ -1307,6 +1313,12 @@ fn decode_warnings(
             11 => Lint::TacticReport,
             12 => Lint::RecursionMeaning,
             13 => Lint::NumeralDefaultCarrier,
+            14 => Lint::RedundantFalseElim,
+            15 => Lint::NestedRewrite,
+            16 => Lint::JRewrite,
+            17 => Lint::RedundantCongFn,
+            18 => Lint::RedundantEqCombinator,
+            19 => Lint::RedundantMatchConvoy,
             _ => return Err(ModuleCacheError::Corrupt("module warning has an invalid lint tag")),
         };
         let msg = reader.string()?;

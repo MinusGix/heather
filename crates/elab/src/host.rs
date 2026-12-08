@@ -3189,15 +3189,33 @@ impl Host<'_> {
     fn drive(&self, run: &mut Run, speaker: &mut dyn Speaker) -> Result<Ended, String> {
         let span = run.span;
         let what = if run.generator { "generator" } else { "tactic" };
-        let budget = if run.generator { GENERATOR_REQUEST_BUDGET } else { REQUEST_BUDGET };
+        let budget = if run.generator {
+            GENERATOR_REQUEST_BUDGET
+        } else {
+            self.policy.probe_max_requests.map_or(REQUEST_BUDGET, |cap| cap.min(REQUEST_BUDGET))
+        };
         let mut profile = TacticProfile::from_env(span);
         let mut step = profile.time_eval(|| speaker.start());
         for answered in 0..budget {
+            if let Some(deadline) = self.policy.probe_deadline
+                && std::time::Instant::now() >= deadline
+            {
+                return Err(format!("the {what} exceeded the probe time limit after {answered} requests"));
+            }
+            if !run.generator
+                && let (Some(cap), Some(counter)) = (self.policy.probe_max_requests, &self.policy.probe_requests_made)
+                && counter.load(std::sync::atomic::Ordering::Relaxed) >= cap
+            {
+                return Err(format!("the {what} made more than {cap} requests without finishing"));
+            }
             let request = match step {
                 Err(msg) => return Err(format!("{msg}, after {answered} requests")),
                 Ok(Step::Done(e)) => return Ok(Ended::Result(e)),
                 Ok(Step::Ask(request)) => request,
             };
+            if let Some(counter) = &self.policy.probe_requests_made {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             let asked = profile.start(&request);
             let answer = match request {
                 Request::Goal if run.generator => {
@@ -4063,7 +4081,7 @@ impl Host<'_> {
     fn abstract_request(&self, run: &mut Run, h: u64, x: &RExpr) -> Result<u64, Fault> {
         let unsolved = || Fault::Ill("it mentions a hole nothing has solved".into());
         let (at, held) = run.held(h)?;
-        let (term, ty, level) = match held {
+        let (mut term, ty, level) = match held {
             Held::Type(t, l) => {
                 let t = run.committed_ty(&t).ok_or_else(unsolved)?;
                 let Some(c) = crate::code::code_of(&t) else {
@@ -4073,6 +4091,9 @@ impl Host<'_> {
             }
             Held::Term(t, ty, l) => (run.committed_tm(&t).ok_or_else(unsolved)?, run.committed_ty(&ty).ok_or_else(unsolved)?, l),
         };
+        while let Some(r) = crate::spelling::beta_head(&term) {
+            term = r;
+        }
         // A term that is not a local (a test `b < 0x80` in an `if`): every
         // occurrence of it, as written, a mention of the parameter, which
         // `bv_decide` reads a word chosen by a test through. The body is
@@ -4630,6 +4651,66 @@ impl Host<'_> {
     /// family, and a type with a field a later field's type mentions (`∃`'s
     /// `witness`): there a field's type is about the value, not a fact of
     /// its own (docs/tactics/grind-design.md §12).
+    /// True when `ty` is syntactically an order predicate (`Nat::Lt`, `Nat::Le`,
+    /// `Int::Lt`, `Int::Le`). Order predicates are never records, equations,
+    /// arrows, or `False`, and WHNFing `Nat::Lt(x, Nat::pow(2, 64))` forces
+    /// unary `2^64` reduction in the kernel.
+    pub(crate) fn is_order_prop_type(&self, ty: &Type) -> bool {
+        let Type::El { tm, .. } = ty else { return false };
+        crate::omega_cert::named_args(self, tm, "nat::Nat::Lt").is_some()
+            || crate::omega_cert::named_args(self, tm, "nat::Nat::Le").is_some()
+            || crate::omega_cert::named_args(self, tm, "int::Int::Lt").is_some()
+            || crate::omega_cert::named_args(self, tm, "int::Int::Le").is_some()
+            || crate::omega_cert::named_args(self, tm, "bitvec_bounds::Nat::fits").is_some()
+            || crate::omega_cert::named_args(self, tm, "bitvec_bounds::BitVec::fits").is_some()
+    }
+
+    fn is_order_prop_handle(&self, run: &Run, h: u64) -> bool {
+        match run.held(h) {
+            Ok((_, Held::Type(t, _))) => run.committed_ty(&t).is_some_and(|t| self.is_order_prop_type(&t)),
+            _ => false,
+        }
+    }
+
+    fn is_fits_handle(&self, run: &Run, h: u64) -> bool {
+        let Ok((_, Held::Type(t, _))) = run.held(h) else { return false };
+        let Some(Type::El { tm, .. }) = run.committed_ty(&t) else { return false };
+        crate::omega_cert::named_args(self, &tm, "bitvec_bounds::Nat::fits").is_some()
+            || crate::omega_cert::named_args(self, &tm, "bitvec_bounds::BitVec::fits").is_some()
+    }
+
+    /// True if `h` is a call to a `BitVec` primitive, `Nat::pow`, any
+    /// `bitvec_bounds::*` constant/predicate (`U64_MOD`, `fits`, `modulus`),
+    /// or an order predicate that `spell_round` must never unfold into
+    /// bit-by-bit `cons_bit`/`tail_bits` trees or unary `2^64`.
+    fn is_unspellable_handle(&self, run: &Run, h: u64) -> bool {
+        let tm = match run.held(h) {
+            Ok((_, Held::Term(t, _, _))) => run.committed_tm(&t),
+            Ok((_, Held::Type(t, _))) => match run.committed_ty(&t) {
+                Some(Type::El { tm, .. }) => Some((*tm).clone()),
+                _ => None,
+            },
+            Err(_) => None,
+        };
+        let Some(tm) = tm else { return false };
+        let mut head = &tm;
+        while let Some((fun, _)) = crate::spelling::app_of(head) {
+            head = fun;
+        }
+        let Term::GlobalTm { var, .. } = head else { return false };
+        self.global_abs_of(*var)
+            .and_then(|abs| crate::NameLookup(self).global_qualified_name_at(abs))
+            .is_some_and(|name| {
+                name.starts_with("bitvec::BitVec::")
+                    || name.starts_with("bitvec_bounds::")
+                    || name == "nat::Nat::pow"
+                    || name == "nat::Nat::Lt"
+                    || name == "nat::Nat::Le"
+                    || name == "int::Int::Lt"
+                    || name == "int::Int::Le"
+            })
+    }
+
     fn fields_request(&self, run: &mut Run, e: &RExpr) -> Result<(u64, Vec<(String, u64)>), Fault> {
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
@@ -4644,10 +4725,12 @@ impl Host<'_> {
         // The spelling the inductive is read off is the one projected at,
         // as `inductive_of` reads it: as written, unspelled, or once in head
         // normal form (`a.Same(b)` is a definition whose value is a `∧`).
+        // Never WHNF order predicates (`Nat::Lt(x, Nat::pow(2, 64))` forces 2^64).
         let of = |t: &Type| crate::goal_combinators::type_inductive(self, &cx, t);
+        let skip_whnf = self.is_order_prop_type(&ty);
         let spelled = std::iter::once(Some(ty.clone()))
             .chain(std::iter::once_with(|| self.unspell_here(&ty)))
-            .chain(std::iter::once_with(|| self.goal_oracle().whnf_type(&cx.gamma, &ty).ok()))
+            .chain(std::iter::once_with(|| if skip_whnf { None } else { self.goal_oracle().whnf_type(&cx.gamma, &ty).ok() }))
             .flatten()
             .find_map(|s| of(&s).map(|ind| (ind, s)));
         let Some((ind, record_ty)) = spelled else {
@@ -5903,7 +5986,12 @@ impl Host<'_> {
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
         match self.reify_ty(run, e, at) {
-            Ok((ty, level)) => Ok(run.issue_now(at, Held::Type(run.partial_ty(&ty), level))),
+            Ok((mut ty, level)) => {
+                while let Some(r) = crate::spelling::beta_head_ty(&ty) {
+                    ty = r;
+                }
+                Ok(run.issue_now(at, Held::Type(run.partial_ty(&ty), level)))
+            }
             Err(f) => {
                 run.restore(mark);
                 Err(f)

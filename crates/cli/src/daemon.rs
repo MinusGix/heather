@@ -276,6 +276,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             || a == "--build-times"
             || a == "--unbuilt"
             || a == "--build-worker"
+            || a == "--fix"
         {
             return None;
         }

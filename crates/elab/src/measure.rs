@@ -1049,7 +1049,7 @@ pub(crate) fn lower(
     let absurd = Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            generated: true,
             scrut: Box::new(var(H, span)),
             eqbind: None,
             motive: None,
@@ -1480,7 +1480,7 @@ pub(crate) fn lower_group(
     let absurd = Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            generated: true,
             scrut: Box::new(var(H, span)),
             eqbind: None,
             motive: None,
@@ -4786,7 +4786,7 @@ impl Respell<'_> {
             let m = Expr {
                 kind: ExprKind::Match {
                     form: MatchForm::Match,
-                    generated: false,
+                    generated: true,
                     scrut: Box::new(at),
                     eqbind: None,
                     motive: Some(Box::new(lam(&[&b], ty_lit(motive_body, span), span))),
@@ -4814,7 +4814,7 @@ impl Respell<'_> {
         let proof_match = Expr {
             kind: ExprKind::Match {
                 form: MatchForm::Match,
-                generated: false,
+                generated: true,
                 scrut: Box::new(c.clone()),
                 eqbind: None,
                 motive: Some(Box::new(lam(&[&s], ty_lit(goal, span), span))),
@@ -4927,7 +4927,7 @@ impl Respell<'_> {
         let matched = Expr {
             kind: ExprKind::Match {
                 form: MatchForm::Match,
-                generated: false,
+                generated: true,
                 scrut: Box::new(var(v, span)),
                 eqbind: None,
                 motive: Some(Box::new(motive)),
@@ -5053,7 +5053,7 @@ impl Respell<'_> {
             let m = Expr {
                 kind: ExprKind::Match {
                     form: MatchForm::Match,
-                    generated: false,
+                    generated: true,
                     scrut: Box::new(on.clone()),
                     eqbind: None,
                     motive: Some(Box::new(lam(&[&z], ty_lit(motive_ty, span), span))),
@@ -5149,7 +5149,7 @@ impl Respell<'_> {
         let matched = Expr {
             kind: ExprKind::Match {
                 form: MatchForm::Match,
-                generated: false,
+                generated: true,
                 scrut: Box::new(e_src.clone()),
                 eqbind: None,
                 motive: Some(Box::new(motive)),
@@ -5661,7 +5661,7 @@ pub(crate) fn companions(
     let absurd = |h: &str| Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            generated: true,
             scrut: Box::new(var(h, span)),
             eqbind: None,
             motive: None,
@@ -5712,7 +5712,7 @@ pub(crate) fn companions(
     let inner = Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            generated: true,
             scrut: Box::new(var(W, span)),
             eqbind: None,
             motive: Some(Box::new(lam(
@@ -5750,7 +5750,7 @@ pub(crate) fn companions(
     let irrel_elim = Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            generated: true,
             scrut: Box::new(var(Z, span)),
             eqbind: None,
             motive: Some(Box::new(lam(

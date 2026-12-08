@@ -422,7 +422,7 @@ pub(crate) struct ModuleJournal {
 }
 
 impl ModuleJournal {
-    fn new(base_psi: usize, base_warnings: usize) -> Self {
+    pub(crate) fn new(base_psi: usize, base_warnings: usize) -> Self {
         Self {
             events: Vec::new(),
             base_psi,

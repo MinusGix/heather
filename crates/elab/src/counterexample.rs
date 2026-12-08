@@ -116,6 +116,12 @@ pub fn searches() -> u64 {
     SEARCHES.with(Cell::get)
 }
 
+/// Reset the per-thread counterexample search counter (used by `heather probe`
+/// between speculative probes so long runs keep counterexample diagnostics).
+pub(crate) fn reset_searches() {
+    SEARCHES.with(|s| s.set(0));
+}
+
 /// Marks one `by` tactic run open for as long as it lives. Only the
 /// outermost run's failure is a verdict; a nested one (a tactic's quoted
 /// term elaborating another `by`) may be caught by its caller.
@@ -453,6 +459,9 @@ impl Counterexamples<'_> {
     /// is taken down, so the recorded context is still the world's.
     pub(crate) fn enrich(&self, decl: &heather_syntax::Decl, error: crate::ElabError) -> crate::ElabError {
         let Some(capsule) = CAPSULE.with(|c| c.borrow_mut().take()) else { return error };
+        if self.0.policy.probe_deadline.is_some_and(|d| Instant::now() >= d) {
+            return error;
+        }
         if !is_item(decl) {
             trace(|| format!("`{}` is not the item being checked", decl.name));
             return error;

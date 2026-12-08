@@ -209,12 +209,17 @@ impl Constructors<'_> {
     /// Warn once, at the outermost finite `Cons(…, …Nil)` spine, after
     /// constructor resolution has proved that it is the standard `List` and
     /// not merely another declaration using familiar constructor names.
+    ///
+    /// A structured `[…]` fix is offered only in checking position: list
+    /// literals are checking-only in inferring positions such as unannotated
+    /// `let xs = Cons(1, Nil);`.
     pub(super) fn lint_manual_list_construction(
         &self,
         cx: &Cx,
         expr: &Expr,
         ind: &Inductive,
         ctor: usize,
+        in_checking: bool,
     ) {
         if !self.is_standard_list(ind) || !self.standard_list_literal_instance_registered() {
             return;
@@ -231,10 +236,15 @@ impl Constructors<'_> {
             return;
         }
         if !self.manual_list_spine(cx, expr, ind.tag, nil, cons) { return; }
-        self.emit_lint(
+        let fix = in_checking.then(|| crate::LintFix {
+            span: expr.span,
+            replacement: String::new(),
+        });
+        crate::name_lookup::NameLookup(self).emit_lint_with_fix(
             crate::Lint::ManualListConstruction,
             "this builds a concrete list with a manual `Cons`/`Nil` spine; write `[…]` instead (your parentheses have suffered enough)",
             expr.span,
+            fix,
         );
     }
 
@@ -763,7 +773,7 @@ impl Constructors<'_> {
         let args = application::resolve_constructor_arguments(&ind, i, &args, &named, expr.span)?
             .unwrap_or(args);
         if args.len() != ind.ctors[i].fields.len() { return Ok(None); }
-        self.lint_manual_list_construction(cx, expr, &ind, i);
+        self.lint_manual_list_construction(cx, expr, &ind, i, true);
         Ok(Some((i, args)))
     }
 

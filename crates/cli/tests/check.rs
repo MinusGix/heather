@@ -901,3 +901,121 @@ fn the_cache_dir_variable_moves_the_default_store() {
     assert!(work.join(".heather/cache").is_dir());
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn check_fix_rewrites_target_only_and_rechecks() {
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-check-fix-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let dep_src = "fn dep_add(a: Nat, b: Nat) → Nat { a }\nfn dep_nested() → Nat { dep_add(0)(1) }\n";
+    let main_src = "\
+import dep;
+inductive Pair { Mk(Nat, Nat) }
+fn first(p: Pair) → Nat { match p { Mk(x, unused) => x } }
+fn call_nested() → Nat { dep_add(0)(1) }
+theorem nested_rw(a: Nat, b: Nat, c: Nat, p: a = b, q: b = c): a = c {
+    rewrite(p, rewrite(q, refl))
+}
+theorem via_j(a: Nat, b: Nat, h: a = b): Succ(a) = Succ(b) {
+    j(sym(h), λ x _ => Succ(x) = Succ(b), refl)
+}
+";
+    let dep_path = root.join("dep.hthr");
+    let main_path = root.join("main.hthr");
+    std::fs::write(&dep_path, dep_src).unwrap();
+    std::fs::write(&main_path, main_src).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args(["check", "--no-daemon", "--review", "--fix", "main.hthr"])
+        .output()
+        .expect("run heather check --fix");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("fix: applied 4 fixes in 1 file (re-checked ok)"), "{stdout}");
+
+    // Imported dependency must NEVER be rewritten by `--fix`.
+    assert_eq!(std::fs::read_to_string(&dep_path).unwrap(), dep_src);
+    let fixed = std::fs::read_to_string(&main_path).unwrap();
+    assert!(fixed.contains("Mk(x, _) => x"), "{fixed}");
+    assert!(fixed.contains("dep_add(0, 1)"), "{fixed}");
+    assert!(fixed.contains("rewrite(p, q, refl)"), "{fixed}");
+    assert!(fixed.contains("rewrite(h, refl)"), "{fixed}");
+
+    // A second `--review` check on the rewritten target must be completely clean.
+    let recheck = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args(["check", "--no-daemon", "--review", "main.hthr"])
+        .output()
+        .expect("re-check main.hthr");
+    assert_eq!(recheck.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&recheck.stderr);
+    assert!(!stderr.contains("main.hthr:"), "unexpected warnings after --fix:\n{stderr}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn check_fix_multipass_and_review_over_warm_cache() {
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-check-fix-multi-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let cache_dir = root.join("cache");
+    let src = "\
+inductive Bit { B0, B1 }
+theorem nested(b: Bit, x: Nat, y: Nat, z: Nat, p: x = y, q: y = z): x = z {
+    (match b as λ _ => x = y → x = z {
+        B0 => λ h => rewrite(h, j(sym(q), λ w _ => w = z, refl)),
+        B1 => λ h => rewrite(h, j(sym(q), λ w _ => w = z, refl)),
+    })(p)
+}
+";
+    let file_path = root.join("nested.hthr");
+    std::fs::write(&file_path, src).unwrap();
+
+    // First warm the cache WITHOUT `--review`.
+    let warm = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args(["check", "--no-daemon", "--cache", "--cache-dir", cache_dir.to_str().unwrap(), "nested.hthr"])
+        .output()
+        .expect("warm cache");
+    assert_eq!(warm.status.code(), Some(0), "{}", String::from_utf8_lossy(&warm.stderr));
+
+    // Now run `--cache --review --fix`: must bypass cached non-review replay on the target
+    // and converge across multiple passes (convoy -> j-rewrite -> nested-rewrite).
+    let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "--cache",
+            "--cache-dir",
+            cache_dir.to_str().unwrap(),
+            "--review",
+            "--fix",
+            "nested.hthr",
+        ])
+        .output()
+        .expect("run --cache --review --fix");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("across 3 passes (re-checked ok)"), "{stdout}");
+    let fixed = std::fs::read_to_string(&file_path).unwrap();
+    assert!(fixed.contains("match b {"), "{fixed}");
+    assert!(fixed.contains("B0 => rewrite(p, q, refl),"), "{fixed}");
+    assert!(fixed.contains("B1 => rewrite(p, q, refl),"), "{fixed}");
+
+    std::fs::remove_dir_all(&root).ok();
+}

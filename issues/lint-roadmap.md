@@ -4,7 +4,7 @@ status: open
 labels: [tooling,lint,diagnostics,design,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-09-16
+updated: 2026-12-08
 ---
 
 Heather now has stable lint identities, a registered source-AST lint pass, and
@@ -82,3 +82,5 @@ and the distinction between activation level and style profile belong to
   always-on warnings rather than treating removable annotations as defects.
 - 2026-09-16: Some lints determine their own fix ("write `_` instead", "write `[…]` instead"); [[lint-mechanical-fix-mode]] owns applying those, and assumes only that fixability is a property of the individual lint rather than of a profile.
 - 2026-09-17: The first review-mode lint: [[lint-redundant-match-motive]] runs only under `heather check --review` (`Elaborator::set_review_lints`), because its recognizer re-elaborates and kernel-checks every written motive and was 45% of `lib/certgen/ir_v1.hthr`'s check and 20% of the x86 model's while finding nothing on a library that had already adopted its findings. The rule that falls out: a lint whose recognizer is a second elaboration of the item is review advice, never an always-on warning.
+- 2026-12-08: Wave 1 lint/autofix round: fixed [[review-lint-redundant-motive-on-generated]] and [[unused-payload-lint-statement-if-decreases]], implemented `heather check --fix` ([[lint-mechanical-fix-mode]]) and structured `ManualListConstruction` fixes ([[collection-literal-fixits]]), added `NestedCall` fixes, `RedundantFalseElim`, `NestedRewrite`, and review-mode probed `JRewrite` + `RedundantCongFn`. Filed [[have-destructuring]] and [[review-lints-cache-key]].
+- 2026-12-08: Wave 2 lint/autofix round: added `RedundantEqCombinator` (`trans(refl, h)` / `trans(h, refl)` / `sym(sym(h))` / `sym(refl)` / `rewrite(refl, e)`, outside type signatures), review-mode probed `RedundantMatchConvoy` (both hypothesis convoys and hand-rolled `}(refl, …)` equality convoys → `match [eq:] e { … }` with capture-avoiding `LintFix`), deterministic `MatchFunctionApplication` fixes ([[lint-match-function-application]]), parenthesized-scrutinee + comment-safe + `eqbind` `RedundantMatchMotive` fixes, multi-pass convergent `--fix`, and target-fresh replay bypass under `--review` ([[review-lints-cache-key]]). Filed [[omega-closes-arbitrary-goal-by-contradiction]].

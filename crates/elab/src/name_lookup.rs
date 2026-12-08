@@ -403,24 +403,93 @@ impl NameLookup<'_> {
         });
     }
 
-    pub(crate) fn run_source_lints(&self, item: &Item, source: &lint::Source<'_>) {
-        self.pass.warnings.borrow_mut().retain(|w| {
-            w.lint != Lint::NumeralDefaultCarrier || source.holds_numeral_notation(w.span)
-        });
-        for warning in self
-            .pass.warnings
-            .borrow_mut()
-            .iter_mut()
-            .filter(|w| w.lint == Lint::RedundantMatchMotive)
+    pub(crate) fn run_source_lints(&self, item: &Item, source: &lint::Source<'_>, warn_mark: usize) {
+        let findings = lint::check_item(item, source);
         {
-            if let Some(fix) = &mut warning.fix
-                && let Some(span) = source.complete_motive_fix(item, fix.span)
-            {
-                fix.span = span;
-                fix.replacement = " ".into();
+            let mut warnings = self.pass.warnings.borrow_mut();
+            let mut idx = 0usize;
+            warnings.retain(|w| {
+                let keep = if idx < warn_mark {
+                    true
+                } else {
+                    match w.lint {
+                        Lint::NumeralDefaultCarrier => source.holds_numeral_notation(w.span),
+                        Lint::RedundantMatchMotive => source.has_written_match_motive(item, w.span),
+                        Lint::JRewrite => source.has_written_j(item, w.span),
+                        Lint::RedundantCongFn => source.has_written_cong_fn(item, w.span),
+                        Lint::ManualListConstruction => source.has_written_cons(item, w.span),
+                        Lint::RedundantMatchConvoy => {
+                            source.has_written_match_convoy(item, w.span)
+                                && !findings.iter().any(|f| {
+                                    f.lint == Lint::MatchFunctionApplication
+                                        && w.span.start <= f.span.start
+                                        && f.span.end <= w.span.end
+                                })
+                        }
+                        _ => true,
+                    }
+                };
+                idx += 1;
+                keep
+            });
+            for warning in warnings[warn_mark..].iter_mut() {
+                match warning.lint {
+                    Lint::RedundantMatchMotive => {
+                        if let Some(fix) = &mut warning.fix {
+                            if let Some(span) =
+                                source.complete_motive_fix(item, fix.span, warning.span.start)
+                            {
+                                fix.span = span;
+                                fix.replacement = " ".into();
+                            } else {
+                                warning.fix = None;
+                            }
+                        }
+                    }
+                    Lint::ManualListConstruction => {
+                        if let Some(fix) = &mut warning.fix && fix.replacement.is_empty() {
+                            if let Some(replacement) = source.complete_list_fix(item, fix.span) {
+                                fix.replacement = replacement;
+                            } else {
+                                warning.fix = None;
+                            }
+                        }
+                    }
+                    Lint::JRewrite => {
+                        if let Some(fix) = &mut warning.fix && fix.replacement.is_empty() {
+                            if let Some(replacement) = source.complete_j_rewrite_fix(item, fix.span) {
+                                fix.replacement = replacement;
+                            } else {
+                                warning.fix = None;
+                            }
+                        }
+                    }
+                    Lint::RedundantCongFn => {
+                        if let Some(fix) = &mut warning.fix && fix.replacement.is_empty() {
+                            if let Some(replacement) = source.complete_cong_fn_fix(item, fix.span) {
+                                fix.replacement = replacement;
+                            } else {
+                                warning.fix = None;
+                            }
+                        }
+                    }
+                    Lint::RedundantMatchConvoy => {
+                        if let Some(fix) = &mut warning.fix && fix.replacement.is_empty() {
+                            if let Some((span, replacement)) =
+                                source.complete_convoy_fix(item, fix.span)
+                            {
+                                fix.span = span;
+                                fix.replacement = replacement;
+                            } else {
+                                warning.fix = None;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
-        for finding in lint::check_item(item, source) {
+        for finding in findings {
             // A dead arm's body is deliberately never checked. Its dedicated
             // semantic warning already says so; piling lexical unused-binder
             // findings onto names in that body would pretend we had analyzed
