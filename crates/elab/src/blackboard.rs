@@ -162,6 +162,7 @@ struct Laws {
     defn: u64,
     rfl: u64,
     elim_false: u64,
+    and_curry: Option<u64>,
     subst_l: Option<u64>,
     /// `Bool`'s reference, and the reflection laws [`Engine::reflect_round`]
     /// reads a decided connective or comparison by (each optional: a world
@@ -407,6 +408,7 @@ impl Host<'_> {
             defn: law(run, "logic::eq_defn")?,
             rfl: law(run, "logic::eq_rfl")?,
             elim_false: law(run, "logic::false_elim")?,
+            and_curry: self.lookup_request(run, "logic::and_curry").ok(),
             subst_l: self.lookup_request(run, "logic::eq_subst_l").ok(),
             bool_ty: self.lookup_request(run, "Bool").ok(),
             not_fn: self.lookup_request(run, "Bool::not").ok(),
@@ -631,6 +633,7 @@ impl Engine<'_, '_> {
         };
         if goal_has_holes && sides.is_none() {
             self.saturate(&mut g);
+            self.check_negs(run, &mut g);
         } else if matches!(form, GoalForm::Other)
             && !self.is_order_prop(run, goal)
             && g.diseqs.is_empty()
@@ -1445,10 +1448,16 @@ impl Engine<'_, '_> {
                 if !is_false {
                     return;
                 }
-                if let Ok(HeadView::Eq(l, r)) = self.host.view_request(run, dom)
-                    && let (Some(a), Some(b)) = (self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH))
-                {
-                    g.diseqs.push(Diseq { a, b, proof: e.clone() });
+                match self.host.view_request(run, dom) {
+                    Ok(HeadView::Eq(l, r)) => {
+                        if let (Some(a), Some(b)) = (self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH)) {
+                            g.diseqs.push(Diseq { a, b, proof: e.clone() });
+                        }
+                    }
+                    Ok(HeadView::Global(_, ref name, ref args)) if name == "And" && args.len() == 2 => {
+                        self.register_neg_terms(run, g, dom, 4);
+                    }
+                    _ => {}
                 }
                 if g.clash.is_none() {
                     let dom_is_order = self.is_order_prop(run, dom);
@@ -1628,6 +1637,7 @@ impl Engine<'_, '_> {
     fn close_graph(&self, run: &mut Run, g: &mut Graph, lemmas: bool, target: Option<(NodeId, NodeId)>) {
         let done = |g: &mut Graph| g.clash.is_some() || target.is_some_and(|(a, b)| g.same(a, b));
         self.saturate(g);
+        self.check_negs(run, g);
         if done(g) {
             return;
         }
@@ -1639,6 +1649,7 @@ impl Engine<'_, '_> {
             let reflected = self.reflect_round(run, g);
             let cancelled = self.cancel_round(run, g);
             self.saturate(g);
+            self.check_negs(run, g);
             if done(g) || !(spelled || reflected || cancelled) {
                 break;
             }
@@ -1649,12 +1660,14 @@ impl Engine<'_, '_> {
                     break;
                 }
                 self.saturate(g);
+                self.check_negs(run, g);
                 if done(g) {
                     return;
                 }
                 // An instance may decide a connective or meet a law.
                 if self.reflect_round(run, g) | self.cancel_round(run, g) {
                     self.saturate(g);
+                    self.check_negs(run, g);
                     if done(g) {
                         return;
                     }
@@ -1698,6 +1711,98 @@ impl Engine<'_, '_> {
                 return;
             }
         }
+    }
+
+    /// Add equality terms occurring inside a negated conjunction `(A ∧ B) → False`
+    /// to the graph so congruence closure can join them.
+    fn register_neg_terms(&self, run: &mut Run, g: &mut Graph, dom: u64, depth: usize) {
+        if depth == 0 {
+            return;
+        }
+        match self.host.view_request(run, dom) {
+            Ok(HeadView::Eq(l, r)) => {
+                let _ = self.node(run, g, l, READ_DEPTH);
+                let _ = self.node(run, g, r, READ_DEPTH);
+            }
+            Ok(HeadView::Global(_, ref name, ref args)) if name == "And" && args.len() == 2 => {
+                let (a, b) = (args[0], args[1]);
+                self.register_neg_terms(run, g, a, depth - 1);
+                self.register_neg_terms(run, g, b, depth - 1);
+            }
+            _ => {}
+        }
+    }
+
+    /// Discharge any negated conjunction `ne : (A ∧ B) → False` in `g.negs`
+    /// whose conjuncts are all proved in `g` (via congruence closure, `refl`,
+    /// or hypotheses in `g.hyps`).
+    fn check_negs(&self, run: &mut Run, g: &mut Graph) {
+        if g.clash.is_some() || g.negs.is_empty() || self.laws.and_curry.is_none() {
+            return;
+        }
+        for (dom, neg_e) in g.negs.clone() {
+            if let Ok(HeadView::Global(_, ref name, ref args)) = self.host.view_request(run, dom)
+                && name == "And"
+                && args.len() == 2
+                && let Some(falsum) = self.discharge_neg(run, g, dom, neg_e, 4)
+            {
+                g.clash = Some(Clash::False(falsum));
+                return;
+            }
+        }
+    }
+
+    /// Given `f : dom → R`, discharge `dom` (either a conjunction tree via
+    /// `logic::and_curry` or a single provable conjunct) to obtain a proof of `R`.
+    fn discharge_neg(&self, run: &mut Run, g: &Graph, dom: u64, f: RExpr, depth: usize) -> Option<RExpr> {
+        if depth > 0
+            && let Ok(HeadView::Global(_, ref name, ref args)) = self.host.view_request(run, dom)
+            && name == "And"
+            && args.len() == 2
+        {
+            let and_curry = self.laws.and_curry?;
+            let (p, q) = (args[0], args[1]);
+            let curried = apps(RExpr::Global(and_curry), vec![RExpr::Hd(p), RExpr::Hd(q), RExpr::Blank, f]);
+            let q_to_r = self.discharge_neg(run, g, p, curried, depth - 1)?;
+            return self.discharge_neg(run, g, q, q_to_r, depth - 1);
+        }
+        let arg = self.prove_conj_atom(run, g, dom)?;
+        Some(RExpr::App(Box::new(f), Box::new(arg)))
+    }
+
+    /// Prove a single conjunct inside a negated conjunction from `g`: an
+    /// equation by congruence closure or `refl`, or any proposition by a
+    /// matching hypothesis in `g.hyps`.
+    fn prove_conj_atom(&self, run: &mut Run, g: &Graph, dom: u64) -> Option<RExpr> {
+        if let Ok(HeadView::Eq(l, r)) = self.host.view_request(run, dom) {
+            if let Some(a) = self.term_at(run, l, g.at).and_then(|t| g.lookup(&t))
+                && let Some(b) = self.term_at(run, r, g.at).and_then(|t| g.lookup(&t))
+                && g.same(a, b)
+            {
+                return self.explain_expr(run, g, a, b).ok();
+            }
+            if self.host.defeq_at(run, g.at, &RExpr::Hd(l), &RExpr::Hd(r)).unwrap_or(false) {
+                return Some(apps(RExpr::Global(self.laws.rfl), vec![RExpr::Blank, RExpr::Hd(l)]));
+            }
+            return None;
+        }
+        let dom_is_order = self.is_order_prop(run, dom);
+        let dom_is_fits = self.host.is_fits_handle(run, dom);
+        for (hyp_ty, hyp_e) in &g.hyps {
+            if dom_is_order != self.is_order_prop(run, *hyp_ty) {
+                continue;
+            }
+            if dom_is_fits || self.host.is_fits_handle(run, *hyp_ty) {
+                continue;
+            }
+            if dom_is_order && !self.same_type_syntax(run, *hyp_ty, dom) {
+                continue;
+            }
+            if self.host.defeq(run, &RExpr::Hd(*hyp_ty), &RExpr::Hd(dom)).unwrap_or(false) {
+                return Some(hyp_e.clone());
+            }
+        }
+        None
     }
 
     /// Two constructor values in one class: their fields' classes one, or a
@@ -2298,8 +2403,10 @@ impl Engine<'_, '_> {
                 let mut inner = Graph::new(run.held(op.body).ok()?.0);
                 self.load(run, &mut inner, false);
                 self.saturate(&mut inner);
+                self.check_negs(run, &mut inner);
                 if inner.clash.is_none() && (self.reflect_round(run, &mut inner) | self.cancel_round(run, &mut inner)) {
                     self.saturate(&mut inner);
+                    self.check_negs(run, &mut inner);
                 }
                 trace!("    refuting: {} nodes, {} diseqs, clash {}", inner.nodes.len(), inner.diseqs.len(), inner.clash.is_some());
                 let p = if let Some(clash) = inner.clash.clone() {

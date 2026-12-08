@@ -34,10 +34,9 @@ record SlotKey {
 
 theorem SlotKey::ext(a, b: SlotKey, hi: a.idx = b.idx, hg: a.gen = b.gen): a = b {
     match a {
-        SlotKey(ai, ag) => match b {
+        SlotKey(_, _) => match b {
             SlotKey(_, _) =>
-                j(hi, λ xi _ => SlotKey(ai, ag) = SlotKey(xi, b.gen),
-                    j(hg, λ xg _ => SlotKey(ai, ag) = SlotKey(ai, xg), refl)),
+                rewrite(sym(hi), sym(hg), refl),
         },
     }
 }
@@ -80,7 +79,7 @@ theorem count_occ_snoc_occ<V>(xs: List<SlotEntry<V>>, g: Nat, v: V):
         Nil => refl,
         Cons(e, rest) => match e {
             Vacant(_) => count_occ_snoc_occ(rest, g, v),
-            Occupied(_, _) => cong_fn(λ n => n + 1, count_occ_snoc_occ(rest, g, v)),
+            Occupied(_, _) => cong(count_occ_snoc_occ(rest, g, v)),
         },
     }
 }
@@ -97,7 +96,7 @@ theorem count_occ_update_vac_to_occ<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v:
             },
             Succ(k) => match e {
                 Vacant(_) => count_occ_update_vac_to_occ(rest, k, g, g2, v, h),
-                Occupied(_, _) => cong_fn(λ n => n + 1, count_occ_update_vac_to_occ(rest, k, g, g2, v, h)),
+                Occupied(_, _) => cong(count_occ_update_vac_to_occ(rest, k, g, g2, v, h)),
             },
         },
     }
@@ -115,7 +114,7 @@ theorem count_occ_update_occ_to_vac<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v:
             },
             Succ(k) => match e {
                 Vacant(_) => count_occ_update_occ_to_vac(rest, k, g, g2, v, h),
-                Occupied(_, _) => cong_fn(λ n => n + 1, count_occ_update_occ_to_vac(rest, k, g, g2, v, h)),
+                Occupied(_, _) => cong(count_occ_update_occ_to_vac(rest, k, g, g2, v, h)),
             },
         },
     }
@@ -148,7 +147,7 @@ theorem nth_snoc_other<A>(xs: List<A>, x: A, i: Nat, ne: i ≠ xs.len()):
         },
         Cons(_, rest) => match i {
             Zero => refl,
-            Succ(k) => nth_snoc_other(rest, x, k, λ eq => ne(cong_fn(λ n => n + 1, eq))),
+            Succ(k) => nth_snoc_other(rest, x, k, λ eq => ne(cong(eq))),
         },
     }
 }
@@ -230,7 +229,7 @@ fn slot_at_opt<V>(entries: List<SlotEntry<V>>, k: SlotKey, opt: Option<SlotEntry
                 Inl(eq_g) => {
                     let h_occ: (entries.nth(k.idx) = Some(Occupied(g, v))) = trans(h, cong_fn(Some, he));
                     let h_eq: (entries.nth(k.idx) = Some(Occupied(k.gen, v))) =
-                        j(eq_g, λ xg _ => entries.nth(k.idx) = Some(Occupied(xg, v)), h_occ);
+                        rewrite(sym(eq_g), h_occ);
                     Present(v, Exists(v, h_eq))
                 },
                 Inr(ne_g) => Absent(λ ex => {
@@ -287,9 +286,9 @@ theorem SlotMap::nth_of_at_val<V>(s: SlotMap<V>, k: SlotKey, ok: ∥s.Has(k)∥)
                     let h_occ: (s.entries.nth(k.idx) = Some(Occupied(g, v))) =
                         trans(h, cong_fn(Some, he));
                     let h_eq: (s.entries.nth(k.idx) = Some(Occupied(k.gen, v))) =
-                        j(eq_g, λ xg _ => s.entries.nth(k.idx) = Some(Occupied(xg, v)), h_occ);
+                        rewrite(sym(eq_g), h_occ);
                     let v_eq: (s.at(k).val(holds := ok) = v) = SlotMap::at_val_of_nth(s, k, v, h_eq, ok);
-                    trans(sym(h_occ), j(sym(v_eq), λ x _ => s.entries.nth(k.idx) = Some(Occupied(k.gen, x)), h_eq))
+                    trans(sym(h_occ), rewrite(v_eq, h_eq))
                 },
                 Inr(ne_g) => {
                     let ff: ∥False∥ = within Squash {
@@ -335,7 +334,7 @@ fn slot_alloc_go<V>(entries: List<SlotEntry<V>>, free: List<Nat>, count: Nat,
                     count_occ_update_vac_to_occ(entries, idx, g0, g, v, h_vac);
                 let free_ok: ((j_idx: Nat) → Mem(j_idx, rest) → ∃ g1: Nat, ne.nth(j_idx) = Some(Vacant(g1))) =
                     λ j_idx mj => {
-                        let jne: (j_idx ≠ idx) = λ eq => nd_head.left(j(eq, λ x _ => Mem(x, rest), mj));
+                        let jne: (j_idx ≠ idx) = λ eq => nd_head.left(rewrite(sym(eq), mj));
                         let ex_j = sv.right.left(j_idx, Inr(mj));
                         Exists(ex_j.witness, trans(entries.nth_update_other(idx, λ _ => Occupied(g, v), j_idx, jne), ex_j.proof))
                     };
@@ -368,10 +367,9 @@ fn slot_remove_entry<V>(s: SlotMap<V>, k: SlotKey, e: SlotEntry<V>,
                     let free_ok: ((j_idx: Nat) → Mem(j_idx, nf) → ∃ g1: Nat, ne.nth(j_idx) = Some(Vacant(g1))) =
                         λ j_idx mj => match mj {
                             Inl(eq_j) => Exists(g + 1,
-                                j(sym(eq_j), λ x _ => ne.nth(x) = Some(Vacant(g + 1)),
-                                    s.entries.nth_update_here(k.idx, λ _ => Vacant(g + 1), Occupied(g, v), h))),
+                                rewrite(eq_j, s.entries.nth_update_here(k.idx, λ _ => Vacant(g + 1), Occupied(g, v), h))),
                             Inr(mr) => {
-                                let jne: (j_idx ≠ k.idx) = λ eq => not_in_free(j(eq, λ x _ => Mem(x, s.free), mr));
+                                let jne: (j_idx ≠ k.idx) = λ eq => not_in_free(rewrite(sym(eq), mr));
                                 let ex_j = sv.right.left(j_idx, mr);
                                 Exists(ex_j.witness, trans(s.entries.nth_update_other(k.idx, λ _ => Vacant(g + 1), j_idx, jne), ex_j.proof))
                             },
@@ -524,10 +522,10 @@ theorem slot_alloc_go_nth_other<V>(entries: List<SlotEntry<V>>, free: List<Nat>,
             Inl(eq_i) => {
                 let ne_g: (k.gen ≠ 0) = λ eg => ne(SlotKey::ext(k, SlotKey(entries.len(), 0), eq_i, eg));
                 let no_before: (¬(∃ v0: V, entries.nth(k.idx) = Some(Occupied(k.gen, v0)))) =
-                    λ ex => absurd(trans(sym(ex.proof), j(sym(eq_i), λ x _ => entries.nth(x) = None, nth_past_none(entries, entries.len(), { omega }))));
+                    λ ex => absurd(trans(sym(ex.proof), rewrite(sym(eq_i), in := nth_past_none(entries, entries.len(), { omega }))));
                 let no_after: (¬(∃ v0: V, (entries ++ [Occupied(0, v)]).nth(k.idx) = Some(Occupied(k.gen, v0)))) =
                     λ ex => {
-                        let e_here = j(sym(eq_i), λ x _ => (entries ++ [Occupied(0, v)]).nth(x) = Some(Occupied(0, v)), nth_snoc_here(entries, Occupied(0, v)));
+                        let e_here = rewrite(sym(eq_i), in := nth_snoc_here(entries, Occupied(0, v)));
                         let eq_e = Option::some_inj(Occupied(k.gen, ex.witness), Occupied(0, v), trans(sym(ex.proof), e_here));
                         ne_g(SlotEntry::occ_inj_gen(k.gen, 0, ex.witness, v, eq_e))
                     };
@@ -653,7 +651,7 @@ theorem slot_remove_entry_nth_other<V>(s: SlotMap<V>, k, k2: SlotKey, ne: k2 ≠
                     let ne_g: (k2.gen ≠ k.gen) = λ eg => ne(SlotKey::ext(k2, k, eq_i, eg));
                     let no_before: (¬s.Has(k2)) =
                         λ ex => {
-                            let ex_i = j(eq_i, λ x _ => s.entries.nth(x) = Some(Occupied(k2.gen, ex.witness)), ex.proof);
+                            let ex_i = rewrite(eq_i, in := ex.proof);
                             let eq_e = Option::some_inj(Occupied(k2.gen, ex.witness), Occupied(g, v), trans(sym(ex_i), h));
                             ne_g(trans(SlotEntry::occ_inj_gen(k2.gen, g, ex.witness, v, eq_e), eq_g))
                         };
@@ -665,8 +663,8 @@ theorem slot_remove_entry_nth_other<V>(s: SlotMap<V>, k, k2: SlotKey, ne: k2 ≠
                     let no_after: (¬slot_remove_entry(s, k, Occupied(g, v), h).Has(k2)) =
                         λ ex => {
                             let e_here = s.entries.nth_update_here(k.idx, λ _ => Vacant(g + 1), Occupied(g, v), h);
-                            let ex_u = j(res_eq, λ xs _ => xs.nth(k2.idx) = Some(Occupied(k2.gen, ex.witness)), ex.proof);
-                            let ex_i = j(eq_i, λ x _ => s.entries.update(k.idx, λ _ => Vacant(g + 1)).nth(x) = Some(Occupied(k2.gen, ex.witness)), ex_u);
+                            let ex_u = rewrite(res_eq, in := ex.proof);
+                            let ex_i = rewrite(eq_i, in := ex_u);
                             absurd(Option::some_inj(Occupied(k2.gen, ex.witness), Vacant(g + 1), trans(sym(ex_i), e_here)))
                         };
                     Inr(And(eq_i, And(no_before, no_after)))
@@ -738,7 +736,7 @@ theorem slot_remove_entry_makes_stale<V>(s: SlotMap<V>, k: SlotKey, has: s.Has(k
     en: SlotEntry<V>, h: s.entries.nth(k.idx) = Some(en)):
     slot_remove_entry(s, k, en, h).Stale(k) {
     match en {
-        Vacant(vg) => false_elim(absurd(Option::some_inj(Occupied(k.gen, has.witness), Vacant(vg), trans(sym(has.proof), h)))),
+        Vacant(vg) => absurd(Option::some_inj(Occupied(k.gen, has.witness), Vacant(vg), trans(sym(has.proof), h))),
         Occupied(g, v) => match Nat::eq_dec(g, k.gen) {
             Inr(ne_g) => {
                 let eq_e = Option::some_inj(Occupied(k.gen, has.witness), Occupied(g, v), trans(sym(has.proof), h));
@@ -757,7 +755,7 @@ theorem slot_remove_opt_makes_stale<V>(s: SlotMap<V>, k: SlotKey, has: s.Has(k),
     opt: Option<SlotEntry<V>>, h: s.entries.nth(k.idx) = opt):
     slot_remove_opt(s, k, opt, h).Stale(k) {
     match opt {
-        None => false_elim(absurd(trans(sym(has.proof), h))),
+        None => absurd(trans(sym(has.proof), h)),
         Some(en) => slot_remove_entry_makes_stale(s, k, has, en, h),
     }
 }
@@ -774,7 +772,7 @@ theorem slot_alloc_go_stale_preserved<V>(entries: List<SlotEntry<V>>, free: List
     match free {
         Nil => {
             let ne_i: (k.idx ≠ entries.len()) = λ eq_i => {
-                let h_none = j(sym(eq_i), λ x _ => entries.nth(x) = None, nth_past_none(entries, entries.len(), { omega }));
+                let h_none = rewrite(sym(eq_i), in := nth_past_none(entries, entries.len(), { omega }));
                 absurd(trans(sym(st.proof.left), h_none))
             };
             Exists(st.witness, And(trans(nth_snoc_other(entries, Occupied(0, v), k.idx, ne_i), st.proof.left), st.proof.right))
@@ -786,12 +784,12 @@ theorem slot_alloc_go_stale_preserved<V>(entries: List<SlotEntry<V>>, free: List
                     Exists(st.witness, And(trans(entries.nth_update_other(idx, λ _ => Occupied(g, v), k.idx, ne_i), st.proof.left), st.proof.right)),
                 Inl(eq_i) => {
                     let h_idx: (entries.nth(idx) = Some(st.witness)) =
-                        j(eq_i, λ x _ => entries.nth(x) = Some(st.witness), st.proof.left);
+                        rewrite(sym(eq_i), st.proof.left);
                     let g_eq: (g = st.witness.gen()) =
                         cong_fn(λ opt => match opt { None => 0, Some(e) => e.gen() }, h_idx);
                     let e_here = entries.nth_update_here(idx, λ _ => Occupied(g, v), st.witness, h_idx);
                     let e_k = j(sym(eq_i), λ x _ => entries.update(idx, λ _ => Occupied(g, v)).nth(x) = Some(Occupied(g, v)), e_here);
-                    Exists(Occupied(g, v), And(e_k, j(sym(g_eq), λ x _ => k.gen < x, st.proof.right)))
+                    Exists(Occupied(g, v), And(e_k, rewrite(g_eq, st.proof.right)))
                 },
             }
         },
@@ -814,7 +812,7 @@ theorem slot_remove_entry_stale_preserved<V>(s: SlotMap<V>, k_rem, k: SlotKey, s
                 Inr(ne_i) =>
                     Exists(st.witness, And(trans(s.entries.nth_update_other(k_rem.idx, λ _ => Vacant(g + 1), k.idx, ne_i), st.proof.left), st.proof.right)),
                 Inl(eq_i) => {
-                    let st_at = j(eq_i, λ x _ => s.entries.nth(x) = Some(st.witness), st.proof.left);
+                    let st_at = rewrite(eq_i, in := st.proof.left);
                     let same_e = Option::some_inj(st.witness, Occupied(g, v), trans(sym(st_at), h));
                     let g_eq: (st.witness.gen() = g) = cong_fn(SlotEntry::gen, same_e);
                     let e_here = s.entries.nth_update_here(k_rem.idx, λ _ => Vacant(g + 1), Occupied(g, v), h);
@@ -846,11 +844,11 @@ theorem SlotMap::stale_preserved_clear<V>(s: SlotMap<V>, k: SlotKey, st: s.Stale
         cong_fn(λ opt => match opt { None => None, Some(a) => Some(a.clear_entry()) }, st.proof.left));
     let g_lt: (k.gen < st.witness.clear_entry().gen()) = match he: st.witness {
         Vacant(vg) => {
-            let lt_v: (k.gen < vg) = j(cong_fn(SlotEntry::gen, he), λ x _ => k.gen < x, st.proof.right);
+            let lt_v: (k.gen < vg) = rewrite(sym(cong_fn(SlotEntry::gen, he)), st.proof.right);
             j(cong_fn(λ e => e.clear_entry().gen(), sym(he)), λ x _ => k.gen < x, lt_v)
         },
         Occupied(og, _) => {
-            let lt_o: (k.gen < og) = j(cong_fn(SlotEntry::gen, he), λ x _ => k.gen < x, st.proof.right);
+            let lt_o: (k.gen < og) = rewrite(sym(cong_fn(SlotEntry::gen, he)), st.proof.right);
             let lt_s: (k.gen < og + 1) = { omega };
             j(cong_fn(λ e => e.clear_entry().gen(), sym(he)), λ x _ => k.gen < x, lt_s)
         },

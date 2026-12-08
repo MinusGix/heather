@@ -132,3 +132,23 @@ fn plain(o: Option<Nat>) → Nat {
 theorem core_shared_scrutinee(f: Nat → Option<Nat>, x: Nat): zero_left(f(x)) = plain(f(x)) {
     by congruence_with([], [])
 }
+
+// Negated conjunctions `(A ∧ B) → False` are discharged by congruence closure
+// (for arbitrary types, without calling `omega`), both as direct contradictions
+// and when refuting a lemma's negated premise.
+theorem core_neg_and_clash<A, B>(a, a0: A, b, b0: B,
+    h1: a = a0, h2: b = b0, ne: (a = a0 ∧ b = b0) → False): False {
+    by congruence_with([], [])
+}
+
+theorem core_neg_and_premise<A>(xs: List<A>, f: A → A, a, a0: A, i, k: Nat,
+    h1: a = a0, ne: (a = a0 ∧ k = i) → False):
+    xs.update(i, f).nth(k) = xs.nth(k) {
+    by congruence_with(["List::nth_update_other"], [])
+}
+
+theorem core_neg_and_nested<A>(f: A → A, a, a0, b, b0, c, c0: A,
+    ha: a = a0, hb: b = b0, hc: c = c0,
+    ne: ((f(a) = f(a0) ∧ b = b0) ∧ c = c0) → False): False {
+    by congruence_with([], [])
+}

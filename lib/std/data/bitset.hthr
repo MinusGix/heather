@@ -21,6 +21,7 @@ import list;
 import bitvec;
 import dec_set;
 import solver_laws;
+import solver_push_inv for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -105,7 +106,7 @@ theorem bit_at_single_bit_other(n: Nat): (b, k: Nat) → k ≠ b →
             },
             Succ(j_b) => λ k => match k {
                 Zero => λ _ => refl,
-                Succ(i) => λ ne => bit_at_single_bit_other(m, j_b, i, λ eq => ne(cong_fn(λ z => z + 1, eq))),
+                Succ(i) => λ ne => bit_at_single_bit_other(m, j_b, i, λ eq => ne(cong(eq))),
             },
         },
     }
@@ -141,7 +142,7 @@ theorem word_at_or_at_other(ws: List<u64>, idx, k: Nat, mask: u64, ne: k ≠ idx
             },
             Succ(j_i) => match k {
                 Zero => refl,
-                Succ(l) => word_at_or_at_other(Nil<u64>, j_i, l, mask, λ eq => ne(cong_fn(λ z => z + 1, eq))),
+                Succ(l) => word_at_or_at_other(Nil<u64>, j_i, l, mask, λ eq => ne(cong(eq))),
             },
         },
         Cons(_, rest) => match idx {
@@ -151,7 +152,7 @@ theorem word_at_or_at_other(ws: List<u64>, idx, k: Nat, mask: u64, ne: k ≠ idx
             },
             Succ(j_i) => match k {
                 Zero => refl,
-                Succ(l) => word_at_or_at_other(rest, j_i, l, mask, λ eq => ne(cong_fn(λ z => z + 1, eq))),
+                Succ(l) => word_at_or_at_other(rest, j_i, l, mask, λ eq => ne(cong(eq))),
             },
         },
     }
@@ -190,7 +191,7 @@ theorem word_at_clear_at_other(ws: List<u64>, idx, k: Nat, mask: u64, ne: k ≠ 
             },
             Succ(j_i) => match k {
                 Zero => refl,
-                Succ(l) => word_at_clear_at_other(rest, j_i, l, mask, λ eq => ne(cong_fn(λ z => z + 1, eq))),
+                Succ(l) => word_at_clear_at_other(rest, j_i, l, mask, λ eq => ne(cong(eq))),
             },
         },
     }
@@ -325,17 +326,7 @@ fn BitSet::minus(self a, b: BitSet) → BitSet {
 
 theorem div64_mod64_ne(x, e: Nat, ne: x ≠ e):
     x.div(64) ≠ e.div(64) ∨ x.mod(64) ≠ e.mod(64) {
-    match Nat::eq_dec(x.div(64), e.div(64)) {
-        Inr(nq) => Inl(nq),
-        Inl(eq_q) => Inr(λ eq_r => {
-            let ex = x.div_mul_add_mod(64);
-            let ee = e.div_mul_add_mod(64);
-            let same: (x = e) = trans(sym(ex),
-                trans(cong_fn(λ q => q * 64 + x.mod(64), eq_q),
-                    trans(cong_fn(λ r => e.div(64) * 64 + r, eq_r), ee)));
-            ne(same)
-        }),
-    }
+    by cs_grind()
 }
 
 theorem BitSet::has_empty(x: Nat): BitSet::empty().has(x) = False {

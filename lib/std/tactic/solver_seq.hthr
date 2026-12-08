@@ -847,9 +847,37 @@ fn rw_eager_split(bb: Blackboard, test: Expr) → Tac<SolverStep> {
     })
 }
 
+// Fallback when a registered read/write pair wasn't found syntactically:
+// unfold the goal (or its equation sides) up to `depth` single steps so a
+// wrapper like `ctrl_byte_at(ctrl.put(…), g, lane)` exposes `ctrl_at(ctrl.put(…), g)`.
+fn collect_rw_unfolded(depth: Nat, ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, h: Handle, acc: RWFound) → Tac<RWFound> {
+    match depth {
+        Zero => pure(acc),
+        Succ(d) => view(h).bind(λ v => match v {
+            HEq(l, r) => collect_rw_unfolded(d, ps, srs, sum_id, l, acc).bind(λ a1 =>
+                collect_rw_unfolded(d, ps, srs, sum_id, r, a1)),
+            HGlobal(_, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                Refused(_) => pure(acc),
+                Accepted(h2) => collect_rw(24, ps, srs, sum_id, h2, acc).bind(λ a1 => match a1.reads {
+                    Nil => collect_rw_unfolded(d, ps, srs, sum_id, h2, a1),
+                    Cons(_, _) => pure(a1),
+                }),
+            }),
+            _ => pure(acc),
+        }),
+    }
+}
+
 fn rw_found_step(ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, bb: Blackboard, g: GoalInfo) → Tac<SolverStep> {
     collect_rw(24, ps, srs, sum_id, g.target, RWFound([], [])).bind(λ f1 =>
-    collect_rw_locals(ps, srs, sum_id, g.locals, f1).bind(λ found =>
+    collect_rw_locals(ps, srs, sum_id, g.locals, f1).bind(λ f2 =>
+    (match f2.reads {
+        Nil => match ps {
+            Nil => pure(f2),
+            Cons(_, _) => collect_rw_unfolded(3, ps, srs, sum_id, g.target, f2),
+        },
+        Cons(_, _) => pure(f2),
+    }).bind(λ found =>
     sum_hints(g.locals, bb.hints, found.sums, []).bind(λ shs =>
     bb_add_hints(bb, shs).bind(λ sadd => match sadd.changed {
         True => pure(SAdded(bb_add_note(sadd.bb, Tried("seq_frame", "derived a write's sum_map delta")))),
@@ -861,7 +889,7 @@ fn rw_found_step(ps: List<RWPair>, srs: List<SumRule>, sum_id: Nat, bb: Blackboa
                     Some(test) => rw_eager_split(bb, test),
                 },
             })),
-    }))))
+    })))))
 }
 
 // The registered pairs' step: sum deltas and decided keys as hints, else a

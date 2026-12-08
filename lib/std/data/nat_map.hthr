@@ -113,18 +113,18 @@ theorem nat_map_low_bit_parts(j: Nat): (j.half() + j.half()) + j.low_bit() = j {
 }
 
 theorem nat_map_low_bit_le_one(j: Nat): j.low_bit() <= 1 {
-    j(sym(j.low_bit_eq()), λ y _ => y <= 1, j.ldiv_bit_parts().right)
+    rewrite(j.low_bit_eq(), j.ldiv_bit_parts().right)
 }
 
 theorem nat_map_bits_inj(j, i: Nat, hb: j.low_bit() = i.low_bit(), hh: j.half() = i.half()): j = i {
     let mid: ((j.half() + j.half()) + j.low_bit() = (i.half() + i.half()) + i.low_bit()) =
-        trans(Nat::cong(λ (y: Nat) => (y + y) + j.low_bit(), hh), Nat::cong(λ (y: Nat) => (i.half() + i.half()) + y, hb));
+        trans(Nat::cong(λ (y: Nat) => (y + y) + j.low_bit(), hh), cong(hb));
     trans(sym(nat_map_low_bit_parts(j)), trans(mid, nat_map_low_bit_parts(i)))
 }
 
 // A low bit that is a successor is `1`.
 theorem nat_map_low_bit_one(j, a: Nat, h: j.low_bit() = a + 1): j.low_bit() = 1 {
-    let le: (a + 1 <= 1) = j(h, λ y _ => y <= 1, nat_map_low_bit_le_one(j));
+    let le: (a + 1 <= 1) = rewrite(sym(h), nat_map_low_bit_le_one(j));
     let zero: (a = 0) = Nat::le_antisym(a, 0, le, trivial);
     trans(h, Nat::cong(λ (y: Nat) => y + 1, zero))
 }
@@ -152,7 +152,7 @@ theorem nat_map_pick_rebuild_other<A>(b, c: Nat, m: NatMap<A>, even: NatMap<A>, 
 
 theorem nat_map_get_set_same<A>(m: NatMap<A>, k: Nat, x: A): nat_map_get(nat_map_set(m, k, x), k) = Some(x) decreases k {
     match k {
-        Zero => trans(nat_map_get_zero(nat_map_set(m, 0, x)), cong_fn(λ (n: NatMap<A>) => n.here_of(), nat_map_set::unfold(m, 0, x))),
+        Zero => trans(nat_map_get_zero(nat_map_set(m, 0, x)), cong(nat_map_set::unfold(m, 0, x))),
         Succ(j) => {
             let h = j.half();
             let even = nat_map_set(m.even_of(), h, x);
@@ -186,7 +186,7 @@ theorem nat_map_get_set_other<A>(m: NatMap<A>, k: Nat, x: A): (i: Nat) → k ≠
                         trans(nat_map_rebuild_here(j.low_bit(), m, even, odd), sym(nat_map_get_zero(m))))),
                 Succ(l) => λ ne => {
                     let g = l.half();
-                    let apart: (j ≠ l) = λ e => ne(Nat::cong(λ (y: Nat) => y + 1, e));
+                    let apart: (j ≠ l) = λ e => ne(cong(e));
                     let ce = λ (b0: j.low_bit() = 0) (c0: l.low_bit() = 0) =>
                         nat_map_get_set_other(m.even_of(), h, x, g, λ (hg: h = g) => apart(nat_map_bits_inj(j, l, trans(b0, sym(c0)), hg)));
                     let co = λ (a: Nat) (d: Nat) (b1: j.low_bit() = a + 1) (c1: l.low_bit() = d + 1) =>
@@ -220,20 +220,20 @@ theorem nat_map_odd_map<A, B>(m: NatMap<A>, f: A → B): m.map(f).odd_of() = m.o
 
 theorem nat_map_get_map<A, B>(m: NatMap<A>, f: A → B, k: Nat): nat_map_get(m.map(f), k) = nat_map_get(m, k).map(f) decreases k {
     match k {
-        Zero => trans(nat_map_get_zero(m.map(f)), trans(nat_map_here_map(m, f), cong_fn(λ (o: Option<A>) => o.map(f), sym(nat_map_get_zero(m))))),
+        Zero => trans(nat_map_get_zero(m.map(f)), trans(nat_map_here_map(m, f), cong(sym(nat_map_get_zero(m))))),
         Succ(j) => {
             let h = j.half();
             let ie: (nat_map_get(m.even_of().map(f), h) = nat_map_get(m.even_of(), h).map(f)) = nat_map_get_map(m.even_of(), f, h);
             let io: (nat_map_get(m.odd_of().map(f), h) = nat_map_get(m.odd_of(), h).map(f)) = nat_map_get_map(m.odd_of(), f, h);
             let e1: (nat_map_get(m.map(f).even_of(), h) = nat_map_get(m.even_of(), h).map(f)) =
-                trans(cong_fn(λ (n: NatMap<B>) => nat_map_get(n, h), nat_map_even_map(m, f)), ie);
+                trans(cong(nat_map_even_map(m, f)), ie);
             let o1: (nat_map_get(m.map(f).odd_of(), h) = nat_map_get(m.odd_of(), h).map(f)) =
-                trans(cong_fn(λ (n: NatMap<B>) => nat_map_get(n, h), nat_map_odd_map(m, f)), io);
+                trans(cong(nat_map_odd_map(m, f)), io);
             trans(nat_map_get_succ(m.map(f), j),
                 trans(cong_fn(λ (y: Option<B>) => NatMap::pick(j.low_bit(), y, nat_map_get(m.map(f).odd_of(), h)), e1),
                     trans(cong_fn(λ (y: Option<B>) => NatMap::pick(j.low_bit(), nat_map_get(m.even_of(), h).map(f), y), o1),
                         trans(sym(nat_map_pick_map(j.low_bit(), f, nat_map_get(m.even_of(), h), nat_map_get(m.odd_of(), h))),
-                            cong_fn(λ (o: Option<A>) => o.map(f), sym(nat_map_get_succ(m, j)))))))
+                            cong(sym(nat_map_get_succ(m, j)))))))
         },
     }
     on ?dec1 := j.half_le();
@@ -318,7 +318,7 @@ theorem Array::nth_snoc_other<A>(a: Array<A>, x: A, i: Nat, ne: a.count ≠ i): 
 // What `snoc` leaves: the element it adds, at `len`, and every other as it was.
 theorem Array::nth_snoc_cases<A>(a: Array<A>, y: A, i: Nat): Or<a.snoc(y).nth(i) = a.nth(i), And<i = a.count, a.snoc(y).nth(i) = Some(y)>> {
     match a.count.eq_dec(i) {
-        Inl(e) => Inr(And(sym(e), j(e, λ k _ => a.snoc(y).nth(k) = Some(y), Array::nth_snoc_last(a, y)))),
+        Inl(e) => Inr(And(sym(e), rewrite(sym(e), Array::nth_snoc_last(a, y)))),
         Inr(ne) => Inl(Array::nth_snoc_other(a, y, i, ne)),
     }
 }

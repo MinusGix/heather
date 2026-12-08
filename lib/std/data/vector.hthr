@@ -53,10 +53,10 @@ theorem reverse_reverse<A>(n: Nat): (xs: [A; n]) → reverse(reverse(xs)) = xs {
 
 // A vector's entries, first to last.
 fn vector_entries<A>({k: Nat}, v: [A; k]) → List<A> {
-    (match k as λ j => [A; j] → List<A> {
-        Zero => λ v => Nil,
-        Succ(_, ih) => λ v => Cons(head(v), ih(tail(v))),
-    })(v)
+    match k {
+        Zero => Nil,
+        Succ(_, ih) => Cons(head(v), ih(tail(v))),
+    }
 }
 
 // A list's first `k` entries as a vector, `pad` past its end.
@@ -68,16 +68,16 @@ fn List::vector_of<A>(self xs: List<A>, k: Nat, pad: A) → [A; k] {
 }
 
 theorem vector_entries_len<A>(k: Nat): (v: [A; k]) → vector_entries(v).len() = k {
-    match k as λ j => (v: [A; j]) → vector_entries(v).len() = j {
+    match k {
         Zero => λ v => refl,
-        Succ(_, ih) => λ v => Nat::cong(λ m => m + 1, ih(tail(v))),
+        Succ(_, ih) => λ v => cong(ih(tail(v))),
     }
 }
 
 // A vector's entries, read back as a vector, are the vector, whatever
 // follows them.
 theorem vector_of_entries<A>(k: Nat, pad: A): (v: [A; k]) → (rest: List<A>) → (vector_entries(v) ++ rest).vector_of(k, pad) = v {
-    match k as λ j => (v: [A; j]) → (rest: List<A>) → (vector_entries(v) ++ rest).vector_of(j, pad) = v {
+    match k {
         Zero => λ v rest => refl,
         Succ(_, ih) => λ v rest => {
             let inner: (cons(head(v), (vector_entries(tail(v)) ++ rest).vector_of(_, pad)) = cons(head(v), tail(v))) =
@@ -89,9 +89,9 @@ theorem vector_of_entries<A>(k: Nat, pad: A): (v: [A; k]) → (rest: List<A>) �
 
 // What follows a list's first `k` entries does not change them.
 theorem List::vector_of_append<A>(k: Nat, pad: A): (xs, more: List<A>) → k <= xs.len() → (xs ++ more).vector_of(k, pad) = xs.vector_of(k, pad) {
-    match k as λ j => (xs, more: List<A>) → j <= xs.len() → (xs ++ more).vector_of(j, pad) = xs.vector_of(j, pad) {
+    match k {
         Zero => λ xs more _ => refl,
-        Succ(j, ih) => λ xs more => match xs as λ ys => j + 1 <= ys.len() → (ys ++ more).vector_of(j + 1, pad) = ys.vector_of(j + 1, pad) {
+        Succ(j, ih) => λ xs more => match xs {
             Nil => λ never => false_elim(never),
             Cons(h, t) => λ fits => {
                 let inner: (cons(h, (t ++ more).vector_of(j, pad)) = cons(h, t.vector_of(j, pad))) = rewrite(ih(t, more, fits), refl);
@@ -103,7 +103,7 @@ theorem List::vector_of_append<A>(k: Nat, pad: A): (xs, more: List<A>) → k <= 
 
 // A vector's entries read back as a vector are the vector.
 theorem vector_of_entries_exact<A>(k: Nat, pad: A): (v: [A; k]) → vector_entries(v).vector_of(k, pad) = v {
-    match k as λ j => (v: [A; j]) → vector_entries(v).vector_of(j, pad) = v {
+    match k {
         Zero => λ v => refl,
         Succ(_, ih) => λ v => {
             let inner: (cons(head(v), vector_entries(tail(v)).vector_of(_, pad)) = cons(head(v), tail(v))) = rewrite(ih(tail(v)), refl);
@@ -114,9 +114,9 @@ theorem vector_of_entries_exact<A>(k: Nat, pad: A): (v: [A; k]) → vector_entri
 
 // A list of the vector's length is every entry the vector has.
 theorem List::entries_vector_of<A>(k: Nat, pad: A): (xs: List<A>) → xs.len() = k → vector_entries(xs.vector_of(k, pad)) = xs {
-    match k as λ j => (xs: List<A>) → xs.len() = j → vector_entries(xs.vector_of(j, pad)) = xs {
+    match k {
         Zero => λ xs => match xs { Nil => λ _ => refl, Cons(_, _) => λ long => absurd(long) },
-        Succ(j, ih) => λ xs => match xs as λ ys => ys.len() = j + 1 → vector_entries(ys.vector_of(j + 1, pad)) = ys {
+        Succ(j, ih) => λ xs => match xs {
             Nil => λ short => absurd(short),
             Cons(h, t) => λ exact => List::cong_cons(h, ih(t, Nat::succ_inj(t.len(), j, exact))),
         },
@@ -148,13 +148,13 @@ theorem List::vector_of_succ<A>(k: Nat, pad: A): (xs: List<A>) →
 
 // What is left after `at` entries, as a vector, is the vector from `at`.
 theorem List::vector_of_drop<A>(self xs: List<A>, pad: A): (k, at: Nat) → xs.drop(at).vector_of(k, pad) = xs.vector_at(at, k, pad) {
-    λ k => match k as λ j => (at: Nat) → xs.drop(at).vector_of(j, pad) = xs.vector_at(at, j, pad) {
+    λ k => match k {
         Zero => λ at => refl,
         Succ(j, ih) => λ at => {
             let first: (xs.drop(at).vector_of(j + 1, pad) = cons(xs.drop(at).nth(0).unwrap_or(pad), xs.drop(at).drop(1).vector_of(j, pad))) =
                 List::vector_of_succ(j, pad, xs.drop(at));
             let rest: (cons(xs.drop(at).nth(0).unwrap_or(pad), xs.drop(at).drop(1).vector_of(j, pad)) = cons(xs.nth(at).unwrap_or(pad), xs.vector_at(at + 1, j, pad))) =
-                rewrite(sym(xs.nth_drop(at)), rewrite(sym(xs.drop_succ(at)), rewrite(ih(at + 1), refl)));
+                rewrite(sym(xs.nth_drop(at)), sym(xs.drop_succ(at)), ih(at + 1), refl);
             trans(first, rest)
         },
     }
@@ -162,9 +162,9 @@ theorem List::vector_of_drop<A>(self xs: List<A>, pad: A): (k, at: Nat) → xs.d
 
 // A vector of `k` entries reads no more than `k` of them.
 theorem List::vector_of_take<A>(k: Nat, pad: A): (xs: List<A>) → xs.take(k).vector_of(k, pad) = xs.vector_of(k, pad) {
-    match k as λ j => (xs: List<A>) → xs.take(j).vector_of(j, pad) = xs.vector_of(j, pad) {
+    match k {
         Zero => λ xs => refl,
-        Succ(j, ih) => λ xs => match xs as λ ys => ys.take(j + 1).vector_of(j + 1, pad) = ys.vector_of(j + 1, pad) {
+        Succ(j, ih) => λ xs => match xs {
             Nil => refl,
             Cons(h, t) => {
                 let inner: (cons(h, t.take(j).vector_of(j, pad)) = cons(h, t.vector_of(j, pad))) = rewrite(ih(t), refl);
@@ -191,7 +191,7 @@ fn vector_index<A>({n: Nat}, v: [A; n], i: Nat, inside: i < n) → A {
 theorem vector_index_irrel<A>({n: Nat}, v: [A; n], i: Nat, a, b: i < n): vector_index(v, i, a) = vector_index(v, i, b) {
     (match n as λ m => (v: [A; m]) → (i: Nat) → (a, b: i < m) → vector_index(v, i, a) = vector_index(v, i, b) {
         Zero => λ v i a b => false_elim(a),
-        Succ(m, ih) => λ v i => match i as λ k => (a, b: k < m + 1) → vector_index(v, k, a) = vector_index(v, k, b) {
+        Succ(_, ih) => λ v i => match i {
             Zero => λ a b => refl,
             Succ(j) => λ a b => ih(tail(v), j, a, b),
         },
@@ -216,7 +216,7 @@ fn vector_get<A>({n: Nat}, v: [A; n], i: Nat, pad: A) → A {
 }
 
 theorem vector_get_inside<A>(n: Nat): (v: [A; n]) → (i: Nat) → (pad: A) → (inside: i < n) → vector_get(v, i, pad) = vector_index(v, i, inside) {
-    match n as λ m => (v: [A; m]) → (i: Nat) → (pad: A) → (inside: i < m) → vector_get(v, i, pad) = vector_index(v, i, inside) {
+    match n {
         Zero => λ v i pad inside => false_elim(inside),
         Succ(_, ih) => λ v i => match i {
             Zero => λ pad inside => refl,
@@ -226,7 +226,7 @@ theorem vector_get_inside<A>(n: Nat): (v: [A; n]) → (i: Nat) → (pad: A) → 
 }
 
 theorem vector_get_past<A>(n: Nat): (v: [A; n]) → (i: Nat) → (pad: A) → n <= i → vector_get(v, i, pad) = pad {
-    match n as λ m => (v: [A; m]) → (i: Nat) → (pad: A) → m <= i → vector_get(v, i, pad) = pad {
+    match n {
         Zero => λ v i pad past => refl,
         Succ(_, ih) => λ v i => match i {
             Zero => λ pad past => false_elim(past),
@@ -238,13 +238,13 @@ theorem vector_get_past<A>(n: Nat): (v: [A; n]) → (i: Nat) → (pad: A) → n 
 // Entry `i` of the vector from `at` is the list's entry `at + i`, the sum
 // not wrapped.
 theorem List::vector_at_get<A>(self xs: List<A>, pad: A): (k, at, i: Nat) → i < k → vector_get(xs.vector_at(at, k, pad), i, pad) = xs.nth(at + i).unwrap_or(pad) {
-    λ k => match k as λ m => (at, i: Nat) → i < m → vector_get(xs.vector_at(at, m, pad), i, pad) = xs.nth(at + i).unwrap_or(pad) {
+    λ k => match k {
         Zero => λ at i inside => false_elim(inside),
-        Succ(j, ih) => λ at i => match i as λ c => c < j + 1 → vector_get(xs.vector_at(at, j + 1, pad), c, pad) = xs.nth(at + c).unwrap_or(pad) {
+        Succ(_, ih) => λ at i => match i {
             Zero => λ _ => refl,
             Succ(c) => λ inside => {
                 let moved: (at + 1 + c = at + (c + 1)) = at.add_succ_left(c);
-                trans(ih(at + 1, c, inside), cong_fn(λ (n: Nat) => xs.nth(n).unwrap_or(pad), moved))
+                trans(ih(at + 1, c, inside), cong(moved))
             },
         },
     }
@@ -252,9 +252,9 @@ theorem List::vector_at_get<A>(self xs: List<A>, pad: A): (k, at, i: Nat) → i 
 
 // It is the entry of the vector's list.
 theorem vector_entries_nth<A>(n: Nat): (v: [A; n]) → (i: Nat) → (inside: i < n) → vector_entries(v).nth(i) = Some(vector_index(v, i, inside)) {
-    match n as λ m => (v: [A; m]) → (i: Nat) → (inside: i < m) → vector_entries(v).nth(i) = Some(vector_index(v, i, inside)) {
+    match n {
         Zero => λ v i inside => false_elim(inside),
-        Succ(k, ih) => λ v i => match i {
+        Succ(_, ih) => λ v i => match i {
             Zero => λ inside => refl,
             Succ(j) => λ inside => ih(tail(v), j, inside),
         },
@@ -263,9 +263,9 @@ theorem vector_entries_nth<A>(n: Nat): (v: [A; n]) → (i: Nat) → (inside: i <
 
 // The updated entry is the new value.
 theorem vector_index_update_same<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a: A) → (inside: j < n) → j = i → vector_index(vector_update(v, i, a), j, inside) = a {
-    match n as λ m => (v: [A; m]) → (i, j: Nat) → (a: A) → (inside: j < m) → j = i → vector_index(vector_update(v, i, a), j, inside) = a {
+    match n {
         Zero => λ v i j a inside same => false_elim(inside),
-        Succ(k, ih) => λ v i j a => match i {
+        Succ(_, ih) => λ v i j a => match i {
             Zero => match j {
                 Zero => λ inside same => refl,
                 Succ(_) => λ inside same => absurd(same),
@@ -281,16 +281,16 @@ theorem vector_index_update_same<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a:
 // Every other entry is as it was.
 theorem vector_index_update_other<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a: A) → (inside: j < n) → ¬(j = i) →
     vector_index(vector_update(v, i, a), j, inside) = vector_index(v, j, inside) {
-    match n as λ m => (v: [A; m]) → (i, j: Nat) → (a: A) → (inside: j < m) → ¬(j = i) → vector_index(vector_update(v, i, a), j, inside) = vector_index(v, j, inside) {
+    match n {
         Zero => λ v i j a inside other => false_elim(inside),
-        Succ(k, ih) => λ v i j a => match i {
+        Succ(_, ih) => λ v i j a => match i {
             Zero => match j {
                 Zero => λ inside other => false_elim(other(refl)),
                 Succ(_) => λ inside other => refl,
             },
             Succ(i1) => match j {
                 Zero => λ inside other => refl,
-                Succ(j1) => λ inside other => ih(tail(v), i1, j1, a, inside, λ same => other(cong_fn(λ (m: Nat) => Succ(m), same))),
+                Succ(j1) => λ inside other => ih(tail(v), i1, j1, a, inside, λ same => other(cong(same))),
             },
         },
     }
@@ -299,7 +299,7 @@ theorem vector_index_update_other<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a
 // The same two facts read with `vector_get`, which needs no bound: what a
 // loop over a vector's entries keeps from one step to the next.
 theorem vector_get_update_same<A>(n: Nat): (v: [A; n]) → (i: Nat) → (a, pad: A) → i < n → vector_get(vector_update(v, i, a), i, pad) = a {
-    match n as λ m => (v: [A; m]) → (i: Nat) → (a, pad: A) → i < m → vector_get(vector_update(v, i, a), i, pad) = a {
+    match n {
         Zero => λ v i a pad inside => false_elim(inside),
         Succ(_, ih) => λ v i => match i {
             Zero => λ a pad inside => refl,
@@ -310,7 +310,7 @@ theorem vector_get_update_same<A>(n: Nat): (v: [A; n]) → (i: Nat) → (a, pad:
 
 theorem vector_get_update_other<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a, pad: A) → ¬(j = i) →
     vector_get(vector_update(v, i, a), j, pad) = vector_get(v, j, pad) {
-    match n as λ m => (v: [A; m]) → (i, j: Nat) → (a, pad: A) → ¬(j = i) → vector_get(vector_update(v, i, a), j, pad) = vector_get(v, j, pad) {
+    match n {
         Zero => λ v i j a pad other => refl,
         Succ(_, ih) => λ v i j a pad => match i {
             Zero => match j {
@@ -319,7 +319,7 @@ theorem vector_get_update_other<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a, 
             },
             Succ(i1) => match j {
                 Zero => λ other => refl,
-                Succ(j1) => λ other => ih(tail(v), i1, j1, a, pad, λ same => other(cong_fn(λ (m: Nat) => m + 1, same))),
+                Succ(j1) => λ other => ih(tail(v), i1, j1, a, pad, λ same => other(cong(same))),
             },
         },
     }
@@ -327,9 +327,9 @@ theorem vector_get_update_other<A>(n: Nat): (v: [A; n]) → (i, j: Nat) → (a, 
 
 // Two vectors with the same entries are one.
 theorem vector_ext<A>(n: Nat): (v, w: [A; n]) → ((j: Nat) → (inside: j < n) → vector_index(v, j, inside) = vector_index(w, j, inside)) → v = w {
-    match n as λ m => (v, w: [A; m]) → ((j: Nat) → (inside: j < m) → vector_index(v, j, inside) = vector_index(w, j, inside)) → v = w {
+    match n {
         Zero => λ v w same => refl,
-        Succ(k, ih) => λ v w same => {
+        Succ(_, ih) => λ v w same => {
             let first: (head(v) = head(w)) = same(0, trivial);
             let rest: (tail(v) = tail(w)) = ih(tail(v), tail(w), λ j inside => same(Succ(j), inside));
             let both: (cons(head(v), tail(v)) = cons(head(w), tail(w))) = rewrite(first, rest, refl);
@@ -341,12 +341,12 @@ theorem vector_ext<A>(n: Nat): (v, w: [A; n]) → ((j: Nat) → (inside: j < n) 
 // An update past the vector's end changes nothing.
 theorem vector_update_past<A>(n: Nat, v: [A; n], i: Nat, a: A, past: n <= i): vector_update(v, i, a) = v {
     vector_ext(n, vector_update(v, i, a), v, λ j inside => vector_index_update_other(n, v, i, j, a, inside, λ same =>
-        i.lt_irrefl(i.lt_of_lt_of_le(n, i, j(same, λ k _ => k < n, inside), past))))
+        i.lt_irrefl(i.lt_of_lt_of_le(n, i, rewrite(sym(same), inside), past))))
 }
 
 // An updated vector's entries are the entries updated.
 theorem vector_entries_update<A>(n: Nat): (v: [A; n]) → (i: Nat) → (a: A) → vector_entries(vector_update(v, i, a)) = vector_entries(v).update(i, λ _ => a) {
-    match n as λ m => (v: [A; m]) → (i: Nat) → (a: A) → vector_entries(vector_update(v, i, a)) = vector_entries(v).update(i, λ _ => a) {
+    match n {
         Zero => λ v i a => refl,
         Succ(_, ih) => λ v i => match i {
             Zero => λ a => refl,
@@ -357,7 +357,7 @@ theorem vector_entries_update<A>(n: Nat): (v: [A; n]) → (i: Nat) → (a: A) �
 
 // A vector with one more at its end has that one last among its entries.
 theorem vector_entries_snoc<A>(n: Nat): (xs: [A; n]) → (x: A) → vector_entries(snoc(xs, x)) = vector_entries(xs) ++ [x] {
-    match n as λ m => (xs: [A; m]) → (x: A) → vector_entries(snoc(xs, x)) = vector_entries(xs) ++ [x] {
+    match n {
         Zero => λ xs x => refl,
         Succ(_, ih) => λ xs x => cong_fn(λ (t: List<A>) => Cons(head(xs), t), ih(tail(xs), x)),
     }

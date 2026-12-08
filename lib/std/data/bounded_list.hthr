@@ -283,7 +283,7 @@ fn BoundedList::snoc<V>(self xs: BoundedList<V>, v: V, room: ∥xs.len() < xs.ca
         contents := xs.contents ++ [v],
         fit := squash_map(room, λ (h: xs.contents.len() < xs.capacity) => {
             let e: ((xs.contents ++ [v]).len() = xs.contents.len() + 1) = xs.contents.len_append([v]);
-            j(sym(e), λ n _ => n <= xs.capacity, h)
+            rewrite(sym(e), in := h)
         }),
     )
 }

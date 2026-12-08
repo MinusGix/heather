@@ -17,6 +17,7 @@ import bool;
 import nat;
 import world;
 import solver_laws;
+import solver_push_inv for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -167,21 +168,7 @@ fn heap_merge_fuel(a, b: HeapTree, fuel: Nat) → HeapTree {
 theorem heap_merge_fuel_size(fuel: Nat): (a, b: HeapTree) → a.size() + b.size() <= fuel →
     heap_merge_fuel(a, b, fuel).size() = a.size() + b.size() {
     match fuel {
-        Zero => λ a b fit => match a {
-            HEmpty => match b {
-                HEmpty => refl,
-                HNode(_, _, lb, rb) => {
-                    let f0: (0 + (lb.size() + rb.size() + 1) <= 0) = fit;
-                    let ff: False = omega;
-                    false_elim(ff)
-                },
-            },
-            HNode(_, _, la, ra) => {
-                let f0: ((la.size() + ra.size() + 1) + b.size() <= 0) = fit;
-                let ff: False = omega;
-                false_elim(ff)
-            },
-        },
+        Zero => by cs_grind(),
         Succ(f) => λ a b fit => match a {
             HEmpty => sym(b.size().add_left_zero()),
             HNode(rk1, x, l1, r1) => match b {
@@ -497,7 +484,7 @@ theorem heap_peek_le_go(t: HeapTree, valid: ∥HeapValid(t)∥, ne: ∥0 < t.siz
     match t {
         HEmpty => false_elim(unsquash_empty(ne)),
         HNode(_, v, l, r) => match m {
-            Inl(eq) => j(sym(eq), λ a _ => v <= a, v.le_refl()),
+            Inl(eq) => rewrite(eq, v.le_refl()),
             Inr(mr) => {
                 let h_sq: ∥v <= x∥ = within Squash {
                     let vt <- valid;

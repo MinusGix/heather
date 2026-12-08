@@ -20,6 +20,7 @@ import option;
 import list;
 import world;
 import solver_laws;
+import solver_push_inv for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -204,17 +205,13 @@ theorem bsearch_fuel_spec(xs: List<Nat>, hs: StrictlySorted(xs), target, fuel: N
     ((i: Nat) → hi <= i → (h: ∥i < xs.len()∥) → target <= List::at_squashed(xs, i, h)) →
     LowerBoundSpec(xs, target, bsearch_fuel(xs, target, lo, hi, fuel)) {
     match fuel {
-        Zero => λ lo hi le_lh le_hl fit h_lo h_hi => {
-            let lo_le: (lo <= xs.len()) = { omega };
-            let eq_lh: (lo = hi) = { omega };
-            And(lo_le, And(h_lo, λ i ge h => h_hi(i, j(eq_lh, λ a _ => a <= i, ge), h)))
-        },
+        Zero => by cs_grind(),
         Succ(f) => λ lo hi le_lh le_hl fit h_lo h_hi =>
             match (lo + 1).le_dec(hi) {
                 Inr(nlt) => {
                     let lo_le: (lo <= xs.len()) = { omega };
                     let eq_lh: (lo = hi) = { let _ = nlt; omega };
-                    And(lo_le, And(h_lo, λ i ge h => h_hi(i, j(eq_lh, λ a _ => a <= i, ge), h)))
+                    And(lo_le, And(h_lo, λ i ge h => h_hi(i, rewrite(sym(eq_lh), ge), h)))
                 },
                 Inl(lt_lh) => {
                     let _ = lt_lh;
@@ -371,7 +368,7 @@ theorem not_mem_sorted_remove_same(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)
     match xs {
         Nil => λ f => f,
         Cons(y, rest) => match Nat::eq_dec(x, y) {
-            Inl(eq) => j(sym(eq), λ a _ => ¬list::Mem(a, rest), all_gt_not_mem(y, rest, hs.left)),
+            Inl(eq) => rewrite(sym(eq), in := all_gt_not_mem(y, rest, hs.left)),
             Inr(ne) => λ m => match m {
                 Inl(eq) => ne(eq),
                 Inr(mr) => not_mem_sorted_remove_same(rest, x, hs.right, mr),
@@ -520,7 +517,7 @@ theorem SortedVec::has_reflects(s: SortedVec, x: Nat): Reflects(s.Mem(x), s.has(
             And(
                 λ ht => {
                     let eq_vx: (v = x) = or_bit_reflects(v.eq_dec(x)).left(trans(sym(has_eq), ht));
-                    j(eq_vx, λ a _ => list::Mem(a, s.elems), mem_of_at_sq(s.elems, lb, lb_sq))
+                    rewrite(sym(eq_vx), mem_of_at_sq(s.elems, lb, lb_sq))
                 },
                 λ hf m => {
                     let ex = exists_at_sq_of_mem(s.elems, x, m);
@@ -555,7 +552,7 @@ theorem SortedVec::has_reflects(s: SortedVec, x: Nat): Reflects(s.Mem(x), s.has(
             let has_eq: (s.has(x) = False) =
                 cong_fn(λ opt => match opt { None => False, Some(w) => or_bit(w.eq_dec(x)) }, nth_none);
             And(
-                λ ht => false_elim(absurd(trans(sym(has_eq), ht))),
+                λ ht => absurd(trans(sym(has_eq), ht)),
                 λ _ m => {
                     let ex = exists_at_sq_of_mem(s.elems, x, m);
                     let lt_x = SortedVec::lower_bound_below(s, x, ex.witness, { let _ = ex.proof.witness; omega }, squash(ex.proof.witness));

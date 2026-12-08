@@ -44,7 +44,7 @@ fn List::assoc_keys<K, V>(self xs: List<Pair<K, V>>) → List<K> { xs.map(λ (ro
 theorem List::assoc_get_empty<K: DecEq, V>(k: K): List::assoc_get<K, V>(Nil, k) = None { refl }
 
 theorem List::assoc_get_cons_same<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K, v: V): Cons(Pair(k, v), xs).assoc_get(k) = Some(v) {
-    match K.eq_dec(k, k) as λ d => (match d { Inl(_) => Some(v), Inr(_) => xs.assoc_get(k) }) = Some(v) {
+    match K.eq_dec(k, k) {
         Inl(_) => refl,
         Inr(ne) => false_elim(ne(refl)),
     }
@@ -53,7 +53,7 @@ theorem List::assoc_get_cons_same<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K, 
 theorem List::assoc_get_cons_other<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K, v: V, i: K, ne: ¬(i = k)):
     Cons(Pair(k, v), xs).assoc_get(i) = xs.assoc_get(i)
 {
-    match K.eq_dec(i, k) as λ d => (match d { Inl(_) => Some(v), Inr(_) => xs.assoc_get(i) }) = xs.assoc_get(i) {
+    match K.eq_dec(i, k) {
         Inl(e) => false_elim(ne(e)),
         Inr(_) => refl,
     }
@@ -74,7 +74,7 @@ theorem List::assoc_get_set_other<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K, 
 theorem List::assoc_get_hit<K: DecEq, V>(row: Pair<K, V>, self t: List<Pair<K, V>>, k: K, e: k = row.fst):
     Cons(row, t).assoc_get(k) = Some(row.snd)
 {
-    match K.eq_dec(k, row.fst) as λ d => (match d { Inl(_) => Some(row.snd), Inr(_) => t.assoc_get(k) }) = Some(row.snd) {
+    match K.eq_dec(k, row.fst) {
         Inl(_) => refl,
         Inr(ne) => false_elim(ne(e)),
     }
@@ -83,7 +83,7 @@ theorem List::assoc_get_hit<K: DecEq, V>(row: Pair<K, V>, self t: List<Pair<K, V
 theorem List::assoc_get_miss<K: DecEq, V>(row: Pair<K, V>, self t: List<Pair<K, V>>, k: K, ne: ¬(k = row.fst)):
     Cons(row, t).assoc_get(k) = t.assoc_get(k)
 {
-    match K.eq_dec(k, row.fst) as λ d => (match d { Inl(_) => Some(row.snd), Inr(_) => t.assoc_get(k) }) = t.assoc_get(k) {
+    match K.eq_dec(k, row.fst) {
         Inl(e) => false_elim(ne(e)),
         Inr(_) => refl,
     }
@@ -92,9 +92,7 @@ theorem List::assoc_get_miss<K: DecEq, V>(row: Pair<K, V>, self t: List<Pair<K, 
 theorem List::assoc_get_remove_same<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K): xs.assoc_remove(k).assoc_get(k) = None {
     match xs {
         Nil => refl,
-        Cons(row, t) => match K.eq_dec(k, row.fst) as λ d =>
-            (match d { Inl(_) => t.assoc_remove(k), Inr(_) => Cons(row, t.assoc_remove(k)) }).assoc_get(k) = None
-        {
+        Cons(row, t) => match K.eq_dec(k, row.fst) {
             Inl(_) => t.assoc_get_remove_same(k),
             Inr(ne) => trans(t.assoc_remove(k).assoc_get_miss(row, k, ne), t.assoc_get_remove_same(k)),
         },
@@ -146,8 +144,7 @@ theorem List::assoc_get_row<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K, v: V):
     match xs {
         Nil => λ h => Option::none_ne_some(v, h, False),
         Cons(row, t) => λ h => match K.eq_dec(k, row.fst) {
-            Inl(hit) => Inl(j(sym(hit), λ w _ => Pair(w, v) = row,
-                cong_fn(λ (x: V) => Pair(row.fst, x), sym(Option::some_inj(row.snd, v, h))))),
+            Inl(hit) => Inl(rewrite(hit, cong_fn(λ (x: V) => Pair(row.fst, x), sym(Option::some_inj(row.snd, v, h))))),
             Inr(_) => Inr(t.assoc_get_row(k, v, h)),
         },
     }

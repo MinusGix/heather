@@ -17,6 +17,7 @@ import bitvec_nat;
 import bitvec_shift_nat;
 import bitvec_count;
 import bv_decide;
+import solver_push_inv for tactics;
 
 // ===========================================================================
 // 1. Control-byte encoding & SWAR primitives
@@ -133,7 +134,7 @@ theorem swar_match_h2_eq_or(w, h2: u64):
 {
     let s1 = cong_fn(λ (x: u64) => x * 0x0101010101010101, sym(swar_h2_mask_byte(h2)));
     let s2 = trans(s1, swar_splat_mul_eq_or(h2 & 0x7f));
-    cong_fn(λ (s: u64) => swar_match_zero(w.bxor(s)), s2)
+    cong(s2)
 }
 
 // Carry-free `bv_decide` lane proofs for exact `swar_match_zero`:
@@ -166,8 +167,8 @@ theorem swar_match_empty_byte(b: u64, v: ValidCtrlByte(b)):
 {
     match v {
         Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_decide() },
-        Inr(Inl(e)) => j(sym(e), λ x _ => (x & (x << 1).complement() & 0x80).bit_at(7) = x.eq_bit(0x80), refl),
-        Inr(Inr(d)) => j(sym(d), λ x _ => (x & (x << 1).complement() & 0x80).bit_at(7) = x.eq_bit(0x80), refl),
+        Inr(Inl(e)) => rewrite(e, refl),
+        Inr(Inr(d)) => rewrite(d, refl),
     }
 }
 
@@ -198,8 +199,8 @@ theorem swar_match_avail_byte(b: u64, v: ValidCtrlByte(b)):
 {
     match v {
         Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_decide() },
-        Inr(Inl(e)) => j(sym(e), λ x _ => (x & 0x80).bit_at(7) = (x.eq_bit(0x80) || x.eq_bit(0xfe)), refl),
-        Inr(Inr(d)) => j(sym(d), λ x _ => (x & 0x80).bit_at(7) = (x.eq_bit(0x80) || x.eq_bit(0xfe)), refl),
+        Inr(Inl(e)) => rewrite(e, refl),
+        Inr(Inr(d)) => rewrite(d, refl),
     }
 }
 
@@ -331,9 +332,9 @@ theorem check_other_mask_sound(lane, n: Nat):
                         False => refl,
                     };
                     let bit_t: ((ctrl_byte(lane_other_mask(lane), k)).eq_bit(0xff) = True) =
-                        j(eq_f, λ b _ => (b || (ctrl_byte(lane_other_mask(lane), k)).eq_bit(0xff)) = True, p_true);
+                        rewrite(eq_f, in := p_true);
                     let k_ok = BitVec::eq_of_eq_bit(64, ctrl_byte(lane_other_mask(lane), k), 0xff, bit_t);
-                    j(sym(eq_jk), λ x _ => ctrl_byte(lane_other_mask(lane), x) = 0xff, k_ok)
+                    rewrite(eq_jk, k_ok)
                 },
                 Inr(_) => ih(rest_true, j, { omega }, ne),
             }
@@ -395,10 +396,10 @@ theorem check_high_mask_bits_sound(n: Nat):
             match Nat::eq_dec(i, k) {
                 Inl(eq) => {
                     let btk: ((0x8080808080808080: u64).bit_at(k) = True) =
-                        j(eq, λ x _ => (0x8080808080808080: u64).bit_at(x) = True, bt);
+                        rewrite(sym(eq), bt);
                     let m_true: (k.mod(8).same(7) = True) =
-                        j(btk, λ b _ => (!b || k.mod(8).same(7)) = True, p_true);
-                    j(sym(eq), λ x _ => x.mod(8) = 7, Nat::same_sound(k.mod(8), 7, m_true))
+                        rewrite(btk, in := p_true);
+                    rewrite(eq, Nat::same_sound(k.mod(8), 7, m_true))
                 },
                 Inr(_) => ih(rest_true, i, { omega }, bt),
             }
@@ -411,10 +412,10 @@ theorem high_mask_bit_mod8(i: Nat, lt: i < 64, bt: (0x8080808080808080: u64).bit
 }
 
 theorem ctrl_mask_bit_mod8(m: u64, hm: IsCtrlMask(m), i: Nat, lt: i < 64, bt: m.bit_at(i) = True): i.mod(8) = 7 {
-    let ba: ((m & 0x8080808080808080).bit_at(i) = True) = trans(cong_fn(λ (x: u64) => x.bit_at(i), hm), bt);
+    let ba: ((m & 0x8080808080808080).bit_at(i) = True) = trans(cong(hm), bt);
     let band_eq = trans(sym(BitVec::bit_at_band(64, m, 0x8080808080808080, i)), ba);
     let hbit: ((0x8080808080808080: u64).bit_at(i) = True) =
-        j(bt, λ b _ => (b && (0x8080808080808080: u64).bit_at(i)) = True, band_eq);
+        rewrite(bt, in := band_eq);
     high_mask_bit_mod8(i, lt, hbit)
 }
 
@@ -426,7 +427,7 @@ theorem ctrl_mask_ctz_lt(m: u64, nz: m ≠ 0): (m.ctz() >> 3).toNat() < 8 {
     let p3: (Nat::pow(2, 3) = 8) = refl;
     let div_eq: ((m.ctz() >> 3).toNat() = m.trailing_zeros().div(8)) =
         trans(shr_n, trans(cong_fn(λ (x: Nat) => x.div(Nat::pow(2, 3)), ctz_n),
-            cong_fn(λ (d: Nat) => m.trailing_zeros().div(d), p3)));
+            cong(p3)));
     let dm = m.trailing_zeros().div_mul_add_mod(8);
     omega
 }
@@ -444,7 +445,7 @@ theorem ctrl_mask_ctz_exact(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0):
     let p3: (Nat::pow(2, 3) = 8) = refl;
     let div_eq: ((m.ctz() >> 3).toNat() = m.trailing_zeros().div(8)) =
         trans(shr_n, trans(cong_fn(λ (x: Nat) => x.div(Nat::pow(2, 3)), ctz_n),
-            cong_fn(λ (d: Nat) => m.trailing_zeros().div(d), p3)));
+            cong(p3)));
     let dm = m.trailing_zeros().div_mul_add_mod(8);
     omega
 }
@@ -455,7 +456,7 @@ theorem ctrl_mask_ctz_bit(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0):
     let le: (m.trailing_zeros() <= 64) = BitVec::trailing_zeros_le(64, m);
     let ne: (m.trailing_zeros() ≠ 64) = λ eq => nz(BitVec::eq_zero_of_trailing_zeros(64, m, eq));
     let bt = BitVec::bit_at_trailing_zeros(64, m, { omega });
-    j(ctrl_mask_ctz_exact(m, hm, nz), λ i _ => m.bit_at(i) = True, bt)
+    rewrite(sym(ctrl_mask_ctz_exact(m, hm, nz)), bt)
 }
 
 theorem ctrl_mask_ctz_below_false(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0, j: Nat, lt: j < (m.ctz() >> 3).toNat()):
@@ -507,14 +508,14 @@ theorem ctrl_mask_clear_eq_xor(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0):
     let below = λ (k: Nat) (kl: k < lane) => ctrl_mask_ctz_below_false(m, hm, nz, k, kl);
     lane8_elim(
         λ l => lane = l → (m & (m - 1)) = m.bxor(lane_hi_bit(l)),
-        λ eq => ctrl_mask_clear_xor0(m, hm, j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor1(m, hm, below(0, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor2(m, hm, below(0, { omega }), below(1, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor3(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor4(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor5(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor6(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), below(5, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
-        λ eq => ctrl_mask_clear_xor7(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), below(5, { omega }), below(6, { omega }), j(eq, λ l _ => m.bit_at(8 * l + 7) = True, bt)),
+        λ eq => ctrl_mask_clear_xor0(m, hm, rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor1(m, hm, below(0, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor2(m, hm, below(0, { omega }), below(1, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor3(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor4(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor5(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor6(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), below(5, { omega }), rewrite(eq, in := bt)),
+        λ eq => ctrl_mask_clear_xor7(m, hm, below(0, { omega }), below(1, { omega }), below(2, { omega }), below(3, { omega }), below(4, { omega }), below(5, { omega }), below(6, { omega }), rewrite(eq, in := bt)),
         lane, lt, refl)
 }
 
@@ -537,8 +538,7 @@ theorem check_lane_hi_bit_sound(lane, n: Nat):
             let p_true: (p_j = True) = match pb: p_j { True => refl, False => ok };
             let rest_true: (rest_j = True) = match pb: p_j { True => ok, False => absurd(ok) };
             match Nat::eq_dec(k, j) {
-                Inl(eq) => j(sym(eq), λ x _ => lane_hi_bit(lane).bit_at(8 * x + 7) = x.same(lane),
-                    Bool::same_sound(lane_hi_bit(lane).bit_at(8 * j + 7), j.same(lane), p_true)),
+                Inl(eq) => rewrite(eq, Bool::same_sound(lane_hi_bit(lane).bit_at(8 * j + 7), j.same(lane), p_true)),
                 Inr(_) => ih(rest_true, k, { omega }),
             }
         },
@@ -576,16 +576,13 @@ theorem ctrl_mask_clear_bit_other(m: u64, hm: IsCtrlMask(m), nz: m ≠ 0,
     let lane = (m.ctz() >> 3).toNat();
     let lt = ctrl_mask_ctz_lt(m, nz);
     let ex = ctrl_mask_clear_eq_xor(m, hm, nz);
-    let s_f: (k.same(lane) = False) = match sb: k.same(lane) {
-        True => false_elim(ne(Nat::same_sound(k, lane, sb))),
-        False => refl,
-    };
+    let s_f: (k.same(lane) = False) = { by cs_grind() };
     let hb = trans(lane_hi_bit_at(lane, k, lt, lt_k), s_f);
     let xor_f: (Bool::xor(m.bit_at(8 * k + 7), False) = m.bit_at(8 * k + 7)) =
         match m.bit_at(8 * k + 7) { True => refl, False => refl };
     trans(cong_fn(λ (x: u64) => x.bit_at(8 * k + 7), ex),
         trans(BitVec::bit_at_bxor(64, m, lane_hi_bit(lane), 8 * k + 7),
-            trans(cong_fn(λ (b: Bool) => Bool::xor(m.bit_at(8 * k + 7), b), hb), xor_f)))
+            trans(cong(hb), xor_f)))
 }
 
 // `m & (0 - m)` isolates the lowest set bit of a nonzero `IsCtrlMask` word.
@@ -617,9 +614,9 @@ theorem set_ctrl_byte_valid(w, b: u64, lane: Nat, vw: ValidCtrlWord(w), lt: lane
         Inl(eq) => {
             let at_j = j(sym(eq), λ k _ => ctrl_byte(set_ctrl_byte(w, BitVec::ofNat(lane), b), k) = (b & 0xff),
                 set_ctrl_byte_same(w, b, lane, lt));
-            j(sym(at_j), λ x _ => ValidCtrlByte(x), vb)
+            rewrite(at_j, vb)
         },
-        Inr(ne) => j(sym(set_ctrl_byte_other(w, b, lane, j, lt, lj, ne)), λ x _ => ValidCtrlByte(x), vw(j, lj)),
+        Inr(ne) => rewrite(set_ctrl_byte_other(w, b, lane, j, lt, lj, ne), vw(j, lj)),
     }
 }
 
@@ -661,7 +658,7 @@ theorem swar_match_avail_ctz_lane(w: u64, vw: ValidCtrlWord(w), nz: swar_match_a
     let orb = trans(sym(swar_match_avail_bit(w, vw, lane, lt)), ctrl_mask_ctz_bit(m, swar_match_avail_is_mask(w), nz));
     let disj: (b = 0x80 ∨ b = 0xfe) = match e80: b.eq_bit(0x80) {
         True => Inl(BitVec::eq_of_eq_bit(64, b, 0x80, e80)),
-        False => Inr(BitVec::eq_of_eq_bit(64, b, 0xfe, j(e80, λ c _ => (c || b.eq_bit(0xfe)) = True, orb))),
+        False => Inr(BitVec::eq_of_eq_bit(64, b, 0xfe, rewrite(e80, in := orb))),
     };
     And(lt, disj)
 }
@@ -717,8 +714,7 @@ theorem swar_low_avail_is_empty_iff(w: u64, vw: ValidCtrlWord(w), nz: swar_match
             False => {
                 let all_f: ((k: Nat) → k < 8 → (swar_match_empty(w) & lane_hi_bit(lane)).bit_at(8 * k + 7) = False) =
                     λ k lk => match Nat::eq_dec(k, lane) {
-                        Inl(kl) => j(sym(kl), λ x _ => (swar_match_empty(w) & lane_hi_bit(lane)).bit_at(8 * x + 7) = False,
-                            trans(bit_at_lane, eb)),
+                        Inl(kl) => rewrite(kl, trans(bit_at_lane, eb)),
                         Inr(kne) => {
                             let sf: (k.same(lane) = False) = match sb: k.same(lane) {
                                 True => false_elim(kne(Nat::same_sound(k, lane, sb))),
@@ -728,7 +724,7 @@ theorem swar_low_avail_is_empty_iff(w: u64, vw: ValidCtrlWord(w), nz: swar_match
                             let af: ((swar_match_empty(w).bit_at(8 * k + 7) && False) = False) =
                                 match swar_match_empty(w).bit_at(8 * k + 7) { True => refl, False => refl };
                             trans(BitVec::bit_at_band(64, swar_match_empty(w), lane_hi_bit(lane), 8 * k + 7),
-                                trans(cong_fn(λ (y: Bool) => swar_match_empty(w).bit_at(8 * k + 7) && y, hb), af))
+                                trans(cong(hb), af))
                         },
                     };
                 false_elim(nz_e(trans(rw, ctrl_mask_eq_zero_of_no_lane(swar_match_empty(w) & lane_hi_bit(lane), hm_e, all_f))))

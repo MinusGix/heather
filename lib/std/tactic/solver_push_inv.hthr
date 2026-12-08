@@ -2001,10 +2001,12 @@ fn default_solvers(frames: List<FrameRule> := registered(FrameRule), rules: List
 }
 
 // `push_inv_with` with the default solvers over `frames`, `rules` and
-// `lenses`, the triggered rules' equations handed to the core too.
+// `lenses`, the triggered rules' equations seeded into the blackboard so
+// solver-internal closers (like `seq_frame`'s eager split) see them too.
 fn push_inv_rules(frames: List<FrameRule>, rules: List<GrindRule>, lenses: List<LensRule>, bb: Blackboard) → Tac<Expr> {
     core_rule_names(frames, rules, bb.hints).bind(λ core =>
-        push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb, core := core))
+        bb_add_available_names(bb, core.rev()).bind(λ add =>
+            push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), add.bb)))
 }
 
 // `push_inv()`: push an invariant record/conjunction across a step using the

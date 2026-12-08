@@ -23,6 +23,7 @@ import list;
 import when;
 import world;
 import solver_laws;
+import solver_push_inv for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -36,20 +37,10 @@ fn wrap_add(head, offset, cap: Nat) → Nat {
 }
 
 theorem wrap_add_lt_eq(head, offset, cap: Nat, lt: head + offset < cap):
-    wrap_add(head, offset, cap) = head + offset {
-    match (head + offset + 1).le_dec(cap) {
-        Inl(_) => refl,
-        Inr(nlt) => false_elim(nlt(lt)),
-    }
-}
+    wrap_add(head, offset, cap) = head + offset { by cs_grind() }
 
 theorem wrap_add_ge_eq(head, offset, cap: Nat, ge: cap <= head + offset):
-    wrap_add(head, offset, cap) = (head + offset) - cap {
-    match (head + offset + 1).le_dec(cap) {
-        Inl(lt) => { let _ = lt; let ff: False = omega; false_elim(ff) },
-        Inr(_) => refl,
-    }
-}
+    wrap_add(head, offset, cap) = (head + offset) - cap { by cs_grind() }
 
 theorem wrap_add_lt(head, offset, cap: Nat, hh: head < cap, ho: offset < cap):
     wrap_add(head, offset, cap) < cap {
@@ -87,7 +78,7 @@ theorem wrap_add_ne(head, i, j_idx, cap: Nat, hh: head < cap, hi: i < cap, hj: j
 theorem wrap_add_step(head, i, cap: Nat, hh: head < cap, hi: i + 1 < cap):
     wrap_add(wrap_add(head, 1, cap), i, cap) = wrap_add(head, i + 1, cap) {
     let h1 = wrap_add(head, 1, cap);
-    match (head + 1 + 1).le_dec(cap) as λ _ => wrap_add(h1, i, cap) = wrap_add(head, i + 1, cap) {
+    match (head + 1 + 1).le_dec(cap) {
         Inl(l1) => {
             let eh1: (h1 = head + 1) = wrap_add_lt_eq(head, 1, cap, l1);
             match (h1 + i + 1).le_dec(cap) as λ _ => wrap_add(h1, i, cap) = wrap_add(head, i + 1, cap) {
@@ -95,14 +86,14 @@ theorem wrap_add_step(head, i, cap: Nat, hh: head < cap, hi: i + 1 < cap):
                     let e2: (wrap_add(h1, i, cap) = h1 + i) = wrap_add_lt_eq(h1, i, cap, l2);
                     let e3: (wrap_add(head, i + 1, cap) = head + (i + 1)) = wrap_add_lt_eq(head, i + 1, cap, { omega });
                     let mid2: (head + 1 + i = head + (i + 1)) = { omega };
-                    let mid: (h1 + i = head + (i + 1)) = trans(cong_fn(λ x => x + i, eh1), mid2);
+                    let mid: (h1 + i = head + (i + 1)) = trans(cong(eh1), mid2);
                     trans(e2, trans(mid, sym(e3)))
                 },
                 Inr(nl2) => {
                     let e2: (wrap_add(h1, i, cap) = (h1 + i) - cap) = wrap_add_ge_eq(h1, i, cap, { let _ = nl2; omega });
                     let e3: (wrap_add(head, i + 1, cap) = (head + (i + 1)) - cap) = wrap_add_ge_eq(head, i + 1, cap, { let _ = nl2; omega });
                     let mid2: ((head + 1 + i) - cap = (head + (i + 1)) - cap) = { omega };
-                    let mid: ((h1 + i) - cap = (head + (i + 1)) - cap) = trans(cong_fn(λ x => (x + i) - cap, eh1), mid2);
+                    let mid: ((h1 + i) - cap = (head + (i + 1)) - cap) = trans(cong(eh1), mid2);
                     trans(e2, trans(mid, sym(e3)))
                 },
             }
@@ -112,7 +103,7 @@ theorem wrap_add_step(head, i, cap: Nat, hh: head < cap, hi: i + 1 < cap):
             let e2: (wrap_add(h1, i, cap) = h1 + i) = wrap_add_lt_eq(h1, i, cap, { omega });
             let e3: (wrap_add(head, i + 1, cap) = (head + (i + 1)) - cap) = wrap_add_ge_eq(head, i + 1, cap, { let _ = nl1; omega });
             let mid2: (((head + 1) - cap) + i = (head + (i + 1)) - cap) = { let _ = nl1; omega };
-            let mid: (h1 + i = (head + (i + 1)) - cap) = trans(cong_fn(λ x => x + i, eh1), mid2);
+            let mid: (h1 + i = (head + (i + 1)) - cap) = trans(cong(eh1), mid2);
             trans(e2, trans(mid, sym(e3)))
         },
     }
@@ -311,7 +302,7 @@ theorem RingBuffer::at_push_back_last<V>(r: RingBuffer<V>, v: V, room: ∥r.len(
     let nb = r.buf.update(slot, λ _ => v);
     let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
     let slot_eq: (wrap_add(r.head, r.count, nb.len()) = slot) =
-        cong_fn(λ c => wrap_add(r.head, r.count, c), bl);
+        cong(bl);
     let h0: ∥slot < r.buf.len()∥ = within Squash {
         let rv <- r.valid;
         let rm <- room;
@@ -336,7 +327,7 @@ theorem RingBuffer::at_push_back_prior<V>(r: RingBuffer<V>, v: V, i: Nat,
     let nb = r.buf.update(slot, λ _ => v);
     let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
     let idx_eq: (wrap_add(r.head, i, nb.len()) = idx) =
-        cong_fn(λ c => wrap_add(r.head, i, c), bl);
+        cong(bl);
     let ne_slot: (idx ≠ slot) = λ eq => {
         let ff: ∥False∥ = within Squash {
             let rv <- r.valid;
@@ -366,12 +357,7 @@ theorem RingBuffer::at_push_back_prior<V>(r: RingBuffer<V>, v: V, i: Nat,
 }
 
 theorem RingBuffer::len_pop_front<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known):
-    r.pop_front(ne := ne).len() + 1 = r.len() {
-    let pos: ∥0 < r.count∥ = ne;
-    let e1: (r.pop_front(ne := ne).len() = r.count - 1) = refl;
-    let e2: (r.len() = r.count) = refl;
-    omega
-}
+    r.pop_front(ne := ne).len() + 1 = r.len() { by cs_grind() }
 
 theorem RingBuffer::cap_pop_front<V>(r: RingBuffer<V>, ne: ∥0 < r.len()∥ := known):
     r.pop_front(ne := ne).cap() = r.cap() { refl }
@@ -414,7 +400,7 @@ theorem RingBuffer::at_pop_front<V>(r: RingBuffer<V>, i: Nat, ne: ∥0 < r.len()
         let cap_pos: (0 < cap) = { let _ = rv.right.right; omega };
         let hh: (r.head < cap) = rv.left(cap_pos);
         let i1_lt: (i + 1 < cap) = { let _ = rv.right.right; omega };
-        j(sym(eq_idx), λ s _ => s < cap, wrap_add_lt(r.head, i + 1, cap, hh, i1_lt))
+        rewrite(sym(eq_idx), in := wrap_add_lt(r.head, i + 1, cap, hh, i1_lt))
     };
     let p2: ∥idx2 < cap∥ = j(eq_idx, λ s _ => ∥s < cap∥, p1);
     list_at_squashed_irrel(r.buf, idx1, idx2, eq_idx, p1, p2)
@@ -435,7 +421,7 @@ theorem RingBuffer::at_put_same<V>(r: RingBuffer<V>, i: Nat, v: V, inside: ∥i 
     let nb = r.buf.update(slot, λ _ => v);
     let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
     let slot_eq: (wrap_add(r.head, i, nb.len()) = slot) =
-        cong_fn(λ c => wrap_add(r.head, i, c), bl);
+        cong(bl);
     let h0: ∥slot < r.buf.len()∥ = within Squash {
         let rv <- r.valid;
         let hi <- inside;
@@ -460,7 +446,7 @@ theorem RingBuffer::at_put_other<V>(r: RingBuffer<V>, i, j_idx: Nat, v: V, ne: j
     let nb = r.buf.update(slot, λ _ => v);
     let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
     let idx_eq: (wrap_add(r.head, j_idx, nb.len()) = idx) =
-        cong_fn(λ c => wrap_add(r.head, j_idx, c), bl);
+        cong(bl);
     let ne_slot: (idx ≠ slot) = λ eq => {
         let ff: ∥False∥ = within Squash {
             let rv <- r.valid;
