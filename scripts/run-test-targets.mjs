@@ -46,6 +46,24 @@ const CPU_WARN_FRACTION = 0.5;
 export const CPU_RAIL_OVERRIDES = new Map([["native_cat", 900], ["native_tools", 900], ["native_linked", 900]]);
 export function cpuRail(name) { return CPU_RAIL_OVERRIDES.get(name) ?? CPU_RAIL_SECONDS; }
 
+// Wall-clock ceiling for the whole test phase (seconds). Local runs should
+// finish well under 5 minutes; 10 minutes is a hard backstop so a deeper
+// regression (like a broken prerequisite causing dozens of retries) stops
+// loudly instead of burning 20+ minutes. Cloud runners get a wider margin.
+// `HEATHER_SUITE_TIMEOUT_SECS=0` (or `off`/`none`) disables the ceiling.
+const LOCAL_SUITE_TIMEOUT_SECONDS = 600;
+const CLOUD_SUITE_TIMEOUT_SECONDS = 1800;
+export function suiteTimeoutSeconds(env = process.env) {
+  const raw = env.HEATHER_SUITE_TIMEOUT_SECS;
+  if (raw !== undefined && raw !== "") {
+    const trimmed = String(raw).trim().toLowerCase();
+    if (trimmed === "0" || trimmed === "off" || trimmed === "none") return null;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return env.CLAUDE_CODE_REMOTE === "true" ? CLOUD_SUITE_TIMEOUT_SECONDS : LOCAL_SUITE_TIMEOUT_SECONDS;
+}
+
 export function parseArtifacts(text, root = process.cwd()) {
   const seen = new Set();
   const artifacts = [];
@@ -474,6 +492,7 @@ export function limitedCommand(command, args, env = {}, rail = CPU_RAIL_SECONDS)
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
 }
 
@@ -810,6 +829,7 @@ export async function runTargets(
   sampler = new ProcessSampler(),
   canSpawnMore = null,
   maxDaemonTargets = Infinity,
+  suiteTimeoutSec = null,
 ) {
   const pending = [...targets];
   const completed = [];
@@ -818,20 +838,50 @@ export async function runTargets(
   const released = new Set();
   const probing = new Set();
   const timers = new Set();
+  const running = new Map();
   let backpressureTimer = null;
   let backpressureLogged = false;
+  let suiteTimer = null;
+  let timedOut = false;
   let active = 0;
   let activeSlots = 0;
   let activeDaemon = 0;
   let activePrereqDaemon = 0;
   let failed = false;
   return new Promise((resolve) => {
+    const killSubtree = (cmd, sig) => {
+      if (cmd.pid) {
+        try { process.kill(-cmd.pid, sig); return; } catch {}
+      }
+      try { cmd.kill(sig); } catch {}
+    };
+    if (Number.isFinite(suiteTimeoutSec) && suiteTimeoutSec > 0) {
+      suiteTimer = setTimeout(() => {
+        timedOut = true;
+        failed = true;
+        const skipped = pending.length;
+        pending.length = 0;
+        const activeLabels = [...running.values()];
+        process.stdout.write(
+          `[suite timeout: exceeded ${suiteTimeoutSec}s wall-clock ceiling; ` +
+          `${completed.length}/${targets.length} done, ${skipped} unstarted, ` +
+          `killing ${activeLabels.length} active: ${activeLabels.join(", ")}]\n`
+        );
+        for (const cmd of running.keys()) killSubtree(cmd, "SIGTERM");
+        const hardKill = setTimeout(() => {
+          for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
+        }, 2000);
+        hardKill.unref();
+        timers.add(hardKill);
+      }, suiteTimeoutSec * 1000);
+      suiteTimer.unref();
+    }
     // Ask again in `probeSeconds` while `name` runs and a reader still waits.
     const watch = (name) => {
       if (!ready || probing.has(name) || !PREREQUISITES.get(name)?.built) return;
       probing.add(name);
       const ask = async () => {
-        const waiting = () => !finished.has(name) && !released.has(name)
+        const waiting = () => !timedOut && !finished.has(name) && !released.has(name)
           && pending.some((t) => (t.after ?? []).includes(name));
         if (!waiting()) return;
         if (await ready(name) && waiting()) {
@@ -847,12 +897,13 @@ export async function runTargets(
       ask();
     };
     const pump = () => {
-      if ((!pending.length || (failed && !keepGoing)) && active === 0) {
+      if ((timedOut || !pending.length || (failed && !keepGoing)) && active === 0) {
         for (const timer of timers) clearTimeout(timer);
         if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
+        if (suiteTimer) { clearTimeout(suiteTimer); suiteTimer = null; }
         return resolve(completed);
       }
-      while (activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
+      while (!timedOut && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
         // Dynamic memory backpressure: when at least one target is already
         // running, pause launching more parallel targets while host RAM is low.
         if (active >= 1 && canSpawnMore) {
@@ -904,8 +955,10 @@ export async function runTargets(
         const command = TEST_TIMES
           ? limitedCommand(target.executable, timedLibtestArgs(args), { RUSTC_BOOTSTRAP: "1", ...extraEnv }, cpuRail(target.name))
           : limitedCommand(target.executable, args, extraEnv, cpuRail(target.name));
+        running.set(command, target.label);
         sampler.watch(command.pid);
         collect(command).then((run) => {
+          running.delete(command);
           const sampled = sampler.stopWithStats(command.pid);
           run.processes = sampled.processes;
           run.peakRssKib = sampled.peakRssKib;
@@ -1203,6 +1256,7 @@ async function main() {
     return { ok: true };
   };
   const suiteStarted = process.hrtime.bigint();
+  const suiteTimeoutSec = suiteTimeoutSeconds();
   let runs;
   let daemonStats = { processes: [], peakRssKib: 0 };
   let daemonFinalStatus = "";
@@ -1218,6 +1272,7 @@ async function main() {
       sampler,
       canSpawnMore,
       daemon ? Math.max(daemonConfig.workers, Math.min(jobs, daemonConfig.workers + 2)) : Infinity,
+      suiteTimeoutSec,
     );
   } finally {
     if (daemon) {

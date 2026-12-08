@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -540,5 +540,43 @@ test("RSS history weights heavy targets and runTargets respects slot budgets", a
     assert.equal(maxConcurrent, 1);
   } finally {
     process.stdout.write = write;
+  }
+});
+
+test("suiteTimeoutSeconds defaults to 600s locally, 1800s on cloud, and respects overrides", () => {
+  assert.equal(suiteTimeoutSeconds({}), 600);
+  assert.equal(suiteTimeoutSeconds({ CLAUDE_CODE_REMOTE: "true" }), 1800);
+  assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "300" }), 300);
+  assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "0" }), null);
+  assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "off" }), null);
+});
+
+test("runTargets aborts active and pending targets when the suite wall-clock ceiling expires", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "heather-suite-timeout-"));
+  const sleepScript = join(dir, "slow.sh");
+  writeFileSync(sleepScript, "#!/usr/bin/env bash\nsleep 30\n", { mode: 0o755 });
+  const write = process.stdout.write;
+  let captured = "";
+  process.stdout.write = function (chunk, ...args) {
+    const s = String(chunk);
+    captured += s;
+    if (s.startsWith("[")) return true;
+    return write.call(this, chunk, ...args);
+  };
+  try {
+    const targets = [
+      { executable: sleepScript, name: "slow_a", label: "slow_a", exclusive: false, weight: 1 },
+      { executable: sleepScript, name: "slow_b", label: "slow_b", exclusive: false, weight: 1 },
+    ];
+    const started = Date.now();
+    const runs = await runTargets(targets, 1, [], true, {}, null, 5, new ProcessSampler({ enabled: false }), null, Infinity, 0.3);
+    const elapsedMs = Date.now() - started;
+    assert.ok(elapsedMs < 5000, `expected quick abort after timeout, took ${elapsedMs}ms`);
+    assert.equal(runs.length, 1, "second target should stay unstarted");
+    assert.ok(captured.includes("suite timeout:"), "timeout banner should be logged");
+    assert.ok(captured.includes("slow_a"), "active target should be named in timeout banner");
+  } finally {
+    process.stdout.write = write;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
