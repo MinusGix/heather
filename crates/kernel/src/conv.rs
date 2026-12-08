@@ -4522,7 +4522,12 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
         let sq_a = D::squash(env, s1, a1);
         let e_z = D::push_entry(env, &sq_a, s1);
         self.ty(&e_z, m1, m2, d1)?;
-        let inner = D::inst_ty(self, &e_z, env, m1, std::slice::from_ref(n1))?;
+        // `M` binds over Γ and the scrutinee lives in Γ, as in every other
+        // eliminator's conclusion. (This read `&e_z, env` until 2026-12-08:
+        // the motive opened one binder too deep, so its `z` was the fresh
+        // variable of `e_z` and not the scrutinee —
+        // issues/conv-elim-squash-congruence-motive-scope.md.)
+        let inner = D::inst_ty(self, env, env, m1, std::slice::from_ref(n1))?;
         Ok((D::squash(env, d1, &inner), (*d1).clone()))
     }
 

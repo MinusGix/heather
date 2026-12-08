@@ -1618,6 +1618,7 @@ impl<'v> Dom<'v> for Values {
         m: &TyC<'v>,
         args: &[TmC<'v>],
     ) -> R<TyC<'v>> {
+        debug_assert!(glen(home) <= glen(cur), "a motive instantiated outside the scope it binds over");
         let k = args.len() as u32;
         let clo = open_ty(home, m, k);
         let vals: Vec<&'v TmClo<'v>> = args.iter().map(|a| open_tm(cur, a, 0)).collect();
@@ -1631,6 +1632,7 @@ impl<'v> Dom<'v> for Values {
         m: &TmC<'v>,
         args: &[TmC<'v>],
     ) -> R<TmC<'v>> {
+        debug_assert!(glen(home) <= glen(cur), "a term instantiated outside the scope it binds over");
         let k = args.len() as u32;
         let clo = open_tm(home, m, k);
         let vals: Vec<&'v TmClo<'v>> = args.iter().map(|a| open_tm(cur, a, 0)).collect();

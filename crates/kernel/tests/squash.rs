@@ -203,3 +203,101 @@ fn two_releases_convert_whatever_their_arguments() {
     conv_term(&GlobalCtx::default(), &gamma, Layer::Prog, &a, &b, &empty_ty(), &Level::Zero, FUEL)
         .unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// elim_squash's neutral congruence
+// (issues/conv-elim-squash-congruence-motive-scope.md)
+// ---------------------------------------------------------------------------
+//
+// Two stuck `elim_squash` are compared by an arm that, like every
+// eliminator's, infers the type `∥M[scrut/z]∥`. It opened the motive in the
+// scope *with* `z` instead of the scope it binds over, so at values `z` was
+// the fresh variable of that scope and not the scrutinee, and at syntax the
+// weakening count underflowed. Nothing reads that type today — a squash has
+// no eliminator whose congruence looks at its scrutinee — so the verdicts
+// were right and the tests below failed only through the rewriter's
+// arithmetic and the value domain's scope assertion
+// (`conv/dom/values.rs`, `inst_ty`).
+
+/// `Id(∥Nat∥; z; z)` under the binder `z`.
+fn loop_at_z() -> Type {
+    Type::Id {
+        level: Level::Zero,
+        ty: rty(squash_nat_ty()),
+        lhs: rt(Term::Var(LocalVar(0))),
+        rhs: rt(Term::Var(LocalVar(0))),
+    }
+}
+
+/// `elim_squash` at the motive `z. Id(∥Nat∥; z; z)`, its branch the loop at
+/// `∥witness∥`, where `witness` may mention the branch's `x : Nat`.
+fn loop_elim(witness: Term, scrut: Term) -> Term {
+    let branch = Term::Squash {
+        level: Level::Zero,
+        ty: rty(Type::Id {
+            level: Level::Zero,
+            ty: rty(squash_nat_ty()),
+            lhs: rt(squash_nat(Term::Var(LocalVar(0)))),
+            rhs: rt(squash_nat(Term::Var(LocalVar(0)))),
+        }),
+        tm: rt(Term::Refl { level: Level::Zero, ty: rty(squash_nat_ty()), tm: rt(squash_nat(witness)) }),
+    };
+    Term::ElimSquash {
+        src_level: Level::Zero,
+        dst_level: Level::Zero,
+        src_ty: rty(Type::Nat),
+        motive: rty(loop_at_z()),
+        case: rt(branch),
+        scrut: rt(scrut),
+    }
+}
+
+#[test]
+fn two_eliminations_stuck_on_one_definition_convert() {
+    use heather_kernel::term::{GlobalBinding, GlobalVar, SubstTail};
+    // g : ∥Nat∥ := ∥0∥, and under `n : Nat` two eliminations of `g` whose
+    // branches differ. Well typed, and the machine meets them as two spines
+    // at the head `g` before anything asks what their type is, which is
+    // where the congruence arm runs.
+    let mut psi = GlobalCtx::default();
+    psi.commit(GlobalBinding::Tm {
+        ctx: LocalCtx::nil(),
+        layer: Layer::Code,
+        ty: rty(squash_nat_ty()),
+        level: Level::Zero,
+        body: Some(rt(squash_nat(Term::Zero))),
+    });
+    let g = Term::GlobalTm { var: GlobalVar::constant(0), subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] } };
+    let gamma = LocalCtx::nil().extended(rty(Type::Nat), Level::Zero);
+    let a = loop_elim(Term::Var(LocalVar(0)), g.clone());
+    let b = loop_elim(Term::Succ(rt(Term::Var(LocalVar(0)))), g.clone());
+    let ty = Type::Squash {
+        level: Level::Zero,
+        ty: rty(Type::Id { level: Level::Zero, ty: rty(squash_nat_ty()), lhs: rt(g.clone()), rhs: rt(g) }),
+    };
+    for t in [&a, &b] {
+        check_term(&psi, 0, Layer::Prog, &gamma, t, &ty, &Level::Zero, FUEL).unwrap();
+    }
+    conv_term(&psi, &gamma, Layer::Prog, &a, &b, &ty, &Level::Zero, FUEL).unwrap();
+    heather_kernel::conv::oracle::conv_term(&psi, &gamma, Layer::Prog, &a, &b, &ty, &Level::Zero, FUEL).unwrap();
+}
+
+#[test]
+fn the_congruence_arm_instantiates_its_motive_where_the_motive_binds() {
+    // p, q : ∥Nat∥ ⊢ elim_squash(…; p) against elim_squash(…; q). At their
+    // own type irrelevance answers before either checker looks at a head,
+    // and the rewriter does not take a definition's spine through
+    // `elim_squash` as the machine does — so the only way to put the
+    // *rewriter* in the arm is to ask at a type the terms do not have. That
+    // is outside what conversion promises anything about; the test is that
+    // the arm runs to its answer in both checkers, the scrutinees skipped.
+    let gamma = LocalCtx::nil()
+        .extended(rty(squash_nat_ty()), Level::Zero)
+        .extended(rty(squash_nat_ty()), Level::Zero);
+    let a = loop_elim(Term::Zero, Term::Var(LocalVar(0)));
+    let b = loop_elim(Term::Zero, Term::Var(LocalVar(1)));
+    let psi = GlobalCtx::default();
+    conv_term(&psi, &gamma, Layer::Prog, &a, &b, &Type::Nat, &Level::Zero, FUEL).unwrap();
+    heather_kernel::conv::oracle::conv_term(&psi, &gamma, Layer::Prog, &a, &b, &Type::Nat, &Level::Zero, FUEL)
+        .unwrap();
+}
