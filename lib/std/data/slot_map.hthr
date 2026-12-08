@@ -22,6 +22,7 @@ import list;
 import when;
 import world;
 import solver_laws;
+import solver_induct for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -75,67 +76,28 @@ fn count_occ<V>(xs: List<SlotEntry<V>>) → Nat {
 
 theorem count_occ_snoc_occ<V>(xs: List<SlotEntry<V>>, g: Nat, v: V):
     count_occ(xs ++ [Occupied(g, v)]) = count_occ(xs) + 1 {
-    match xs {
-        Nil => refl,
-        Cons(e, rest) => match e {
-            Vacant(_) => count_occ_snoc_occ(rest, g, v),
-            Occupied(_, _) => cong(count_occ_snoc_occ(rest, g, v)),
-        },
-    }
+    by auto_induct()
 }
 
 theorem count_occ_update_vac_to_occ<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v: V,
     h: xs.nth(i) = Some(Vacant(g))):
     count_occ(xs.update(i, λ _ => Occupied(g2, v))) = count_occ(xs) + 1 {
-    match xs {
-        Nil => absurd(h),
-        Cons(e, rest) => match i {
-            Zero => match he: e {
-                Vacant(_) => refl,
-                Occupied(og, ov) => absurd(Option::some_inj(Occupied(og, ov), Vacant(g), trans(cong_fn(Some, sym(he)), h))),
-            },
-            Succ(k) => match e {
-                Vacant(_) => count_occ_update_vac_to_occ(rest, k, g, g2, v, h),
-                Occupied(_, _) => cong(count_occ_update_vac_to_occ(rest, k, g, g2, v, h)),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 theorem count_occ_update_occ_to_vac<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v: V,
     h: xs.nth(i) = Some(Occupied(g, v))):
     count_occ(xs.update(i, λ _ => Vacant(g2))) + 1 = count_occ(xs) {
-    match xs {
-        Nil => absurd(h),
-        Cons(e, rest) => match i {
-            Zero => match he: e {
-                Vacant(vg) => absurd(Option::some_inj(Vacant(vg), Occupied(g, v), trans(cong_fn(Some, sym(he)), h))),
-                Occupied(_, _) => refl,
-            },
-            Succ(k) => match e {
-                Vacant(_) => count_occ_update_occ_to_vac(rest, k, g, g2, v, h),
-                Occupied(_, _) => cong(count_occ_update_occ_to_vac(rest, k, g, g2, v, h)),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 theorem count_occ_clear<V>(xs: List<SlotEntry<V>>):
     count_occ(xs.map(SlotEntry::clear_entry)) = 0 {
-    match xs {
-        Nil => refl,
-        Cons(e, rest) => match e {
-            Vacant(_) => count_occ_clear(rest),
-            Occupied(_, _) => count_occ_clear(rest),
-        },
-    }
+    by auto_induct()
 }
 
 theorem nth_snoc_here<A>(xs: List<A>, x: A): (xs ++ [x]).nth(xs.len()) = Some(x) {
-    match xs {
-        Nil => refl,
-        Cons(_, rest) => nth_snoc_here(rest, x),
-    }
+    by auto_induct()
 }
 
 theorem nth_snoc_other<A>(xs: List<A>, x: A, i: Nat, ne: i ≠ xs.len()):

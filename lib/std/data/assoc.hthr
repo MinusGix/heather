@@ -18,6 +18,7 @@ import pair;
 import fintype;
 import when;
 import solver_laws;
+import solver_induct for tactics;
 import collection_api;
 
 fn List::assoc_get<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K) → Option<V> {
@@ -90,13 +91,7 @@ theorem List::assoc_get_miss<K: DecEq, V>(row: Pair<K, V>, self t: List<Pair<K, 
 }
 
 theorem List::assoc_get_remove_same<K: DecEq, V>(self xs: List<Pair<K, V>>, k: K): xs.assoc_remove(k).assoc_get(k) = None {
-    match xs {
-        Nil => refl,
-        Cons(row, t) => match K.eq_dec(k, row.fst) {
-            Inl(_) => t.assoc_get_remove_same(k),
-            Inr(ne) => trans(t.assoc_remove(k).assoc_get_miss(row, k, ne), t.assoc_get_remove_same(k)),
-        },
-    }
+    by auto_induct()
 }
 
 theorem List::assoc_get_remove_other<K: DecEq, V>(self xs: List<Pair<K, V>>, k, i: K, ne: ¬(i = k)):

@@ -21,6 +21,7 @@ import list;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_induct for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -41,10 +42,7 @@ fn StrictlySorted(xs: List<Nat>) → Type {
 }
 
 theorem all_gt_weaken(x, y: Nat, xs: List<Nat>, le: x <= y, h: AllGt(y, xs)): AllGt(x, xs) {
-    match xs {
-        Nil => trivial,
-        Cons(hd, rest) => And({ let _ = hd; let _ = h.left; omega }, all_gt_weaken(x, y, rest, le, h.right)),
-    }
+    by auto_induct()
 }
 
 theorem all_gt_mem(x, y: Nat, xs: List<Nat>, h: AllGt(x, xs), m: list::Mem(y, xs)): x < y {
@@ -260,16 +258,7 @@ fn sorted_insert(xs: List<Nat>, x: Nat) → List<Nat> {
 
 theorem all_gt_sorted_insert(a, x: Nat, xs: List<Nat>, hax: a < x, ha: AllGt(a, xs)):
     AllGt(a, sorted_insert(xs, x)) {
-    match xs {
-        Nil => And(hax, trivial),
-        Cons(y, rest) => match (x + 1).le_dec(y) {
-            Inl(_) => And(hax, ha),
-            Inr(_) => match Nat::eq_dec(x, y) {
-                Inl(_) => ha,
-                Inr(_) => And(ha.left, all_gt_sorted_insert(a, x, rest, hax, ha.right)),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 theorem sorted_insert_sorted(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)):
@@ -302,28 +291,7 @@ theorem mem_sorted_insert_same(xs: List<Nat>, x: Nat): list::Mem(x, sorted_inser
 
 theorem mem_sorted_insert_other(xs: List<Nat>, x, z: Nat, ne: z ≠ x):
     list::Mem(z, sorted_insert(xs, x)) ↔ list::Mem(z, xs) {
-    match xs {
-        Nil => Iff(
-            λ m => match m { Inl(eq) => false_elim(ne(eq)), Inr(f) => f },
-            λ f => false_elim(f),
-        ),
-        Cons(y, rest) => match (x + 1).le_dec(y) {
-            Inl(_) => Iff(
-                λ m => match m { Inl(eq) => false_elim(ne(eq)), Inr(mr) => mr },
-                λ m => Inr(m),
-            ),
-            Inr(_) => match Nat::eq_dec(x, y) {
-                Inl(_) => Iff(λ m => m, λ m => m),
-                Inr(_) => {
-                    let ih = mem_sorted_insert_other(rest, x, z, ne);
-                    Iff(
-                        λ m => match m { Inl(eq) => Inl(eq), Inr(mr) => Inr(ih.mp(mr)) },
-                        λ m => match m { Inl(eq) => Inl(eq), Inr(mr) => Inr(ih.mpr(mr)) },
-                    )
-                },
-            },
-        },
-    }
+    by auto_induct()
 }
 
 fn sorted_remove(xs: List<Nat>, x: Nat) → List<Nat> {
@@ -338,13 +306,7 @@ fn sorted_remove(xs: List<Nat>, x: Nat) → List<Nat> {
 
 theorem all_gt_sorted_remove(a, x: Nat, xs: List<Nat>, ha: AllGt(a, xs)):
     AllGt(a, sorted_remove(xs, x)) {
-    match xs {
-        Nil => trivial,
-        Cons(y, rest) => match Nat::eq_dec(x, y) {
-            Inl(_) => ha.right,
-            Inr(_) => And(ha.left, all_gt_sorted_remove(a, x, rest, ha.right)),
-        },
-    }
+    by auto_induct()
 }
 
 theorem sorted_remove_sorted(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)):
@@ -374,22 +336,7 @@ theorem not_mem_sorted_remove_same(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)
 
 theorem mem_sorted_remove_other(xs: List<Nat>, x, z: Nat, ne: z ≠ x):
     list::Mem(z, sorted_remove(xs, x)) ↔ list::Mem(z, xs) {
-    match xs {
-        Nil => Iff(λ f => f, λ f => f),
-        Cons(y, rest) => match Nat::eq_dec(x, y) {
-            Inl(eq) => Iff(
-                λ mr => Inr(mr),
-                λ m => match m { Inl(ez) => false_elim(ne(trans(ez, sym(eq)))), Inr(mr) => mr },
-            ),
-            Inr(_) => {
-                let ih = mem_sorted_remove_other(rest, x, z, ne);
-                Iff(
-                    λ m => match m { Inl(ez) => Inl(ez), Inr(mr) => Inr(ih.mp(mr)) },
-                    λ m => match m { Inl(ez) => Inl(ez), Inr(mr) => Inr(ih.mpr(mr)) },
-                )
-            },
-        },
-    }
+    by auto_induct()
 }
 
 // ---------------------------------------------------------------------------
