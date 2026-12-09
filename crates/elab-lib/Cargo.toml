@@ -41,6 +41,10 @@ heather-syntax = { path = "../syntax" }
 # next class up whenever its own class's free list is empty, so a syntax
 # node (ten words a type, fourteen a term) would not get the class its
 # size earns.
+# Not on WebAssembly: mimalloc is C, and the build has no C library for
+# that target, so it keeps Rust's own allocator
+# (issues/wasm-build.md).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false, features = ["v2"] }
 
 [lints]

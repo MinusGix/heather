@@ -10,9 +10,17 @@
 //!
 //! Literals are DIMACS: variable `v` is `v`, its negation `-v`, `v ≥ 1`.
 //! Clauses are numbered from 1 in the order given.
+//!
+//! On a WebAssembly target there is no solver: CaDiCaL is C++ and the build
+//! has no C library for that target (`build.rs`, issues/wasm-sat-solver.md), so `solve`
+//! answers [`SatError::Unavailable`]. The solver is an untrusted oracle, so
+//! the only thing a build without one loses is the decisions it would have
+//! found (issues/wasm-build.md).
 
+#[cfg(not(target_family = "wasm"))]
 mod ffi;
 
+#[cfg(not(target_family = "wasm"))]
 use std::collections::HashMap;
 
 /// One LRAT step: `clause` follows by unit propagation along `hints`, the ids
@@ -41,6 +49,8 @@ pub enum SatError {
     /// The solver's proof does not fit what this crate reads: original
     /// clauses numbered other than 1.., no empty clause, a hint to no clause.
     Proof(String),
+    /// This build has no solver (a WebAssembly target; see the crate docs).
+    Unavailable,
 }
 
 pub fn solve(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
@@ -52,6 +62,16 @@ pub fn solve(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
     if let Some(k) = clauses.iter().position(|c| c.is_empty()) {
         return Ok(Answer::Refuted(vec![Step { id: clauses.len() as u64 + 1, clause: Vec::new(), hints: vec![k as u64 + 1] }]));
     }
+    solve_nonempty(num_vars, clauses)
+}
+
+#[cfg(target_family = "wasm")]
+fn solve_nonempty(_num_vars: u32, _clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
+    Err(SatError::Unavailable)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
     let mut s = ffi::Session::new();
     for c in clauses {
         for &l in c {
@@ -75,6 +95,7 @@ pub fn solve(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
 /// The solver reports the clauses it was given in the order given, but its
 /// ids for them can skip (it numbers a few things of its own): map each of
 /// its ids to the clause's place, checking the clause is the one we gave.
+#[cfg(not(target_family = "wasm"))]
 fn original_ids(clauses: &[Vec<i32>], flat: &[i64]) -> Result<HashMap<u64, u64>, SatError> {
     let bad = |why: String| SatError::Proof(format!("original clauses: {why}"));
     let set = |c: &[i32]| {
@@ -104,6 +125,7 @@ fn original_ids(clauses: &[Vec<i32>], flat: &[i64]) -> Result<HashMap<u64, u64>,
     Ok(ids)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn read_steps(flat: &[i64]) -> Result<Vec<Step>, SatError> {
     let bad = || SatError::Proof("a truncated step".into());
     let mut out = Vec::new();
@@ -124,6 +146,7 @@ fn read_steps(flat: &[i64]) -> Result<Vec<Step>, SatError> {
 /// The steps the first empty clause depends on, in order, in our numbering:
 /// the given clauses by place, derived ones densely after them (the checker
 /// looks ids up a bit at a time, so small ids are cheaper).
+#[cfg(not(target_family = "wasm"))]
 fn trim(originals: &HashMap<u64, u64>, steps: Vec<Step>) -> Result<Vec<Step>, SatError> {
     let end = steps.iter().position(|s| s.clause.is_empty()).ok_or_else(|| SatError::Proof("no empty clause".into()))?;
     let steps = &steps[..=end];

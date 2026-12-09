@@ -135,6 +135,10 @@ use heather_syntax::{
 /// implements no judgment, and a kernel linked alone (its own tests and
 /// benches) keeps the system allocator. No `unsafe` is written for it; the
 /// attribute and the crate's safe unit type are the whole integration.
+///
+/// A WebAssembly build keeps Rust's own allocator: mimalloc is C, and the build
+/// has no C library for that target (issues/wasm-build.md).
+#[cfg(not(target_family = "wasm"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

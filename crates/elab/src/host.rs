@@ -1806,6 +1806,7 @@ impl Host<'_> {
 /// they differ.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Evaluation {
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     Machine,
     Kernel,
     Check,
@@ -1816,9 +1817,18 @@ impl Evaluation {
         match std::env::var("HEATHER_READS").as_deref() {
             Ok("kernel") => Evaluation::Kernel,
             Ok("check") => Evaluation::Check,
-            _ => Evaluation::Machine,
+            _ => Evaluation::DEFAULT,
         }
     }
+
+    /// The machine runs on a thread of its own ([`Host::speak`]), and a
+    /// WebAssembly build has no threads: there the kernel's evaluator runs
+    /// the tree, which the machine's failures fall back to anyway, so only
+    /// the speed differs (issues/wasm-build.md).
+    #[cfg(not(target_family = "wasm"))]
+    const DEFAULT: Evaluation = Evaluation::Machine;
+    #[cfg(target_family = "wasm")]
+    const DEFAULT: Evaluation = Evaluation::Kernel;
 }
 
 /// A tree run on the untrusted machine, with the kernel's evaluator behind

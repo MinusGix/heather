@@ -262,6 +262,9 @@ struct NodeMemo {
 /// handles in `NodeTables::{keep_terms,keep_types}`.
 type Kept<T> = Option<Rc<T>>;
 
+// One pointer: the guard is written for 64-bit hosts, as `value.rs`'s and
+// `crates/run`'s are (a 32-bit build such as wasm32 has 4-byte pointers).
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<Kept<Term>>() == 8);
     assert!(std::mem::size_of::<Kept<Type>>() == 8);
