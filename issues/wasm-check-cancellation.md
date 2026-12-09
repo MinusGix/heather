@@ -35,7 +35,7 @@ Start with the deadline, and make the page's watchdog a backstop.
 
 ## Log
 
-- 2026-12-09: the shared flag landed, for the page and the LSP alike.
+- 2026-12-09: the shared flag is in, for the page and the LSP alike; the kernel and the deadline remain (below).
   `Elaborator::set_interrupt` takes a callback (`heather_elab::Interrupt`)
   that is asked at every check (`checking.rs`, beside the info tree's
   record), before each module item, and wherever `probe_deadline` is

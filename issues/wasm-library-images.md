@@ -39,7 +39,7 @@ cache.
 
 ## Log
 
-- 2026-12-09: audited, measured, and the groundwork landed; the session's
+- 2026-12-09: audited and measured, with the groundwork in; the session's
   loader is next.
   - **Portable.** The image bytes hold nothing tied to pointer width,
     endianness or the host. Lengths are u64 LE read back through
