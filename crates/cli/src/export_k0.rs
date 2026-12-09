@@ -1000,7 +1000,7 @@ pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, St
     let probe_src = "import k0_5_elf;\nimport c0_func;\nimport x86_64_asm;\nimport list;\n\
         fn emit_len() → List<Nat> { [prog_len(k0_5_elf_prog())] }\n\
         fn emit_hdr() → List<Nat> { k0_5_elf_header_nats(prog_len(k0_5_elf_prog())) }\n\
-        fn emit_code() → List<Nat> { c0_fast_nats_slice(k0_5_elf_prog(), 0, 100000) }\n";
+        fn emit_code() → List<Nat> { c0_fast_nats_slice(k0_5_elf_prog(), 0, 250000) }\n";
     elab.elab_module_source("k0_5_emit_probe", probe_src)
         .map_err(|e| format!("probe failed (is lib/c0/k0_5_elf.hthr loaded?): {e}"))?;
 

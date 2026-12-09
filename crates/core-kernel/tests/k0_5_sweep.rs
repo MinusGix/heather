@@ -43,14 +43,6 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .expect("read lib/c0/k0_5_whnf.hthr");
     e.elab_module_source("k0_5_whnf", &whnf_src)
         .unwrap_or_else(|err| panic!("k0_5_whnf: {err}"));
-    let high_src = std::fs::read_to_string(root.join("lib/c0/c0_high.hthr"))
-        .expect("read lib/c0/c0_high.hthr");
-    e.elab_module_source("c0_high", &high_src)
-        .unwrap_or_else(|err| panic!("c0_high: {err}"));
-    let parse_src = std::fs::read_to_string(root.join("lib/c0/k0_5_parse.hthr"))
-        .expect("read lib/c0/k0_5_parse.hthr");
-    e.elab_module_source("k0_5_parse", &parse_src)
-        .unwrap_or_else(|err| panic!("k0_5_parse: {err}"));
     let spec_src = std::fs::read_to_string(root.join("lib/c0/k0_spec.hthr"))
         .expect("read lib/c0/k0_spec.hthr");
     e.elab_module_source("k0_spec", &spec_src)
