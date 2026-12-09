@@ -1,17 +1,29 @@
-//! A small, synchronous Language Server Protocol frontend for Heather.
+//! A small Language Server Protocol frontend for Heather.
 //!
 //! The compiler remains the source of truth: an opened buffer is overlaid on
 //! its on-disk import closure, then every module is checked in dependency
-//! order. Diagnostics run on open and save. Changes are retained for symbols
-//! immediately but deliberately do not launch a potentially expensive check
-//! on every keystroke.
+//! order. The elaborator after the buffer's *imports* is kept and cloned for
+//! the next check with the same imports, so re-checking an edited buffer
+//! elaborates the buffer alone (the web session does the same,
+//! `crates/web/src/lib.rs`).
+//!
+//! Messages are read on a thread of their own and handled in batches: every
+//! message that arrived while the last batch was handled is taken at once,
+//! and the buffers it changed are checked once at its end. Typing therefore
+//! coalesces into one check per batch rather than one per keystroke.
+//!
+//! The buffer's check records the elaborator's info tree
+//! (docs/elaborator/info-tree-design.md), which answers hover (the type
+//! under the cursor and the goal there) and `heather/goal`, the goal at a
+//! position as data for an infoview.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use heather_cli::loader;
-use heather_elab::{ElabError, Elaborator, LintProfile, Span, Warning};
+use heather_elab::{ElabError, Elaborator, InfoItem, LintProfile, Span, Warning};
 use heather_syntax::{DatareprBody, Decl, DeclKind, InductiveDecl, InstanceBody, Item, parse_file};
 use serde_json::{Value, json};
 
@@ -23,74 +35,154 @@ fn main() {
 }
 
 struct Server {
-    input: BufReader<io::Stdin>,
     output: BufWriter<io::Stdout>,
     root: Option<PathBuf>,
     documents: HashMap<String, String>,
+    /// Buffers changed since their last check, in the order they changed.
+    dirty: Vec<String>,
+    /// Each buffer's last check: the text checked and its info tree.
+    checked: HashMap<String, Checked>,
+    /// The elaborator after a closure's imports, by those imports' names and
+    /// sources: reused while they are unchanged.
+    prefix: Option<(Vec<(String, String)>, Elaborator)>,
     shutdown: bool,
+}
+
+/// What a check of a buffer left for the position requests.
+struct Checked {
+    text: String,
+    info: Vec<InfoItem>,
+}
+
+/// What [`Server::handle`] says about the loop.
+enum Flow {
+    Continue,
+    Exit,
 }
 
 impl Server {
     fn new() -> Self {
         Self {
-            input: BufReader::new(io::stdin()),
             output: BufWriter::new(io::stdout()),
             root: None,
             documents: HashMap::new(),
+            dirty: Vec::new(),
+            checked: HashMap::new(),
+            prefix: None,
             shutdown: false,
         }
     }
 
     fn run(&mut self) -> Result<(), String> {
-        while let Some(message) = read_message(&mut self.input)? {
-            let method = message.get("method").and_then(Value::as_str).map(str::to_string);
-            let id = message.get("id").cloned();
-            match (method.as_deref(), id) {
-                (Some("initialize"), Some(id)) => {
-                    self.initialize(message.get("params").unwrap_or(&Value::Null));
-                    self.respond(id, json!({
-                        "capabilities": {
-                            "textDocumentSync": {
-                                "openClose": true,
-                                "change": 1,
-                                "save": { "includeText": true }
-                            },
-                            "documentSymbolProvider": true,
-                            "workspaceSymbolProvider": true
-                        },
-                        "serverInfo": { "name": "heather-lsp", "version": env!("CARGO_PKG_VERSION") }
-                    }))?;
+        let (sender, messages) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut input = BufReader::new(io::stdin());
+            loop {
+                let message = read_message(&mut input);
+                let end = !matches!(message, Ok(Some(_)));
+                if sender.send(message).is_err() || end {
+                    break;
                 }
-                (Some("shutdown"), Some(id)) => {
-                    self.shutdown = true;
-                    self.respond(id, Value::Null)?;
+            }
+        });
+        while let Ok(first) = messages.recv() {
+            let mut batch = vec![first];
+            batch.extend(messages.try_iter());
+            for message in batch {
+                let Some(message) = message? else { return Ok(()) };
+                if let Flow::Exit = self.handle(&message)? {
+                    return Ok(());
                 }
-                (Some("textDocument/documentSymbol"), Some(id)) => {
-                    let uri = pointer_str(&message, "/params/textDocument/uri");
-                    let symbols = uri
-                        .and_then(|uri| self.source(uri).map(|source| document_symbols(uri, source)))
-                        .unwrap_or_default();
-                    self.respond(id, Value::Array(symbols))?;
-                }
-                (Some("workspace/symbol"), Some(id)) => {
-                    let query = pointer_str(&message, "/params/query").unwrap_or_default();
-                    self.respond(id, Value::Array(self.workspace_symbols(query)))?;
-                }
-                (Some(method), Some(id)) => {
-                    self.error(id, -32601, &format!("method not found: {method}"))?;
-                }
-                (Some("initialized"), None) => {}
-                (Some("exit"), None) => break,
-                (Some("textDocument/didOpen"), None) => self.did_open(&message)?,
-                (Some("textDocument/didChange"), None) => self.did_change(&message),
-                (Some("textDocument/didSave"), None) => self.did_save(&message)?,
-                (Some("textDocument/didClose"), None) => self.did_close(&message)?,
-                // Cancellation and configuration changes need no work in the
-                // synchronous first version. Unknown notifications are legal.
-                (Some(_), None) | (None, _) => {}
+            }
+            for uri in std::mem::take(&mut self.dirty) {
+                self.check(&uri)?;
             }
         }
         Ok(())
+    }
+
+    fn handle(&mut self, message: &Value) -> Result<Flow, String> {
+        let method = message.get("method").and_then(Value::as_str).map(str::to_string);
+        let id = message.get("id").cloned();
+        match (method.as_deref(), id) {
+            (Some("initialize"), Some(id)) => {
+                self.initialize(message.get("params").unwrap_or(&Value::Null));
+                self.respond(id, json!({
+                    "capabilities": {
+                        "textDocumentSync": {
+                            "openClose": true,
+                            "change": 1,
+                            "save": { "includeText": true }
+                        },
+                        "documentSymbolProvider": true,
+                        "workspaceSymbolProvider": true,
+                        "hoverProvider": true,
+                        "experimental": { "goalProvider": "heather/goal" }
+                    },
+                    "serverInfo": { "name": "heather-lsp", "version": env!("CARGO_PKG_VERSION") }
+                }))?;
+            }
+            (Some("shutdown"), Some(id)) => {
+                self.shutdown = true;
+                self.respond(id, Value::Null)?;
+            }
+            (Some("textDocument/documentSymbol"), Some(id)) => {
+                let uri = pointer_str(message, "/params/textDocument/uri");
+                let symbols = uri
+                    .and_then(|uri| self.source(uri).map(|source| document_symbols(uri, source)))
+                    .unwrap_or_default();
+                self.respond(id, Value::Array(symbols))?;
+            }
+            (Some("workspace/symbol"), Some(id)) => {
+                let query = pointer_str(message, "/params/query").unwrap_or_default();
+                self.respond(id, Value::Array(self.workspace_symbols(query)))?;
+            }
+            (Some("textDocument/hover"), Some(id)) => {
+                let answer = self.at_position(message)?.map_or(Value::Null, |(checked, at)| hover(checked, at));
+                self.respond(id, answer)?;
+            }
+            (Some("heather/goal"), Some(id)) => {
+                let answer = self.at_position(message)?.map_or(Value::Null, |(checked, at)| goal(checked, at));
+                self.respond(id, answer)?;
+            }
+            (Some(method), Some(id)) => {
+                self.error(id, -32601, &format!("method not found: {method}"))?;
+            }
+            (Some("initialized"), None) => {}
+            (Some("exit"), None) => return Ok(Flow::Exit),
+            (Some("textDocument/didOpen"), None) => self.did_open(message),
+            (Some("textDocument/didChange"), None) => self.did_change(message),
+            (Some("textDocument/didSave"), None) => self.did_save(message),
+            (Some("textDocument/didClose"), None) => self.did_close(message)?,
+            // A request is answered within its batch, so there is nothing
+            // to cancel; configuration changes need no work. Unknown
+            // notifications are legal.
+            (Some(_), None) | (None, _) => {}
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// A buffer changed: check it at the end of the batch.
+    fn touch(&mut self, uri: &str) {
+        if !self.dirty.iter().any(|dirty| dirty == uri) {
+            self.dirty.push(uri.to_string());
+        }
+    }
+
+    /// A position request's buffer, checked if it changed, and the byte
+    /// the position names in it.
+    fn at_position(&mut self, message: &Value) -> Result<Option<(&Checked, usize)>, String> {
+        let Some(uri) = pointer_str(message, "/params/textDocument/uri").map(str::to_string) else { return Ok(None) };
+        let line = message.pointer("/params/position/line").and_then(Value::as_u64);
+        let character = message.pointer("/params/position/character").and_then(Value::as_u64);
+        let (Some(line), Some(character)) = (line, character) else { return Ok(None) };
+        if self.dirty.contains(&uri) {
+            self.dirty.retain(|dirty| *dirty != uri);
+            self.check(&uri)?;
+        }
+        let Some(checked) = self.checked.get(&uri) else { return Ok(None) };
+        let at = byte_at(&checked.text, line as usize, character as usize);
+        Ok(Some((checked, at)))
     }
 
     fn initialize(&mut self, params: &Value) {
@@ -101,11 +193,11 @@ impl Server {
         self.root = root_uri.and_then(path_from_uri);
     }
 
-    fn did_open(&mut self, message: &Value) -> Result<(), String> {
-        let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return Ok(()) };
-        let Some(text) = pointer_str(message, "/params/textDocument/text") else { return Ok(()) };
+    fn did_open(&mut self, message: &Value) {
+        let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return };
+        let Some(text) = pointer_str(message, "/params/textDocument/text") else { return };
         self.documents.insert(uri.to_string(), text.to_string());
-        self.check(uri)
+        self.touch(uri);
     }
 
     fn did_change(&mut self, message: &Value) {
@@ -118,19 +210,24 @@ impl Server {
             .and_then(Value::as_str)
         else { return };
         self.documents.insert(uri.to_string(), text.to_string());
+        self.touch(uri);
     }
 
-    fn did_save(&mut self, message: &Value) -> Result<(), String> {
-        let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return Ok(()) };
+    /// A save re-checks even an unchanged buffer: a module it imports may
+    /// have changed on disk.
+    fn did_save(&mut self, message: &Value) {
+        let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return };
         if let Some(text) = message.pointer("/params/text").and_then(Value::as_str) {
             self.documents.insert(uri.to_string(), text.to_string());
         }
-        self.check(uri)
+        self.touch(uri);
     }
 
     fn did_close(&mut self, message: &Value) -> Result<(), String> {
         let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return Ok(()) };
         self.documents.remove(uri);
+        self.checked.remove(uri);
+        self.dirty.retain(|dirty| dirty != uri);
         self.publish(uri, Vec::new())
     }
 
@@ -154,26 +251,48 @@ impl Server {
                 return self.publish(uri, vec![plain_diagnostic(&format!("cannot read `{}`: {error}", path.display()))]);
             }
         };
-        let mut elab = match Elaborator::with_prelude() {
+        let Some(at) = modules.iter().position(|module| module.path == target) else {
+            return self.publish(uri, vec![plain_diagnostic("the buffer is not in its own import closure")]);
+        };
+        let imports: Vec<(String, String)> =
+            modules[..at].iter().map(|module| (module.name.clone(), module.src.clone())).collect();
+        let mut elab = match self.prefix_for(&imports) {
             Ok(elab) => elab,
             Err(error) => {
                 let message = format!("the Heather prelude failed to check: {error}");
                 return self.publish(uri, vec![plain_diagnostic(&message)]);
             }
         };
-        elab.set_kernel_workers(1);
+        let module = &modules[at];
         elab.set_lint_profile(self.lint_profile(&target));
-
-        let mut diagnostics = Vec::new();
-        for module in &modules {
-            let errors = elab.check_module_source(&module.name, &module.src);
-            let warnings = elab.take_warnings();
-            if module.path == target {
-                diagnostics.extend(errors.iter().map(|error| error_diagnostic(error, &module.src)));
-                diagnostics.extend(warnings.iter().map(|warning| warning_diagnostic(warning, &module.src)));
-            }
-        }
+        elab.set_info_tree(true);
+        let errors = elab.check_module_source(&module.name, &module.src);
+        let warnings = elab.take_warnings();
+        let mut diagnostics: Vec<Value> = errors.iter().map(|error| error_diagnostic(error, &module.src)).collect();
+        diagnostics.extend(warnings.iter().map(|warning| warning_diagnostic(warning, &module.src)));
+        self.checked.insert(uri.to_string(), Checked { text: source, info: elab.take_info() });
         self.publish(uri, diagnostics)
+    }
+
+    /// A clone of the elaborator after `imports`, from the cache when they
+    /// are the cached ones. An import's own errors are not reported here:
+    /// the buffer's check says what they leave unbound, and opening the
+    /// import reports them.
+    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<Elaborator, ElabError> {
+        if let Some((cached, elab)) = &self.prefix
+            && cached.as_slice() == imports
+        {
+            return Ok(elab.clone());
+        }
+        let mut elab = Elaborator::with_prelude()?;
+        elab.set_kernel_workers(1);
+        for (name, src) in imports {
+            elab.set_lint_profile(LintProfile::Default);
+            let _ = elab.check_module_source(name, src);
+            let _ = elab.take_warnings();
+        }
+        self.prefix = Some((imports.to_vec(), elab.clone()));
+        Ok(elab)
     }
 
     fn search_paths(&self, path: &Path) -> Vec<PathBuf> {
@@ -258,6 +377,87 @@ impl Server {
         self.output.write_all(&body).map_err(|e| e.to_string())?;
         self.output.flush().map_err(|e| e.to_string())
     }
+}
+
+/// The byte of `source` at an LSP position (a 0-based line and a UTF-16
+/// column), clamped to the line's end and the source's.
+fn byte_at(source: &str, line: usize, character: usize) -> usize {
+    let line_start = if line == 0 {
+        0
+    } else {
+        match source.match_indices('\n').nth(line - 1) {
+            Some((newline, _)) => newline + 1,
+            None => return source.len(),
+        }
+    };
+    let mut units = 0;
+    for (offset, c) in source[line_start..].char_indices() {
+        if c == '\n' || units + c.len_utf16() > character {
+            return line_start + offset;
+        }
+        units += c.len_utf16();
+    }
+    source.len()
+}
+
+/// Hover: the type of the innermost expression at `at`, then the goal
+/// there, as Markdown. Most editors have no infoview, so the goal rides
+/// along where they will show it.
+fn hover(checked: &Checked, at: usize) -> Value {
+    let mut sections = Vec::new();
+    let mut range = None;
+    if let Some(typed) = heather_elab::type_at(&checked.info, at) {
+        let mut lines = Vec::new();
+        if let Some(inferred) = typed.inferred {
+            lines.push(inferred.to_string());
+        }
+        if let Some(expected) = typed.expected
+            && Some(expected) != typed.inferred
+        {
+            lines.push(if typed.inferred.is_some() { format!("expected: {expected}") } else { expected.to_string() });
+        }
+        if !lines.is_empty() {
+            sections.push(format!("```heather\n{}\n```", lines.join("\n")));
+            range = Some(range_of(&checked.text, typed.span));
+        }
+    }
+    if let Some(goal) = heather_elab::goal_at(&checked.info, at) {
+        sections.push(format!("Goal:\n```heather\n{}\n```", goal_text(goal.context, goal.goal)));
+    }
+    if sections.is_empty() {
+        return Value::Null;
+    }
+    let mut answer = json!({ "contents": { "kind": "markdown", "value": sections.join("\n\n---\n\n") } });
+    if let Some(range) = range {
+        answer["range"] = range;
+    }
+    answer
+}
+
+/// `heather/goal`: the goal at `at` as data, `{ goal, context: [{ name,
+/// type }], range, rendered }`, or `null` outside every checked expression.
+fn goal(checked: &Checked, at: usize) -> Value {
+    let Some(goal) = heather_elab::goal_at(&checked.info, at) else { return Value::Null };
+    json!({
+        "goal": goal.goal,
+        "context": goal.context.iter().map(|(name, ty)| json!({ "name": name, "type": ty })).collect::<Vec<_>>(),
+        "range": range_of(&checked.text, goal.span),
+        "rendered": goal_text(goal.context, goal.goal),
+    })
+}
+
+/// A goal as a person reads it: the hypotheses, then `⊢` and the goal.
+fn goal_text(context: &[(String, String)], goal: &str) -> String {
+    let mut text: String = context.iter().map(|(name, ty)| format!("{name} : {ty}\n")).collect();
+    text.push_str("⊢ ");
+    text.push_str(goal);
+    text
+}
+
+/// An exact range (an empty span stays empty), unlike [`range`]'s
+/// diagnostic one, which widens an empty span to a character.
+fn range_of(source: &str, span: Span) -> Value {
+    json!({ "start": position(source, span.start), "end": position(source, span.end.max(span.start)) })
 }
 
 fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {
@@ -515,6 +715,22 @@ mod tests {
         assert_eq!(symbols[0]["name"], "math");
         assert_eq!(symbols[0]["children"][0]["name"], "zero");
         assert_eq!(symbols[0]["children"][1]["children"][1]["name"], "I");
+    }
+
+    #[test]
+    fn lsp_positions_name_bytes() {
+        let source = "a🙂b\nλx\n";
+        assert_eq!(byte_at(source, 0, 3), 5);
+        assert_eq!(byte_at(source, 1, 1), 9);
+        // Past a line's end: the line's end; past the last line: the end.
+        assert_eq!(byte_at(source, 0, 99), 6);
+        assert_eq!(byte_at(source, 9, 0), source.len());
+    }
+
+    #[test]
+    fn a_goal_reads_as_hypotheses_then_the_turnstile() {
+        let context = [("x".to_string(), "Nat".to_string())];
+        assert_eq!(goal_text(&context, "x = x"), "x : Nat\n⊢ x = x");
     }
 
     #[test]
