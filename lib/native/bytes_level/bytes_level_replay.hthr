@@ -471,15 +471,303 @@ theorem Node::defined_of_holds(self node: Node, values: Valuation(), holds: Node
     })(holds)
 }
 
-// The fact that computed what `node` computes, at another output.
-fn reuse_find(facts: List<Node>, node: Node) → Option<Nat> {
+// ---------------------------------------------------------------------------
+// Operand normalization modulo known constants and copies (CSE)
+
+// The source of a known `Move(w, id, src)` among `facts`.
+fn move_of(facts: List<Node>, w, id: Nat) → Option<Nat> {
     match facts {
         Nil => None,
-        Cons(f, rest) => match f.same(node.with_output(node_output(f).id)) && !node_output(f).id.same(node_output(node).id) {
-            True => Some(node_output(f).id),
-            False => reuse_find(rest, node),
+        Cons(f, rest) => match f {
+            Move(u, out, src) => match u.same(w) && out.same(id) { True => Some(src), False => move_of(rest, w, id) },
+            _ => move_of(rest, w, id),
         },
     }
+}
+
+theorem move_of_holds(values: Valuation(), w, id: Nat, facts: List<Node>): NodesHold(values, facts) → (src: Nat) → move_of(facts, w, id) = Some(src) →
+    values(w, id) = values(w, src) {
+    match facts {
+        Nil => λ _ src no => absurd(no),
+        Cons(f, rest) => λ held => (match f as λ g => NodeHolds(values, g) → (src: Nat) → (match g {
+                Move(u, out, s) => match u.same(w) && out.same(id) { True => Some(s), False => move_of(rest, w, id) },
+                _ => move_of(rest, w, id),
+            }) = Some(src) → values(w, id) = values(w, src) {
+            Move(u, out, s) => λ h src => (match u.same(w) && out.same(id) as λ t => (u.same(w) && out.same(id)) = t →
+                    (match t { True => Some(s), False => move_of(rest, w, id) }) = Some(src) → values(w, id) = values(w, src) {
+                True => λ both found => {
+                    let parts = Bool::and_true_parts(u.same(w), out.same(id), both);
+                    let ew = u.same_sound(w, parts.left);
+                    let eo = out.same_sound(id, parts.right);
+                    let es = Option::some_inj(s, src, found);
+                    j(ew, λ k _ => values(k, id) = values(k, src),
+                        j(eo, λ x _ => values(u, x) = values(u, src),
+                            j(es, λ y _ => values(u, out) = values(u, y), h)))
+                },
+                False => λ _ found => move_of_holds(values, w, id, rest, held.right, src, found),
+            })(refl),
+            _ => λ _ src found => move_of_holds(values, w, id, rest, held.right, src, found),
+        })(held.left),
+    }
+}
+
+// The first id in `facts` known to hold the constant `v` at width `w`.
+fn first_const(facts: List<Node>, w, v: Nat) → Option<Nat> {
+    match facts {
+        Nil => None,
+        Cons(f, rest) => match f {
+            Const(u, out, val) => match u.same(w) && val.same(v) { True => Some(out), False => first_const(rest, w, v) },
+            _ => first_const(rest, w, v),
+        },
+    }
+}
+
+theorem first_const_holds(values: Valuation(), w, v: Nat, facts: List<Node>): NodesHold(values, facts) → (out: Nat) → first_const(facts, w, v) = Some(out) →
+    values(w, out) = BitVec::ofNat(v) {
+    match facts {
+        Nil => λ _ out no => absurd(no),
+        Cons(f, rest) => λ held => (match f as λ g => NodeHolds(values, g) → (out: Nat) → (match g {
+                Const(u, out0, val0) => match u.same(w) && val0.same(v) { True => Some(out0), False => first_const(rest, w, v) },
+                _ => first_const(rest, w, v),
+            }) = Some(out) → values(w, out) = BitVec::ofNat(v) {
+            Const(u, out0, val0) => λ h out => (match u.same(w) && val0.same(v) as λ t => (u.same(w) && val0.same(v)) = t →
+                    (match t { True => Some(out0), False => first_const(rest, w, v) }) = Some(out) → values(w, out) = BitVec::ofNat(v) {
+                True => λ both found => {
+                    let parts = Bool::and_true_parts(u.same(w), val0.same(v), both);
+                    let ew = u.same_sound(w, parts.left);
+                    let ev = val0.same_sound(v, parts.right);
+                    let eo = Option::some_inj(out0, out, found);
+                    j(ew, λ k _ => values(k, out) = BitVec::ofNat(v, n := k),
+                        j(ev, λ x _ => values(u, out) = BitVec::ofNat(x, n := u),
+                            j(eo, λ y _ => values(u, y) = BitVec::ofNat(val0, n := u), h)))
+                },
+                False => λ _ found => first_const_holds(values, w, v, rest, held.right, out, found),
+            })(refl),
+            _ => λ _ out found => first_const_holds(values, w, v, rest, held.right, out, found),
+        })(held.left),
+    }
+}
+
+// Canonical id of `id` at width `w` modulo known constants.
+fn norm_const(facts: List<Node>, w, id: Nat) → Nat {
+    match const_of(facts, id) {
+        None => id,
+        Some(c) => match c.width.same(w) {
+            True => match first_const(facts, w, c.value) { None => id, Some(k) => k },
+            False => id,
+        },
+    }
+}
+
+theorem norm_const_holds(values: Valuation(), facts: List<Node>, held: NodesHold(values, facts), w, id: Nat):
+    values(w, norm_const(facts, w, id)) = values(w, id) {
+    (match const_of(facts, id) as λ o => const_of(facts, id) = o → values(w, match o {
+            None => id,
+            Some(c) => match c.width.same(w) { True => match first_const(facts, w, c.value) { None => id, Some(k) => k }, False => id },
+        }) = values(w, id) {
+        None => λ _ => refl,
+        Some(c) => λ found => (match c.width.same(w) as λ s => c.width.same(w) = s → values(w, match s {
+                True => match first_const(facts, w, c.value) { None => id, Some(k) => k },
+                False => id,
+            }) = values(w, id) {
+            True => λ ew => (match first_const(facts, w, c.value) as λ o2 => first_const(facts, w, c.value) = o2 →
+                    values(w, match o2 { None => id, Some(k) => k }) = values(w, id) {
+                None => λ _ => refl,
+                Some(k) => λ fk => {
+                    let hk: (values(w, k) = BitVec::ofNat(c.value)) = first_const_holds(values, w, c.value, facts, held, k, fk);
+                    let hi0: (values(c.width, id) = BitVec::ofNat(c.value)) = const_of_holds(values, id, facts, held, c, found);
+                    let hi: (values(w, id) = BitVec::ofNat(c.value)) = j(c.width.same_sound(w, ew), λ u _ => values(u, id) = BitVec::ofNat(c.value, n := u), hi0);
+                    trans(hk, sym(hi))
+                },
+            })(refl),
+            False => λ _ => refl,
+        })(refl),
+    })(refl)
+}
+
+// Canonical id of `id` at width `w` modulo a known copy (`Move`) and known
+// constants.
+fn norm_word(facts: List<Node>, w, id: Nat) → Nat {
+    norm_const(facts, w, match move_of(facts, w, id) { None => id, Some(src) => src })
+}
+
+theorem norm_word_holds(values: Valuation(), facts: List<Node>, held: NodesHold(values, facts), w, id: Nat):
+    values(w, norm_word(facts, w, id)) = values(w, id) {
+    (match move_of(facts, w, id) as λ o => move_of(facts, w, id) = o →
+            values(w, norm_const(facts, w, match o { None => id, Some(src) => src })) = values(w, id) {
+        None => λ _ => norm_const_holds(values, facts, held, w, id),
+        Some(src) => λ found => trans(norm_const_holds(values, facts, held, w, src), sym(move_of_holds(values, w, id, facts, held, src, found))),
+    })(refl)
+}
+
+// A node with its operands normalized modulo `facts`'s known copies and
+// constants; its output, purity, definedness and value at its output width
+// are unchanged.
+fn Node::norm(self node: Node, facts: List<Node>) → Node {
+    match node {
+        Const(w, out, v) => Const(w, out, v),
+        Move(w, out, s) => Move(w, out, norm_word(facts, w, s)),
+        Add(w, out, l, r) => Add(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        Sub(w, out, l, r) => Sub(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        BitAnd(w, out, l, r) => BitAnd(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        BitOr(w, out, l, r) => BitOr(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        BitXor(w, out, l, r) => BitXor(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        ShiftLeft(w, out, v, a) => ShiftLeft(w, out, norm_word(facts, w, v), a),
+        LogicalShiftRight(w, out, v, a) => LogicalShiftRight(w, out, norm_word(facts, w, v), a),
+        ArithmeticShiftRight(w, out, v, a) => ArithmeticShiftRight(w, out, norm_word(facts, w, v), a),
+        UnsignedLessThan(w, out, l, r) => UnsignedLessThan(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        SignedLessThan(w, out, l, r) => SignedLessThan(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        Equal(w, out, l, r) => Equal(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+        BufferLoad(out, b, i) => BufferLoad(out, b, i),
+        BufferStore(out, b, i, v) => BufferStore(out, b, i, v),
+        Resize(f, t, out, s) => Resize(f, t, out, norm_word(facts, f, s)),
+        SignResize(f, t, out, s) => SignResize(f, t, out, norm_word(facts, f, s)),
+        TableRead(w, out, bits, i, es) => TableRead(w, out, bits, norm_word(facts, bits, i), es),
+        WideLoad(n, out, b, i) => WideLoad(n, out, b, i),
+        WideStore(n, out, b, i, v) => WideStore(n, out, b, i, v),
+        ByteSwap(w, out, s) => ByteSwap(w, out, norm_word(facts, w, s)),
+        RotateRight(w, out, v, a) => RotateRight(w, out, norm_word(facts, w, v), a),
+        Apply(op, w, out, l, r) => Apply(op, w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
+    }
+}
+
+theorem Node::norm_shape(self node: Node, facts: List<Node>):
+    (node_output(node.norm(facts)) = node_output(node)) ∧ (node.norm(facts).pure() = node.pure()) {
+    match node {
+        Const(_, _, _) => ⟨refl, refl⟩,
+        Move(_, _, _) => ⟨refl, refl⟩,
+        Add(_, _, _, _) => ⟨refl, refl⟩,
+        Sub(_, _, _, _) => ⟨refl, refl⟩,
+        BitAnd(_, _, _, _) => ⟨refl, refl⟩,
+        BitOr(_, _, _, _) => ⟨refl, refl⟩,
+        BitXor(_, _, _, _) => ⟨refl, refl⟩,
+        ShiftLeft(_, _, _, _) => ⟨refl, refl⟩,
+        LogicalShiftRight(_, _, _, _) => ⟨refl, refl⟩,
+        ArithmeticShiftRight(_, _, _, _) => ⟨refl, refl⟩,
+        UnsignedLessThan(_, _, _, _) => ⟨refl, refl⟩,
+        SignedLessThan(_, _, _, _) => ⟨refl, refl⟩,
+        Equal(_, _, _, _) => ⟨refl, refl⟩,
+        BufferLoad(_, _, _) => ⟨refl, refl⟩,
+        BufferStore(_, _, _, _) => ⟨refl, refl⟩,
+        Resize(_, _, _, _) => ⟨refl, refl⟩,
+        SignResize(_, _, _, _) => ⟨refl, refl⟩,
+        TableRead(_, _, _, _, _) => ⟨refl, refl⟩,
+        WideLoad(_, _, _, _) => ⟨refl, refl⟩,
+        WideStore(_, _, _, _, _) => ⟨refl, refl⟩,
+        ByteSwap(_, _, _) => ⟨refl, refl⟩,
+        RotateRight(_, _, _, _) => ⟨refl, refl⟩,
+        Apply(_, _, _, _, _) => ⟨refl, refl⟩,
+    }
+}
+
+theorem Node::norm_value(self node: Node, facts: List<Node>, values: Valuation(), held: NodesHold(values, facts), pure: node.pure() = True):
+    node.norm(facts).value(values)(node_output(node).width) = node.value(values)(node_output(node).width) {
+    (match node as λ n => n.pure() = True → n.norm(facts).value(values)(node_output(n).width) = n.value(values)(node_output(n).width) {
+        Const(_, _, _) => λ _ => refl,
+        Move(w, _, s) => λ _ => norm_word_holds(values, facts, held, w, s),
+        Add(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        Sub(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        BitAnd(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.band(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        BitOr(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bor(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        BitXor(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bxor(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        ShiftLeft(w, _, v, a) => λ _ => cong_fn(λ (x: BitVec(w)) => x.shift_left(a), norm_word_holds(values, facts, held, w, v)),
+        LogicalShiftRight(w, _, v, a) => λ _ => cong_fn(λ (x: BitVec(w)) => x.shift_right(a), norm_word_holds(values, facts, held, w, v)),
+        ArithmeticShiftRight(w, _, v, a) => λ _ => cong_fn(λ (x: BitVec(w)) => x.arithmetic_shift_right(a), norm_word_holds(values, facts, held, w, v)),
+        UnsignedLessThan(w, _, l, r) => λ _ => cong_fn(λ (bit: Bool) => bit_value(bit, 1),
+            eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.unsigned_lt_bit(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r))),
+        SignedLessThan(w, _, l, r) => λ _ => cong_fn(λ (bit: Bool) => bit_value(bit, 1),
+            eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.signed_lt_bit(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r))),
+        Equal(w, _, l, r) => λ _ => cong_fn(λ (bit: Bool) => bit_value(bit, 1),
+            eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.eq_bit(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r))),
+        BufferLoad(_, _, _) => λ never => absurd(never),
+        BufferStore(_, _, _, _) => λ never => absurd(never),
+        Resize(f, t, _, s) => λ _ => cong_fn(λ (x: BitVec(f)) => BitVec::ofNat(x.toNat(), n := t), norm_word_holds(values, facts, held, f, s)),
+        SignResize(f, t, _, s) => λ _ => cong_fn(λ (x: BitVec(f)) => x.sresize(t), norm_word_holds(values, facts, held, f, s)),
+        TableRead(w, _, bits, i, es) => λ _ =>
+            cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(es, x.toNat()), n := w), norm_word_holds(values, facts, held, bits, i)),
+        WideLoad(_, _, _, _) => λ never => absurd(never),
+        WideStore(_, _, _, _, _) => λ never => absurd(never),
+        ByteSwap(w, _, s) => λ _ => cong_fn(λ (x: BitVec(w)) => x.swap_bytes(), norm_word_holds(values, facts, held, w, s)),
+        RotateRight(w, _, v, a) => λ _ => cong_fn(λ (x: BitVec(w)) => x.rotr(a), norm_word_holds(values, facts, held, w, v)),
+        Apply(op, w, _, l, r) => λ _ =>
+            eq2(λ (x: BitVec(w)) (y: BitVec(w)) => Operation::run(op, x, y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+    })(pure)
+}
+
+theorem Node::norm_defined(self node: Node, facts: List<Node>, values: Valuation(), held: NodesHold(values, facts)):
+    node.norm(facts).defined(values) = node.defined(values) {
+    match node {
+        Apply(op, w, _, l, r) => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => op.requires_bit(x, y),
+            norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
+        Const(_, _, _) => refl,
+        Move(_, _, _) => refl,
+        Add(_, _, _, _) => refl,
+        Sub(_, _, _, _) => refl,
+        BitAnd(_, _, _, _) => refl,
+        BitOr(_, _, _, _) => refl,
+        BitXor(_, _, _, _) => refl,
+        ShiftLeft(_, _, _, _) => refl,
+        LogicalShiftRight(_, _, _, _) => refl,
+        ArithmeticShiftRight(_, _, _, _) => refl,
+        UnsignedLessThan(_, _, _, _) => refl,
+        SignedLessThan(_, _, _, _) => refl,
+        Equal(_, _, _, _) => refl,
+        BufferLoad(_, _, _) => refl,
+        BufferStore(_, _, _, _) => refl,
+        Resize(_, _, _, _) => refl,
+        SignResize(_, _, _, _) => refl,
+        TableRead(_, _, _, _, _) => refl,
+        WideLoad(_, _, _, _) => refl,
+        WideStore(_, _, _, _, _) => refl,
+        ByteSwap(_, _, _) => refl,
+        RotateRight(_, _, _, _) => refl,
+    }
+}
+
+// Whether `scan` holds a fact writing `fact` whose normalized form equals
+// `target`.
+fn facts_have_norm(scan, all: List<Node>, target: Node, fact: Nat) → Bool {
+    match scan {
+        Nil => False,
+        Cons(f, rest) => match node_output(f).id.same(fact) && f.norm(all).same(target) {
+            True => True,
+            False => facts_have_norm(rest, all, target, fact),
+        },
+    }
+}
+
+theorem facts_have_norm_holds(values: Valuation(), all: List<Node>, target: Node, fact: Nat, scan: List<Node>):
+    NodesHold(values, scan) → facts_have_norm(scan, all, target, fact) = True →
+    Exists<Node>(λ f => NodeHolds(values, f) ∧ (f.norm(all) = target)) {
+    match scan {
+        Nil => λ _ no => absurd(no),
+        Cons(f, rest) => λ held => (match node_output(f).id.same(fact) && f.norm(all).same(target) as λ b =>
+                (node_output(f).id.same(fact) && f.norm(all).same(target)) = b →
+                (match b { True => True, False => facts_have_norm(rest, all, target, fact) }) = True →
+                Exists<Node>(λ f0 => NodeHolds(values, f0) ∧ (f0.norm(all) = target)) {
+            True => λ both _ => {
+                let parts = Bool::and_true_parts(node_output(f).id.same(fact), f.norm(all).same(target), both);
+                Exists(f, ⟨held.left, f.norm(all).same_sound(target, parts.right)⟩)
+            },
+            False => λ _ later => facts_have_norm_holds(values, all, target, fact, rest, held.right, later),
+        })(refl),
+    }
+}
+
+// The fact that computed what `node` computes (modulo known constants and
+// copies), at another output.
+fn reuse_find_at(scan, all: List<Node>, target: Node, out: Nat) → Option<Nat> {
+    match scan {
+        Nil => None,
+        Cons(f, rest) => match !node_output(f).id.same(out) && f.norm(all).same(target.with_output(node_output(f).id)) {
+            True => Some(node_output(f).id),
+            False => reuse_find_at(rest, all, target, out),
+        },
+    }
+}
+
+fn reuse_find(facts: List<Node>, node: Node) → Option<Nat> {
+    reuse_find_at(facts, facts, node.norm(facts), node_output(node).id)
 }
 
 // The node at `node`'s output that reads what the fact `fact` computed:
@@ -487,7 +775,7 @@ fn reuse_find(facts: List<Node>, node: Node) → Option<Nat> {
 fn reuse_node(facts: List<Node>, node: Node, fact: Nat) → Option<Node> {
     let w = node_output(node).width;
     let out = node_output(node).id;
-    (!fact.same(out) && nodes_have(facts, node.with_output(fact))).then(Some(match const_of(facts, fact) {
+    (!fact.same(out) && facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact)).then(Some(match const_of(facts, fact) {
         None => Move(w, out, fact),
         Some(c) => match c.width.same(w) { True => Const(w, out, c.value), False => Move(w, out, fact) },
     }))
@@ -496,22 +784,45 @@ fn reuse_node(facts: List<Node>, node: Node, fact: Nat) → Option<Node> {
 // Where the facts hold before the node, the fact's output holds what the
 // node computes, at the node's width.
 theorem reuse_value(facts: List<Node>, node: Node, fact: Nat, values: Valuation(), held: NodesHold(values, facts), pure: node.pure() = True,
-    has: nodes_have(facts, node.with_output(fact)) = True): values(node_output(node).width, fact) = node.value(values)(node_output(node).width) {
+    has: facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact) = True):
+    values(node_output(node).width, fact) = node.value(values)(node_output(node).width) {
     let g = node.with_output(fact);
     let same = node.with_output_same(fact, values);
-    let holds: NodeHolds(values, g) = nodes_have_holds(values, g, facts, held, has);
+    let found = facts_have_norm_holds(values, facts, g.norm(facts), fact, facts, held, has);
+    let f = found.witness;
+    let f_holds = found.proof.left;
+    let eq_norm: (f.norm(facts) = g.norm(facts)) = found.proof.right;
+    let f_shape = f.norm_shape(facts);
+    let g_shape = g.norm_shape(facts);
     let pure_g: (g.pure() = True) = trans(same.right.right.left, pure);
-    let at: (values(node_output(g).width, node_output(g).id) = g.value(values)(node_output(g).width)) = g.value_of_holds(values, pure_g, holds);
-    let port = same.right.left;
-    let at2: (values(node_output(node).width, fact) = g.value(values)(node_output(node).width)) =
-        j(port, λ p _ => values(p.width, p.id) = g.value(values)(p.width), at);
-    trans(at2, cong_fn(λ (f: (w: Nat) → BitVec(w)) => f(node_output(node).width), same.left))
+    let pure_f: (f.pure() = True) = trans(sym(f_shape.right), trans(cong_fn(λ (n: Node) => n.pure(), eq_norm), trans(g_shape.right, pure_g)));
+    let port_fg: (node_output(f) = node_output(g)) = trans(sym(f_shape.left), trans(cong_fn(λ (n: Node) => node_output(n), eq_norm), g_shape.left));
+    let port_f: (node_output(f) = Port(fact, node_output(node).width)) = trans(port_fg, same.right.left);
+    let at_f: (values(node_output(f).width, node_output(f).id) = f.value(values)(node_output(f).width)) = f.value_of_holds(values, pure_f, f_holds);
+    let vf_norm: (f.value(values)(node_output(f).width) = f.norm(facts).value(values)(node_output(f).width)) = sym(f.norm_value(facts, values, held, pure_f));
+    let step1: (values(node_output(f).width, node_output(f).id) = f.norm(facts).value(values)(node_output(f).width)) = trans(at_f, vf_norm);
+    let step2: (values(node_output(g).width, node_output(g).id) = g.norm(facts).value(values)(node_output(g).width)) =
+        j(eq_norm, λ n _ => values(node_output(g).width, node_output(g).id) = n.value(values)(node_output(g).width),
+            j(port_fg, λ p _ => values(p.width, p.id) = f.norm(facts).value(values)(p.width), step1));
+    let step3: (values(node_output(g).width, node_output(g).id) = g.value(values)(node_output(g).width)) =
+        trans(step2, g.norm_value(facts, values, held, pure_g));
+    let step4: (values(node_output(node).width, fact) = g.value(values)(node_output(node).width)) =
+        j(same.right.left, λ p _ => values(p.width, p.id) = g.value(values)(p.width), step3);
+    trans(step4, cong_fn(λ (h: (w: Nat) → BitVec(w)) => h(node_output(node).width), same.left))
 }
 
 theorem reuse_defined(facts: List<Node>, node: Node, fact: Nat, values: Valuation(), held: NodesHold(values, facts),
-    has: nodes_have(facts, node.with_output(fact)) = True): node.defined(values) = True {
+    has: facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact) = True): node.defined(values) = True {
     let g = node.with_output(fact);
-    trans(sym((node.with_output_same(fact, values)).right.right.right.left), g.defined_of_holds(values, nodes_have_holds(values, g, facts, held, has)))
+    let found = facts_have_norm_holds(values, facts, g.norm(facts), fact, facts, held, has);
+    let f = found.witness;
+    let eq_norm: (f.norm(facts) = g.norm(facts)) = found.proof.right;
+    let def_f: (f.defined(values) = True) = f.defined_of_holds(values, found.proof.left);
+    let def_g: (g.defined(values) = True) =
+        trans(sym(g.norm_defined(facts, values, held)),
+            trans(sym(cong_fn(λ (n: Node) => n.defined(values), eq_norm)),
+                trans(f.norm_defined(facts, values, held), def_f)));
+    trans(sym((node.with_output_same(fact, values)).right.right.right.left), def_g)
 }
 
 // The node `reuse_node` gives holds of the run after the old node.
@@ -519,11 +830,11 @@ theorem reuse_holds(facts: List<Node>, node, node2: Node, fact: Nat, values: Val
     made: reuse_node(facts, node, fact) = Some(node2)): NodeHolds(node.step(values), node2) {
     let w = node_output(node).width;
     let out = node_output(node).id;
-    let c = Bool::then_some(!fact.same(out) && nodes_have(facts, node.with_output(fact)), Some(match const_of(facts, fact) {
+    let c = Bool::then_some(!fact.same(out) && facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact), Some(match const_of(facts, fact) {
         None => Move(w, out, fact),
         Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
     }), node2, made);
-    let parts = Bool::and_true_parts(!fact.same(out), nodes_have(facts, node.with_output(fact)), c.left);
+    let parts = Bool::and_true_parts(!fact.same(out), facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact), c.left);
     let ne: (fact ≠ out) = ne_of_same_false(fact, out, Bool::not_true_split(parts.left));
     let value = reuse_value(facts, node, fact, values, held, pure, parts.right);
     let after = node.step(values);
@@ -572,16 +883,20 @@ fn reuse_known(facts: List<Node>, node: Node) → Option<Node> { reuse_find(fact
 
 fn Node::is_const(self node: Node) → Bool { match node { Const(_, _, _) => True, _ => False } }
 
-// A node just run holds, where it does not read what it writes: as the
-// constant it answers where its operands are known constants, and beside
-// the constant a fact that computed it holds.
+// A node just run holds, where it does not read what it writes: a constant
+// itself, as the constant it answers where its operands are known constants,
+// or as the constant / copy a fact that computed it modulo known constants
+// and copies gives (so later nodes reading it normalize to the earlier id).
 fn learn_all(facts: List<Node>, node: Node) → List<Node> {
     match node.pure() && ids_avoid(node.reads(), node_output(node).id) {
-        True => match fold_node(facts, node) {
-            Some(c) => Cons(c, facts),
-            None => match reuse_known(facts, node) {
-                None => Cons(node, facts),
-                Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+        True => match node.is_const() {
+            True => Cons(node, facts),
+            False => match fold_node(facts, node) {
+                Some(c) => Cons(c, facts),
+                None => match reuse_known(facts, node) {
+                    None => Cons(node, facts),
+                    Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(n2, facts) },
+                },
             },
         },
         False => facts,
@@ -609,11 +924,14 @@ theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held:
     NodesHold(node.step(values), learn_all(facts, node)) {
     (match node.pure() && ids_avoid(node.reads(), node_output(node).id) as λ v => (node.pure() && ids_avoid(node.reads(), node_output(node).id)) = v →
             NodesHold(node.step(values), match v {
-                True => match fold_node(facts, node) {
-                    Some(c) => Cons(c, facts),
-                    None => match reuse_known(facts, node) {
-                        None => Cons(node, facts),
-                        Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
+                True => match node.is_const() {
+                    True => Cons(node, facts),
+                    False => match fold_node(facts, node) {
+                        Some(c) => Cons(c, facts),
+                        None => match reuse_known(facts, node) {
+                            None => Cons(node, facts),
+                            Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(n2, facts) },
+                        },
                     },
                 },
                 False => facts,
@@ -628,38 +946,50 @@ theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held:
                 λ w x mem => Valuation::set_other(values, node_output(node).id, node.value(values), w, x,
                     ids_avoid_mem(node.reads(), node_output(node).id, avoid, x, mem)),
                 Bool::is_true_of_eq(defined));
-            (match fold_node(facts, node) as λ o => fold_node(facts, node) = o →
-                    NodesHold(node.step(values), match o {
-                        Some(c) => Cons(c, facts),
-                        None => match reuse_known(facts, node) {
-                            None => Cons(node, facts),
-                            Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
-                        },
-                    }) {
-                Some(c) => λ made => {
-                    // The node's value is the same from the run after it, which
-                    // the facts are of: it does not read what it writes.
-                    let w = node_output(node).width;
-                    let again: (node.value(node.step(values))(w) = node.value(values)(w)) = node.value_reads(values, node.step(values), w, parts.left, unread);
-                    ⟨fold_node_holds_at(node, c, facts, values, node.step(values), held, again, made), held⟩
-                },
-                None => λ _ => (match reuse_known(facts, node) as λ o => reuse_known(facts, node) = o →
-                        NodesHold(node.step(values), match o {
-                            None => Cons(node, facts),
-                            Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(node, facts) },
-                        }) {
-                    None => λ _ => ⟨itself, held⟩,
-                    Some(n2) => λ found => {
-                        let x = Option::and_then_some(reuse_find(facts, node), λ (g: Nat) => reuse_node(facts, node, g), n2, found);
-                        let after = node.step(values);
-                        // The node's equation from the run after it is its
-                        // equation after it again: it left what it leaves.
-                        let twice: NodeHolds(node.step(after), n2) = reuse_holds(facts, node, n2, x.witness, after, held, parts.left, x.proof.right);
-                        let once: NodeHolds(after, n2) = n2.holds_agree(node.step(after), after, Nil, λ id _ w => sym(step_again(node, values, parts.left, avoid, w, id)), twice);
-                        match n2.is_const() { True => ⟨once, ⟨itself, held⟩⟩, False => ⟨itself, held⟩ }
+            match node.is_const() as λ ic => NodesHold(node.step(values), match ic {
+                True => Cons(node, facts),
+                False => match fold_node(facts, node) {
+                    Some(c) => Cons(c, facts),
+                    None => match reuse_known(facts, node) {
+                        None => Cons(node, facts),
+                        Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(n2, facts) },
                     },
+                },
+            }) {
+                True => ⟨itself, held⟩,
+                False => (match fold_node(facts, node) as λ o => fold_node(facts, node) = o →
+                        NodesHold(node.step(values), match o {
+                            Some(c) => Cons(c, facts),
+                            None => match reuse_known(facts, node) {
+                                None => Cons(node, facts),
+                                Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(n2, facts) },
+                            },
+                        }) {
+                    Some(c) => λ made => {
+                        // The node's value is the same from the run after it, which
+                        // the facts are of: it does not read what it writes.
+                        let w = node_output(node).width;
+                        let again: (node.value(node.step(values))(w) = node.value(values)(w)) = node.value_reads(values, node.step(values), w, parts.left, unread);
+                        ⟨fold_node_holds_at(node, c, facts, values, node.step(values), held, again, made), held⟩
+                    },
+                    None => λ _ => (match reuse_known(facts, node) as λ o => reuse_known(facts, node) = o →
+                            NodesHold(node.step(values), match o {
+                                None => Cons(node, facts),
+                                Some(n2) => match n2.is_const() { True => Cons(n2, Cons(node, facts)), False => Cons(n2, facts) },
+                            }) {
+                        None => λ _ => ⟨itself, held⟩,
+                        Some(n2) => λ found => {
+                            let x = Option::and_then_some(reuse_find(facts, node), λ (g: Nat) => reuse_node(facts, node, g), n2, found);
+                            let after = node.step(values);
+                            // The node's equation from the run after it is its
+                            // equation after it again: it left what it leaves.
+                            let twice: NodeHolds(node.step(after), n2) = reuse_holds(facts, node, n2, x.witness, after, held, parts.left, x.proof.right);
+                            let once: NodeHolds(after, n2) = n2.holds_agree(node.step(after), after, Nil, λ id _ w => sym(step_again(node, values, parts.left, avoid, w, id)), twice);
+                            match n2.is_const() { True => ⟨once, ⟨itself, held⟩⟩, False => ⟨once, held⟩ }
+                        },
+                    })(refl),
                 })(refl),
-            })(refl)
+            }
         },
         False => λ _ => held,
     })(refl)
@@ -1104,11 +1434,11 @@ theorem reuse_sim(live: Live, known: Known, node, node2: Node, fact: Nat, pure: 
     fits: new_fits(live, node, node2) = True): EditSim(live, known, Compute(node), Some(Compute(node2))) {
     let w = node_output(node).width;
     let out = node_output(node).id;
-    let c = Bool::then_some(!fact.same(out) && nodes_have(known.facts, node.with_output(fact)), Some(match const_of(known.facts, fact) {
+    let c = Bool::then_some(!fact.same(out) && facts_have_norm(known.facts, known.facts, node.with_output(fact).norm(known.facts), fact), Some(match const_of(known.facts, fact) {
         None => Move(w, out, fact),
         Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
     }), node2, made);
-    let has = (Bool::and_true_parts(!fact.same(out), nodes_have(known.facts, node.with_output(fact)), c.left)).right;
+    let has = (Bool::and_true_parts(!fact.same(out), facts_have_norm(known.facts, known.facts, node.with_output(fact).norm(known.facts), fact), c.left)).right;
     replace_sim_at(live, known, node, node2, pure, λ a held => reuse_defined(known.facts, node, fact, a.locals.words, held.left, has),
         λ blocks a held => reuse_holds(known.facts, node, node2, fact, a.locals.words, held.left, pure, made), fits)
 }

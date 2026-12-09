@@ -480,9 +480,9 @@ fn crowd_places() → List<Place> {
         Into(Rax), Saving(6), CallSlots(6), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rcx), Folded, Into(Rdx), Folded,
         Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded,
         Into(Rbp), Folded, Slot(1, Rsi, False), Into(Rsi), Folded, Slot(2, Rsi, False), Into(Rsi), Folded, Slot(3, Rsi, False), Into(Rsi), Folded,
-        Slot(4, Rsi, False), Into(Rsi), Folded, Slot(5, Rsi, False), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(2, Rdx, True), Into(Rcx), Slot(3, Rdx, True), Into(Rcx),
-        Slot(4, Rdx, True), Into(Rcx), Slot(5, Rdx, True), Into(Rcx), Spilling(1), Slot(1, Rdx, True), Slot(1, Rax, False), Spilling(1), Slot(2,
+        Slot(4, Rsi, False), Into(Rsi), Folded, Slot(5, Rsi, False), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi),
+        Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Slot(2, Rcx, True), Into(Rsi), Slot(3, Rcx, True), Into(Rsi),
+        Slot(4, Rcx, True), Into(Rsi), Slot(5, Rcx, True), Into(Rcx), Spilling(1), Slot(1, Rdx, True), Slot(1, Rax, False), Spilling(1), Slot(2,
         Rax, False), Spilling(0), Slot(1, Rcx, True), Slot(3, Rax, False), Spilling(0), Slot(1, Rcx, True), Slot(2, Rdx, True), Into(Rcx), Slot(3,
         Rdx, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rax)
     ]
@@ -535,7 +535,7 @@ theorem crossed_means(): meant(crossed_program(5), 1, [2, 5]) = Some(39) { refl 
 // Seven call saves (`a`, `b` and the five; 127 is their mask) in slots 0
 // to 6, the first answer stored to slot 7.
 theorem crossed_fills(): unsaved_places(5).map(λ (ps: List<Place>) => places_shown(ps)) = Some(
-    "rax, 8 call slots, folded, rcx, folded, rdx, folded, r8, folded, r9, folded, r10, spilling 127, store rax to frame slot 7, spilling 115, reload rsi from frame slot 7, rsi, rcx, rcx, rcx, rcx, rax") { refl }
+    "rax, 8 call slots, folded, rcx, folded, rdx, folded, r8, folded, r9, folded, r10, spilling 127, store rax to frame slot 7, spilling 115, reload rsi from frame slot 7, rsi, rsi, rsi, rsi, rsi, rax") { refl }
 
 theorem crossed_full_runs(): match unsaved_places(5) { None => None, Some(ps) => ran(crossed_program(5).lower(ps), 1, [2, 5]) } = Some(39) { refl }
 
@@ -747,7 +747,7 @@ fn nested_pass_places() → List<Place> {
         Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10),
         Into(Rcx), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx), Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax),
         Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi),
-        Into(Rsi), Into(R10), Into(Rcx), Folded, Folded, Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx), Into(Rcx), Into(Rax)
+        Into(Rsi), Into(R10), Into(Rcx), Folded, Folded, Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rax)
     ]
 }
 

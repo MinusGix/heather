@@ -489,11 +489,14 @@ fn plan_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>) 
 fn plan_then(a: Plan, b: Option<Plan>) → Option<Plan> { b.map(λ (p: Plan) => Plan(a.places ++ p.places, p.file)) }
 
 // Whether `i`, binding `id`, is folded (the module's head says when);
-// `last`: it is its leaf's last node.
+// `last`: it is its leaf's last node. A 64-bit constant is folded only
+// where both it and its negation fit the immediate forms (`cmp_immediate`,
+// `add_immediate`, `File::sub`), so a large constant like `1 << 63` stays
+// in a register instead of forcing the whole routine off the folding rung.
 fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, last: Bool) → Bool {
     cx.fold && (!reads_has(cx.escape, id) && match i {
         Compute(node) => match node {
-            Const(width, _, _) => width.same(64) && !reads_has(cx.hard, id),
+            Const(width, _, value) => width.same(64) && (!reads_has(cx.hard, id) && (cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some())),
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
@@ -985,13 +988,18 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
     }
 }
 
-// A node's value: folded as `plan_value` would, else placed.
+// A node's value: folded as `plan_value` would, else placed (coalescing into
+// a dying first operand first, as `plan_value` does).
 fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, keep: List<Nat>, rest: List<Instr>) → Option<Top> {
     match i.binds() {
         None => emit_instrs(cx.saves, Start, st.file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
         Some(t) => match plan_fold(cx, st.file, i, t.id, last) {
             Some(p) => Some(st.then(p)),
-            None => match st.clear_hint(cx, t.id, after) { None => None, Some(cleared) => cleared.place(cx, i, after, plan_candidates(cx, t.id), keep, rest, 2) },
+            None => match st.clear_hint(cx, t.id, after) {
+                None => None,
+                Some(cleared) => cleared.place(cx, i, after,
+                    plan_coalesced(cx, cleared.file, i, t.id, unframed(after, cleared.frame)) ++ plan_candidates(cx, t.id), keep, rest, 2),
+            },
         },
     }
 }
