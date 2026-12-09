@@ -314,6 +314,9 @@ pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
 
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
+
+/// A driver's answer to "should this check stop?" ([`Elaborator::set_interrupt`]).
+pub type Interrupt = std::rc::Rc<dyn Fn() -> bool>;
 pub use diagnostics::{ElabError, GoalReport, GoalSource, IndexedRoute, KernelSite, LintFix, Warning};
 pub use heather_syntax::Span;
 use crate::codata::Codata;
@@ -2221,6 +2224,26 @@ impl Elaborator {
     /// declaration came from, so a driver takes them after each module.
     pub fn take_info(&mut self) -> Vec<InfoItem> {
         self.policy.info.as_ref().map(|sink| std::mem::take(&mut *sink.borrow_mut())).unwrap_or_default()
+    }
+
+    /// Ask `interrupted` whether to stop, from now on (`None` stops asking).
+    /// An editor's driver hands in a flag another thread or the page sets
+    /// when a newer edit supersedes the check
+    /// (`issues/wasm-check-cancellation.md`). Once it answers `true` every
+    /// check refuses, module items stop starting, and tactic loops quit at
+    /// their next request, so `check_module_source` returns soon with errors
+    /// no one should show; [`Self::interrupted`] tells a driver to drop them,
+    /// and anything built meanwhile, such as an import prefix it would
+    /// otherwise keep.
+    ///
+    /// Elaboration only: a kernel check already started runs to its end.
+    pub fn set_interrupt(&mut self, interrupted: Option<Interrupt>) {
+        self.policy.interrupt = interrupted;
+    }
+
+    /// The interrupt is set and answers `true`.
+    pub fn interrupted(&self) -> bool {
+        self.policy.interrupted()
     }
 
     /// The configured worker count.

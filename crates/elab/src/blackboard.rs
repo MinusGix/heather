@@ -573,7 +573,7 @@ impl Engine<'_, '_> {
     }
 
     fn deadline_exceeded(&self) -> bool {
-        self.host.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d)
+        self.host.0.policy.halted()
     }
 
     /// A proof of the type `goal` stands for, at its scope.

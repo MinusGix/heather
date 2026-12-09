@@ -194,6 +194,9 @@ impl ModulePassMut<'_> {
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
         for (idx, item) in file.items.iter().enumerate() {
+            if self.policy.interrupted() {
+                return err("the check was interrupted", lint::item_span(item));
+            }
             self.memos.omega_memo.borrow_mut().clear();
             let name = item_timing_name(item);
             let _item = stats::scope(stats::ScopeKind::Item, module, &name);
@@ -542,6 +545,12 @@ impl ModulePassMut<'_> {
         let plan = self.begin_container(&file);
         let mut errs = Vec::new();
         for (idx, item) in file.items.iter().enumerate() {
+            // A driver's interrupt (`Elaborator::set_interrupt`): no new
+            // item starts, and the one error says why the rest are missing.
+            if self.policy.interrupted() {
+                errs.push(ElabError::Elab { msg: "the check was interrupted".into(), span: lint::item_span(item) });
+                break;
+            }
             self.memos.omega_memo.borrow_mut().clear();
             let warn_mark = self.pass.warnings.borrow().len();
             let name = item_timing_name(item);

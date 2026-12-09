@@ -3210,6 +3210,9 @@ impl Host<'_> {
         let mut profile = TacticProfile::from_env(span);
         let mut step = profile.time_eval(|| speaker.start());
         for answered in 0..budget {
+            if self.policy.interrupted() {
+                return Err(format!("the {what} was interrupted after {answered} requests"));
+            }
             if let Some(deadline) = self.policy.probe_deadline
                 && std::time::Instant::now() >= deadline
             {
@@ -5068,7 +5071,7 @@ impl Host<'_> {
     /// facts kept are the equations at the goal's carrier, passed as
     /// `ring(h, …)`'s arguments, since `ring` reads no local of its own.
     fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], decider: Decider, span: Span) -> Result<u64, Fault> {
-        if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if self.0.policy.halted() {
             return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
         }
         let unsolved = || Fault::Ill(format!("`{}` needs a goal that mentions no unsolved hole", decider.request()));
@@ -5095,7 +5098,7 @@ impl Host<'_> {
         let mut values = Vec::new();
         let mut names = Vec::new();
         for (i, fact) in facts.iter().enumerate() {
-            if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if self.0.policy.halted() {
                 return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
             }
             let Ok(s) = run.scope_of(fact) else { continue };

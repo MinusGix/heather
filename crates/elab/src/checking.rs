@@ -477,6 +477,9 @@ impl Checking<'_> {
                 None => Ok(Term::Zero),
             };
         }
+        if self.policy.interrupted() {
+            return err("the check was interrupted", e.span);
+        }
         crate::info::InfoTree(self.0).expected(e.span, cx, expected);
         Inference(self).refuse_value_call(cx, e)?;
         // A relation written where a `Bool` is expected (`b == b' '`,
@@ -2546,7 +2549,7 @@ impl Checking<'_> {
         if self.key_of("bitvec_omega::add_form").is_none() {
             return err("`bv_omega` requires its lemmas; add `import bitvec_omega;`", span);
         }
-        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if self.policy.halted() {
             return err("`bv_omega` exceeded the probe time limit", span);
         }
         // A negated word fact (`¬(x < lo)`, `x = y → False`), such as
@@ -2709,7 +2712,7 @@ impl Checking<'_> {
                             };
                             return Err(ElabError::Elab { msg, span });
                         }
-                        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                        if self.policy.halted() {
                             return err("`bv_omega` exceeded the probe time limit", span);
                         }
                         let mut wrap = false;
@@ -2828,7 +2831,7 @@ impl Checking<'_> {
             && !self.attempt.goal_arena.restart_requested()
             && rounds < bv_omega::ATOM_ROUNDS
         {
-            if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if self.policy.halted() {
                 return err("`bv_omega` exceeded the probe time limit", span);
             }
             let mut more = Vec::new();
@@ -2842,7 +2845,7 @@ impl Checking<'_> {
                 wrap |= wrapped.insert(word.clone());
             }
             for (i, obligation) in kept.obligations.iter().enumerate() {
-                if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                if self.policy.halted() {
                     return err("`bv_omega` exceeded the probe time limit", span);
                 }
                 let first = rounds == 0 && diagnosis.is_none();
@@ -2924,7 +2927,7 @@ impl Checking<'_> {
             );
         }
         let outer_depth = self.scope.omega_depth.get();
-        if self.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if self.policy.halted() {
             return err("`omega` exceeded the probe time limit", span);
         }
         let written_cx = cx;
