@@ -413,13 +413,35 @@ theorem slot_at(low: BitVec(64), i, k: Nat, small: k < 16):
 // displacement, for `k` below 2^20 (a frame of 8 MiB at most).
 fn slot_far_offset(k: Nat) → BitVec(32) { BitVec::ofNat(8 * k) }
 
-fn far_slots() → Nat { 1048576 }
+fn far_slots() → Nat { Nat::pow(2, 20) }
+
+theorem far_slots_of_le32(k: Nat, small: k <= 32): k <= far_slots() {
+    Nat::le_trans(k, Nat::pow(2, 5), Nat::pow(2, 20), small, Nat::pow_le_pow_add(2, 5, trivial, 15))
+}
+
+theorem far_slots_of_le_pow10(k: Nat, small: k <= Nat::pow(2, 10)): k <= far_slots() {
+    Nat::le_trans(k, Nat::pow(2, 10), Nat::pow(2, 20), small, Nat::pow_le_pow_add(2, 10, trivial, 10))
+}
+
+theorem slot_far_bytes_lt_pow23(k: Nat, small: k < far_slots()): 8 * k < Nat::pow(2, 23) {
+    have h1: 8 * k + 1 <= 8 * k + 8 = Nat::add_le_mono_l(8 * k, 1, 8, trivial);
+    have h2: 8 * (k + 1) <= 8 * Nat::pow(2, 20) = Nat::mul_le_mono_l(8, k + 1, Nat::pow(2, 20), small);
+    have eq23: (Nat::pow(2, 3) * Nat::pow(2, 20) = Nat::pow(2, 23)) = sym(Nat::pow_add(2, 3, 20));
+    have h3: 8 * (k + 1) <= Nat::pow(2, 23) = j(eq23, λ x _ => 8 * (k + 1) <= x, h2);
+    Nat::le_trans(8 * k + 1, 8 * k + 8, Nat::pow(2, 23), h1, h3)
+}
 
 theorem slot_far_offset_value(k: Nat, small: k < far_slots()): slot_far_offset(k).toNat() = 8 * k {
-    BitVec::toNat_ofNat(32, 8 * k, { omega })
+    have lt32: 8 * k < Nat::pow(2, 32) =
+        Nat::le_trans(8 * k + 1, Nat::pow(2, 23), Nat::pow(2, 32),
+            slot_far_bytes_lt_pow23(k, small), Nat::pow_le_pow_add(2, 23, trivial, 9));
+    BitVec::toNat_ofNat(32, 8 * k, lt32)
 }
 theorem slot_far_offset_clear(k: Nat, small: k < far_slots()): slot_far_offset(k).sign_bit() = False {
-    BitVec::sign_bit_small(31, slot_far_offset(k), j(sym(slot_far_offset_value(k, small)), λ v _ => v < Nat::pow(2, 31), { omega }))
+    have lt31: 8 * k < Nat::pow(2, 31) =
+        Nat::le_trans(8 * k + 1, Nat::pow(2, 23), Nat::pow(2, 31),
+            slot_far_bytes_lt_pow23(k, small), Nat::pow_le_pow_add(2, 23, trivial, 8));
+    BitVec::sign_bit_small(31, slot_far_offset(k), j(sym(slot_far_offset_value(k, small)), λ v _ => v < Nat::pow(2, 31), lt31))
 }
 theorem far_slot_at(low: BitVec(64), i, k: Nat, small: k < far_slots()):
     next_rip(low, i).add(slot_far_offset(k).sign_extend(32)) = next_rip(low, i + 8 * k) {
