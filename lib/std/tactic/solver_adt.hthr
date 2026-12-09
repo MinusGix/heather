@@ -132,19 +132,31 @@ fn peek_match_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
         Zero => pure(scrut),
         Succ(f) => view(scrut).bind(λ sv => match sv {
             HMatch(inner) => peek_match_scrut(f, inner),
-            HGlobal(r, _, _) => is_match_combinator(r).bind(λ is_comb => match is_comb {
-                False => pure(scrut),
-                True => unfold(scrut).bind(λ uc => match uc {
-                    Refused(_) => pure(scrut),
-                    Accepted(u) => view(u).bind(λ uv => match uv {
-                        HMatch(inner) => view(inner).bind(λ iv => match iv {
-                            HCtor(_, _, _, _) => unfold(u).bind(λ sc => match sc {
-                                Accepted(u2) => peek_match_scrut(f, u2),
-                                Refused(_) => pure(scrut),
+            HGlobal(r, _, args) => is_global(r, "Bool::then").bind(λ is_bt => match is_bt {
+                True => match args {
+                    Cons(c, Cons(y, Nil)) => whnf_or(c).bind(λ wc => view(wc).bind(λ wcv => match wcv {
+                        HCtor(_, _, cname, Nil) => match str_same(cname, "True") {
+                            True => peek_match_scrut(f, y),
+                            False => pure(wc),
+                        },
+                        _ => peek_match_scrut(f, c),
+                    })),
+                    _ => pure(scrut),
+                },
+                False => is_match_combinator(r).bind(λ is_comb => match is_comb {
+                    False => pure(scrut),
+                    True => unfold(scrut).bind(λ uc => match uc {
+                        Refused(_) => pure(scrut),
+                        Accepted(u) => view(u).bind(λ uv => match uv {
+                            HMatch(inner) => view(inner).bind(λ iv => match iv {
+                                HCtor(_, _, _, _) => unfold(u).bind(λ sc => match sc {
+                                    Accepted(u2) => peek_match_scrut(f, u2),
+                                    Refused(_) => pure(scrut),
+                                }),
+                                _ => peek_match_scrut(f, inner),
                             }),
-                            _ => peek_match_scrut(f, inner),
+                            _ => pure(scrut),
                         }),
-                        _ => pure(scrut),
                     }),
                 }),
             }),

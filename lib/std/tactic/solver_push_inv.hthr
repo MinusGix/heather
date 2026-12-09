@@ -468,12 +468,24 @@ fn match_pat_cands(pat: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → 
 fn match_binder_leaves(binders: List<LocalRef>, leaves: List<Handle>, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     match leaves {
         Nil => pure(False),
-        Cons(l, rest) => as_type(pi_over(binders, Hd(l))).bind(λ tc => match tc {
-            Refused(_) => match_binder_leaves(binders, rest, w, cands),
-            Accepted(pat) => match_pat_cands(pat, w, cands).bind(λ hit => match hit {
-                True => pure(True),
-                False => match_binder_leaves(binders, rest, w, cands),
-            }),
+        Cons(l, rest) => as_type(pi_over(binders, Hd(l))).bind(λ tc => {
+            let try_flip: Tac<Bool> = view(l).bind(λ lv => match lv {
+                HEq(a, b) => as_type(pi_over(binders, Equation(Hd(b), Hd(a)))).bind(λ tcf => match tcf {
+                    Refused(_) => match_binder_leaves(binders, rest, w, cands),
+                    Accepted(patf) => match_pat_cands(patf, w, cands).bind(λ hit => match hit {
+                        True => pure(True),
+                        False => match_binder_leaves(binders, rest, w, cands),
+                    }),
+                }),
+                _ => match_binder_leaves(binders, rest, w, cands),
+            });
+            match tc {
+                Refused(_) => try_flip,
+                Accepted(pat) => match_pat_cands(pat, w, cands).bind(λ hit => match hit {
+                    True => pure(True),
+                    False => try_flip,
+                }),
+            }
         }),
     }
 }
