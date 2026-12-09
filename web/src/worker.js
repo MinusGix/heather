@@ -21,10 +21,21 @@ async function compile() {
 const compiled = compile();
 let interrupt;
 let ready = null;
+// The library the build bundled beside the page (`scripts/web-build
+// --library`), fetched once: sources, resolved imports and semantic images.
+async function read(path, binary) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  return binary ? new Uint8Array(await response.arrayBuffer()) : response.text();
+}
+
 function host() {
-  ready ??= compiled.then((module) =>
-    HeatherHost.create(module, { interrupt, onOutput: (fd, text) => postMessage({ type: 'output', fd, text }) }),
-  );
+  ready ??= compiled.then(async (module) => {
+    const checker = await HeatherHost.create(module, { interrupt, onOutput: (fd, text) => postMessage({ type: 'output', fd, text }) });
+    const modules = await checker.loadLibrary(read);
+    if (modules) postMessage({ type: 'library', modules });
+    return checker;
+  });
   return ready;
 }
 

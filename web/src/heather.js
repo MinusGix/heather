@@ -51,6 +51,16 @@ export class Heather {
     return encoded[0].length;
   }
 
+  // `name` as UTF-8, then `bytes` as they are; the name's length.
+  #writeBytes(name, bytes) {
+    const encoded = encoder.encode(name);
+    const ptr = this.exports.heather_input(encoded.length + bytes.length);
+    const target = new Uint8Array(this.exports.memory.buffer, ptr, encoded.length + bytes.length);
+    target.set(encoded, 0);
+    target.set(bytes, encoded.length);
+    return encoded.length;
+  }
+
   #read(len) {
     const ptr = this.exports.heather_output();
     return JSON.parse(decoder.decode(new Uint8Array(this.exports.memory.buffer, ptr, len)));
@@ -67,6 +77,24 @@ export class Heather {
   removeFile(name) {
     this.#write(name);
     this.exports.heather_remove_file();
+  }
+
+  // A semantic image of module `name` (a `Uint8Array`, as `heather
+  // web-bundle` ships it): replayed in place of elaborating the module when
+  // it is an image of the source the session holds, and re-checked in the
+  // kernel all the same.
+  setImage(name, bytes) {
+    this.exports.heather_set_image(this.#writeBytes(name, bytes));
+  }
+
+  // The modules `name` imports, as the bundle's manifest resolved them.
+  setImports(name, imports) {
+    this.exports.heather_set_imports(this.#write(name, imports.join('\n')));
+  }
+
+  // How the last check loaded each import: `[{ module, replayed, refused }]`.
+  loads() {
+    return this.#read(this.exports.heather_loads());
   }
 
   clear() {
@@ -121,6 +149,8 @@ export class HeatherHost {
     this.interrupt = interrupt;
     this.onOutput = onOutput ?? (() => {});
     this.files = new Map();
+    this.images = new Map();
+    this.imports = new Map();
     this.world = null;
     this.stderr = '';
   }
@@ -134,6 +164,8 @@ export class HeatherHost {
       },
     });
     for (const [name, src] of this.files) this.heather.setFile(name, src);
+    for (const [name, imports] of this.imports) this.heather.setImports(name, imports);
+    for (const [name, bytes] of this.images) this.heather.setImage(name, bytes);
     if (this.world !== null) this.heather.loadWorld(this.world);
   }
 
@@ -164,8 +196,47 @@ export class HeatherHost {
     this.heather.removeFile(name);
   }
 
+  setImage(name, bytes) {
+    this.images.set(name, bytes);
+    this.heather.setImage(name, bytes);
+  }
+
+  setImports(name, imports) {
+    this.imports.set(name, imports);
+    this.heather.setImports(name, imports);
+  }
+
+  loads() {
+    return this.heather.loads();
+  }
+
+  // The library `heather web-bundle` wrote under `base` (a URL or path
+  // prefix ending in `/`), read with `read(path, binary)`: its sources,
+  // resolved imports and images. Resolves to the module count, or 0 when
+  // there is no bundle.
+  async loadLibrary(read, base = 'library/') {
+    let manifest;
+    try {
+      manifest = JSON.parse(await read(`${base}library.json`, false));
+    } catch {
+      return 0;
+    }
+    await Promise.all(manifest.modules.map(async (m) => {
+      const [src, image] = await Promise.all([
+        read(base + m.source, false),
+        m.image ? read(base + m.image, true) : null,
+      ]);
+      this.setFile(m.name, src);
+      this.setImports(m.name, m.imports ?? []);
+      if (image) this.setImage(m.name, image);
+    }));
+    return manifest.modules.length;
+  }
+
   clear() {
     this.files.clear();
+    this.images.clear();
+    this.imports.clear();
     this.heather.clear();
   }
 

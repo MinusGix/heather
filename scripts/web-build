@@ -2,11 +2,18 @@
 # Build Heather for the browser: the WebAssembly module (crates/web for
 # `wasm32-wasip1`) and the page that runs it (web/), into web/dist.
 #
-# Usage: scripts/web-build [--dev] [--wasm-only]
+# Usage: scripts/web-build [--dev] [--wasm-only] [--library <file-or-dir>]...
 #
 #   --dev        the dev profile (its optimized elaborator crates, line tables;
 #                faster to build, larger module) instead of release
 #   --wasm-only  build web/dist/heather.wasm and stop (no npm)
+#   --library    ship these modules' closures with the page, as web/dist/library:
+#                sources, resolved imports and semantic images, which the
+#                page replays (re-checking them in the kernel) instead of
+#                elaborating them (issues/wasm-library-images.md). The images
+#                are built by the native `heather check --cache` into
+#                target/web-library-images, so a rebuild only redoes what
+#                changed. Repeatable; e.g. --library lib/std/data/sorting.hthr
 #
 # Then serve web/dist with any static server, e.g.
 #   python3 -m http.server -d web/dist 8000
@@ -21,12 +28,19 @@ cd "$(dirname "$0")/.."
 
 PROFILE=release
 WASM_ONLY=false
-for arg in "$@"; do
-  case "$arg" in
+LIBRARY=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --dev) PROFILE=dev ;;
     --wasm-only) WASM_ONLY=true ;;
-    *) echo "scripts/web-build: unknown argument $arg" >&2; exit 2 ;;
+    --library)
+      [[ $# -ge 2 ]] || { echo "scripts/web-build: --library needs a file or directory" >&2; exit 2; }
+      LIBRARY+=("$2")
+      shift
+      ;;
+    *) echo "scripts/web-build: unknown argument $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 TARGET=wasm32-wasip1
@@ -56,6 +70,20 @@ if command -v wasm-opt > /dev/null && [[ $PROFILE == release ]]; then
     web/dist/heather.wasm -o web/dist/heather.wasm
 fi
 echo "web/dist/heather.wasm: $(( $(stat -c %s web/dist/heather.wasm) / 1024 )) KiB ($PROFILE)"
+
+# The library: images from the native CLI of this same tree, so the page's
+# module and the images' writer are one build.
+# A full build without --library ships none; --wasm-only leaves what is there.
+if [[ ${#LIBRARY[@]} -gt 0 || $WASM_ONLY == false ]]; then
+  rm -rf web/dist/library
+fi
+if [[ ${#LIBRARY[@]} -gt 0 ]]; then
+  cargo build -p heather-cli --bin heather --release --quiet
+  STORE=target/web-library-images
+  target/release/heather check --limits dev,cpu=1800 --cache --cache-dir "$STORE" "${LIBRARY[@]}" > /dev/null
+  target/release/heather web-bundle --limits dev --cache-dir "$STORE" -o web/dist/library "${LIBRARY[@]}"
+  echo "web/dist/library: $(du -sh web/dist/library/images | cut -f1) of images, $(du -sh web/dist/library/sources | cut -f1) of sources"
+fi
 
 if [[ $WASM_ONLY == true ]]; then
   exit 0

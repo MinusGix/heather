@@ -118,4 +118,45 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
   assert.equal((await stoppable.goalAt(src.indexOf(';') + 1)).statement, 'Succ(y) = Succ(y)');
 }
 
+// The bundled library (`scripts/web-build --library …`), when there is one:
+// every module of a buffer's closure is replayed from its image, none
+// elaborated, and the buffer checks over it. HEATHER_SMOKE_SOURCE=1 also
+// times the same closure elaborated from source, for comparison.
+const libraryDir = join(here, '../dist/library/');
+const readLocal = async (path, binary) => {
+  const bytes = await readFile(join(libraryDir, path.replace(/^library\//, '')));
+  return binary ? new Uint8Array(bytes) : bytes.toString('utf8');
+};
+{
+  const library = await HeatherHost.create(module, { onOutput: (fd, text) => process.stderr.write(text) });
+  const count = await library.loadLibrary(readLocal);
+  if (count === 0) {
+    console.log('library: none bundled (scripts/web-build --library …)');
+  } else {
+    const roots = JSON.parse(await readLocal('library.json', false)).modules.map((m) => m.name);
+    const root = roots[roots.length - 1];
+    const buffer = `import ${root};\ntheorem t(): Zero = Zero { refl }\n`;
+    t = performance.now();
+    const report = await library.checkText('main', buffer);
+    const firstMs = ms(t);
+    assert.equal(report.ok, true, JSON.stringify(report.diagnostics.slice(0, 3), null, 1));
+    const loads = library.loads();
+    const refused = loads.filter((l) => !l.replayed);
+    assert.deepEqual(refused, [], 'every import replayed from its image');
+    t = performance.now();
+    assert.equal((await library.checkText('main', buffer + '\ntheorem u(): Zero = Zero { refl }\n')).ok, true);
+    console.log(`library: ${count} modules; \`import ${root};\` replays ${loads.length} images in ${firstMs}, then checks in ${ms(t)}`);
+    if (process.env.HEATHER_SMOKE_SOURCE) {
+      const plain = await HeatherHost.create(module);
+      for (const m of JSON.parse(await readLocal('library.json', false)).modules) {
+        plain.setFile(m.name, await readLocal(m.source, false));
+        plain.setImports(m.name, m.imports);
+      }
+      t = performance.now();
+      assert.equal((await plain.checkText('main', buffer)).ok, true);
+      console.log(`library: the same closure elaborated from source: ${ms(t)}`);
+    }
+  }
+}
+
 console.log('smoke: ok');
