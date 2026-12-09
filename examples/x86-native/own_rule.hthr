@@ -27,6 +27,8 @@ import function_ir_replay;
 import function_ir_rule;
 import runtime;
 
+// `BitVec(w)` is parametric in bit width (`u8`, `u16`, `u32`, `u64`, …),
+// so this single theorem automatically generalizes across every word size.
 rule theorem sub_self({w: Nat}, a: BitVec(w)): a - a = 0 { ring }
 
 // The first byte of a span, or zero of an empty one, with the length

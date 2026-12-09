@@ -1,192 +1,191 @@
-# Heather
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/heather-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/heather-logo-light.png">
+    <img alt="Heather" src="docs/images/heather-logo-light.png" width="560">
+  </picture>
+</p>
 
-> This README was written by Claude, with the maintainer's feedback.
+**Heather** is a dependently typed systems programming language and theorem prover. You write programs, specifications, and proofs in one language, and compile directly to x86-64 machine code with a kernel-checked proof that the emitted bytes compute your function—with no unverified optimizing backend in between.
 
-Heather is a dependently typed programming language and theorem prover. A
-function and the theorems about it are written together, and the function
-compiles to x86-64 machine code with a proof that the code computes it. A
-small kernel checks every proof, so what is proved about a function holds
-for the code that runs.
+Every Heather code snippet below is taken from live files in this repository and kept in step by CI ([`crates/cli/tests/readme.rs`](crates/cli/tests/readme.rs)).
 
-The examples below are taken from files in this repository, and a test
-keeps them in step.
+> [!NOTE]
+> **Status & scope:** Heather targets x86-64 Linux and compiles through its own verified stack—from a dependently typed core through an optimizing native compiler down to x86-64 assembly and ELF binaries, alongside a foreign `.o` lifter and a standard library of math and systems proofs. An independent minimal kernel (`K0`) is already proved sound and consistent in Lean 4; bringing the full optimizing pipeline into `K0` and building bidirectional Lean 4 export/import are active work. See [How Heather Earns Your Trust](docs/how-heather-earns-trust.md) and the [capability map](docs/research-tree-map.md).
 
-## Example
+## Why one language, down to the bytes
 
-<!-- checked: examples/readme/words.hthr -->
+Most verification stacks split code and proof across two worlds: a systems language compiled by an unverified optimizing compiler (LLVM or GCC), and an external proof assistant fed by an extractor. If the optimizer miscompiles a loop or the extractor drifts from the compiler, the proof no longer describes the binary that runs.
+
+Heather closes that gap by putting the program, its specification, its compiler, and its optimizer rules in one language—and checking every proof before bytes are emitted:
+
+| | Systems compiler (`gcc` / `rustc`) | Source-level verifier (IR → prover) | **Heather** |
+| :--- | :--- | :--- | :--- |
+| **Contract surface** | Types | Types + external specs | Dependent types, specifications, and proofs in one file |
+| **Optimizer & backend** | Trusted (LLVM / GCC) | Trusted (LLVM / GCC) | Untrusted search & planning, **kernel-checked down to x86-64 bytes** |
+| **Runtime cost of proofs** | — | External | **Zero** — erased proof parameters take no registers and emit no checks |
+| **Existing C `.o` files** | Linked unchecked | Axiomatized | Lifted from ELF bytes (verified via encoder by `refl`) & audited (`audit-obj`) |
+| **Trust anchor** | Entire compiler | Prover + extractor + backend | Small proof checker + x86-64/Linux model (with Lean 4-verified `K0` core) |
+
+---
+
+## Verified native code (`owned fn`)
+
+An `owned fn` writes ordinary imperative systems code—loops, mutable buffers, stack arrays, hardware bit operations—and compiles through Heather's optimizing pipeline to a static Linux ELF or a System V `.s` object file you can link from C or Rust.
+
+Here is `memchr8`, the verified core of a drop-in libc `memchr`, alongside its behavioral contract ([`examples/owned-native/dropin.hthr`](examples/owned-native/dropin.hthr)). Termination of the `while` loop is inferred automatically:
+
+<!-- checked: examples/owned-native/dropin.hthr -->
 ```rust
-runtime fn clamp(x, lo, hi: u64) → u64 {
-    if x < lo {
-        lo
-    } else if hi < x {
-        hi
-    } else {
-        x
+owned fn memchr8(s: List<u8>, c: u8, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n && i < s.len_u64() {
+        if s[i] == c {
+            break;
+        }
+        i += 1;
     }
+    i
 }
 
-// Inside the bounds, clamping changes nothing.
-theorem clamp_inside({x, lo, hi: u64}, above: lo <= x, below: x <= hi): clamp(x, lo, hi) = x {
-    split_all; all_goals { bv_omega }
-}
+theorem memchr8_none_before(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
+    j: Nat, before: j < memchr8(s, c, n).toNat(), in_s: j < s.len()):
+    s[j] ≠ c { … }
 
-// Whatever `x` is, the answer is within the bounds.
-theorem clamp_within(x: u64, {lo, hi: u64}, ordered: lo <= hi): lo <= clamp(x, lo, hi) ∧ clamp(x, lo, hi) <= hi {
-    split_all; all_goals { bv_omega }
-}
-
-// So clamping twice is clamping once.
-theorem clamp_twice(x: u64, {lo, hi: u64}, ordered: lo <= hi): clamp(clamp(x, lo, hi), lo, hi) = clamp(x, lo, hi) {
-    split_all; all_goals { bv_omega }
-}
+theorem memchr8_hit(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
+    stopped: memchr8(s, c, n) < n, in_s: memchr8(s, c, n).toNat() < s.len()):
+    s[memchr8(s, c, n)] = c { … }
 ```
 
-`split_all` splits a proof into one case for each branch of `clamp`.
-`bv_omega` then proves each case: it is a decision procedure for linear
-arithmetic on fixed-width integers.
-
-`runtime fn` marks a function to be compiled:
+Compiling with `compile-owned` optimizes, lowers, kernel-checks an unconditional end-to-end certificate from source to x86-64 bytes, and emits a System V assembly file with its C declaration:
 
 ```sh
-heather compile-x86 examples/readme/words.hthr clamp -o clamp.s
+heather compile-owned examples/owned-native/dropin.hthr memchr8 --asm memchr8.s
+as memchr8.s -o memchr8.o
+cc client.c memchr_abi.c memchr8.o
 ```
 
-```asm
-    cmp    %rsi,%rdi        # x < lo ?
-    jae    1f
-    mov    %rsi,%rax        # lo
-    jmp    3f
-1:  cmp    %rdi,%rdx        # hi < x ?
-    jae    2f
-    mov    %rdx,%rax        # hi
-    jmp    3f
-2:  mov    %rdi,%rax        # x
-3:  ret
-```
+### Proofs disappear at runtime
 
-With the assembly comes a proof about a formal model of x86-64: run on that
-model with `x`, `lo` and `hi` in the argument registers, this code returns
-`clamp(x, lo, hi)`. The kernel checks the proof before the file is written.
-The compiler is written in Heather and proved correct
-([what the proof covers](docs/native/compiler-theorem.md)).
+Compare a runtime bounds check with a proof-checked read ([`examples/owned-native/erased.hthr`](examples/owned-native/erased.hthr)). Without a proof parameter, compiled code must compare `i` against the buffer length at run time; with `h: i.toNat() < xs.len()`, Heather discharges `xs[i]` at compile time and erases `h` completely—zero registers, no branch, just a bare load:
 
-## Writing to memory
-
-A `mut self` span is a buffer the function writes to. This is insertion
-sort, in place:
-
-<!-- checked: examples/sort/sort.hthr -->
+<!-- checked: examples/owned-native/erased.hthr -->
 ```rust
-// Opens a hole for `key` in the sorted bytes before `j`, whose place `j` is
-// free: each byte above `key` moves up one. Answers where the hole is.
-runtime fn List::sift(mut self s: List<u8>, n, j, key: u64) → u64 decreases j.toNat() {
-    if j = 0 { return j; }
-    let below = s.byte_within(n, j - 1);
-    if below.zero_extend(56) <= key { return j; }
-    s.put_within(n, j, below);
-    s.sift(n, j - 1, key)
-}
-
-runtime fn List::sort_from(mut self s: List<u8>, n, i: u64) → u64 decreases (n - i).toNat() {
-    if h: i < n {
-        let key = s.byte_within(n, i);
-        let hole = s.sift(n, i, key.zero_extend(56));
-        s.put_within(n, hole, key);
-        s.sort_from(n, i + 1)
+// Runtime-checked read: no proof parameter, so compiled code must test `i < xs.len()` at run time.
+owned fn get_checked(xs: List<u64>, i: u64) → u64 {
+    if i < xs.len_u64() {
+        xs[i]
     } else {
-        i
+        0
     }
 }
 
-runtime fn sort_in_place(s: List<u8>, n: u64) → Mutated<List<u8>, u64> {
-    let mut s = s;
-    let end = s.sort_from(n, 0);
-    Mutated(s, end)
+// `xs[i]` requires a proof that `i` is in bounds; Heather automatically
+// finds `h` in scope and erases it at compile time (zero registers, no branch).
+owned fn get_unchecked(xs: List<u64>, i: u64, h: i.toNat() < xs.len()) → u64 {
+    xs[i]
 }
-
-theorem sort_in_place_sorts(s: List<u8>, n: u64, sized: s.len() = n.toNat()):
-    s.SortedPerm((<=), sort_in_place(s, n).after) { … }
-
-theorem sort_in_place_is_insertion_sort(s: List<u8>, n: u64, sized: s.len() = n.toNat()):
-    sort_in_place(s, n).after = s.insertion_sort((<=)) { … }
 ```
 
-A function that writes returns a `Mutated`: the buffer `after` the call, and
-the call's `value`. The first theorem says the buffer is left sorted and a
-permutation of the input. The second says it is exactly what the library's
-functional insertion sort computes.
-[`examples/sort/`](examples/sort/README.md) has the proofs and wraps the
-compiled code in a command-line tool.
+---
 
-## SHA-256
+## Real systems code, proved end to end
 
-`lib/native/crypto/` is SHA-256 written in Heather. Its state is a record
-laid out over bytes, and its methods compile to code that updates those
-bytes in place:
+Heather handles fixed-width overflow subtleties, stack-allocated tables, low-level data structures, dynamic arena allocation, and Linux syscalls.
 
-<!-- checked: lib/native/crypto/sha256_context.hthr -->
+**Binary search & the classic midpoint overflow bug** ([`examples/binary-search/search.hthr`](examples/binary-search/search.hthr)): `(lo + hi) / 2` silently overflows on machine words—the bug Joshua Bloch found in the JDK's binary search after nine years. Heather's bit-vector arithmetic solver `bv_omega` proves the safe midpoint stays in bounds, and exhibits a concrete witness where the naive formula wraps below `lo`:
+
+<!-- checked: examples/binary-search/search.hthr -->
 ```rust
-laid(endian := BigEndian) record Sha256 {
-    hash: [u32; 8],
-    working: [u32; 8],
-    schedule: [u32; 64],
-    count: u64
+// The safe midpoint `lo + (hi - lo) / 2` always stays in `[lo, hi)`.
+theorem midpoint_in_range(lo, hi: u64, h: lo < hi):
+    lo <= lo + (hi - lo) / 2 ∧ lo + (hi - lo) / 2 < hi {
+    ⟨bv_omega, bv_omega⟩
+}
+
+// The naive `(lo + hi) / 2` can overflow and wrap below `lo`
+// (the bug Joshua Bloch found in the JDK's binary search in 2006).
+theorem naive_midpoint_escapes():
+    ∃ lo: u64, ∃ hi: u64, lo < hi ∧ (lo + hi) / 2 < lo {
+    let max: u64 = BitVec::max_value();
+    let half: u64 = max / 2 + 1;
+    ⟨half, ⟨half + 1, ⟨bv_omega, bv_omega⟩⟩⟩
 }
 ```
 
-<!-- checked: lib/native/crypto/sha256_compression.hthr -->
+**Drop-in CRC-32 with a stack-allocated lookup table** ([`examples/owned-native/crc.hthr`](examples/owned-native/crc.hthr)) carves its 256-word table on the stack (`List::on_stack`), proves equivalence to textbook bitwise CRC-32 with zero axioms, and links behind zlib's `crc32_z` signature:
+
+<!-- checked: examples/owned-native/crc.hthr -->
 ```rust
-// The hash value with the working variables added, word by word (step 4).
-runtime fn Sha256::end(mut self s: Sha256) → u64 {
-    for i in 0..8 {
-        s.hash[i] := s.hash[i] + s.working[i];
-    }
-    8
+// The entry: zlib's pre- and post-inversion around the table walk.
+owned fn crc32(crc: u32, s: List<u8>) → u32 {
+    let mut t = List::on_stack(0u32, 256);
+    crc_table(&mut t);
+    crc_update(t, s, crc.bxor(4294967295)).bxor(4294967295)
 }
 
-runtime fn Sha256::run(mut self s: Sha256) → u64 {
-    s.expand();
-    s.begin();
-    s.rounds();
-    s.end()
+// The code computes the specification.
+theorem crc32_correct(crc: u32, s: List<u8>): crc32(crc, s) = crc32_spec(crc, s) { … }
+```
+
+Also proved and compiled in this repository:
+- **64-bit SWAR `SwissTable`** ([`lib/std/data/swiss_table.hthr`](lib/std/data/swiss_table.hthr)) — 8-slot control words, carry-free SWAR probing with hardware `TZCNT`, triangular-probing bijection over `2^m` groups, tombstone-avoiding deletion, and verified `owned fn` kernels.
+- **Briggs–Torczon `SparseSet`** ([`lib/std/data/sparse_set.hthr`](lib/std/data/sparse_set.hthr)) — O(1) membership, insertion, and removal compiled to certified x86-64.
+- **In-place insertion sort** ([`examples/sort/sort.hthr`](examples/sort/sort.hthr), [`examples/owned-native/nested.hthr`](examples/owned-native/nested.hthr)) — proved sorted and a permutation of its input.
+- **Arena-allocating Linux ELFs** ([`examples/owned-native/fresh.hthr`](examples/owned-native/fresh.hthr), [`examples/owned-native/filters.hthr`](examples/owned-native/filters.hthr)) — `echo_fresh`, `cat`, `untab`, and `wc_c` compiled to standalone zero-libc Linux ELF64 binaries over Linux syscalls.
+- **SHA-256 / SHA-512 & Heather's own lexer scanner** ([`lib/native/crypto/`](lib/native/crypto/), [`lib/lang/lexer/`](lib/lang/lexer/), [`crates/linked/`](crates/linked/)) — FIPS 180-4 proved streaming hashes and a verified token scanner linked directly into Rust.
+
+---
+
+## Lifting and auditing existing C object files
+
+Replacing legacy C doesn't require trusting an informal translation. Take ordinary C compiled with `gcc -O2`—such as `first_index` from [`audit.c`](crates/cli/tests/fixtures/lift_obj/audit.c) or `k_strlen` from [`census.c`](crates/cli/tests/fixtures/lift_obj/census.c):
+
+```c
+// Compiled by `gcc -O2` to an ordinary `.o` file:
+size_t first_index(const uint8_t *p, size_t n, uint8_t c) {
+    size_t i = 0;
+    while (i < n && p[i] != c) i++;
+    return i;
+}
+
+size_t k_strlen(const char *s) {
+    const char *p = s;
+    while (*p) p++;
+    return p - s;
 }
 ```
 
-Hashing a message gives the digest that FIPS 180-4 specifies:
+Heather lifts GCC's compiled x86-64 bytes directly out of the `.o` file (`heather lift-obj`), **proves by reflexivity (`refl`)** that re-assembling the lifted instructions reproduces the exact object bytes, and proves that the foreign object returns the exact same answer as Heather's `memchr8` (`memchr8(xs, c, len)` and `memchr8(xs, 0, len)` respectively)—with zero axioms ([`c_find_mode1.hthr`](crates/cli/tests/fixtures/lift_obj/c_find_mode1.hthr), [`c_strlen_mode1.hthr`](crates/cli/tests/fixtures/lift_obj/c_strlen_mode1.hthr)):
 
-<!-- checked: lib/native/crypto/sha256_stream_agreement.hthr -->
+<!-- checked: crates/cli/tests/fixtures/lift_obj/c_strlen_mode1.hthr -->
 ```rust
-fn Sha256::digest_of(self s: Sha256, message: List<u8>, mn: u64) → List<u8> {
-    let mut s = s;
-    s.init();
-    s.update(message, mn);
-    s.finish();
-    s.digest()
-}
-
-theorem Sha256::digest_of_spec(self s: Sha256, message: List<u8>, mn: u64, sized: message.len() = mn.toNat()):
-    s.digest_of(message, mn) = Sha2::sha256().digest(message) { … }
+theorem c_strlen_refines<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data), xs: List<BitVec(8)>):
+    c_strlen_site<M>(fetch, data, origin).Returns(stack, 0, λ _ s => c_strlen_pre(data, xs, s),
+        λ _ s t => (read_gpr(Rax, t.gprs) = memchr8(xs, c_strlen_nul(), BitVec::ofNat(xs.len()))) ∧ (callee_kept(s.gprs, t.gprs) ∧ (t.memory = s.memory))) { … }
 ```
 
-Rust links the compiled code through `crates/linked`:
+Equally important, mismatches fail closed: in CI's negative controls ([`native_lift_obj.rs`](crates/cli/tests/native_lift_obj.rs)), mutating the C code—stopping `k_strlen` at `'\n'` instead of `'\0'`, dropping the last byte of `first_index`, or inverting the comparison in `max_u64`—causes Heather to refuse the proof (and for straight-line functions like `max_u64`, `bv_decide` automatically produces a concrete counterexample witness).
 
-<!-- checked: crates/linked/src/sha256.rs -->
-```rust
-pub fn digest(message: &[u8]) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(message);
-    hash.finish()
-}
+`heather audit-obj` scans one or more `.o` files and prints an honest trust-boundary census—marking a symbol **Proved** only when a declared proof checks with `--deny-axioms` over those exact bytes, separating **Lifted (bytes only, no contract)** from **Gray** (relocations, unmodeled opcodes, or ABI features):
+
+```sh
+heather lift-obj foo.o first_index -o c_find.hthr --name c_find
+heather audit-obj foo.o --proofs ./proofs
 ```
 
-## Optimizer rules
+---
 
-The optimizer rewrites code by rules, and a rule is a theorem about machine
-words marked `rule`. The library's rules are written this way, and a program
-can add its own:
+## Optimizer rules are theorems
+
+Heather's optimizer never rewrites code on trust. In `compile-owned`, an untrusted searcher proposes a rewrite plan (constant folding, narrow forwarding, branch facts, dead-branch pruning, CSE, short jumps, register coalescing) and a proved plan-replayer ([`bytes_level_replay.hthr`](lib/native/bytes_level/bytes_level_replay.hthr)) checks every step against the kernel.
+
+Rules themselves are ordinary theorems marked `rule`, and any program can register its own ([`examples/x86-native/own_rule.hthr`](examples/x86-native/own_rule.hthr)):
 
 <!-- checked: examples/x86-native/own_rule.hthr -->
 ```rust
+// `BitVec(w)` is parametric in bit width (`u8`, `u16`, `u32`, `u64`, …),
+// so this single theorem automatically generalizes across every word size.
 rule theorem sub_self({w: Nat}, a: BitVec(w)): a - a = 0 { ring }
 
 runtime fn first_and_nothing(s: List<u8>, n: u64) → u64 {
@@ -208,15 +207,13 @@ heather compile-x86 --explain-optimizer examples/x86-native/own_rule.hthr first_
   t10 = t8 + 0 = t8   by add_zero
 ```
 
-`--explain-optimizer` lists the rules the compiler used. The program's
-`sub_self` removes the subtraction, and the library's `add_zero` then
-removes the addition. The compiler uses a rule's proof to justify each
-rewrite, so a new rule cannot make the compiled code wrong
-([design](docs/native/optimizer-rules-design.md)).
+The compiler uses `sub_self`'s proof to justify the rewrite, so a user-supplied rule can never miscompile a program ([optimizer design](docs/native/optimizer-design.md)).
 
-## Mathematics
+---
 
-Heather is also a general theorem prover:
+## General mathematics
+
+Heather is also a general-purpose dependent theorem prover with `calc`, `ring`, `omega`, `bv_omega`, `bv_decide`, `cs_grind`, `induct_grind`, and reflected tactics ([`examples/readme/sums.hthr`](examples/readme/sums.hthr)):
 
 <!-- checked: examples/readme/sums.hthr -->
 ```rust
@@ -239,44 +236,63 @@ theorem Nat::triangle_closed(self n: Nat): 2 * n.triangle() = n * (n + 1) {
 }
 ```
 
-The standard library (`lib/std/`) includes rationals, constructive reals,
-ordered algebra, floating point, regular languages and transition systems.
+The standard library ([`lib/std/`](lib/std/)) includes constructive reals, rationals, IEEE 754 and P3109 floating point, ordered algebra, verified collections, regular languages, parsers, and coinductive interaction trees (`CoTree` / `Eutt`).
+
+---
+
+## How Heather earns your trust
+
+A formal compiler is only as credible as its Trusted Computing Base (TCB). Heather structures trust around three commitments:
+
+1. **Untrusted search, small checked boundary:** The elaborator, tactics, SAT/bit-vector solvers, optimizer searchers, register planner, and `.o` lifter are all untrusted. Every theorem and compiled artifact must pass the proof checker; `--deny-axioms` rejects any transitive dependency on a user axiom.
+2. **Independent verification roots (`K0`, Lean 4, and `K0.5`):** Alongside Heather's full Rust kernel `Ψ` (`crates/kernel`), Heather maintains a tiny independent core kernel **`K0`** (`crates/core-kernel`, `#![forbid(unsafe_code)]`, zero deps) paired with a **Lean 4 twin `k0_lean`** (with machine-checked metatheory proving unconditional soundness and logical consistency with zero `sorry` and zero custom axioms), a `K0`+Lean-verified bootstrap compiler (`C0`/`c0_high`), and a standalone zero-libc Linux ELF64 checker **`K0.5`** that empirically self-checks its own certificate. Upcoming work expands this to **full bidirectional Lean 4 export/import** and verifies the optimizing `bytes_level` compiler inside `K0`/`K1`.
+3. **Grounded machine semantics and frank boundaries:** Over 120 x86-64 instruction forms are differentially tested against GNU `as` and live x86-64 execution, drop-in `.o`s are cross-tested in C harnesses, and `heather audit-obj` never reports an unproved function as verified.
+
+For the full trust model—including an explicit list of what is verified in `K0` + Lean 4 today vs. `Ψ` today, and every open TCB gap—read **[How Heather Earns Your Trust](docs/how-heather-earns-trust.md)** and **[Trust & Bootstrap Status](docs/kernel/trust-and-bootstrap-status.md)**.
+
+---
 
 ## Trying it
 
 ```sh
 cargo build --release -p heather-cli
-target/release/heather check --cache examples/readme/words.hthr
-target/release/heather compile-x86 examples/readme/words.hthr clamp -o clamp.s
+
+# Typecheck a verified drop-in module (first run checks its stdlib imports; --cache reuses them)
+target/release/heather check --cache examples/owned-native/dropin.hthr
+
+# Emit certified System V assembly to link from C
+target/release/heather compile-owned examples/owned-native/dropin.hthr memchr8 --asm memchr8.s
+
+# Compile & run verified CRC-32 natively on Linux x86-64
+target/release/heather compile-owned examples/owned-native/crc.hthr crc32 --run \
+    --arg 0 --arg 'str:123456789'
+
+# Export a module to the independent minimal kernel K0 and check it strictly
+target/release/heather export-k0 --check --strict lib/std/nat.hthr
 ```
 
-The first check of a file also checks the library modules it imports, which
-takes a few minutes. `--cache` keeps the results, so later checks take
-seconds. Compiling `clamp` takes a few minutes too. The compiled code is for
-x86-64 Linux; [`examples/x86-native/`](examples/x86-native/README.md) shows
-how to link it from C.
+The first check of a file checks the library modules it imports, which takes a few minutes; `--cache` stores module images so subsequent checks take seconds. [`examples/owned-native/README.md`](examples/owned-native/README.md) walks through more native examples (`fresh`, `filters`, `swar_table`, `bitcount`, `dropin`).
 
-## How it works
+---
 
-- **The kernel** (`crates/kernel`) checks every definition and proof. The
-  other parts only produce terms for it to check. Its type theory is DeLaM
-  (`docs/delam/`), in which a program can inspect code as syntax.
-- **The elaborator** (`crates/elab`) does type inference, pattern matching,
-  type classes and tactics.
-- **The compiler** (`lib/native/`) is written in Heather. A `runtime fn` is
-  compiled by reading the function's own body, and the output is accepted
-  because of the proof that comes with it.
-- **Memory layout, borrowing of buffers and effects** are library
-  definitions, not kernel features.
+## What to read next
+
+| Document | What it covers |
+| :--- | :--- |
+| **[Principles](PRINCIPLES.md)** | Heather's architectural commitments: one language to bytes, proof-carrying optimization, minimal kernel, and independent trust roots. |
+| **[How Heather Earns Your Trust](docs/how-heather-earns-trust.md)** | Assurance model, untrusted search vs. checked proofs, `K0` + Lean 4 + `K0.5`, ISA grounding, and open TCB gaps. |
+| **[Research-Tree & Capability Map](docs/research-tree-map.md)** | Living map of what works today across Heather-in-Heather, Verified Linux / drop-in `.o`, Tactics, and downstream horizons. |
+| **[Trust & Bootstrap Status](docs/kernel/trust-and-bootstrap-status.md)** | Candid engineering ledger of `K0`, `k0_lean`, `C0`/`c0_high`, `K0.5` ELF64, `Ψ`, and the roadmap to full verified bootstrap. |
+| **[Native Compiler Architecture](docs/native/architecture.md)** | One-page map of `owned fn` → `bytes_level` → x86-64/ELF/SysV `.s` and foreign `.o` lifting. |
+| **[Proof Guide](docs/proof-guide.md)** | Concise reference to Heather's surface syntax, tactics (`bv_decide`, `cs_grind`, `induct_grind`, `omega`, `ring`), and proof idioms. |
+| **[Language Book](book/)** & **[Docs Map](docs/README.md)** | Tutorial book and full index of design documents across kernel, elaborator, native compilation, tactics, and stdlib. |
 
 ## Repository layout
 
-- `lib/std`: the standard library. `lib/native`: the compiler and SHA-256.
-  `lib/lang`: Heather's lexer, in Heather. `lib/_tests`: tests of the
-  library.
-- `crates/kernel`, `crates/elab`, `crates/syntax` (lexer and parser),
-  `crates/cli` (the `heather` binary), `crates/linked` (compiled Heather
-  linked into Rust), `crates/lsp` (editor support).
-- `book/`: the language guide. `docs/`: design documents
-  ([map](docs/README.md), [roadmap](docs/roadmap.md)).
-- `issues/`: the issue tracker.
+- `lib/std/`: standard library (math, floats, collections including `SparseSet` and `SwissTable`, x86-64/Linux models, tactics in Heather).
+- `lib/native/`: verified native compiler (`bytes_level`, `FunctionIR`, `SHA-256`/`SHA-512`).
+- `lib/c0/`: `K0`+Lean-verified bootstrap compiler (`C0`/`c0_high`) and standalone `K0.5` ELF64 checker.
+- `lib/lang/`: ownership (`owned fn`) and Heather's self-hosted lexer.
+- `crates/`: `kernel` (`Ψ`), `core-kernel` (`K0` Rust + `lean/` Lean 4 twin & metatheory), `elab`, `syntax`, `cli` (`heather`), `linked` (compiled Heather linked into Rust), `lsp`, `cache`.
+- `examples/`: checked examples (`owned-native/`, `readme/`, `sort/`, `x86-native/`, `binary-search/`, `utf8/`).
+- `issues/`: repo-local issue tracker (`scripts/issue`).

@@ -7,6 +7,8 @@ sits where the code it describes lives, not where its round was filed.
 
 CLAUDE.md says when each one applies.
 
+- `../PRINCIPLES.md`: Heather's core architectural commitments (one language to machine bytes, proof-carrying optimization, minimal kernel, honest binary auditing, independent trust roots).
+- `how-heather-earns-trust.md`: user-facing account of Heather's trust model (untrusted search vs. checked proofs, `K0` + Lean 4 + `K0.5`, ISA grounding, and candid open TCB gaps).
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
 - `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.

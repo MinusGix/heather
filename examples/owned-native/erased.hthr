@@ -13,16 +13,32 @@ import list_words;
 import bitvec;
 import owned;
 
-// One element, its index bounded by the caller.
-owned fn get_unchecked(xs: List<u64>, i: u64, h: ∥i.toNat() < xs.len()∥) → u64 { xs.nth(i.toNat()).unwrap_or(0) }
+// Runtime-checked read: no proof parameter, so compiled code must test `i < xs.len()` at run time.
+owned fn get_checked(xs: List<u64>, i: u64) → u64 {
+    if i < xs.len_u64() {
+        xs[i]
+    } else {
+        0
+    }
+}
+
+// `xs[i]` requires a proof that `i` is in bounds; Heather automatically
+// finds `h` in scope and erases it at compile time (zero registers, no branch).
+owned fn get_unchecked(xs: List<u64>, i: u64, h: i.toNat() < xs.len()) → u64 {
+    xs[i]
+}
 
 // A Briggs–Torczon sparse set's membership test: `x` is in the set when
 // its slot in `sparse` names a live position of `dense` holding `x`. The
 // caller bounds `x` by the universe (`sparse`'s length); the slot read back
 // is checked, as any word read from memory must be.
-owned fn sparse_member(dense: List<u64>, sparse: List<u64>, n: u64, x: u64, in_range: ∥x.toNat() < sparse.len()∥) → u64 {
-    let k = sparse.nth(x.toNat()).unwrap_or(0);
-    if k < n && k < dense.len_u64() { if dense[k] = x { 1 } else { 0 } } else { 0 }
+owned fn sparse_member(dense: List<u64>, sparse: List<u64>, n: u64, x: u64, in_range: x.toNat() < sparse.len()) → u64 {
+    let k = sparse[x];
+    if k < n && k < dense.len_u64() {
+        if dense[k] = x { 1 } else { 0 }
+    } else {
+        0
+    }
 }
 
 // Two buffers written under one conjunction of bounds.
