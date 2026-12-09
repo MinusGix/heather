@@ -23,7 +23,8 @@ What a Natural-Number-Game-sized course needs beyond that:
   mark listing allowed (or forbidden) tactics and lemmas, enforced from the
   parsed body (names a body mentions) or by the elaborator's name
   resolution. Without it, a player can `omega` past an arithmetic world
-  once the library is available ([[wasm-library-bundle]]).
+  once the library is available ([[wasm-library-bundle]], which a build
+  now ships with `scripts/web-build --library`).
 - **A world graph.** Worlds that depend on worlds (addition before
   multiplication), with progress gating, and levels that unlock lemmas into
   an inventory shown with their statements (the page shows earlier levels'

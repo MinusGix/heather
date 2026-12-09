@@ -44,24 +44,26 @@ In rough order of value for a public playground and tutorials:
 1. [[web-infoview-goals-at-cursor]] (closed, the info tree): goals at the
    cursor, hover types; next, [[info-tree-definitions]] and
    [[info-tree-lazy-spelling]].
-2. [[wasm-library-bundle]]: give the page the library, so a world or the
-   playground can `import nat;` and friends.
-3. [[wasm-library-images]]: load precomputed semantic images instead of
-   elaborating the library from source in the browser.
-4. [[wasm-check-cancellation]]: stop a running check without losing the
-   session, instead of killing the worker.
-5. [[web-tutorial-worlds]]: what the world format and page need next
+2. [[wasm-library-bundle]] and [[wasm-library-images]] (closed): the page
+   ships a library (`scripts/web-build --library <roots>`) as sources,
+   resolved imports and semantic images, which it replays and re-checks in
+   the kernel; next, [[wasm-library-lazy-fetch]].
+3. [[wasm-check-cancellation]]: an edit stops the check it supersedes
+   through a shared flag (the page, when cross-origin isolated, and the
+   LSP); left, the kernel and a per-check budget.
+4. [[web-tutorial-worlds]]: what the world format and page need next
    (per-level tactic restrictions, world graph, unlock inventory).
-6. [[wasm-module-size-and-startup]]: 15 MB module; optimisation,
+5. [[wasm-module-size-and-startup]]: 15 MB module; optimisation,
    compression, caching the compiled module.
-7. [[wasm-sat-solver]] and [[wasm-threads]]: close the two capability gaps
+6. [[wasm-sat-solver]] and [[wasm-threads]]: close the two capability gaps
    of the WebAssembly build.
-8. [[wasm-codegen-backend]]: compile Heather programs *to* WebAssembly, so
+7. [[wasm-codegen-backend]]: compile Heather programs *to* WebAssembly, so
    the playground can run them.
 
 ## Not decided here
 
-- Hosting (GitHub Pages or other) and whether the page is published at all.
+- Hosting: the page is meant for formaliz.ing; what it needs from a host is
+  `docs/infrastructure/web-build-design.md` §6.
 - Whether `web/` joins CI beyond the native world gate and the wasm
   `cargo check` (the smoke test needs `scripts/web-build`, about five CPU
   minutes for a release module).

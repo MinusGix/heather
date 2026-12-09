@@ -1,6 +1,6 @@
 ---
 title: Semantic module images in the browser instead of elaborating the library from source
-status: open
+status: closed
 labels: [wasm,web,cache,images]
 area: infrastructure
 created: 2026-12-09
@@ -93,3 +93,29 @@ cache.
     source and image. The page fetches them lazily (HTTP cache, or
     IndexedDB keyed by content hash), and the session takes them through
     a `heather_set_image(name)` export.
+- 2026-12-09: The loader and the bundle are in.
+  - **Session.** `Session::set_image` takes an image, and the session
+    replays it (`crates/web/src/images.rs`) when two things hold. Its world
+    record's modules, after the CLI's `<base>` (the prelude), must all be
+    loaded already, with interface hashes, in the record's order, and they
+    must equal its dependency identity. Its key must be this source's key
+    over those dependencies. It is then moved by module and replayed, which
+    re-checks it in the kernel. Anything else is refused with a reason
+    (`Session::loads`), and the source is checked instead.
+  - **Bundle.** `heather web-bundle --cache-dir D -o OUT <roots>` writes
+    each module's source and image, found through the store's `.src`
+    pointer, and `library.json` with each module's imports as the loader
+    resolved them. Those imports include qualified-path modules and the
+    implicit `common`, which the session's own walk now also follows for
+    buffers. `scripts/web-build --library <roots>` builds the images with the
+    native CLI and ships the bundle; the worker loads it at start.
+  - **Tested.**
+    - `crates/cli/tests/web_bundle.rs` covers a world that needs a move, an
+      edited source, a damaged image, and `sorting`'s real closure.
+    - `web/test/smoke.mjs` replays the bundle in the wasm module.
+    - `web/test/browser.mjs` passes with the bundle shipped.
+  - **Measured** in Node: `import sorting;` replays its 22 images in 1.1 s
+    against 7.9 s elaborating from source, then checks in 2 ms.
+
+  What remains (fetching by import, caching across visits, which bundle the
+  site ships) is [[wasm-library-lazy-fetch]].

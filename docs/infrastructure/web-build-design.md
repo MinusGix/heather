@@ -98,7 +98,29 @@ A check elaborates the prelude and the root's imports, then the root. The
 elaborator after the imports is kept, keyed by the imports' names and
 sources, and cloned for the next check with the same imports, so typing in
 a buffer re-elaborates the buffer only. This is the in-memory analogue of the
-CLI's semantic images, without their persistence ([wasm-library-images](../../issues/wasm-library-images.md)).
+CLI's semantic images, without their persistence.
+
+The library comes as those images
+([wasm-library-images](../../issues/wasm-library-images.md)).
+`scripts/web-build --library <roots>` checks the roots with the native
+`heather check --cache`. `heather web-bundle` then writes
+`web/dist/library`: each closure module's source, its image (the `.hmi` the
+store holds for that exact source), and `library.json`, which lists each
+module's imports as the CLI's loader resolved them (leading imports, the
+modules its qualified paths name, and the implicit `common`). The worker
+loads it all at start. A check replays an import's image instead of
+elaborating it (`crates/web/src/images.rs`) when all of these hold:
+
+- its world record's modules are loaded already, in its dependency
+  identity's order;
+- its key is the key of the source the session shows;
+- its replay re-checks in the kernel, since a page has no verdict store and
+  an image is downloaded input.
+
+An image was built over its own canonical world, so it is moved here by
+module. A refused image falls back to source, and `Session::loads` says
+why. Buffers follow the loader's rules too, so with `common` in the bundle
+every buffer imports it implicitly, as on the command line.
 
 ### 3.5 Checking off the page's thread
 
@@ -160,8 +182,8 @@ same through the built module.
 - `cong(p)` anti-unifies against the goal as written and does not unfold
   definitions: a goal like `add(Z, S(k)) = S(k)` needs `rewrite add_succ(Z, k), …;`
   or a `calc` step `:= refl` first. Teach `rewrite` before `cong`.
-- A world that imports library modules needs those modules in the session
-  (the page loads only the world today; [wasm-library-bundle](../../issues/wasm-library-bundle.md)).
+- A world that imports library modules needs the page built with them
+  (`scripts/web-build --library <roots>`, §3.4).
 
 ## 5. Measured shape (2026-12-09, release module, Node 22)
 
@@ -177,6 +199,12 @@ same through the built module.
   source: about 20 s cold against about 17 s of native wall time at eight
   kernel workers; a re-check of the buffer: about 13 ms. Peak memory about
   135 MiB.
+- With `lib/std/data/sorting.hthr`'s 22-module closure bundled (7.4 MB of
+  images, about 0.8 MB gzipped, and 0.7 MB of sources), `import sorting;`
+  replays the closure, kernel re-check included, in about 1.1 s against
+  7.9 s elaborating it from source, then re-checks in about 2 ms. A buffer
+  without imports replays `common`'s 20-module closure on its first check
+  in about 0.9 s.
 - In headless Chromium, the page's own checks (prelude-only world levels
   and the playground sample) report tens of milliseconds.
 

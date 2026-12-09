@@ -1,6 +1,6 @@
 ---
 title: Give the web page the standard library's sources
-status: open
+status: closed
 labels: [wasm,web,library]
 area: infrastructure
 created: 2026-12-09
@@ -33,3 +33,12 @@ single-thread CPU time.
 Cold elaboration of a large closure stays slow in a browser (`tactics`
 pulls in most of the library); [[wasm-library-images]] is the answer to
 that, and this issue is its prerequisite only for the names and layout.
+
+## Log
+
+- 2026-12-09: Done by [[wasm-library-images]]'s bundle. `heather web-bundle` writes the
+  sources with the loader's own resolution of each module's imports. That
+  covers duplicate stems by search order, qualified-path modules and the
+  implicit `common`, so the page never re-derives it. `scripts/web-build
+  --library <roots>` ships it, and the worker loads it whole at start.
+  Fetching by import is [[wasm-library-lazy-fetch]].
