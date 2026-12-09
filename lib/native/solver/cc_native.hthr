@@ -569,30 +569,10 @@ owned fn cc_solve(buf: &mut List<u64>, mode: u64) → u64 {
 // ---------------------------------------------------------------------------
 // 11. Closed-form totality / precondition certificate (`SpecTotal`)
 //
-// Proves via `spec_auto::auto_spec_total` that `cc_solve`'s lowered level-2
-// precondition (`spec_pres`) holds on every well-typed input whose sequence
-// lengths fit in a 64-bit word. With this theorem present, `compile-owned`
-// emits `# precondition: closed` and `crates/linked` generates a safe
-// `&mut [u64]` Rust wrapper.
+// Proves via `spec_auto::prove_spec_total` (staged literal ranks + adaptive
+// chunking) that `cc_solve`'s lowered level-2 precondition (`spec_pres`) holds
+// on every well-typed input whose sequence lengths fit in a 64-bit word. With
+// `cc_solve_pres_total` present, `compile-owned` emits `# precondition: closed`
+// and `crates/linked` generates a safe `&mut [u64]` Rust wrapper.
 
-fn cc_solve_pf() → List<body::Func> { owned::program_fns(cc_solve::program) }
-fn cc_solve_ranks() → List<RankKind> { auto_infer_ranks(cc_solve_pf()) }
-
-theorem cc_solve_sa_0(): auto_check_range(cc_solve::schema, cc_solve_pf(), cc_solve_ranks(), 0, 9) = True { refl }
-theorem cc_solve_sa_1(): auto_check_range(cc_solve::schema, cc_solve_pf(), cc_solve_ranks(), 9, 9) = True { refl }
-theorem cc_solve_sa_2(): auto_check_range(cc_solve::schema, cc_solve_pf(), cc_solve_ranks(), 18, 9) = True { refl }
-theorem cc_solve_sa_3(): auto_check_range(cc_solve::schema, cc_solve_pf(), cc_solve_ranks(), 27, 9) = True { refl }
-theorem cc_solve_sa_4(): auto_check_range(cc_solve::schema, cc_solve_pf(), cc_solve_ranks(), 36, 7) = True { refl }
-
-theorem cc_solve_pres_total():
-    SpecTotal(spec_tys(cc_solve::schema), spec_strs(cc_solve::schema), owned::program_fns(cc_solve::program), spec_dflt(cc_solve::schema))
-{
-    let ds = cc_solve::schema;
-    let fs = cc_solve_pf();
-    let rs = cc_solve_ranks();
-    have h01 = auto_check_range_split(ds, fs, rs, 0, 9, 9, cc_solve_sa_0(), cc_solve_sa_1());
-    have h02 = auto_check_range_split(ds, fs, rs, 0, 18, 9, h01, cc_solve_sa_2());
-    have h03 = auto_check_range_split(ds, fs, rs, 0, 27, 9, h02, cc_solve_sa_3());
-    have hall = auto_check_range_split(ds, fs, rs, 0, 36, 7, h03, cc_solve_sa_4());
-    auto_spec_total(ds, fs, rs, refl, refl, hall)
-}
+generate prove_spec_total("cc_solve", cc_solve::program);

@@ -6,9 +6,11 @@
 //
 // Soundness is proved once here by structural induction on `(Body, Owes)`
 // against `spec_tys(ds)` / `spec_strs(ds)` / `spec_dflt(ds)`; each program
-// only computes the boolean check `auto_check_range` (staged per function or
-// chunk so large multi-function programs stay well under the kernel's
-// single-conversion fuel budget) and calls `auto_spec_total`.
+// can either invoke `generate prove_spec_total("<fn>", <fn>::program);` (which
+// stages the inferred `ranks` once as a literal list, partitions functions
+// adaptively into kernel-budgeted chunks, and emits `<fn>_pres_total`) or call
+// `auto_check_range_with` / `auto_spec_total_with` (or `auto_check_range` /
+// `auto_spec_total`) directly.
 import logic;
 import bool;
 import nat;
@@ -1351,7 +1353,7 @@ theorem list_nth_update_same<A>(xs: List<A>, f: A → A):
 {
     match xs {
         Nil => λ i h => false_elim({ omega(h) }),
-        Cons(x, xr) => λ i => match i {
+        Cons(_, xr) => λ i => match i {
             Zero => λ _ => refl,
             Succ(k) => λ h => list_nth_update_same<A>(xr, f, k, { omega(h) }),
         },
@@ -1363,7 +1365,7 @@ theorem list_nth_update_other<A>(xs: List<A>, f: A → A):
 {
     match xs {
         Nil => λ _ _ _ => refl,
-        Cons(x, xr) => λ i => match i {
+        Cons(_, xr) => λ i => match i {
             Zero => λ j => match j { Zero => λ ne => false_elim(ne(refl)), Succ(_) => λ _ => refl },
             Succ(i1) => λ j => match j {
                 Zero => λ _ => refl,
@@ -1376,7 +1378,7 @@ theorem list_nth_update_other<A>(xs: List<A>, f: A → A):
 theorem list_nth_append_l<A>(xs, ys: List<A>): (i: Nat) → i < xs.len() → (xs ++ ys).nth(i) = xs.nth(i) {
     match xs {
         Nil => λ i h => false_elim({ omega(h) }),
-        Cons(x, xr) => λ i => match i {
+        Cons(_, xr) => λ i => match i {
             Zero => λ _ => refl,
             Succ(k) => λ h => list_nth_append_l<A>(xr, ys, k, { omega(h) }),
         },
@@ -1628,7 +1630,7 @@ theorem vars_match_shapes_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds
         Nil => λ shs => match shs { Nil => λ _ => refl, Cons(_, _) => λ no => absurd(no) },
         Cons(v, vr) => λ shs => match shs {
             Nil => λ no => absurd(no),
-            Cons(s, sr) => λ h => (match hs: aenv_shape(ae, v) as λ o =>
+            Cons(s, sr) => match hs: aenv_shape(ae, v) as λ o =>
                 (match o { Some(sv) => sv.same(s) && vars_match_shapes(ae, vr, sr), None => False }) = True →
                 CodedAt(spec_tys(ds), Cons(Env::get(spec_tys(ds), e, v), vr.map(λ x => Env::get(spec_tys(ds), e, x))), Cons(s, sr)) {
                 None => λ no => absurd(no),
@@ -1639,7 +1641,7 @@ theorem vars_match_shapes_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds
                         Dyn::coded(spec_tys(ds), vr.map(λ x => Env::get(spec_tys(ds), e, x)), Shape::params(sr)),
                         hsame, vars_match_shapes_sound(ds, ae, e, orig, uo, ok, vr, sr, sc_r(h2)))
                 },
-            })(h),
+            },
         },
     }
 }
@@ -1649,7 +1651,7 @@ theorem tag_of_sound(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), tags: Lis
 {
     match tags {
         Nil => λ _ _ _ no => absurd(no),
-        Cons(p, rest) => λ ok av t h => (match hs: p.fst.same(av) as λ b =>
+        Cons(p, rest) => λ ok av t => match hs: p.fst.same(av) as λ b =>
             (match b { True => Some(p.snd), False => aenv_tag_of(rest, av) }) = Some(t) → TagHolds(ds, n, e, av, t) {
             True => λ h2 => {
                 have ea: (p.fst = av) = AVar::same_sound(p.fst, av, hs);
@@ -1657,7 +1659,7 @@ theorem tag_of_sound(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), tags: Lis
                 j(ea, λ a _ => TagHolds(ds, n, e, a, t), j(et, λ t0 _ => TagHolds(ds, n, e, p.fst, t0), ok.left))
             },
             False => λ h2 => tag_of_sound(ds, n, e, rest, ok.right, av, t, h2),
-        })(h),
+        },
     }
 }
 
@@ -1716,13 +1718,13 @@ theorem has_lt_zero_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), to
         Cons(f, rest) => λ fok x h => match f as λ f2 => FactHolds(ds, ae.n_locs, e, f2) → has_lt_zero(ae, Cons(f2, rest), x) = True →
             0 < sa_u64_nat(tys, x.get(tys, ae.n_locs, e)) {
             FLe(_, _) => λ _ h2 => has_lt_zero_sound(ds, ae, e, tok, rest, fok.right, x, h2),
-            FLt(a, b) => λ fh h2 => (match hb: aenv_resolve(ae, b).same(x) as λ bb =>
+            FLt(a, b) => λ fh => match hb: aenv_resolve(ae, b).same(x) as λ bb =>
                 (match bb {
                     True => match aenv_tag_of(ae.tags, aenv_resolve(ae, a)) { Some(t) => match t { TLit0 => True, _ => has_lt_zero(ae, rest, x) }, None => has_lt_zero(ae, rest, x) },
                     False => has_lt_zero(ae, rest, x),
                 }) = True → 0 < sa_u64_nat(tys, x.get(tys, ae.n_locs, e)) {
                 False => λ h3 => has_lt_zero_sound(ds, ae, e, tok, rest, fok.right, x, h3),
-                True => λ h3 => (match ha: aenv_tag_of(ae.tags, aenv_resolve(ae, a)) as λ o =>
+                True => match ha: aenv_tag_of(ae.tags, aenv_resolve(ae, a)) as λ o =>
                     (match o { Some(t) => match t { TLit0 => True, _ => has_lt_zero(ae, rest, x) }, None => has_lt_zero(ae, rest, x) }) = True →
                     0 < sa_u64_nat(tys, x.get(tys, ae.n_locs, e)) {
                     None => λ h4 => has_lt_zero_sound(ds, ae, e, tok, rest, fok.right, x, h4),
@@ -1746,8 +1748,8 @@ theorem has_lt_zero_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), to
                         TAdd1(_) => λ _ h5 => has_lt_zero_sound(ds, ae, e, tok, rest, fok.right, x, h5),
                         TSame(_) => λ _ h5 => has_lt_zero_sound(ds, ae, e, tok, rest, fok.right, x, h5),
                     })(ha, h4),
-                })(h3),
-            })(h2),
+                },
+            },
         }(fok.left, h),
     }
 }
@@ -1762,7 +1764,7 @@ theorem has_lt_resolved_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds))
         Cons(f, rest) => λ fok x y h => match f as λ f2 => FactHolds(ds, ae.n_locs, e, f2) → has_lt_resolved(ae, Cons(f2, rest), x, y) = True →
             sa_u64_nat(tys, x.get(tys, ae.n_locs, e)) < sa_u64_nat(tys, y.get(tys, ae.n_locs, e)) {
             FLe(_, _) => λ _ h2 => has_lt_resolved_sound(ds, ae, e, tok, rest, fok.right, x, y, h2),
-            FLt(a, b) => λ fh h2 => (match hab: (aenv_resolve(ae, a).same(x) && aenv_resolve(ae, b).same(y)) as λ bb =>
+            FLt(a, b) => λ fh => match hab: (aenv_resolve(ae, a).same(x) && aenv_resolve(ae, b).same(y)) as λ bb =>
                 (bb || has_lt_resolved(ae, rest, x, y)) = True →
                 sa_u64_nat(tys, x.get(tys, ae.n_locs, e)) < sa_u64_nat(tys, y.get(tys, ae.n_locs, e)) {
                 False => λ h3 => has_lt_resolved_sound(ds, ae, e, tok, rest, fok.right, x, y, h3),
@@ -1776,7 +1778,7 @@ theorem has_lt_resolved_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds))
                     j(sym(eag), λ dx _ => sa_u64_nat(tys, dx) < sa_u64_nat(tys, y.get(tys, ae.n_locs, e)),
                         j(sym(ebg), λ dy _ => sa_u64_nat(tys, a.get(tys, ae.n_locs, e)) < sa_u64_nat(tys, dy), fh.right.right))
                 },
-            })(h2),
+            },
         }(fok.left, h),
     }
 }
@@ -1799,7 +1801,7 @@ theorem has_lt_len_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), es:
         Cons(f, rest) => λ fok idx seq h => match f as λ f2 => FactHolds(ds, ae.n_locs, e, f2) → has_lt_len(ae, Cons(f2, rest), idx, seq) = True →
             sa_u64_nat(tys, idx.get(tys, ae.n_locs, e)) < Dyn::len(tys, strs, seq.get(tys, ae.n_locs, e)) {
             FLe(_, _) => λ _ h2 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h2),
-            FLt(a, b) => λ fh h2 => (match ha: aenv_resolve(ae, a).same(idx) as λ ba =>
+            FLt(a, b) => λ fh => match ha: aenv_resolve(ae, a).same(idx) as λ ba =>
                 (match ba {
                     True => match aenv_tag_of(ae.tags, aenv_resolve(ae, b)) {
                         Some(t) => match t { TLen(s) => aenv_resolve(ae, s).same(seq) || has_lt_len(ae, rest, idx, seq), _ => has_lt_len(ae, rest, idx, seq) },
@@ -1808,7 +1810,7 @@ theorem has_lt_len_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), es:
                     False => has_lt_len(ae, rest, idx, seq),
                 }) = True → sa_u64_nat(tys, idx.get(tys, ae.n_locs, e)) < Dyn::len(tys, strs, seq.get(tys, ae.n_locs, e)) {
                 False => λ h3 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h3),
-                True => λ h3 => (match hb: aenv_tag_of(ae.tags, aenv_resolve(ae, b)) as λ o =>
+                True => match hb: aenv_tag_of(ae.tags, aenv_resolve(ae, b)) as λ o =>
                     (match o {
                         Some(t) => match t { TLen(s) => aenv_resolve(ae, s).same(seq) || has_lt_len(ae, rest, idx, seq), _ => has_lt_len(ae, rest, idx, seq) },
                         None => has_lt_len(ae, rest, idx, seq),
@@ -1817,7 +1819,7 @@ theorem has_lt_len_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), es:
                     Some(t) => λ h4 => (match t as λ t2 => aenv_tag_of(ae.tags, aenv_resolve(ae, b)) = Some(t2) →
                         (match t2 { TLen(s) => aenv_resolve(ae, s).same(seq) || has_lt_len(ae, rest, idx, seq), _ => has_lt_len(ae, rest, idx, seq) }) = True →
                         sa_u64_nat(tys, idx.get(tys, ae.n_locs, e)) < Dyn::len(tys, strs, seq.get(tys, ae.n_locs, e)) {
-                        TLen(s) => λ hb2 h5 => (match hs: aenv_resolve(ae, s).same(seq) as λ bs =>
+                        TLen(s) => λ hb2 => match hs: aenv_resolve(ae, s).same(seq) as λ bs =>
                             (bs || has_lt_len(ae, rest, idx, seq)) = True →
                             sa_u64_nat(tys, idx.get(tys, ae.n_locs, e)) < Dyn::len(tys, strs, seq.get(tys, ae.n_locs, e)) {
                             False => λ h6 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h6),
@@ -1839,15 +1841,15 @@ theorem has_lt_len_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), es:
                                 j(sym(eag), λ dx _ => sa_u64_nat(tys, dx) < Dyn::len(tys, strs, seq.get(tys, ae.n_locs, e)),
                                     j(sym(esg), λ ds2 _ => sa_u64_nat(tys, a.get(tys, ae.n_locs, e)) < Dyn::len(tys, strs, ds2), hlt1))
                             },
-                        })(h5),
+                        },
                         TLit0 => λ _ h5 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h5),
                         TLit1 => λ _ h5 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h5),
                         TSub1(_) => λ _ h5 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h5),
                         TAdd1(_) => λ _ h5 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h5),
                         TSame(_) => λ _ h5 => has_lt_len_sound(ds, ae, e, es, tok, rest, fok.right, idx, seq, h5),
                     })(hb, h4),
-                })(h3),
-            })(h2),
+                },
+            },
         }(fok.left, h),
     }
 }
@@ -2002,16 +2004,16 @@ theorem aenv_var_rel(ae: AEnv, r: Var, rav: AVar, h: aenv_var(ae, r) = Some(rav)
 {
     match r as λ r2 => aenv_var(ae, r2) = Some(rav) →
         match r2 as λ _ => Type { Arg(i) => rav = AArg(i), Loc(j0) => (j0 < ae.n_locs) ∧ (rav = ALoc(ae.n_locs - 1 - j0)) } {
-        Arg(i) => λ h2 => match hb: Succ(i).leb(ae.arg_sh.len()) as λ b =>
+        Arg(i) => match hb: Succ(i).leb(ae.arg_sh.len()) as λ b =>
             (match b { True => Some(AArg(i)), False => None }) = Some(rav) → rav = AArg(i) {
             False => λ no => absurd(no),
             True => λ hs => sym(Option::some_inj(AArg(i), rav, hs)),
-        }(h2),
-        Loc(j0) => λ h2 => match hb: Succ(j0).leb(ae.n_locs) as λ b =>
+        },
+        Loc(j0) => match hb: Succ(j0).leb(ae.n_locs) as λ b =>
             (match b { True => Some(ALoc(ae.n_locs - 1 - j0)), False => None }) = Some(rav) → (j0 < ae.n_locs) ∧ (rav = ALoc(ae.n_locs - 1 - j0)) {
             False => λ no => absurd(no),
             True => λ hs => ⟨{ omega(hb) }, sym(Option::some_inj(ALoc(ae.n_locs - 1 - j0), rav, hs))⟩,
-        }(h2),
+        },
     }(h)
 }
 
@@ -2033,7 +2035,7 @@ theorem filter_tags_ok(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), r: Var,
                     True => λ no => absurd(no), False => λ _ => refl,
                 }(hb);
                 have htm: (tag_mentions(p.snd, rav) = False) = j(hpf, λ b _ => (b || tag_mentions(p.snd, rav)) = False, hb);
-                have hne: (rav ≠ p.fst) = λ e0 => avar_same_false_ne(p.fst, rav, hpf)(sym(e0));
+                have hne: (rav ≠ p.fst) = λ e0 => avar_same_false_ne(p.fst, rav, hpf, sym(e0));
                 have h1: TagHolds(ds, n, e, p.fst, p.snd) = ok.left;
                 have hp: (p.fst.get(tys, n, e2) = p.fst.get(tys, n, e)) = avar_get_set_other(tys, n, e, r, rav, f, hr, p.fst, h1.left, hne);
                 have th2: TagHolds(ds, n, e2, p.fst, p.snd) = ⟨h1.left, match p.snd as λ t2 =>
@@ -2056,19 +2058,19 @@ theorem filter_tags_ok(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), r: Var,
                     TLit0 => λ _ q => trans(hp, q),
                     TLit1 => λ _ q => trans(hp, q),
                     TLen(seq) => λ hm q => {
-                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, seq, q.left, λ e0 => avar_same_false_ne(seq, rav, hm)(sym(e0)));
+                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, seq, q.left, λ e0 => avar_same_false_ne(seq, rav, hm, sym(e0)));
                         ⟨q.left, trans(hp, trans(q.right, cong_fn(λ (z: Dyn(tys)) => Dyn(SWord(WBits(64)), BitVec::ofNat(Dyn::len(tys, strs, z))), sym(hsq))))⟩
                     },
                     TSub1(src) => λ hm q => {
-                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm)(sym(e0)));
+                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm, sym(e0)));
                         ⟨q.left, Exists(q.right.witness, ⟨trans(hsq, q.right.proof.left), trans(hp, q.right.proof.right)⟩)⟩
                     },
                     TAdd1(src) => λ hm q => {
-                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm)(sym(e0)));
+                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm, sym(e0)));
                         ⟨q.left, Exists(q.right.witness, ⟨trans(hsq, q.right.proof.left), trans(hp, q.right.proof.right)⟩)⟩
                     },
                     TSame(src) => λ hm q => {
-                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm)(sym(e0)));
+                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm, sym(e0)));
                         ⟨q.left, trans(hp, trans(q.right, sym(hsq)))⟩
                     },
                 }(htm, h1.right)⟩;
@@ -2095,16 +2097,16 @@ theorem filter_facts_ok(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), r: Var
                     FLt(a, b) => λ hm q => {
                         have ha0: (a.same(rav) = False) = match h0: a.same(rav) as λ bb => (bb || b.same(rav)) = False → bb = False { True => λ no => absurd(no), False => λ _ => refl }(hm);
                         have hb0: (b.same(rav) = False) = j(ha0, λ bb _ => (bb || b.same(rav)) = False, hm);
-                        have ha = avar_get_set_other(tys, n, e, r, rav, f, hr, a, q.left, λ e0 => avar_same_false_ne(a, rav, ha0)(sym(e0)));
-                        have hb1 = avar_get_set_other(tys, n, e, r, rav, f, hr, b, q.right.left, λ e0 => avar_same_false_ne(b, rav, hb0)(sym(e0)));
+                        have ha = avar_get_set_other(tys, n, e, r, rav, f, hr, a, q.left, λ e0 => avar_same_false_ne(a, rav, ha0, sym(e0)));
+                        have hb1 = avar_get_set_other(tys, n, e, r, rav, f, hr, b, q.right.left, λ e0 => avar_same_false_ne(b, rav, hb0, sym(e0)));
                         ⟨q.left, ⟨q.right.left, j(sym(ha), λ da _ => sa_u64_nat(tys, da) < sa_u64_nat(tys, b.get(tys, n, e2)),
                             j(sym(hb1), λ db _ => sa_u64_nat(tys, a.get(tys, n, e)) < sa_u64_nat(tys, db), q.right.right))⟩⟩
                     },
                     FLe(a, b) => λ hm q => {
                         have ha0: (a.same(rav) = False) = match h0: a.same(rav) as λ bb => (bb || b.same(rav)) = False → bb = False { True => λ no => absurd(no), False => λ _ => refl }(hm);
                         have hb0: (b.same(rav) = False) = j(ha0, λ bb _ => (bb || b.same(rav)) = False, hm);
-                        have ha = avar_get_set_other(tys, n, e, r, rav, f, hr, a, q.left, λ e0 => avar_same_false_ne(a, rav, ha0)(sym(e0)));
-                        have hb1 = avar_get_set_other(tys, n, e, r, rav, f, hr, b, q.right.left, λ e0 => avar_same_false_ne(b, rav, hb0)(sym(e0)));
+                        have ha = avar_get_set_other(tys, n, e, r, rav, f, hr, a, q.left, λ e0 => avar_same_false_ne(a, rav, ha0, sym(e0)));
+                        have hb1 = avar_get_set_other(tys, n, e, r, rav, f, hr, b, q.right.left, λ e0 => avar_same_false_ne(b, rav, hb0, sym(e0)));
                         ⟨q.left, ⟨q.right.left, j(sym(ha), λ da _ => sa_u64_nat(tys, da) <= sa_u64_nat(tys, b.get(tys, n, e2)),
                             j(sym(hb1), λ db _ => sa_u64_nat(tys, a.get(tys, n, e)) <= sa_u64_nat(tys, db), q.right.right))⟩⟩
                     },
@@ -2188,7 +2190,7 @@ theorem filter_same_tags_ok(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), r:
                     True => λ no => absurd(no), False => λ _ => refl,
                 }(hb);
                 have hsm: ((match p.snd { TSame(s) => s.same(rav), _ => False }) = False) = j(hpf, λ bb _ => (bb || (match p.snd { TSame(s) => s.same(rav), _ => False })) = False, hb);
-                have hne: (rav ≠ p.fst) = λ e0 => avar_same_false_ne(p.fst, rav, hpf)(sym(e0));
+                have hne: (rav ≠ p.fst) = λ e0 => avar_same_false_ne(p.fst, rav, hpf, sym(e0));
                 have h1: TagHolds(ds, n, e, p.fst, p.snd) = ok.left;
                 have hp: (p.fst.get(tys, n, e2) = p.fst.get(tys, n, e)) = avar_get_set_other(tys, n, e, r, rav, f, hr, p.fst, h1.left, hne);
                 have th2: TagHolds(ds, n, e2, p.fst, p.snd) = ⟨h1.left, match p.snd as λ t2 =>
@@ -2223,7 +2225,7 @@ theorem filter_same_tags_ok(ds: List<TypeDesc>, n: Nat, e: Env(spec_tys(ds)), r:
                         ⟨q.left, Exists(q.right.witness, ⟨trans(hsq, q.right.proof.left), trans(hp, q.right.proof.right)⟩)⟩
                     },
                     TSame(src) => λ hm q => {
-                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm)(sym(e0)));
+                        have hsq = avar_get_set_other(tys, n, e, r, rav, f, hr, src, q.left, λ e0 => avar_same_false_ne(src, rav, hm, sym(e0)));
                         ⟨q.left, trans(hp, trans(q.right, sym(hsq)))⟩
                     },
                 }(hsm, h1.right)⟩;
@@ -2287,7 +2289,7 @@ theorem step_write_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: 
             },
         }) = Some(ae2) → EnvOk(ds, ae2, e2, orig, uo) {
         None => λ no => absurd(no),
-        Some(sr) => λ hw0 => match hrv: aenv_var(ae, p.root) as λ orv =>
+        Some(sr) => match hrv: aenv_var(ae, p.root) as λ orv =>
             (match orv {
                 None => None,
                 Some(rav) => match p.steps {
@@ -2311,7 +2313,7 @@ theorem step_write_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: 
                         (match osv { Some(sv) => match sv.same(sr) { True => Some(aenv_kill_root(ae, rav)), False => None }, None => None }) = Some(ae2) →
                         EnvOk(ds, ae2, Env::set(tys, e, p.root, λ _ => Env::get(tys, e, v)), orig, uo) {
                         None => λ no => absurd(no),
-                        Some(sv) => λ h3 => match hsame: sv.same(sr) as λ b =>
+                        Some(sv) => match hsame: sv.same(sr) as λ b =>
                             (match b { True => Some(aenv_kill_root(ae, rav)), False => None }) = Some(ae2) →
                             EnvOk(ds, ae2, Env::set(tys, e, p.root, λ _ => Env::get(tys, e, v)), orig, uo) {
                             False => λ no => absurd(no),
@@ -2336,7 +2338,7 @@ theorem step_write_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: 
                                                 ⟨trans(cong_fn(λ (o: Option<Dyn(tys)>) => sa_u64_nat(tys, o.unwrap_or(Dyn::none(tys))), eq), o2.left),
                                                  trans(cong_fn(λ (o: Option<Dyn(tys)>) => Dyn::len(tys, strs, o.unwrap_or(Dyn::none(tys))), eq), o2.right)⟩
                                             }),
-                                        Loc(j0) => λ hp => j(sym(hp.right), λ rav0 _ => OrigOk(ds, orig, e.args, match rav0 { AArg(i0) => Cons(i0, ae.mut_args), ALoc(_) => ae.mut_args }), ok.orig_ok),
+                                        Loc(_) => λ hp => j(sym(hp.right), λ rav0 _ => OrigOk(ds, orig, e.args, match rav0 { AArg(i0) => Cons(i0, ae.mut_args), ALoc(_) => ae.mut_args }), ok.orig_ok),
                                     }(hrel);
                                 j(Option::some_inj(aenv_kill_root(ae, rav), ae2, h4), λ a0 _ => EnvOk(ds, a0, Env::set(tys, e, p.root, fnil), orig, uo),
                                     EnvOk(hcod.left, hcod.right, ok.n_eq, hsmn,
@@ -2345,14 +2347,14 @@ theorem step_write_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: 
                                         λ hu => filter_facts_ok(ds, ae.n_locs, e, p.root, rav, fnil, hrel, ae.ofacts, ok.of_ok(hu)),
                                         horig))
                             },
-                        }(h3),
+                        },
                     }(h2),
-                    Cons(st, more) => λ h2 hsmn => match more as λ mr =>
+                    Cons(st, more) => match more as λ mr =>
                         (match mr { Cons(_, _) => None, Nil => match st { SElem(_) => match sr { SNamed(_) => Some(aenv_elem_write(ae, rav)), SWord(_) => None }, _ => None } }) = Some(ae2) →
                         EnvSmall(tys, strs, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), Cons(st, mr), λ _ => Env::get(tys, e, v), d))) →
                         EnvOk(ds, ae2, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), Cons(st, mr), λ _ => Env::get(tys, e, v), d)), orig, uo) {
                         Cons(_, _) => λ no _ => absurd(no),
-                        Nil => λ h3 hsmn2 => match st as λ st2 =>
+                        Nil => match st as λ st2 =>
                             (match st2 { SElem(_) => match sr { SNamed(_) => Some(aenv_elem_write(ae, rav)), SWord(_) => None }, _ => None }) = Some(ae2) →
                             EnvSmall(tys, strs, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), [st2], λ _ => Env::get(tys, e, v), d))) →
                             EnvOk(ds, ae2, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), [st2], λ _ => Env::get(tys, e, v), d)), orig, uo) {
@@ -2404,11 +2406,11 @@ theorem step_write_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: 
                             SWindow(_, _) => λ no _ => absurd(no),
                             SKey(_, _) => λ no _ => absurd(no),
                             SVariant(_) => λ no _ => absurd(no),
-                        }(h3, hsmn2),
-                    }(h2, hsmn),
+                        },
+                    },
                 }(hw1, hsm2)
             },
-        }(hw0),
+        },
     }(hw)
 }
 
@@ -2458,7 +2460,7 @@ theorem step_read_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: L
                         },
                     },
                 }) = Some(ae2) → EnvOk(ds, ae2, Env::push(tys, e, Place(p.root, stps).val(tys, strs, e)), orig, uo) {
-                Nil => λ h1 => match hrv: aenv_var(ae, p.root) as λ orv =>
+                Nil => match hrv: aenv_var(ae, p.root) as λ orv =>
                     (orv.map(λ av => aenv_push(ae, sr, Some(TSame(aenv_resolve(ae, av)))))) = Some(ae2) →
                     EnvOk(ds, ae2, Env::push(tys, e, Env::get(tys, e, p.root)), orig, uo) {
                     None => λ no => absurd(no),
@@ -2480,8 +2482,8 @@ theorem step_read_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: L
                             λ a0 _ => EnvOk(ds, a0, Env::push(tys, e, Env::get(tys, e, p.root)), orig, uo),
                             aenv_push_ok(ds, ae, e, orig, uo, ok, Env::get(tys, e, p.root), sr, Some(TSame(rav)), hrc, sm_get(tys, strs, e, ok.small, p.root), htag))
                     },
-                }(h1),
-                Cons(st, more) => λ h1 => match more as λ mr =>
+                },
+                Cons(st, more) => match more as λ mr =>
                     (match mr {
                         Cons(_, _) => None,
                         Nil => match st {
@@ -2493,7 +2495,7 @@ theorem step_read_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: L
                         },
                     }) = Some(ae2) → EnvOk(ds, ae2, Env::push(tys, e, Place(p.root, Cons(st, mr)).val(tys, strs, e)), orig, uo) {
                     Cons(_, _) => λ no => absurd(no),
-                    Nil => λ h2 => match st as λ st2 =>
+                    Nil => match st as λ st2 =>
                         (match st2 {
                             SElem(_) => match sr {
                                 SNamed(k) => match spec_desc(ds, k) { DList(el) => match el { SWord(w) => Some(aenv_push(ae, SWord(w), None)), SNamed(_) => None }, _ => None },
@@ -2508,7 +2510,7 @@ theorem step_read_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: L
                                 SWord(_) => None,
                             }) = Some(ae2) → EnvOk(ds, ae2, Env::push(tys, e, Dyn::at(tys, strs, OnSeq(SeqOne(at.ix(Env::ixs(tys, e)))), Env::get(tys, e, p.root))), orig, uo) {
                             SWord(_) => λ _ no => absurd(no),
-                            SNamed(k) => λ hrc2 h4 => match hdesc: spec_desc(ds, k) as λ d0 =>
+                            SNamed(k) => λ hrc2 => match hdesc: spec_desc(ds, k) as λ d0 =>
                                 (match d0 { DList(el) => match el { SWord(w) => Some(aenv_push(ae, SWord(w), None)), SNamed(_) => None }, _ => None }) = Some(ae2) →
                                 EnvOk(ds, ae2, Env::push(tys, e, Dyn::at(tys, strs, OnSeq(SeqOne(at.ix(Env::ixs(tys, e)))), Env::get(tys, e, p.root))), orig, uo) {
                                 DList(el) => match el as λ el2 => spec_desc(ds, k) = DList(el2) →
@@ -2530,14 +2532,14 @@ theorem step_read_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), orig: L
                                 }(hdesc),
                                 DRecord(_, _) => λ no => absurd(no),
                                 DOpaque(_) => λ no => absurd(no),
-                            }(h4),
+                            },
                         }(hrc, h3),
                         SField(_) => λ no => absurd(no),
                         SWindow(_, _) => λ no => absurd(no),
                         SKey(_, _) => λ no => absurd(no),
                         SVariant(_) => λ no => absurd(no),
-                    }(h2),
-                }(h1),
+                    },
+                },
             }(hr0)
         },
     }(hr)
@@ -2549,7 +2551,7 @@ theorem dyn_words_code(tys: Nat → Type, x, y: Dyn(tys), w: Width, op: Prim, hx
     match x {
         Dyn(c, v) => (match c as λ c2 => (v2: El(tys, c2)) → c2 = SWord(w) →
             (Dyn::words<Dyn(tys)>(tys, Dyn(c2, v2), y, λ wd a b => Dyn(SWord(wd), Width::op(wd, op, a, b)))).code = SWord(w) {
-            SWord(w0) => λ _ ew => ew,
+            SWord(_) => λ _ ew => ew,
             SNamed(_) => λ _ no => absurd(no),
         })(v, hx),
     }
@@ -2650,7 +2652,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                         },
                     }) = Some(ae2) → EnvOk(ds, ae2, Env::push(tys, e, res), orig, uo) {
                     SNamed(_) => λ _ no => absurd(no),
-                    SWord(wd) => λ hsa2 h2 => match hsb: aenv_shape(ae, b) as λ osb =>
+                    SWord(wd) => λ hsa2 => match hsb: aenv_shape(ae, b) as λ osb =>
                         (match osb {
                             None => None,
                             Some(sb) => match sb.same(SWord(wd)) {
@@ -2682,7 +2684,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                             },
                         }) = Some(ae2) → EnvOk(ds, ae2, Env::push(tys, e, res), orig, uo) {
                         None => λ no => absurd(no),
-                        Some(sb) => λ h3 => match hsame: sb.same(SWord(wd)) as λ bb =>
+                        Some(sb) => match hsame: sb.same(SWord(wd)) as λ bb =>
                             (match bb {
                                 False => None,
                                 True => Some(aenv_push(ae, SWord(wd), match wd {
@@ -2963,8 +2965,8 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                                 j(Option::some_inj(aenv_push(ae, SWord(wd), tg_of), ae2, h4), λ a0 _ => EnvOk(ds, a0, e2, orig, uo),
                                     aenv_push_ok(ds, ae, e, orig, uo, ok, res, SWord(wd), tg_of, hrc, hsm, htg))
                             },
-                        }(h3),
-                    }(h2),
+                        },
+                    },
                 }(hsa, h1),
             }(h)
         },
@@ -3026,7 +3028,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
         Take(p) => λ h => step_read_ok(ds, ae, e, orig, uo, ok, p, ae2, h),
         Write(p, v) => λ h => step_write_ok(ds, ae, e, orig, uo, ok, p, v, ae2, h),
         Back(p, v) => λ h => step_write_ok(ds, ae, e, orig, uo, ok, p, v, ae2, h),
-        Len(p, wd) => λ h => match p.steps as λ stps =>
+        Len(p, wd) => match p.steps as λ stps =>
             (match stps {
                 Nil => Some(aenv_push(ae, SWord(wd), match wd { WBits(k) => match k.same(64) { True => aenv_var(ae, p.root).map(λ av => TLen(aenv_resolve(ae, av))), False => None }, WNat => None })),
                 Cons(_, _) => None,
@@ -3069,12 +3071,12 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                 j(Option::some_inj(aenv_push(ae, SWord(wd), tg), ae2, h1), λ a0 _ => EnvOk(ds, a0, e2, orig, uo),
                     aenv_push_ok(ds, ae, e, orig, uo, ok, d, SWord(wd), tg, refl, sc_zero_small(), htg))
             },
-        }(h),
+        },
         Cast(v, wd) => λ h =>
             j(Option::some_inj(aenv_push(ae, SWord(wd), None), ae2, h), λ a0 _ => EnvOk(ds, a0, Env::push(tys, e, Dyn::cast(tys, wd, Env::get(tys, e, v))), orig, uo),
                 aenv_push_ok(ds, ae, e, orig, uo, ok, Dyn::cast(tys, wd, Env::get(tys, e, v)), SWord(wd), None, refl, sc_zero_small(), trivial)),
         Fresh(_, _, _) => λ no => absurd(no),
-        Call(g, args, n) => λ h => match hg: Succ(g).leb(fs.len()) as λ bg =>
+        Call(g, args, n) => match hg: Succ(g).leb(fs.len()) as λ bg =>
             (match bg {
                 False => None,
                 True => {
@@ -3107,7 +3109,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                     },
                 }(h1)
             },
-        }(h),
+        },
         Death(_) => λ h => j(Option::some_inj(ae, ae2, h), λ a0 _ => EnvOk(ds, a0, e, orig, uo), ok),
         Sys(_) => λ no => absurd(no),
     }(hs)
@@ -3136,7 +3138,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
             },
         }) = Some(fc) → FactHolds(ds, ae.n_locs, e, fc) {
         None => λ no => absurd(no),
-        Some(sl) => λ h1 => match hsr: aenv_shape(ae, t.rhs()) as λ osr =>
+        Some(sl) => match hsr: aenv_shape(ae, t.rhs()) as λ osr =>
             (match osr {
                 None => None,
                 Some(sr) => match shape_is_u64(sl) && shape_is_u64(sr) {
@@ -3147,7 +3149,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                 },
             }) = Some(fc) → FactHolds(ds, ae.n_locs, e, fc) {
             None => λ no => absurd(no),
-            Some(sr) => λ h2 => match hu: (shape_is_u64(sl) && shape_is_u64(sr)) as λ bu =>
+            Some(sr) => match hu: (shape_is_u64(sl) && shape_is_u64(sr)) as λ bu =>
                 (match bu {
                     False => None,
                     True => aenv_var(ae, t.lhs()).and_then(λ al => aenv_var(ae, t.rhs()).and_then(λ ar =>
@@ -3166,7 +3168,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                 TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None }))) = Some(fc) →
                         FactHolds(ds, ae.n_locs, e, fc) {
                         None => λ no => absurd(no),
-                        Some(al) => λ h4 => match hvr: aenv_var(ae, t.rhs()) as λ ovr =>
+                        Some(al) => match hvr: aenv_var(ae, t.rhs()) as λ ovr =>
                             (ovr.and_then(λ ar =>
                                 match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
                                     TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None })) = Some(fc) →
@@ -3190,7 +3192,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                                     TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None }) = Some(fc) →
                                                 FactHolds(ds, ae.n_locs, e, fc) {
                                                 TEq(_, _) => λ _ no => absurd(no),
-                                                TLt(_, _) => λ hbit heq => match br as λ bb =>
+                                                TLt(_, _) => match br as λ bb =>
                                                     (decide_bit<xl.unsigned_lt(xr)>() = bb) →
                                                     (Some(match bb { True => FLt(al, ar), False => FLe(ar, al) }) = Some(fc)) →
                                                     FactHolds(ds, ae.n_locs, e, fc) {
@@ -3207,8 +3209,8 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                                             ⟨hsr_v.left, ⟨hsl_v.left, j(sym(hy), λ n1 _ => n1 <= sa_u64_nat(tys, al.get(tys, ae.n_locs, e)),
                                                                 j(sym(hx), λ n2 _ => xr.toNat() <= n2, hle))⟩⟩)
                                                     },
-                                                }(hbit, heq),
-                                                TLe(_, _) => λ hbit heq => match br as λ bb =>
+                                                },
+                                                TLe(_, _) => match br as λ bb =>
                                                     (decide_bit<xl.unsigned_le(xr)>() = bb) →
                                                     (Some(match bb { True => FLe(al, ar), False => FLt(ar, al) }) = Some(fc)) →
                                                     FactHolds(ds, ae.n_locs, e, fc) {
@@ -3225,16 +3227,16 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                                             ⟨hsr_v.left, ⟨hsl_v.left, j(sym(hy), λ n1 _ => n1 < sa_u64_nat(tys, al.get(tys, ae.n_locs, e)),
                                                                 j(sym(hx), λ n2 _ => xr.toNat() < n2, hlt))⟩⟩)
                                                     },
-                                                }(hbit, heq),
+                                                },
                                             }(hbr, h5)
                                         }, Env::get(tys, e, t.rhs()), j(sym(hcr), λ c _ => c.same(SWord(WBits(64))) = True, refl), hsr_v.right, hbl),
                                     Env::get(tys, e, t.lhs()), j(sym(hcl), λ c _ => c.same(SWord(WBits(64))) = True, refl), hsl_v.right, hb)
                             },
-                        }(h4),
+                        },
                     }(h3)
                 },
-            }(h2),
-        }(h1),
+            },
+        },
     }(hfc)
 }
 
@@ -3246,7 +3248,7 @@ theorem aenv_add_ofact_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)), or
     match of as λ o => (uo = True → match o as λ _ => Type { None => True, Some(f) => FactHolds(ds, ae.n_locs, e, f) }) →
         EnvOk(ds, aenv_add_ofact(ae, o), e, orig, uo) {
         None => λ _ => ok,
-        Some(f) => λ h => EnvOk(ok.arg_coded, ok.loc_coded, ok.n_eq, ok.small, ok.tags_ok, ok.wf_ok, λ hu => ⟨h(hu), ok.of_ok(hu)⟩, ok.orig_ok),
+        Some(_) => λ h => EnvOk(ok.arg_coded, ok.loc_coded, ok.n_eq, ok.small, ok.tags_ok, ok.wf_ok, λ hu => ⟨h(hu), ok.of_ok(hu)⟩, ok.orig_ok),
     }(hf)
 }
 
@@ -3258,7 +3260,7 @@ theorem aenv_add_both_facts_ok(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)
     match of as λ o => (match o as λ _ => Type { None => True, Some(f) => FactHolds(ds, ae.n_locs, e, f) }) →
         EnvOk(ds, aenv_add_both_facts(ae, o), e, orig, uo) {
         None => λ _ => ok,
-        Some(f) => λ h => EnvOk(ok.arg_coded, ok.loc_coded, ok.n_eq, ok.small, ok.tags_ok, ⟨h, ok.wf_ok⟩, λ hu => ⟨h, ok.of_ok(hu)⟩, ok.orig_ok),
+        Some(_) => λ h => EnvOk(ok.arg_coded, ok.loc_coded, ok.n_eq, ok.small, ok.tags_ok, ⟨h, ok.wf_ok⟩, λ hu => ⟨h, ok.of_ok(hu)⟩, ok.orig_ok),
     }(hf)
 }
 
@@ -3274,22 +3276,22 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
             j(sym(hnth), λ o _ => (o.map(λ x => Env::get(tys, e, x))).unwrap_or(Dyn::none(tys)) = Env::get(tys, e, v), refl));
     match my_rk as λ rk => check_jump_dec(ae, rk, args) = True → rk.val(tys, strs, avs) < rk.val(tys, strs, orig) {
         RConst(_) => λ no => absurd(no),
-        RDown(t, fi) => λ h1 => match hmut: nat_in(ae.mut_args, fi) as λ bm =>
+        RDown(t, fi) => match hmut: nat_in(ae.mut_args, fi) as λ bm =>
             (match bm { True => False, False => match args.nth(fi) { None => False, Some(fv) => match aenv_var(ae, fv) { None => False, Some(fav) =>
                 match aenv_tag_of(ae.tags, aenv_resolve(ae, fav)) { Some(tg) => match tg { TSub1(src) => aenv_resolve(ae, src).same(AArg(fi)) && has_lt_zero(ae, ae.wfacts, AArg(fi)), _ => False }, None => False } } } }) = True →
             t * sa_base() + 1 + sa_arg_u64(tys, avs, fi) < t * sa_base() + 1 + sa_arg_u64(tys, orig, fi) {
             True => λ no => absurd(no),
-            False => λ h2 => match hnf: args.nth(fi) as λ onf =>
+            False => match hnf: args.nth(fi) as λ onf =>
                 (match onf { None => False, Some(fv) => match aenv_var(ae, fv) { None => False, Some(fav) =>
                     match aenv_tag_of(ae.tags, aenv_resolve(ae, fav)) { Some(tg) => match tg { TSub1(src) => aenv_resolve(ae, src).same(AArg(fi)) && has_lt_zero(ae, ae.wfacts, AArg(fi)), _ => False }, None => False } } }) = True →
                 t * sa_base() + 1 + sa_arg_u64(tys, avs, fi) < t * sa_base() + 1 + sa_arg_u64(tys, orig, fi) {
                 None => λ no => absurd(no),
-                Some(fv) => λ h3 => match hvf: aenv_var(ae, fv) as λ ovf =>
+                Some(fv) => match hvf: aenv_var(ae, fv) as λ ovf =>
                     (match ovf { None => False, Some(fav) =>
                         match aenv_tag_of(ae.tags, aenv_resolve(ae, fav)) { Some(tg) => match tg { TSub1(src) => aenv_resolve(ae, src).same(AArg(fi)) && has_lt_zero(ae, ae.wfacts, AArg(fi)), _ => False }, None => False } }) = True →
                     t * sa_base() + 1 + sa_arg_u64(tys, avs, fi) < t * sa_base() + 1 + sa_arg_u64(tys, orig, fi) {
                     None => λ no => absurd(no),
-                    Some(fav) => λ h4 => match htg: aenv_tag_of(ae.tags, aenv_resolve(ae, fav)) as λ otg =>
+                    Some(fav) => match htg: aenv_tag_of(ae.tags, aenv_resolve(ae, fav)) as λ otg =>
                         (match otg { Some(tg) => match tg { TSub1(src) => aenv_resolve(ae, src).same(AArg(fi)) && has_lt_zero(ae, ae.wfacts, AArg(fi)), _ => False }, None => False }) = True →
                         t * sa_base() + 1 + sa_arg_u64(tys, avs, fi) < t * sa_base() + 1 + sa_arg_u64(tys, orig, fi) {
                         None => λ no => absurd(no),
@@ -3316,11 +3318,11 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                             },
                             TLit0 => λ _ no => absurd(no), TLit1 => λ _ no => absurd(no), TLen(_) => λ _ no => absurd(no), TAdd1(_) => λ _ no => absurd(no), TSame(_) => λ _ no => absurd(no),
                         }(htg, h5),
-                    }(h4),
-                }(h3),
-            }(h2),
-        }(h1),
-        RUp(t, ii, li) => λ h1 => match hmut: (nat_in(ae.mut_args, ii) || nat_in(ae.mut_args, li)) as λ bm =>
+                    },
+                },
+            },
+        },
+        RUp(t, ii, li) => match hmut: (nat_in(ae.mut_args, ii) || nat_in(ae.mut_args, li)) as λ bm =>
             (match bm { True => False, False => match args.nth(ii) { None => False, Some(iv) => match args.nth(li) { None => False, Some(lv) =>
                 match aenv_var(ae, iv) { None => False, Some(iav) => match aenv_var(ae, lv) { None => False, Some(lav) =>
                     aenv_resolve(ae, lav).same(AArg(li)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
@@ -3337,20 +3339,20 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                 Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_resolved(ae, ae.wfacts, AArg(ii), AArg(li)), _ => False }, None => False } } } } }) = True →
                     t * sa_base() + 1 + (sa_arg_u64(tys, avs, li) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_u64(tys, orig, li) - sa_arg_u64(tys, orig, ii)) {
                     None => λ no => absurd(no),
-                    Some(iv) => λ h3 => match hnl: args.nth(li) as λ onl =>
+                    Some(iv) => match hnl: args.nth(li) as λ onl =>
                         (match onl { None => False, Some(lv) =>
                             match aenv_var(ae, iv) { None => False, Some(iav) => match aenv_var(ae, lv) { None => False, Some(lav) =>
                                 aenv_resolve(ae, lav).same(AArg(li)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                     Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_resolved(ae, ae.wfacts, AArg(ii), AArg(li)), _ => False }, None => False } } } }) = True →
                         t * sa_base() + 1 + (sa_arg_u64(tys, avs, li) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_u64(tys, orig, li) - sa_arg_u64(tys, orig, ii)) {
                         None => λ no => absurd(no),
-                        Some(lv) => λ h4 => match hvi: aenv_var(ae, iv) as λ ovi =>
+                        Some(lv) => match hvi: aenv_var(ae, iv) as λ ovi =>
                             (match ovi { None => False, Some(iav) => match aenv_var(ae, lv) { None => False, Some(lav) =>
                                 aenv_resolve(ae, lav).same(AArg(li)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                     Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_resolved(ae, ae.wfacts, AArg(ii), AArg(li)), _ => False }, None => False } } }) = True →
                             t * sa_base() + 1 + (sa_arg_u64(tys, avs, li) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_u64(tys, orig, li) - sa_arg_u64(tys, orig, ii)) {
                             None => λ no => absurd(no),
-                            Some(iav) => λ h5 => match hvl: aenv_var(ae, lv) as λ ovl =>
+                            Some(iav) => match hvl: aenv_var(ae, lv) as λ ovl =>
                                 (match ovl { None => False, Some(lav) =>
                                     aenv_resolve(ae, lav).same(AArg(li)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                         Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_resolved(ae, ae.wfacts, AArg(ii), AArg(li)), _ => False }, None => False } }) = True →
@@ -3392,13 +3394,13 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                         TLit0 => λ _ no => absurd(no), TLit1 => λ _ no => absurd(no), TLen(_) => λ _ no => absurd(no), TSub1(_) => λ _ no => absurd(no), TSame(_) => λ _ no => absurd(no),
                                     }(htg, h7),
                                 }(sc_r(h6)),
-                            }(h5),
-                        }(h4),
-                    }(h3),
+                            },
+                        },
+                    },
                 }(h2)
             },
-        }(h1),
-        RUpLen(t, ii, si) => λ h1 => match hmut: (nat_in(ae.mut_args, ii) || nat_in(ae.mut_args, si)) as λ bm =>
+        },
+        RUpLen(t, ii, si) => match hmut: (nat_in(ae.mut_args, ii) || nat_in(ae.mut_args, si)) as λ bm =>
             (match bm { True => False, False => match args.nth(ii) { None => False, Some(iv) => match args.nth(si) { None => False, Some(sv) =>
                 match aenv_var(ae, iv) { None => False, Some(iav) => match aenv_var(ae, sv) { None => False, Some(sav) =>
                     aenv_resolve(ae, sav).same(AArg(si)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
@@ -3415,20 +3417,20 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                 Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_len(ae, ae.wfacts, AArg(ii), AArg(si)), _ => False }, None => False } } } } }) = True →
                     t * sa_base() + 1 + (sa_arg_len(tys, strs, avs, si) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_len(tys, strs, orig, si) - sa_arg_u64(tys, orig, ii)) {
                     None => λ no => absurd(no),
-                    Some(iv) => λ h3 => match hns: args.nth(si) as λ ons =>
+                    Some(iv) => match hns: args.nth(si) as λ ons =>
                         (match ons { None => False, Some(sv) =>
                             match aenv_var(ae, iv) { None => False, Some(iav) => match aenv_var(ae, sv) { None => False, Some(sav) =>
                                 aenv_resolve(ae, sav).same(AArg(si)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                     Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_len(ae, ae.wfacts, AArg(ii), AArg(si)), _ => False }, None => False } } } }) = True →
                         t * sa_base() + 1 + (sa_arg_len(tys, strs, avs, si) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_len(tys, strs, orig, si) - sa_arg_u64(tys, orig, ii)) {
                         None => λ no => absurd(no),
-                        Some(sv) => λ h4 => match hvi: aenv_var(ae, iv) as λ ovi =>
+                        Some(sv) => match hvi: aenv_var(ae, iv) as λ ovi =>
                             (match ovi { None => False, Some(iav) => match aenv_var(ae, sv) { None => False, Some(sav) =>
                                 aenv_resolve(ae, sav).same(AArg(si)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                     Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_len(ae, ae.wfacts, AArg(ii), AArg(si)), _ => False }, None => False } } }) = True →
                             t * sa_base() + 1 + (sa_arg_len(tys, strs, avs, si) - sa_arg_u64(tys, avs, ii)) < t * sa_base() + 1 + (sa_arg_len(tys, strs, orig, si) - sa_arg_u64(tys, orig, ii)) {
                             None => λ no => absurd(no),
-                            Some(iav) => λ h5 => match hvs: aenv_var(ae, sv) as λ ovs =>
+                            Some(iav) => match hvs: aenv_var(ae, sv) as λ ovs =>
                                 (match ovs { None => False, Some(sav) =>
                                     aenv_resolve(ae, sav).same(AArg(si)) && match aenv_tag_of(ae.tags, aenv_resolve(ae, iav)) {
                                         Some(tg) => match tg { TAdd1(src) => aenv_resolve(ae, src).same(AArg(ii)) && has_lt_len(ae, ae.wfacts, AArg(ii), AArg(si)), _ => False }, None => False } }) = True →
@@ -3470,12 +3472,12 @@ theorem check_jump_dec_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                         TLit0 => λ _ no => absurd(no), TLit1 => λ _ no => absurd(no), TLen(_) => λ _ no => absurd(no), TSub1(_) => λ _ no => absurd(no), TSame(_) => λ _ no => absurd(no),
                                     }(htg, h7),
                                 }(sc_r(h6)),
-                            }(h5),
-                        }(h4),
-                    }(h3),
+                            },
+                        },
+                    },
                 }(h2)
             },
-        }(h1),
+        },
     }(h)
 }
 
@@ -3496,18 +3498,18 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
     match r as λ r2 => check_residual(fs, ranks, me, my_rk, ae, ct, r2) = True →
         r2.Holds(tys, Ctx(strs, w, me, Pr, need, orig), e) {
         RApart(_, _, _, _) => λ no => absurd(no),
-        RLen(p, wd) => λ h => match p.steps as λ stps =>
+        RLen(p, wd) => match p.steps as λ stps =>
             (match stps { Nil => match wd { WNat => True, WBits(k) => k.same(64) }, Cons(_, _) => False }) = True →
             Width::Holds(wd, Dyn::len(tys, strs, Place(p.root, stps).val(tys, strs, e))) {
             Cons(_, _) => λ no => absurd(no),
-            Nil => λ h1 => match wd as λ wd2 => (match wd2 { WNat => True, WBits(k) => k.same(64) }) = True →
+            Nil => match wd as λ wd2 => (match wd2 { WNat => True, WBits(k) => k.same(64) }) = True →
                 Width::Holds(wd2, Dyn::len(tys, strs, Env::get(tys, e, p.root))) {
                 WNat => λ _ => trivial,
                 WBits(k) => λ hk => j(sym(k.same_sound(64, hk)), λ m _ => Dyn::len(tys, strs, Env::get(tys, e, p.root)) < Nat::pow(2, m),
                     sm_get(tys, strs, e, ok.small, p.root)),
-            }(h1),
-        }(h),
-        RAccess(p) => λ h => match p.steps as λ stps =>
+            },
+        },
+        RAccess(p) => match p.steps as λ stps =>
             (match stps {
                 Nil => True,
                 Cons(st, more) => match more {
@@ -3526,7 +3528,7 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
             }) = True →
             match Steps::last(stps) as λ _ => Type { Some(a) => Dyn::pre(tys, strs, a.sel(Env::ixs(tys, e)), Place(p.root, Steps::init(stps)).val(tys, strs, e)), None => True } {
             Nil => λ _ => trivial,
-            Cons(st, more) => λ h1 => match more as λ mr =>
+            Cons(st, more) => match more as λ mr =>
                 (match mr {
                     Cons(_, _) => False,
                     Nil => match st {
@@ -3542,7 +3544,7 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
                 }) = True →
                 match Steps::last(Cons(st, mr)) as λ _ => Type { Some(a) => Dyn::pre(tys, strs, a.sel(Env::ixs(tys, e)), Place(p.root, Steps::init(Cons(st, mr))).val(tys, strs, e)), None => True } {
                 Cons(_, _) => λ no => absurd(no),
-                Nil => λ h2 => match st as λ st2 =>
+                Nil => match st as λ st2 =>
                     (match st2 {
                         SElem(at) => match aenv_var(ae, p.root) {
                             None => False,
@@ -3553,7 +3555,7 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
                         },
                         _ => False,
                     }) = True → Dyn::pre(tys, strs, st2.sel(Env::ixs(tys, e)), Env::get(tys, e, p.root)) {
-                    SElem(at) => λ h3 => match hrv: aenv_var(ae, p.root) as λ orv =>
+                    SElem(at) => match hrv: aenv_var(ae, p.root) as λ orv =>
                         (match orv {
                             None => False,
                             Some(rav) => match aenv_atom_var(ae, at) {
@@ -3562,13 +3564,13 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
                             },
                         }) = True → Dyn::pre(tys, strs, OnSeq(SeqOne(at.ix(Env::ixs(tys, e)))), Env::get(tys, e, p.root)) {
                         None => λ no => absurd(no),
-                        Some(rav) => λ h4 => match hiv: aenv_atom_var(ae, at) as λ oiv =>
+                        Some(rav) => match hiv: aenv_atom_var(ae, at) as λ oiv =>
                             (match oiv {
                                 None => False,
                                 Some(iav) => match aenv_ashape(ae, iav) { Some(sh) => shape_is_u64(sh) && has_lt_len(ae, ae.ofacts, aenv_resolve(ae, iav), aenv_resolve(ae, rav)), None => False },
                             }) = True → Dyn::pre(tys, strs, OnSeq(SeqOne(at.ix(Env::ixs(tys, e)))), Env::get(tys, e, p.root)) {
                             None => λ no => absurd(no),
-                            Some(iav) => λ h5 => match hsh: aenv_ashape(ae, iav) as λ osh =>
+                            Some(iav) => match hsh: aenv_ashape(ae, iav) as λ osh =>
                                 (match osh { Some(sh) => shape_is_u64(sh) && has_lt_len(ae, ae.ofacts, aenv_resolve(ae, iav), aenv_resolve(ae, rav)), None => False }) = True →
                                 Dyn::pre(tys, strs, OnSeq(SeqOne(at.ix(Env::ixs(tys, e)))), Env::get(tys, e, p.root)) {
                                 None => λ no => absurd(no),
@@ -3588,24 +3590,24 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
                                     spec_access_of_lt(ds, at.ix(Env::ixs(tys, e)), Env::get(tys, e, p.root),
                                         j(sym(hix), λ m _ => m < Dyn::len(tys, strs, Env::get(tys, e, p.root)), hlt2))
                                 },
-                            }(h5),
-                        }(h4),
-                    }(h3),
+                            },
+                        },
+                    },
                     SField(_) => λ no => absurd(no), SWindow(_, _) => λ no => absurd(no), SKey(_, _) => λ no => absurd(no), SVariant(_) => λ no => absurd(no),
-                }(h2),
-            }(h1),
-        }(h),
-        RFits(p, v) => λ h => match p.steps as λ stps =>
+                },
+            },
+        },
+        RFits(p, v) => match p.steps as λ stps =>
             (match stps {
                 Nil => match aenv_shape(ae, p.root) { Some(sp) => match aenv_shape(ae, v) { Some(sv) => match sp { SWord(_) => sv.same(sp), SNamed(_) => False }, None => False }, None => False },
                 Cons(_, _) => False,
             }) = True → Dyn::Fits(tys, strs, Place(p.root, stps).val(tys, strs, e), Env::get(tys, e, v)) {
             Cons(_, _) => λ no => absurd(no),
-            Nil => λ h1 => match hsp: aenv_shape(ae, p.root) as λ osp =>
+            Nil => match hsp: aenv_shape(ae, p.root) as λ osp =>
                 (match osp { Some(sp) => match aenv_shape(ae, v) { Some(sv) => match sp { SWord(_) => sv.same(sp), SNamed(_) => False }, None => False }, None => False }) = True →
                 Dyn::Fits(tys, strs, Env::get(tys, e, p.root), Env::get(tys, e, v)) {
                 None => λ no => absurd(no),
-                Some(sp) => λ h2 => match hsv: aenv_shape(ae, v) as λ osv =>
+                Some(sp) => match hsv: aenv_shape(ae, v) as λ osv =>
                     (match osv { Some(sv) => match sp { SWord(_) => sv.same(sp), SNamed(_) => False }, None => False }) = True →
                     Dyn::Fits(tys, strs, Env::get(tys, e, p.root), Env::get(tys, e, v)) {
                     None => λ no => absurd(no),
@@ -3625,9 +3627,9 @@ theorem check_residual_sound(ds: List<TypeDesc>, fs: List<Func>, ranks: List<Ran
                              trans(hlenv, sym(hlenp))⟩
                         },
                     }(hsp, h3),
-                }(h2),
-            }(h1),
-        }(h),
+                },
+            },
+        },
         RPre(g, args) => λ h => {
             let avs = args.map(λ x => Env::get(tys, e, x));
             have hsm: Small(tys, strs, avs) = sm_map_get(tys, strs, e, ok.small, args);
@@ -3740,11 +3742,11 @@ theorem joined_coded(tys: Nat → Type, c: Bool, ys, ns: List<Dyn(tys)>, shs: Li
     CodedAt(tys, Body::joined(tys, c, ys, ns), shs)
 {
     match ys as λ y2 => CodedAt(tys, y2, shs) → CodedAt(tys, Body::joined(tys, c, y2, ns), shs) {
-        Nil => λ h => match shs as λ s2 => CodedAt(tys, Nil, s2) → CodedAt(tys, Nil, s2) { Nil => λ h2 => h2, Cons(_, _) => λ no => absurd(no) }(h),
-        Cons(d, rest) => λ h => match shs as λ s2 => CodedAt(tys, Cons(d, rest), s2) → CodedAt(tys, Pack::outs1(tys, rest, d, convoy(c, Pack::at1(tys, rest, d, Cons(d, rest)), Pack::at1(tys, rest, d, ns))), s2) {
+        Nil => match shs as λ s2 => CodedAt(tys, Nil, s2) → CodedAt(tys, Nil, s2) { Nil => λ h2 => h2, Cons(_, _) => λ no => absurd(no) },
+        Cons(d, rest) => match shs as λ s2 => CodedAt(tys, Cons(d, rest), s2) → CodedAt(tys, Pack::outs1(tys, rest, d, convoy(c, Pack::at1(tys, rest, d, Cons(d, rest)), Pack::at1(tys, rest, d, ns))), s2) {
             Nil => λ no => absurd(no),
             Cons(s, sr) => λ h2 => pack_outs1_coded(tys, rest, d, sr, s, h2, convoy(c, Pack::at1(tys, rest, d, Cons(d, rest)), Pack::at1(tys, rest, d, ns))),
-        }(h),
+        },
     }(hys)
 }
 
@@ -3786,7 +3788,7 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
         Do(s, rest) => λ ow yld_sh ae e ok hsh hcb R Q ret yld hret hyld => match ow as λ o2 =>
             check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae, Do(s, rest), o2) = True →
             Q(s.eval(R, tys, strs, w, e, λ e2 => rest.mean(R, tys, strs, w, me, e2, ret, yld))) {
-            ODo(here, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, my_rk, ae, s) as λ ost =>
+            ODo(_, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, my_rk, ae, s) as λ ost =>
                 (match ost { None => False, Some(ae2) => check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae2, rest, dr) }) = True →
                 Q(s.eval(R, tys, strs, w, e, λ e2 => rest.mean(R, tys, strs, w, me, e2, ret, yld))) {
                 None => λ no => absurd(no),
@@ -3846,7 +3848,7 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, λ xs => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, xs), ret, yld)),
                             no.mean(R, tys, strs, w, me, e, ret, λ xs => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, xs), ret, yld))),
                     }) {
-                    False => λ h2 => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
+                    False => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
                         (match oinf {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -3879,7 +3881,7 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                                 Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ys, ns)), ok_r, hshr, sc_r(h3), R, Q, ret, yld,
                                 λ hre => hret(hr_ex(hre)), λ hry => hyld(hr_yld(hry)))
                         },
-                    }(h2),
+                    },
                     True => λ h2 => {
                         let ae_y = aenv_add_both_facts(ae, fy);
                         let ae_n = aenv_add_both_facts(ae, fn0);
@@ -3971,7 +3973,7 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
     let strs = spec_strs(ds);
     let my_rk = sa_rank_at(ranks, me);
     match s as λ s2 => step_stmt(ds, fs, ranks, my_rk, ae, s2) = Some(ae2) → s2.calls_ok(tys, e, ok_fn) = True {
-        Call(g, args, n) => λ h => match hg: Succ(g).leb(fs.len()) as λ bg =>
+        Call(g, args, n) => match hg: Succ(g).leb(fs.len()) as λ bg =>
             (match bg {
                 False => None,
                 True => {
@@ -4003,7 +4005,7 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
                     },
                 }(h1)
             },
-        }(h),
+        },
         Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
         Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl,
         Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
@@ -4112,7 +4114,7 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         True => convoy(t.bit(tys, e), yes.walk(tys, strs, w, me, e, ok_fn, λ xs => rest.walk(tys, strs, w, me, Env::push_all(tys, e, xs), ok_fn, yk)),
                             no.walk(tys, strs, w, me, e, ok_fn, λ xs => rest.walk(tys, strs, w, me, Env::push_all(tys, e, xs), ok_fn, yk))),
                     }) = True {
-                    False => λ h2 => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
+                    False => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
                         (match oinf {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -4150,7 +4152,7 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                                 wy, sw_and_i(no.walk(tys, strs, w, me, e, ok_fn, λ _ => True),
                                     rest.walk(tys, strs, w, me, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ys, ns)), ok_fn, yk), wn, wr))
                         },
-                    }(h2),
+                    },
                     True => λ h2 => {
                         let ae_y = aenv_add_both_facts(ae, fy);
                         let ae_n = aenv_add_both_facts(ae, fn0);
@@ -4556,4 +4558,200 @@ theorem auto_spec_total(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
     spec_total(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), sa_rank(spec_tys(ds), spec_strs(ds), ranks),
         auto_closed(ds, fs, ranks, { omega(hrlen) }, λ g hlt => auto_check_range_at(ds, fs, ranks, 0, fs.len(), hr, g, { omega }, { omega(hlt) })), hq)
 }
+
+// ---------------------------------------------------------------------------
+// Explicit half-open `[lo, hi)` range API with precomputed `ranks`
+
+fn auto_check_range_with(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, lo, hi: Nat) → Bool {
+    auto_check_range(ds, fs, ranks, lo, hi - lo)
+}
+
+theorem auto_check_range_with_split(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>,
+    lo, mid, hi: Nat,
+    h1: auto_check_range_with(ds, fs, ranks, lo, mid) = True,
+    h2: auto_check_range_with(ds, fs, ranks, mid, hi) = True,
+    hlo: lo <= mid := omega,
+    hhi: mid <= hi := omega):
+    auto_check_range_with(ds, fs, ranks, lo, hi) = True
+{
+    have emid: (lo + (mid - lo) = mid) = { omega(hlo) };
+    have esum: ((mid - lo) + (hi - mid) = hi - lo) = { omega(hlo, hhi) };
+    have h2b: (auto_check_range(ds, fs, ranks, lo + (mid - lo), hi - mid) = True) = rewrite(emid, h2);
+    have hall = auto_check_range_split(ds, fs, ranks, lo, mid - lo, hi - mid, h1, h2b);
+    rewrite(sym(esum), hall)
+}
+
+theorem auto_spec_total_with(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>,
+    hq: spec_quiet(fs) = True,
+    hrlen: ranks.len().leb(fs.len()) = True,
+    hr: auto_check_range_with(ds, fs, ranks, 0, fs.len()) = True):
+    SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds))
+{
+    have hr2: (auto_check_range(ds, fs, ranks, 0, fs.len()) = True) = rewrite(sym(Nat::sub_zero(fs.len())), hr);
+    auto_spec_total(ds, fs, ranks, hq, hrlen, hr2)
+}
+
+// ---------------------------------------------------------------------------
+// Staged-ranks declaration generator (`generate prove_spec_total(...)`)
+//
+// Evaluates `auto_infer_ranks(owned::program_fns(prog))` ONCE in the tactic
+// evaluator and publishes a literal `List<RankKind>` plus adaptive chunk
+// theorems (`<thm>_sa_0`, …) and the final `<thm>: SpecTotal(...)` theorem.
+// Every generated theorem is checked by the kernel with zero axioms and zero
+// redundant `auto_infer_ranks` recomputation.
+
+fn sa_nat_str_go(fuel, n: Nat) → string::String {
+    match fuel {
+        Zero => "",
+        Succ(f) => match n.div(10) {
+            Zero => "0123456789".drop(n).take(1),
+            Succ(_) => sa_nat_str_go(f, n.div(10)) ++ "0123456789".drop(n.mod(10)).take(1),
+        },
+    }
+}
+
+fn sa_nat_str(n: Nat) → string::String { sa_nat_str_go(20, n) }
+
+fn sa_join_str(sep: string::String, xs: List<string::String>) → string::String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest { Nil => x, Cons(_, _) => x ++ sep ++ sa_join_str(sep, rest) },
+    }
+}
+
+fn sa_rank_str(rk: RankKind) → string::String {
+    match rk {
+        RConst(t) => "spec_auto::RConst(" ++ sa_nat_str(t) ++ ")",
+        RDown(t, f) => "spec_auto::RDown(" ++ sa_nat_str(t) ++ ", " ++ sa_nat_str(f) ++ ")",
+        RUp(t, i, l) => "spec_auto::RUp(" ++ sa_nat_str(t) ++ ", " ++ sa_nat_str(i) ++ ", " ++ sa_nat_str(l) ++ ")",
+        RUpLen(t, i, s) => "spec_auto::RUpLen(" ++ sa_nat_str(t) ++ ", " ++ sa_nat_str(i) ++ ", " ++ sa_nat_str(s) ++ ")",
+    }
+}
+
+fn sa_ranks_list_str(rs: List<RankKind>) → string::String {
+    "[" ++ sa_join_str(", ", rs.map(sa_rank_str)) ++ "]"
+}
+
+fn sa_body_size(b: Body) → Nat {
+    match b {
+        Ret(_) => 1,
+        Yield(_) => 1,
+        Jump(_) => 2,
+        Do(_, rest) => 1 + sa_body_size(rest),
+        Join(_, y, n, rest) => 2 + sa_body_size(y) + sa_body_size(n) + sa_body_size(rest),
+    }
+}
+
+fn sa_func_weight(f: Func) → Nat {
+    let n = sa_body_size(f.body);
+    n + (n * n).div(16)
+}
+
+fn sa_plan_chunks_go(fs: List<Func>, lo, count, weight, max_funcs, max_weight: Nat) → List<Pair<Nat, Nat>> {
+    match fs {
+        Nil => match count { Zero => Nil, Succ(_) => [Pair(lo, count)] },
+        Cons(f, rest) => {
+            let w = sa_func_weight(f);
+            let flush = match count {
+                Zero => False,
+                Succ(_) => max_funcs.leb(count) || Succ(max_weight).leb(weight + w),
+            };
+            match flush {
+                True => Cons(Pair(lo, count), sa_plan_chunks_go(rest, lo + count, 1, w, max_funcs, max_weight)),
+                False => sa_plan_chunks_go(rest, lo, count + 1, weight + w, max_funcs, max_weight),
+            }
+        },
+    }
+}
+
+fn sa_plan_chunks(fs: List<Func>, max_funcs, max_weight: Nat) → List<Pair<Nat, Nat>> {
+    sa_plan_chunks_go(fs, 0, 0, 0, max_funcs, max_weight)
+}
+
+fn sa_chunk_decls(thm_name, prog_prefix: string::String, chunks: List<Pair<Nat, Nat>>, idx: Nat) → List<tactic::Decl> {
+    match chunks {
+        Nil => Nil,
+        Cons(ch, rest) => {
+            let cname = thm_name ++ "_sa_" ++ sa_nat_str(idx);
+            let text = "theorem " ++ cname ++ "(): spec_auto::auto_check_range(" ++ prog_prefix ++ "::schema, " ++
+                thm_name ++ "_pf(), " ++ thm_name ++ "_ranks(), " ++ sa_nat_str(ch.fst) ++ ", " ++ sa_nat_str(ch.snd) ++
+                ") = True { refl }";
+            Cons(tactic::source_decl(cname, text), sa_chunk_decls(thm_name, prog_prefix, rest, idx + 1))
+        },
+    }
+}
+
+fn sa_split_lines(thm_name: string::String, chunks: List<Pair<Nat, Nat>>, idx: Nat) → string::String {
+    match chunks {
+        Nil => "",
+        Cons(ch, rest) => {
+            let prev = "h" ++ sa_nat_str(idx - 1);
+            let cur = "h" ++ sa_nat_str(idx);
+            let cname = thm_name ++ "_sa_" ++ sa_nat_str(idx);
+            "    have " ++ cur ++ " = spec_auto::auto_check_range_split(ds, fs, rs, 0, " ++
+                sa_nat_str(ch.fst) ++ ", " ++ sa_nat_str(ch.snd) ++ ", " ++ prev ++ ", " ++ cname ++ "());\n" ++
+                sa_split_lines(thm_name, rest, idx + 1)
+        },
+    }
+}
+
+// Publish a staged literal `fn <fn_name>() → List<spec_auto::RankKind>` computed
+// once from `owned::program_fns(prog)`.
+fn stage_ranks(fn_name: string::String, prog: List<Func>) → tactic::Tac<List<tactic::Decl>> {
+    let ranks = auto_infer_ranks(owned::program_fns(prog));
+    let text = "fn " ++ fn_name ++ "() → List<spec_auto::RankKind> { " ++ sa_ranks_list_str(ranks) ++ " }";
+    tactic::pure([tactic::source_decl(fn_name, text)])
+}
+
+// Full generator with explicit theorem name, program prefix, and chunking caps.
+fn prove_spec_total_as(thm_name, prog_prefix: string::String, prog: List<Func>, max_funcs, max_weight: Nat) → tactic::Tac<List<tactic::Decl>> {
+    let fs = owned::program_fns(prog);
+    let ranks = auto_infer_ranks(fs);
+    let chunks = sa_plan_chunks(fs, max_funcs, max_weight);
+    let pf_name = thm_name ++ "_pf";
+    let rk_name = thm_name ++ "_ranks";
+    let pf_decl = tactic::source_decl(pf_name,
+        "fn " ++ pf_name ++ "() → List<body::Func> { owned::program_fns(" ++ prog_prefix ++ "::program) }");
+    let rk_decl = tactic::source_decl(rk_name,
+        "fn " ++ rk_name ++ "() → List<spec_auto::RankKind> { " ++ sa_ranks_list_str(ranks) ++ " }");
+    let sig = "theorem " ++ thm_name ++ "(): spec_closed::SpecTotal(owned_spec::spec_tys(" ++ prog_prefix ++
+        "::schema), owned_spec::spec_strs(" ++ prog_prefix ++ "::schema), owned::program_fns(" ++ prog_prefix ++
+        "::program), owned_spec::spec_dflt(" ++ prog_prefix ++ "::schema))";
+    match chunks {
+        Nil => {
+            let thm = tactic::source_decl(thm_name,
+                sig ++ " { spec_auto::auto_spec_total(" ++ prog_prefix ++ "::schema, " ++ pf_name ++ "(), " ++ rk_name ++ "(), refl, refl, refl) }");
+            tactic::pure([pf_decl, rk_decl, thm])
+        },
+        Cons(_, more) => match more {
+            Nil => {
+                let thm = tactic::source_decl(thm_name,
+                    sig ++ " { spec_auto::auto_spec_total(" ++ prog_prefix ++ "::schema, " ++ pf_name ++ "(), " ++ rk_name ++ "(), refl, refl, refl) }");
+                tactic::pure([pf_decl, rk_decl, thm])
+            },
+            Cons(_, _) => {
+                let cdecls = sa_chunk_decls(thm_name, prog_prefix, chunks, 0);
+                let last_h = "h" ++ sa_nat_str(chunks.len() - 1);
+                let body = "{\n    let ds = " ++ prog_prefix ++ "::schema;\n    let fs = " ++ pf_name ++
+                    "();\n    let rs = " ++ rk_name ++ "();\n    have h0 = " ++ thm_name ++ "_sa_0();\n" ++
+                    sa_split_lines(thm_name, more, 1) ++
+                    "    spec_auto::auto_spec_total(ds, fs, rs, refl, refl, " ++ last_h ++ ")\n}";
+                let thm = tactic::source_decl(thm_name, sig ++ " " ++ body);
+                tactic::pure(Cons(pf_decl, Cons(rk_decl, cdecls ++ [thm])))
+            },
+        },
+    }
+}
+
+// One-line `SpecTotal` certificate generator for `owned fn <name>`:
+// publishes `<name>_pres_total` with staged literal ranks and adaptive chunking.
+fn prove_spec_total(name: string::String, prog: List<Func>) → tactic::Tac<List<tactic::Decl>> {
+    prove_spec_total_as(name ++ "_pres_total", name, prog, 12, 180)
+}
+
+// Fixed-size chunking variant of `prove_spec_total`.
+fn prove_spec_total_chunked(name: string::String, prog: List<Func>, chunk_size: Nat) → tactic::Tac<List<tactic::Decl>> {
+    prove_spec_total_as(name ++ "_pres_total", name, prog, chunk_size, 1000000)
+}
+
 

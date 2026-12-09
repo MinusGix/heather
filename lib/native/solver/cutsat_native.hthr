@@ -863,46 +863,11 @@ owned fn cutsat_solve(buf: &mut List<u64>, n_vars: u64, max_rows: u64, max_round
 // ---------------------------------------------------------------------------
 // 9. Closed-form totality / precondition certificate (`SpecTotal`)
 //
-// Proves via `spec_auto::auto_spec_total` that `cutsat_solve`'s lowered level-2
-// precondition (`spec_pres`) holds on every well-typed input whose sequence
-// lengths fit in a 64-bit word. With this theorem present, `compile-owned`
-// emits `# precondition: closed` and `crates/linked` generates a safe
-// `&mut [u64]` Rust wrapper.
+// Proves via `spec_auto::prove_spec_total` (staged literal ranks + adaptive
+// chunking) that `cutsat_solve`'s lowered level-2 precondition (`spec_pres`)
+// holds on every well-typed input whose sequence lengths fit in a 64-bit word.
+// With `cutsat_solve_pres_total` present, `compile-owned` emits
+// `# precondition: closed` and `crates/linked` generates a safe `&mut [u64]`
+// Rust wrapper.
 
-fn cutsat_solve_pf() → List<body::Func> { owned::program_fns(cutsat_solve::program) }
-fn cutsat_solve_ranks() → List<RankKind> { auto_infer_ranks(cutsat_solve_pf()) }
-
-theorem cutsat_solve_sa_0(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 0, 9) = True { refl }
-theorem cutsat_solve_sa_1(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 9, 9) = True { refl }
-theorem cutsat_solve_sa_2(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 18, 9) = True { refl }
-theorem cutsat_solve_sa_3(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 27, 9) = True { refl }
-theorem cutsat_solve_sa_4(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 36, 9) = True { refl }
-theorem cutsat_solve_sa_5(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 45, 3) = True { refl }
-theorem cutsat_solve_sa_6(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 48, 3) = True { refl }
-theorem cutsat_solve_sa_7(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 51, 3) = True { refl }
-theorem cutsat_solve_sa_8(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 54, 3) = True { refl }
-theorem cutsat_solve_sa_9(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 57, 3) = True { refl }
-theorem cutsat_solve_sa_10(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 60, 3) = True { refl }
-theorem cutsat_solve_sa_11(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 63, 3) = True { refl }
-theorem cutsat_solve_sa_12(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 66, 3) = True { refl }
-
-theorem cutsat_solve_pres_total():
-    SpecTotal(spec_tys(cutsat_solve::schema), spec_strs(cutsat_solve::schema), owned::program_fns(cutsat_solve::program), spec_dflt(cutsat_solve::schema))
-{
-    let ds = cutsat_solve::schema;
-    let fs = cutsat_solve_pf();
-    let rs = cutsat_solve_ranks();
-    have h01 = auto_check_range_split(ds, fs, rs, 0, 9, 9, cutsat_solve_sa_0(), cutsat_solve_sa_1());
-    have h02 = auto_check_range_split(ds, fs, rs, 0, 18, 9, h01, cutsat_solve_sa_2());
-    have h03 = auto_check_range_split(ds, fs, rs, 0, 27, 9, h02, cutsat_solve_sa_3());
-    have h04 = auto_check_range_split(ds, fs, rs, 0, 36, 9, h03, cutsat_solve_sa_4());
-    have h05 = auto_check_range_split(ds, fs, rs, 0, 45, 3, h04, cutsat_solve_sa_5());
-    have h06 = auto_check_range_split(ds, fs, rs, 0, 48, 3, h05, cutsat_solve_sa_6());
-    have h07 = auto_check_range_split(ds, fs, rs, 0, 51, 3, h06, cutsat_solve_sa_7());
-    have h08 = auto_check_range_split(ds, fs, rs, 0, 54, 3, h07, cutsat_solve_sa_8());
-    have h09 = auto_check_range_split(ds, fs, rs, 0, 57, 3, h08, cutsat_solve_sa_9());
-    have h10 = auto_check_range_split(ds, fs, rs, 0, 60, 3, h09, cutsat_solve_sa_10());
-    have h11 = auto_check_range_split(ds, fs, rs, 0, 63, 3, h10, cutsat_solve_sa_11());
-    have hall = auto_check_range_split(ds, fs, rs, 0, 66, 3, h11, cutsat_solve_sa_12());
-    auto_spec_total(ds, fs, rs, refl, refl, hall)
-}
+generate prove_spec_total("cutsat_solve", cutsat_solve::program);

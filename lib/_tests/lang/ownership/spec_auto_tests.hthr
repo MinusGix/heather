@@ -24,7 +24,8 @@ import list_words;
 import owned_union_find_tests;
 
 // ---------------------------------------------------------------------------
-// 1. Automatic `SpecTotal` on `uf_find` and `uf_union`
+// 1. Automatic `SpecTotal` on `uf_find` (backwards-compatible API) and
+//    `uf_union` (staged literal ranks + explicit `[lo, hi)` range API)
 
 theorem uf_find_auto_pres_total():
     SpecTotal(spec_tys(uf_find::schema), spec_strs(uf_find::schema), owned::program_fns(uf_find::program), spec_dflt(uf_find::schema))
@@ -34,12 +35,18 @@ theorem uf_find_auto_pres_total():
     auto_spec_total(uf_find::schema, fs, rs, refl, refl, refl)
 }
 
+generate stage_ranks("uf_union_staged_ranks", uf_union::program);
+
 theorem uf_union_auto_pres_total():
     SpecTotal(spec_tys(uf_union::schema), spec_strs(uf_union::schema), owned::program_fns(uf_union::program), spec_dflt(uf_union::schema))
 {
+    let ds = uf_union::schema;
     let fs = owned::program_fns(uf_union::program);
-    let rs = auto_infer_ranks(fs);
-    auto_spec_total(uf_union::schema, fs, rs, refl, refl, refl)
+    let rs = uf_union_staged_ranks();
+    have h0: (auto_check_range_with(ds, fs, rs, 0, 1) = True) = refl;
+    have h1: (auto_check_range_with(ds, fs, rs, 1, fs.len()) = True) = refl;
+    have hall = auto_check_range_with_split(ds, fs, rs, 0, 1, fs.len(), h0, h1);
+    auto_spec_total_with(ds, fs, rs, refl, refl, hall)
 }
 
 // ---------------------------------------------------------------------------
@@ -85,10 +92,8 @@ theorem dag_wide_loop_placed():
     dag_wide_loop::placed
 }
 
-theorem dag_wide_loop_pres_total():
-    SpecTotal(spec_tys(dag_wide_loop::schema), spec_strs(dag_wide_loop::schema), owned::program_fns(dag_wide_loop::program), spec_dflt(dag_wide_loop::schema))
-{
-    let fs = owned::program_fns(dag_wide_loop::program);
-    let rs = auto_infer_ranks(fs);
-    auto_spec_total(dag_wide_loop::schema, fs, rs, refl, refl, refl)
-}
+// One-line `SpecTotal` certificate with staged literal ranks:
+generate prove_spec_total("dag_wide_loop", dag_wide_loop::program);
+
+// Exercise the multi-chunk generator path on the same multi-function program:
+generate prove_spec_total_as("dag_wide_loop_chunked_pres_total", "dag_wide_loop", dag_wide_loop::program, 2, 1000000);
