@@ -204,9 +204,14 @@ domain, unchanged. What the host has to provide:
   Hosts that take a headers file (`_headers` on Netlify and Cloudflare
   Pages) can set them; GitHub Pages cannot, and there a small service
   worker that adds them to its own responses (the `coi-serviceworker`
-  pattern) is the usual answer. Without isolation the page still works: a
+  pattern) is the usual answer. Isolated, the page hands its worker an
+  `Int32Array` over a `SharedArrayBuffer` and sets it on every edit while a
+  check runs; the module asks it through its one import,
+  `heather.interrupted`, and the check stops with the session intact
+  (`Elaborator::set_interrupt`). Without isolation the page still works: a
   check that runs too long is stopped by the watchdog, which restarts the
-  worker and loses the cached imports.
+  worker and loses the cached imports. `web/test/browser.mjs` serves the
+  page isolated and asserts it is.
 - **Share links** keep the program in the fragment (`#code=…`), which no
   request carries, so they need nothing from the host.
 

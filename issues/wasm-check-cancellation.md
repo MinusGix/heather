@@ -32,3 +32,29 @@ the page only coalesces queued ones.
   only a trap or a terminated worker loses it.
 
 Start with the deadline, and make the page's watchdog a backstop.
+
+## Log
+
+- 2026-12-09: the shared flag landed, for the page and the LSP alike.
+  `Elaborator::set_interrupt` takes a callback (`heather_elab::Interrupt`)
+  that is asked at every check (`checking.rs`, beside the info tree's
+  record), before each module item, and wherever `probe_deadline` is
+  (`Policy::halted`). Once it answers `true` the check refuses and
+  `check_module_source` returns soon; `Elaborator::interrupted` tells the
+  driver to drop what it got. `crates/web`'s `Session::set_interrupt` marks
+  the report `interrupted` (never `ok`, never `solved`), keeps the last
+  complete check's info tree, and never caches an import prefix built
+  while interrupted. The wasm module asks the import `heather.interrupted`
+  once `heather_watch_interrupt(1)` is called; the page creates an
+  `Int32Array` over a `SharedArrayBuffer` when `crossOriginIsolated`, hands
+  it to the worker, clears it before each check and sets it on every edit
+  while a check runs (`Checker.supersede`). Without isolation it is off and
+  the watchdog alone stops a check. `heather-lsp`'s reader thread sets an
+  `AtomicBool` when an edit, a close or the end arrives; an interrupted
+  buffer check publishes nothing and is checked again after the batch.
+  Left open: a kernel check already started runs to its end (the kernel
+  has no interrupt, only fuel), and so does one tactic step evaluating a
+  long computation between host requests; the page's hosting must send
+  COOP/COEP (`docs/infrastructure/web-build-design.md` §6) for the flag to
+  exist; and the deadline option, a per-check budget a page could offer as
+  a setting, is still unwired.
