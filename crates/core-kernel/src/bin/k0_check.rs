@@ -1,7 +1,7 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+//!   k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +15,7 @@ use heather_core_kernel::wire::{decode, encode_bin};
 fn main() {
     let mut args = env::args().skip(1);
     let mut fuel: u64 = 5_000_000;
+    let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
     let mut strict = false;
     let mut print_verified = false;
@@ -27,6 +28,11 @@ fn main() {
                 let v = args.next().unwrap_or_else(|| die("expected value after --fuel"));
                 fuel = v.parse().unwrap_or_else(|_| die("invalid integer for --fuel"));
             }
+            "--max-level" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --max-level"));
+                let n: u64 = v.parse().unwrap_or_else(|_| die("invalid integer for --max-level"));
+                max_level = Some(n);
+            }
             "--allow-axioms" => allow_axioms = true,
             "--strict" => strict = true,
             "--print-verified" => print_verified = true,
@@ -36,7 +42,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -66,6 +72,7 @@ fn main() {
         CheckConfig {
             fuel_per_decl: fuel,
             allow_axioms,
+            max_level,
         },
     );
 

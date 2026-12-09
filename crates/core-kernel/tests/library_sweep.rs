@@ -70,6 +70,7 @@ fn sweep_file(
         CheckConfig {
             fuel_per_decl,
             allow_axioms: false,
+            max_level: None,
         },
     );
 

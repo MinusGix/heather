@@ -801,6 +801,46 @@ end
 structure CheckConfig where
   fuelPerDecl : Nat := 5_000_000
   allowAxioms : Bool := false
+  /-- Optional enclosing top universe sort bound (e.g. `some 3` restricts terms
+      to levels `0..2` inside enclosing top sort `3`, matching `Consistency.lean`'s
+      `ZFSet.{4}` model). `none` allows all `UInt64` levels up to `2^64 - 2`. -/
+  maxLevel : Option Level := none
+
+/-- True when every universe level syntactically occurring in `e` fits within
+    enclosing top sort `maxLevel`: `sort`/`wf`/`supf` levels are `< maxLevel`
+    and `unit`/`triv`/`empty`/`sEmpty` levels are `≤ maxLevel`. -/
+def exprLevelsWithin (maxLevel : Level) : Expr → Bool
+  | .sort l => l < maxLevel
+  | .unit l | .triv l | .empty l | .sEmpty l => l ≤ maxLevel
+  | .wf l a b => l < maxLevel && exprLevelsWithin maxLevel a && exprLevelsWithin maxLevel b
+  | .supf l a b c d =>
+      l < maxLevel && exprLevelsWithin maxLevel a && exprLevelsWithin maxLevel b &&
+      exprLevelsWithin maxLevel c && exprLevelsWithin maxLevel d
+  | .var _ | .const _ | .nat | .zero | .natLit _ => true
+  | .fst a | .snd a | .succ a | .squash a | .unsquashEmpty a =>
+      exprLevelsWithin maxLevel a
+  | .pi a b | .lam a b | .app a b | .sigma a b | .elimEmpty a b | .sum a b
+  | .refl a b | .sRefl a b | .elimSEmpty a b | .mkSquash a b | .w a b =>
+      exprLevelsWithin maxLevel a && exprLevelsWithin maxLevel b
+  | .inl a b c | .inr a b c | .id a b c | .j a b c | .sEq a b c
+  | .elimSquash a b c | .elimW a b c | .elimWf a b c =>
+      exprLevelsWithin maxLevel a && exprLevelsWithin maxLevel b && exprLevelsWithin maxLevel c
+  | .pair a b c d | .case a b c d | .elimNat a b c d | .sup a b c d =>
+      exprLevelsWithin maxLevel a && exprLevelsWithin maxLevel b &&
+      exprLevelsWithin maxLevel c && exprLevelsWithin maxLevel d
+
+/-- True when both `d.ty` and optional `d.body` fit within `maxLevel`. -/
+def declLevelsWithin (maxLevel : Level) (d : Decl) : Bool :=
+  exprLevelsWithin maxLevel d.ty &&
+  match d.body with
+  | none => true
+  | some b => exprLevelsWithin maxLevel b
+
+/-- True when `cfg.maxLevel` permits `d`. -/
+def declAllowedByMaxLevel (cfg : CheckConfig) (d : Decl) : Bool :=
+  match cfg.maxLevel with
+  | none => true
+  | some ml => declLevelsWithin ml d
 
 inductive DeclStatus where
   | verified
@@ -880,6 +920,8 @@ def checkEnvStep (cfg : CheckConfig) (env : Env) (statuses : Array DeclStatus) (
       (env.push none, statuses.push (.skippedDependsOn badDeps))
     else if d.body.isNone && !cfg.allowAxioms then
       (env.push none, statuses.push (.rejected (.axiomDisallowed d.name)))
+    else if !declAllowedByMaxLevel cfg d then
+      (env.push none, statuses.push (.rejected .levelOverflow))
     else
       match checkDecl env d cfg.fuelPerDecl with
       | .ok () =>

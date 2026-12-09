@@ -364,6 +364,7 @@ pub fn run(args: &[String]) -> ExitCode {
             CheckConfig {
                 fuel_per_decl: opts.fuel,
                 allow_axioms: false,
+                max_level: None,
             },
         );
         let axioms = report

@@ -137,6 +137,7 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
             CheckConfig {
                 fuel_per_decl: DEFAULT_K0_FUEL,
                 allow_axioms: false,
+                max_level: None,
             },
         );
         eprintln!(

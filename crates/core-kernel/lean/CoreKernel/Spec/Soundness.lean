@@ -227,31 +227,36 @@ private theorem checkEnvStep_preserves (decls : Array Decl) (cfg : CheckConfig)
           exact hPushInv none (.rejected (.axiomDisallowed decls[idx].name))
             (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
         · simp only [hax, Bool.false_eq_true, ↓reduceIte]
-          cases hcd : checkDecl env decls[idx] cfg.fuelPerDecl with
-          | error err =>
-            cases err with
-            | outOfFuel =>
-              exact hPushInv none .skippedFuel
-                (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
-            | _ =>
-              exact hPushInv none (.rejected _)
-                (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
-          | ok u =>
-            cases hb : decls[idx].body with
-            | some b =>
-              simp only [Option.isSome_some, ↓reduceIte]
-              exact hPushInv (some decls[idx]) .verified
-                (fun _ => ⟨decls[idx], rfl, rfl, by simp [hb], hcd, fun j hj => hrefs j hj (Nat.zero_le _)⟩)
-                (by intro h; cases h) (by intro h _; exact absurd rfl h)
-            | none =>
-              have hall : cfg.allowAxioms = true := by
-                simp only [hb, Option.isNone_none, Bool.true_and, Bool.not_eq_true'] at hax
-                cases ha : cfg.allowAxioms <;> simp_all
-              simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
-              exact hPushInv (some decls[idx]) .axiom_
-                (by intro h; cases h)
-                (fun _ => ⟨hall, decls[idx], rfl, rfl, hb, hcd, fun j hj => hrefs j hj (Nat.zero_le _)⟩)
-                (by intro _ h; exact absurd rfl h)
+          by_cases hml : !declAllowedByMaxLevel cfg decls[idx]
+          · simp only [hml, ↓reduceIte]
+            exact hPushInv none (.rejected .levelOverflow)
+              (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
+          · simp only [hml, Bool.false_eq_true, ↓reduceIte]
+            cases hcd : checkDecl env decls[idx] cfg.fuelPerDecl with
+            | error err =>
+              cases err with
+              | outOfFuel =>
+                exact hPushInv none .skippedFuel
+                  (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
+              | _ =>
+                exact hPushInv none (.rejected _)
+                  (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
+            | ok u =>
+              cases hb : decls[idx].body with
+              | some b =>
+                simp only [Option.isSome_some, ↓reduceIte]
+                exact hPushInv (some decls[idx]) .verified
+                  (fun _ => ⟨decls[idx], rfl, rfl, by simp [hb], hcd, fun j hj => hrefs j hj (Nat.zero_le _)⟩)
+                  (by intro h; cases h) (by intro h _; exact absurd rfl h)
+              | none =>
+                have hall : cfg.allowAxioms = true := by
+                  simp only [hb, Option.isNone_none, Bool.true_and, Bool.not_eq_true'] at hax
+                  cases ha : cfg.allowAxioms <;> simp_all
+                simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+                exact hPushInv (some decls[idx]) .axiom_
+                  (by intro h; cases h)
+                  (fun _ => ⟨hall, decls[idx], rfl, rfl, hb, hcd, fun j hj => hrefs j hj (Nat.zero_le _)⟩)
+                  (by intro _ h; exact absurd rfl h)
       · simp only [hbad, Bool.not_false, ↓reduceIte]
         exact hPushInv none (.skippedDependsOn badDeps)
           (by intro h; cases h) (by intro h; cases h) (by intros; rfl)
@@ -5056,13 +5061,15 @@ theorem checkEnvStep_sound (cfg : CheckConfig) {env : Env}
     · exact hWF.pushNone
     · split
       · exact hWF.pushNone
-      · cases hcd : checkDecl env d cfg.fuelPerDecl with
-        | ok u =>
-          cases u
-          have ⟨hty, hbody⟩ := checkDecl_sound ⟨hWF⟩ hcd
-          exact hWF.pushSome hty hbody
-        | error err =>
-          cases err <;> exact hWF.pushNone
+      · split
+        · exact hWF.pushNone
+        · cases hcd : checkDecl env d cfg.fuelPerDecl with
+          | ok u =>
+            cases u
+            have ⟨hty, hbody⟩ := checkDecl_sound ⟨hWF⟩ hcd
+            exact hWF.pushSome hty hbody
+          | error err =>
+            cases err <;> exact hWF.pushNone
 
 /-- Inductive preservation of `Fundamental.EnvWF` across `checkEnvLoop`. -/
 theorem checkEnvLoop_sound (decls : Array Decl) (cfg : CheckConfig) (idx : Nat)
