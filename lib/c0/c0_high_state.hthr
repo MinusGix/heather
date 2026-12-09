@@ -954,3 +954,252 @@ theorem word_buf_disjoint_lt<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
     Inl(j(sym(eq1), λ x _ => x + 8 <= WordBufAddr(base_ptr, i2).toNat(),
             j(sym(eq2), λ y _ => (base_ptr.toNat() + 8 * i1) + 8 <= y, h3)))
 }
+
+fn WordBufDisj(base_ptr: BitVec(64), cap: Nat, addr, len: Nat) → Type {
+    SpanDisjoint(base_ptr.toNat(), 8 * cap, addr, len)
+}
+
+theorem word_buf_disj_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    idx: Nat, hi: idx < cap):
+    SpanDisjoint(WordBufAddr(base_ptr, idx).toNat(), 8, stack.low.toNat(), stack.size) {
+    word_buf_subspan<M>(wb, idx, stack.low.toNat(), stack.size, hi, wb.disj_stack)
+}
+
+theorem word_buf_disj_code<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    idx: Nat, hi: idx < cap):
+    SpanDisjoint(WordBufAddr(base_ptr, idx).toNat(), 8, site.origin.toNat(), prog_len(site.program)) {
+    word_buf_subspan<M>(wb, idx, site.origin.toNat(), prog_len(site.program), hi, wb.disj_code)
+}
+
+theorem word_buf_writable_of_stack_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {m0, m1: M}, {base_ptr: BitVec(64)}, {cap: Nat},
+    hp: HeapPres(site, stack, StackDisj(stack), m0, m1),
+    hw: WordBufWritable(stack, m0, base_ptr, cap)):
+    WordBufWritable(stack, m1, base_ptr, cap) {
+    λ idx hi => hp.right.right.left(WordBufAddr(base_ptr, idx), 8, hw(idx, hi))
+}
+
+theorem word_buf_read_of_stack_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    {m0, m1: M}, hp: HeapPres(site, stack, StackDisj(stack), m0, m1),
+    idx: Nat, hi: idx < cap):
+    read_word(site.data, m1, WordBufAddr(base_ptr, idx)) =
+    read_word(site.data, m0, WordBufAddr(base_ptr, idx)) {
+    hp.right.left(WordBufAddr(base_ptr, idx),
+        span_disjoint_sym(WordBufAddr(base_ptr, idx).toNat(), 8, stack.low.toNat(), stack.size,
+            word_buf_disj_stack<M>(wb, idx, hi)))
+}
+
+// One-line `HSet(k, HLoad(HBin(Add, HVar(base_v), h_imm(8 * idx))))` for `ctx[idx]`!
+theorem hw_word_load_imm_seq_p<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    rc: HRunCtx<M>(site, stack, d, locals, callee_spec),
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    {k, base_v: Nat}, idx: Nat, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {v: BitVec(64)},
+    {post: HEnv() → M → Type},
+    k_lt: k < locals, base_lt: base_v < locals, hi: idx < cap,
+    hbase: henv(base_v) = base_ptr,
+    hread: read_word(site.data, m, WordBufAddr(base_ptr, idx)) = Some(v),
+    hrest: (m1: M) → HeapPres(site, stack, StackDisj(stack), m, m1) →
+        HStepWrap(site, stack, d, locals, callee_spec, Succ(f2), c2, henv_set(henv, k, v), m1, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, Succ(Succ(f2)),
+        HSeq(HSet(k, HLoad(HBin(Add, HVar(base_v), h_imm(8 * idx)))), c2), henv, m, post) {
+    let addr = WordBufAddr(base_ptr, idx);
+    have hev_a: HExprEval(site.data, locals, henv, m, HBin(Add, HVar(base_v), h_imm(8 * idx)), 0, addr) =
+        ⟨trivial, Exists(base_ptr, Exists(BitVec::ofNat(8 * idx, n := 64),
+            ⟨⟨trivial, ⟨base_lt, sym(hbase)⟩⟩, ⟨⟨trivial, refl⟩, refl⟩⟩))⟩;
+    have hev: HExprEval(site.data, locals, henv, m, HLoad(HBin(Add, HVar(base_v), h_imm(8 * idx))), 0, v) =
+        ⟨trivial, Exists(addr, ⟨hev_a, ⟨word_buf_in_user<M>(wb, idx, hi), hread⟩⟩)⟩;
+    hw_set_seq_p(rc, k_lt, hev, hrest)
+}
+
+// One-line `HStore(HBin(Add, HVar(base_v), h_imm(8 * idx)), HVar(val_v))` into `ctx[idx]`!
+theorem hw_word_store_imm<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    rc: HRunCtx<M>(site, stack, d, locals, callee_spec),
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    {base_v, val_v: Nat}, idx: Nat, {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
+    base_lt: base_v < locals, val_lt: val_v < locals, hi: idx < cap,
+    hbase: henv(base_v) = base_ptr,
+    hwb: WordBufWritable(stack, m, base_ptr, cap),
+    hpost: (m1: M) →
+        (read_word(site.data, m1, WordBufAddr(base_ptr, idx)) = Some(henv(val_v))) →
+        WordBufWritable(stack, m1, base_ptr, cap) →
+        ((b: BitVec(64)) → SpanDisjoint(WordBufAddr(base_ptr, idx).toNat(), 8, b.toNat(), 8) →
+            read_word(site.data, m1, b) = read_word(site.data, m, b)) →
+        HeapPres(site, stack, WordBufDisj(base_ptr, cap), m, m1) →
+        post(henv, m1)):
+    HStepWrap(site, stack, d, locals, callee_spec, 1,
+        HStore(HBin(Add, HVar(base_v), h_imm(8 * idx)), HVar(val_v)), henv, m, post) {
+    let addr = WordBufAddr(base_ptr, idx);
+    let val = henv(val_v);
+    let m1 = stack.writes.store(m, addr, word_bytes(val));
+    have hev_a: HExprEval(site.data, locals, henv, m, HBin(Add, HVar(base_v), h_imm(8 * idx)), 0, addr) =
+        ⟨trivial, Exists(base_ptr, Exists(BitVec::ofNat(8 * idx, n := 64),
+            ⟨⟨trivial, ⟨base_lt, sym(hbase)⟩⟩, ⟨⟨trivial, refl⟩, refl⟩⟩))⟩;
+    have hev_v: HExprEval(site.data, locals, henv, m, HVar(val_v), 1, val) = ⟨trivial, ⟨val_lt, refl⟩⟩;
+    have hwr: stack.writes.writable(m, addr, 8) = hwb(idx, hi);
+    have hres: site.Resident(m) → site.Resident(m1) =
+        rc.fh.resident_store_disjoint(m, addr, val, word_buf_disj_code<M>(wb, idx, hi));
+    have hstk: StackAboveEq(stack, d, m, m1) =
+        rc.fh.stack_above_of_disjoint(m, d, addr, val, word_buf_disj_stack<M>(wb, idx, hi));
+    have hrd: (read_word(site.data, m1, addr) = Some(val)) =
+        rc.fh.read_word_store_same(m, addr, val, hwr, word_buf_in_user<M>(wb, idx, hi));
+    have hwb1: WordBufWritable(stack, m1, base_ptr, cap) =
+        λ j hj => rc.fh.writable_store_pres(m, addr, WordBufAddr(base_ptr, j), val, 8, hwb(j, hj));
+    have hother: ((b: BitVec(64)) → SpanDisjoint(addr.toNat(), 8, b.toNat(), 8) →
+        read_word(site.data, m1, b) = read_word(site.data, m, b)) =
+        λ b hd => rc.fh.read_word_store_disjoint(m, addr, b, val, hd);
+    have hp: HeapPres(site, stack, WordBufDisj(base_ptr, cap), m, m1) =
+        heap_pres_store(site, stack, rc.fh, WordBufDisj(base_ptr, cap), m, addr, val,
+            λ b b_w hd => word_buf_subspan<M>(wb, idx, b, b_w, hi, hd),
+            word_buf_disj_code<M>(wb, idx, hi));
+    hw_store(hev_a, hev_v, hwr, hres, hstk, hpost(m1, hrd, hwb1, hother, hp))
+}
+
+theorem hw_word_store_imm_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    rc: HRunCtx<M>(site, stack, d, locals, callee_spec),
+    {base_ptr: BitVec(64)}, {cap: Nat}, wb: WordBuf<M>(site, stack, base_ptr, cap),
+    {base_v, val_v: Nat}, idx: Nat, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
+    base_lt: base_v < locals, val_lt: val_v < locals, hi: idx < cap,
+    hbase: henv(base_v) = base_ptr,
+    hwb: WordBufWritable(stack, m, base_ptr, cap),
+    hrest: (m1: M) →
+        (read_word(site.data, m1, WordBufAddr(base_ptr, idx)) = Some(henv(val_v))) →
+        WordBufWritable(stack, m1, base_ptr, cap) →
+        ((b: BitVec(64)) → SpanDisjoint(WordBufAddr(base_ptr, idx).toNat(), 8, b.toNat(), 8) →
+            read_word(site.data, m1, b) = read_word(site.data, m, b)) →
+        HeapPres(site, stack, WordBufDisj(base_ptr, cap), m, m1) →
+        HStepWrap(site, stack, d, locals, callee_spec, Succ(f2), c2, henv, m1, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, Succ(Succ(f2)),
+        HSeq(HStore(HBin(Add, HVar(base_v), h_imm(8 * idx)), HVar(val_v)), c2), henv, m, post) {
+    let addr = WordBufAddr(base_ptr, idx);
+    let val = henv(val_v);
+    let m1 = stack.writes.store(m, addr, word_bytes(val));
+    have hev_a: HExprEval(site.data, locals, henv, m, HBin(Add, HVar(base_v), h_imm(8 * idx)), 0, addr) =
+        ⟨trivial, Exists(base_ptr, Exists(BitVec::ofNat(8 * idx, n := 64),
+            ⟨⟨trivial, ⟨base_lt, sym(hbase)⟩⟩, ⟨⟨trivial, refl⟩, refl⟩⟩))⟩;
+    have hev_v: HExprEval(site.data, locals, henv, m, HVar(val_v), 1, val) = ⟨trivial, ⟨val_lt, refl⟩⟩;
+    have hwr: stack.writes.writable(m, addr, 8) = hwb(idx, hi);
+    have hres: site.Resident(m) → site.Resident(m1) =
+        rc.fh.resident_store_disjoint(m, addr, val, word_buf_disj_code<M>(wb, idx, hi));
+    have hstk: StackAboveEq(stack, d, m, m1) =
+        rc.fh.stack_above_of_disjoint(m, d, addr, val, word_buf_disj_stack<M>(wb, idx, hi));
+    have hrd: (read_word(site.data, m1, addr) = Some(val)) =
+        rc.fh.read_word_store_same(m, addr, val, hwr, word_buf_in_user<M>(wb, idx, hi));
+    have hwb1: WordBufWritable(stack, m1, base_ptr, cap) =
+        λ j hj => rc.fh.writable_store_pres(m, addr, WordBufAddr(base_ptr, j), val, 8, hwb(j, hj));
+    have hother: ((b: BitVec(64)) → SpanDisjoint(addr.toNat(), 8, b.toNat(), 8) →
+        read_word(site.data, m1, b) = read_word(site.data, m, b)) =
+        λ b hd => rc.fh.read_word_store_disjoint(m, addr, b, val, hd);
+    have hp: HeapPres(site, stack, WordBufDisj(base_ptr, cap), m, m1) =
+        heap_pres_store(site, stack, rc.fh, WordBufDisj(base_ptr, cap), m, addr, val,
+            λ b b_w hd => word_buf_subspan<M>(wb, idx, b, b_w, hi, hd),
+            word_buf_disj_code<M>(wb, idx, hi));
+    hw_store_seq(hev_a, hev_v, hwr, hres, hstk, hrest(m1, hrd, hwb1, hother, hp))
+}
+
+// ---------------------------------------------------------------------------
+// 6. Multi-Function `compile_c0_fn` / `compile_hfn` Chain & Length Combinators
+
+theorem hcmd_len_seq_le(a, b: HCmd, na, nb: Nat,
+    ha: fcmd_len(compile_hcmd(a)) <= na, hb: fcmd_len(compile_hcmd(b)) <= nb):
+    fcmd_len(compile_hcmd(HSeq(a, b))) <= na + nb {
+    Nat::add_le_mono(fcmd_len(compile_hcmd(a)), na, fcmd_len(compile_hcmd(b)), nb, ha, hb)
+}
+
+theorem hcmd_len_if_le(cond: HExpr, t, e: HCmd, nc, nt, ne: Nat,
+    hc: fcmd_len(compile_hexpr(cond, 0)) <= nc,
+    ht: fcmd_len(compile_hcmd(t)) <= nt,
+    he: fcmd_len(compile_hcmd(e)) <= ne):
+    fcmd_len(compile_hcmd(HIfNz(cond, t, e))) <= nc + (14 + (nt + ne)) {
+    Nat::add_le_mono(fcmd_len(compile_hexpr(cond, 0)), nc,
+        14 + (fcmd_len(compile_hcmd(t)) + fcmd_len(compile_hcmd(e))), 14 + (nt + ne), hc,
+        Nat::add_le_mono_l(14, fcmd_len(compile_hcmd(t)) + fcmd_len(compile_hcmd(e)), nt + ne,
+            Nat::add_le_mono(fcmd_len(compile_hcmd(t)), nt, fcmd_len(compile_hcmd(e)), ne, ht, he)))
+}
+
+theorem hcmd_len_while_le(cond: HExpr, body: HCmd, nc, nb: Nat,
+    hc: fcmd_len(compile_hexpr(cond, 0)) <= nc,
+    hb: fcmd_len(compile_hcmd(body)) <= nb):
+    fcmd_len(compile_hcmd(HWhileNz(cond, body))) <= nc + (14 + (nb + nc)) {
+    Nat::add_le_mono(fcmd_len(compile_hexpr(cond, 0)), nc,
+        14 + (fcmd_len(compile_hcmd(body)) + fcmd_len(compile_hexpr(cond, 0))), 14 + (nb + nc), hc,
+        Nat::add_le_mono_l(14, fcmd_len(compile_hcmd(body)) + fcmd_len(compile_hexpr(cond, 0)), nb + nc,
+            Nat::add_le_mono(fcmd_len(compile_hcmd(body)), nb, fcmd_len(compile_hexpr(cond, 0)), nc, hb, hc)))
+}
+
+// Generic `compile_c0_fn` `asm_back` and `Outside` chain steps (reusable across
+// all 25 functions of `k0_5_core`, `k0_5_conv`, and `k0_5_check`!).
+fn c0_fn_steps(start: Prog, fn_lbl, lo, locals: Nat, body: FCmd) → Nat {
+    compile_fcmd_extends(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals)))), lo).steps + 3
+}
+
+theorem c0_fn_asm_back_step(start: Prog, fn_lbl, lo, locals: Nat, body: FCmd):
+    (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog,
+        compile_fcmd_extends(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals)))), lo).steps + 2) =
+     At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))))) ∧
+    (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog, c0_fn_steps(start, fn_lbl, lo, locals, body)) = start) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(body, p_alloc, lo);
+    have b2: (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog, ext.steps + 2) = p_alloc) =
+        trans(sym(asm_back_add_r(2, ext.steps, compile_c0_fn(start, fn_lbl, lo, locals, body).prog)), ext.back_eq);
+    have b3: (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog, ext.steps + 3) = start) =
+        trans(sym(asm_back_add(ext.steps + 2, 1, compile_c0_fn(start, fn_lbl, lo, locals, body).prog)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), b2));
+    ⟨b2, b3⟩
+}
+
+theorem outside_c0_fn_step(start: Prog, fn_lbl, lo_fn, locals: Nat, body: FCmd,
+    lo, hi: Nat, h_lo: 1 <= lo, h_hi: hi <= lo_fn, fn_out: (fn_lbl < lo) ∨ (hi <= fn_lbl)):
+    Outside(c0_fn_steps(start, fn_lbl, lo_fn, locals, body),
+        compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog, lo, hi) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(body, p_alloc, lo_fn);
+    let r_body = compile_fcmd(p_alloc, lo_fn, body);
+    let full = compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog;
+    have o_epi: Outside(2, full, lo, hi) = ⟨Inl(h_lo), ⟨Inl(h_lo), trivial⟩⟩;
+    have o_body: Outside(ext.steps, r_body.prog, lo, hi) =
+        outside_of_inside_right(ext.steps, r_body.prog, lo, hi, lo_fn, r_body.next_lbl, h_lo, h_hi, ext.inside);
+    have o_eb: Outside(ext.steps + 2, full, lo, hi) = outside_concat_r(2, ext.steps, full, lo, hi, o_epi, o_body);
+    have b2 = (c0_fn_asm_back_step(start, fn_lbl, lo_fn, locals, body)).left;
+    outside_concat(ext.steps + 2, 1, full, lo, hi, o_eb,
+        j(sym(b2), λ q _ => Outside(1, q, lo, hi), ⟨fn_out, trivial⟩))
+}
+
+// Generic label preservation across a `compile_c0_fn` suffix (whenever `target ≠ fn_lbl` and `target < lo_fn`):
+theorem asm_labels_c0_fn_pres(start: Prog, fn_lbl, lo_fn, locals: Nat, body: FCmd,
+    target: Nat, h_pos: 1 <= target, h_lt: target < lo_fn, h_ne: (fn_lbl < target) ∨ (target + 1 <= fn_lbl)):
+    asm_labels(compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog, target) = asm_labels(start, target) {
+    let full = compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog;
+    let k = c0_fn_steps(start, fn_lbl, lo_fn, locals, body);
+    have hout = outside_c0_fn_step(start, fn_lbl, lo_fn, locals, body, target, target + 1, h_pos, h_lt, h_ne);
+    have hback = (c0_fn_asm_back_step(start, fn_lbl, lo_fn, locals, body)).right;
+    trans(asm_target_skip_outside(k, full, target, target, target + 1, Nat::le_refl(target), Nat::le_refl(target + 1), hout),
+        cong_fn<Prog, Nat>(λ q => asm_target(q, target), hback))
+}
+
+// Generic label value at `compile_c0_fn`'s own entry (`fn_lbl` when `1 <= fn_lbl < lo_fn`):
+theorem asm_labels_c0_fn_here(start: Prog, fn_lbl, lo_fn, locals: Nat, body: FCmd,
+    h_pos: 1 <= fn_lbl, h_lt: fn_lbl < lo_fn):
+    asm_labels(compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog, fn_lbl) = prog_len(start) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(body, p_alloc, lo_fn);
+    let r_body = compile_fcmd(p_alloc, lo_fn, body);
+    let full = compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog;
+    have o_epi: Outside(2, full, fn_lbl, fn_lbl + 1) = ⟨Inl(h_pos), ⟨Inl(h_pos), trivial⟩⟩;
+    have o_body: Outside(ext.steps, r_body.prog, fn_lbl, fn_lbl + 1) =
+        outside_of_inside_right(ext.steps, r_body.prog, fn_lbl, fn_lbl + 1, lo_fn, r_body.next_lbl, h_pos, h_lt, ext.inside);
+    have o_eb: Outside(ext.steps + 2, full, fn_lbl, fn_lbl + 1) =
+        outside_concat_r(2, ext.steps, full, fn_lbl, fn_lbl + 1, o_epi, o_body);
+    have b2 = (c0_fn_asm_back_step(start, fn_lbl, lo_fn, locals, body)).left;
+    asm_labels_of_outside(full, start, ext.steps + 2, fn_lbl, fn_lbl, fn_lbl + 1,
+        Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))),
+        Nat::le_refl(fn_lbl), Nat::le_refl(fn_lbl + 1), b2, o_eb)
+}

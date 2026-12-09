@@ -279,8 +279,8 @@ fn infer_10_19() → FCmd {
                     fseq([
                         // 17 -> Id(29), 18 -> SEq(30)
                         FBase(CStmt(SelectEq(S1, Var(S4), k_imm(17), k_imm(29), k_imm(30)))),
-                        FReload(S0, 0), k_set_imm(S2, 0), FReload(S3, 4), FReload(S4, 5), FReload(S5, 5), k_set_imm(S6, 0),
-                        FCall(LBL_ALLOC_NODE()), FSpill(S0, 3),
+                        k_set_imm(S2, 0), FReload(S3, 4), FReload(S4, 5), FReload(S5, 5), k_set_imm(S6, 0),
+                        k_call_alloc_s16(), FSpill(S0, 3),
                     ])),
             ]), FBase(CNop)),
         ]), FBase(CNop)),
@@ -600,7 +600,7 @@ fn infer_34_elimwf() → FCmd {
                     FReload(S1, 7), k_lift_call(S1, 0, 2), FSpill(S0, 10),
                     k_alloc0_imm(0, 1), FSpill(S0, 11), // v1
                     k_alloc0_imm(0, 0), FBase(CStmt(Assign(S5, Var(S0)))),
-                    FReload(S0, 0), FReload(S1, 13), FReload(S2, 9), FReload(S3, 10), FReload(S4, 11), FCall(LBL_MK_NTH()),
+                    FReload(S1, 13), FReload(S2, 9), FReload(S3, 10), FReload(S4, 11), k_call_mk_nth_s15(),
                     FSpill(S0, 9),
                     FReload(S1, 8), k_lift_call(S1, 1, 3), FSpill(S0, 10), // m^(3,1)
                     FReload(S1, 10), FReload(S3, 9), k_subst0_s13(), FSpill(S0, 9),
@@ -612,8 +612,8 @@ fn infer_34_elimwf() → FCmd {
                         FReload(S1, 6), k_lift_call(S1, 0, 3), FSpill(S0, 9),
                         FReload(S1, 7), k_lift_call(S1, 1, 3), FSpill(S0, 12),
                         k_alloc0_imm(0, 2), FBase(CStmt(Assign(S5, Var(S0)))),
-                        FReload(S0, 0), k_set_imm(S1, 37), FReload(S2, 13),
-                        FReload(S3, 9), FReload(S4, 12), FReload(S6, 11), FCall(LBL_ALLOC_NODE()),
+                        k_set_imm(S1, 37), FReload(S2, 13),
+                        FReload(S3, 9), FReload(S4, 12), FReload(S6, 11), k_call_alloc_s16(),
                         FBase(CStmt(Assign(S3, Var(S0)))), FReload(S1, 10), k_subst0_s13(), FSpill(S0, 9),
                         k_load_arena_L(S4, 1, 3), FSpill(S4, 11),
                         k_check_L(11, 9), FSpill(S0, 12),
@@ -721,8 +721,8 @@ fn infer_35_37_intro() → FCmd {
                                 k_load_arena_L(S4, 1, 4), FSpill(S4, 8), // a
                                 k_check_L(8, 5),
                                 FIfNz(S0, fseq([
-                                    FReload(S0, 0), k_set_imm(S1, 24), FReload(S2, 4), FReload(S3, 5), FReload(S4, 7),
-                                    k_set_imm(S5, 0), k_set_imm(S6, 0), FCall(LBL_ALLOC_NODE()), FSpill(S0, 9), // wf_ty
+                                    k_set_imm(S1, 24), FReload(S2, 4), FReload(S3, 5), FReload(S4, 7),
+                                    k_set_imm(S5, 0), k_set_imm(S6, 0), k_call_alloc_s16(), FSpill(S0, 9), // wf_ty
                                     FReload(S1, 7), FReload(S3, 8), k_subst0_s13(), FSpill(S0, 10),
                                     FReload(S0, 0), FReload(S1, 4), FReload(S2, 9), FReload(S3, 10), FCall(LBL_MK_VEC()),
                                     FSpill(S0, 10), // cs_expected
@@ -1095,107 +1095,7 @@ fn check_env_body_of(one: FCmd) → FCmd {
 fn check_env_body() → FCmd { check_env_body_of(check_env_one_decl()) }
 
 // ---------------------------------------------------------------------------
-// 8. Compositional length proofs & `compile_k0_5_check` (6 functions, 28,038 B)
-
-theorem len_infer_sort_body(): fcmd_len(infer_sort_body()) = 333 { refl }
-theorem len_check_body(): fcmd_len(check_body()) = 212 { refl }
-theorem len_infer_leaves_0_9(): fcmd_len(infer_leaves_0_9()) = 1278 { refl }
-theorem len_infer_10_19(): fcmd_len(infer_10_19()) = 3012 { refl }
-theorem len_infer_20_24(): fcmd_len(infer_20_24()) = 1960 { refl }
-
-theorem len_infer_body(): fcmd_len(infer_body()) = 6897 {
-    let s30 = fcmd_len(k_set_L_imm(3, 0));
-    let de = fcmd_len(k_depth_enter());
-    let dx = fcmd_len(k_depth_exit());
-    let sf = fcmd_len(k_spend_fuel());
-    let la = fcmd_len(k_load_arena_L(S4, 1, 0));
-    let c10 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(10), k_imm(1), k_imm(0)))));
-    let c20 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(20), k_imm(1), k_imm(0)))));
-    let c25 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(25), k_imm(1), k_imm(0)))));
-    let hi = fcmd_len(fseq([FReload(S0, 0), FReload(S1, 1), FReload(S2, 2), FCall(LBL_INFER_HI()), FSpill(S0, 3)]));
-    have h0 = cong_fn<Nat, Nat>(λ n =>
-        5 + (5 + (s30 + (de + ((14 + ((sf + ((14 + ((la + (5 + (c10 + ((14 + (n + (c20 + ((14 + (fcmd_len(infer_10_19()) + (c25 + ((14 + (fcmd_len(infer_20_24()) + hi)) + 0)))) + 0)))) + 0)))) + 0)) + (dx + 0))) + 0)) + (5 + 0))))),
-        len_infer_leaves_0_9());
-    have h1 = cong_fn<Nat, Nat>(λ n =>
-        5 + (5 + (s30 + (de + ((14 + ((sf + ((14 + ((la + (5 + (c10 + ((14 + (1278 + (c20 + ((14 + (n + (c25 + ((14 + (fcmd_len(infer_20_24()) + hi)) + 0)))) + 0)))) + 0)))) + 0)) + (dx + 0))) + 0)) + (5 + 0))))),
-        len_infer_10_19());
-    have h2 = cong_fn<Nat, Nat>(λ n =>
-        5 + (5 + (s30 + (de + ((14 + ((sf + ((14 + ((la + (5 + (c10 + ((14 + (1278 + (c20 + ((14 + (3012 + (c25 + ((14 + (n + hi)) + 0)))) + 0)))) + 0)))) + 0)) + (dx + 0))) + 0)) + (5 + 0))))),
-        len_infer_20_24());
-    trans(h0, trans(h1, trans(h2, refl)))
-}
-
-theorem len_infer_25_30(): fcmd_len(infer_25_30()) = 1443 { refl }
-theorem len_infer_31_32(): fcmd_len(infer_31_32()) = 2982 { refl }
-
-theorem len_infer_25_32(): fcmd_len(infer_25_32()) = 4479 {
-    let c31 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(31), k_imm(1), k_imm(0)))));
-    have h1 = cong_fn<Nat, Nat>(λ n => c31 + ((14 + (n + fcmd_len(infer_31_32()))) + 0), len_infer_25_30());
-    have h2 = cong_fn<Nat, Nat>(λ m => c31 + ((14 + (1443 + m)) + 0), len_infer_31_32());
-    trans(h1, trans(h2, refl))
-}
-
-theorem len_infer_33_elimw(): fcmd_len(infer_33_elimw()) = 2278 { refl }
-theorem len_infer_34_elimwf(): fcmd_len(infer_34_elimwf()) = 2372 { refl }
-
-theorem len_infer_33_34_w_wf(): fcmd_len(infer_33_34_w_wf()) = 4886 {
-    let la1 = fcmd_len(k_load_arena_L(S4, 1, 4));
-    let inf4 = fcmd_len(k_infer_L(4));
-    let e6 = fcmd_len(k_load_ctx(S6, 7));
-    let w5 = fcmd_len(k_whnf_L(5, 1));
-    let la5 = fcmd_len(k_load_arena_L(S4, 5, 0));
-    let c33 = fcmd_len(FBase(CStmt(SelectEq(S6, Var(S5), k_imm(33), k_imm(1), k_imm(0)))));
-    have h1 = cong_fn<Nat, Nat>(λ n =>
-        la1 + (5 + (inf4 + (5 + ((e6 + (14 + (0 + (w5 + (5 + ((e6 + (14 + (0 + (la5 + (5 + (c33 + ((14 + (n + fcmd_len(infer_34_elimwf()))) + 0))))))) + 0)))))) + 0)))),
-        len_infer_33_elimw());
-    have h2 = cong_fn<Nat, Nat>(λ m =>
-        la1 + (5 + (inf4 + (5 + ((e6 + (14 + (0 + (w5 + (5 + ((e6 + (14 + (0 + (la5 + (5 + (c33 + ((14 + (2278 + m)) + 0))))))) + 0)))))) + 0)))),
-        len_infer_34_elimwf());
-    trans(h1, trans(h2, refl))
-}
-
-theorem len_infer_35_37_intro(): fcmd_len(infer_35_37_intro()) = 2589 { refl }
-theorem len_infer_38_case(): fcmd_len(infer_38_case()) = 1997 { refl }
-theorem len_infer_39_elimnat(): fcmd_len(infer_39_elimnat()) = 1621 { refl }
-
-theorem len_infer_38_39_case_nat(): fcmd_len(infer_38_39_case_nat()) = 3672 {
-    let c38 = fcmd_len(FBase(CStmt(SelectEq(S5, Var(S4), k_imm(38), k_imm(1), k_imm(0)))));
-    have h1 = cong_fn<Nat, Nat>(λ n => c38 + ((14 + (n + fcmd_len(infer_39_elimnat()))) + 0), len_infer_38_case());
-    have h2 = cong_fn<Nat, Nat>(λ m => c38 + ((14 + (1997 + m)) + 0), len_infer_39_elimnat());
-    trans(h1, trans(h2, refl))
-}
-
-theorem len_infer_hi_body(): fcmd_len(infer_hi_body()) = 15828 {
-    let s30 = fcmd_len(k_set_L_imm(3, 0));
-    let c33 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(33), k_imm(1), k_imm(0)))));
-    let c35 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(35), k_imm(1), k_imm(0)))));
-    let c38 = fcmd_len(FBase(CStmt(SelectLt(S5, Var(S4), k_imm(38), k_imm(1), k_imm(0)))));
-    have h1 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (s30 + (5 + (c33 + ((14 + (n + (c35 + ((14 + (fcmd_len(infer_33_34_w_wf()) + (c38 + ((14 + (fcmd_len(infer_35_37_intro()) + fcmd_len(infer_38_39_case_nat()))) + 0)))) + 0)))) + (5 + 0))))))), len_infer_25_32());
-    have h2 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (s30 + (5 + (c33 + ((14 + (4479 + (c35 + ((14 + (n + (c38 + ((14 + (fcmd_len(infer_35_37_intro()) + fcmd_len(infer_38_39_case_nat()))) + 0)))) + 0)))) + (5 + 0))))))), len_infer_33_34_w_wf());
-    have h3 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (s30 + (5 + (c33 + ((14 + (4479 + (c35 + ((14 + (4886 + (c38 + ((14 + (n + fcmd_len(infer_38_39_case_nat()))) + 0)))) + 0)))) + (5 + 0))))))), len_infer_35_37_intro());
-    have h4 = cong_fn<Nat, Nat>(λ n => 5 + (5 + (5 + (s30 + (5 + (c33 + ((14 + (4479 + (c35 + ((14 + (4886 + (c38 + ((14 + (2589 + n)) + 0)))) + 0)))) + (5 + 0))))))), len_infer_38_39_case_nat());
-    trans(h1, trans(h2, trans(h3, trans(h4, refl))))
-}
-
-theorem len_check_deps_body(): fcmd_len(check_deps_body()) = 2374 { refl }
-theorem len_check_env_one_decl(): fcmd_len(check_env_one_decl()) = 1894 { refl }
-
-theorem len_check_env_body(): fcmd_len(check_env_body()) = 2288 {
-    let s30 = fcmd_len(k_set_L_imm(3, 0));
-    let lc15 = fcmd_len(k_load_ctx(S4, 15));
-    let lc1 = fcmd_len(k_load_ctx(S4, 1));
-    let sc4 = fcmd_len(k_store_ctx_imm(4, 0));
-    let sc19 = fcmd_len(k_store_ctx_imm(19, 0));
-    let lc17 = fcmd_len(k_load_ctx(S0, 17));
-    let i0 = fcmd_len(k_set_imm(S3, 0));
-    let st = fcmd_len(FBase(CStore(S0, S3)));
-    let add8 = fcmd_len(FBase(CStmt(Bin(S0, Add, Var(S0), k_imm(8)))));
-    let cmp = fcmd_len(FBase(CStmt(SelectLt(S7, Var(S3), Var(S4), k_imm(1), k_imm(0)))));
-    let ld = fcmd_len(FBase(CLoad(S0, S0)));
-    trans(cong_fn<Nat, Nat>(λ n =>
-        5 + (5 + (5 + (s30 + (lc15 + (5 + (lc1 + (5 + (sc4 + (sc19 + (lc17 + (i0 + (st + (add8 + (st + (add8 + (st + (add8 + (st + (add8 + (st + (5 + (5 + (cmp + ((14 + (n + (5 + (5 + (cmp + 0))))) + (lc17 + (ld + 0)))))))))))))))))))))))))),
-        len_check_env_one_decl()), refl)
-}
+// 8. Symbolic O(1) length & compositional upper bounds + `compile_k0_5_check` (6 functions)
 
 fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 3, infer_sort_body());
@@ -1204,6 +1104,12 @@ fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 14, infer_hi_body());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 7, check_deps_body());
     compile_c0_fn(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 11, check_env_body())
+}
+
+fn k0_5_check_size() → Nat {
+    (((((27 + fcmd_len(infer_sort_body())) + (27 + fcmd_len(check_body()))) +
+        (27 + fcmd_len(infer_body()))) + (27 + fcmd_len(infer_hi_body()))) +
+        (27 + fcmd_len(check_deps_body()))) + (27 + fcmd_len(check_env_body()))
 }
 
 theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fills())):
@@ -1222,16 +1128,40 @@ theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fill
 }
 
 theorem prog_len_compile_k0_5_check(start: Prog, lo, base: Nat, h_base: prog_len(start) = base):
-    prog_len(compile_k0_5_check(start, lo).prog) = base + 28094 {
+    prog_len(compile_k0_5_check(start, lo).prog) = base + k0_5_check_size() {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 3, infer_sort_body());
     let r1 = compile_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 4, check_body());
     let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_body());
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 14, infer_hi_body());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 7, check_deps_body());
-    have e0 = prog_len_compile_c0_fn_step(start, LBL_INFER_SORT(), lo, 3, base, 333, base + 360, infer_sort_body(), h_base, len_infer_sort_body(), refl);
-    have e1 = prog_len_compile_c0_fn_step(r0.prog, LBL_CHECK(), r0.next_lbl, 4, base + 360, 212, base + 599, check_body(), e0, len_check_body(), Nat::add_assoc(base, 360, 239));
-    have e2 = prog_len_compile_c0_fn_step(r1.prog, LBL_INFER(), r1.next_lbl, 10, base + 599, 6897, base + 7523, infer_body(), e1, len_infer_body(), Nat::add_assoc(base, 599, 6924));
-    have e3 = prog_len_compile_c0_fn_step(r2.prog, LBL_INFER_HI(), r2.next_lbl, 14, base + 7523, 15828, base + 23378, infer_hi_body(), e2, len_infer_hi_body(), Nat::add_assoc(base, 7523, 15855));
-    have e4 = prog_len_compile_c0_fn_step(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 7, base + 23378, 2374, base + 25779, check_deps_body(), e3, len_check_deps_body(), Nat::add_assoc(base, 23378, 2401));
-    prog_len_compile_c0_fn_step(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 11, base + 25779, 2288, base + 28094, check_env_body(), e4, len_check_env_body(), Nat::add_assoc(base, 25779, 2315))
+    let s0 = 27 + fcmd_len(infer_sort_body());
+    let s1 = 27 + fcmd_len(check_body());
+    let s2 = 27 + fcmd_len(infer_body());
+    let s3 = 27 + fcmd_len(infer_hi_body());
+    let s4 = 27 + fcmd_len(check_deps_body());
+    let s5 = 27 + fcmd_len(check_env_body());
+    have e0 = prog_len_c0_fn_chain(start, LBL_INFER_SORT(), lo, 3, base, infer_sort_body(), h_base);
+    have e1 = trans(prog_len_c0_fn_chain(r0.prog, LBL_CHECK(), r0.next_lbl, 4, base + s0, check_body(), e0), Nat::add_assoc(base, s0, s1));
+    have e2 = trans(prog_len_c0_fn_chain(r1.prog, LBL_INFER(), r1.next_lbl, 10, base + (s0 + s1), infer_body(), e1), Nat::add_assoc(base, s0 + s1, s2));
+    have e3 = trans(prog_len_c0_fn_chain(r2.prog, LBL_INFER_HI(), r2.next_lbl, 14, base + ((s0 + s1) + s2), infer_hi_body(), e2), Nat::add_assoc(base, (s0 + s1) + s2, s3));
+    have e4 = trans(prog_len_c0_fn_chain(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 7, base + (((s0 + s1) + s2) + s3), check_deps_body(), e3), Nat::add_assoc(base, ((s0 + s1) + s2) + s3, s4));
+    trans(prog_len_c0_fn_chain(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 11, base + ((((s0 + s1) + s2) + s3) + s4), check_env_body(), e4), Nat::add_assoc(base, (((s0 + s1) + s2) + s3) + s4, s5))
+}
+
+theorem len_chk_0_le(): 27 + fcmd_len(infer_sort_body()) <= 1024 { trivial }
+theorem len_chk_1_le(): 27 + fcmd_len(check_body()) <= 1024 { trivial }
+theorem len_chk_2_le(): 27 + fcmd_len(infer_body()) <= 12288 { trivial }
+theorem len_chk_3_le(): 27 + fcmd_len(infer_hi_body()) <= 24576 { trivial }
+theorem len_chk_4_le(): 27 + fcmd_len(check_deps_body()) <= 4096 { trivial }
+theorem len_chk_5_le(): 27 + fcmd_len(check_env_body()) <= 4096 { trivial }
+
+theorem k0_5_check_size_le(): k0_5_check_size() <= 49152 {
+    have h01 = Nat::add_le_mono(27 + fcmd_len(infer_sort_body()), 1024, 27 + fcmd_len(check_body()), 1024, len_chk_0_le(), len_chk_1_le());
+    have h02 = Nat::add_le_mono((27 + fcmd_len(infer_sort_body())) + (27 + fcmd_len(check_body())), 1024 + 1024, 27 + fcmd_len(infer_body()), 12288, h01, len_chk_2_le());
+    have h03 = Nat::add_le_mono(((27 + fcmd_len(infer_sort_body())) + (27 + fcmd_len(check_body()))) + (27 + fcmd_len(infer_body())), (1024 + 1024) + 12288, 27 + fcmd_len(infer_hi_body()), 24576, h02, len_chk_3_le());
+    have h04 = Nat::add_le_mono((((27 + fcmd_len(infer_sort_body())) + (27 + fcmd_len(check_body()))) + (27 + fcmd_len(infer_body()))) + (27 + fcmd_len(infer_hi_body())), ((1024 + 1024) + 12288) + 24576, 27 + fcmd_len(check_deps_body()), 4096, h03, len_chk_4_le());
+    have h05 = Nat::add_le_mono(((((27 + fcmd_len(infer_sort_body())) + (27 + fcmd_len(check_body()))) + (27 + fcmd_len(infer_body()))) + (27 + fcmd_len(infer_hi_body()))) + (27 + fcmd_len(check_deps_body())), (((1024 + 1024) + 12288) + 24576) + 4096, 27 + fcmd_len(check_env_body()), 4096, h04, len_chk_5_le());
+    Nat::le_trans(k0_5_check_size(),
+        ((((1024 + 1024) + 12288) + 24576) + 4096) + 4096,
+        49152, h05, trivial)
 }
