@@ -36,3 +36,60 @@ cache.
 
 - **[[wasm-build]]** owns the session. Assumed here: only that the session
   can start from an elaborator other than a fresh prelude one.
+
+## Log
+
+- 2026-12-09: audited, measured, and the groundwork landed; the session's
+  loader is next.
+  - **Portable.** The image bytes hold nothing tied to pointer width,
+    endianness or the host. Lengths are u64 LE read back through
+    `usize::try_from`. Pointers are only in-process memo keys. No paths,
+    times or process ids are stored, and the x86 SHA-256 path gives the same
+    digest as the portable one. A key covers the format, module, source,
+    lint profile and dependency interfaces, not the build or target. The
+    one truncating read (`WorldRecord::decode`, `u64 as usize`) now
+    saturates, so a 32-bit target refuses an overflowing count rather than
+    wrapping it.
+  - **No threads.** The decode paths that always spawn a big-stack thread
+    (a lazy declaration over 512 nodes, `relocate_events`, a sealed proof's
+    load) and the decode worker run on the caller's stack under
+    `cfg!(target_family = "wasm")`. The module links a 16 MiB stack
+    against the decoder's 9 MiB at the default depth. Natively they still
+    spawn, because a lazy decode can start deep inside elaboration.
+  - **Bytes, not files.** `ModuleImageCache::decode` is `load` without the
+    file read, and `heather-cache` builds for `wasm32-wasip1`.
+  - **Measured** natively on `lib/std/data/sorting.hthr`'s 22-module
+    closure:
+
+    | | time |
+    |---|---|
+    | elaborate from source | 7.9 s |
+    | replay, kernel re-checking every declaration | 0.61 s (decode 57 ms, recheck 358 ms) |
+    | replay vouched for by the verdict store | 0.07 s |
+
+    The re-checked replay is what a page gets, since it has no verdict
+    store, and it is still about 13 times faster than elaborating. The
+    images are 7.6 MB raw and 0.82 MB gzipped, against 0.64 MB of source
+    and a 15 MB module.
+  - **The loader, planned.** Replay re-checks everything, so a wrong map
+    can only fail, never mislead. That lets the session move an image by
+    module name rather than recompute the CLI's keys:
+    1. Read the image's world record (`WorldRecord::modules`, `base`);
+       every module it names must already be loaded.
+    2. Check `ModuleDependencyIdentity` against those modules' interface
+       hashes, in the record's order; on a mismatch, fall back to source.
+    3. Decode the image over a stand-in prefix of `base` bindings.
+    4. Relocate it with a move map: old ranges are the prelude, then each
+       record module's binding count; new ranges are the session's world.
+    5. `replay_module_delta`.
+
+    A module checked from source has no interface hash unless it is
+    elaborated through `elab_module_delta`, so images above it fall back
+    to source too. Images with expected refusals, or built over a
+    tactic-only world, are skipped.
+  - **The bundle.** Plan: `heather check --cache --cache-dir D` over the
+    modules the page offers, then copy each module's image, found through
+    its `.src` pointer (`SourceKey::for_source`), with a manifest of name,
+    source and image. The page fetches them lazily (HTTP cache, or
+    IndexedDB keyed by content hash), and the session takes them through
+    a `heather_set_image(name)` export.
