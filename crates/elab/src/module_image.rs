@@ -3789,7 +3789,7 @@ fn run_on_decode_worker<T: Send + 'static>(
         .saturating_mul(DECODE_FRAME_BYTES)
         .saturating_add(DECODE_BASE_BYTES);
     if stack <= DEFAULT_DECODE_STACK {
-        if HAS_DECODE_STACK.with(|c| c.get()) {
+        if HAS_DECODE_STACK.with(|c| c.get()) || cfg!(target_family = "wasm") {
             return f();
         }
         return DECODE_WORKER.with(|cell| {
@@ -3807,6 +3807,10 @@ fn run_on_decode_worker<T: Send + 'static>(
 /// the depth budget holds whatever stack the caller has: the main thread's
 /// 8 MiB, a spawned thread's 2 MiB default, or a test runner's
 /// (issues/module-image-decode-depth-vs-stack.md).
+///
+/// WebAssembly has no threads to spawn (`crates/web`): there a decode within
+/// the default depth runs on the caller's stack, which the module links at
+/// 16 MiB (`scripts/web-build`), and a deeper budget is refused.
 fn decode_on_own_stack<T: Send>(
     limits: &ModuleImageLimits,
     decode: impl FnOnce() -> Result<T, ModuleImageDecodeError> + Send,
@@ -3814,6 +3818,9 @@ fn decode_on_own_stack<T: Send>(
     let stack = (limits.max_depth as usize)
         .saturating_mul(DECODE_FRAME_BYTES)
         .saturating_add(DECODE_BASE_BYTES);
+    if cfg!(target_family = "wasm") {
+        return if stack <= DEFAULT_DECODE_STACK { decode() } else { Err(ModuleImageDecodeError::NoStack) };
+    }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("module-image".into())
