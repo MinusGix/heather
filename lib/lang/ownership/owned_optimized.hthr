@@ -250,3 +250,146 @@ theorem owned_end_to_end_arena<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_c
             replay_runs_same(owned_rules(), owned_base(x.witness, merge), opt, plans, x.proof.right)), code, placement, program, lowered,
         fetch, data, last, origin, stack, top, spans, blocks)
 }
+
+// ---------------------------------------------------------------------------
+// Per-routine staging for `placed_replayed(place(...), merge, plans)`
+//
+// Large multi-function certificates check each function's placement + merge +
+// replay in its own `refl` theorem (`place_replay_one`) and assemble the
+// program-level equality via `place_replay_tail_step` / `placed_replayed_of_all`,
+// avoiding whole-program `refl` fuel exhaustion.
+
+theorem list_drop_zero<A>(xs: List<A>): xs.drop(0) = xs {
+    match xs { Nil => refl, Cons(_, _) => refl }
+}
+
+theorem list_drop_len<A>(xs: List<A>): xs.drop(xs.len()) = Nil {
+    match xs { Nil => refl, Cons(_, rest) => list_drop_len<A>(rest) }
+}
+
+theorem list_drop_eq_cons<A>(xs: List<A>, d: A): (k: Nat) → Succ(k).leb(xs.len()) = True →
+    xs.drop(k) = Cons(xs.nth(k).unwrap_or(d), xs.drop(Succ(k)))
+{
+    match xs {
+        Nil => λ k h => absurd(h),
+        Cons(x, rest) => λ k => match k {
+            Zero => λ _ => cong_fn(λ (t: List<A>) => Cons(x, t), sym(list_drop_zero<A>(rest))),
+            Succ(k2) => λ h => list_drop_eq_cons<A>(rest, d, k2, h),
+        },
+    }
+}
+
+fn replay_plan_at(plans: List<RoutinePlan>, k: Nat) → RoutinePlan {
+    plans.nth(k).unwrap_or(RoutinePlan(All, Nil))
+}
+
+fn place_replay_one(tys: Nat → Type, cx: PCx(tys), merge: Bool, f: Func, plan: RoutinePlan) → Option<Routine> {
+    (match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }).and_then(λ (r: Routine) =>
+        match r.body.allocates() {
+            True => None,
+            False => replay_routine(owned_rules(), match merge { True => r.merged(), False => r }, plan),
+        })
+}
+
+fn PlaceReplayAll(tys: Nat → Type, cx: PCx(tys), merge: Bool, fs: List<Func>, plans: List<RoutinePlan>, qs: List<Routine>) → Type {
+    Exists<List<Routine>>(λ rs =>
+        (place_all(tys, cx, fs) = Some(rs)) ∧
+        (routines_allocate(rs) = False) ∧
+        (replay_routines(owned_rules(), match merge { True => routines_merged(rs), False => rs }, plans) = Some(qs)))
+}
+
+theorem place_replay_nil(tys: Nat → Type, cx: PCx(tys), merge: Bool):
+    PlaceReplayAll(tys, cx, merge, Nil, Nil, Nil)
+{
+    Exists(Nil, ⟨refl, ⟨refl,
+        match merge as λ b => replay_routines(owned_rules(), match b { True => Nil, False => Nil }, Nil) = Some(Nil) {
+            True => refl,
+            False => refl,
+        }⟩⟩)
+}
+
+theorem place_replay_cons(tys: Nat → Type, cx: PCx(tys), merge: Bool,
+    f: Func, rest_f: List<Func>, plan: RoutinePlan, rest_p: List<RoutinePlan>, q: Routine, rest_q: List<Routine>,
+    h1: place_replay_one(tys, cx, merge, f, plan) = Some(q),
+    h2: PlaceReplayAll(tys, cx, merge, rest_f, rest_p, rest_q)):
+    PlaceReplayAll(tys, cx, merge, Cons(f, rest_f), Cons(plan, rest_p), Cons(q, rest_q))
+{
+    let x = Option::and_then_some(match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) },
+        λ (r: Routine) => match r.body.allocates() {
+            True => None,
+            False => replay_routine(owned_rules(), match merge { True => r.merged(), False => r }, plan),
+        }, q, h1);
+    let r = x.witness;
+    have hpr: ((match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }) = Some(r)) = x.proof.left;
+    let al: ((r.body.allocates() = False) ∧ (replay_routine(owned_rules(), match merge { True => r.merged(), False => r }, plan) = Some(q))) =
+        (match r.body.allocates() as λ b => (match b { True => None, False => replay_routine(owned_rules(), match merge { True => r.merged(), False => r }, plan) }) = Some(q) →
+            (b = False) ∧ (replay_routine(owned_rules(), match merge { True => r.merged(), False => r }, plan) = Some(q)) {
+            True => λ no => absurd(no),
+            False => λ hr => ⟨refl, hr⟩,
+        })(x.proof.right);
+    let rs = h2.witness;
+    have hpa: (place_all(tys, cx, Cons(f, rest_f)) = Some(Cons(r, rs))) =
+        j(sym(hpr), λ o _ => (o.and_then(λ r0 => (place_all(tys, cx, rest_f)).map(λ rs0 => Cons(r0, rs0)))) = Some(Cons(r, rs)),
+            j(sym(h2.proof.left), λ o2 _ => (o2.map(λ rs0 => Cons(r, rs0))) = Some(Cons(r, rs)), refl));
+    have hna: (routines_allocate(Cons(r, rs)) = False) =
+        j(sym(al.left), λ b _ => (b || routines_allocate(rs)) = False, h2.proof.right.left);
+    have hrep: (replay_routines(owned_rules(), match merge { True => routines_merged(Cons(r, rs)), False => Cons(r, rs) }, Cons(plan, rest_p)) = Some(Cons(q, rest_q))) =
+        (match merge as λ b =>
+            (replay_routine(owned_rules(), match b { True => r.merged(), False => r }, plan) = Some(q)) →
+            (replay_routines(owned_rules(), match b { True => routines_merged(rs), False => rs }, rest_p) = Some(rest_q)) →
+            (replay_routines(owned_rules(), match b { True => routines_merged(Cons(r, rs)), False => Cons(r, rs) }, Cons(plan, rest_p)) = Some(Cons(q, rest_q))) {
+            True => λ hr1 hr2 =>
+                j(sym(hr1), λ o1 _ => (o1.and_then(λ r2 => (replay_routines(owned_rules(), routines_merged(rs), rest_p)).map(λ rs2 => Cons(r2, rs2)))) = Some(Cons(q, rest_q)),
+                    j(sym(hr2), λ o2 _ => (o2.map(λ rs2 => Cons(q, rs2))) = Some(Cons(q, rest_q)), refl)),
+            False => λ hr1 hr2 =>
+                j(sym(hr1), λ o1 _ => (o1.and_then(λ r2 => (replay_routines(owned_rules(), rs, rest_p)).map(λ rs2 => Cons(r2, rs2)))) = Some(Cons(q, rest_q)),
+                    j(sym(hr2), λ o2 _ => (o2.map(λ rs2 => Cons(q, rs2))) = Some(Cons(q, rest_q)), refl)),
+        })(al.right, h2.proof.right.right);
+    Exists(Cons(r, rs), ⟨hpa, ⟨hna, hrep⟩⟩)
+}
+
+theorem place_replay_tail_nil(tys: Nat → Type, cx: PCx(tys), merge: Bool,
+    fs: List<Func>, plans: List<RoutinePlan>, n: Nat,
+    hfn: fs.len().same(n) = True, hpn: plans.len().same(n) = True):
+    PlaceReplayAll(tys, cx, merge, fs.drop(n), plans.drop(n), Nil)
+{
+    have hf: (fs.drop(n) = Nil) = j(fs.len().same_sound(n, hfn), λ m _ => fs.drop(m) = Nil, list_drop_len<Func>(fs));
+    have hp: (plans.drop(n) = Nil) = j(plans.len().same_sound(n, hpn), λ m _ => plans.drop(m) = Nil, list_drop_len<RoutinePlan>(plans));
+    j(sym(hf), λ f0 _ => PlaceReplayAll(tys, cx, merge, f0, plans.drop(n), Nil),
+        j(sym(hp), λ p0 _ => PlaceReplayAll(tys, cx, merge, Nil, p0, Nil), place_replay_nil(tys, cx, merge)))
+}
+
+theorem place_replay_tail_step(tys: Nat → Type, cx: PCx(tys), merge: Bool,
+    fs: List<Func>, plans: List<RoutinePlan>, k: Nat, q: Routine, rest_q: List<Routine>,
+    hk1: Succ(k).leb(fs.len()) = True, hk2: Succ(k).leb(plans.len()) = True,
+    h1: place_replay_one(tys, cx, merge, func_at(fs, k), replay_plan_at(plans, k)) = Some(q),
+    h2: PlaceReplayAll(tys, cx, merge, fs.drop(Succ(k)), plans.drop(Succ(k)), rest_q)):
+    PlaceReplayAll(tys, cx, merge, fs.drop(k), plans.drop(k), Cons(q, rest_q))
+{
+    have hf: (fs.drop(k) = Cons(func_at(fs, k), fs.drop(Succ(k)))) = list_drop_eq_cons<Func>(fs, Func(Sig(Nil, Nil), Ret(Nil)), k, hk1);
+    have hp: (plans.drop(k) = Cons(replay_plan_at(plans, k), plans.drop(Succ(k)))) = list_drop_eq_cons<RoutinePlan>(plans, RoutinePlan(All, Nil), k, hk2);
+    j(sym(hf), λ f0 _ => PlaceReplayAll(tys, cx, merge, f0, plans.drop(k), Cons(q, rest_q)),
+        j(sym(hp), λ p0 _ => PlaceReplayAll(tys, cx, merge, Cons(func_at(fs, k), fs.drop(Succ(k))), p0, Cons(q, rest_q)),
+            place_replay_cons(tys, cx, merge, func_at(fs, k), fs.drop(Succ(k)), replay_plan_at(plans, k), plans.drop(Succ(k)), q, rest_q, h1, h2)))
+}
+
+theorem placed_replayed_of_all(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, merge: Bool,
+    fs: List<Func>, plans: List<RoutinePlan>, qs: List<Routine>,
+    h: PlaceReplayAll(tys, place_cx(tys, strs, prim, fs), merge, fs.drop(0), plans.drop(0), qs)):
+    placed_replayed(place(tys, strs, prim, fs), merge, plans) = Some(Program(qs))
+{
+    let h0: PlaceReplayAll(tys, place_cx(tys, strs, prim, fs), merge, fs, plans, qs) =
+        j(list_drop_zero<Func>(fs), λ f0 _ => PlaceReplayAll(tys, place_cx(tys, strs, prim, fs), merge, f0, plans, qs),
+            j(list_drop_zero<RoutinePlan>(plans), λ p0 _ => PlaceReplayAll(tys, place_cx(tys, strs, prim, fs), merge, fs.drop(0), p0, qs), h));
+    let rs = h0.witness;
+    have hpl: (place(tys, strs, prim, fs) = Some(Program(rs))) =
+        j(sym(h0.proof.left), λ o _ => (o.map(λ xs => Program(xs))) = Some(Program(rs)), refl);
+    have hbase: (owned_base(Program(rs), merge) = Program(match merge { True => routines_merged(rs), False => rs })) =
+        (match merge as λ b => owned_base(Program(rs), b) = Program(match b { True => routines_merged(rs), False => rs }) {
+            True => j(sym(h0.proof.right.left), λ a _ => (match a { True => Program(rs), False => Program(routines_merged(rs)) }) = Program(routines_merged(rs)), refl),
+            False => refl,
+        });
+    j(sym(hpl), λ op _ => placed_replayed(op, merge, plans) = Some(Program(qs)),
+        j(sym(hbase), λ bp _ => replay(owned_rules(), bp, plans) = Some(Program(qs)),
+            j(sym(h0.proof.right.right), λ o _ => (o.map(λ routines => Program(routines))) = Some(Program(qs)), refl)))
+}

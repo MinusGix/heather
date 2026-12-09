@@ -1,14 +1,15 @@
 //! Native x86-64 CutSat linear-integer + divisibility solver, compiled from
-//! `lib/native/solver/cutsat_native.hthr` by `heather compile-x86`.
+//! `lib/native/solver/cutsat_native.hthr` (`owned fn`) by `heather compile-owned`.
 //!
 //! Every step of the flat-array solver runs inside the zero-axiom certified
-//! x86-64 program (`crate::exports::cutsat_solve`), over a caller-owned
-//! `&mut [u8]` little-endian buffer of `u64` words. Nothing here is `unsafe`:
-//! the certificate's `_native_returns` theorem guarantees memory safety and
-//! semantic agreement with the Heather source, and the returned proof steps
-//! are independently checked in the kernel by `cutsat_cert::check_proof`.
+//! x86-64 program (`crate::owned::cutsat_solve`), directly over a caller-owned
+//! `&mut [u64]` word slice (zero byte-packing overhead). Nothing here is
+//! `unsafe`: the certificate's `_end_to_end` and `_pres_total` (`SpecTotal`)
+//! theorems guarantee memory safety, totality, and semantic agreement with the
+//! Heather source, and the returned proof steps are independently checked in
+//! the kernel by `cutsat_cert::check_proof`.
 
-use crate::exports;
+use crate::owned;
 
 /// Unsatisfiability witness returned by [`solve_buffer`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,29 +21,11 @@ pub struct CutSatOut {
     pub steps: Vec<u64>,
 }
 
-/// Run the certified x86-64 CutSat solver directly on a raw little-endian
-/// byte buffer of `u64` words. Returns `1` on UNSAT, `0` on unknown/SAT,
-/// or `3` on overflow/capacity limit.
+/// Run the certified x86-64 CutSat solver directly on a slice of `u64` words.
+/// Returns `1` on UNSAT, `0` on unknown/SAT, or `3` on overflow/capacity limit.
 #[inline]
-pub fn solve_bytes(buf: &mut [u8], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
-    exports::cutsat_solve(buf, n_vars, max_rows, max_rounds)
-}
-
-/// Run the certified x86-64 CutSat solver on a slice of `u64` words.
 pub fn solve_words(words: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
-    let mut bytes = Vec::with_capacity(words.len() * 8);
-    for &w in words.iter() {
-        bytes.extend_from_slice(&w.to_le_bytes());
-    }
-    let status = exports::cutsat_solve(&mut bytes, n_vars, max_rows, max_rounds);
-    for (dst, chunk) in words.iter_mut().zip(bytes.chunks_exact(8)) {
-        let arr: [u8; 8] = [
-            chunk[0], chunk[1], chunk[2], chunk[3],
-            chunk[4], chunk[5], chunk[6], chunk[7],
-        ];
-        *dst = u64::from_le_bytes(arr);
-    }
-    status
+    owned::cutsat_solve(words, n_vars, max_rows, max_rounds)
 }
 
 /// High-level entry point called by the elaborator's `CutSatSolve` host

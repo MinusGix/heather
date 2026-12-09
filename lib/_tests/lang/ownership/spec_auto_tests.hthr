@@ -1,0 +1,94 @@
+// Regression tests for reflected `SpecTotal` automation (`lib/lang/ownership/spec_auto.hthr`),
+// call-DAG callee memoization (`owned.hthr`), and 9-word loop state register planning
+// (`bytes_level_plan.hthr`).
+//
+// Proves `SpecTotal` automatically in a few lines for:
+//   1. `uf_find` and `uf_union` (`owned_union_find_tests.hthr`), matching the hand-written
+//      33 KB proof in `owned_union_find_pres_tests.hthr`.
+//   2. A multi-function call-DAG diamond (`dag_top` calling `dag_left`/`dag_right` → `dag_leaf`
+//      + a 9-word loop state over `&mut List<u64>`).
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+import owned_union_find_tests;
+
+// ---------------------------------------------------------------------------
+// 1. Automatic `SpecTotal` on `uf_find` and `uf_union`
+
+theorem uf_find_auto_pres_total():
+    SpecTotal(spec_tys(uf_find::schema), spec_strs(uf_find::schema), owned::program_fns(uf_find::program), spec_dflt(uf_find::schema))
+{
+    let fs = owned::program_fns(uf_find::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(uf_find::schema, fs, rs, refl, refl, refl)
+}
+
+theorem uf_union_auto_pres_total():
+    SpecTotal(spec_tys(uf_union::schema), spec_strs(uf_union::schema), owned::program_fns(uf_union::program), spec_dflt(uf_union::schema))
+{
+    let fs = owned::program_fns(uf_union::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(uf_union::schema, fs, rs, refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Call-DAG diamond + 9-word loop state + `spec_auto`
+
+owned fn dag_leaf(buf: List<u64>, idx: u64) → u64 {
+    buf.nth(idx.toNat()).unwrap_or(0)
+}
+
+owned fn dag_left(buf: List<u64>, a: u64, b: u64) → u64 {
+    dag_leaf(buf, a) + dag_leaf(buf, b)
+}
+
+owned fn dag_right(buf: List<u64>, a: u64, b: u64) → u64 {
+    dag_leaf(buf, a).bxor(dag_leaf(buf, b))
+}
+
+// Loop carrying 9 state words (2 for `buf`, 1 for `n`, 6 mut/index words) to
+// exercise the `plan_state_order` `rest` fallback when state exceeds the 8
+// preferred registers.
+owned fn dag_wide_loop(buf: &mut List<u64>, n: u64) → u64 {
+    let mut s0: u64 = 0;
+    let mut s1: u64 = 1;
+    let mut s2: u64 = 2;
+    let mut s3: u64 = 3;
+    let mut s4: u64 = 4;
+    for i in 0..n {
+        let l = dag_left(buf, i, i + 1);
+        let r = dag_right(buf, i, i + 2);
+        s0 := s0 + l;
+        s1 := s1 + r;
+        s2 := s2.bxor(l);
+        s3 := s3 + s0;
+        s4 := s4 + s1;
+        buf[i.toNat()] := s2 + s3 + s4;
+    }
+    s0 + s1 + s2 + s3 + s4
+}
+
+theorem dag_wide_loop_placed():
+    owned::place_prog_ok(dag_wide_loop::schema, dag_wide_loop::program) = True
+{
+    dag_wide_loop::placed
+}
+
+theorem dag_wide_loop_pres_total():
+    SpecTotal(spec_tys(dag_wide_loop::schema), spec_strs(dag_wide_loop::schema), owned::program_fns(dag_wide_loop::program), spec_dflt(dag_wide_loop::schema))
+{
+    let fs = owned::program_fns(dag_wide_loop::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(dag_wide_loop::schema, fs, rs, refl, refl, refl)
+}

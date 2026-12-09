@@ -1,10 +1,8 @@
-// Native `runtime fn` flat-array CutSat solver (HGrind Phase 1 — Milestone 1.2).
+// Certified Native x86-64 CutSat Linear-Integer + Divisibility Solver (`cutsat_solve`),
+// written as idiomatic `owned fn` over `buf: &mut List<u64>` and compiled via
+// `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
 //
-// Compiles via `heather compile-x86` (`crates/linked/generated/EXPORTS.tsv`)
-// to certified zero-axiom x86-64 machine code with an automatically generated
-// safe Rust wrapper `pub fn cutsat_solve(buf: &mut [u8], n_vars, max_rows, max_rounds: u64) -> u64`.
-//
-// Buffer ABI (`buf: &mut [u8]`, little-endian `u64` words at byte offset `idx << 3`):
+// Buffer ABI (`buf: &mut List<u64>`, direct 64-bit words, zero byte-packing):
 //   Header (words `0..8`):
 //     [0] status:     0 = unknown/fallback, 1 = UNSAT, 3 = overflow/full
 //     [1] leaf_kind:  1 = PFalseLe(a), 2 = PFalseEq(a), 3 = PFalseDvd(a),
@@ -37,1205 +35,874 @@
 import logic;
 import bool;
 import nat;
-import list;
 import option;
-import pair;
+import list;
 import bitvec;
-import bitvec_nat;
 import bitvec_omega;
-import bitvec_div;
-import algebra;
-import omega;
-import rt;
-import rt_reflect;
-import rt_lower;
-import rt_loop;
-import rt_file;
-import rt_file_lower;
-import rt_file_loop;
-import function_ir;
-import function_ir_eval;
-import function_ir_state;
-import function_ir_writes;
-import function_ir_run;
-import function_ir_link;
-import function_ir_placeless;
-import runtime;
-import runtime_file;
-import stored_words;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
 
 // ---------------------------------------------------------------------------
-// 1. Total scalar arithmetic helpers (all counted `Loop`s, zero `UDiv`/`URem`)
+// 1. Bounds-checked word accessors and total scalar arithmetic helpers
 
-runtime fn cs_div_align(fuel: Nat, x, sd: u64) → u64 {
-    match fuel {
-        Zero => sd,
-        Succ(f) => if (x >> 1) < sd { sd } else { cs_div_align(f, x, sd << 1) },
+owned fn cs_rd(buf: List<u64>, idx: u64) → u64 {
+    buf.nth(idx.toNat()).unwrap_or(0)
+}
+
+owned fn cs_wr(buf: &mut List<u64>, idx, val: u64) {
+    buf[idx.toNat()] := val;
+}
+
+owned fn cs_div(x: u64, d: u64) → u64 {
+    if d = 0 {
+        0
+    } else if x < d {
+        0
+    } else if d = 1 {
+        x
+    } else {
+        let lim: u64 = 64;
+        let mut sd: u64 = d;
+        let mut bit: u64 = 1;
+        for f1 in 0..lim {
+            if (x >> 1) < sd { break; }
+            sd := sd << 1;
+            bit := bit << 1;
+        }
+        let mut rem: u64 = x;
+        let mut quot: u64 = 0;
+        for f2 in 0..lim {
+            if bit = 0 { break; }
+            if !(rem < sd) {
+                rem := rem - sd;
+                quot := quot | bit;
+            }
+            sd := sd >> 1;
+            bit := bit >> 1;
+        }
+        quot
     }
 }
 
-runtime fn cs_div_bit(fuel: Nat, x, sd, bit: u64) → u64 {
-    match fuel {
-        Zero => bit,
-        Succ(f) => if (x >> 1) < sd { bit } else { cs_div_bit(f, x, sd << 1, bit << 1) },
+owned fn cs_mod(x: u64, d: u64) → u64 {
+    if d = 0 {
+        0
+    } else if x < d {
+        x
+    } else if d = 1 {
+        0
+    } else {
+        let lim: u64 = 64;
+        let mut sd: u64 = d;
+        let mut bit: u64 = 1;
+        for f1 in 0..lim {
+            if (x >> 1) < sd { break; }
+            sd := sd << 1;
+            bit := bit << 1;
+        }
+        let mut rem: u64 = x;
+        for f2 in 0..lim {
+            if bit = 0 { break; }
+            if !(rem < sd) {
+                rem := rem - sd;
+            }
+            sd := sd >> 1;
+            bit := bit >> 1;
+        }
+        rem
     }
 }
 
-runtime fn cs_udiv_go(fuel: Nat, rem, sd, quot, bit: u64) → u64 {
-    match fuel {
-        Zero => quot,
-        Succ(f) => if bit = 0 {
-            quot
-        } else if rem < sd {
-            cs_udiv_go(f, rem, sd >> 1, quot, bit >> 1)
-        } else {
-            cs_udiv_go(f, rem - sd, sd >> 1, quot | bit, bit >> 1)
-        },
+owned fn cs_gcd(a0: u64, b0: u64) → u64 {
+    let lim: u64 = 64;
+    let mut a: u64 = a0;
+    let mut b: u64 = b0;
+    for fuel in 0..lim {
+        if b = 0 { break; }
+        let r = cs_mod(a, b);
+        a := b;
+        b := r;
     }
+    a
 }
 
-runtime fn cs_div(x, d: u64) → u64 {
-    if (d = 0) || (x < d) { 0 }
-    else if d = 1 { x }
-    else {
-        let sd = cs_div_align((64: u64).toNat(), x, d);
-        let bit = cs_div_bit((64: u64).toNat(), x, d, 1);
-        cs_udiv_go((64: u64).toNat(), x, sd, 0, bit)
-    }
-}
-
-runtime fn cs_urem_go(fuel: Nat, rem, sd, bit: u64) → u64 {
-    match fuel {
-        Zero => rem,
-        Succ(f) => if bit = 0 {
-            rem
-        } else if rem < sd {
-            cs_urem_go(f, rem, sd >> 1, bit >> 1)
-        } else {
-            cs_urem_go(f, rem - sd, sd >> 1, bit >> 1)
-        },
-    }
-}
-
-runtime fn cs_mod(x, d: u64) → u64 {
-    if d = 0 { 0 }
-    else if x < d { x }
-    else if d = 1 { 0 }
-    else {
-        let sd = cs_div_align((64: u64).toNat(), x, d);
-        let bit = cs_div_bit((64: u64).toNat(), x, d, 1);
-        cs_urem_go((64: u64).toNat(), x, sd, bit)
-    }
-}
-
-runtime fn cs_gcd_go(fuel: Nat, a, b: u64) → u64 {
-    match fuel {
-        Zero => a,
-        Succ(f) => if b = 0 { a } else { cs_gcd_go(f, b, cs_mod(a, b)) },
-    }
-}
-
-runtime fn cs_gcd(a, b: u64) → u64 { cs_gcd_go((64: u64).toNat(), a, b) }
-
-runtime fn cs_is_neg(x: u64) → u64 {
+owned fn cs_is_neg(x: u64) → u64 {
     if x < 0x8000000000000000 { 0 } else { 1 }
 }
 
-runtime fn cs_abs(x: u64) → u64 {
+owned fn cs_abs(x: u64) → u64 {
     if x < 0x8000000000000000 { x } else { 0 - x }
 }
 
-runtime fn cs_sdiv_pos(x, d: u64) → u64 {
+owned fn cs_sdiv_pos(x: u64, d: u64) → u64 {
     if x < 0x8000000000000000 { cs_div(x, d) } else { 0 - cs_div(0 - x, d) }
 }
 
-// Signed-magnitude `(neg, mag)` add (`neg = 2` signals overflow).
-runtime fn cs_sm_add_neg(an, am, bn, bm: u64) → u64 {
+// Signed-magnitude `(neg, mag)` arithmetic (`neg = 2` signals overflow).
+
+owned fn cs_sm_add_neg(an: u64, am: u64, bn: u64, bm: u64) → u64 {
     if an = bn {
         let s = am + bm;
         if s < am { 2 } else if s = 0 { 0 } else { an }
-    } else if am < bm { bn }
-    else if am = bm { 0 }
-    else { an }
+    } else if am < bm {
+        bn
+    } else if am = bm {
+        0
+    } else {
+        an
+    }
 }
 
-runtime fn cs_sm_add_mag(an, am, bn, bm: u64) → u64 {
+owned fn cs_sm_add_mag(an: u64, am: u64, bn: u64, bm: u64) → u64 {
     if an = bn { am + bm } else if am < bm { bm - am } else { am - bm }
 }
 
-// Signed-magnitude scale (`neg = 2` signals overflow).
-runtime fn cs_sm_scale_neg(an, am, kn, km: u64) → u64 {
-    if (am = 0) || (km = 0) { 0 }
-    else if cs_div(0xFFFFFFFFFFFFFFFF, km) < am { 2 }
-    else if an = kn { 0 } else { 1 }
+owned fn cs_sm_scale_neg(an: u64, am: u64, kn: u64, km: u64) → u64 {
+    if (am = 0) || (km = 0) {
+        0
+    } else if cs_div(0xFFFFFFFFFFFFFFFF, km) < am {
+        2
+    } else if an = kn {
+        0
+    } else {
+        1
+    }
 }
 
-runtime fn cs_sm_scale_mag(am, km: u64) → u64 { am * km }
-
-// Ceiling division `ceil((an, am) / d)` for positive `d`.
-runtime fn cs_sm_ceil_neg(an, am, d: u64) → u64 {
-    if (d = 0) || (am = 0) { 0 }
-    else if an = 0 { 0 }
-    else if cs_div(am, d) = 0 { 0 } else { 1 }
+owned fn cs_sm_ceil_neg(an: u64, am: u64, d: u64) → u64 {
+    if (d = 0) || (am = 0) || (an = 0) {
+        0
+    } else if cs_div(am, d) = 0 {
+        0
+    } else {
+        1
+    }
 }
 
-runtime fn cs_sm_ceil_mag(an, am, d: u64) → u64 {
-    if (d = 0) || (am = 0) { 0 }
-    else if an = 0 {
+owned fn cs_sm_ceil_mag(an: u64, am: u64, d: u64) → u64 {
+    if (d = 0) || (am = 0) {
+        0
+    } else if an = 0 {
         let q = cs_div(am, d);
         if cs_mod(am, d) = 0 { q } else { q + 1 }
-    } else { cs_div(am, d) }
+    } else {
+        cs_div(am, d)
+    }
 }
 
-// `SDvdCut` new constant (supports `d = 0` encoding `2^64` with zero multiplications!).
-// Returns `2` in `cs_dvd_new_cn` when the tightened constant would exceed `2^64 - 1`.
-runtime fn cs_dvd_new_cn(d, p_cn, p_cm, dn, dm: u64) → u64 {
+// `SDvdCut` new constant (`d = 0` encodes `2^64` with zero multiplications).
+// `cs_dvd_new_cn` returns `2` when the tightened constant would exceed `2^64 - 1`.
+
+owned fn cs_dvd_new_cn(d: u64, p_cn: u64, p_cm: u64, dn: u64, dm: u64) → u64 {
     if d = 0 {
-        if dn = 1 { p_cn }
-        else if (p_cn = 1) && (0 < p_cm) { 0 }
-        else { 2 }
+        if dn = 1 {
+            p_cn
+        } else if (p_cn = 1) && (0 < p_cm) {
+            0
+        } else {
+            2
+        }
     } else {
         let cn0 = cs_sm_ceil_neg(dn, dm, d);
         let cm0 = cs_sm_ceil_mag(dn, dm, d);
         let mn = cs_sm_scale_neg(cn0, cm0, 0, d);
-        let mm = cs_sm_scale_mag(cm0, d);
-        if mn = 2 { 2 } else { cs_sm_add_neg(p_cn, p_cm, mn, mm) }
+        if mn = 2 { 2 } else { cs_sm_add_neg(p_cn, p_cm, mn, cm0 * d) }
     }
 }
 
-runtime fn cs_dvd_new_cm(d, p_cn, p_cm, dn, dm: u64) → u64 {
+owned fn cs_dvd_new_cm(d: u64, p_cn: u64, p_cm: u64, dn: u64, dm: u64) → u64 {
     if d = 0 {
         if dn = 1 { p_cm } else { 0 - p_cm }
     } else {
         let cn0 = cs_sm_ceil_neg(dn, dm, d);
         let cm0 = cs_sm_ceil_mag(dn, dm, d);
         let mn = cs_sm_scale_neg(cn0, cm0, 0, d);
-        let mm = cs_sm_scale_mag(cm0, d);
-        cs_sm_add_mag(p_cn, p_cm, mn, mm)
+        cs_sm_add_mag(p_cn, p_cm, mn, cm0 * d)
     }
 }
 
-runtime fn cs_dvd_p_cn(rel, p_cn0, p_cm: u64) → u64 {
-    if (rel = 2) && (0 < p_cm) { 1 - p_cn0 } else { p_cn0 }
-}
-
-runtime fn cs_dvd_neg_p_cn(p_cm, p_cn: u64) → u64 {
-    if 0 < p_cm { 1 - p_cn } else { 0 }
-}
-
-runtime fn cs_subst_mult(eq_c, cv: u64) → u64 {
-    if eq_c = 1 { 0 - cv } else { cv }
-}
-
-runtime fn cs_sm_add_neg_checked(sn, t_cn, t_cm, sm: u64) → u64 {
-    if sn = 2 { 2 } else { cs_sm_add_neg(t_cn, t_cm, sn, sm) }
-}
-
-runtime fn cs_fm_scale_c(a, g: u64) → u64 {
-    if 1 < g { cs_div(a, g) } else { a }
-}
-
-runtime fn cs_fm_scn(spn, spm, snn, snm: u64) → u64 {
-    if (spn = 2) || (snn = 2) { 2 } else { cs_sm_add_neg(spn, spm, snn, snm) }
-}
-
 // ---------------------------------------------------------------------------
-// 2. Flat `u64` word buffer accessors & proof-step emitter (zero read-before-store)
+// 2. Proof step emitter and UNSAT writer
 
-runtime fn cs_get(buf: List<u8>, blen, idx: u64) → u64 {
-    buf.u64_le_within(blen, idx << 3)
-}
-
-runtime fn List::cs_set(mut self buf: List<u8>, blen, idx, val: u64) → u64 {
-    buf.put_u64_le_within(blen, idx << 3, val)
-}
-
-// Read-only check for next 6-word proof step offset; returns `pos > 0` or `0` if full.
-runtime fn cs_next_step_pos(buf: List<u8>, blen: u64) → u64 {
-    let wlen = blen >> 3;
-    let n_steps = cs_get(buf, blen, 4);
-    let pbase = cs_get(buf, blen, 7);
+// Check whether `k_steps` additional 6-word proof steps fit in `buf`; returns
+// the starting word offset (`> 0`) or `0` if full.
+owned fn cs_step_room(buf: List<u64>, k_steps: u64) → u64 {
+    let wlen = buf.len_u64();
+    let n_steps = cs_rd(buf, 4);
+    let pbase = cs_rd(buf, 7);
     let pos = pbase + n_steps * 6;
-    if (0 < pbase) && !(pos < pbase) && !(pos + 6 < pos) && !(wlen < pos + 6) && !(wlen < 5) {
+    let need = k_steps * 6;
+    if (0 < pbase) && !(pos < pbase) && !(pos + need < pos) && !(wlen < pos + need) && !(wlen < 5) {
         pos
     } else {
         0
     }
 }
 
-runtime fn List::cs_write_step_a(mut self buf: List<u8>, blen, pos, tag, out, a1: u64) → u64 {
-    buf.cs_set(blen, pos, tag);
-    buf.cs_set(blen, pos + 1, out);
-    buf.cs_set(blen, pos + 2, a1);
-    1
-}
-
-runtime fn List::cs_write_step_b(mut self buf: List<u8>, blen, pos, a2, a3, a4: u64) → u64 {
-    buf.cs_set(blen, pos + 3, a2);
-    buf.cs_set(blen, pos + 4, a3);
-    buf.cs_set(blen, pos + 5, a4);
-    1
-}
-
-runtime fn List::cs_inc_steps(mut self buf: List<u8>, blen: u64) → u64 {
-    let n_steps = cs_get(buf, blen, 4);
-    buf.cs_set(blen, 4, n_steps + 1);
-    1
-}
-
-runtime fn List::cs_set_unsat(mut self buf: List<u8>, blen, kind, a, b: u64) → u64 {
-    buf.cs_set(blen, 0, 1);
-    buf.cs_set(blen, 1, kind);
-    buf.cs_set(blen, 2, a);
-    buf.cs_set(blen, 3, b);
-    1
-}
-
-// ---------------------------------------------------------------------------
-// 3. Row inspection & scaling helpers (all counted `Loop`s)
-
-runtime fn cs_row_gcd_go(buf: List<u8>, blen, base, v, n_vars, g: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let g2: u64 = if g = 1 {
-            1
-        } else {
-            let c = cs_abs(cs_get(buf, blen, base + 5 + v));
-            if c = 0 { g } else if g = 0 { c } else { cs_gcd(g, c) }
-        };
-        cs_row_gcd_go(buf, blen, base, v + 1, n_vars, g2)
+owned fn cs_emit_step(buf: &mut List<u64>, tag: u64, out: u64, a1: u64, a2: u64, a3: u64, a4: u64) → u64 {
+    let pos = cs_step_room(buf, 1);
+    if pos = 0 {
+        0
     } else {
-        g
-    }
-}
-
-runtime fn List::cs_div_row_coeffs_go(mut self buf: List<u8>, blen, base, v, n_vars, g: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let idx = base + 5 + v;
-        let c = cs_get(buf, blen, idx);
-        buf.cs_set(blen, idx, cs_sdiv_pos(c, g));
-        buf.cs_div_row_coeffs_go(blen, base, v + 1, n_vars, g)
-    } else {
+        cs_wr(&mut buf, pos, tag);
+        cs_wr(&mut buf, pos + 1, out);
+        cs_wr(&mut buf, pos + 2, a1);
+        cs_wr(&mut buf, pos + 3, a2);
+        cs_wr(&mut buf, pos + 4, a3);
+        cs_wr(&mut buf, pos + 5, a4);
+        let n_steps = cs_rd(buf, 4);
+        cs_wr(&mut buf, 4, n_steps + 1);
         1
     }
 }
 
-// Compare variable parts of two rows: 1 = equal, 2 = exact opposite, 0 = neither.
-// `flags`: bit 1 = eq_ok, bit 0 = neg_ok (starts at 3).
-runtime fn cs_vars_rel_go(buf: List<u8>, blen, b1, b2, v, n_vars, flags: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let f2: u64 = if flags = 0 {
-            0
-        } else {
-            let c1 = cs_get(buf, blen, b1 + 5 + v);
-            let c2 = cs_get(buf, blen, b2 + 5 + v);
-            let eq2: u64 = if c1 = c2 { flags & 2 } else { 0 };
-            let neg2: u64 = if c1 + c2 = 0 { flags & 1 } else { 0 };
-            eq2 | neg2
-        };
-        cs_vars_rel_go(buf, blen, b1, b2, v + 1, n_vars, f2)
-    } else {
-        if !((flags & 2) = 0) { 1 } else if !((flags & 1) = 0) { 2 } else { 0 }
+owned fn cs_set_unsat(buf: &mut List<u64>, kind: u64, a: u64, b: u64) → u64 {
+    cs_wr(&mut buf, 0, 1);
+    cs_wr(&mut buf, 1, kind);
+    cs_wr(&mut buf, 2, a);
+    cs_wr(&mut buf, 3, b);
+    1
+}
+
+// ---------------------------------------------------------------------------
+// 3. Row inspection & scaling
+
+owned fn cs_row_gcd(buf: List<u64>, base: u64, n_vars: u64) → u64 {
+    let mut g: u64 = 0;
+    for v in 0..n_vars {
+        let c = cs_abs(cs_rd(buf, base + 5 + v));
+        if c ≠ 0 {
+            if g = 0 { g := c; } else { g := cs_gcd(g, c); }
+            if g = 1 { break; }
+        }
     }
+    g
+}
+
+owned fn cs_div_row_coeffs(buf: &mut List<u64>, base: u64, n_vars: u64, g: u64) → u64 {
+    for v in 0..n_vars {
+        let idx = base + 5 + v;
+        let c = cs_rd(buf, idx);
+        cs_wr(&mut buf, idx, cs_sdiv_pos(c, g));
+    }
+    0
+}
+
+// Compare variable parts of two rows: 1 = equal, 2 = exact opposite, 0 = neither.
+owned fn cs_vars_rel(buf: List<u64>, b1: u64, b2: u64, n_vars: u64) → u64 {
+    let mut flags: u64 = 3;
+    for v in 0..n_vars {
+        let c1 = cs_rd(buf, b1 + 5 + v);
+        let c2 = cs_rd(buf, b2 + 5 + v);
+        let eq2: u64 = if c1 = c2 { flags & 2 } else { 0 };
+        let neg2: u64 = if c1 + c2 = 0 { flags & 1 } else { 0 };
+        flags := eq2 | neg2;
+        if flags = 0 { break; }
+    }
+    if (flags & 2) ≠ 0 { 1 } else if (flags & 1) ≠ 0 { 2 } else { 0 }
 }
 
 // ---------------------------------------------------------------------------
 // 4. Phase 1: Normalization, GCD tightening, constant/parity/CNe clashes
 
-runtime fn cs_check_ne_clash(buf: List<u8>, blen, b_ne, b, n_vars: u64) → u64 {
-    if cs_get(buf, blen, b) = 2 {
-        let ne_cn = cs_get(buf, blen, b_ne + 3);
-        let ne_cm = cs_get(buf, blen, b_ne + 4);
-        let cn = cs_get(buf, blen, b + 3);
-        let cm = cs_get(buf, blen, b + 4);
-        if (cn = ne_cn) && (cm = ne_cm) {
-            if cs_vars_rel_go(buf, blen, b_ne, b, 0, n_vars, 3) = 1 { 1 } else { 0 }
-        } else { 0 }
-    } else { 0 }
-}
-
-runtime fn cs_find_ne_clash_go(buf: List<u8>, blen, b_ne, r, n_rows, n_vars, found: u64) → u64
-    decreases (n_rows - r).toNat() {
-    if h: r < n_rows {
-        let f2: u64 = if found < n_rows {
-            found
-        } else {
-            let b = 8 + r * (n_vars + 5);
-            if cs_check_ne_clash(buf, blen, b_ne, b, n_vars) = 1 { r } else { found }
-        };
-        cs_find_ne_clash_go(buf, blen, b_ne, r + 1, n_rows, n_vars, f2)
-    } else {
-        found
+owned fn cs_find_ne_clash(buf: List<u64>, b_ne: u64, n_rows: u64, n_vars: u64) → u64 {
+    let mut found: u64 = n_rows;
+    for r in 0..n_rows {
+        let b = 8 + r * (n_vars + 5);
+        if cs_rd(buf, b) = 2 {
+            if (cs_rd(buf, b + 3) = cs_rd(buf, b_ne + 3)) && (cs_rd(buf, b + 4) = cs_rd(buf, b_ne + 4)) {
+                if cs_vars_rel(buf, b_ne, b, n_vars) = 1 {
+                    found := r;
+                    break;
+                }
+            }
+        }
     }
+    found
 }
 
-runtime fn List::cs_norm_le_const(mut self buf: List<u8>, blen, b, g, cn, cm: u64) → u64 {
-    buf.cs_set(blen, b + 3, cs_sm_ceil_neg(cn, cm, g));
-    buf.cs_set(blen, b + 4, cs_sm_ceil_mag(cn, cm, g));
-    0
-}
-
-// Apply GCD division on row `b` (zero read-before-store).
-runtime fn List::cs_apply_norm_le(mut self buf: List<u8>, blen, b, pos, nid, g, n_vars: u64) → u64 {
-    buf.cs_write_step_a(blen, pos, 4, nid, g);
-    buf.cs_write_step_b(blen, pos, cs_get(buf, blen, b + 1), 0, 0);
-    buf.cs_inc_steps(blen);
-    buf.cs_set(blen, 5, nid + 1);
-    buf.cs_div_row_coeffs_go(blen, b, 0, n_vars, g);
-    buf.cs_set(blen, b + 1, nid);
-    buf.cs_norm_le_const(blen, b, g, cs_get(buf, blen, b + 3), cs_get(buf, blen, b + 4))
-}
-
-runtime fn List::cs_apply_norm_eq(mut self buf: List<u8>, blen, b, pos, nid, g, n_vars: u64) → u64 {
-    buf.cs_write_step_a(blen, pos, 5, nid, g);
-    buf.cs_write_step_b(blen, pos, cs_get(buf, blen, b + 1), 0, 0);
-    buf.cs_inc_steps(blen);
-    buf.cs_set(blen, 5, nid + 1);
-    buf.cs_div_row_coeffs_go(blen, b, 0, n_vars, g);
-    buf.cs_set(blen, b + 1, nid);
-    buf.cs_set(blen, b + 4, cs_div(cs_get(buf, blen, b + 4), g));
-    0
-}
-
-runtime fn List::cs_apply_norm_div(mut self buf: List<u8>, blen, b, pos, k, g, n_vars: u64) → u64 {
-    if k = 1 {
-        buf.cs_apply_norm_le(blen, b, pos, cs_get(buf, blen, 5), g, n_vars);
-        0
-    } else {
-        buf.cs_apply_norm_eq(blen, b, pos, cs_get(buf, blen, 5), g, n_vars);
-        0
-    }
-}
-
-runtime fn cs_classify_zero_row(k, d, cn, cm: u64) → u64 {
-    if k = 1 {
+owned fn cs_norm_zero_row(buf: &mut List<u64>, b: u64, k: u64, pid: u64, d: u64, cn: u64, cm: u64) → u64 {
+    let clash: u64 = if k = 1 {
         if (cn = 0) && (0 < cm) { 1 } else { 0 }
     } else if k = 2 {
         if 0 < cm { 2 } else { 0 }
     } else if d = 0 {
         if 0 < cm { 3 } else { 0 }
-    } else if !(cs_mod(cm, d) = 0) { 3 } else { 0 }
+    } else if cs_mod(cm, d) ≠ 0 {
+        3
+    } else {
+        0
+    };
+    if 0 < clash {
+        cs_set_unsat(&mut buf, clash, pid, 0)
+    } else {
+        cs_wr(&mut buf, b, 0);
+        0
+    }
 }
 
-// Read-only classification for row `r`:
-//   0 = noop, 1..5 = UNSAT leaf kind, 6 = kill tautology, 7 = apply GCD div, 8 = buffer full.
-runtime fn cs_norm_action(buf: List<u8>, blen, r, n_rows, n_vars: u64) → u64 {
-    let b = 8 + r * (n_vars + 5);
-    let k = cs_get(buf, blen, b);
-    if (k = 1) || (k = 2) || (k = 3) {
-        let g = cs_row_gcd_go(buf, blen, b, 0, n_vars, 0);
-        if g = 0 {
-            let clash = cs_classify_zero_row(k, cs_get(buf, blen, b + 2), cs_get(buf, blen, b + 3), cs_get(buf, blen, b + 4));
-            if 0 < clash { clash } else { 6 }
-        } else if (1 < g) && ((k = 1) || (k = 2)) {
-            if (k = 2) && !(cs_mod(cs_get(buf, blen, b + 4), g) = 0) {
-                5
-            } else if cs_next_step_pos(buf, blen) = 0 {
-                8
+owned fn cs_norm_div_row(buf: &mut List<u64>, b: u64, g: u64, n_vars: u64) → u64 {
+    let k = cs_rd(buf, b);
+    let pid = cs_rd(buf, b + 1);
+    let cn = cs_rd(buf, b + 3);
+    let cm = cs_rd(buf, b + 4);
+    let parity_bad: u64 = if k = 2 { if cs_mod(cm, g) ≠ 0 { 1 } else { 0 } } else { 0 };
+    if parity_bad = 1 {
+        cs_set_unsat(&mut buf, 5, pid, g)
+    } else {
+        let nid = cs_rd(buf, 5);
+        let tag: u64 = if k = 1 { 4 } else { 5 };
+        let ok_step = cs_emit_step(&mut buf, tag, nid, g, pid, 0, 0);
+        if ok_step = 0 {
+            3
+        } else {
+            cs_wr(&mut buf, 5, nid + 1);
+            cs_div_row_coeffs(&mut buf, b, n_vars, g);
+            cs_wr(&mut buf, b + 1, nid);
+            if k = 1 {
+                cs_wr(&mut buf, b + 3, cs_sm_ceil_neg(cn, cm, g));
+                cs_wr(&mut buf, b + 4, cs_sm_ceil_mag(cn, cm, g));
             } else {
-                7
+                cs_wr(&mut buf, b + 4, cs_div(cm, g));
             }
+            0
+        }
+    }
+}
+
+owned fn cs_norm_one_row(buf: &mut List<u64>, r: u64, n_rows: u64, n_vars: u64) → u64 {
+    let stride = n_vars + 5;
+    let b = 8 + r * stride;
+    let k = cs_rd(buf, b);
+    if k = 0 {
+        0
+    } else if k = 4 {
+        let hit = cs_find_ne_clash(buf, b, n_rows, n_vars);
+        if hit < n_rows {
+            let ne_pid = cs_rd(buf, b + 1);
+            let eq_pid = cs_rd(buf, 8 + hit * stride + 1);
+            cs_set_unsat(&mut buf, 4, ne_pid, eq_pid)
         } else {
             0
         }
-    } else if k = 4 {
-        let hit = cs_find_ne_clash_go(buf, blen, b, 0, n_rows, n_vars, n_rows);
-        if hit < n_rows { 4 } else { 0 }
-    } else {
+    } else if 3 < k {
         0
-    }
-}
-
-runtime fn cs_norm_unsat_b(buf: List<u8>, blen, r, n_rows, n_vars, act: u64) → u64 {
-    let stride = n_vars + 5;
-    let b = 8 + r * stride;
-    if act = 5 {
-        cs_row_gcd_go(buf, blen, b, 0, n_vars, 0)
-    } else if act = 4 {
-        let hit = cs_find_ne_clash_go(buf, blen, b, 0, n_rows, n_vars, n_rows);
-        cs_get(buf, blen, 8 + hit * stride + 1)
     } else {
-        0
-    }
-}
-
-runtime fn List::cs_norm_apply_act(mut self buf: List<u8>, blen, r, n_rows, n_vars, act: u64) → u64 {
-    let b = 8 + r * (n_vars + 5);
-    if act < 6 {
-        buf.cs_set_unsat(blen, act, cs_get(buf, blen, b + 1), cs_norm_unsat_b(buf, blen, r, n_rows, n_vars, act))
-    } else if act = 6 {
-        buf.cs_set(blen, b, 0);
-        0
-    } else if act = 7 {
-        buf.cs_apply_norm_div(blen, b, cs_next_step_pos(buf, blen), cs_get(buf, blen, b), cs_row_gcd_go(buf, blen, b, 0, n_vars, 0), n_vars)
-    } else {
-        3
-    }
-}
-
-runtime fn List::cs_norm_one_row(mut self buf: List<u8>, blen, r, n_rows, n_vars: u64) → u64 {
-    let act = cs_norm_action(buf, blen, r, n_rows, n_vars);
-    if act = 0 { 0 } else { buf.cs_norm_apply_act(blen, r, n_rows, n_vars, act) }
-}
-
-runtime fn List::cs_norm_pass_go(mut self buf: List<u8>, blen, r, n_rows, n_vars, st: u64) → u64
-    decreases (n_rows - r).toNat() {
-    match h: r.unsigned_lt_bit(n_rows) {
-        False => st,
-        True => if st = 0 {
-            let s2 = buf.cs_norm_one_row(blen, r, n_rows, n_vars);
-            buf.cs_norm_pass_go(blen, r + 1, n_rows, n_vars, s2)
+        let g = cs_row_gcd(buf, b, n_vars);
+        if g = 0 {
+            let pid = cs_rd(buf, b + 1);
+            let d = cs_rd(buf, b + 2);
+            let cn = cs_rd(buf, b + 3);
+            let cm = cs_rd(buf, b + 4);
+            cs_norm_zero_row(&mut buf, b, k, pid, d, cn, cm)
+        } else if (g = 1) || (k = 3) {
+            0
         } else {
-            buf.cs_norm_pass_go(blen, r + 1, n_rows, n_vars, st)
-        },
+            cs_norm_div_row(&mut buf, b, g, n_vars)
+        }
     }
-    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, r, n_rows, h); bv_omega };
-    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, r, n_rows, h); bv_omega };
 }
 
-runtime fn List::cs_norm_pass(mut self buf: List<u8>, blen, n_vars: u64) → u64 {
-    let n_rows = cs_get(buf, blen, 6);
-    buf.cs_norm_pass_go(blen, 0, n_rows, n_vars, 0)
+owned fn cs_norm_pass(buf: &mut List<u64>, n_vars: u64) → u64 {
+    let n_rows = cs_rd(buf, 6);
+    let mut st: u64 = 0;
+    for r in 0..n_rows {
+        let s = cs_norm_one_row(&mut buf, r, n_rows, n_vars);
+        if s ≠ 0 {
+            st := s;
+            break;
+        }
+    }
+    st
 }
 
 // ---------------------------------------------------------------------------
 // 5. Phase 2: `SDvdCut` (both small `d` and exact 0-mul `2^64`)
 
-runtime fn cs_check_dvd_pair(d, p_cn, p_cm, dn, dm, rel: u64) → u64 {
-    if !(dn = 2) && (0 < dm) {
-        let fires: u64 = if d = 0 { 1 } else if !(cs_mod(dm, d) = 0) { 1 } else { 0 };
-        if (fires = 1) && !(cs_dvd_new_cn(d, p_cn, p_cm, dn, dm) = 2) { rel } else { 0 }
-    } else {
-        0
-    }
-}
-
-runtime fn cs_check_dvd_vals(d, p_cn, p_cm, q_cn, q_cm, rel: u64) → u64 {
-    let neg_p_cn = cs_dvd_neg_p_cn(p_cm, p_cn);
-    cs_check_dvd_pair(d, p_cn, p_cm, cs_sm_add_neg(q_cn, q_cm, neg_p_cn, p_cm), cs_sm_add_mag(q_cn, q_cm, neg_p_cn, p_cm), rel)
-}
-
-runtime fn cs_check_dvd_rel(buf: List<u8>, blen, bd, bl, rel: u64) → u64 {
-    if 0 < rel {
-        let p_cm = cs_get(buf, blen, bd + 4);
-        let p_cn = cs_dvd_p_cn(rel, cs_get(buf, blen, bd + 3), p_cm);
-        cs_check_dvd_vals(cs_get(buf, blen, bd + 2), p_cn, p_cm, cs_get(buf, blen, bl + 3), cs_get(buf, blen, bl + 4), rel)
-    } else {
-        0
-    }
-}
-
-runtime fn cs_check_dvd_target(buf: List<u8>, blen, bd, bl, n_vars: u64) → u64 {
-    if cs_get(buf, blen, bl) = 1 {
-        cs_check_dvd_rel(buf, blen, bd, bl, cs_vars_rel_go(buf, blen, bd, bl, 0, n_vars, 3))
-    } else {
-        0
-    }
-}
-
-runtime fn cs_find_dvd_target_go(buf: List<u8>, blen, bd, r, n_rows, n_vars, hit: u64) → u64
-    decreases (n_rows - r).toNat() {
-    if h: r < n_rows {
-        let h2: u64 = if 0 < hit {
-            hit
-        } else {
-            let bl = 8 + r * (n_vars + 5);
-            let rel = cs_check_dvd_target(buf, blen, bd, bl, n_vars);
-            if 0 < rel { (r << 2) | rel } else { 0 }
-        };
-        cs_find_dvd_target_go(buf, blen, bd, r + 1, n_rows, n_vars, h2)
-    } else {
-        hit
-    }
-}
-
-runtime fn cs_find_any_dvd_go(buf: List<u8>, blen, r_dvd, n_rows, n_vars, hit: u64) → u64
-    decreases (n_rows - r_dvd).toNat() {
-    if h: r_dvd < n_rows {
-        let h2: u64 = if 0 < hit {
-            hit
-        } else {
-            let bd = 8 + r_dvd * (n_vars + 5);
-            if cs_get(buf, blen, bd) = 3 {
-                let t = cs_find_dvd_target_go(buf, blen, bd, 0, n_rows, n_vars, 0);
-                if 0 < t { (r_dvd << 32) | t } else { 0 }
-            } else { 0 }
-        };
-        cs_find_any_dvd_go(buf, blen, r_dvd + 1, n_rows, n_vars, h2)
-    } else {
-        hit
-    }
-}
-
-runtime fn List::cs_apply_dvd_pos(mut self buf: List<u8>, blen, bl, pos, nid, d_pid, l_pid: u64) → u64 {
-    buf.cs_write_step_a(blen, pos, 9, nid, d_pid);
-    buf.cs_write_step_b(blen, pos, l_pid, 0, 0);
-    buf.cs_inc_steps(blen);
-    buf.cs_set(blen, 5, nid + 1);
-    buf.cs_set(blen, bl + 1, nid);
-    2
-}
-
-runtime fn List::cs_apply_dvd_neg(mut self buf: List<u8>, blen, pos1, nid0, d, d_pid, l_pid: u64) → u64 {
-    let nid1 = nid0 + 1;
-    buf.cs_write_step_a(blen, pos1, 10, nid0, d);
-    buf.cs_write_step_b(blen, pos1, 0xFFFFFFFFFFFFFFFF, d_pid, d_pid);
-    buf.cs_inc_steps(blen);
-    buf.cs_write_step_a(blen, pos1 + 6, 9, nid1, nid0);
-    buf.cs_write_step_b(blen, pos1 + 6, l_pid, 0, 0);
-    buf.cs_inc_steps(blen);
-    buf.cs_set(blen, 5, nid1 + 1);
-    2
-}
-
-runtime fn List::cs_set_row_const(mut self buf: List<u8>, blen, base, pid, cn, cm: u64) → u64 {
-    buf.cs_set(blen, base + 1, pid);
-    buf.cs_set(blen, base + 3, cn);
-    buf.cs_set(blen, base + 4, cm);
-    2
-}
-
-runtime fn List::cs_commit_dvd_neg(mut self buf: List<u8>, blen, bd_bl, pos, new_cn, new_cm: u64) → u64 {
-    let bd = bd_bl >> 32;
-    let bl = bd_bl & 0xFFFFFFFF;
-    buf.cs_apply_dvd_neg(blen, pos, cs_get(buf, blen, 5), cs_get(buf, blen, bd + 2), cs_get(buf, blen, bd + 1), cs_get(buf, blen, bl + 1));
-    buf.cs_set_row_const(blen, bl, cs_get(buf, blen, 5) - 1, new_cn, new_cm)
-}
-
-runtime fn List::cs_commit_dvd_pos(mut self buf: List<u8>, blen, bd_bl, pos, new_cn, new_cm: u64) → u64 {
-    let bd = bd_bl >> 32;
-    let bl = bd_bl & 0xFFFFFFFF;
-    buf.cs_apply_dvd_pos(blen, bl, pos, cs_get(buf, blen, 5), cs_get(buf, blen, bd + 1), cs_get(buf, blen, bl + 1));
-    buf.cs_set_row_const(blen, bl, cs_get(buf, blen, 5) - 1, new_cn, new_cm)
-}
-
-runtime fn cs_dvd_calc_cn_vals(d, p_cn, p_cm, q_cn, q_cm: u64) → u64 {
-    let neg_p_cn = cs_dvd_neg_p_cn(p_cm, p_cn);
-    cs_dvd_new_cn(d, p_cn, p_cm, cs_sm_add_neg(q_cn, q_cm, neg_p_cn, p_cm), cs_sm_add_mag(q_cn, q_cm, neg_p_cn, p_cm))
-}
-
-runtime fn cs_dvd_calc_cm_vals(d, p_cn, p_cm, q_cn, q_cm: u64) → u64 {
-    let neg_p_cn = cs_dvd_neg_p_cn(p_cm, p_cn);
-    cs_dvd_new_cm(d, p_cn, p_cm, cs_sm_add_neg(q_cn, q_cm, neg_p_cn, p_cm), cs_sm_add_mag(q_cn, q_cm, neg_p_cn, p_cm))
-}
-
-runtime fn cs_dvd_calc_cn(buf: List<u8>, blen, bd, bl, found_rel: u64) → u64 {
-    let p_cm = cs_get(buf, blen, bd + 4);
-    let p_cn = cs_dvd_p_cn(found_rel, cs_get(buf, blen, bd + 3), p_cm);
-    cs_dvd_calc_cn_vals(cs_get(buf, blen, bd + 2), p_cn, p_cm, cs_get(buf, blen, bl + 3), cs_get(buf, blen, bl + 4))
-}
-
-runtime fn cs_dvd_calc_cm(buf: List<u8>, blen, bd, bl, found_rel: u64) → u64 {
-    let p_cm = cs_get(buf, blen, bd + 4);
-    let p_cn = cs_dvd_p_cn(found_rel, cs_get(buf, blen, bd + 3), p_cm);
-    cs_dvd_calc_cm_vals(cs_get(buf, blen, bd + 2), p_cn, p_cm, cs_get(buf, blen, bl + 3), cs_get(buf, blen, bl + 4))
-}
-
-// Read-only plan for `cs_dvd_cut_step`: returns 0 = none, 3 = full/overflow, 1 = apply pos, 2 = apply neg.
-runtime fn cs_dvd_action(buf: List<u8>, blen, hit, n_vars: u64) → u64 {
-    if hit = 0 {
-        0
-    } else {
-        let stride = n_vars + 5;
-        let bd = 8 + (hit >> 32) * stride;
-        let bl = 8 + ((hit & 0xFFFFFFFF) >> 2) * stride;
-        let rel = hit & 3;
-        let new_cn = cs_dvd_calc_cn(buf, blen, bd, bl, rel);
-        let pos = cs_next_step_pos(buf, blen);
-        if (new_cn = 2) || (pos = 0) {
-            3
-        } else if (rel = 2) && ((blen >> 3) < pos + 12) {
+owned fn cs_apply_dvd_pair(buf: &mut List<u64>, bd: u64, bl: u64, rel: u64, new_cn: u64, new_cm: u64) → u64 {
+    let d = cs_rd(buf, bd + 2);
+    let d_pid = cs_rd(buf, bd + 1);
+    let l_pid = cs_rd(buf, bl + 1);
+    let nid = cs_rd(buf, 5);
+    if rel = 1 {
+        let ok_step = cs_emit_step(&mut buf, 9, nid, d_pid, l_pid, 0, 0);
+        if ok_step = 0 {
             3
         } else {
-            rel
+            cs_wr(&mut buf, 5, nid + 1);
+            cs_wr(&mut buf, bl + 1, nid);
+            cs_wr(&mut buf, bl + 3, new_cn);
+            cs_wr(&mut buf, bl + 4, new_cm);
+            2
+        }
+    } else if cs_step_room(buf, 2) = 0 {
+        3
+    } else {
+        cs_emit_step(&mut buf, 10, nid, d, 0xFFFFFFFFFFFFFFFF, d_pid, d_pid);
+        cs_emit_step(&mut buf, 9, nid + 1, nid, l_pid, 0, 0);
+        cs_wr(&mut buf, 5, nid + 2);
+        cs_wr(&mut buf, bl + 1, nid + 1);
+        cs_wr(&mut buf, bl + 3, new_cn);
+        cs_wr(&mut buf, bl + 4, new_cm);
+        2
+    }
+}
+
+owned fn cs_try_dvd_pair(buf: &mut List<u64>, bd: u64, bl: u64, n_vars: u64) → u64 {
+    if cs_rd(buf, bl) ≠ 1 {
+        0
+    } else {
+        let rel = cs_vars_rel(buf, bd, bl, n_vars);
+        if rel = 0 {
+            0
+        } else {
+            let d = cs_rd(buf, bd + 2);
+            let p_cm = cs_rd(buf, bd + 4);
+            let p_cn0 = cs_rd(buf, bd + 3);
+            let p_cn: u64 = if rel = 2 { if 0 < p_cm { 1 - p_cn0 } else { p_cn0 } } else { p_cn0 };
+            let q_cn = cs_rd(buf, bl + 3);
+            let q_cm = cs_rd(buf, bl + 4);
+            let neg_p_cn: u64 = if 0 < p_cm { 1 - p_cn } else { 0 };
+            let dn = cs_sm_add_neg(q_cn, q_cm, neg_p_cn, p_cm);
+            let dm = cs_sm_add_mag(q_cn, q_cm, neg_p_cn, p_cm);
+            if dn = 2 {
+                0
+            } else if dm = 0 {
+                0
+            } else {
+                let fires: u64 = if d = 0 { 1 } else if cs_mod(dm, d) ≠ 0 { 1 } else { 0 };
+                if fires = 0 {
+                    0
+                } else {
+                    let new_cn = cs_dvd_new_cn(d, p_cn, p_cm, dn, dm);
+                    if new_cn = 2 {
+                        0
+                    } else {
+                        let new_cm = cs_dvd_new_cm(d, p_cn, p_cm, dn, dm);
+                        cs_apply_dvd_pair(&mut buf, bd, bl, rel, new_cn, new_cm)
+                    }
+                }
+            }
         }
     }
 }
 
-runtime fn List::cs_dvd_do(mut self buf: List<u8>, blen, hit, n_vars, act: u64) → u64 {
-    let stride = n_vars + 5;
-    let bd = 8 + (hit >> 32) * stride;
-    let bl = 8 + ((hit & 0xFFFFFFFF) >> 2) * stride;
-    let pos = cs_next_step_pos(buf, blen);
-    if act = 2 {
-        buf.cs_commit_dvd_neg(blen, (bd << 32) | bl, pos, cs_dvd_calc_cn(buf, blen, bd, bl, 2), cs_dvd_calc_cm(buf, blen, bd, bl, 2));
-        2
-    } else {
-        buf.cs_commit_dvd_pos(blen, (bd << 32) | bl, pos, cs_dvd_calc_cn(buf, blen, bd, bl, 1), cs_dvd_calc_cm(buf, blen, bd, bl, 1));
-        2
+owned fn cs_dvd_cut_step(buf: &mut List<u64>, n_vars: u64) → u64 {
+    let n_rows = cs_rd(buf, 6);
+    let mut res: u64 = 0;
+    for r_dvd in 0..n_rows {
+        let bd = 8 + r_dvd * (n_vars + 5);
+        if cs_rd(buf, bd) = 3 {
+            for r_le in 0..n_rows {
+                let bl = 8 + r_le * (n_vars + 5);
+                let s = cs_try_dvd_pair(&mut buf, bd, bl, n_vars);
+                if s ≠ 0 {
+                    res := s;
+                    break;
+                }
+            }
+            if res ≠ 0 { break; }
+        }
     }
-}
-
-runtime fn List::cs_dvd_cut_step(mut self buf: List<u8>, blen, n_vars: u64) → u64 {
-    let hit = cs_find_any_dvd_go(buf, blen, 0, cs_get(buf, blen, 6), n_vars, 0);
-    let act = cs_dvd_action(buf, blen, hit, n_vars);
-    if (act = 1) || (act = 2) {
-        buf.cs_dvd_do(blen, hit, n_vars, act)
-    } else {
-        act
-    }
+    res
 }
 
 // ---------------------------------------------------------------------------
 // 6. Phase 3: Unit `CEq` substitution + `SAntiSym`
 
-runtime fn cs_var_in_dvd_ne_go(buf: List<u8>, blen, v, r, n_rows, n_vars, hit: u64) → u64
-    decreases (n_rows - r).toNat() {
-    if h: r < n_rows {
-        let h2: u64 = if 0 < hit {
-            1
-        } else {
-            let b = 8 + r * (n_vars + 5);
-            let k = cs_get(buf, blen, b);
-            if ((k = 3) || (k = 4)) && !(cs_get(buf, blen, b + 5 + v) = 0) { 1 } else { 0 }
-        };
-        cs_var_in_dvd_ne_go(buf, blen, v, r + 1, n_rows, n_vars, h2)
-    } else {
-        hit
+owned fn cs_var_in_dvd_ne(buf: List<u64>, v: u64, n_rows: u64, n_vars: u64) → u64 {
+    let mut hit: u64 = 0;
+    for r in 0..n_rows {
+        let b = 8 + r * (n_vars + 5);
+        let k = cs_rd(buf, b);
+        if ((k = 3) || (k = 4)) && (cs_rd(buf, b + 5 + v) ≠ 0) {
+            hit := 1;
+            break;
+        }
     }
+    hit
 }
 
-runtime fn cs_find_unit_var_go(buf: List<u8>, blen, base, v, n_rows, n_vars, found: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let f2: u64 = if found < n_vars {
-            found
-        } else {
-            let c = cs_get(buf, blen, base + 5 + v);
-            if (c = 1) || (c = 0xFFFFFFFFFFFFFFFF) {
-                if cs_var_in_dvd_ne_go(buf, blen, v, 0, n_rows, n_vars, 0) = 0 { v } else { found }
-            } else { found }
-        };
-        cs_find_unit_var_go(buf, blen, base, v + 1, n_rows, n_vars, f2)
-    } else {
-        found
+owned fn cs_find_unit_var(buf: List<u64>, base: u64, n_rows: u64, n_vars: u64) → u64 {
+    let mut found: u64 = n_vars;
+    for v in 0..n_vars {
+        let c = cs_rd(buf, base + 5 + v);
+        let is_unit: u64 = if c = 1 { 1 } else if c = 0xFFFFFFFFFFFFFFFF { 1 } else { 0 };
+        if is_unit = 1 {
+            if cs_var_in_dvd_ne(buf, v, n_rows, n_vars) = 0 {
+                found := v;
+                break;
+            }
+        }
     }
+    found
 }
 
-runtime fn cs_find_any_unit_eq_go(buf: List<u8>, blen, r_eq, n_rows, n_vars, hit: u64) → u64
-    decreases (n_rows - r_eq).toNat() {
-    if h: r_eq < n_rows {
-        let h2: u64 = if 0 < hit {
-            hit
-        } else {
-            let b = 8 + r_eq * (n_vars + 5);
-            if cs_get(buf, blen, b) = 2 {
-                let v = cs_find_unit_var_go(buf, blen, b, 0, n_rows, n_vars, n_vars);
-                if v < n_vars { ((r_eq + 1) << 32) | v } else { 0 }
-            } else { 0 }
-        };
-        cs_find_any_unit_eq_go(buf, blen, r_eq + 1, n_rows, n_vars, h2)
+owned fn cs_subst_one_row(buf: &mut List<u64>, b_eq: u64, b: u64, n_vars: u64, v: u64) → u64 {
+    let k = cs_rd(buf, b);
+    let cv = cs_rd(buf, b + 5 + v);
+    if (k = 0) || (2 < k) || (cv = 0) {
+        1
     } else {
-        hit
-    }
-}
-
-runtime fn cs_add_scaled_ok(ec, tc, k_i64: u64) → u64 {
-    let prod = k_i64 * ec;
-    if (0x3FFFFFFF < cs_abs(prod)) || (0x3FFFFFFF < cs_abs(tc + prod)) { 0 } else { 1 }
-}
-
-runtime fn cs_check_add_scaled_go(buf: List<u8>, blen, eq_base, tgt_base, v, n_vars, k_i64, ok: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let ok2: u64 = if ok = 0 {
+        let eq_c = cs_rd(buf, b_eq + 5 + v);
+        let mult: u64 = if eq_c = 1 { 0 - cv } else { cv };
+        let e_cn = cs_rd(buf, b_eq + 3);
+        let e_cm = cs_rd(buf, b_eq + 4);
+        let t_cn = cs_rd(buf, b + 3);
+        let t_cm = cs_rd(buf, b + 4);
+        let k_mag = cs_abs(mult);
+        let sn = cs_sm_scale_neg(e_cn, e_cm, cs_is_neg(mult), k_mag);
+        let sm = e_cm * k_mag;
+        let nc_n: u64 = if sn = 2 { 2 } else { cs_sm_add_neg(t_cn, t_cm, sn, sm) };
+        if (nc_n = 2) || (cs_step_room(buf, 1) = 0) {
             0
         } else {
-            cs_add_scaled_ok(cs_get(buf, blen, eq_base + 5 + v), cs_get(buf, blen, tgt_base + 5 + v), k_i64)
-        };
-        cs_check_add_scaled_go(buf, blen, eq_base, tgt_base, v + 1, n_vars, k_i64, ok2)
-    } else {
-        ok
-    }
-}
-
-runtime fn List::cs_add_scaled_coeffs_go(mut self buf: List<u8>, blen, eq_base, tgt_base, v, n_vars, k_i64: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let ec = cs_get(buf, blen, eq_base + 5 + v);
-        let tc = cs_get(buf, blen, tgt_base + 5 + v);
-        buf.cs_set(blen, tgt_base + 5 + v, tc + k_i64 * ec);
-        buf.cs_add_scaled_coeffs_go(blen, eq_base, tgt_base, v + 1, n_vars, k_i64)
-    } else {
-        1
-    }
-}
-
-runtime fn List::cs_apply_subst_step(mut self buf: List<u8>, blen, pos, k, nid, pid, mult, eq_pid: u64) → u64 {
-    if k = 1 {
-        buf.cs_write_step_a(blen, pos, 2, nid, pid);
-        buf.cs_write_step_b(blen, pos, mult, eq_pid, 0);
-        buf.cs_inc_steps(blen);
-        buf.cs_set(blen, 5, nid + 1);
-        1
-    } else {
-        buf.cs_write_step_a(blen, pos, 3, nid, 1);
-        buf.cs_write_step_b(blen, pos, pid, mult, eq_pid);
-        buf.cs_inc_steps(blen);
-        buf.cs_set(blen, 5, nid + 1);
-        1
-    }
-}
-
-runtime fn List::cs_commit_subst(mut self buf: List<u8>, blen, beq_b, n_vars, mult, nc_n, nc_m: u64) → u64 {
-    let b_eq = beq_b >> 32;
-    let b = beq_b & 0xFFFFFFFF;
-    buf.cs_add_scaled_coeffs_go(blen, b_eq, b, 0, n_vars, mult);
-    buf.cs_apply_subst_step(blen, cs_next_step_pos(buf, blen), cs_get(buf, blen, b), cs_get(buf, blen, 5), cs_get(buf, blen, b + 1), mult, cs_get(buf, blen, b_eq + 1));
-    buf.cs_set_row_const(blen, b, cs_get(buf, blen, 5) - 1, nc_n, nc_m);
-    1
-}
-
-runtime fn cs_subst_add_neg(e_cn, e_cm, t_cn, t_cm, mult: u64) → u64 {
-    let k_mag = cs_abs(mult);
-    cs_sm_add_neg_checked(cs_sm_scale_neg(e_cn, e_cm, cs_is_neg(mult), k_mag), t_cn, t_cm, cs_sm_scale_mag(e_cm, k_mag))
-}
-
-runtime fn cs_subst_add_mag(e_cn, e_cm, t_cn, t_cm, mult: u64) → u64 {
-    let k_mag = cs_abs(mult);
-    cs_sm_add_mag(t_cn, t_cm, cs_sm_scale_neg(e_cn, e_cm, cs_is_neg(mult), k_mag), cs_sm_scale_mag(e_cm, k_mag))
-}
-
-runtime fn cs_subst_calc_ncn(buf: List<u8>, blen, b_eq, b, mult: u64) → u64 {
-    cs_subst_add_neg(cs_get(buf, blen, b_eq + 3), cs_get(buf, blen, b_eq + 4), cs_get(buf, blen, b + 3), cs_get(buf, blen, b + 4), mult)
-}
-
-runtime fn cs_subst_calc_ncm(buf: List<u8>, blen, b_eq, b, mult: u64) → u64 {
-    cs_subst_add_mag(cs_get(buf, blen, b_eq + 3), cs_get(buf, blen, b_eq + 4), cs_get(buf, blen, b + 3), cs_get(buf, blen, b + 4), mult)
-}
-
-// Read-only plan for `cs_subst_one_row`: 0 = overflow/full, 1 = skip, 2 = apply.
-runtime fn cs_subst_action(buf: List<u8>, blen, b_eq, b, n_vars, v: u64) → u64 {
-    let k = cs_get(buf, blen, b);
-    let cv = cs_get(buf, blen, b + 5 + v);
-    if (!(k = 1) && !(k = 2)) || (cv = 0) {
-        1
-    } else {
-        let mult = cs_subst_mult(cs_get(buf, blen, b_eq + 5 + v), cv);
-        let nc_n = cs_subst_calc_ncn(buf, blen, b_eq, b, mult);
-        if (nc_n = 2) || (cs_next_step_pos(buf, blen) = 0) {
-            0
-        } else if cs_check_add_scaled_go(buf, blen, b_eq, b, 0, n_vars, mult, 1) = 0 {
-            0
-        } else {
-            2
+            let mut ok: u64 = 1;
+            for j in 0..n_vars {
+                let ec = cs_rd(buf, b_eq + 5 + j);
+                let tc = cs_rd(buf, b + 5 + j);
+                let prod = mult * ec;
+                if (0x3FFFFFFF < cs_abs(prod)) || (0x3FFFFFFF < cs_abs(tc + prod)) {
+                    ok := 0;
+                    break;
+                }
+            }
+            if ok = 0 {
+                0
+            } else {
+                let nc_m = cs_sm_add_mag(t_cn, t_cm, sn, sm);
+                for j in 0..n_vars {
+                    let ec = cs_rd(buf, b_eq + 5 + j);
+                    let tc = cs_rd(buf, b + 5 + j);
+                    cs_wr(&mut buf, b + 5 + j, tc + mult * ec);
+                }
+                let nid = cs_rd(buf, 5);
+                let pid = cs_rd(buf, b + 1);
+                let eq_pid = cs_rd(buf, b_eq + 1);
+                if k = 1 {
+                    cs_emit_step(&mut buf, 2, nid, pid, mult, eq_pid, 0);
+                } else {
+                    cs_emit_step(&mut buf, 3, nid, 1, pid, mult, eq_pid);
+                }
+                cs_wr(&mut buf, 5, nid + 1);
+                cs_wr(&mut buf, b + 1, nid);
+                cs_wr(&mut buf, b + 3, nc_n);
+                cs_wr(&mut buf, b + 4, nc_m);
+                1
+            }
         }
     }
 }
 
-runtime fn List::cs_subst_one_row(mut self buf: List<u8>, blen, b_eq, b, n_vars, v: u64) → u64 {
-    let act = cs_subst_action(buf, blen, b_eq, b, n_vars, v);
-    if act = 2 {
-        let mult = cs_subst_mult(cs_get(buf, blen, b_eq + 5 + v), cs_get(buf, blen, b + 5 + v));
-        buf.cs_commit_subst(blen, (b_eq << 32) | b, n_vars, mult, cs_subst_calc_ncn(buf, blen, b_eq, b, mult), cs_subst_calc_ncm(buf, blen, b_eq, b, mult))
+owned fn cs_apply_antisym_pair(buf: &mut List<u64>, b1: u64, b2: u64) → u64 {
+    let nid = cs_rd(buf, 5);
+    let p1 = cs_rd(buf, b1 + 1);
+    let p2 = cs_rd(buf, b2 + 1);
+    let ok_step = cs_emit_step(&mut buf, 6, nid, p1, p2, 0, 0);
+    if ok_step = 0 {
+        3
     } else {
-        act
+        cs_wr(&mut buf, 5, nid + 1);
+        cs_wr(&mut buf, b1, 2);
+        cs_wr(&mut buf, b1 + 1, nid);
+        cs_wr(&mut buf, b2, 0);
+        2
     }
 }
 
-// `eq_v = (found_eq << 32) | found_v`.
-runtime fn List::cs_subst_all_rows_go(mut self buf: List<u8>, blen, eq_v, r, n_rows, n_vars, res: u64) → u64
-    decreases (n_rows - r).toNat() {
-    match h: r.unsigned_lt_bit(n_rows) {
-        False => res,
-        True => if (res = 3) || (r = (eq_v >> 32)) {
-            buf.cs_subst_all_rows_go(blen, eq_v, r + 1, n_rows, n_vars, res)
-        } else {
-            let stride = n_vars + 5;
-            let ok = buf.cs_subst_one_row(blen, 8 + (eq_v >> 32) * stride, 8 + r * stride, n_vars, eq_v & 0xFFFFFFFF);
-            let res2: u64 = if ok = 0 { 3 } else { res };
-            buf.cs_subst_all_rows_go(blen, eq_v, r + 1, n_rows, n_vars, res2)
-        },
+owned fn cs_try_antisym_row(buf: &mut List<u64>, r1: u64, n_rows: u64, n_vars: u64) → u64 {
+    let b1 = 8 + r1 * (n_vars + 5);
+    let mut res: u64 = 0;
+    for r2 in (r1 + 1)..n_rows {
+        let b2 = 8 + r2 * (n_vars + 5);
+        if cs_rd(buf, b2) = 1 {
+            let cn1 = cs_rd(buf, b1 + 3);
+            let cm1 = cs_rd(buf, b1 + 4);
+            let cn2 = cs_rd(buf, b2 + 3);
+            let cm2 = cs_rd(buf, b2 + 4);
+            let opp: u64 = if (cm1 = 0) && (cm2 = 0) {
+                1
+            } else if (cm1 = cm2) && (cn1 ≠ cn2) {
+                1
+            } else {
+                0
+            };
+            if opp = 1 {
+                if cs_vars_rel(buf, b1, b2, n_vars) = 2 {
+                    res := cs_apply_antisym_pair(&mut buf, b1, b2);
+                    break;
+                }
+            }
+        }
     }
-    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, r, n_rows, h); bv_omega };
-    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, r, n_rows, h); bv_omega };
-}
-
-runtime fn cs_check_antisym_pair(buf: List<u8>, blen, b1, b2, n_vars: u64) → u64 {
-    if cs_get(buf, blen, b2) = 1 {
-        let cn1 = cs_get(buf, blen, b1 + 3);
-        let cm1 = cs_get(buf, blen, b1 + 4);
-        let cn2 = cs_get(buf, blen, b2 + 3);
-        let cm2 = cs_get(buf, blen, b2 + 4);
-        let opp: u64 = if (cm1 = 0) && (cm2 = 0) { 1 } else if (cm1 = cm2) && !(cn1 = cn2) { 1 } else { 0 };
-        if opp = 1 {
-            if cs_vars_rel_go(buf, blen, b1, b2, 0, n_vars, 3) = 2 { 1 } else { 0 }
-        } else { 0 }
-    } else { 0 }
-}
-
-runtime fn cs_find_antisym_pair_go(buf: List<u8>, blen, b1, r2, n_rows, n_vars, found: u64) → u64
-    decreases (n_rows - r2).toNat() {
-    if h: r2 < n_rows {
-        let f2: u64 = if found < n_rows {
-            found
-        } else {
-            let b2 = 8 + r2 * (n_vars + 5);
-            if cs_check_antisym_pair(buf, blen, b1, b2, n_vars) = 1 { r2 } else { found }
-        };
-        cs_find_antisym_pair_go(buf, blen, b1, r2 + 1, n_rows, n_vars, f2)
-    } else {
-        found
-    }
-}
-
-runtime fn cs_find_antisym_any_go(buf: List<u8>, blen, r1, n_rows, n_vars, hit: u64) → u64
-    decreases (n_rows - r1).toNat() {
-    if h: r1 < n_rows {
-        let h2: u64 = if 0 < hit {
-            hit
-        } else {
-            let b1 = 8 + r1 * (n_vars + 5);
-            if cs_get(buf, blen, b1) = 1 {
-                let r2 = cs_find_antisym_pair_go(buf, blen, b1, r1 + 1, n_rows, n_vars, n_rows);
-                if r2 < n_rows { ((r1 + 1) << 32) | r2 } else { 0 }
-            } else { 0 }
-        };
-        cs_find_antisym_any_go(buf, blen, r1 + 1, n_rows, n_vars, h2)
-    } else {
-        hit
-    }
-}
-
-runtime fn List::cs_apply_antisym(mut self buf: List<u8>, blen, b1, b2, pos, nid: u64) → u64 {
-    buf.cs_write_step_a(blen, pos, 6, nid, cs_get(buf, blen, b1 + 1));
-    buf.cs_write_step_b(blen, pos, cs_get(buf, blen, b2 + 1), 0, 0);
-    buf.cs_inc_steps(blen);
-    buf.cs_set(blen, 5, nid + 1);
-    buf.cs_set(blen, b1, 2);
-    buf.cs_set(blen, b1 + 1, nid);
-    buf.cs_set(blen, b2, 0);
-    2
-}
-
-runtime fn cs_if_eq2(res, when2, other: u64) → u64 {
-    if res = 2 { when2 } else { other }
-}
-
-runtime fn List::cs_do_subst_and_kill(mut self buf: List<u8>, blen, ue, n_rows, n_vars: u64) → u64 {
-    let r_eq = (ue >> 32) - 1;
-    let v = ue & 0xFFFFFFFF;
-    let b_eq = 8 + r_eq * (n_vars + 5);
-    let res = buf.cs_subst_all_rows_go(blen, (r_eq << 32) | v, 0, n_rows, n_vars, 2);
-    buf.cs_set(blen, b_eq, cs_if_eq2(res, 0, 2));
     res
 }
 
-runtime fn List::cs_do_antisym_step(mut self buf: List<u8>, blen, n_rows, n_vars: u64) → u64 {
+owned fn cs_try_antisym(buf: &mut List<u64>, n_rows: u64, n_vars: u64) → u64 {
     let stride = n_vars + 5;
-    let hits = cs_find_antisym_any_go(buf, blen, 0, n_rows, n_vars, 0);
-    if 0 < hits {
-        let r1 = (hits >> 32) - 1;
-        let r2 = hits & 0xFFFFFFFF;
+    let mut res: u64 = 0;
+    for r1 in 0..n_rows {
         let b1 = 8 + r1 * stride;
-        let b2 = 8 + r2 * stride;
-        let pos = cs_next_step_pos(buf, blen);
-        let nid = cs_get(buf, blen, 5);
-        if pos = 0 { 3 } else { buf.cs_apply_antisym(blen, b1, b2, pos, nid) }
-    } else {
-        0
+        if cs_rd(buf, b1) = 1 {
+            let s = cs_try_antisym_row(&mut buf, r1, n_rows, n_vars);
+            if s ≠ 0 {
+                res := s;
+                break;
+            }
+        }
     }
+    res
 }
 
-runtime fn List::cs_eq_step(mut self buf: List<u8>, blen, n_vars: u64) → u64 {
-    let n_rows = cs_get(buf, blen, 6);
-    let ue = cs_find_any_unit_eq_go(buf, blen, 0, n_rows, n_vars, 0);
-    match (0: u64).unsigned_lt_bit(ue) {
-        True => buf.cs_do_subst_and_kill(blen, ue, n_rows, n_vars),
-        False => buf.cs_do_antisym_step(blen, n_rows, n_vars),
+owned fn cs_eq_step(buf: &mut List<u64>, n_vars: u64) → u64 {
+    let n_rows = cs_rd(buf, 6);
+    let mut found_eq: u64 = n_rows;
+    let mut found_v: u64 = n_vars;
+    for r_eq in 0..n_rows {
+        let b = 8 + r_eq * (n_vars + 5);
+        if cs_rd(buf, b) = 2 {
+            let v = cs_find_unit_var(buf, b, n_rows, n_vars);
+            if v < n_vars {
+                found_eq := r_eq;
+                found_v := v;
+                break;
+            }
+        }
+    }
+    if found_eq < n_rows {
+        let mut res: u64 = 2;
+        for r in 0..n_rows {
+            if r ≠ found_eq {
+                let stride = n_vars + 5;
+                let ok = cs_subst_one_row(&mut buf, 8 + found_eq * stride, 8 + r * stride, n_vars, found_v);
+                if ok = 0 {
+                    res := 3;
+                    break;
+                }
+            }
+        }
+        if res = 2 { cs_wr(&mut buf, 8 + found_eq * (n_vars + 5), 0); }
+        res
+    } else {
+        cs_try_antisym(&mut buf, n_rows, n_vars)
     }
 }
 
 // ---------------------------------------------------------------------------
 // 7. Phase 4: Fourier-Motzkin elimination (`SCombLe`)
 
-runtime fn cs_count_le_var_go(buf: List<u8>, blen, v, r, n_rows, n_vars, pn: u64) → u64
-    decreases (n_rows - r).toNat() {
-    if h: r < n_rows {
-        let b = 8 + r * (n_vars + 5);
-        let pn2: u64 = if cs_get(buf, blen, b) = 1 {
-            let c = cs_get(buf, blen, b + 5 + v);
-            if c = 0 { pn } else if c < 0x8000000000000000 { pn + 0x100000000 } else { pn + 1 }
-        } else { pn };
-        cs_count_le_var_go(buf, blen, v, r + 1, n_rows, n_vars, pn2)
-    } else {
-        pn
-    }
-}
-
-runtime fn cs_pick_fm_var_go(buf: List<u8>, blen, v, n_rows, n_vars, best_v, best_cost: u64) → u64
-    decreases (n_vars - v).toNat() {
-    if h: v < n_vars {
-        let pn = cs_count_le_var_go(buf, blen, v, 0, n_rows, n_vars, 0);
-        let pos = pn >> 32;
-        let neg = pn & 0xFFFFFFFF;
+owned fn cs_pick_fm_var(buf: List<u64>, n_rows: u64, n_vars: u64) → u64 {
+    let mut best_v: u64 = n_vars;
+    let mut best_cost: u64 = 0xFFFFFFFFFFFFFFFF;
+    for v in 0..n_vars {
+        let mut pos: u64 = 0;
+        let mut neg: u64 = 0;
+        for r in 0..n_rows {
+            let b = 8 + r * (n_vars + 5);
+            if cs_rd(buf, b) = 1 {
+                let c = cs_rd(buf, b + 5 + v);
+                if c ≠ 0 {
+                    if c < 0x8000000000000000 { pos := pos + 1; } else { neg := neg + 1; }
+                }
+            }
+        }
         let prod = pos * neg;
         if (0 < prod) && (prod < best_cost) {
-            cs_pick_fm_var_go(buf, blen, v + 1, n_rows, n_vars, v, prod)
-        } else {
-            cs_pick_fm_var_go(buf, blen, v + 1, n_rows, n_vars, best_v, best_cost)
+            best_v := v;
+            best_cost := prod;
         }
-    } else {
-        best_v
     }
+    best_v
 }
 
-runtime fn cs_fm_coeff_ok(cp, cn, c12: u64) → u64 {
-    let p1 = (c12 >> 32) * cp;
-    let p2 = (c12 & 0xFFFFFFFF) * cn;
-    if (0x3FFFFFFF < cs_abs(p1)) || (0x3FFFFFFF < cs_abs(p2)) || (0x3FFFFFFF < cs_abs(p1 + p2)) { 0 } else { 1 }
-}
-
-runtime fn cs_fm_check_coeffs_go(buf: List<u8>, blen, bp, bn, j, n_vars, c12, ok: u64) → u64
-    decreases (n_vars - j).toNat() {
-    if h: j < n_vars {
-        let ok2: u64 = if ok = 0 {
-            0
-        } else {
-            cs_fm_coeff_ok(cs_get(buf, blen, bp + 5 + j), cs_get(buf, blen, bn + 5 + j), c12)
-        };
-        cs_fm_check_coeffs_go(buf, blen, bp, bn, j + 1, n_vars, c12, ok2)
-    } else {
-        ok
-    }
-}
-
-runtime fn List::cs_fm_write_coeffs_go(mut self buf: List<u8>, blen, bp, bn, bd, j, n_vars, c12: u64) → u64
-    decreases (n_vars - j).toNat() {
-    if h: j < n_vars {
-        let c1 = c12 >> 32;
-        let c2 = c12 & 0xFFFFFFFF;
-        let cp = cs_get(buf, blen, bp + 5 + j);
-        let cn = cs_get(buf, blen, bn + 5 + j);
-        buf.cs_set(blen, bd + 5 + j, c1 * cp + c2 * cn);
-        buf.cs_fm_write_coeffs_go(blen, bp, bn, bd, j + 1, n_vars, c12)
-    } else {
-        1
-    }
-}
-
-runtime fn List::cs_apply_fm_meta(mut self buf: List<u8>, blen, bd, nid, scn, scm, n_rows: u64) → u64 {
-    buf.cs_set(blen, 5, nid + 1);
-    buf.cs_set(blen, bd, 1);
-    buf.cs_set(blen, bd + 1, nid);
-    buf.cs_set(blen, bd + 2, 0);
-    buf.cs_set(blen, bd + 3, scn);
-    buf.cs_set(blen, bd + 4, scm);
-    buf.cs_set(blen, 6, n_rows + 1);
-    1
-}
-
-runtime fn List::cs_apply_fm_step(mut self buf: List<u8>, blen, pos, nid, c1, pid1, c2, pid2: u64) → u64 {
-    buf.cs_write_step_a(blen, pos, 1, nid, c1);
-    buf.cs_write_step_b(blen, pos, pid1, c2, pid2);
-    buf.cs_inc_steps(blen);
-    1
-}
-
-runtime fn List::cs_commit_fm(mut self buf: List<u8>, blen, bp_bn, n_vars, c12, scn, scm: u64) → u64 {
-    let bp = bp_bn >> 32;
-    let bn = bp_bn & 0xFFFFFFFF;
-    buf.cs_fm_write_coeffs_go(blen, bp, bn, 8 + cs_get(buf, blen, 6) * (n_vars + 5), 0, n_vars, c12);
-    buf.cs_apply_fm_step(blen, cs_next_step_pos(buf, blen), cs_get(buf, blen, 5), c12 >> 32, cs_get(buf, blen, bp + 1), c12 & 0xFFFFFFFF, cs_get(buf, blen, bn + 1));
-    buf.cs_apply_fm_meta(blen, 8 + cs_get(buf, blen, 6) * (n_vars + 5), cs_get(buf, blen, 5), scn, scm, cs_get(buf, blen, 6))
-}
-
-runtime fn cs_fm_calc_c12(buf: List<u8>, blen, bp, bn, v: u64) → u64 {
-    let ap = cs_abs(cs_get(buf, blen, bp + 5 + v));
-    let an = cs_abs(cs_get(buf, blen, bn + 5 + v));
-    let g = cs_gcd(ap, an);
-    let c1 = cs_fm_scale_c(an, g);
-    let c2 = cs_fm_scale_c(ap, g);
-    (c1 << 32) | c2
-}
-
-runtime fn cs_fm_add_neg(pcn, pcm, ncn, ncm, c12: u64) → u64 {
-    let c1 = c12 >> 32;
-    let c2 = c12 & 0xFFFFFFFF;
-    cs_fm_scn(cs_sm_scale_neg(pcn, pcm, 0, c1), cs_sm_scale_mag(pcm, c1), cs_sm_scale_neg(ncn, ncm, 0, c2), cs_sm_scale_mag(ncm, c2))
-}
-
-runtime fn cs_fm_add_mag(pcn, pcm, ncn, ncm, c12: u64) → u64 {
-    let c1 = c12 >> 32;
-    let c2 = c12 & 0xFFFFFFFF;
-    cs_sm_add_mag(cs_sm_scale_neg(pcn, pcm, 0, c1), cs_sm_scale_mag(pcm, c1), cs_sm_scale_neg(ncn, ncm, 0, c2), cs_sm_scale_mag(ncm, c2))
-}
-
-runtime fn cs_fm_calc_scn(buf: List<u8>, blen, bp, bn, c12: u64) → u64 {
-    cs_fm_add_neg(cs_get(buf, blen, bp + 3), cs_get(buf, blen, bp + 4), cs_get(buf, blen, bn + 3), cs_get(buf, blen, bn + 4), c12)
-}
-
-runtime fn cs_fm_calc_scm(buf: List<u8>, blen, bp, bn, c12: u64) → u64 {
-    cs_fm_add_mag(cs_get(buf, blen, bp + 3), cs_get(buf, blen, bp + 4), cs_get(buf, blen, bn + 3), cs_get(buf, blen, bn + 4), c12)
-}
-
-// Read-only readiness check for `cs_fm_combine`: 1 = ready, 0 = overflow/full.
-runtime fn cs_fm_ready(buf: List<u8>, blen, r_pos, r_neg, n_vars, max_rows, v: u64) → u64 {
-    let n_rows = cs_get(buf, blen, 6);
+owned fn cs_fm_combine(buf: &mut List<u64>, r_pos: u64, r_neg: u64, n_vars: u64, max_rows: u64, v: u64) → u64 {
+    let n_rows = cs_rd(buf, 6);
     let stride = n_vars + 5;
     let bd = 8 + n_rows * stride;
-    if !(n_rows < max_rows) || ((blen >> 3) < bd + stride) {
-        0
+    if !(n_rows < max_rows) {
+        3
+    } else if buf.len_u64() < bd + stride {
+        3
     } else {
         let bp = 8 + r_pos * stride;
         let bn = 8 + r_neg * stride;
-        let c12 = cs_fm_calc_c12(buf, blen, bp, bn, v);
-        let scn = cs_fm_calc_scn(buf, blen, bp, bn, c12);
-        if (scn = 2) || (cs_next_step_pos(buf, blen) = 0) {
-            0
+        let ap = cs_abs(cs_rd(buf, bp + 5 + v));
+        let an = cs_abs(cs_rd(buf, bn + 5 + v));
+        let g = cs_gcd(ap, an);
+        let c1: u64 = if 1 < g { cs_div(an, g) } else { an };
+        let c2: u64 = if 1 < g { cs_div(ap, g) } else { ap };
+        let pcn = cs_rd(buf, bp + 3);
+        let pcm = cs_rd(buf, bp + 4);
+        let ncn = cs_rd(buf, bn + 3);
+        let ncm = cs_rd(buf, bn + 4);
+        let spn = cs_sm_scale_neg(pcn, pcm, 0, c1);
+        let spm = pcm * c1;
+        let snn = cs_sm_scale_neg(ncn, ncm, 0, c2);
+        let snm = ncm * c2;
+        let scn: u64 = if spn = 2 { 2 } else if snn = 2 { 2 } else { cs_sm_add_neg(spn, spm, snn, snm) };
+        if scn = 2 {
+            3
+        } else if cs_step_room(buf, 1) = 0 {
+            3
         } else {
-            cs_fm_check_coeffs_go(buf, blen, bp, bn, 0, n_vars, c12, 1)
+            let c12 = (c1 << 32) | c2;
+            let mut ok: u64 = 1;
+            for j in 0..n_vars {
+                let p1 = (c12 >> 32) * cs_rd(buf, bp + 5 + j);
+                let p2 = (c12 & 0xFFFFFFFF) * cs_rd(buf, bn + 5 + j);
+                if (0x3FFFFFFF < cs_abs(p1)) || (0x3FFFFFFF < cs_abs(p2)) || (0x3FFFFFFF < cs_abs(p1 + p2)) {
+                    ok := 0;
+                    break;
+                }
+            }
+            if ok = 0 {
+                3
+            } else {
+                let scm = cs_sm_add_mag(spn, spm, snn, snm);
+                for j in 0..n_vars {
+                    let cp = cs_rd(buf, bp + 5 + j);
+                    let cn = cs_rd(buf, bn + 5 + j);
+                    cs_wr(&mut buf, bd + 5 + j, (c12 >> 32) * cp + (c12 & 0xFFFFFFFF) * cn);
+                }
+                let nid = cs_rd(buf, 5);
+                let pid1 = cs_rd(buf, bp + 1);
+                let pid2 = cs_rd(buf, bn + 1);
+                cs_emit_step(&mut buf, 1, nid, c1, pid1, c2, pid2);
+                cs_wr(&mut buf, 5, nid + 1);
+                cs_wr(&mut buf, bd, 1);
+                cs_wr(&mut buf, bd + 1, nid);
+                cs_wr(&mut buf, bd + 2, 0);
+                cs_wr(&mut buf, bd + 3, scn);
+                cs_wr(&mut buf, bd + 4, scm);
+                cs_wr(&mut buf, 6, n_rows + 1);
+                1
+            }
         }
     }
 }
 
-runtime fn List::cs_fm_combine(mut self buf: List<u8>, blen, r_pos, r_neg, n_vars, max_rows, v: u64) → u64 {
-    if cs_fm_ready(buf, blen, r_pos, r_neg, n_vars, max_rows, v) = 0 {
-        3
-    } else {
-        let stride = n_vars + 5;
-        let bp = 8 + r_pos * stride;
-        let bn = 8 + r_neg * stride;
-        let c12 = cs_fm_calc_c12(buf, blen, bp, bn, v);
-        buf.cs_commit_fm(blen, (bp << 32) | bn, n_vars, c12, cs_fm_calc_scn(buf, blen, bp, bn, c12), cs_fm_calc_scm(buf, blen, bp, bn, c12))
+owned fn cs_fm_for_pos(buf: &mut List<u64>, rp_v: u64, orig_rows: u64, n_vars: u64, max_rows: u64) → u64 {
+    let mut res: u64 = 2;
+    for r_neg in 0..orig_rows {
+        let best_v = rp_v & 0xFFFFFFFF;
+        let bn = 8 + r_neg * (n_vars + 5);
+        if (cs_rd(buf, bn) = 1) && !(cs_rd(buf, bn + 5 + best_v) < 0x8000000000000000) {
+            let st = cs_fm_combine(&mut buf, rp_v >> 32, r_neg, n_vars, max_rows, best_v);
+            if st = 3 {
+                res := 3;
+                break;
+            }
+        }
     }
-}
-
-// `rp_v = (r_pos << 32) | v`.
-runtime fn cs_fm_is_neg_row(buf: List<u8>, blen, r_neg, n_vars, v: u64) → u64 {
-    let bn = 8 + r_neg * (n_vars + 5);
-    if (cs_get(buf, blen, bn) = 1) && !(cs_get(buf, blen, bn + 5 + v) < 0x8000000000000000) { 1 } else { 0 }
-}
-
-runtime fn List::cs_fm_for_pos_go(mut self buf: List<u8>, blen, rp_v, r_neg, orig_rows, n_vars, max_rows, res: u64) → u64
-    decreases (orig_rows - r_neg).toNat() {
-    match h: r_neg.unsigned_lt_bit(orig_rows) {
-        False => res,
-        True => if !(res = 3) && (cs_fm_is_neg_row(buf, blen, r_neg, n_vars, rp_v & 0xFFFFFFFF) = 1) {
-            let st = buf.cs_fm_combine(blen, rp_v >> 32, r_neg, n_vars, max_rows, rp_v & 0xFFFFFFFF);
-            let res2: u64 = if st = 3 { 3 } else { res };
-            buf.cs_fm_for_pos_go(blen, rp_v, r_neg + 1, orig_rows, n_vars, max_rows, res2)
-        } else {
-            buf.cs_fm_for_pos_go(blen, rp_v, r_neg + 1, orig_rows, n_vars, max_rows, res)
-        },
-    }
-    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, r_neg, orig_rows, h); bv_omega };
-    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, r_neg, orig_rows, h); bv_omega };
-}
-
-runtime fn cs_fm_is_pos_row(buf: List<u8>, blen, r_pos, n_vars, v: u64) → u64 {
-    let bp = 8 + r_pos * (n_vars + 5);
-    if cs_get(buf, blen, bp) = 1 {
-        let c = cs_get(buf, blen, bp + 5 + v);
-        if !(c = 0) && (c < 0x8000000000000000) { 1 } else { 0 }
-    } else { 0 }
-}
-
-runtime fn List::cs_fm_elim_best_go(mut self buf: List<u8>, blen, r_pos, orig_rows, n_vars, max_rows, v, res: u64) → u64
-    decreases (orig_rows - r_pos).toNat() {
-    match h: r_pos.unsigned_lt_bit(orig_rows) {
-        False => res,
-        True => if !(res = 3) && (cs_fm_is_pos_row(buf, blen, r_pos, n_vars, v) = 1) {
-            let st = buf.cs_fm_for_pos_go(blen, (r_pos << 32) | v, 0, orig_rows, n_vars, max_rows, 1);
-            let res2: u64 = if st = 3 { 3 } else { res };
-            buf.cs_fm_elim_best_go(blen, r_pos + 1, orig_rows, n_vars, max_rows, v, res2)
-        } else {
-            buf.cs_fm_elim_best_go(blen, r_pos + 1, orig_rows, n_vars, max_rows, v, res)
-        },
-    }
-    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, r_pos, orig_rows, h); bv_omega };
-    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, r_pos, orig_rows, h); bv_omega };
-}
-
-runtime fn List::cs_fm_kill_var_go(mut self buf: List<u8>, blen, r, orig_rows, n_vars, v: u64) → u64
-    decreases (orig_rows - r).toNat() {
-    match h: r.unsigned_lt_bit(orig_rows) {
-        False => 1,
-        True => if (cs_get(buf, blen, 8 + r * (n_vars + 5)) = 1) && !(cs_get(buf, blen, 8 + r * (n_vars + 5) + 5 + v) = 0) {
-            buf.cs_set(blen, 8 + r * (n_vars + 5), 0);
-            buf.cs_fm_kill_var_go(blen, r + 1, orig_rows, n_vars, v)
-        } else {
-            buf.cs_fm_kill_var_go(blen, r + 1, orig_rows, n_vars, v)
-        },
-    }
-    on ?dec1 := {
-        let below = bitvec_omega::unsigned_true(64, r, orig_rows, h);
-        bv_omega
-    };
-    on ?dec2 := {
-        let below = bitvec_omega::unsigned_true(64, r, orig_rows, h);
-        bv_omega
-    };
-}
-
-runtime fn List::cs_do_fm_and_kill(mut self buf: List<u8>, blen, orig_rows, n_vars, max_rows, best_v: u64) → u64 {
-    let res = buf.cs_fm_elim_best_go(blen, 0, orig_rows, n_vars, max_rows, best_v, 2);
-    buf.cs_fm_kill_var_go(blen, 0, cs_if_eq2(res, orig_rows, 0), n_vars, best_v);
     res
 }
 
-runtime fn List::cs_fm_step(mut self buf: List<u8>, blen, n_vars, max_rows: u64) → u64 {
-    let orig_rows = cs_get(buf, blen, 6);
-    let best_v = cs_pick_fm_var_go(buf, blen, 0, orig_rows, n_vars, n_vars, 0xFFFFFFFFFFFFFFFF);
+owned fn cs_fm_step(buf: &mut List<u64>, n_vars: u64, max_rows: u64) → u64 {
+    let orig_rows = cs_rd(buf, 6);
+    let best_v = cs_pick_fm_var(buf, orig_rows, n_vars);
     if !(best_v < n_vars) {
         0
     } else {
-        buf.cs_do_fm_and_kill(blen, orig_rows, n_vars, max_rows, best_v)
+        let mut res: u64 = 2;
+        for r_pos in 0..orig_rows {
+            let bp = 8 + r_pos * (n_vars + 5);
+            if cs_rd(buf, bp) = 1 {
+                let cp = cs_rd(buf, bp + 5 + best_v);
+                if (cp ≠ 0) && (cp < 0x8000000000000000) {
+                    let st = cs_fm_for_pos(&mut buf, (r_pos << 32) | best_v, orig_rows, n_vars, max_rows);
+                    if st = 3 {
+                        res := 3;
+                        break;
+                    }
+                }
+            }
+        }
+        if res = 2 {
+            for r in 0..orig_rows {
+                let b = 8 + r * (n_vars + 5);
+                if (cs_rd(buf, b) = 1) && (cs_rd(buf, b + 5 + best_v) ≠ 0) {
+                    cs_wr(&mut buf, b, 0);
+                }
+            }
+        }
+        res
     }
 }
 
 // ---------------------------------------------------------------------------
 // 8. Top-level multi-round native CutSat entry point
 
-runtime fn List::cs_round_after_eq(mut self buf: List<u8>, blen, n_vars, max_rows, st: u64) → u64 {
-    if !(st = 0) {
-        st
-    } else {
-        buf.cs_fm_step(blen, n_vars, max_rows)
-    }
-}
-
-runtime fn List::cs_round_after_dvd(mut self buf: List<u8>, blen, n_vars, max_rows, st: u64) → u64 {
-    if !(st = 0) {
-        st
-    } else {
-        let st_eq = buf.cs_eq_step(blen, n_vars);
-        buf.cs_round_after_eq(blen, n_vars, max_rows, st_eq)
-    }
-}
-
-runtime fn List::cs_round_after_norm(mut self buf: List<u8>, blen, n_vars, max_rows, st: u64) → u64 {
-    if !(st = 0) {
-        st
-    } else {
-        let st_dvd = buf.cs_dvd_cut_step(blen, n_vars);
-        buf.cs_round_after_dvd(blen, n_vars, max_rows, st_dvd)
-    }
-}
-
-// One round: returns 1 = UNSAT, 2 = progress (keep going), 0 = unknown/SAT, 3 = overflow/full.
-runtime fn List::cs_one_round(mut self buf: List<u8>, blen, n_vars, max_rows: u64) → u64 {
-    let st_norm = buf.cs_norm_pass(blen, n_vars);
-    buf.cs_round_after_norm(blen, n_vars, max_rows, st_norm)
-}
-
-runtime fn List::cutsat_solve_go(mut self buf: List<u8>, blen, n_vars, max_rows, round, max_rounds, status: u64) → u64
-    decreases (max_rounds - round).toNat() {
-    match h: round.unsigned_lt_bit(max_rounds) {
-        False => if status = 2 { 0 } else { status },
-        True => if status = 2 {
-            let st = buf.cs_one_round(blen, n_vars, max_rows);
-            buf.cutsat_solve_go(blen, n_vars, max_rows, round + 1, max_rounds, st)
+owned fn cutsat_solve(buf: &mut List<u64>, n_vars: u64, max_rows: u64, max_rounds: u64) → u64 {
+    let mut status: u64 = 2;
+    for round in 0..max_rounds {
+        if status ≠ 2 { break; }
+        let st_norm = cs_norm_pass(&mut buf, n_vars);
+        if st_norm ≠ 0 {
+            status := st_norm;
         } else {
-            buf.cutsat_solve_go(blen, n_vars, max_rows, round + 1, max_rounds, status)
-        },
+            let st_dvd = cs_dvd_cut_step(&mut buf, n_vars);
+            if st_dvd ≠ 0 {
+                status := st_dvd;
+            } else {
+                let st_eq = cs_eq_step(&mut buf, n_vars);
+                if st_eq ≠ 0 {
+                    status := st_eq;
+                } else {
+                    status := cs_fm_step(&mut buf, n_vars, max_rows);
+                }
+            }
+        }
     }
-    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, round, max_rounds, h); bv_omega };
-    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, round, max_rounds, h); bv_omega };
+    if status = 2 { 0 } else { status }
 }
 
-runtime fn List::cutsat_solve(mut self buf: List<u8>, blen, n_vars, max_rows, max_rounds: u64) → u64 {
-    buf.cutsat_solve_go(blen, n_vars, max_rows, 0, max_rounds, 2)
+// ---------------------------------------------------------------------------
+// 9. Closed-form totality / precondition certificate (`SpecTotal`)
+//
+// Proves via `spec_auto::auto_spec_total` that `cutsat_solve`'s lowered level-2
+// precondition (`spec_pres`) holds on every well-typed input whose sequence
+// lengths fit in a 64-bit word. With this theorem present, `compile-owned`
+// emits `# precondition: closed` and `crates/linked` generates a safe
+// `&mut [u64]` Rust wrapper.
+
+fn cutsat_solve_pf() → List<body::Func> { owned::program_fns(cutsat_solve::program) }
+fn cutsat_solve_ranks() → List<RankKind> { auto_infer_ranks(cutsat_solve_pf()) }
+
+theorem cutsat_solve_sa_0(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 0, 9) = True { refl }
+theorem cutsat_solve_sa_1(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 9, 9) = True { refl }
+theorem cutsat_solve_sa_2(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 18, 9) = True { refl }
+theorem cutsat_solve_sa_3(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 27, 9) = True { refl }
+theorem cutsat_solve_sa_4(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 36, 9) = True { refl }
+theorem cutsat_solve_sa_5(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 45, 3) = True { refl }
+theorem cutsat_solve_sa_6(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 48, 3) = True { refl }
+theorem cutsat_solve_sa_7(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 51, 3) = True { refl }
+theorem cutsat_solve_sa_8(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 54, 3) = True { refl }
+theorem cutsat_solve_sa_9(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 57, 3) = True { refl }
+theorem cutsat_solve_sa_10(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 60, 3) = True { refl }
+theorem cutsat_solve_sa_11(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 63, 3) = True { refl }
+theorem cutsat_solve_sa_12(): auto_check_range(cutsat_solve::schema, cutsat_solve_pf(), cutsat_solve_ranks(), 66, 3) = True { refl }
+
+theorem cutsat_solve_pres_total():
+    SpecTotal(spec_tys(cutsat_solve::schema), spec_strs(cutsat_solve::schema), owned::program_fns(cutsat_solve::program), spec_dflt(cutsat_solve::schema))
+{
+    let ds = cutsat_solve::schema;
+    let fs = cutsat_solve_pf();
+    let rs = cutsat_solve_ranks();
+    have h01 = auto_check_range_split(ds, fs, rs, 0, 9, 9, cutsat_solve_sa_0(), cutsat_solve_sa_1());
+    have h02 = auto_check_range_split(ds, fs, rs, 0, 18, 9, h01, cutsat_solve_sa_2());
+    have h03 = auto_check_range_split(ds, fs, rs, 0, 27, 9, h02, cutsat_solve_sa_3());
+    have h04 = auto_check_range_split(ds, fs, rs, 0, 36, 9, h03, cutsat_solve_sa_4());
+    have h05 = auto_check_range_split(ds, fs, rs, 0, 45, 3, h04, cutsat_solve_sa_5());
+    have h06 = auto_check_range_split(ds, fs, rs, 0, 48, 3, h05, cutsat_solve_sa_6());
+    have h07 = auto_check_range_split(ds, fs, rs, 0, 51, 3, h06, cutsat_solve_sa_7());
+    have h08 = auto_check_range_split(ds, fs, rs, 0, 54, 3, h07, cutsat_solve_sa_8());
+    have h09 = auto_check_range_split(ds, fs, rs, 0, 57, 3, h08, cutsat_solve_sa_9());
+    have h10 = auto_check_range_split(ds, fs, rs, 0, 60, 3, h09, cutsat_solve_sa_10());
+    have h11 = auto_check_range_split(ds, fs, rs, 0, 63, 3, h10, cutsat_solve_sa_11());
+    have hall = auto_check_range_split(ds, fs, rs, 0, 66, 3, h11, cutsat_solve_sa_12());
+    auto_spec_total(ds, fs, rs, refl, refl, hall)
 }

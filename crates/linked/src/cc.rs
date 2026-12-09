@@ -1,13 +1,13 @@
 //! Native x86-64 proof-producing Congruence Closure (`cc_solve`), compiled from
-//! `lib/native/solver/cc_native.hthr` by `heather compile-x86`.
+//! `lib/native/solver/cc_native.hthr` (`owned fn`) by `heather compile-owned`.
 //!
 //! Every step of union-find, signature-table congruence propagation, constructor
 //! injectivity/disjointness, proof-forest re-rooting, and Nieuwenhuis–Oliveras
 //! LCA proof extraction runs inside the zero-axiom certified x86-64 program
-//! (`crate::exports::cc_solve`) over a caller-owned `&mut [u8]` little-endian
-//! buffer of `u64` words. Nothing here is `unsafe`.
+//! (`crate::owned::cc_solve`) directly over a caller-owned `&mut [u64]` word
+//! slice (zero byte-packing overhead). Nothing here is `unsafe`.
 
-use crate::exports;
+use crate::owned;
 
 pub const NONE: u64 = u64::MAX;
 
@@ -77,34 +77,15 @@ pub enum CCVerdict {
 
 /// Live saturated CC buffer, supporting on-demand `mode = 1` `explain_pair` calls.
 pub struct CCState {
-    bytes: Vec<u8>,
+    words: Vec<u64>,
     n_nodes: usize,
     proof_base: usize,
 }
 
-fn put_word(bytes: &mut [u8], idx: usize, v: u64) {
-    let off = idx * 8;
-    bytes[off..off + 8].copy_from_slice(&v.to_le_bytes());
-}
-
-fn get_word(bytes: &[u8], idx: usize) -> u64 {
-    let off = idx * 8;
-    u64::from_le_bytes([
-        bytes[off],
-        bytes[off + 1],
-        bytes[off + 2],
-        bytes[off + 3],
-        bytes[off + 4],
-        bytes[off + 5],
-        bytes[off + 6],
-        bytes[off + 7],
-    ])
-}
-
-/// Run the certified x86-64 `cc_solve` entry point directly on a raw little-endian buffer.
+/// Run the certified x86-64 `cc_solve` entry point directly on a raw `u64` word buffer.
 #[inline]
-pub fn solve_bytes(buf: &mut [u8], mode: u64) -> u64 {
-    exports::cc_solve(buf, mode)
+pub fn solve_words(buf: &mut [u64], mode: u64) -> u64 {
+    owned::cc_solve(buf, mode)
 }
 
 impl CCState {
@@ -135,67 +116,67 @@ impl CCState {
             .checked_add(n_eqs.checked_mul(2)?)?
             .checked_add(n_neqs.checked_mul(2)?)?;
 
-        let mut bytes = vec![0u8; total_words.checked_mul(8)?];
+        let mut words = vec![0u64; total_words];
 
         // Header
-        put_word(&mut bytes, 0, 0);
-        put_word(&mut bytes, 1, n_nodes as u64);
-        put_word(&mut bytes, 2, n_eqs as u64);
-        put_word(&mut bytes, 3, n_neqs as u64);
+        words[0] = 0;
+        words[1] = n_nodes as u64;
+        words[2] = n_eqs as u64;
+        words[3] = n_neqs as u64;
         let (tl, tr) = target.unwrap_or((NONE, NONE));
-        put_word(&mut bytes, 4, tl);
-        put_word(&mut bytes, 5, tr);
-        put_word(&mut bytes, 10, sig_mask);
-        put_word(&mut bytes, 11, aux_base as u64);
-        put_word(&mut bytes, 12, sig_base as u64);
-        put_word(&mut bytes, 13, work_base as u64);
-        put_word(&mut bytes, 14, proof_base as u64);
-        put_word(&mut bytes, 15, eqs_base as u64);
-        put_word(&mut bytes, 16, max_work as u64);
-        put_word(&mut bytes, 17, max_proof as u64);
+        words[4] = tl;
+        words[5] = tr;
+        words[10] = sig_mask;
+        words[11] = aux_base as u64;
+        words[12] = sig_base as u64;
+        words[13] = work_base as u64;
+        words[14] = proof_base as u64;
+        words[15] = eqs_base as u64;
+        words[16] = max_work as u64;
+        words[17] = max_proof as u64;
 
         // Nodes + Aux
         for (i, n) in nodes.iter().enumerate() {
             let b = 24 + i * 12;
-            put_word(&mut bytes, b, n.kind);
-            put_word(&mut bytes, b + 1, n.left);
-            put_word(&mut bytes, b + 2, n.right);
-            put_word(&mut bytes, b + 3, n.ctor_ty);
-            put_word(&mut bytes, b + 4, n.ctor_tag);
-            put_word(&mut bytes, b + 5, i as u64);
-            put_word(&mut bytes, b + 6, 1);
-            put_word(&mut bytes, b + 7, NONE);
+            words[b] = n.kind;
+            words[b + 1] = n.left;
+            words[b + 2] = n.right;
+            words[b + 3] = n.ctor_ty;
+            words[b + 4] = n.ctor_tag;
+            words[b + 5] = i as u64;
+            words[b + 6] = 1;
+            words[b + 7] = NONE;
 
             let a = aux_base + i * 6;
-            put_word(&mut bytes, a, NONE);
-            put_word(&mut bytes, a + 1, NONE);
-            put_word(&mut bytes, a + 2, NONE);
-            put_word(&mut bytes, a + 3, NONE);
-            put_word(&mut bytes, a + 4, NONE);
-            put_word(&mut bytes, a + 5, n.ctor_arity);
+            words[a] = NONE;
+            words[a + 1] = NONE;
+            words[a + 2] = NONE;
+            words[a + 3] = NONE;
+            words[a + 4] = NONE;
+            words[a + 5] = n.ctor_arity;
         }
 
         // Eqs + Neqs
         for (k, &(l, r)) in eqs.iter().enumerate() {
             let eb = eqs_base + k * 2;
-            put_word(&mut bytes, eb, l);
-            put_word(&mut bytes, eb + 1, r);
+            words[eb] = l;
+            words[eb + 1] = r;
         }
         let neqs_base = eqs_base + n_eqs * 2;
         for (k, &(l, r)) in neqs.iter().enumerate() {
             let nb = neqs_base + k * 2;
-            put_word(&mut bytes, nb, l);
-            put_word(&mut bytes, nb + 1, r);
+            words[nb] = l;
+            words[nb + 1] = r;
         }
 
-        let status = exports::cc_solve(&mut bytes, 0);
-        let state = Self { bytes, n_nodes, proof_base };
+        let status = owned::cc_solve(&mut words, 0);
+        let state = Self { words, n_nodes, proof_base };
         let verdict = match status {
             1 => CCVerdict::Proved { edges: state.read_edges() },
             2 => CCVerdict::Conflict {
-                conflict_kind: get_word(&state.bytes, 6),
-                conflict_a: get_word(&state.bytes, 7),
-                conflict_b: get_word(&state.bytes, 8),
+                conflict_kind: state.words[6],
+                conflict_a: state.words[7],
+                conflict_b: state.words[8],
                 edges: state.read_edges(),
             },
             0 => CCVerdict::Sat { reps: state.read_reps() },
@@ -205,17 +186,17 @@ impl CCState {
     }
 
     fn read_edges(&self) -> Vec<CCProofEdge> {
-        let n = get_word(&self.bytes, 9) as usize;
+        let n = self.words[9] as usize;
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
             let p = self.proof_base + i * 6;
             out.push(CCProofEdge {
-                edge_u: get_word(&self.bytes, p),
-                edge_v: get_word(&self.bytes, p + 1),
-                kind: get_word(&self.bytes, p + 2),
-                arg_a: get_word(&self.bytes, p + 3),
-                arg_b: get_word(&self.bytes, p + 4),
-                dir: get_word(&self.bytes, p + 5),
+                edge_u: self.words[p],
+                edge_v: self.words[p + 1],
+                kind: self.words[p + 2],
+                arg_a: self.words[p + 3],
+                arg_b: self.words[p + 4],
+                dir: self.words[p + 5],
             });
         }
         out
@@ -224,7 +205,7 @@ impl CCState {
     /// Compressed union-find representatives after saturation.
     pub fn read_reps(&self) -> Vec<u64> {
         (0..self.n_nodes)
-            .map(|i| get_word(&self.bytes, 24 + i * 12 + 5))
+            .map(|i| self.words[24 + i * 12 + 5])
             .collect()
     }
 
@@ -234,15 +215,13 @@ impl CCState {
         if (u as usize) >= self.n_nodes || (v as usize) >= self.n_nodes {
             return None;
         }
-        if get_word(&self.bytes, 24 + (u as usize) * 12 + 5)
-            != get_word(&self.bytes, 24 + (v as usize) * 12 + 5)
-        {
+        if self.words[24 + (u as usize) * 12 + 5] != self.words[24 + (v as usize) * 12 + 5] {
             return None;
         }
-        put_word(&mut self.bytes, 0, 1);
-        put_word(&mut self.bytes, 4, u);
-        put_word(&mut self.bytes, 5, v);
-        let st = exports::cc_solve(&mut self.bytes, 1);
+        self.words[0] = 1;
+        self.words[4] = u;
+        self.words[5] = v;
+        let st = owned::cc_solve(&mut self.words, 1);
         if st == 3 {
             return None;
         }

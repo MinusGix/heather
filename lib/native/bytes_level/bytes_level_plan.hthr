@@ -579,12 +579,17 @@ fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r)
 
 fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses, sys: Bool, taken: List<Gpr>) → List<Gpr> {
     // RAX last of all: a store or a call in the pass wants it free.
+    // Any remaining unused register (`rest`) is tried last (`plain_entry`
+    // shuffles parallel moves through a spare register), so a loop whose
+    // earlier inputs moved to callee-saved registers can reuse the registers
+    // they vacated instead of refusing at 9 state words.
     let pool = not_rax(plan_pool()) ++ kept_pool(cx.saves) ++ (match crosses { True => Nil, False => [Rax] });
     let mine = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_id(file, r, x));
     let free = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_none_of(file, r, all));
+    let rest = (not_rax(plan_pool()) ++ kept_pool(cx.saves) ++ [Rax]).filter(λ (r: Gpr) => taken.spare(r));
     let ordered = match crosses && cx.sure {
-        True => kept_pool(cx.saves).filter(λ (r: Gpr) => taken.spare(r) && (holds_id(file, r, x) || holds_none_of(file, r, all))) ++ mine ++ free,
-        False => mine ++ free,
+        True => kept_pool(cx.saves).filter(λ (r: Gpr) => taken.spare(r) && (holds_id(file, r, x) || holds_none_of(file, r, all))) ++ mine ++ free ++ rest,
+        False => mine ++ free ++ rest,
     };
     match sys { True => sys_last(ordered), False => ordered }
 }

@@ -610,3 +610,53 @@ theorem lower_started_arena_runs<M>(p: Program, code: ArenaCode, placement: List
             lower_arena_tracks<M>(p, code, placement, program, found.proof.left, fetch, data, start_code(program, entry, budget) ++ last, origin, stack,
                 budget, spans, blocks, has)))
 }
+
+// ---------------------------------------------------------------------------
+// Start checks and bytes from precomputed program length and entry offset
+//
+// Avoids recomputing `prog_len`, `asm_labels` and `routine_rooms` inside
+// staged certificates for large programs.
+
+fn start_lands_at(plen, eoff, budget: Nat) → Bool {
+    asm_same(plen + block_length(start_head(budget)) + 5 + near_rel(plen + block_length(start_head(budget)) + 5, eoff).sign_extend(32).toNat(),
+        eoff + Nat::pow(2, 64))
+}
+
+fn start_code_at(plen, eoff, budget: Nat) → List<BitVec(8)> {
+    canonical_block_bytes(start_head(budget)) ++ (CallNear(near_rel(plen + block_length(start_head(budget)) + 5, eoff)).bytes() ++
+        (canonical_block_bytes(start_tail()) ++ syscall_bytes()))
+}
+
+theorem start_code_of(program: Prog, entry, budget, plen, eoff: Nat,
+    hl: prog_len(program) = plen,
+    he: asm_target(program, entry + 1) = eoff):
+    start_code(program, entry, budget) = start_code_at(plen, eoff, budget)
+{
+    j(sym(hl), λ l0 _ => canonical_block_bytes(start_head(budget)) ++
+        (CallNear(near_rel(l0 + block_length(start_head(budget)) + 5, asm_target(program, entry + 1))).bytes() ++
+            (canonical_block_bytes(start_tail()) ++ syscall_bytes())) = start_code_at(plen, eoff, budget),
+        j(sym(he), λ e0 _ => canonical_block_bytes(start_head(budget)) ++
+            (CallNear(near_rel(plen + block_length(start_head(budget)) + 5, e0)).bytes() ++
+                (canonical_block_bytes(start_tail()) ++ syscall_bytes())) = start_code_at(plen, eoff, budget), refl))
+}
+
+theorem start_fits_of(p: Program, program: Prog, entry, budget, plen, eoff: Nat, rooms: Nat → Nat,
+    hl: prog_len(program) = plen,
+    he: asm_target(program, entry + 1) = eoff,
+    hrm: routine_rooms(p.routines) = rooms,
+    hholes: program.no_holes() = True,
+    hchk: ((entry + 1).leb(p.routines.len()) && ((rooms(entry) + 8).leb(budget) && start_lands_at(plen, eoff, budget))) = True):
+    start_fits(p, program, entry, budget) = True
+{
+    have hlands: (start_lands(program, entry, budget) = start_lands_at(plen, eoff, budget)) =
+        j(sym(hl), λ l0 _ => asm_same(l0 + block_length(start_head(budget)) + 5 + near_rel(l0 + block_length(start_head(budget)) + 5, asm_target(program, entry + 1)).sign_extend(32).toNat(),
+            asm_target(program, entry + 1) + Nat::pow(2, 64)) = start_lands_at(plen, eoff, budget),
+            j(sym(he), λ e0 _ => asm_same(plen + block_length(start_head(budget)) + 5 + near_rel(plen + block_length(start_head(budget)) + 5, e0).sign_extend(32).toNat(),
+                e0 + Nat::pow(2, 64)) = start_lands_at(plen, eoff, budget), refl));
+    have htail: ((start_lands(program, entry, budget) && program.no_holes()) = start_lands_at(plen, eoff, budget)) =
+        j(sym(hlands), λ b _ => (b && program.no_holes()) = start_lands_at(plen, eoff, budget),
+            j(sym(hholes), λ h _ => (start_lands_at(plen, eoff, budget) && h) = start_lands_at(plen, eoff, budget),
+                match start_lands_at(plen, eoff, budget) as λ x => (x && True) = x { True => refl, False => refl }));
+    j(sym(hrm), λ r0 _ => ((entry + 1).leb(p.routines.len()) && ((r0(entry) + 8).leb(budget) && (start_lands(program, entry, budget) && program.no_holes()))) = True,
+        j(sym(htail), λ t _ => ((entry + 1).leb(p.routines.len()) && ((rooms(entry) + 8).leb(budget) && t)) = True, hchk))
+}

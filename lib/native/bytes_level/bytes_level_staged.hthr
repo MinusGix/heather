@@ -29,6 +29,7 @@
 // tool writes is checked against them by the kernel.
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_scope;
 import bytes_level_frame;
 import bytes_level_routines;
 import bytes_level_start;
@@ -39,6 +40,7 @@ import function_ir_lower_calls;
 import x86_64_asm;
 import x86_64_asm_runs;
 import bool;
+import bitvec;
 import list;
 import logic;
 import nat;
@@ -412,4 +414,136 @@ fn Body::staged(self body: Body, g: CallGuards, saves, slots: Nat, short: List<N
             _ => whole,
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// Guards, reachability and stack rooms staged for large programs
+//
+// `reach_rounds` and `rooms_rounds` iterate up to `routines.len() + 1` rounds,
+// which blows up exponentially in a call-by-name kernel reducer if reduced in
+// one `refl`. Staging each round against a concrete literal list and closing
+// at the fixed point keeps every kernel step linear.
+
+theorem reach_rounds_fixed(routines: List<Routine>, set: List<Nat>, hfix: reach_round(routines, set) = set, k: Nat):
+    reach_rounds(routines, k, set) = set
+{
+    match k {
+        Zero => refl,
+        Succ(j) => trans(cong_fn(λ (s: List<Nat>) => reach_rounds(routines, j, s), hfix), reach_rounds_fixed(routines, set, hfix, j)),
+    }
+}
+
+theorem reach_rounds_step(routines: List<Routine>, k: Nat, set, next, out: List<Nat>,
+    h1: reach_round(routines, set) = next,
+    h2: reach_rounds(routines, k, next) = out):
+    reach_rounds(routines, Succ(k), set) = out
+{
+    trans(cong_fn(λ (s: List<Nat>) => reach_rounds(routines, k, s), h1), h2)
+}
+
+theorem guards_fold_cons(routines: List<Routine>, f, g: Nat, more, acc, rg, out: List<Nat>,
+    hr: reaching(routines, g) = rg,
+    hrest: more.foldl(λ (a: List<Nat>) (x: Nat) => match listed(reaching(routines, x), f) { False => a, True => add_new(a, [x]) },
+        match listed(rg, f) { False => acc, True => add_new(acc, [g]) }) = out):
+    (Cons(g, more)).foldl(λ (a: List<Nat>) (x: Nat) => match listed(reaching(routines, x), f) { False => a, True => add_new(a, [x]) }, acc) = out
+{
+    j(sym(hr), λ r0 _ => more.foldl(λ (a: List<Nat>) (x: Nat) => match listed(reaching(routines, x), f) { False => a, True => add_new(a, [x]) },
+        match listed(r0, f) { False => acc, True => add_new(acc, [g]) }) = out, hrest)
+}
+
+theorem guards_of_of(routines: List<Routine>, f: Nat, cs, out: List<Nat>,
+    hc: callees_of(routines, f) = cs,
+    hf: cs.foldl(λ (a: List<Nat>) (x: Nat) => match listed(reaching(routines, x), f) { False => a, True => add_new(a, [x]) }, []) = out):
+    guards_of(routines, f) = out
+{
+    j(sym(hc), λ c0 _ => c0.foldl(λ (a: List<Nat>) (x: Nat) => match listed(reaching(routines, x), f) { False => a, True => add_new(a, [x]) }, []) = out, hf)
+}
+
+theorem guards_from_cons(routines: List<Routine>, k: Nat, r: Routine, more: List<Routine>,
+    g: List<Nat>, rest: List<List<Nat>>,
+    hg: guards_of(routines, k) = g, hmore: guards_from(routines, k + 1, more) = rest):
+    guards_from(routines, k, Cons(r, more)) = Cons(g, rest)
+{
+    j(sym(hg), λ g0 _ => Cons(g0, guards_from(routines, k + 1, more)) = Cons(g, rest),
+        cong_fn(λ (t: List<List<Nat>>) => Cons(g, t), hmore))
+}
+
+theorem routines_allocate_cons_false(r: Routine, rest: List<Routine>,
+    h1: r.body.allocates() = False, h2: routines_allocate(rest) = False):
+    routines_allocate(Cons(r, rest)) = False
+{
+    j(sym(h1), λ b _ => (b || routines_allocate(rest)) = False, h2)
+}
+
+theorem rooms_round_cons(r: Routine, more: List<Routine>, k: Nat, guards: List<List<Nat>>, rooms: Nat → Nat,
+    v: Nat, rest: List<Nat>,
+    h1: r.frame(r.slot_cap(), 6) + r.body.stop_room(guards_at(guards, k), rooms) = v,
+    h2: rooms_round(more, k + 1, guards, rooms) = rest):
+    rooms_round(Cons(r, more), k, guards, rooms) = Cons(v, rest)
+{
+    j(sym(h1), λ x _ => Cons(x, rooms_round(more, k + 1, guards, rooms)) = Cons(v, rest),
+        cong_fn(λ (t: List<Nat>) => Cons(v, t), h2))
+}
+
+theorem rooms_rounds_step(routines: List<Routine>, guards: List<List<Nat>>, j0: Nat, prev, next: List<Nat>,
+    hp: rooms_rounds(routines, guards, j0) = prev,
+    hn: rooms_round(routines, 0, guards, room_table(prev)) = next):
+    rooms_rounds(routines, guards, Succ(j0)) = next
+{
+    trans(cong_fn(λ (xs: List<Nat>) => rooms_round(routines, 0, guards, room_table(xs)), hp), hn)
+}
+
+theorem rooms_rounds_fixed(routines: List<Routine>, guards: List<List<Nat>>, target: List<Nat>, k: Nat,
+    h0: rooms_rounds(routines, guards, k) = target,
+    hfix: rooms_round(routines, 0, guards, room_table(target)) = target, d: Nat):
+    rooms_rounds(routines, guards, k + d) = target
+{
+    match d {
+        Zero => h0,
+        Succ(d1) => rooms_rounds_step(routines, guards, k + d1, target, target,
+            rooms_rounds_fixed(routines, guards, target, k, h0, hfix, d1), hfix),
+    }
+}
+
+theorem routine_rooms_eq(routines: List<Routine>, guards: List<List<Nat>>, target: List<Nat>,
+    hg: program_guards(routines) = guards,
+    hr: rooms_rounds(routines, guards, routines.len() + 1) = target):
+    routine_rooms(routines) = room_table(target)
+{
+    j(sym(hg), λ g0 _ => room_table(rooms_rounds(routines, g0, routines.len() + 1)) = room_table(target),
+        cong_fn(room_table, hr))
+}
+
+theorem rooms_settled_of(routines: List<Routine>, guards: List<List<Nat>>, target: List<Nat>,
+    hg: program_guards(routines) = guards,
+    hr: rooms_rounds(routines, guards, routines.len() + 1) = target,
+    hna: routines_allocate(routines) = False,
+    hfix: rooms_round(routines, 0, guards, room_table(target)) = target,
+    hs: settled_from(target, 0, room_table(target)) = True):
+    rooms_settled(routines, program_guards(routines), routine_rooms(routines)) = True
+{
+    have hrr: (routine_rooms(routines) = room_table(target)) = routine_rooms_eq(routines, guards, target, hg, hr);
+    j(sym(hg), λ g0 _ => rooms_settled(routines, g0, routine_rooms(routines)) = True,
+        j(sym(hrr), λ rm _ => rooms_settled(routines, guards, rm) = True,
+            j(sym(hna), λ al _ => (match al { True => False, False => settled_from(rooms_round(routines, 0, guards, room_table(target)), 0, room_table(target)) }) = True,
+                j(sym(hfix), λ ns _ => settled_from(ns, 0, room_table(target)) = True, hs))))
+}
+
+theorem bytes_nat_acc_snoc(prev, piece: List<BitVec(8)>, acc, np, res: List<Nat>,
+    hp: piece.map(λ (b: BitVec(8)) => b.toNat()) = np,
+    hprev: prev.map(λ (b: BitVec(8)) => b.toNat()) ++ (np ++ acc) = res):
+    (prev ++ piece).map(λ (b: BitVec(8)) => b.toNat()) ++ acc = res
+{
+    trans(cong_fn(λ (xs: List<Nat>) => xs ++ acc, prev.map_append(piece, λ (b: BitVec(8)) => b.toNat())),
+        trans(prev.map(λ (b: BitVec(8)) => b.toNat()).append_assoc(piece.map(λ (b: BitVec(8)) => b.toNat()), acc),
+            j(sym(hp), λ x _ => prev.map(λ (b: BitVec(8)) => b.toNat()) ++ (x ++ acc) = res, hprev)))
+}
+
+theorem bytes_nat_finish(code, start: List<BitVec(8)>, ns, res: List<Nat>,
+    hs: start.map(λ (b: BitVec(8)) => b.toNat()) = ns,
+    hc: code.map(λ (b: BitVec(8)) => b.toNat()) ++ ns = res):
+    (code ++ start).map(λ (b: BitVec(8)) => b.toNat()) = res
+{
+    trans(code.map_append(start, λ (b: BitVec(8)) => b.toNat()),
+        j(sym(hs), λ x _ => code.map(λ (b: BitVec(8)) => b.toNat()) ++ x = res, hc))
 }

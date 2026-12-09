@@ -692,13 +692,28 @@ theorem spec_checked(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k:
     })(hc)
 }
 
+// Whether the checker accepts one function `g`.
+fn spec_check_one(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, g: Nat) → Bool {
+    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g))).is_some()
+}
+
 // Whether the checker accepts every function below `n`: what a certificate
 // computes by `refl` (`spec_checks_of`).
 fn spec_checks_below(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, n: Nat) → Bool {
     match n {
         Zero => True,
-        Succ(m) => spec_checks_below(tys, strs, fns, mz, m) && (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, m, fns(m))).is_some(),
+        Succ(m) => spec_checks_below(tys, strs, fns, mz, m) && spec_check_one(tys, strs, fns, mz, m),
     }
+}
+
+// Per-function step for `spec_checks_below`: splits large certificates so each
+// function's check runs in its own `refl` within the kernel's fuel budget.
+theorem spec_checks_below_succ(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, m: Nat,
+    h1: spec_checks_below(tys, strs, fns, mz, m) = True,
+    h2: spec_check_one(tys, strs, fns, mz, m) = True):
+    spec_checks_below(tys, strs, fns, mz, Succ(m)) = True
+{
+    sw_and_i(spec_checks_below(tys, strs, fns, mz, m), spec_check_one(tys, strs, fns, mz, m), h1, h2)
 }
 
 fn sw_nofunc() → Func { Func(Sig(Nil, Nil), Ret(Nil)) }
