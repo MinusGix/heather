@@ -363,35 +363,140 @@ impl MismatchNotes<'_> {
         located
     }
 
-    /// Where a declaration the kernel ran out of fuel on is most likely
-    /// false: the first recorded checking site whose two types spell
-    /// differently, and the part of the spellings that differs
-    /// (issues/surface-gaps-from-sha256-proof.md item 7). No conversion is
-    /// run, since one just ran out: the note claims only what the spellings
-    /// show, and the verdict stays the kernel's. A claim proved by a true
-    /// theorem at another argument (`digest(s, [0x61, 0x62, 0x63], 3, …)`
-    /// against `digest([0x61, 0x62, 0x64])`) differs only inside a
-    /// computation: the two sides are calls of one function, and no cheap
-    /// check can say two calls disagree, so conversion evaluates both.
+    /// Where a declaration the kernel ran out of fuel on actually got stuck or
+    /// disagreed (`issues/surface-gaps-from-sha256-proof.md` item 7).
     ///
-    /// Only a site inside the declaration counts (`within`): a tactic's
-    /// generated term records sites at spans of its own, and moving the
-    /// refusal there would leave the declaration unnamed. Both sides of the
-    /// difference must show something.
+    /// Probes each recorded checking site inside `within` with a small
+    /// conversion budget (`REFL_NOTE_FUEL`) so valid sites whose surface
+    /// spellings merely differ (e.g. a record projection in the signature whose
+    /// parameter spells differently or truncates to `…`) are skipped instead of
+    /// hiding the real site in the body. A site decided `NotConvertible` within
+    /// the budget wins immediately; otherwise the first site that itself runs
+    /// out of fuel (preferring one with a concrete non-`…` spelling difference)
+    /// is reported, falling back to `refl` notes if every checking site
+    /// converted cleanly.
     pub(crate) fn fuel_note(&self, within: Span) -> Option<(String, Span)> {
+        let in_decl = |span: Span| within.start <= span.start && span.end <= within.end;
+        let budget = self.policy.fuel.min(diagnostics::REFL_NOTE_FUEL);
+        let mut oom_spelled: Option<(String, Span)> = None;
+        let mut oom_ellipsis: Option<(String, Span)> = None;
+        let mut oom_located: Option<(String, Span)> = None;
+
         let notes = self.attempt.check_notes.borrow();
-        notes.iter().filter(|note| within.start <= note.span.start && note.span.end <= within.end).find_map(|note| {
-            let got = self.display_type_clean(&note.cx, &note.got)?;
-            let want = self.display_type_clean(&note.cx, &note.expected)?;
-            let (a, b) = differing_middle(&got, &want).filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())?;
-            Some((
-                format!(
-                    "Deciding whether this, of type `{got}`, has the type `{want}` expected here, \
-                     which differs at `{a}` against `{b}`: the claim is likely false"
-                ),
-                note.span,
-            ))
-        })
+        for note in notes.iter().filter(|n| in_decl(n.span)) {
+            let oracle = oracle::SemanticOracle::in_world(self.goal_psi(), budget);
+            let verdict = oracle.convert_type(&note.cx.gamma, Layer::Prog, &note.got, &note.expected, &note.level);
+            match verdict {
+                Ok(()) => continue,
+                Err(ConvError::NotConvertible) => {
+                    if let (Some(got), Some(want)) = (
+                        self.display_type_clean(&note.cx, &note.got),
+                        self.display_type_clean(&note.cx, &note.expected),
+                    ) && let Some((a, b)) = differing_middle(&got, &want)
+                        .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())
+                    {
+                        return Some((
+                            format!(
+                                "Deciding whether this, of type `{got}`, has the type `{want}` expected here, \
+                                 which differs at `{a}` against `{b}`: the two types are not convertible"
+                            ),
+                            note.span,
+                        ));
+                    }
+                    return Some((
+                        "conversion found this term's type incompatible with the type expected here".to_string(),
+                        note.span,
+                    ));
+                }
+                Err(ConvError::OutOfFuel) => {
+                    let spelled = self
+                        .display_type_clean(&note.cx, &note.got)
+                        .zip(self.display_type_clean(&note.cx, &note.expected))
+                        .and_then(|(got, want)| {
+                            let (a, b) = differing_middle(&got, &want)
+                                .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())?;
+                            let has_ellipsis = a.trim() == "…" || b.trim() == "…";
+                            let msg = format!(
+                                "Deciding whether this, of type `{got}`, has the type `{want}` expected here, \
+                                 which differs at `{a}` against `{b}`: the claim is likely false"
+                            );
+                            Some((msg, has_ellipsis))
+                        });
+                    match spelled {
+                        Some((msg, false)) => {
+                            oom_spelled.get_or_insert((msg, note.span));
+                        }
+                        Some((msg, true)) => {
+                            oom_ellipsis.get_or_insert((msg, note.span));
+                        }
+                        None => {
+                            oom_located.get_or_insert((
+                                "conversion ran out of fuel deciding whether this has the type expected here".to_string(),
+                                note.span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let refls = self.attempt.refl_notes.borrow();
+        for note in refls.iter().filter(|n| in_decl(n.span)) {
+            let oracle = oracle::SemanticOracle::in_world(self.goal_psi(), budget);
+            let verdict = oracle.convert_term(&note.cx.gamma, Layer::Prog, &note.lhs, &note.rhs, &note.ty, &note.level);
+            match verdict {
+                Ok(()) => continue,
+                Err(ConvError::NotConvertible) => {
+                    if let (Some(lhs_s), Some(rhs_s)) = (
+                        self.spell_term_clean(&note.cx, &note.lhs),
+                        self.spell_term_clean(&note.cx, &note.rhs),
+                    ) && let Some((a, b)) = differing_middle(&lhs_s, &rhs_s)
+                        .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())
+                    {
+                        return Some((
+                            format!(
+                                "Deciding whether `{lhs_s}` equals `{rhs_s}`, \
+                                 which differs at `{a}` against `{b}`: the two sides are not definitionally equal"
+                            ),
+                            note.span,
+                        ));
+                    }
+                    return Some((
+                        "conversion found the two sides of this `refl` are not definitionally equal".to_string(),
+                        note.span,
+                    ));
+                }
+                Err(ConvError::OutOfFuel) => {
+                    let spelled = self
+                        .spell_term_clean(&note.cx, &note.lhs)
+                        .zip(self.spell_term_clean(&note.cx, &note.rhs))
+                        .and_then(|(lhs_s, rhs_s)| {
+                            let (a, b) = differing_middle(&lhs_s, &rhs_s)
+                                .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())?;
+                            let has_ellipsis = a.trim() == "…" || b.trim() == "…";
+                            let msg = format!(
+                                "Deciding whether `{lhs_s}` equals `{rhs_s}`, \
+                                 which differs at `{a}` against `{b}`: the claim is likely false"
+                            );
+                            Some((msg, has_ellipsis))
+                        });
+                    match spelled {
+                        Some((msg, false)) => {
+                            oom_spelled.get_or_insert((msg, note.span));
+                        }
+                        Some((msg, true)) => {
+                            oom_ellipsis.get_or_insert((msg, note.span));
+                        }
+                        None => {
+                            oom_located.get_or_insert((
+                                "conversion ran out of fuel deciding this `refl`".to_string(),
+                                note.span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        oom_spelled.or(oom_ellipsis).or(oom_located)
     }
 
     /// The first checking mismatch recorded since note `from` that the probe

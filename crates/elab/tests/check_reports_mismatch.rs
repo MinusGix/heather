@@ -625,3 +625,46 @@ fn a_recorded_site_still_reports_at_the_argument() {
     assert_eq!(&src[span.start as usize..span.end as usize], "p", "{rendered}");
     assert!(rendered.contains("this has type `Both<a = b, b = b>`, but `a = b` is expected here"), "{rendered}");
 }
+
+/// When the kernel runs out of fuel, `fuel_note` must probe recorded sites
+/// before blaming one: a valid signature argument whose surface display merely
+/// differs (e.g. a phantom parameter displayed as `…`) must be skipped so the
+/// report points at the actual body site that ran out of fuel.
+#[test]
+fn out_of_fuel_skips_valid_signature_sites_and_points_at_body() {
+    let common = "
+inductive Phantom<M> { MkP }
+record Site<M> { data: Phantom<M> }
+fn uses<M>(p: Phantom<M>) -> Type { Nat }
+fn spin(n, acc: Nat) -> Nat { match n { Zero => acc, Succ(k) => spin(k, spin(k, acc)) } }
+";
+    // Case 1: body checking site runs out of fuel (WHNF of `spin(22, 0)` exhausts fuel).
+    let src_check = format!(
+        "{common}\
+         theorem bad_check<M>(site: Site<M>, x: uses<M>(site.data), h: spin(22, 0) = 0): spin(23, 0) = 0 {{ h }}\n"
+    );
+    let r = reject(&src_check);
+    let rendered = r.render(&src_check);
+    let ElabError::Kernel { span, err, .. } = &r else {
+        panic!("expected kernel OutOfFuel: {rendered}");
+    };
+    assert_eq!(*err, TypeError::OutOfFuel, "{rendered}");
+    assert_eq!(&src_check[span.start as usize..span.end as usize], "h", "{rendered}");
+    assert!(!rendered.contains("site.data"), "{rendered}");
+    assert!(rendered.contains("22") && rendered.contains("23"), "{rendered}");
+
+    // Case 2: body `refl` runs out of fuel.
+    let src_refl = format!(
+        "{common}\
+         theorem bad_refl<M>(site: Site<M>, x: uses<M>(site.data)): spin(22, 0) = spin(23, 0) {{ refl }}\n"
+    );
+    let r = reject(&src_refl);
+    let rendered = r.render(&src_refl);
+    let ElabError::Kernel { span, err, .. } = &r else {
+        panic!("expected kernel OutOfFuel: {rendered}");
+    };
+    assert_eq!(*err, TypeError::OutOfFuel, "{rendered}");
+    assert_eq!(&src_refl[span.start as usize..span.end as usize], "refl", "{rendered}");
+    assert!(!rendered.contains("site.data"), "{rendered}");
+    assert!(rendered.contains("22") && rendered.contains("23"), "{rendered}");
+}

@@ -253,8 +253,14 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
 
-    // Elaborate the closure with theorem proofs retained for export.
-    let mut elab = match Elaborator::with_prelude_for_export() {
+    // Elaborate the closure (retaining theorem proofs only when exporting `.k0`).
+    let only_emit_elf =
+        opts.emit_k0_5.is_some() && opts.output.is_none() && !opts.check && !opts.strict;
+    let mut elab = match if only_emit_elf {
+        Elaborator::with_prelude()
+    } else {
+        Elaborator::with_prelude_for_export()
+    } {
         Ok(e) => e,
         Err(e) => {
             eprintln!("internal error: the prelude failed to check: {e}");
@@ -993,31 +999,379 @@ pub fn translate_psi(e: &Elaborator) -> BridgeResult {
     BridgeResult { decls, refused }
 }
 
+/// Assemble `x86_64_asm::Prog::numbers()` directly into x86-64 machine code
+/// bytes matching `x86_64_asm::assemble(no_fills(), p, Nil)` byte-for-byte.
+fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
+    fn rex_w(rm: u8, reg: u8) -> u8 { 0x48 | ((reg >> 3) << 2) | (rm >> 3) }
+    fn rex_plain(rm: u8, reg: u8) -> u8 { 0x40 | ((reg >> 3) << 2) | (rm >> 3) }
+    fn modrm(md: u8, reg: u8, rm: u8) -> u8 { (md << 6) | ((reg & 7) << 3) | (rm & 7) }
+    fn push_load(out: &mut Vec<u8>, prefix: &[u8], dst: u8, base: u8) {
+        let displaced = (base & 7) == 5;
+        out.push(rex_w(base, dst));
+        out.extend_from_slice(prefix);
+        out.push(modrm(u8::from(displaced), dst, base));
+        if (base & 7) == 4 {
+            out.push(0x24);
+        }
+        if displaced {
+            out.push(0);
+        }
+    }
+    fn shift_digit(op: u64) -> Result<u8, String> {
+        match op {
+            0 => Ok(4), // OpShl
+            1 => Ok(5), // OpShr
+            2 => Ok(7), // OpSar
+            _ => Err(format!("invalid shift op tag {op}")),
+        }
+    }
+
+    enum Patch {
+        JccNear { pos: usize, end: usize, target: u64 },
+        JmpNear { pos: usize, end: usize, target: u64 },
+        CallNear { pos: usize, end: usize, target: u64 },
+        JccShort { pos: usize, end: usize, target: u64 },
+        JmpShort { pos: usize, end: usize, target: u64 },
+    }
+
+    let mut labels = std::collections::HashMap::<u64, usize>::new();
+    let mut patches = Vec::<Patch>::new();
+    let mut out = Vec::<u8>::with_capacity(nums.len() * 2);
+    let mut i = 0usize;
+    let take = |i: &mut usize| -> Result<u64, String> {
+        let v = *nums.get(*i).ok_or_else(|| "unexpected end of Prog::numbers()".to_string())?;
+        *i += 1;
+        Ok(v)
+    };
+    let take_u8 = |i: &mut usize| -> Result<u8, String> {
+        let v = take(i)?;
+        u8::try_from(v).map_err(|_| format!("u8 out of range in Prog::numbers(): {v}"))
+    };
+
+    while i < nums.len() {
+        let lbl = take(&mut i)?;
+        let start = out.len();
+        if lbl != 0 {
+            // `asm_target` resolves to the LAST (outermost) `At` with this name.
+            labels.insert(lbl, start);
+        }
+        let kind = take(&mut i)?;
+        match kind {
+            0 | 16 => {
+                // Block / Guarded
+                let count = take(&mut i)? as usize;
+                for _ in 0..count {
+                    let tag = take(&mut i)?;
+                    match tag {
+                        0 | 2 | 3 | 4 | 5 | 6 | 7 | 11 => {
+                            let op = match tag {
+                                0 => 0x89,  // MovRR
+                                2 => 0x01,  // AddRR
+                                3 => 0x29,  // SubRR
+                                4 => 0x21,  // AndRR
+                                5 => 0x09,  // OrRR
+                                6 => 0x31,  // XorRR
+                                7 => 0x39,  // CmpRR
+                                11 => 0x85, // TestRR
+                                _ => unreachable!(),
+                            };
+                            let a = take_u8(&mut i)?;
+                            let b = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(a, b), op, modrm(3, b, a)]);
+                        }
+                        1 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take(&mut i)?;
+                            out.push(rex_w(d, 0));
+                            out.push(0xb8 + (d & 7));
+                            out.extend_from_slice(&imm.to_le_bytes());
+                        }
+                        8..=10 => {
+                            let op = match tag {
+                                8 => 0x92,  // SetBelow
+                                9 => 0x9c,  // SetLess
+                                10 => 0x94, // SetEqual
+                                _ => unreachable!(),
+                            };
+                            let d = take_u8(&mut i)?;
+                            match d {
+                                0..=3 => {}
+                                5..=7 => out.push(0x40),
+                                _ => out.push(0x41),
+                            }
+                            out.extend_from_slice(&[0x0f, op, 0xc0 + (d & 7)]);
+                        }
+                        12 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, 0), 0x83, modrm(3, 0, d), imm]);
+                        }
+                        13 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take(&mut i)? as u32;
+                            out.extend_from_slice(&[rex_w(d, 0), 0x81, modrm(3, 0, d)]);
+                            out.extend_from_slice(&imm.to_le_bytes());
+                        }
+                        14 => {
+                            let digit = shift_digit(take(&mut i)?)?;
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, digit), 0xd1, modrm(3, digit, d)]);
+                        }
+                        15 => {
+                            let digit = shift_digit(take(&mut i)?)?;
+                            let d = take_u8(&mut i)?;
+                            let imm = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, digit), 0xc1, modrm(3, digit, d), imm]);
+                        }
+                        16 => {
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_plain(d, 0), 0x0f, 0xc8 + (d & 7)]);
+                        }
+                        17 => {
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_plain(d, d), 0x89, modrm(3, d, d)]);
+                        }
+                        18 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_plain(d, 1), 0xc1, modrm(3, 1, d), imm]);
+                        }
+                        19 => {
+                            let l = take_u8(&mut i)?;
+                            let imm = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(l, 7), 0x83, modrm(3, 7, l), imm]);
+                        }
+                        20 => {
+                            let l = take_u8(&mut i)?;
+                            let imm = take(&mut i)? as u32;
+                            out.extend_from_slice(&[rex_w(l, 7), 0x81, modrm(3, 7, l)]);
+                            out.extend_from_slice(&imm.to_le_bytes());
+                        }
+                        21 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take(&mut i)? as u32;
+                            out.extend_from_slice(&[rex_plain(d, 0), 0xb8 + (d & 7)]);
+                            out.extend_from_slice(&imm.to_le_bytes());
+                        }
+                        22 => {
+                            let d = take_u8(&mut i)?;
+                            let s = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(s, d), 0x0f, 0xaf, modrm(3, d, s)]);
+                        }
+                        23 => {
+                            let s = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(s, 4), 0xf7, modrm(3, 4, s)]);
+                        }
+                        24 => {
+                            let digit = shift_digit(take(&mut i)?)?;
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, digit), 0xd3, modrm(3, digit, d)]);
+                        }
+                        25 => {
+                            let s = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(s, 6), 0xf7, modrm(3, 6, s)]);
+                        }
+                        27 => {
+                            let op = match take(&mut i)? {
+                                0 => 0xbc, // CountTrailing (TZCNT)
+                                1 => 0xbd, // CountLeading (LZCNT)
+                                2 => 0xb8, // CountOnes (POPCNT)
+                                other => return Err(format!("invalid BitCount op {other}")),
+                            };
+                            let d = take_u8(&mut i)?;
+                            let s = take_u8(&mut i)?;
+                            out.extend_from_slice(&[0xf3, rex_w(s, d), 0x0f, op, modrm(3, d, s)]);
+                        }
+                        28 => {
+                            // Cmov(cc, d, s): REX.W 0F 40+cc /r
+                            let cc = take_u8(&mut i)?;
+                            let d = take_u8(&mut i)?;
+                            let s = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(s, d), 0x0f, 0x40 + cc, modrm(3, d, s)]);
+                        }
+                        other => return Err(format!("unsupported Instruction::numbers tag {other}")),
+                    }
+                }
+            }
+            1 => {
+                // Jcc near
+                let cc = take_u8(&mut i)?;
+                let target = take(&mut i)?;
+                out.extend_from_slice(&[0x0f, 0x80 + cc]);
+                let pos = out.len();
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                patches.push(Patch::JccNear { pos, end: out.len(), target });
+            }
+            2 => {
+                // Jmp near
+                let target = take(&mut i)?;
+                out.push(0xe9);
+                let pos = out.len();
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                patches.push(Patch::JmpNear { pos, end: out.len(), target });
+            }
+            3 => {
+                // CallTo
+                let target = take(&mut i)?;
+                out.push(0xe8);
+                let pos = out.len();
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                patches.push(Patch::CallNear { pos, end: out.len(), target });
+            }
+            4 => out.push(0xc3), // Ret
+            5 => {
+                // Spill
+                let src = take_u8(&mut i)?;
+                let off = take_u8(&mut i)?;
+                out.extend_from_slice(&[rex_w(4, src), 0x89, modrm(1, src, 4), 0x24, off]);
+            }
+            6 => {
+                // Reload
+                let dst = take_u8(&mut i)?;
+                let off = take_u8(&mut i)?;
+                out.extend_from_slice(&[rex_w(4, dst), 0x8b, modrm(1, dst, 4), 0x24, off]);
+            }
+            8 => {
+                // Load
+                let dst = take_u8(&mut i)?;
+                let base = take_u8(&mut i)?;
+                push_load(&mut out, &[0x8b], dst, base);
+            }
+            9 => {
+                // Store
+                let base = take_u8(&mut i)?;
+                let src = take_u8(&mut i)?;
+                out.extend_from_slice(&[rex_w(base, src), 0x89, modrm(0, src, base)]);
+            }
+            10 => {
+                // LoadByte
+                let dst = take_u8(&mut i)?;
+                let base = take_u8(&mut i)?;
+                push_load(&mut out, &[0x0f, 0xb6], dst, base);
+            }
+            11 => {
+                // StoreByte
+                let base = take_u8(&mut i)?;
+                let src = take_u8(&mut i)?;
+                out.extend_from_slice(&[rex_plain(base, src), 0x88, modrm(0, src, base)]);
+            }
+            12 => out.extend_from_slice(&[0x0f, 0x05]), // Syscall
+            13 => {
+                // Piece
+                let len = take(&mut i)? as usize;
+                for _ in 0..len {
+                    out.push(take_u8(&mut i)?);
+                }
+            }
+            14 => {
+                // JccShort
+                let cc = take_u8(&mut i)?;
+                let target = take(&mut i)?;
+                out.push(0x70 + cc);
+                let pos = out.len();
+                out.push(0);
+                patches.push(Patch::JccShort { pos, end: out.len(), target });
+            }
+            15 => {
+                // JmpShort
+                let target = take(&mut i)?;
+                out.push(0xeb);
+                let pos = out.len();
+                out.push(0);
+                patches.push(Patch::JmpShort { pos, end: out.len(), target });
+            }
+            17 => {
+                // SpillFar
+                let src = take_u8(&mut i)?;
+                let off = take(&mut i)? as u32;
+                out.extend_from_slice(&[rex_w(4, src), 0x89, modrm(2, src, 4), 0x24]);
+                out.extend_from_slice(&off.to_le_bytes());
+            }
+            18 => {
+                // ReloadFar
+                let dst = take_u8(&mut i)?;
+                let off = take(&mut i)? as u32;
+                out.extend_from_slice(&[rex_w(4, dst), 0x8b, modrm(2, dst, 4), 0x24]);
+                out.extend_from_slice(&off.to_le_bytes());
+            }
+            other => return Err(format!("unsupported Asm::numbers tag {other}")),
+        }
+    }
+
+    for patch in patches {
+        match patch {
+            Patch::JccNear { pos, end, target }
+            | Patch::JmpNear { pos, end, target }
+            | Patch::CallNear { pos, end, target } => {
+                let to = labels.get(&target).copied().unwrap_or(0);
+                let rel = (to as i64 - end as i64) as i32;
+                out[pos..pos + 4].copy_from_slice(&rel.to_le_bytes());
+            }
+            Patch::JccShort { pos, end, target } | Patch::JmpShort { pos, end, target } => {
+                let to = labels.get(&target).copied().unwrap_or(0);
+                let rel = (to as i64 - end as i64) as i8;
+                out[pos] = rel as u8;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Emit the standalone static Linux x86-64 ELF64 `./k0_5` executable directly
 /// from an elaborated `k0_5_elf` closure using Heather's in-process `List<Nat>`
 /// evaluator (single `with_reads` session, zero subprocesses, zero Python).
 pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, String> {
-    let probe_src = "import k0_5_elf;\nimport c0_func;\nimport x86_64_asm;\nimport list;\n\
+    // Evaluate `k0_5_elf_prog().numbers()`, `prog_len`, and `k0_5_elf_header_nats`
+    // in a single `with_reads` session (avoids O(N²) `BitVec(8)` assembly in
+    // Heather's evaluator; runs in < 0.6s instead of ~2m30s).
+    let probe_src = "import k0_5_elf;\nimport x86_64;\nimport x86_64_asm;\nimport list;\n\
+        fn k0_ins_nums(ins: Instruction) → List<Nat> {\n\
+            match ins {\n\
+                Cmov(cc, d, s) => [28, cc.number(), d.index(), s.index()],\n\
+                _ => ins.numbers(),\n\
+            }\n\
+        }\n\
+        fn k0_inss_nums(inss: List<Instruction>) → List<Nat> {\n\
+            match inss { Nil => [], Cons(h, t) => k0_ins_nums(h) ++ k0_inss_nums(t) }\n\
+        }\n\
+        fn k0_asm_nums(item: Asm) → List<Nat> {\n\
+            match item {\n\
+                Block(inss) => Cons(0, Cons(inss.len(), k0_inss_nums(inss))),\n\
+                Guarded(inss) => Cons(16, Cons(inss.len(), k0_inss_nums(inss))),\n\
+                _ => item.numbers(),\n\
+            }\n\
+        }\n\
+        fn k0_prog_nums(p: Prog, after: List<Nat>) → List<Nat> {\n\
+            match p { Start => after, At(before, name, item) => k0_prog_nums(before, Cons(name, k0_asm_nums(item) ++ after)) }\n\
+        }\n\
         fn emit_len() → List<Nat> { [prog_len(k0_5_elf_prog())] }\n\
         fn emit_hdr() → List<Nat> { k0_5_elf_header_nats(prog_len(k0_5_elf_prog())) }\n\
-        fn emit_code() → List<Nat> { c0_fast_nats_slice(k0_5_elf_prog(), 0, 250000) }\n";
+        fn emit_nums() → List<Nat> { k0_prog_nums(k0_5_elf_prog(), []) }\n";
     elab.elab_module_source("k0_5_emit_probe", probe_src)
         .map_err(|e| format!("probe failed (is lib/c0/k0_5_elf.hthr loaded?): {e}"))?;
 
-    let (len_nums, hdr_nums, code_nums, code_cut) =
+    let (len_nums, hdr_nums, prog_nums, cut) =
         function_ir_source::with_reads(elab, |reads| -> Result<_, function_ir_source::SourceError> {
             let (lens, _) = reads.numbers_up_to("k0_5_emit_probe::emit_len", 4)?;
             let (hdr, _) = reads.numbers_up_to("k0_5_emit_probe::emit_hdr", 512)?;
-            let (code, cut) = reads.numbers_up_to("k0_5_emit_probe::emit_code", 1 << 20)?;
-            Ok((lens, hdr, code, cut))
+            let (nums, cut) = reads.numbers_up_to("k0_5_emit_probe::emit_nums", 1 << 20)?;
+            Ok((lens, hdr, nums, cut))
         })
         .map_err(|e| format!("evaluate k0_5_elf: {e}"))?;
 
-    if code_cut {
-        return Err("emit_code truncated at 1 MiB cap".into());
+    if cut {
+        return Err("emit_nums truncated at 1M-entry cap".into());
     }
     let expected_code_len = *len_nums.first().ok_or("emit_len returned empty list")? as usize;
-    let mut elf = Vec::with_capacity(232 + expected_code_len);
+    let code = assemble_prog_numbers(&prog_nums)?;
+    if code.len() != expected_code_len {
+        return Err(format!(
+            "assembled code length ({}) != verified prog_len ({expected_code_len})",
+            code.len()
+        ));
+    }
+
+    let mut elf = Vec::with_capacity(232 + code.len());
     for n in hdr_nums {
         if n > 255 {
             return Err(format!("header byte out of range: {n}"));
@@ -1027,18 +1381,7 @@ pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, St
     if elf.len() != 232 || &elf[..4] != b"\x7fELF" {
         return Err(format!("invalid ELF64 header ({} bytes)", elf.len()));
     }
-    for n in code_nums {
-        if n > 255 {
-            return Err(format!("code byte out of range: {n}"));
-        }
-        elf.push(n as u8);
-    }
-    let code_len = elf.len() - 232;
-    if code_len != expected_code_len {
-        return Err(format!(
-            "extracted code length ({code_len}) != verified prog_len ({expected_code_len})"
-        ));
-    }
+    elf.extend_from_slice(&code);
 
     std::fs::write(out_path, &elf)
         .map_err(|e| format!("write `{}`: {e}", out_path.display()))?;
