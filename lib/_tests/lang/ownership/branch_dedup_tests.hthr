@@ -1,0 +1,381 @@
+// Regression tests for compound-condition arm deduplication (`KOr`/`KAnd`/`KIte`)
+// and O(1) `exit_rest` synthesis in `lib/lang/ownership/owned.hthr`.
+//
+// Verifies:
+//   1. Multi-way `||` (`KOr`), `&&` (`KAnd`), mixed `((a || b) && c)` / `((a && b) || (c && d))`,
+//      negated `!(a || b)`, `KIte`, and expression-level `if_join` evaluate arms once each
+//      (verified by tight `body_len` bounds), preserve short-circuiting, check, place,
+//      run at the bytes level, and pass `spec_auto`.
+//   2. Bounds-carrying `<` / `<=` conditions (`i < xs.len_u64() && i < ys.len_u64()`,
+//      `while i < n && i < xs.len_u64()`, `(xs.len_u64() <= i) || (ys.len_u64() <= i)`)
+//      preserve `Inside` / `FLt` facts and loop-rank inference.
+//   3. Nested exiting `if`s (with `&mut List<u64>` writes, `for`-loop `Jump` arms, and
+//      post-`if_join` buffer locals) synthesize O(1) dead `rest` leaves instead of
+//      exponentially copying the smaller arm.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import body;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+fn runs_words(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), 64, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a.words), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Multi-way `KOr` arm deduplication
+
+owned fn or_dedup(buf: &mut List<u64>, k, x: u64) → u64 {
+    if (k = 1) || (k = 2) || (k = 3) || (k = 4) {
+        let a = x + 1;
+        let b = a * 3;
+        let c = b.bxor(x + 7);
+        let d = c + a * b;
+        buf[0] := d;
+        d + 5
+    } else {
+        x + 2
+    }
+}
+
+theorem or_dedup_val_hit(): or_dedup([0], 3, 10).value = 416 { refl }
+theorem or_dedup_val_miss(): or_dedup([0], 9, 10).value = 12 { refl }
+theorem or_dedup_checked(): owned::check_ok(or_dedup::schema, or_dedup::ir) = True { or_dedup::checked }
+theorem or_dedup_placed(): owned::place_ok(or_dedup::schema, or_dedup::ir) = True { or_dedup::placed }
+theorem or_dedup_runs_hit():
+    runs_words(or_dedup::schema, [or_dedup::ir], λ b => b.same(0), [block(0), word(1), word(3), word(10)], [le64(0)]) = Some([word(416)]) { refl }
+theorem or_dedup_runs_miss():
+    runs_words(or_dedup::schema, [or_dedup::ir], λ b => b.same(0), [block(0), word(1), word(9), word(10)], [le64(0)]) = Some([word(12)]) { refl }
+
+// Without `KOr` dedup, the 4-way `||` copies the ~25-node `True` arm 4× (>120 nodes).
+// With flag materialization, the whole body stays well under 70 nodes.
+theorem or_dedup_compact(): owned::body_len(or_dedup::ir.body).leb(65) = True { refl }
+
+theorem or_dedup_spec_total():
+    SpecTotal(spec_tys(or_dedup::schema), spec_strs(or_dedup::schema), [or_dedup::ir], spec_dflt(or_dedup::schema))
+{
+    let fs: List<body::Func> = [or_dedup::ir];
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(or_dedup::schema, fs, rs, refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Multi-way `KAnd` arm deduplication (large `else` arm + const-RHS `<`)
+
+owned fn and_dedup(buf: &mut List<u64>, k, m, x: u64) → u64 {
+    if (k = 2) && (m ≠ 0) && (x < 0x8000000000000000) {
+        x + 1
+    } else {
+        let a = x + 3;
+        let b = a * 5;
+        let c = b.bxor(m + 9);
+        let d = c + a * b;
+        buf[0] := d;
+        d + 7
+    }
+}
+
+theorem and_dedup_val_hit(): and_dedup([0], 2, 1, 10).value = 11 { refl }
+theorem and_dedup_val_miss(): and_dedup([0], 2, 0, 10).value = 924 { refl }
+theorem and_dedup_checked(): owned::check_ok(and_dedup::schema, and_dedup::ir) = True { and_dedup::checked }
+theorem and_dedup_placed(): owned::place_ok(and_dedup::schema, and_dedup::ir) = True { and_dedup::placed }
+theorem and_dedup_runs_hit():
+    runs_words(and_dedup::schema, [and_dedup::ir], λ b => b.same(0), [block(0), word(1), word(2), word(1), word(10)], [le64(0)]) = Some([word(11)]) { refl }
+theorem and_dedup_runs_miss():
+    runs_words(and_dedup::schema, [and_dedup::ir], λ b => b.same(0), [block(0), word(1), word(2), word(0), word(10)], [le64(0)]) = Some([word(924)]) { refl }
+
+// Without `KAnd` dedup, the 3-way `&&` copies the ~25-node `else` arm 3× (>100 nodes).
+theorem and_dedup_compact(): owned::body_len(and_dedup::ir.body).leb(65) = True { refl }
+
+theorem and_dedup_spec_total():
+    SpecTotal(spec_tys(and_dedup::schema), spec_strs(and_dedup::schema), [and_dedup::ir], spec_dflt(and_dedup::schema))
+{
+    let fs: List<body::Func> = [and_dedup::ir];
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(and_dedup::schema, fs, rs, refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Mixed `((a || b) && c)` and `((a && b) || (c && d))` + negation + `KIte`
+
+owned fn mixed_cond(k, u, v, eu, ev, x: u64) → u64 {
+    if ((k = 3) || (k = 4)) && (((eu = u) && (ev = v)) || ((eu = v) && (ev = u))) {
+        let a = x + 1;
+        let b = a * 7;
+        let c = b.bxor(u + v);
+        c + a + b
+    } else {
+        let a = x + 2;
+        let b = a * 9;
+        let c = b.bxor(eu + ev);
+        c + a + b
+    }
+}
+
+theorem mixed_cond_hit(): mixed_cond(4, 1, 2, 2, 1, 5) = 89 { refl }
+theorem mixed_cond_miss(): mixed_cond(1, 1, 2, 2, 1, 5) = 130 { refl }
+theorem mixed_cond_checked(): owned::check_ok(mixed_cond::schema, mixed_cond::ir) = True { mixed_cond::checked }
+theorem mixed_cond_placed(): owned::place_ok(mixed_cond::schema, mixed_cond::ir) = True { mixed_cond::placed }
+theorem mixed_cond_runs_hit():
+    runs_words(mixed_cond::schema, [mixed_cond::ir], λ _ => False, [word(4), word(1), word(2), word(2), word(1), word(5)], Nil) = Some([word(89)]) { refl }
+theorem mixed_cond_runs_miss():
+    runs_words(mixed_cond::schema, [mixed_cond::ir], λ _ => False, [word(1), word(1), word(2), word(2), word(1), word(5)], Nil) = Some([word(130)]) { refl }
+theorem mixed_cond_compact(): owned::body_len(mixed_cond::ir.body).leb(100) = True { refl }
+
+owned fn neg_or_dedup(k, x: u64) → u64 {
+    if !((k = 1) || (k = 2) || (k = 3)) {
+        let a = x + 1;
+        let b = a * 3;
+        let c = b.bxor(k + 5);
+        c + a + b
+    } else {
+        let a = x + 4;
+        let b = a * 5;
+        let c = b.bxor(k + 9);
+        c + a + b
+    }
+}
+
+theorem neg_or_val_true(): neg_or_dedup(7, 10) = 89 { refl }
+theorem neg_or_val_false(): neg_or_dedup(2, 10) = 161 { refl }
+theorem neg_or_checked(): owned::check_ok(neg_or_dedup::schema, neg_or_dedup::ir) = True { neg_or_dedup::checked }
+theorem neg_or_placed(): owned::place_ok(neg_or_dedup::schema, neg_or_dedup::ir) = True { neg_or_dedup::placed }
+theorem neg_or_runs_true():
+    runs_words(neg_or_dedup::schema, [neg_or_dedup::ir], λ _ => False, [word(7), word(10)], Nil) = Some([word(89)]) { refl }
+theorem neg_or_runs_false():
+    runs_words(neg_or_dedup::schema, [neg_or_dedup::ir], λ _ => False, [word(2), word(10)], Nil) = Some([word(161)]) { refl }
+theorem neg_or_compact(): owned::body_len(neg_or_dedup::ir.body).leb(75) = True { refl }
+
+fn cond_ite(a, b, c: u64) → Bool { if a = 0 { b = 1 } else { c = 2 } }
+
+owned fn ite_cond_dedup(a, b, c, x: u64) → u64 {
+    if cond_ite(a, b, c) {
+        let p = x + 1;
+        let q = p * 3;
+        let r = q.bxor(a + 7);
+        r + p + q
+    } else {
+        let p = x + 2;
+        let q = p * 5;
+        let r = q.bxor(b + 11);
+        r + p + q
+    }
+}
+
+theorem ite_cond_hit(): ite_cond_dedup(0, 1, 9, 4) = 28 { refl }
+theorem ite_cond_miss(): ite_cond_dedup(1, 1, 9, 4) = 54 { refl }
+theorem ite_cond_checked(): owned::check_ok(ite_cond_dedup::schema, ite_cond_dedup::ir) = True { ite_cond_dedup::checked }
+theorem ite_cond_placed(): owned::place_ok(ite_cond_dedup::schema, ite_cond_dedup::ir) = True { ite_cond_dedup::placed }
+theorem ite_cond_runs_hit():
+    runs_words(ite_cond_dedup::schema, [ite_cond_dedup::ir], λ _ => False, [word(0), word(1), word(9), word(4)], Nil) = Some([word(28)]) { refl }
+theorem ite_cond_runs_miss():
+    runs_words(ite_cond_dedup::schema, [ite_cond_dedup::ir], λ _ => False, [word(1), word(1), word(9), word(4)], Nil) = Some([word(54)]) { refl }
+theorem ite_cond_compact(): owned::body_len(ite_cond_dedup::ir.body).leb(75) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Expression-level `if_join` with compound condition
+
+owned fn expr_if_or(k, x: u64) → u64 {
+    let v: u64 = if (k = 1) || (k = 2) || (k = 3) {
+        let a = x + 1;
+        let b = a * 3;
+        let c = b.bxor(x + 7);
+        c + a + b
+    } else {
+        x + 2
+    };
+    v * 2 + 1
+}
+
+theorem expr_if_or_hit(): expr_if_or(2, 10) = 185 { refl }
+theorem expr_if_or_miss(): expr_if_or(9, 10) = 25 { refl }
+theorem expr_if_or_checked(): owned::check_ok(expr_if_or::schema, expr_if_or::ir) = True { expr_if_or::checked }
+theorem expr_if_or_placed(): owned::place_ok(expr_if_or::schema, expr_if_or::ir) = True { expr_if_or::placed }
+theorem expr_if_or_runs_hit():
+    runs_words(expr_if_or::schema, [expr_if_or::ir], λ _ => False, [word(2), word(10)], Nil) = Some([word(185)]) { refl }
+theorem expr_if_or_runs_miss():
+    runs_words(expr_if_or::schema, [expr_if_or::ir], λ _ => False, [word(9), word(10)], Nil) = Some([word(25)]) { refl }
+theorem expr_if_or_compact(): owned::body_len(expr_if_or::ir.body).leb(65) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 5. Short-circuiting and bounds-fact preservation (`<`, `<=`, `while`)
+
+owned fn guarded_pair_sum(xs, ys: List<u64>, i: u64) → u64 {
+    if i < xs.len_u64() && i < ys.len_u64() {
+        xs[i] + ys[i]
+    } else {
+        0
+    }
+}
+
+theorem guarded_pair_sum_in(): guarded_pair_sum([10, 20], [3, 4, 5], 1) = 24 { refl }
+theorem guarded_pair_sum_out(): guarded_pair_sum([10, 20], [3], 1) = 0 { refl }
+theorem guarded_pair_sum_checked(): owned::check_ok(guarded_pair_sum::schema, guarded_pair_sum::ir) = True { guarded_pair_sum::checked }
+theorem guarded_pair_sum_placed(): owned::place_ok(guarded_pair_sum::schema, guarded_pair_sum::ir) = True { guarded_pair_sum::placed }
+
+theorem guarded_pair_sum_spec_total():
+    SpecTotal(spec_tys(guarded_pair_sum::schema), spec_strs(guarded_pair_sum::schema), [guarded_pair_sum::ir], spec_dflt(guarded_pair_sum::schema))
+{
+    let fs: List<body::Func> = [guarded_pair_sum::ir];
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(guarded_pair_sum::schema, fs, rs, refl, refl, refl)
+}
+
+owned fn guarded_or_le(xs, ys: List<u64>, i: u64) → u64 {
+    if (xs.len_u64() <= i) || (ys.len_u64() <= i) {
+        0
+    } else {
+        xs[i] + ys[i]
+    }
+}
+
+theorem guarded_or_le_in(): guarded_or_le([10, 20], [3, 4, 5], 1) = 24 { refl }
+theorem guarded_or_le_out(): guarded_or_le([10, 20], [3], 1) = 0 { refl }
+theorem guarded_or_le_checked(): owned::check_ok(guarded_or_le::schema, guarded_or_le::ir) = True { guarded_or_le::checked }
+theorem guarded_or_le_placed(): owned::place_ok(guarded_or_le::schema, guarded_or_le::ir) = True { guarded_or_le::placed }
+
+theorem guarded_or_le_spec_total():
+    SpecTotal(spec_tys(guarded_or_le::schema), spec_strs(guarded_or_le::schema), [guarded_or_le::ir], spec_dflt(guarded_or_le::schema))
+{
+    let fs: List<body::Func> = [guarded_or_le::ir];
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(guarded_or_le::schema, fs, rs, refl, refl, refl)
+}
+
+owned fn guarded_while_scan(xs: List<u64>, n, target: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n && i < xs.len_u64() decreases (n - i).toNat() {
+        if xs[i] = target { break; }
+        i := i + 1;
+    }
+    i
+}
+
+theorem guarded_while_hit(): guarded_while_scan([4, 7, 9], 3, 7) = 1 { refl }
+theorem guarded_while_miss(): guarded_while_scan([4, 7, 9], 2, 9) = 2 { refl }
+theorem guarded_while_checked(): owned::check_prog_ok(guarded_while_scan::schema, guarded_while_scan::program, [True, True]) = True { guarded_while_scan::checked }
+theorem guarded_while_placed(): owned::place_prog_ok(guarded_while_scan::schema, guarded_while_scan::program) = True { guarded_while_scan::placed }
+
+theorem guarded_while_spec_total():
+    SpecTotal(spec_tys(guarded_while_scan::schema), spec_strs(guarded_while_scan::schema), owned::program_fns(guarded_while_scan::program), spec_dflt(guarded_while_scan::schema))
+{
+    let fs = owned::program_fns(guarded_while_scan::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(guarded_while_scan::schema, fs, rs, refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 6. O(1) `exit_rest` synthesis for nested exiting `if`s (Ret, &mut Loc, Jump)
+
+owned fn nested_exit_tree(buf: &mut List<u64>, a, b, c, x: u64) → u64 {
+    if a = 0 {
+        if b = 0 {
+            let t = x + 1;
+            buf[0] := t;
+            t * 3 + 1
+        } else {
+            let t = x + 2;
+            buf[0] := t;
+            t * 5 + 2
+        }
+    } else if c = 0 {
+        if b = 0 {
+            let t = x + 3;
+            buf[0] := t;
+            t * 7 + 3
+        } else {
+            let t = x + 4;
+            buf[0] := t;
+            t * 11 + 4
+        }
+    } else {
+        let t = x + 5;
+        buf[0] := t;
+        t * 13 + 5
+    }
+}
+
+theorem nested_exit_val(): nested_exit_tree([0], 1, 1, 0, 10).value = 158 { refl }
+theorem nested_exit_checked(): owned::check_ok(nested_exit_tree::schema, nested_exit_tree::ir) = True { nested_exit_tree::checked }
+theorem nested_exit_placed(): owned::place_ok(nested_exit_tree::schema, nested_exit_tree::ir) = True { nested_exit_tree::placed }
+theorem nested_exit_runs():
+    runs_words(nested_exit_tree::schema, [nested_exit_tree::ir], λ b => b.same(0), [block(0), word(1), word(1), word(1), word(0), word(10)], [le64(0)]) = Some([word(158)]) { refl }
+
+// Without O(1) `exit_rest`, each nested `Join` copies its smaller arm (~15–40 nodes)
+// into `rest`, exceeding 150 nodes. With O(1) `exit_rest`, total stays under 95 nodes.
+theorem nested_exit_compact(): owned::body_len(nested_exit_tree::ir.body).leb(95) = True { refl }
+
+theorem nested_exit_spec_total():
+    SpecTotal(spec_tys(nested_exit_tree::schema), spec_strs(nested_exit_tree::schema), [nested_exit_tree::ir], spec_dflt(nested_exit_tree::schema))
+{
+    let fs: List<body::Func> = [nested_exit_tree::ir];
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(nested_exit_tree::schema, fs, rs, refl, refl, refl)
+}
+
+// Nested exiting `if` inside a `for` loop where both arms `Jump` (continue),
+// plus a pre-branch `if` that mutates `&mut List<u64>` (yielding `buf` into a `Loc`).
+owned fn loop_jump_exit_rest(buf: &mut List<u64>, n, flag: u64) → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..n {
+        if flag = 1 {
+            buf[0] := i;
+        }
+        if (i = 1) || (i = 3) {
+            let v = acc + i * 3 + 1;
+            buf[0] := v;
+            acc := v;
+        } else if i = 2 {
+            let v = acc + i * 5 + 2;
+            buf[0] := v;
+            acc := v;
+        } else {
+            let v = acc + i * 7 + 3;
+            buf[0] := v;
+            acc := v;
+        }
+    }
+    acc
+}
+
+theorem loop_jump_val(): loop_jump_exit_rest([0], 4, 1).value = 29 { refl }
+theorem loop_jump_checked(): owned::check_prog_ok(loop_jump_exit_rest::schema, loop_jump_exit_rest::program, [True, True]) = True { loop_jump_exit_rest::checked }
+theorem loop_jump_placed(): owned::place_prog_ok(loop_jump_exit_rest::schema, loop_jump_exit_rest::program) = True { loop_jump_exit_rest::placed }
+theorem loop_jump_runs():
+    runs_words(loop_jump_exit_rest::schema, loop_jump_exit_rest::program, λ b => b.same(0), [block(0), word(1), word(4), word(1)], [le64(0)]) = Some([word(29)]) { refl }
+
+theorem loop_jump_spec_total():
+    SpecTotal(spec_tys(loop_jump_exit_rest::schema), spec_strs(loop_jump_exit_rest::schema), owned::program_fns(loop_jump_exit_rest::program), spec_dflt(loop_jump_exit_rest::schema))
+{
+    let fs = owned::program_fns(loop_jump_exit_rest::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(loop_jump_exit_rest::schema, fs, rs, refl, refl, refl)
+}

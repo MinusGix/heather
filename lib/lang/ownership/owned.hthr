@@ -4084,6 +4084,17 @@ fn bool_conn(gn: String, args: List<Handle>) → Option<Conn> {
     }
 }
 
+fn bool_const_of(h: Handle) → Tac<Option<Bool>> {
+    let v <- view(h);
+    match v {
+        HCtor(_, _, cn, _) => match str_same(base_name(cn), "True") {
+            True => pure(Some(True)),
+            False => match str_same(base_name(cn), "False") { True => pure(Some(False)), False => pure(None) },
+        },
+        _ => pure(None),
+    }
+}
+
 // How a test is built. Another function's `Bool` (`is_ident(b)`) is read
 // through its definition (`unfold`, `fuel` deep).
 fn conn_of(fuel: Nat, c: CondH) → Tac<Conn> {
@@ -4103,7 +4114,24 @@ fn conn_of(fuel: Nat, c: CondH) → Tac<Conn> {
                     let ca <- arms(h);
                     match ca {
                         Refused(_) => pure(KLeaf),
-                        Accepted(_) => two_arms(h).bind(λ ta => pure(KIte(sc, ta.yes, ta.no))),
+                        Accepted(_) => two_arms(h).bind(λ ta =>
+                            bool_const_of(ta.yes).bind(λ cy =>
+                            bool_const_of(ta.no).bind(λ cn => match cy {
+                                Some(True) => match cn {
+                                    Some(True) => pure(KConst(True)),
+                                    Some(False) => match fuel { Zero => pure(KIte(sc, ta.yes, ta.no)), Succ(f) => conn_of(f, CBit(sc)) },
+                                    None => pure(KOr(CBit(sc), CBit(ta.no))),
+                                },
+                                Some(False) => match cn {
+                                    Some(True) => pure(KNot(CBit(sc))),
+                                    Some(False) => pure(KConst(False)),
+                                    None => pure(KIte(sc, ta.yes, ta.no)),
+                                },
+                                None => match cn {
+                                    Some(False) => pure(KAnd(CBit(sc), CBit(ta.yes))),
+                                    _ => pure(KIte(sc, ta.yes, ta.no)),
+                                },
+                            }))),
                     }
                 },
                 HGlobal(_, gn, args) => {
@@ -4134,8 +4162,10 @@ fn conn_of(fuel: Nat, c: CondH) → Tac<Conn> {
 // The `rest` of a join whose arms both leave the function: never run (the
 // meaning reads it only from a `Yield`, placement copies it only into one),
 // and checked in the state before the join, so any leaf the arms reach
-// that reads only arguments does, or else the smaller arm. (The no arm
-// itself, as before, doubled the program at every nested test.)
+// that reads only arguments does, or else a minimal O(1) dummy `Ret`/`Jump`
+// synthesized from pre-join variables and `Lit(_, 0)` words, or else the
+// smaller arm. (Copying the whole arm doubled the program at every nested
+// exiting test.)
 fn vars_args(xs: List<Var>) → Bool { xs.all_bit(λ v => match v { Arg(_) => True, Loc(_) => False }) }
 
 fn arg_leaf(b: Body) → Option<Body> {
@@ -4152,12 +4182,238 @@ fn body_len(b: Body) → Nat {
     match b { Ret(_) => 1, Yield(_) => 1, Jump(_) => 1, Do(_, more) => 1 + body_len(more), Join(_, y, n, r) => 1 + body_len(y) + body_len(n) + body_len(r) }
 }
 
-fn exit_rest(y, n: Body) → Body {
+// Origin of a local bound inside an exiting arm, relative to the pre-join
+// environment `e`: either an existing pre-join variable (`EPre`), a freshly
+// computed plain word of width `w` (`EWord`, safely replaced by `Lit(w, 0)`),
+// or another non-synthesizable value (`EOther`, e.g., a fresh allocation or a
+// view opened inside the arm).
+inductive ExitSlot { EPre(v: Var, sh: Option<Shape>), EWord(w: Width), EOther(sh: Option<Shape>) }
+
+fn ExitSlot::shape(self s: ExitSlot) → Option<Shape> {
+    match s { EPre(_, sh) => sh, EWord(w) => Some(SWord(w)), EOther(sh) => sh }
+}
+
+fn var_same(a, b: Var) → Bool {
+    match a {
+        Arg(i) => match b { Arg(j) => i.same(j), Loc(_) => False },
+        Loc(i) => match b { Arg(_) => False, Loc(j) => i.same(j) },
+    }
+}
+
+fn exit_shape_step(tbl: List<TypeEntry>, sh: Shape, st: Step) → Option<Shape> {
+    match sh {
+        SWord(_) => None,
+        SNamed(k) => match tbl.nth(k) {
+            None => None,
+            Some(te) => match st {
+                SField(i) => match te.desc { DRecord(_, fs) => fs.nth(i), _ => None },
+                SElem(_) => match te.desc { DList(el) => Some(el), _ => None },
+                SWindow(_, _) => match te.desc { DList(_) => Some(SNamed(k)), _ => None },
+                _ => None,
+            },
+        },
+    }
+}
+
+fn exit_shape_steps(tbl: List<TypeEntry>, sh: Shape, xs: List<Step>) → Option<Shape> {
+    match xs { Nil => Some(sh), Cons(a, rest) => exit_shape_step(tbl, sh, a).and_then(λ sh2 => exit_shape_steps(tbl, sh2, rest)) }
+}
+
+fn exit_var(e: REnv, slots: List<ExitSlot>, v: Var) → ExitSlot {
+    match v {
+        Arg(i) => EPre(Arg(i), e.args.nth(i).map(λ b => b.shape)),
+        Loc(j) => {
+            let d = slots.len();
+            match (j + 1).leb(d) {
+                True => slots.nth(j).unwrap_or(EOther(None)),
+                False => EPre(Loc(j - d), e.locs.nth(j - d).map(λ b => b.shape)),
+            }
+        },
+    }
+}
+
+fn exit_word_or_other(osh: Option<Shape>) → ExitSlot {
+    match osh { Some(SWord(w)) => EWord(w), _ => EOther(osh) }
+}
+
+fn exit_call_slots(u: Unit) → List<ExitSlot> {
+    let rs = u.sig.results.map(λ (r: Result) => match r.origin {
+        OFresh => match r.code { SWord(w) => EWord(w), SNamed(_) => EOther(Some(r.code)) },
+        _ => EOther(Some(r.code)),
+    });
+    let ws = body::Sig::written(u.sig).map(λ i => EOther(u.sig.params.nth(i).map(λ p => p.code)));
+    rs ++ ws
+}
+
+fn exit_stmt(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, slots: List<ExitSlot>, st: Stmt) → List<ExitSlot> {
+    match st {
+        Write(_, _) => slots,
+        Back(_, _) => slots,
+        Death(_) => slots,
+        Lit(w, _) => Cons(EWord(w), slots),
+        Len(_, w) => Cons(EWord(w), slots),
+        Cast(_, w) => Cons(EWord(w), slots),
+        Sys(_) => Cons(EWord(WBits(64)), slots),
+        Op(_, a, _) => Cons(exit_word_or_other((exit_var(e, slots, a)).shape()), slots),
+        Read(p) => {
+            let osh = (exit_var(e, slots, p.root)).shape().and_then(λ sh => exit_shape_steps(tbl, sh, p.steps));
+            Cons(exit_word_or_other(osh), slots)
+        },
+        View(p, _) => {
+            let osh = (exit_var(e, slots, p.root)).shape().and_then(λ sh => exit_shape_steps(tbl, sh, p.steps));
+            Cons(EOther(osh), slots)
+        },
+        Take(p) => match p.steps {
+            Nil => Cons(exit_var(e, slots, p.root), slots),
+            Cons(_, _) => {
+                let osh = (exit_var(e, slots, p.root)).shape().and_then(λ sh => exit_shape_steps(tbl, sh, p.steps));
+                Cons(exit_word_or_other(osh), slots)
+            },
+        },
+        Fresh(c, _, _) => Cons(EOther(Some(c)), slots),
+        Call(g, _, n) => {
+            let pushed: List<ExitSlot> = match g {
+                Zero => List::replicate<ExitSlot>(EOther(None), n),
+                Succ(k) => match cs.nth(k) {
+                    None => List::replicate<ExitSlot>(EOther(None), n),
+                    Some(u) => match (body::Sig::ret_codes(u.sig)).len().same(n) {
+                        True => exit_call_slots(u),
+                        False => List::replicate<ExitSlot>(EOther(None), n),
+                    },
+                },
+            };
+            pushed.rev() ++ slots
+        },
+    }
+}
+
+fn exit_merge_word(sh1, sh2: Option<Shape>) → ExitSlot {
+    match sh1 {
+        Some(SWord(w)) => match sh2 {
+            Some(SWord(w2)) => match (SWord(w)).same(SWord(w2)) { True => EWord(w), False => EOther(sh1) },
+            _ => EOther(sh1),
+        },
+        _ => EOther(sh1),
+    }
+}
+
+fn exit_zip_slot(a, b: ExitSlot) → ExitSlot {
+    match a {
+        EPre(v1, sh1) => match b {
+            EPre(v2, _) => match var_same(v1, v2) { True => EPre(v1, sh1), False => exit_merge_word(sh1, b.shape()) },
+            _ => exit_merge_word(sh1, b.shape()),
+        },
+        EWord(w) => exit_merge_word(Some(SWord(w)), b.shape()),
+        EOther(sh) => EOther(sh),
+    }
+}
+
+fn exit_zip(a, b: List<ExitSlot>) → List<ExitSlot> {
+    match a { Nil => Nil, Cons(x, ra) => match b { Nil => Nil, Cons(y, rb) => Cons(exit_zip_slot(x, y), exit_zip(ra, rb)) } }
+}
+
+fn exit_comb(a, b: Option<List<ExitSlot>>) → Option<List<ExitSlot>> {
+    match a { None => b, Some(ys) => match b { None => Some(ys), Some(ns) => Some(exit_zip(ys, ns)) } }
+}
+
+fn exit_yield(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, slots: List<ExitSlot>, b: Body) → Option<List<ExitSlot>> {
+    match b {
+        Ret(_) => None,
+        Jump(_) => None,
+        Yield(vs) => Some(vs.map(λ v => exit_var(e, slots, v))),
+        Do(st, rest) => exit_yield(e, cs, tbl, exit_stmt(e, cs, tbl, slots, st), rest),
+        Join(_, y, n, rest) => match exit_comb(exit_yield(e, cs, tbl, slots, y), exit_yield(e, cs, tbl, slots, n)) {
+            Some(out) => exit_yield(e, cs, tbl, out.rev() ++ slots, rest),
+            None => None,
+        },
+    }
+}
+
+fn find_width(ws: List<Width>, w: Width, idx: Nat) → Option<Nat> {
+    match ws {
+        Nil => None,
+        Cons(x, rest) => match (SWord(x)).same(SWord(w)) { True => Some(idx), False => find_width(rest, w, idx + 1) },
+    }
+}
+
+fn collect_widths(es: List<ExitSlot>, ws: List<Width>) → Option<List<Width>> {
+    match es {
+        Nil => Some(ws),
+        Cons(sl, rest) => match sl {
+            EPre(_, _) => collect_widths(rest, ws),
+            EWord(w) => match find_width(ws, w, 0) {
+                Some(_) => collect_widths(rest, ws),
+                None => collect_widths(rest, ws ++ [w]),
+            },
+            EOther(_) => None,
+        },
+    }
+}
+
+fn synth_leaf_body(es: List<ExitSlot>, mk: List<Var> → Body) → Option<Body> {
+    collect_widths(es, Nil).map(λ ws => {
+        let k = ws.len();
+        let vs = es.map(λ sl => match sl {
+            EPre(v, _) => v.shift(k),
+            EWord(w) => Loc(k - 1 - (find_width(ws, w, 0)).unwrap_or(0)),
+            EOther(_) => Loc(0),
+        });
+        seq(ws.map(λ w => Stmt::Lit(w, 0)), mk(vs))
+    })
+}
+
+fn synth_exit_body(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, slots: List<ExitSlot>, want_ret: Bool, b: Body) → Option<Body> {
+    match b {
+        Ret(xs) => synth_leaf_body(xs.map(λ v => exit_var(e, slots, v)), λ vs => Ret(vs)),
+        Jump(xs) => match want_ret {
+            True => None,
+            False => synth_leaf_body(xs.map(λ v => exit_var(e, slots, v)), λ vs => Jump(vs)),
+        },
+        Yield(_) => None,
+        Do(st, rest) => synth_exit_body(e, cs, tbl, exit_stmt(e, cs, tbl, slots, st), want_ret, rest),
+        Join(_, y, n, rest) => match synth_exit_body(e, cs, tbl, slots, want_ret, y) {
+            Some(r) => Some(r),
+            None => match synth_exit_body(e, cs, tbl, slots, want_ret, n) {
+                Some(r) => Some(r),
+                None => match exit_comb(exit_yield(e, cs, tbl, slots, y), exit_yield(e, cs, tbl, slots, n)) {
+                    Some(out) => synth_exit_body(e, cs, tbl, out.rev() ++ slots, want_ret, rest),
+                    None => None,
+                },
+            },
+        },
+    }
+}
+
+fn exit_rest(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, y, n: Body) → Body {
     match arg_leaf(n) {
         Some(l) => l,
         None => match arg_leaf(y) {
             Some(l) => l,
-            None => match body_len(y).leb(body_len(n)) { True => y, False => n },
+            None => {
+                let smaller = match body_len(y).leb(body_len(n)) { True => y, False => n };
+                let s_len = body_len(smaller);
+                // Keep trivial 1- or 2-node arms untouched; synthesize an O(1)
+                // `Ret`/`Jump` dummy whenever the smaller arm is larger.
+                match s_len.leb(2) {
+                    True => smaller,
+                    False => {
+                        let cand: Option<Body> = match synth_exit_body(e, cs, tbl, Nil, True, n) {
+                            Some(b) => Some(b),
+                            None => match synth_exit_body(e, cs, tbl, Nil, True, y) {
+                                Some(b) => Some(b),
+                                None => match synth_exit_body(e, cs, tbl, Nil, False, n) {
+                                    Some(b) => Some(b),
+                                    None => synth_exit_body(e, cs, tbl, Nil, False, y),
+                                },
+                            },
+                        };
+                        match cand {
+                            Some(b) => match (body_len(b) + 1).leb(s_len) { True => b, False => smaller },
+                            None => smaller,
+                        }
+                    },
+                }
+            },
         },
     }
 }
@@ -4175,33 +4431,263 @@ fn tag_test(e: REnv, av: AVar, n: Nat) → ReflectedTest {
     ReflectedTest(e1, TEq(av.var(e1.locs.len()), Loc(0)), None)
 }
 
+// Whether a handle is a closed numeric word/nat literal (so `x < const` or
+// `!(const <= x)` can never carry a loop-rank or sequence-length `FLt` fact
+// used by `owned` or `spec_auto`).
+fn is_const_nat(fuel: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => {
+            let v <- view(h);
+            match v {
+                HLit(_) => pure(True),
+                HCtor(_, _, cn, args) => match str_same(base_name(cn), "Zero") {
+                    True => pure(True),
+                    False => match str_same(base_name(cn), "Succ") {
+                        True => match args { Cons(p, Nil) => is_const_nat(f, p), _ => pure(False) },
+                        False => pure(False),
+                    },
+                },
+                _ => pure(False),
+            }
+        },
+    }
+}
+
+fn is_const_word(h: Handle) → Tac<Bool> {
+    let v <- view(h);
+    match v {
+        HLit(_) => pure(True),
+        HCtor(_, _, cn, args) => match str_same(base_name(cn), "Zero") {
+            True => pure(True),
+            False => match str_same(base_name(cn), "Succ") {
+                True => match args { Cons(p, Nil) => is_const_nat(8, p), _ => pure(False) },
+                False => pure(False),
+            },
+        },
+        HGlobal(_, gn, args) => {
+            let bn = base_name(gn);
+            match str_same(bn, "zero") {
+                True => pure(True),
+                False => match str_same(bn, "ofNat") {
+                    True => match args { Cons(nh, _) => is_const_nat(8, nh), Nil => pure(False) },
+                    False => pure(False),
+                },
+            }
+        },
+        _ => pure(False),
+    }
+}
+
+// Whether a leaf test produces a `<` (`FLt` / `Inside`) fact on the `want_true`
+// branch. `TEq` produces none; `TLt` produces `FLt` only on `True` (and only
+// matters when its RHS is non-constant); `TLe` produces `FLt` only on `False`
+// (and only matters when its LHS is non-constant).
+fn cmp_has_lt_fact(want_true: Bool, is_lt, is_le, is_eq: Bool, args: List<Handle>) → Tac<Bool> {
+    match is_eq {
+        True => pure(False),
+        False => match is_lt || is_le {
+            False => pure(True),
+            True => match args {
+                Cons(ah, Cons(bh, Nil)) => strip_succ(ah).bind(λ os => {
+                    let eff_lt = is_lt || os.is_some();
+                    match eff_lt {
+                        True => match want_true {
+                            False => pure(False),
+                            True => is_const_word(bh).bind(λ cw => pure(!cw)),
+                        },
+                        False => match want_true {
+                            True => pure(False),
+                            False => is_const_word(ah).bind(λ cw => pure(!cw)),
+                        },
+                    }
+                }),
+                _ => pure(True),
+            },
+        },
+    }
+}
+
+fn prop_has_lt_fact(want_true: Bool, prop: Handle) → Tac<Bool> {
+    let v <- view(prop);
+    match v {
+        HEq(_, _) => pure(False),
+        HGlobal(_, gn, args) => {
+            let bn = base_name(gn);
+            cmp_has_lt_fact(want_true, str_same(bn, "Lt") || str_same(bn, "unsigned_lt"),
+                str_same(bn, "Le") || str_same(bn, "unsigned_le"), False, args)
+        },
+        _ => pure(True),
+    }
+}
+
+fn leaf_has_lt_fact(want_true: Bool, c: CondH) → Tac<Bool> {
+    match c {
+        CTag(_, _) => pure(False),
+        CProp(p) => prop_has_lt_fact(want_true, p),
+        CBit(h) => {
+            let v <- view(h);
+            match v {
+                HGlobal(_, gn, args) => {
+                    let bn = base_name(gn);
+                    match str_same(bn, "decide_bit") || str_same(bn, "decide") {
+                        True => match args { Cons(prop, _) => prop_has_lt_fact(want_true, prop), Nil => pure(True) },
+                        False => cmp_has_lt_fact(want_true,
+                            str_same(bn, "unsigned_lt_bit") || str_same(bn, "lt_bit"),
+                            str_same(bn, "unsigned_le_bit") || str_same(bn, "leb"),
+                            str_same(bn, "eq_bit") || str_same(bn, "same"), args),
+                    }
+                },
+                _ => pure(True),
+            }
+        },
+    }
+}
+
+// Whether evaluating `c` to `want_true` can establish a conjunctive `<` fact
+// needed by `owned` (`Inside`) or `spec_auto` (`FLt` / loop header rank).
+fn cond_has_lt_fact(fuel: Nat, want_true: Bool, c: CondH) → Tac<Bool> {
+    match fuel {
+        Zero => pure(True),
+        Succ(f) => {
+            let kd <- conn_of(4, c);
+            match kd {
+                KConst(_) => pure(False),
+                KNot(a) => cond_has_lt_fact(f, !want_true, a),
+                KAnd(a, b) => match want_true {
+                    False => pure(False),
+                    True => cond_has_lt_fact(f, True, a).bind(λ ha => match ha { True => pure(True), False => cond_has_lt_fact(f, True, b) }),
+                },
+                KOr(a, b) => match want_true {
+                    True => pure(False),
+                    False => cond_has_lt_fact(f, False, a).bind(λ ha => match ha { True => pure(True), False => cond_has_lt_fact(f, False, b) }),
+                },
+                KIte(sc, y, n) => cond_has_lt_fact(f, True, CBit(sc)).bind(λ hst => match hst {
+                    True => pure(True),
+                    False => cond_has_lt_fact(f, False, CBit(sc)).bind(λ hsf => match hsf {
+                        True => pure(True),
+                        False => cond_has_lt_fact(f, want_true, CBit(y)).bind(λ hy => match hy {
+                            True => pure(True),
+                            False => cond_has_lt_fact(f, want_true, CBit(n)),
+                        }),
+                    }),
+                }),
+                KLeaf => leaf_has_lt_fact(want_true, c),
+            }
+        },
+    }
+}
+
+fn can_materialize_cond(c: CondH) → Tac<Bool> {
+    let ht <- cond_has_lt_fact(16, True, c);
+    match ht {
+        True => pure(False),
+        False => cond_has_lt_fact(16, False, c).bind(λ hf => pure(!hf)),
+    }
+}
+
+// Ensure a materialized flag-join condition neither writes nor moves any
+// non-plain object (otherwise `CSt::meet` would mark it `KGone` before the
+// arms run).
+fn stmt_pure_cond(cs: List<Unit>, st: Stmt) → Bool {
+    match st {
+        Op(_, _, _) => True,
+        Lit(_, _) => True,
+        Read(_) => True,
+        Len(_, _) => True,
+        Cast(_, _) => True,
+        View(_, m) => match m { Reading => True, Writing => False },
+        Call(g, _, _) => match g {
+            Zero => False,
+            Succ(k) => match cs.nth(k) {
+                Some(u) => u.sig.params.all_bit(λ p => match p.mode {
+                    ByRead => True,
+                    ByWrite => False,
+                    ByTake => is_word_shape(p.code),
+                }),
+                None => False,
+            },
+        },
+        _ => False,
+    }
+}
+
+fn body_pure_cond(cs: List<Unit>, b: Body) → Bool {
+    match b {
+        Ret(_) => False,
+        Jump(_) => False,
+        Yield(_) => True,
+        Do(st, rest) => stmt_pure_cond(cs, st) && body_pure_cond(cs, rest),
+        Join(_, y, n, rest) => body_pure_cond(cs, y) && body_pure_cond(cs, n) && body_pure_cond(cs, rest),
+    }
+}
+
+// Materialization context for compound conditions (`KAnd`/`KOr`/`KIte`):
+// - `MAny`: arbitrary user arms; materialize any fact-free compound condition
+//   into a 1-word 0/1 flag so neither arm is duplicated.
+// - `MAnd`: evaluating a flag where `False` is trivial (`Lit 0; Yield`) and
+//   `True` is a non-trivial continuation; keep `KAnd` inline, materialize
+//   `KOr`/`KIte`.
+// - `MOr`: symmetric (`True` is trivial, `False` is a continuation); keep
+//   `KOr` inline, materialize `KAnd`/`KIte`.
+// - `MFlat`: both arms are trivial `Lit; Yield`; never materialize the root,
+//   passing `MAnd`/`MOr` to left children so mixed chains stay linear.
+inductive MatMode { MAny, MAnd, MOr, MFlat }
+
+fn MatMode::flip(self m: MatMode) → MatMode {
+    match m { MAny => MAny, MAnd => MOr, MOr => MAnd, MFlat => MFlat }
+}
+
+fn MatMode::wants_mat(self m: MatMode, kd: Conn) → Bool {
+    match m {
+        MFlat => False,
+        MAny => match kd { KAnd(_, _) => True, KOr(_, _) => True, KIte(_, _, _) => True, _ => False },
+        MAnd => match kd { KOr(_, _) => True, KIte(_, _, _) => True, _ => False },
+        MOr => match kd { KAnd(_, _) => True, KIte(_, _, _) => True, _ => False },
+    }
+}
+
+fn flag_yield_arm(yes: Bool, env: REnv) → Tac<ReflectedBody> {
+    let e1 = env.emit(Stmt::Lit(WBits(64), match yes { True => 1, False => 0 }), u64_s());
+    pure(ReflectedBody(e1.close(Yield([Loc(0)])), e1.callees, e1.tbl, Nil, Nil, [u64_s()]))
+}
+
 // Reflect `if c { arm(True) } else { arm(False) }` from `e`. `rest` is each
-// `Join`'s rest (`None`: the no arm's body, for arms that leave the
+// `Join`'s rest (`None`: a minimal exiting leaf, for arms that leave the
 // function); `arm(yes, env)` reflects an arm from `env`, its statements
 // none yet.
-fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, c: CondH, rest: Option<Body>, arm: Bool → REnv → Tac<ReflectedBody>) → Tac<Branched> {
+fn reflect_branch_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, mode: MatMode, e: REnv, c: CondH, rest: Option<Body>, arm: Bool → REnv → Tac<ReflectedBody>) → Tac<Branched> {
     match fuel {
         Zero => fail("`owned`: a test nests too deeply", []),
         Succ(f) => {
-            let nested = λ (env: REnv) (c2: CondH) (k: Bool → REnv → Tac<ReflectedBody>) =>
-                reflect_branch(go, f, env, c2, rest, k).bind(λ (r: Branched) => pure(r.rb));
+            let nested = λ (m2: MatMode) (env: REnv) (c2: CondH) (k: Bool → REnv → Tac<ReflectedBody>) =>
+                reflect_branch_with(go, f, m2, env, c2, rest, k).bind(λ (r: Branched) => pure(r.rb));
             let kd <- conn_of(4, c);
-            match kd {
+            let direct: True → Tac<Branched> = λ _u => match kd {
                 KConst(b) => {
                     let r <- arm(b, e.with_items(Nil));
                     pure(Branched(ReflectedBody(e.close(r.body), r.callees, r.tbl, r.state, r.splain, r.outs), None))
                 },
-                KNot(a) => reflect_branch(go, f, e, a, rest, λ b env => arm(!b, env)),
-                KAnd(a, b) => reflect_branch(go, f, e, a, rest, λ yes env => match yes {
-                    True => nested(env, b, arm),
-                    False => arm(False, env),
-                }),
-                KOr(a, b) => reflect_branch(go, f, e, a, rest, λ yes env => match yes {
-                    True => arm(True, env),
-                    False => nested(env, b, arm),
-                }),
-                KIte(sc, y, n) => reflect_branch(go, f, e, CBit(sc), rest, λ yes env =>
-                    nested(env, CBit(match yes { True => y, False => n }), arm)),
+                KNot(a) => reflect_branch_with(go, f, mode.flip(), e, a, rest, λ b env => arm(!b, env)),
+                KAnd(a, b) => {
+                    let ma = match mode { MFlat => MAnd, _ => mode };
+                    reflect_branch_with(go, f, ma, e, a, rest, λ yes env => match yes {
+                        True => nested(mode, env, b, arm),
+                        False => arm(False, env),
+                    })
+                },
+                KOr(a, b) => {
+                    let ma = match mode { MFlat => MOr, _ => mode };
+                    reflect_branch_with(go, f, ma, e, a, rest, λ yes env => match yes {
+                        True => arm(True, env),
+                        False => nested(mode, env, b, arm),
+                    })
+                },
+                KIte(sc, y, n) => {
+                    let msc = match mode { MFlat => MAny, _ => mode };
+                    reflect_branch_with(go, f, msc, e, CBit(sc), rest, λ yes env =>
+                        nested(mode, env, CBit(match yes { True => y, False => n }), arm))
+                },
                 KLeaf => {
                     let rt <- match c as λ _ => Tac<ReflectedTest> {
                         CBit(h) => reflect_cond(go, e, h),
@@ -4213,12 +4699,46 @@ fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv,
                     let st = match y.state { Nil => n.state, Cons(_, _) => y.state };
                     let sp = match y.splain { Nil => n.splain, Cons(_, _) => y.splain };
                     let os = match y.outs { Nil => n.outs, Cons(_, _) => y.outs };
-                    let r = match rest { Some(r0) => r0, None => exit_rest(y.body, n.body) };
+                    let r: Body = match rest { Some(r0) => r0, None => exit_rest(rt.env, n.callees, n.tbl, y.body, n.body) };
                     pure(Branched(ReflectedBody(rt.env.close(Join(rt.test, y.body, n.body, r)), n.callees, n.tbl, st, sp, os), Some(rt.env)))
+                },
+            };
+            match mode.wants_mat(kd) {
+                False => direct(trivial),
+                True => {
+                    let ok_mat <- can_materialize_cond(c);
+                    match ok_mat {
+                        False => direct(trivial),
+                        True => {
+                            let fbr <- reflect_branch_with(go, f, MFlat, e.with_items(Nil), c, Some(Yield([Loc(0)])), flag_yield_arm);
+                            match fbr.spine {
+                                None => direct(trivial),
+                                Some(fsp) => match body_pure_cond(fbr.rb.callees, fbr.rb.body) {
+                                    False => direct(trivial),
+                                    True => {
+                                        let e_flag = fsp.with_items(Nil).with_callees(fbr.rb.callees).with_tbl(fbr.rb.tbl).push(u64_s());
+                                        let e_disp = e_flag.emit(Stmt::Lit(WBits(64), 1), u64_s());
+                                        let y <- arm(True, e_disp.with_items(Nil));
+                                        let n <- arm(False, e_disp.with_items(Nil).with_callees(y.callees).with_tbl(y.tbl));
+                                        let st = match y.state { Nil => n.state, Cons(_, _) => y.state };
+                                        let sp = match y.splain { Nil => n.splain, Cons(_, _) => y.splain };
+                                        let os = match y.outs { Nil => n.outs, Cons(_, _) => y.outs };
+                                        let r: Body = match rest { Some(r0) => r0, None => exit_rest(e_disp, n.callees, n.tbl, y.body, n.body) };
+                                        let disp = e_disp.close(Join(TEq(Loc(1), Loc(0)), y.body, n.body, r));
+                                        pure(Branched(ReflectedBody(e.close(fbr.rb.body.with_rest(disp)), n.callees, n.tbl, st, sp, os), Some(e_disp)))
+                                    },
+                                },
+                            }
+                        },
+                    }
                 },
             }
         },
     }
+}
+
+fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, c: CondH, rest: Option<Body>, arm: Bool → REnv → Tac<ReflectedBody>) → Tac<Branched> {
+    reflect_branch_with(go, fuel, MAny, e, c, rest, arm)
 }
 
 // A flat enum's `match` from `e`, its scrutinee's word bound at `av`: a
