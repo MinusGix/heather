@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CRATE = "crates/elab";
+const PACKAGE = "heather-elab";
 const TESTS = `${CRATE}/tests`;
 
 // tests/*.rs files that are shared modules, not tests: a family mounts them
@@ -140,6 +141,15 @@ export function rewriteArgs(args, families) {
   const sep = args.indexOf("--");
   const cargo = sep < 0 ? [...args] : args.slice(0, sep);
   const libtest = sep < 0 ? [] : args.slice(sep + 1);
+  // A run that names its packages and leaves the elab crate out has no
+  // family in it: `-p heather-kernel --test squash` is the kernel's own
+  // tests/squash.rs, whatever elab test file shares the name.
+  const packages = [];
+  for (let i = 0; i < cargo.length; i++) {
+    const m = /^(?:-p|--package)(?:=(.*))?$/.exec(cargo[i]);
+    if (m) packages.push(m[1] ?? cargo[i + 1]);
+  }
+  if (packages.length && !packages.includes(PACKAGE)) return args;
   const members = [];
   const others = [];
   for (let i = 0; i < cargo.length; i++) {

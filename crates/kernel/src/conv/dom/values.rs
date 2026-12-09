@@ -735,6 +735,7 @@ fn extend_vars<'v>(
 
 fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
     let want = glen(env) + pending;
+    debug_assert!(c.sat <= want, "a type read in a scope shorter than the one it is a type at");
     let mut clo = c.clo;
     let mut sat = c.sat;
     if sat < want {
@@ -755,6 +756,7 @@ fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
 
 fn open_tm<'v>(env: &Env<'v>, c: &TmC<'v>, pending: u32) -> &'v TmClo<'v> {
     let want = glen(env) + pending;
+    debug_assert!(c.sat <= want, "a term read in a scope shorter than the one it is a term at");
     let mut clo = c.clo;
     let mut sat = c.sat;
     if sat < want {
@@ -1618,6 +1620,7 @@ impl<'v> Dom<'v> for Values {
         m: &TyC<'v>,
         args: &[TmC<'v>],
     ) -> R<TyC<'v>> {
+        debug_assert!(glen(home) <= glen(cur), "a motive instantiated outside the scope it binds over");
         let k = args.len() as u32;
         let clo = open_ty(home, m, k);
         let vals: Vec<&'v TmClo<'v>> = args.iter().map(|a| open_tm(cur, a, 0)).collect();
@@ -1631,6 +1634,7 @@ impl<'v> Dom<'v> for Values {
         m: &TmC<'v>,
         args: &[TmC<'v>],
     ) -> R<TmC<'v>> {
+        debug_assert!(glen(home) <= glen(cur), "a term instantiated outside the scope it binds over");
         let k = args.len() as u32;
         let clo = open_tm(home, m, k);
         let vals: Vec<&'v TmClo<'v>> = args.iter().map(|a| open_tm(cur, a, 0)).collect();
