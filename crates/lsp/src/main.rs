@@ -20,7 +20,8 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use heather_cli::loader;
 use heather_elab::{ElabError, Elaborator, InfoItem, LintProfile, Span, Warning};
@@ -45,7 +46,21 @@ struct Server {
     /// The elaborator after a closure's imports, by those imports' names and
     /// sources: reused while they are unchanged.
     prefix: Option<(Vec<(String, String)>, Elaborator)>,
+    /// Set by the reader thread when an edit (or a close, or the end)
+    /// arrives, and cleared as each batch is taken: a check running while
+    /// it is set is about text that is gone, and stops
+    /// (`Elaborator::set_interrupt`).
+    superseded: Arc<AtomicBool>,
     shutdown: bool,
+}
+
+/// A message that makes a running check's answer moot: an edit, a close,
+/// or the end of the session.
+fn supersedes(message: &Value) -> bool {
+    matches!(
+        message.get("method").and_then(Value::as_str),
+        Some("textDocument/didChange" | "textDocument/didClose" | "shutdown" | "exit")
+    )
 }
 
 /// What a check of a buffer left for the position requests.
@@ -69,17 +84,22 @@ impl Server {
             dirty: Vec::new(),
             checked: HashMap::new(),
             prefix: None,
+            superseded: Arc::new(AtomicBool::new(false)),
             shutdown: false,
         }
     }
 
     fn run(&mut self) -> Result<(), String> {
         let (sender, messages) = mpsc::channel();
+        let superseded = self.superseded.clone();
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
             loop {
                 let message = read_message(&mut input);
                 let end = !matches!(message, Ok(Some(_)));
+                if end || message.as_ref().is_ok_and(|m| m.as_ref().is_some_and(supersedes)) {
+                    superseded.store(true, Ordering::Relaxed);
+                }
                 if sender.send(message).is_err() || end {
                     break;
                 }
@@ -88,6 +108,11 @@ impl Server {
         while let Ok(first) = messages.recv() {
             let mut batch = vec![first];
             batch.extend(messages.try_iter());
+            // Cleared once the batch is taken, so it never stands for a
+            // message already in hand (a check it stopped would wait for a
+            // message that never comes). One the reader flagged but had not
+            // yet sent loses only its interrupt: the next batch has it.
+            self.superseded.store(false, Ordering::Relaxed);
             for message in batch {
                 let Some(message) = message? else { return Ok(()) };
                 if let Flow::Exit = self.handle(&message)? {
@@ -257,7 +282,8 @@ impl Server {
         let imports: Vec<(String, String)> =
             modules[..at].iter().map(|module| (module.name.clone(), module.src.clone())).collect();
         let mut elab = match self.prefix_for(&imports) {
-            Ok(elab) => elab,
+            Ok(Some(elab)) => elab,
+            Ok(None) => return Ok(self.interrupted(uri)),
             Err(error) => {
                 let message = format!("the Heather prelude failed to check: {error}");
                 return self.publish(uri, vec![plain_diagnostic(&message)]);
@@ -267,6 +293,9 @@ impl Server {
         elab.set_lint_profile(self.lint_profile(&target));
         elab.set_info_tree(true);
         let errors = elab.check_module_source(&module.name, &module.src);
+        if elab.interrupted() {
+            return Ok(self.interrupted(uri));
+        }
         let warnings = elab.take_warnings();
         let mut diagnostics: Vec<Value> = errors.iter().map(|error| error_diagnostic(error, &module.src)).collect();
         diagnostics.extend(warnings.iter().map(|warning| warning_diagnostic(warning, &module.src)));
@@ -278,21 +307,42 @@ impl Server {
     /// are the cached ones. An import's own errors are not reported here:
     /// the buffer's check says what they leave unbound, and opening the
     /// import reports them.
-    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<Elaborator, ElabError> {
+    ///
+    /// `None` when an edit interrupted it: a half-built prefix is never kept.
+    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<Option<Elaborator>, ElabError> {
+        let superseded = self.superseded.clone();
+        let interrupt: heather_elab::Interrupt = std::rc::Rc::new(move || superseded.load(Ordering::Relaxed));
         if let Some((cached, elab)) = &self.prefix
             && cached.as_slice() == imports
         {
-            return Ok(elab.clone());
+            let mut elab = elab.clone();
+            elab.set_interrupt(Some(interrupt));
+            return Ok(Some(elab));
         }
         let mut elab = Elaborator::with_prelude()?;
         elab.set_kernel_workers(1);
+        elab.set_interrupt(Some(interrupt.clone()));
         for (name, src) in imports {
             elab.set_lint_profile(LintProfile::Default);
             let _ = elab.check_module_source(name, src);
             let _ = elab.take_warnings();
+            if elab.interrupted() {
+                return Ok(None);
+            }
         }
-        self.prefix = Some((imports.to_vec(), elab.clone()));
-        Ok(elab)
+        let mut kept = elab.clone();
+        kept.set_interrupt(None);
+        self.prefix = Some((imports.to_vec(), kept));
+        Ok(Some(elab))
+    }
+
+    /// A check an edit interrupted: nothing is published or kept, and the
+    /// buffer is checked again after the batch that edit arrives in (if the
+    /// edit was to another buffer, this one still needs its check).
+    fn interrupted(&mut self, uri: &str) {
+        if !self.dirty.iter().any(|dirty| dirty == uri) {
+            self.dirty.push(uri.to_string());
+        }
     }
 
     fn search_paths(&self, path: &Path) -> Vec<PathBuf> {
