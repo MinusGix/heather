@@ -5,6 +5,8 @@ import list;
 import option;
 import pair;
 import algebra;
+import bitvec_bounds;
+import bitvec_div;
 import bitvec_nat;
 import bitvec_omega;
 import omega;
@@ -105,18 +107,20 @@ theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
     )⟩
 }
 
-// The midpoint written the obvious way, `(lo + hi) / 2`, can leave the range:
-// the sum wraps. At `lo = 2^63`, `hi = 2^63 + 1` it is `0`. (The bug Joshua
-// Bloch found in the JDK's binary search in 2006, after nine years.) The
-// program above computes `lo + (hi - lo) / 2`, which `midpoint_from` and
-// `midpoint_below` keep in `[lo, hi)`.
+// The safe midpoint `lo + (hi - lo) / 2` always stays in `[lo, hi)`.
+theorem midpoint_in_range(lo, hi: u64, h: lo < hi):
+    lo <= lo + (hi - lo) / 2 ∧ lo + (hi - lo) / 2 < hi {
+    ⟨bv_omega, bv_omega⟩
+}
+
+// The naive `(lo + hi) / 2` can overflow and wrap below `lo`
+// (the bug Joshua Bloch found in the JDK's binary search in 2006).
+theorem naive_midpoint_escapes():
+    ∃ lo: u64, ∃ hi: u64, lo < hi ∧ (lo + hi) / 2 < lo {
+    let max: u64 = BitVec::max_value();
+    let half: u64 = max / 2 + 1;
+    ⟨half, ⟨half + 1, ⟨bv_omega, bv_omega⟩⟩⟩
+}
+
 theorem midpoint_from(lo, hi: u64, h: lo < hi): lo <= lo + ((hi - lo) >> 1) { bv_omega }
 theorem midpoint_below(lo, hi: u64, h: lo < hi): lo + ((hi - lo) >> 1) < hi { bv_omega }
-
-theorem naive_midpoint_escapes(): ¬((lo, hi: u64) → lo < hi → lo <= (lo + hi) >> 1) {
-    λ claim => {
-        let lo: u64 = 0x8000000000000000;
-        let hi: u64 = 0x8000000000000001;
-        decide_bit_false<lo <= (lo + hi) >> 1>(refl, claim(lo, hi, decide_bit_true<lo < hi>(refl)))
-    }
-}

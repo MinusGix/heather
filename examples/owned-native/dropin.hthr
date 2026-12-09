@@ -27,8 +27,10 @@ import owned_laws;
 // (`n`, or `s`'s length where that is shorter).
 owned fn memchr8(s: List<u8>, c: u8, n: u64) → u64 {
     let mut i: u64 = 0;
-    while i < n && i < s.len_u64() decreases (n - i).toNat() {
-        if s[i] == c { break; }
+    while i < n && i < s.len_u64() {
+        if s[i] == c {
+            break;
+        }
         i += 1;
     }
     i
@@ -41,7 +43,16 @@ theorem memchr8_short(): memchr8([1, 2], 9, 4) = 2 { refl }
 // ---------------------------------------------------------------------------
 // The specification: the index of the first `c`, `s.len()` where there is none.
 fn first_index(s: List<u8>, c: u8) → Nat {
-    match s { Nil => 0, Cons(x, rest) => if x == c { 0 } else { first_index(rest, c) + 1 } }
+    match s {
+        Nil => 0,
+        Cons(x, rest) => {
+            if x == c {
+                0
+            } else {
+                first_index(rest, c) + 1
+            }
+        },
+    }
 }
 
 // It is at most the length, a `c` is there when it is below the length, it
@@ -134,15 +145,55 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
 
 // `memchr8(s, c, n)` is the index of the first `c` in `s` where that is
 // below `n`, and `n` where it is not (for a list whose length fits a word).
-theorem memchr8_found(s: List<u8>, c: u8, n: u64, fits: s.len() < U64_MOD, h: first_index(s, c) < n.toNat()):
+theorem memchr8_found(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64), h: first_index(s, c) < n.toNat()):
     memchr8(s, c, n).toNat() = first_index(s, c) {
     let ⟨found, _⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
     found(h)
 }
-theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len() < U64_MOD, h: n.toNat() <= first_index(s, c)):
+theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64), h: n.toNat() <= first_index(s, c)):
     memchr8(s, c, n) = n {
     let ⟨_, absent⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
     absent(h)
+}
+
+// Direct behavioral contract (without naming `first_index`):
+// no byte before the returned index equals `c`, and if the scan stopped
+// before `n` and before the end of `s`, the byte at that index is `c`.
+theorem memchr8_none_before(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
+    j: Nat, before: j < memchr8(s, c, n).toNat(), in_s: j < s.len()):
+    s[j] ≠ c {
+    let eq = at_is_nth(s, j, in_s);
+    let le = first_index_le(s, c);
+    match lt: Nat::leb(first_index(s, c) + 1, n.toNat()) {
+        True => {
+            let at = memchr8_found(s, c, n, fits, omega(lt));
+            λ hit => first_index_miss(s, c, j, omega(before, at), trans(sym(eq), hit))
+        },
+        False => {
+            let at = memchr8_absent(s, c, n, fits, omega(lt));
+            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong_fn(λ (w: u64) => w.toNat(), at);
+            λ hit => first_index_miss(s, c, j, omega(before, vn, lt), trans(sym(eq), hit))
+        },
+    }
+}
+
+theorem memchr8_hit(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
+    stopped: memchr8(s, c, n) < n, in_s: memchr8(s, c, n).toNat() < s.len()):
+    s[memchr8(s, c, n)] = c {
+    let le = first_index_le(s, c);
+    match lt: Nat::leb(first_index(s, c) + 1, n.toNat()) {
+        True => {
+            let at = memchr8_found(s, c, n, fits, omega(lt));
+            let hit = first_index_hit(s, c, omega(at, in_s));
+            trans(at_is_nth(s, memchr8(s, c, n).toNat(), in_s),
+                j(sym(at), λ k _ => s.nth(k).unwrap_or(0) = c, hit))
+        },
+        False => {
+            let at = memchr8_absent(s, c, n, fits, omega(lt));
+            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong_fn(λ (w: u64) => w.toNat(), at);
+            false_elim(bv_omega)
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
