@@ -67,6 +67,21 @@ pub extern "C" fn heather_set_file(name_len: usize) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn heather_set_image(name_len: usize) {
+    with(|host| host.set_image(name_len));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heather_set_imports(name_len: usize) {
+    with(|host| host.set_imports(name_len));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heather_loads() -> usize {
+    with(Host::loads)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn heather_remove_file() {
     with(Host::remove_file);
 }

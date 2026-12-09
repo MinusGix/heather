@@ -55,6 +55,41 @@ impl Host {
         self.session.set_file(&name, &src);
     }
 
+    /// Input: a module's name (`name_len` bytes) then its semantic image,
+    /// as `heather web-bundle` ships it ([`Session::set_image`]).
+    pub fn set_image(&mut self, name_len: usize) {
+        let first = name_len.min(self.input.len());
+        let name = String::from_utf8_lossy(&self.input[..first]).into_owned();
+        let image = self.input[first..].to_vec();
+        self.session.set_image(&name, image);
+    }
+
+    /// Input: a module's name (`name_len` bytes) then the modules it imports,
+    /// one a line, as the bundle's manifest resolved them
+    /// ([`Session::set_imports`]).
+    pub fn set_imports(&mut self, name_len: usize) {
+        let (name, imports) = self.split(name_len);
+        self.session.set_imports(&name, imports.lines().filter(|m| !m.is_empty()).map(str::to_string).collect());
+    }
+
+    /// Output: how the last check's imports were loaded, in order:
+    /// `[{module, replayed, refused}]` ([`Session::loads`]).
+    pub fn loads(&mut self) -> usize {
+        let loads = self
+            .session
+            .loads()
+            .iter()
+            .map(|load| {
+                Json::Obj(vec![
+                    ("module", Json::str(&load.module)),
+                    ("replayed", Json::Bool(load.replayed)),
+                    ("refused", Json::opt_str(load.refused.as_deref())),
+                ])
+            })
+            .collect();
+        self.answer(Json::Arr(loads))
+    }
+
     /// Input: a module's name.
     pub fn remove_file(&mut self) {
         let (name, _) = self.split(usize::MAX);

@@ -17,11 +17,12 @@
 //! build leaves out, is the thin layer that moves bytes across the wasm
 //! boundary to [`host::Host`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use heather_elab::{ElabError, Elaborator, GoalReport, InfoItem, LintProfile, Span, Warning};
 
 pub mod host;
+mod images;
 pub mod json;
 pub mod world;
 
@@ -41,7 +42,14 @@ pub struct Session {
     files: BTreeMap<String, String>,
     /// The elaborator after a closure's imports, and those imports' names
     /// and sources: reused while they are unchanged.
-    prefix: Option<(Vec<(String, String)>, Elaborator, Vec<Diagnostic>)>,
+    prefix: Option<(Vec<(String, String)>, Elaborator, Vec<Diagnostic>, Vec<ModuleLoad>)>,
+    /// Semantic images of modules, by name ([`Self::set_image`]).
+    images: BTreeMap<String, Vec<u8>>,
+    /// Modules' imports as the CLI's loader resolved them
+    /// ([`Self::set_imports`]), in place of reading them from the source.
+    imports: BTreeMap<String, Vec<String>>,
+    /// How the last prefix built loaded each import ([`Self::loads`]).
+    loads: Vec<ModuleLoad>,
     /// The last buffer checked, with its info tree: what [`Self::goal_at`]
     /// and [`Self::type_at`] read.
     last: Option<Checked>,
@@ -110,6 +118,16 @@ pub struct Diagnostic {
     pub goals: Vec<Goal>,
 }
 
+/// How a check's prefix loaded one import ([`Session::loads`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleLoad {
+    pub module: String,
+    /// Replayed from its image, rather than elaborated from source.
+    pub replayed: bool,
+    /// Why its image was not used, when it had one.
+    pub refused: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub diagnostics: Vec<Diagnostic>,
@@ -144,8 +162,36 @@ impl Session {
         self.files.remove(name);
     }
 
+    /// Offer `bytes`, a semantic image of module `name` as `heather check
+    /// --cache` writes it (shipped by `heather web-bundle`), in place of
+    /// elaborating that module from source when a check imports it. Used
+    /// only when it was built over exactly the modules loaded before it and
+    /// from the source the session holds for `name`, and re-checked in the
+    /// kernel all the same (`images.rs`); otherwise the source is checked.
+    pub fn set_image(&mut self, name: &str, bytes: Vec<u8>) {
+        self.images.insert(name.to_string(), bytes);
+        self.prefix = None;
+    }
+
+    /// The modules `name` imports, as `heather web-bundle`'s manifest lists
+    /// them (the CLI's loader resolved them): used in place of reading them
+    /// from its source, which can only approximate the loader's rules.
+    pub fn set_imports(&mut self, name: &str, imports: Vec<String>) {
+        self.imports.insert(name.to_string(), imports);
+        self.prefix = None;
+    }
+
+    /// How the last prefix built loaded each import, in order: replayed or
+    /// checked from source, and why an image was refused.
+    pub fn loads(&self) -> &[ModuleLoad] {
+        &self.loads
+    }
+
     pub fn clear(&mut self) {
         self.files.clear();
+        self.images.clear();
+        self.imports.clear();
+        self.loads.clear();
         self.prefix = None;
         self.last = None;
     }
@@ -289,18 +335,23 @@ impl Session {
         done: &mut BTreeSet<String>,
         order: &mut Vec<(String, String)>,
     ) -> Result<(), Diagnostic> {
-        for import in heather_syntax::leading_imports(src) {
-            let module = import.module;
+        for (module, span) in self.imports_of(name, src) {
             if done.contains(&module) {
                 continue;
             }
             if stack.contains(&module) {
+                // A written path naming a module this one is imported by is
+                // that module's function or type, not an import (`loader.rs`).
+                let Some(span) = span else { continue };
                 let mut cycle = stack.clone();
                 cycle.push(module);
-                return Err(spanned(name, src, import.module_span, format!("import cycle: {}", cycle.join(" → "))));
+                return Err(spanned(name, src, span, format!("import cycle: {}", cycle.join(" → "))));
             }
             let Some(dep) = self.files.get(&module) else {
-                return Err(spanned(name, src, import.module_span, format!("no module `{module}` in this session")));
+                match span {
+                    Some(span) => return Err(spanned(name, src, span, format!("no module `{module}` in this session"))),
+                    None => continue,
+                }
             };
             stack.push(module.clone());
             self.visit(&module, dep, stack, done, order)?;
@@ -311,13 +362,71 @@ impl Session {
         Ok(())
     }
 
+    /// The modules `name` (source `src`) imports, each with the span of its
+    /// import, or `None` for one it loads without writing an import. From
+    /// [`Self::set_imports`] when given; otherwise by the CLI loader's rules
+    /// (`crates/cli/src/loader.rs`): the leading imports, then each module
+    /// of the session a qualified path names (visible qualified only,
+    /// docs/language/modules-design.md §3.8), and the common prelude ahead
+    /// of all, for a module outside its closure.
+    fn imports_of(&self, name: &str, src: &str) -> Vec<(String, Option<Span>)> {
+        if let Some(imports) = self.imports.get(name) {
+            return imports.iter().map(|m| (m.clone(), None)).collect();
+        }
+        let mut imports: Vec<(String, Option<Span>)> = heather_syntax::leading_imports(src)
+            .into_iter()
+            .filter(|i| i.module != heather_elab::PRELUDE_MODULE)
+            .map(|i| (i.module, Some(i.module_span)))
+            .collect();
+        for written in heather_syntax::written_paths(src) {
+            if written != name
+                && written != heather_elab::PRELUDE_MODULE
+                && self.files.contains_key(&written)
+                && !imports.iter().any(|(m, _)| *m == written)
+            {
+                imports.push((written, None));
+            }
+        }
+        let common = heather_elab::COMMON_MODULE;
+        if name != common
+            && self.files.contains_key(common)
+            && !imports.iter().any(|(m, _)| m == common)
+            && !self.common_closure().contains(name)
+        {
+            imports.insert(0, (common.to_string(), None));
+        }
+        imports
+    }
+
+    /// The common prelude's closure, by name: the modules that do not
+    /// import it implicitly.
+    fn common_closure(&self) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![heather_elab::COMMON_MODULE.to_string()];
+        while let Some(module) = todo.pop() {
+            if !seen.insert(module.clone()) {
+                continue;
+            }
+            let Some(src) = self.files.get(&module) else { continue };
+            match self.imports.get(&module) {
+                Some(imports) => todo.extend(imports.iter().cloned()),
+                None => {
+                    todo.extend(heather_syntax::leading_imports(src).into_iter().map(|i| i.module));
+                    todo.extend(heather_syntax::written_paths(src).into_iter().filter(|m| self.files.contains_key(m)));
+                }
+            }
+        }
+        seen
+    }
+
     /// An elaborator that has checked the prelude and `imports`, from the
     /// cache when the imports are the ones it holds, and the diagnostics
     /// those imports raised.
     fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<(Elaborator, Vec<Diagnostic>), Diagnostic> {
-        if let Some((key, elab, diagnostics)) = &self.prefix
+        if let Some((key, elab, diagnostics, loads)) = &self.prefix
             && key.as_slice() == imports
         {
+            self.loads = loads.clone();
             let mut elab = elab.clone();
             elab.set_interrupt(self.interrupt.clone());
             return Ok((elab, diagnostics.clone()));
@@ -328,9 +437,28 @@ impl Session {
         elab.set_kernel_workers(1);
         elab.set_interrupt(self.interrupt.clone());
         let mut diagnostics = Vec::new();
+        let prelude = elab.psi().bindings.len();
+        let mut placed = HashMap::new();
+        self.loads.clear();
         for (name, src) in imports {
+            let start = elab.psi().bindings.len();
+            let mut refused = None;
+            if let Some(bytes) = self.images.get(name) {
+                match images::replay(&mut elab, name, src, bytes, prelude, &placed) {
+                    Ok(interface) => {
+                        let len = elab.psi().bindings.len() - start;
+                        placed.insert(name.clone(), images::Placed { start, len, interface: Some(interface) });
+                        self.loads.push(ModuleLoad { module: name.clone(), replayed: true, refused: None });
+                        continue;
+                    }
+                    Err(why) => refused = Some(why),
+                }
+            }
+            self.loads.push(ModuleLoad { module: name.clone(), replayed: false, refused });
             elab.set_lint_profile(LintProfile::Default);
             let errors = elab.check_module_source(name, src);
+            let len = elab.psi().bindings.len() - start;
+            placed.insert(name.clone(), images::Placed { start, len, interface: None });
             // An import's warnings are its own author's business.
             let _ = elab.take_warnings();
             if elab.interrupted() {
@@ -341,7 +469,7 @@ impl Session {
         }
         let mut kept = elab.clone();
         kept.set_interrupt(None);
-        self.prefix = Some((imports.to_vec(), kept, diagnostics.clone()));
+        self.prefix = Some((imports.to_vec(), kept, diagnostics.clone(), self.loads.clone()));
         Ok((elab, diagnostics))
     }
 }

@@ -17,7 +17,9 @@ license.workspace = true
 name = "heather_web"
 
 [dependencies]
+heather-cache = { path = "../cache" }
 heather-elab-lib = { path = "../elab-lib" }
+heather-kernel-lib = { path = "../kernel-lib" }
 heather-syntax = { path = "../syntax" }
 
 # `deny` where the workspace says `forbid`, for one reason: a WebAssembly
