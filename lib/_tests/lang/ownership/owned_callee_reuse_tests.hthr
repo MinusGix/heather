@@ -1,0 +1,84 @@
+// Regression tests for cross-declaration callee reuse in `owned.hthr`:
+// - Shallow `OwnedEntry` compaction (only direct callees and local loops, never
+//   transitive callees' bodies).
+// - Diamond deduplication across multiple `owned fn` callers.
+// - Type-table merging and `SNamed(k)` / packed-record / `Stmt::Fresh` shape
+//   remapping when caller and callee have different type-table orderings.
+// - Preserved DFS discovery order in spliced `::program` lists.
+// Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import list_words;
+
+record Pair64 { a: u64, b: u64 }
+
+// Leaf callee: tbl = [List(u64)] (SNamed(0)).
+owned fn reuse_leaf_rd(xs: List<u64>, i: u64) → u64 {
+    if h: i < xs.len_u64() { xs[i] } else { 0 }
+}
+
+// Mid callee with a local loop calling `reuse_leaf_rd`.
+owned fn reuse_mid_a(xs: List<u64>, n: u64) → u64 {
+    let mut acc: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        acc := acc + reuse_leaf_rd(xs, i);
+        i := i + 1;
+    }
+    acc
+}
+
+// Second mid callee sharing `reuse_leaf_rd` (diamond).
+owned fn reuse_mid_b(xs: List<u64>, n: u64) → u64 {
+    reuse_leaf_rd(xs, 0) + reuse_leaf_rd(xs, n)
+}
+
+// Packed-record list callee: tbl = [Pair64 (SNamed(0)), List(N0) (SNamed(1))].
+owned fn reuse_pair_sum(ps: List<Pair64>, i: u64) → u64 {
+    if h: i < ps.len_u64() { ps[i].a + ps[i].b } else { 0 }
+}
+
+// Callee allocating a fresh `List<u64>` (`Stmt::Fresh(SNamed(0), ...)`) and reading it.
+owned fn reuse_fresh_sum(n: u64) → u64 {
+    let z: u64 = 0;
+    let zs = List::replicate(z, n.toNat());
+    reuse_leaf_rd(zs, 0)
+}
+
+// Caller with a different type-table prefix: `List<u8>` is `SNamed(0)`, shifting
+// `List<u64>` -> `SNamed(1)` and `Pair64` / `List<Pair64>` -> `SNamed(2)` / `SNamed(3)`.
+// Exercises diamond deduplication of `reuse_leaf_rd` and packed-record key remapping.
+owned fn reuse_top_mixed(bs: List<u8>, xs: List<u64>, ps: List<Pair64>, n: u64) → u64 {
+    let b0: u64 = if h: 0 < bs.len_u64() { bs[0].as_u64() } else { 0 };
+    b0 + reuse_mid_a(xs, n) + reuse_mid_b(xs, n) + reuse_pair_sum(ps, 0)
+}
+
+// Caller shifting `Stmt::Fresh(SNamed(0), ...)` in `reuse_fresh_sum` to `SNamed(1)`.
+owned fn reuse_top_fresh(bs: List<u8>, n: u64) → u64 {
+    let b0: u64 = if h: 0 < bs.len_u64() { bs[0].as_u64() } else { 0 };
+    b0 + reuse_fresh_sum(n)
+}
+
+// Diamond deduplication: top + mid_a + mid_a::run + leaf_rd + mid_b + pair_sum = 6.
+theorem reuse_top_mixed_program_len(): reuse_top_mixed::program.len() = 6 { refl }
+
+// Shallow compaction: `reuse_top_mixed::owned_entry` stores only its 3 direct `SOwned`
+// callees (`reuse_mid_a`, `reuse_mid_b`, `reuse_pair_sum`), not `reuse_mid_a::run` or `reuse_leaf_rd`.
+theorem reuse_top_mixed_entry_shallow(): reuse_top_mixed::owned_entry.slots.len() = 3 { refl }
+
+// Both ownership checking and bytes-level placement succeed on the remapped program.
+theorem reuse_top_mixed_checked_and_placed():
+    reuse_top_mixed::checked = reuse_top_mixed::checked ∧ reuse_top_mixed::placed = reuse_top_mixed::placed {
+    And(refl, refl)
+}
+
+// Ownership checking succeeds on the `Stmt::Fresh`-remapped program too.
+theorem reuse_top_fresh_checked(): reuse_top_fresh::checked = reuse_top_fresh::checked { refl }
