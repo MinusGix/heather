@@ -26,6 +26,7 @@ use heather_elab::{Elaborator, function_ir_source};
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::Rc as KRc;
+use heather_kernel::subst::{global_positions_tm, global_positions_ty};
 use heather_kernel::term::{
     CtxBase, GlobalBinding, GlobalCtx, GlobalVar, LocalSubst, SubstTail, Term, Type,
     vec_items_chain, vec_items_live, vec_lit_chain, vec_lit_in_range,
@@ -35,10 +36,11 @@ use heather_kernel::typing::{
 };
 
 use crate::loader;
+use crate::semantic::SemanticSession;
 
 pub const DEFAULT_K0_FUEL: u64 = 10_000_000;
 
-const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...";
+const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--max-level <n>] [--allow-refused] <path>...";
 
 const DEFAULT_LIB: &str = loader::STDLIB_DIR;
 const DEFAULT_LIB_ROOT: &str = "lib";
@@ -71,6 +73,7 @@ pub struct ExportOpts {
     pub check: bool,
     pub strict: bool,
     pub fuel: u64,
+    pub max_level: Option<u64>,
     pub allow_refused: bool,
     pub paths: Vec<String>,
 }
@@ -95,6 +98,7 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
         check: false,
         strict: false,
         fuel: DEFAULT_K0_FUEL,
+        max_level: None,
         allow_refused: false,
         paths: Vec::new(),
     };
@@ -174,6 +178,18 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
                 .map_err(|_| format!("`--fuel` needs a non-negative integer, got `{spec}`"))?;
             continue;
         }
+        if let Some(rest) = a.strip_prefix("--max-level") {
+            let spec = match rest.strip_prefix('=') {
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ if rest.is_empty() => it.next().ok_or("`--max-level` needs an integer")?.clone(),
+                _ => return Err(format!("unknown option `{a}`")),
+            };
+            opts.max_level = Some(
+                spec.parse::<u64>()
+                    .map_err(|_| format!("`--max-level` needs a non-negative integer, got `{spec}`"))?,
+            );
+            continue;
+        }
         if a == "--bin" {
             opts.binary = true;
             continue;
@@ -245,13 +261,15 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
-    let modules = match loader::load_many(&root_refs, &search) {
-        Ok(m) => m,
+    let graph = match loader::load_graph(&root_refs, &search) {
+        Ok(g) => g,
         Err(e) => {
             eprintln!("error: {}", e.msg);
             return ExitCode::from(2);
         }
     };
+    let modules = graph.modules;
+    let raw_imports = graph.raw_imports;
 
     // Elaborate the closure (retaining theorem proofs only when exporting `.k0`).
     let only_emit_elf =
@@ -282,14 +300,57 @@ pub fn run(args: &[String]) -> ExitCode {
         c
     });
 
-    for m in &modules {
-        if let Err(err) = elab.elab_module_source(&m.name, &m.src) {
-            let shown = m.path.display().to_string();
-            eprint!("{}", err.render_snippet(&m.src, &shown));
-            eprintln!();
-            return ExitCode::from(1);
+    if opts.cache {
+        let image_dir = if only_emit_elf {
+            opts.cache_dir.clone()
+        } else {
+            opts.cache_dir.join("k0-export-images")
+        };
+        let mut session = SemanticSession::new(Some(image_dir));
+        let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+        let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
+        let imports: Vec<Vec<String>> = modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut imps: Vec<String> = raw_imports[i]
+                    .iter()
+                    .filter(|d| modules[i..].iter().all(|later| later.name != **d))
+                    .cloned()
+                    .collect();
+                let common = heather_elab::COMMON_MODULE;
+                if common_at.is_some_and(|c| c < i)
+                    && m.name != common
+                    && !imps.iter().any(|d| d == common)
+                {
+                    imps.push(common.to_string());
+                }
+                imps
+            })
+            .collect();
+        session.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
+        for (i, m) in modules.iter().enumerate() {
+            let profile = m.lint_profile_with(stdlib_dir.as_deref());
+            let outcome = session.check_with_imports(&mut elab, m, profile, Some(&imports[i]));
+            if !outcome.errors.is_empty() {
+                let shown = m.path.display().to_string();
+                for err in &outcome.errors {
+                    eprint!("{}", err.render_snippet(&m.src, &shown));
+                    eprintln!();
+                }
+                return ExitCode::from(1);
+            }
         }
-        let _ = elab.take_warnings();
+    } else {
+        for m in &modules {
+            if let Err(err) = elab.elab_module_source(&m.name, &m.src) {
+                let shown = m.path.display().to_string();
+                eprint!("{}", err.render_snippet(&m.src, &shown));
+                eprintln!();
+                return ExitCode::from(1);
+            }
+            let _ = elab.take_warnings();
+        }
     }
     elab.set_gate(Arc::new(heather_elab::gate::NoGate));
     if let Some(c) = &cache
@@ -313,8 +374,12 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
 
-    // Translate elaborated Ψ into K0 declarations.
-    let bridged = translate_psi(&elab);
+    // Translate elaborated Ψ into K0 declarations (cone-scoped when `--root` is given).
+    let bridged = if opts.roots.is_empty() {
+        translate_psi(&elab)
+    } else {
+        translate_psi_roots(&elab, &opts.roots)
+    };
     let refused_count = bridged.refused.len();
 
     let to_export = match select_decls(bridged, &opts.roots, opts.allow_refused) {
@@ -370,7 +435,7 @@ pub fn run(args: &[String]) -> ExitCode {
             CheckConfig {
                 fuel_per_decl: opts.fuel,
                 allow_axioms: false,
-                max_level: None,
+                max_level: opts.max_level,
             },
         );
         let axioms = report
@@ -857,6 +922,73 @@ impl<'a> Bridge<'a> {
 /// Translate every declaration in `e`'s elaborated global context `Ψ` that
 /// falls within `K0`'s layer-free fragment.
 pub fn translate_psi(e: &Elaborator) -> BridgeResult {
+    translate_psi_filtered(e, None)
+}
+
+/// Cone-scoped variant of [`translate_psi`]: computes the backward-reachable
+/// dependency cone of `roots` in `Ψ` first and only spells/translates those
+/// bindings, skipping unreachable declarations and leaving their lazy
+/// `export_proofs` unopened.
+pub fn translate_psi_roots(e: &Elaborator, roots: &[String]) -> BridgeResult {
+    if roots.is_empty() {
+        return translate_psi_filtered(e, None);
+    }
+    let psi: &GlobalCtx = e.psi();
+    let total = psi.bindings.len();
+    let mut name_to_abs: HashMap<String, usize> = HashMap::with_capacity(total);
+    for abs in 0..total {
+        let name = e
+            .global_key_at(abs)
+            .map(str::to_string)
+            .or_else(|| e.generated_key_at(abs))
+            .unwrap_or_else(|| format!("g{abs}"));
+        name_to_abs.entry(name).or_insert(abs);
+    }
+    let mut reachable = vec![false; total];
+    let mut work: Vec<usize> = Vec::new();
+    for root in roots {
+        if let Some(&abs) = name_to_abs.get(root)
+            && !reachable[abs]
+        {
+            reachable[abs] = true;
+            work.push(abs);
+        }
+    }
+    while let Some(abs) = work.pop() {
+        let GlobalBinding::Tm { ctx, ty, body, .. } = &psi.bindings[abs] else {
+            continue;
+        };
+        for entry in &ctx.entries {
+            for dep in global_positions_ty(&entry.ty, abs) {
+                if dep < abs && !reachable[dep] {
+                    reachable[dep] = true;
+                    work.push(dep);
+                }
+            }
+        }
+        for dep in global_positions_ty(ty, abs) {
+            if dep < abs && !reachable[dep] {
+                reachable[dep] = true;
+                work.push(dep);
+            }
+        }
+        let proof = body
+            .as_ref()
+            .or_else(|| psi.sealed_proof(abs))
+            .or_else(|| e.export_proof(abs));
+        if let Some(p) = proof {
+            for dep in global_positions_tm(p, abs) {
+                if dep < abs && !reachable[dep] {
+                    reachable[dep] = true;
+                    work.push(dep);
+                }
+            }
+        }
+    }
+    translate_psi_filtered(e, Some(&reachable))
+}
+
+fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResult {
     let psi: &GlobalCtx = e.psi();
     let total = psi.bindings.len();
     let mut remap: Vec<Option<u32>> = vec![None; total];
@@ -864,6 +996,11 @@ pub fn translate_psi(e: &Elaborator) -> BridgeResult {
     let mut refused = Vec::new();
 
     for abs in 0..total {
+        if let Some(mask) = filter
+            && !mask[abs]
+        {
+            continue;
+        }
         let name = e
             .global_key_at(abs)
             .map(str::to_string)

@@ -56,6 +56,10 @@ pub struct ModuleDelta {
     /// image and not of the interface, since a dependent observes a proof
     /// only by opening it, and records that it did.
     pub(crate) sealed: Vec<(usize, Rc<SealedProof>)>,
+    /// Proposition-only theorem proofs retained when `keep_proofs_for_export`
+    /// was enabled during elaboration, indexed by extension index, ascending.
+    /// Always empty for normal `heather check` runs (zero overhead).
+    pub(crate) export_proofs: Vec<(usize, Rc<SealedProof>)>,
     /// The dependency prefix's sealed proofs this module's items opened, by
     /// absolute Ψ index, as they were when they were opened. A replay over a
     /// prefix whose proof at one of these indices differs is not a replay
@@ -163,6 +167,14 @@ impl ModuleDelta {
     /// start, as [`DeltasMut::recheck_extension`] takes them.
     pub(crate) fn sealed_in(&self, range: std::ops::Range<usize>) -> Vec<(usize, Rc<SealedProof>)> {
         self.sealed
+            .iter()
+            .filter(|(i, _)| range.contains(i))
+            .map(|(i, t)| (i - range.start, Rc::clone(t)))
+            .collect()
+    }
+
+    pub(crate) fn export_proofs_in(&self, range: std::ops::Range<usize>) -> Vec<(usize, Rc<SealedProof>)> {
+        self.export_proofs
             .iter()
             .filter(|(i, _)| range.contains(i))
             .map(|(i, t)| (i - range.start, Rc::clone(t)))
@@ -774,6 +786,18 @@ impl Deltas<'_> {
         let extension = self.psi.bindings.iter().skip(base).cloned().collect();
         let warnings = self.pass.warnings.borrow()[journal.base_warnings..].to_vec();
         let sealed = self.psi.sealed.iter().filter(|(i, _)| *i >= base).map(|(i, t)| (i - base, Rc::clone(t))).collect();
+        let export_proofs = self.pass.export_proofs.as_ref().map_or_else(Vec::new, |map| {
+            map.range(base..)
+                .filter_map(|(i, (stmt, proof))| {
+                    match self.psi.bindings.get(*i) {
+                        Some(GlobalBinding::Tm { ty, body: None, .. }) if ty == stmt => {
+                            Some((i - base, Rc::clone(proof)))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect()
+        });
         let mut items = journal.items;
         // A proof checked on the pool belongs to the item that queued it:
         // the last slice that had begun at the Ψ length it was queued at.
@@ -797,6 +821,7 @@ impl Deltas<'_> {
             dependency_psi,
             extension,
             sealed,
+            export_proofs,
             opened_dependencies,
             scope: self.names.scope().clone(),
             events: journal.events,
@@ -1191,7 +1216,15 @@ impl DeltasMut<'_> {
         for event in &events {
             Deltas(self).preflight_module_event(event)?;
         }
+        let slice_base = self.psi.bindings.len();
         extend_sealed(&mut self.psi, bindings, &sealed);
+        if let Some(kept) = &mut self.pass.export_proofs {
+            for (k, proof) in previous.export_proofs_in(slice.psi.clone()) {
+                if let Some(GlobalBinding::Tm { ty, body: None, .. }) = bindings.get(k) {
+                    kept.insert(slice_base + k, (Rc::clone(ty), proof));
+                }
+            }
+        }
         for event in events {
             // Applying an event records it again, so the new delta's journal
             // carries this slice as it would a fresh elaboration's.
@@ -1334,6 +1367,7 @@ impl Elaborator {
             }
         }
 
+        let base = self.psi.bindings.len();
         let mut candidate = self.semantic_image().elaborator();
         candidate.names.enter_scope(delta.scope.clone());
         extend_sealed(&mut candidate.psi, &delta.extension, &delta.sealed);
@@ -1349,6 +1383,13 @@ impl Elaborator {
         }
         candidate.refresh_delta_psi();
         self.committed = candidate.committed;
+        if let Some(kept) = &mut self.pass.export_proofs {
+            for (k, proof) in &delta.export_proofs {
+                if let Some(GlobalBinding::Tm { ty, body: None, .. }) = delta.extension.get(*k) {
+                    kept.insert(base + *k, (Rc::clone(ty), Rc::clone(proof)));
+                }
+            }
+        }
         self.memos.clear_positional();
         Ok(())
     }

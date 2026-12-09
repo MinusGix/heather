@@ -335,43 +335,47 @@ impl ModuleDelta {
             .map(|(i, b)| m.binding(old_base + i, b))
             .collect::<Result<Vec<_>, _>>()?;
         // A sealed proof is its theorem's body, scoped like the binding.
-        let sealed = if let Some(lazy_map) = lazy_sealed {
-            self.sealed
-                .iter()
-                .map(|(i, proof)| {
-                    let i = *i;
-                    let map = std::sync::Arc::clone(&lazy_map);
-                    let p = old_base + i;
-                    let p2 = new_base + i;
-                    let derived = SealedProof::derived(Rc::clone(proof), move |term| {
-                        let abs = |a: usize| if a >= old_base { Some(a - old_base + new_base) } else { map(a) };
-                        term.reindex_global(&mut |r| match r {
-                            GlobalRef::Var(idx) => {
-                                let a = p.checked_sub(1)?.checked_sub(idx as usize)?;
-                                let a2 = abs(a)?;
-                                u32::try_from(p2.checked_sub(1)?.checked_sub(a2)?).ok().map(GlobalRef::Var)
-                            }
-                            GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(abs(a as usize)?).ok()?)),
-                        })
-                        .expect("total lazy_sealed map covers every dependency position")
-                    });
-                    Ok((i, Rc::new(derived)))
-                })
-                .collect::<Result<Vec<_>, RelocationRefusal>>()?
-        } else {
-            self.sealed
-                .iter()
-                .map(|(i, proof)| {
-                    let moved_tm = m.tm_rc(old_base + i, proof.term())?;
-                    let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                        Rc::clone(proof)
-                    } else {
-                        Rc::new(SealedProof::new(moved_tm))
-                    };
-                    Ok((*i, moved_proof))
-                })
-                .collect::<Result<Vec<_>, RelocationRefusal>>()?
+        let mut relocate_proofs = |proofs: &[(usize, Rc<SealedProof>)]| -> Result<Vec<(usize, Rc<SealedProof>)>, RelocationRefusal> {
+            if let Some(lazy_map) = &lazy_sealed {
+                proofs
+                    .iter()
+                    .map(|(i, proof)| {
+                        let i = *i;
+                        let map = std::sync::Arc::clone(lazy_map);
+                        let p = old_base + i;
+                        let p2 = new_base + i;
+                        let derived = SealedProof::derived(Rc::clone(proof), move |term| {
+                            let abs = |a: usize| if a >= old_base { Some(a - old_base + new_base) } else { map(a) };
+                            term.reindex_global(&mut |r| match r {
+                                GlobalRef::Var(idx) => {
+                                    let a = p.checked_sub(1)?.checked_sub(idx as usize)?;
+                                    let a2 = abs(a)?;
+                                    u32::try_from(p2.checked_sub(1)?.checked_sub(a2)?).ok().map(GlobalRef::Var)
+                                }
+                                GlobalRef::Const(a) => Some(GlobalRef::Const(u32::try_from(abs(a as usize)?).ok()?)),
+                            })
+                            .expect("total lazy_sealed map covers every dependency position")
+                        });
+                        Ok((i, Rc::new(derived)))
+                    })
+                    .collect()
+            } else {
+                proofs
+                    .iter()
+                    .map(|(i, proof)| {
+                        let moved_tm = m.tm_rc(old_base + i, proof.term())?;
+                        let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
+                            Rc::clone(proof)
+                        } else {
+                            Rc::new(SealedProof::new(moved_tm))
+                        };
+                        Ok((*i, moved_proof))
+                    })
+                    .collect()
+            }
         };
+        let sealed = relocate_proofs(&self.sealed)?;
+        let export_proofs = relocate_proofs(&self.export_proofs)?;
         // A dependency's proof as it was opened, scoped at its theorem's
         // position like any sealed proof; the replay compares it, byte for
         // byte, with the proof now at the moved position.
@@ -409,6 +413,7 @@ impl ModuleDelta {
             dependency_psi: to.dependency_psi,
             extension,
             sealed,
+            export_proofs,
             opened_dependencies,
             scope: self.scope.clone(),
             events,

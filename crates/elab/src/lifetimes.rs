@@ -131,7 +131,7 @@ pub(crate) struct ModulePass {
     /// only reads it (`issues/export-keeps-proofs.md`). Each entry carries
     /// its statement, so an entry left behind by a rolled-back declaration
     /// never answers for the binding that later reuses its index.
-    pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<Term>)>>,
+    pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<heather_kernel::term::SealedProof>)>>,
 }
 
 impl ModulePass {

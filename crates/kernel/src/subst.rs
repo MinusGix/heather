@@ -3445,6 +3445,23 @@ pub fn global_positions_tm(t: &Term, scope: usize) -> Vec<usize> {
     out
 }
 
+/// Sorted, deduplicated absolute Ψ positions referenced free by `t` in a global
+/// context of length `scope`.
+pub fn global_positions_ty(t: &Type, scope: usize) -> Vec<usize> {
+    let mut m = GlobalPositions {
+        scope,
+        found: crate::value::PtrMap::default(),
+        visited_const: crate::value::PtrMap::default(),
+        visited_open: crate::value::PtrMap::default(),
+        changes: Changes::default(),
+    };
+    let _ = map_type_opt(t, &mut m, Depths::default());
+    debug_assert_eq!(m.changes, Changes::default());
+    let mut out: Vec<usize> = m.found.into_keys().collect();
+    out.sort_unstable();
+    out
+}
+
 /// Number of innermost local binders unused by `t` (`u32::MAX` if locally
 /// closed; `0` if `Var(0)` or a weakening tail occurs).
 pub fn unused_innermost_ty(t: &Type) -> u32 {

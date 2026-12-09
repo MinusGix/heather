@@ -1651,13 +1651,13 @@ impl DeclarationsMut<'_> {
             if let (Some(kept), Some(proof), GlobalBinding::Tm { ty, .. }) =
                 (&mut self.pass.export_proofs, aux_proof, &lemma)
             {
-                kept.insert(aux_abs, (Rc::clone(ty), proof));
+                kept.insert(aux_abs, (Rc::clone(ty), Rc::new(heather_kernel::term::SealedProof::new(proof))));
             }
             self.psi.commit(lemma);
         }
         let abs = self.psi.bindings.len() as u32;
         if let (Some(kept), Some(proof), GlobalBinding::Tm { ty, .. }) = (&mut self.pass.export_proofs, export_proof, &binding) {
-            kept.insert(abs as usize, (Rc::clone(ty), proof));
+            kept.insert(abs as usize, (Rc::clone(ty), Rc::new(heather_kernel::term::SealedProof::new(proof))));
         }
         match sealed {
             Some(proof) => self.psi.commit_sealed(binding, proof),

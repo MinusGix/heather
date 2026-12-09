@@ -2431,12 +2431,17 @@ impl Elaborator {
         self.pass.export_proofs.get_or_insert_with(Default::default);
     }
 
+    /// Whether [`Self::keep_proofs_for_export`] is currently active.
+    pub fn keeping_proofs_for_export(&self) -> bool {
+        self.pass.export_proofs.is_some()
+    }
+
     /// The proof of the theorem at absolute Ψ index `abs`, if
     /// [`Self::keep_proofs_for_export`] was on when it committed.
     pub fn export_proof(&self, abs: usize) -> Option<&Rc<Term>> {
         let (stmt, proof) = self.pass.export_proofs.as_ref()?.get(&abs)?;
         match self.psi.bindings.get(abs)? {
-            GlobalBinding::Tm { ty, body: None, .. } if ty == stmt => Some(proof),
+            GlobalBinding::Tm { ty, body: None, .. } if ty == stmt => Some(proof.term()),
             _ => None,
         }
     }
