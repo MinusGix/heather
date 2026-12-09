@@ -788,8 +788,16 @@ impl Reads<'_, '_> {
 pub(crate) fn run_prims(elaborator: &Elaborator) -> heather_run::Prims {
     use heather_run::Prim;
     let named = [("Nat::add", Prim::Add), ("Nat::sub", Prim::Sub), ("Nat::mul", Prim::Mul), ("Nat::half", Prim::Half), ("Nat::twice", Prim::Twice), ("Nat::low_bit", Prim::LowBit),
-        ("Nat::div", Prim::Div), ("Nat::mod", Prim::Mod), ("Nat::same", Prim::Equal), ("Nat::leb", Prim::LessOrEqual), ("BitVec::odd_bit", Prim::Odd)];
-    named.iter().filter_map(|(name, prim)| Some((elaborator.global_abs(name).or_else(|| elaborator.global_abs(&format!("nat::{name}")).or_else(|| elaborator.global_abs(&format!("bitvec::{name}"))))?, *prim))).collect()
+        ("Nat::div", Prim::Div), ("Nat::mod", Prim::Mod), ("Nat::same", Prim::Equal), ("Nat::leb", Prim::LessOrEqual), ("BitVec::odd_bit", Prim::Odd), ("Int::subNatNat", Prim::SubNatNat)];
+    named.iter().filter_map(|(name, prim)| {
+        Some((
+            elaborator.global_abs(name)
+                .or_else(|| elaborator.global_abs(&format!("nat::{name}")))
+                .or_else(|| elaborator.global_abs(&format!("int::{name}")))
+                .or_else(|| elaborator.global_abs(&format!("bitvec::{name}")))?,
+            *prim,
+        ))
+    }).collect()
 }
 
 /// A read's step bound on the untrusted machine: its steps are a small

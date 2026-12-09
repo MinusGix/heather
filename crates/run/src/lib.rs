@@ -118,6 +118,8 @@ pub enum Prim {
     Less,
     /// Two-valued, of one number: whether it is odd.
     Odd,
+    /// `Int::subNatNat(a, b)`: `OfNat(a - b)` if `a >= b`, else `NegSucc(b - a - 1)`.
+    SubNatNat,
 }
 
 impl Prim {
@@ -144,7 +146,7 @@ impl Prim {
             Prim::Mod => Some(a.checked_rem(b).unwrap_or(a)),
             Prim::Min => Some(a.min(b)),
             Prim::Max => Some(a.max(b)),
-            Prim::Equal | Prim::LessOrEqual | Prim::Less | Prim::Odd => None,
+            Prim::Equal | Prim::LessOrEqual | Prim::Less | Prim::Odd | Prim::SubNatNat => None,
         }
     }
 
@@ -1698,6 +1700,19 @@ impl Machine {
         res
     }
 
+    fn encode_int_val(&self, mode: u64, nonneg: bool, n: u128) -> Val {
+        let n_node = self.done_nat(n);
+        let payload = match mode {
+            0 => n_node,
+            1 => self.alloc_thunk(State::Done(Val::Pair(n_node, UNIT_NODE))),
+            _ => {
+                let inner = self.alloc_thunk(State::Done(Val::Pair(n_node, UNIT_NODE)));
+                self.alloc_thunk(State::Done(Val::Pair(UNIT_NODE, inner)))
+            }
+        };
+        if nonneg { Val::Inl(payload) } else { Val::Inr(payload) }
+    }
+
     fn trusted_inner(&self, prim: Prim, at: usize) -> Res<bool> {
         // While it is being compared, the definition runs as written.
         self.checked.borrow_mut().insert(at, None);
@@ -1721,6 +1736,27 @@ impl Machine {
                 }
                 _ => None,
             }
+        } else if matches!(prim, Prim::SubNatNat) {
+            let mut matched = None;
+            for mode in 0u64..3 {
+                let mut agrees = true;
+                for &(a, b) in &SAMPLES {
+                    let want = if a >= b {
+                        self.encode_int_val(mode, true, a - b)
+                    } else {
+                        self.encode_int_val(mode, false, b - a - 1)
+                    };
+                    if !matches!(run(a, b), Ok(got) if self.alike(got, want, &mut 64)?) {
+                        agrees = false;
+                        break;
+                    }
+                }
+                if agrees {
+                    matched = Some((Val::Nat(mode), Val::Unit));
+                    break;
+                }
+            }
+            matched
         } else {
             let agrees = SAMPLES.iter().all(|&(a, b)| {
                 matches!(run(a, b), Ok(v) if self.val_nat(v).is_some_and(|got| prim.number(a, b) == Some(got)))
@@ -1737,6 +1773,20 @@ impl Machine {
             let checked = self.checked.borrow();
             let Some(Some((yes, no))) = checked.get(&at) else { return stuck("a named definition that was not compared") };
             return Ok(if prim.holds(a, b) { *yes } else { *no });
+        }
+        if matches!(prim, Prim::SubNatNat) {
+            let mode = {
+                let checked = self.checked.borrow();
+                let Some(Some((Val::Nat(mode), _))) = checked.get(&at) else {
+                    return stuck("a named definition that was not compared");
+                };
+                *mode
+            };
+            return Ok(if a >= b {
+                self.encode_int_val(mode, true, a - b)
+            } else {
+                self.encode_int_val(mode, false, b - a - 1)
+            });
         }
         match prim.number(a, b) {
             Some(n) => Ok(self.nat_val(n)),
@@ -1780,11 +1830,25 @@ impl Machine {
         self.wrap_handle(self.done_nat_u64(n))
     }
 
+    /// A number up to 128 bits as a value.
+    pub fn number_u128(&self, n: u128) -> Thunk {
+        self.wrap_handle(self.done_nat(n))
+    }
+
     /// A number, where it fits a word.
     pub fn nat(&self, thunk: &Thunk) -> Res<u64> {
         let v = self.force_node(self.unwrap_handle(*thunk))?;
         match self.val_nat(v) {
             Some(n) => u64::try_from(n).or_else(|_| stuck("a numeral past 64 bits")),
+            None => stuck("a Nat that is not a numeral"),
+        }
+    }
+
+    /// A number, where it fits in 128 bits.
+    pub fn nat_u128(&self, thunk: &Thunk) -> Res<u128> {
+        let v = self.force_node(self.unwrap_handle(*thunk))?;
+        match self.val_nat(v) {
+            Some(n) => Ok(n),
             None => stuck("a Nat that is not a numeral"),
         }
     }

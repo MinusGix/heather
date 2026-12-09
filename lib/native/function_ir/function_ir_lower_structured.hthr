@@ -928,11 +928,14 @@ fn Node::choose_clear_of(self node: Node, file: File, live, later: Nat → Bool,
     registers, pool: List<Gpr>, crossed, keeps: Nat → Bool, kept, writes: List<Gpr>) → Gpr
 {
     let chosen = node.choose_keeping(file, live, later, entries, registers, pool, crossed, keeps, kept ++ writes);
-    match chosen.listed(writes) {
-        False => chosen,
-        True => {
-            let other = node.fresh(file, live, later, crossed, keeps, pool, kept ++ writes);
-            match other.listed(writes) { True => chosen, False => other }
+    match target_of(node.output_id(), entries, registers) {
+        Some(_) => chosen,
+        None => match chosen.listed(writes) {
+            False => chosen,
+            True => {
+                let other = node.fresh(file, live, later, crossed, keeps, pool, kept ++ writes);
+                match other.listed(writes) { True => chosen, False => other }
+            },
         },
     }
 }
@@ -970,26 +973,52 @@ fn plan_block(nodes: List<Node>, file: File, live: Reads(), entries: List<Port>,
 // where nothing live is there and the output is not read after a later
 // call (`crossed`); else a callee-saved register of `pool`, which costs
 // the function a save; else RAX.
+fn outputs_read(outputs: List<Port>, after: Reads()) → List<Port> {
+    match outputs {
+        Nil => [],
+        Cons(port, rest) => match reads_has(after, port.id) {
+            True => Cons(port, outputs_read(rest, after)),
+            False => outputs_read(rest, after),
+        },
+    }
+}
+
 fn pick_targets(entries: List<Port>, file: File, live: Nat → Bool, wanted: List<Port>, registers, pool, kept: List<Gpr>,
-    crossed, keeps: Nat → Bool) → List<Gpr> {
+    crossed, keeps: Nat → Bool, apart: Bool) → List<Gpr> {
     match entries {
         Nil => [],
         Cons(port, rest) => {
-            let unsaved_first: Gpr = match file.first_spare(live, pool_unsaved(pool), kept) {
-                Some(free) => free,
-                None => match slot_free(file.at(Rax), live) && !crossed(port.id) {
-                    True => Rax,
-                    False => match file.first_spare(live, pool_saved(pool), kept) { None => Rax, Some(free) => free },
+            let unsaved_first: Gpr = match kept {
+                Nil => match file.first_free(live, pool_unsaved(pool)) {
+                    Some(free) => free,
+                    None => match slot_free(file.at(Rax), live) && !crossed(port.id) {
+                        True => Rax,
+                        False => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(free) => free },
+                    },
                 },
+                Cons(_, _) => match file.first_unkept(live, pool_unsaved(pool), kept) {
+                    Some(free) => free,
+                    None => match slot_free(file.at(Rax), live) && !crossed(port.id) && !Rax.listed(kept) {
+                        True => Rax,
+                        False => match file.first_unkept(live, pool_saved(pool), kept) {
+                            Some(free) => free,
+                            None => match file.first_free(live, pool_unsaved(pool)) {
+                                Some(free) => free,
+                                None => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(free) => free },
+                            },
+                        },
+                    },
+                },
+            };
+            let fallback: Gpr = match keeps(port.id) {
+                False => unsaved_first,
+                True => match file.first_unkept(live, pool_saved(pool), kept) { None => unsaved_first, Some(free) => free },
             };
             let register: Gpr = match target_of(port.id, wanted, registers) {
-                Some(target) => target,
-                None => match keeps(port.id) {
-                    False => unsaved_first,
-                    True => match file.first_spare(live, pool_saved(pool), kept) { None => unsaved_first, Some(free) => free },
-                },
+                Some(target) => match !apart || slot_free(file.at(target), live) { True => target, False => fallback },
+                None => fallback,
             };
-            Cons(register, pick_targets(rest, file.write(register, Some(Held(port.id, Word))), live, wanted, registers, pool, kept, crossed, keeps))
+            Cons(register, pick_targets(rest, file.write(register, Some(Held(port.id, Word))), live, wanted, registers, pool, kept, crossed, keeps, apart))
         },
     }
 }
@@ -1068,6 +1097,42 @@ fn File::until_places(self file: File, inputs: List<Nat>, pool: List<Gpr>, calls
         True => shared(file.loop_state(inputs, inputs, pool_saved(pool) ++ pool_unsaved(pool), pool_saved(pool), []), λ (kept: List<Gpr>) =>
             match apart_of_rax(kept) { True => kept, False => plain }),
     })
+}
+
+fn pool_without(pool, bad: List<Gpr>) → List<Gpr> {
+    match pool {
+        Nil => [],
+        Cons(register, rest) => match register.listed(bad) {
+            True => pool_without(rest, bad),
+            False => Cons(register, pool_without(rest, bad)),
+        },
+    }
+}
+
+fn File::loop_places_clear(self file: File, inputs, live: List<Nat>, pool, writes: List<Gpr>, calls: Bool) → List<Gpr> {
+    match writes {
+        Nil => file.loop_places(inputs, live, pool, calls),
+        Cons(_, _) => {
+            let safe = pool_without(pool, writes);
+            let ordered = match calls { True => pool_saved(safe) ++ pool_unsaved(safe), False => safe };
+            let stay = match calls { True => pool_saved(safe), False => safe };
+            shared(file.loop_choice(inputs, live, ordered, stay), λ (kept: List<Gpr>) =>
+                match apart_of_rax(kept) { True => kept, False => file.loop_places(inputs, live, pool, calls) })
+        },
+    }
+}
+
+fn File::until_places_clear(self file: File, inputs: List<Nat>, pool, writes: List<Gpr>, calls: Bool) → List<Gpr> {
+    match writes {
+        Nil => file.until_places(inputs, pool, calls),
+        Cons(_, _) => {
+            let safe = pool_without(pool, writes);
+            let ordered = match calls { True => pool_saved(safe) ++ pool_unsaved(safe), False => safe };
+            let stay = match calls { True => pool_saved(safe), False => safe };
+            shared(file.loop_state(inputs, inputs, ordered, stay, []), λ (kept: List<Gpr>) =>
+                match apart_of_rax(kept) { True => kept, False => file.until_places(inputs, pool, calls) })
+        },
+    }
 }
 
 // What a caller saves around a call: the caller-saved registers but RAX,
@@ -1205,13 +1270,15 @@ fn StructuredRegion::plan_in(self region: StructuredRegion, file: File, after: R
         },
         Conditional(_, _, _, outputs, when_true, when_false) =>
             shared(reads_add(reads_add(reads_add(after, port_ids(outputs.entries)), when_false.reads()), when_true.reads()), λ (live: Reads()) => {
-                let arms = λ (mode: Bool) =>
-                    shared(pick_targets(outputs.entries, file, λ (id: Nat) => reads_has(live, id), entries, registers, pool,
-                        kept_clear(mode, registers), λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id)),
+                let arms = λ (mode: Bool) => {
+                    let outs = match mode { False => outputs.entries, True => outputs_read(outputs.entries, after) };
+                    shared(pick_targets(outs, file, λ (id: Nat) => reads_has(live, id), entries, registers, pool,
+                        kept_clear(mode, registers) ++ writes, λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id), mode),
                         λ (targets: List<Gpr>) =>
-                        Planned::met(when_true.plan_in(file, after, outputs.entries ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
-                            when_false.plan_in(file, after, outputs.entries ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
-                            file.known));
+                        Planned::met(when_true.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
+                            when_false.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
+                            file.known))
+                };
                 match apart {
                     True => arms(True),
                     False => shared(arms(False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
@@ -1229,7 +1296,7 @@ fn StructuredRegion::plan_in(self region: StructuredRegion, file: File, after: R
         Loop(inputs, limit, parameters, count, body, exit, next, outputs, exhausted) => {
             let live = Cons(limit, inputs);
             let read = reads_from(Cons(count, compared_exit(folds, exit) ++ next));
-            shared(file.loop_places(inputs, live, pool, sure && body.calls()), λ (chosen: List<Gpr>) =>
+            shared(file.loop_places_clear(inputs, live, pool, body.rows_write(), sure && body.calls()), λ (chosen: List<Gpr>) =>
             shared(chosen.take(inputs.len()), λ (state: List<Gpr>) =>
                 shared(chosen.drop(inputs.len()).head_or(Rax), λ (counter: Gpr) =>
                     shared(chosen.drop(inputs.len() + 1).head_or(Rax), λ (flag: Gpr) => {
@@ -1247,7 +1314,7 @@ fn StructuredRegion::plan_in(self region: StructuredRegion, file: File, after: R
         },
         Until(inputs, parameters, body, exit, next, outputs) => {
             let read = reads_from(compared_exit(folds, exit) ++ next);
-            shared(file.until_places(inputs, pool, sure && body.calls()), λ (state: List<Gpr>) => {
+            shared(file.until_places_clear(inputs, pool, body.rows_write(), sure && body.calls()), λ (state: List<Gpr>) => {
                 let head = match input_file(word_ports(parameters), state) {
                     None => File::empty(),
                     Some(h) => h,

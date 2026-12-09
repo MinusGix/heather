@@ -582,6 +582,17 @@ inductive Req {
     // locals, as `Arith` hands them to `omega`. Refused with `bv_omega`'s
     // own message.
     BvArith(goal: Handle, facts: List<Expr>),
+    // Run the certified native x86-64 CutSat solver (`lib/native/solver/cutsat_native.hthr`,
+    // linked via `heather-linked::cutsat`) on a flat serialized problem buffer.
+    // Returns `CSUnsat(leaf_kind, leaf_a, leaf_b, steps)` or `CSFallback`; the
+    // caller independently verifies every step in the kernel via `cutsat_cert`.
+    CutSatSolve(n_vars: Nat, words: List<Nat>),
+}
+
+// What the native CutSat solver found (`CutSatSolve`).
+inductive CutSatVerdict {
+    CSUnsat(leaf_kind: Nat, leaf_a: Nat, leaf_b: Nat, steps: List<Nat>),
+    CSFallback,
 }
 
 // What the solver found (`Sat`).
@@ -646,6 +657,7 @@ fn Resp(r: Req) → Type {
         Congruence(_, _) => Checked<Handle>,
         Snapshot(_, _, _) => Checked<SnapInfo>,
         BvArith(_, _) => Checked<Handle>,
+        CutSatSolve(_, _) => Checked<CutSatVerdict>,
     }
 }
 
@@ -692,6 +704,8 @@ fn congruence_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask
 fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapInfo>> { ask(Snapshot(roots, depth, budget)) }
 // The goal and its locals as one DAG, at a default budget.
 fn goal_snapshot() → Tac<Checked<SnapInfo>> { ask(Snapshot([], 64, 4096)) }
+// Run the Heather-compiled native x86-64 CutSat solver on a serialized flat buffer.
+fn cutsat_solve_native(n_vars: Nat, words: List<Nat>) → Tac<Checked<CutSatVerdict>> { ask(CutSatSolve(n_vars, words)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -819,6 +833,7 @@ inductive Answer {
     AReturnTuple(c: Checked<List<TupleComponent>>),
     ARedex(c: Checked<RedexInfo>),
     ASnapshot(c: Checked<SnapInfo>),
+    ACutSat(c: Checked<CutSatVerdict>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -875,6 +890,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Congruence(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
         BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        CutSatSolve(_, _) => match a { ACutSat(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1318,6 +1334,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Congruence(_, _) => 48,
             Snapshot(_, _, _) => 49,
             BvArith(_, _) => 50,
+            CutSatSolve(_, _) => 51,
         },
     }
 }
@@ -1997,6 +2014,49 @@ fn host_snap_local(a: Answer, ref: Nat, name: String, ty, node: Nat) → Answer 
 }
 
 fn host_no_snap(why: String) → Answer { ASnapshot(Refused(why)) }
+
+// `CutSatSolve`'s inputs, walked in O(N) via `host_nat_list_*`, and its
+// answer built back to front so each step word is a `Cons`.
+fn host_cutsat_nvars(t: Tac<Expr>) → Nat {
+    match t { Pure(_) => 0, Ask(r, _) => match r { CutSatSolve(n, _) => n, _ => 0 } }
+}
+
+fn host_cutsat_words(t: Tac<Expr>) → List<Nat> {
+    match t { Pure(_) => [], Ask(r, _) => match r { CutSatSolve(_, ws) => ws, _ => [] } }
+}
+
+fn host_nat_list_nil(ws: List<Nat>) → Nat {
+    match ws { Nil => 1, Cons(_, _) => 0 }
+}
+
+fn host_nat_list_head(ws: List<Nat>) → Nat {
+    match ws { Nil => 0, Cons(w, _) => w }
+}
+
+fn host_nat_list_tail(ws: List<Nat>) → List<Nat> {
+    match ws { Nil => [], Cons(_, rest) => rest }
+}
+
+fn host_cutsat_fallback() → Answer { ACutSat(Accepted(CSFallback)) }
+
+fn host_cutsat_unsat(leaf_kind, leaf_a, leaf_b: Nat) → Answer {
+    ACutSat(Accepted(CSUnsat(leaf_kind, leaf_a, leaf_b, [])))
+}
+
+fn host_cutsat_step_cons(a: Answer, w: Nat) → Answer {
+    match a {
+        ACutSat(c) => match c {
+            Accepted(v) => match v {
+                CSUnsat(lk, la, lb, ws) => ACutSat(Accepted(CSUnsat(lk, la, lb, Cons(w, ws)))),
+                CSFallback => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn host_cutsat_refused(why: String) → Answer { ACutSat(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

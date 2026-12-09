@@ -524,15 +524,29 @@ fn term_int_value(elab: &Elaborator, tm: &Term) -> Option<Z> {
 }
 
 /// Syntactic equality for atom interning that ignores `@` vs annotated projection/application variants.
+/// Syntactic equality for atom interning that ignores `@` vs annotated
+/// projection/application/pair/injection variants and proof-irrelevant tags.
 pub(crate) fn terms_same_atom(a: &Term, b: &Term) -> bool {
     if a == b {
         return true;
+    }
+    if matches!((a, b), (Term::SRefl { .. }, Term::SRefl { .. }) | (Term::Triv { .. }, Term::Triv { .. })) {
+        return true;
+    }
+    if let (Term::Succ(pa), Term::Succ(pb)) = (a, b) {
+        return terms_same_atom(pa, pb);
     }
     if let (Some((fa, pa)), Some((fb, pb))) = (crate::spelling::proj_of(a), crate::spelling::proj_of(b)) {
         return fa == fb && terms_same_atom(pa, pb);
     }
     if let (Some((fa, aa)), Some((fb, ab))) = (crate::spelling::app_of(a), crate::spelling::app_of(b)) {
         return terms_same_atom(fa, fb) && terms_same_atom(aa, ab);
+    }
+    if let (Some((la, va)), Some((lb, vb))) = (crate::spelling::inj_of(a), crate::spelling::inj_of(b)) {
+        return la == lb && terms_same_atom(va, vb);
+    }
+    if let (Some((a1, a2)), Some((b1, b2))) = (crate::spelling::pair_of(a), crate::spelling::pair_of(b)) {
+        return terms_same_atom(a1, b1) && terms_same_atom(a2, b2);
     }
     false
 }
@@ -698,12 +712,13 @@ pub(crate) fn negated_domain(elab: &Elaborator, cx: &Cx, ty: &Type) -> Option<Ty
             tm: Rc::clone(domain),
         });
     }
-    let Type::Pi { dom, .. } = ty else {
+    let Type::Pi { dom, cod, .. } = ty else {
         return None;
     };
-    elab.display_type(cx, ty)
-        .ends_with(" -> False")
-        .then(|| (**dom).clone())
+    let cod_is_false = matches!(&**cod, Type::Empty { .. } | Type::SEmpty { .. })
+        || matches!(&**cod, Type::El { tm, .. } if named_args(elab, tm, "logic::False").is_some())
+        || elab.display_type(cx, ty).ends_with(" -> False");
+    cod_is_false.then(|| (**dom).clone())
 }
 
 /// Whether `ty` is a relation this frontend reflects as stated: `<=`, `<`
@@ -2195,11 +2210,21 @@ fn convertible_atom(
     atoms: &AtomTable<ReflectedAtom>,
     carrier: Carrier,
 ) -> Option<AtomId> {
+    fn field_view<'t>(elab: &Elaborator, t: &'t Rc<Term>) -> Option<(Vec<bool>, &'t Rc<Term>)> {
+        if let Some(named) = GeneratedDefs(elab).named_field_read(t) {
+            return Some(named);
+        }
+        let (p, r) = projection_path(t);
+        (!p.is_empty()).then_some((p, r))
+    }
+    let same_head = |a: &Term, b: &Term| match (a, b) {
+        (Term::GlobalTm { var: va, .. }, Term::GlobalTm { var: vb, .. }) => va == vb,
+        _ => a == b,
+    };
+    let tm_field = field_view(elab, tm);
     let (path, receiver) = projection_path(tm);
     let (head, args) = app_spine(receiver);
-    if args.is_empty() {
-        return None;
-    }
+    let tm_is_plain_var = path.is_empty() && args.is_empty() && matches!(head, Term::Var(_));
     // In the gate's world: another module's `interface fn` stays folded at
     // open arguments, so two atoms meet here only if the gate converts them.
     let oracle = crate::interfaces::InterfaceDefs(elab).gate_oracle().bounded(ATOM_COMPUTATION_STEPS);
@@ -2208,19 +2233,45 @@ fn convertible_atom(
         if atom.is_nat != (carrier == Carrier::Nat) || atom.division.is_some() {
             return false;
         }
+        let same_field_read = match (&tm_field, field_view(elab, &atom.term)) {
+            (Some((p1, r1)), Some((p2, r2))) => p1 == &p2 && terms_same_atom(r1, r2),
+            _ => false,
+        };
         let (other_path, other_receiver) = projection_path(&atom.term);
-        if other_path != path {
-            return false;
-        }
         let (other_head, other_args) = app_spine(other_receiver);
-        if *other_head != *head || other_args.len() != args.len() {
+        let other_is_plain_var = other_path.is_empty() && other_args.is_empty() && matches!(other_head, Term::Var(_));
+        // Two distinct local variables are never definitionally equal.
+        if tm_is_plain_var && other_is_plain_var {
             return false;
         }
-        let may_meet = args.iter().zip(&other_args).any(|(a, b)| {
-            a != b && !matches!((&***a, &***b), (Term::Var(_), Term::Var(_)))
-        });
-        if !may_meet {
-            return false;
+        // Only spend conversion steps when:
+        // - both sides read the same field of the same receiver (named `RecProj`
+        //   with differing level/type args or inline `Fst`/`Snd`), or
+        // - both sides are non-empty calls with the same projection path and head, or
+        // - at least one side's receiver is a literal constructor/pair/match
+        //   (e.g. `Span(k, 1).base` vs `k`, or annotated constructor payloads).
+        let is_reducible_non_call = |r: &Term, a: &[&Rc<Term>]| {
+            a.is_empty()
+                && (crate::spelling::inj_of(r).is_some()
+                    || crate::spelling::pair_of(r).is_some()
+                    || matches!(r, Term::Case { .. } | Term::ElimNat { .. }))
+        };
+        if !same_field_read
+            && !is_reducible_non_call(receiver, &args)
+            && !is_reducible_non_call(other_receiver, &other_args)
+        {
+            if args.is_empty() || other_args.is_empty() {
+                return false;
+            }
+            if other_path != path || !same_head(other_head, head) || other_args.len() != args.len() {
+                return false;
+            }
+            let may_meet = args.iter().zip(&other_args).any(|(a, b)| {
+                a != b && !matches!((&***a, &***b), (Term::Var(_), Term::Var(_)))
+            }) || *other_head != *head;
+            if !may_meet {
+                return false;
+            }
         }
         let Some((ty, level)) = carrier_ty
             .get_or_insert_with(|| match carrier {

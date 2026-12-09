@@ -1,0 +1,129 @@
+// Tests for `by cutsat()` (HGrind Phase 1 — reflected CutSat over `Snapshot` + `AtomTable`).
+import logic;
+import bool;
+import nat;
+import int;
+import bitvec;
+import bitvec_nat;
+import tactic;
+import cutsat_cert;
+import cutsat for tactics;
+
+// 1. Basic `Int` inequalities and transitivity
+theorem cutsat_int_trans(x, y, z: Int, h1: x <= y, h2: y + OfNat(1) <= z): x < z {
+    by cutsat()
+}
+
+// 2. `Int` linear system + equality elimination
+theorem cutsat_int_linear_eq(x, y: Int, h1: x + y = OfNat(10), h2: x - y = OfNat(2)):
+    x = OfNat(6) {
+    by cutsat()
+}
+
+// 3. `Int` antisymmetry
+theorem cutsat_int_antisym(x, y: Int, h1: x <= y, h2: y <= x): x = y {
+    by cutsat()
+}
+
+// 4. Parity / GCD contradiction on `CEq` (`2*x + 2*y = 1` -> `False`)
+theorem cutsat_parity_eq(x, y: Int, h: OfNat(2) * x + OfNat(2) * y = OfNat(1)): False {
+    by cutsat()
+}
+
+// 5. Integer GCD tightening (`2*x <= 3` and `3 <= 2*x` -> `False`)
+theorem cutsat_gcd_tighten(x: Int, h1: OfNat(2) * x <= OfNat(3), h2: OfNat(3) <= OfNat(2) * x): False {
+    by cutsat()
+}
+
+// 6. Small-modulus `SDvdCut` (`a ≡ b (mod 8)` with `0 <= a, b < 8` => `a = b`)
+theorem cutsat_modeq_8(a, b: Int,
+    ha0: OfNat(0) <= a, ha8: a < OfNat(8),
+    hb0: OfNat(0) <= b, hb8: b < OfNat(8),
+    hm: Int::ModEq(8, a, b)): a = b {
+    by cutsat()
+}
+
+// 7. 64-bit `U64_MOD = 2^64` wraparound via 1-step `SDvdCut` (ZERO splits on 2^64!)
+theorem cutsat_modeq_u64(a, b, c: Int,
+    ha0: OfNat(0) <= a, hb0: OfNat(0) <= b,
+    hab: a + b < OfNat(18446744073709551616),
+    hc0: OfNat(0) <= c, hc: c < OfNat(18446744073709551616),
+    hm: Int::ModEq(18446744073709551616, a + b, c)): a + b = c {
+    by cutsat()
+}
+
+// 8. `Nat` nonnegativity + linear inequality
+theorem cutsat_nat_nonneg(x, y, z: Nat, h: x + y <= z): x <= z {
+    by cutsat()
+}
+
+// 9. `swiss_table`'s `slot_idx_inj` (`8*g1 + l1 = 8*g2 + l2`, `l1, l2 < 8` => `g1 = g2`)
+theorem cutsat_slot_idx_inj_g(g1, l1, g2, l2: Nat,
+    ll1: l1 < 8, ll2: l2 < 8, eq: 8 * g1 + l1 = 8 * g2 + l2): g1 = g2 {
+    by cutsat()
+}
+
+theorem cutsat_slot_idx_inj_l(g1, l1, g2, l2: Nat,
+    ll1: l1 < 8, ll2: l2 < 8, eq: 8 * g1 + l1 = 8 * g2 + l2): l1 = l2 {
+    by cutsat()
+}
+
+// 10. `Nat::div` and `Nat::mod` automatic Euclidean relation (`q * d + r = x`, `r < d`)
+theorem cutsat_nat_mod_bound(x: Nat): x.mod(8) <= 7 {
+    by cutsat()
+}
+
+theorem cutsat_nat_divmod_reconstruct(x: Nat): x.div(8) * 8 + x.mod(8) = x {
+    by cutsat()
+}
+
+theorem cutsat_nat_div_mono(x, y: Nat, h: x + 8 <= y): x.div(8) + 1 <= y.div(8) {
+    by cutsat()
+}
+
+// 11. Pure integer gray-shadow (`PSplitLe`): satisfiable over ℝ (x=0, y=0.3), UNSAT over ℤ!
+theorem cutsat_gray_shadow(x, y: Int,
+    hx0: OfNat(0) <= x, hx1: x <= OfNat(1),
+    hlo: OfNat(2) * x + OfNat(1) <= OfNat(5) * y,
+    hhi: OfNat(5) * y <= OfNat(2) * x + OfNat(2)): False {
+    by cutsat()
+}
+
+// 12. `BitVec` automatic `toNat < 2^w` bound + `Nat::pow(2, 64)` constant folding
+theorem cutsat_u64_lt_pow(x: BitVec(64)): x.toNat() < Nat::pow(2, 64) {
+    by cutsat()
+}
+
+theorem cutsat_bv_toInt_nonneg_eq(x: BitVec(64),
+    h0: OfNat(0) <= x.toInt(),
+    hhi: x.toInt() < OfNat(Nat::pow(2, 64))): x.toInt() = OfNat(x.toNat()) {
+    let hm = BitVec::toInt_modeq(64, x);
+    by cutsat()
+}
+
+// 13. Larger chains exercising the certified native x86-64 fast-path + Stage-0 control
+theorem cutsat_chain12_native(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11: Int,
+    h0: x0 <= x1, h1: x1 <= x2, h2: x2 <= x3, h3: x3 <= x4,
+    h4: x4 <= x5, h5: x5 <= x6, h6: x6 <= x7, h7: x7 <= x8,
+    h8: x8 <= x9, h9: x9 <= x10, h10: x10 <= x11):
+    x0 <= x11 {
+    by cutsat()
+}
+
+theorem cutsat_nat10_native(n0, n1, n2, n3, n4, n5, n6, n7, n8, n9: Nat,
+    h0: n0 + 1 <= n1, h1: n1 + 1 <= n2, h2: n2 + 1 <= n3, h3: n3 + 1 <= n4,
+    h4: n4 + 1 <= n5, h5: n5 + 1 <= n6, h6: n6 + 1 <= n7, h7: n7 + 1 <= n8,
+    h8: n8 + 1 <= n9):
+    n0 + 9 <= n9 {
+    by cutsat()
+}
+
+theorem cutsat_stage0_control(a, b, c: Int, h1: a <= b, h2: b <= c): a <= c {
+    by cutsat_stage0()
+}
+
+// 14. Refusal control: satisfiable goal reports a concrete counterexample model
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_sat(x, y: Int, h: x <= y): y <= x {
+    by cutsat()
+}

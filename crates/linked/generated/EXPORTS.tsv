@@ -42,3 +42,4 @@ lib/native/native_tool_spans.hthr	copy_span	out: span mut, text: span, count, fr
 lib/native/native_tool_spans.hthr	copy_window	out: span mut, text: span, from, end
 lib/lang/lexer/lexer_span.hthr	scan_token	source: span, at, previous
 lib/lang/lexer/lexer_records.hthr	scan_tokens = List::scan_tokens	out: span mut, source: span, at, previous
+lib/native/solver/cutsat_native.hthr	cutsat_solve = List::cutsat_solve	buf: span mut, n_vars, max_rows, max_rounds

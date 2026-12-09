@@ -278,20 +278,33 @@ impl Rewrites<'_> {
                 }
             }
             Type::Id { level, ty, lhs, rhs } => {
-                for reduct in oracle.unfold(&cx.gamma, lhs, crate::oracle::Unfold::Proposition).take(MAX_STEPS) {
+                let lhs_steps: Vec<Term> = oracle
+                    .unfold(&cx.gamma, lhs, crate::oracle::Unfold::Proposition)
+                    .take(MAX_STEPS)
+                    .collect();
+                let rhs_steps: Vec<Term> = oracle
+                    .unfold(&cx.gamma, rhs, crate::oracle::Unfold::Proposition)
+                    .take(MAX_STEPS)
+                    .collect();
+                let steps = lhs_steps.len().max(rhs_steps.len());
+                for i in 0..steps {
+                    let l = lhs_steps
+                        .get(i)
+                        .or_else(|| lhs_steps.last())
+                        .cloned()
+                        .map(Rc::new)
+                        .unwrap_or_else(|| Rc::clone(lhs));
+                    let r = rhs_steps
+                        .get(i)
+                        .or_else(|| rhs_steps.last())
+                        .cloned()
+                        .map(Rc::new)
+                        .unwrap_or_else(|| Rc::clone(rhs));
                     out.push(Type::Id {
                         level: level.clone(),
                         ty: Rc::clone(ty),
-                        lhs: Rc::new(reduct),
-                        rhs: Rc::clone(rhs),
-                    });
-                }
-                for reduct in oracle.unfold(&cx.gamma, rhs, crate::oracle::Unfold::Proposition).take(MAX_STEPS) {
-                    out.push(Type::Id {
-                        level: level.clone(),
-                        ty: Rc::clone(ty),
-                        lhs: Rc::clone(lhs),
-                        rhs: Rc::new(reduct),
+                        lhs: l,
+                        rhs: r,
                     });
                 }
             }

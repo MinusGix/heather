@@ -65,7 +65,7 @@
 use heather_kernel::rc::Rc;
 
 use heather_kernel::level::Level;
-use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, Numeral, Term, Type};
 use std::cell::{Cell, RefCell};
 use heather_kernel::layer::Layer;
 use heather_kernel::subst::{GlobalEntry, GlobalSubst};
@@ -229,6 +229,56 @@ impl<'a, 'v> Reader<'a, 'v> {
             v = self.force(next)?;
         }
     }
+
+    /// A natural-number value of arbitrary width (`Numeral`).
+    pub(crate) fn nat_numeral(&self, c: &'v TmClo<'v>) -> Result<Numeral, String> {
+        let mut v = self.force(c)?;
+        let mut n = Numeral::ZERO;
+        let mut steps = 0u64;
+        loop {
+            let next = match &*v {
+                Val::Zero => return Ok(n),
+                Val::Succ(p) => {
+                    n = n.succ();
+                    steps += 1;
+                    if steps > 1_000_000 {
+                        return Err("an implausible numeral".into());
+                    }
+                    *p
+                }
+                Val::NatRun { program, tail } => {
+                    n = add_numerals(&n, &program.len());
+                    *tail
+                }
+                other => return Err(format!("a Nat that is not a numeral: {other:?}")),
+            };
+            v = self.force(next)?;
+        }
+    }
+}
+
+fn add_numerals(a: &Numeral, b: &Numeral) -> Numeral {
+    if a.is_zero() {
+        return b.clone();
+    }
+    if b.is_zero() {
+        return a.clone();
+    }
+    let (la, lb) = (a.limbs(), b.limbs());
+    let len = la.len().max(lb.len());
+    let mut out = Vec::with_capacity(len + 1);
+    let mut carry = 0u128;
+    for i in 0..len {
+        let sum = u128::from(la.get(i).copied().unwrap_or(0))
+            + u128::from(lb.get(i).copied().unwrap_or(0))
+            + carry;
+        out.push(sum as u64);
+        carry = sum >> 64;
+    }
+    if carry != 0 {
+        out.push(carry as u64);
+    }
+    Numeral::from_limbs(out)
 }
 
 /// `HEATHER_TACTIC_PROFILE=1`: where a tactic run's time goes, printed to
@@ -400,7 +450,7 @@ pub enum RExpr {
     /// outermost, one of its `let`s, or one the tactic introduced ([`Run`]).
     Local(u64),
     App(Box<RExpr>, Box<RExpr>),
-    NatLit(u64),
+    NatLit(Numeral),
     /// `Lam(x, body)`: abstract the opened local `x` out of `body`.
     Lam(u64, Box<RExpr>),
     /// A global the run issued a reference to.
@@ -640,6 +690,9 @@ pub enum Request {
     /// A goal's handle, to be proved by `bv_omega` with the facts beside
     /// the locals (`solver_bv`'s `bv_mod`; issues/u64-nat-bridge.md).
     BvArith(u64, Vec<RExpr>),
+    /// Certified native x86-64 CutSat solver (`heather_linked::cutsat`) on a
+    /// serialized flat buffer of `u64` words.
+    CutSatSolve(u64, Vec<u64>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -713,7 +766,7 @@ pub enum HeadView {
     /// A field read a record's declaration left inline: the record, the
     /// field's name, and the arguments the field is applied to.
     Field(u64, String, Vec<u64>),
-    Lit(u64),
+    Lit(Numeral),
     /// A `match` stuck on the scrutinee.
     Match(u64),
     /// A hole nothing has solved.
@@ -756,7 +809,7 @@ pub enum SnapHead {
     Local(u64),
     Field(String),
     Ctor(u64, u64, String),
-    Lit(u64),
+    Lit(Numeral),
     Eq,
     Pi,
     Lam,
@@ -787,6 +840,15 @@ pub struct SnapView {
     pub locals: Vec<(LocalView, usize)>,
     pub roots: Vec<usize>,
     pub nodes: Vec<SnapNode>,
+}
+
+/// Unsatisfiability certificate returned by `CutSatSolve` (`tactic::CutSatVerdict`).
+#[derive(Clone, Debug)]
+pub struct CutSatView {
+    pub leaf_kind: u64,
+    pub leaf_a: u64,
+    pub leaf_b: u64,
+    pub steps: Vec<u64>,
 }
 
 /// An answer, at the request's own kind. `Err` carries the reason a request
@@ -830,6 +892,8 @@ pub enum Answer {
     Redex(Result<(u64, u64), String>),
     /// A snapshot of the goal and the roots (`Snapshot`).
     Snapshot(Result<SnapView, String>),
+    /// Native CutSat verdict (`CutSatSolve`): `Some(view)` on UNSAT, `None` on fallback.
+    CutSat(Result<Option<CutSatView>, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -872,7 +936,9 @@ trait Values {
     type V: Copy;
     fn call(&self, name: &'static str, args: Vec<Self::V>) -> Result<Self::V, String>;
     fn lit(&self, n: u64) -> Self::V;
+    fn lit_numeral(&self, n: &Numeral) -> Result<Self::V, String>;
     fn nat(&self, v: Self::V) -> Result<u64, String>;
+    fn nat_numeral(&self, v: Self::V) -> Result<Numeral, String>;
     /// The tree after a resumption, as the evaluator wants to keep it.
     fn pin(&self, tree: Self::V) -> Result<Self::V, String> {
         Ok(tree)
@@ -958,8 +1024,23 @@ impl<'v> Values for KernelValues<'_, '_, 'v> {
         self.reader.root(crate::inductive::nat_lit(n as usize))
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<&'v TmClo<'v>, String> {
+        let tm = if n.is_zero() { Term::Zero } else { Term::NatLit(n.clone()) };
+        Ok(self.reader.root(tm))
+    }
+
     fn nat(&self, v: &'v TmClo<'v>) -> Result<u64, String> {
         self.reader.nat(v).map_err(|e| {
+            if e.contains("fuel") {
+                "evaluating the tactic ran out of fuel or nesting depth".to_string()
+            } else {
+                e
+            }
+        })
+    }
+
+    fn nat_numeral(&self, v: &'v TmClo<'v>) -> Result<Numeral, String> {
+        self.reader.nat_numeral(v).map_err(|e| {
             if e.contains("fuel") {
                 "evaluating the tactic ran out of fuel or nesting depth".to_string()
             } else {
@@ -1007,8 +1088,16 @@ impl<B: Values> Interpreted<B> {
         self.values.lit(n)
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<B::V, String> {
+        self.values.lit_numeral(n)
+    }
+
     fn nat_of(&self, name: &'static str, args: Vec<B::V>) -> Result<u64, String> {
         self.values.nat(self.call(name, args)?)
+    }
+
+    fn nat_numeral_of(&self, name: &'static str, args: Vec<B::V>) -> Result<Numeral, String> {
+        self.values.nat_numeral(self.call(name, args)?)
     }
 
     fn expr(&self, e: B::V, budget: &mut usize) -> Result<RExpr, String> {
@@ -1024,7 +1113,7 @@ impl<B: Values> Interpreted<B> {
                 let a = self.expr(self.call("expr_arg", vec![e])?, budget)?;
                 Ok(RExpr::App(Box::new(f), Box::new(a)))
             }
-            3 => Ok(RExpr::NatLit(self.nat_of("expr_nat", vec![e])?)),
+            3 => Ok(RExpr::NatLit(self.nat_numeral_of("expr_nat", vec![e])?)),
             4 => {
                 let x = self.nat_of("expr_nat", vec![e])?;
                 let body = self.expr(self.call("expr_arg", vec![e])?, budget)?;
@@ -1214,7 +1303,10 @@ impl<B: Values> Interpreted<B> {
                 let (mut out, args) = match v {
                     HeadView::Pi(dom) => return self.call("host_head_pi", vec![self.lit(*dom)]),
                     HeadView::Eq(l, r) => return self.call("host_head_eq", vec![self.lit(*l), self.lit(*r)]),
-                    HeadView::Lit(n) => return self.call("host_head_lit", vec![self.lit(*n)]),
+                    HeadView::Lit(n) => {
+                        let v = self.lit_numeral(n)?;
+                        return self.call("host_head_lit", vec![v]);
+                    }
                     HeadView::Match(s) => return self.call("host_head_match", vec![self.lit(*s)]),
                     HeadView::Hole => return self.call("host_head_hole", vec![]),
                     HeadView::Lam(dom) => return self.call("host_head_lam", vec![self.lit(*dom)]),
@@ -1371,6 +1463,18 @@ impl<B: Values> Interpreted<B> {
             Answer::Redex(Err(why)) => self.call("host_no_redex", vec![self.string_value(why)?]),
             Answer::Snapshot(Ok(snap)) => self.snapshot_answer(snap),
             Answer::Snapshot(Err(why)) => self.call("host_no_snap", vec![self.string_value(why)?]),
+            Answer::CutSat(Ok(None)) => self.call("host_cutsat_fallback", vec![]),
+            Answer::CutSat(Ok(Some(cs))) => {
+                let mut out = self.call(
+                    "host_cutsat_unsat",
+                    vec![self.lit(cs.leaf_kind), self.lit(cs.leaf_a), self.lit(cs.leaf_b)],
+                )?;
+                for &w in cs.steps.iter().rev() {
+                    out = self.call("host_cutsat_step_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CutSat(Err(why)) => self.call("host_cutsat_refused", vec![self.string_value(why)?]),
         }
     }
 
@@ -1392,7 +1496,10 @@ impl<B: Values> Interpreted<B> {
                 SnapHead::Local(x) => self.call("host_sh_local", vec![self.lit(*x)])?,
                 SnapHead::Field(name) => self.call("host_sh_field", vec![self.string_value(name)?])?,
                 SnapHead::Ctor(ty, i, name) => self.call("host_sh_ctor", vec![self.lit(*ty), self.lit(*i), self.string_value(name)?])?,
-                SnapHead::Lit(n) => self.call("host_sh_lit", vec![self.lit(*n)])?,
+                SnapHead::Lit(n) => match self.lit_numeral(n) {
+                    Ok(v) => self.call("host_sh_lit", vec![v])?,
+                    Err(_) => self.call("host_sh_opaque", vec![])?,
+                },
                 SnapHead::Eq => self.call("host_sh_eq", vec![])?,
                 SnapHead::Pi => self.call("host_sh_pi", vec![])?,
                 SnapHead::Lam => self.call("host_sh_lam", vec![])?,
@@ -1628,6 +1735,19 @@ impl<B: Values> Interpreted<B> {
                 let budget = self.nat_of("host_snap_budget", vec![tree])?;
                 Ok(Step::Ask(Request::Snapshot(roots, depth, budget)))
             }
+            51 => {
+                let n_vars = self.nat_of("host_cutsat_nvars", vec![tree])?;
+                let mut cur = self.call("host_cutsat_words", vec![tree])?;
+                let mut words = Vec::new();
+                while self.nat_of("host_nat_list_nil", vec![cur.clone()])? == 0 {
+                    if words.len() >= READ_BUDGET {
+                        return Err("a CutSat buffer past the read budget".into());
+                    }
+                    words.push(self.nat_of("host_nat_list_head", vec![cur.clone()])?);
+                    cur = self.call("host_nat_list_tail", vec![cur])?;
+                }
+                Ok(Step::Ask(Request::CutSatSolve(n_vars, words)))
+            }
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -1710,8 +1830,22 @@ impl Values for MachineValues<'_> {
         self.hold(self.machine.number(n))
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<usize, String> {
+        let Some(v) = n.as_u128() else {
+            return Err("a numeral past 128 bits".into());
+        };
+        Ok(self.hold(self.machine.number_u128(v)))
+    }
+
     fn nat(&self, v: usize) -> Result<u64, String> {
         self.machine.nat(&self.held(v)).map_err(|heather_run::Stuck(why)| why)
+    }
+
+    fn nat_numeral(&self, v: usize) -> Result<Numeral, String> {
+        self.machine
+            .nat_u128(&self.held(v))
+            .map(Numeral::from_u128)
+            .map_err(|heather_run::Stuck(why)| why)
     }
 }
 
@@ -3276,6 +3410,9 @@ impl Host<'_> {
                 Request::Snapshot(roots, depth, budget) => {
                     Answer::Snapshot(refusable(self.snapshot_request(run, &roots, depth, budget))?)
                 }
+                Request::CutSatSolve(n_vars, words) => {
+                    Answer::CutSat(Ok(self.cutsat_solve_request(n_vars, &words)))
+                }
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
                 Request::Absurd(e, goal) => Answer::Handle(refusable(self.absurd_request(run, &e, goal, span))?),
@@ -4437,6 +4574,27 @@ impl Host<'_> {
     /// the sharing the redex writes (issues/owned-reflector-let-sharing.md).
     /// Only the application of a λ itself: `(λ x. λ y. b)(v)(w)` is a
     /// redex's value applied, and is refused like any other term.
+    /// `CutSatSolve(n_vars, words)`: invoke the Heather-compiled certified
+    /// x86-64 CutSat solver (`heather_linked::cutsat::solve_buffer`) on the
+    /// serialized flat problem buffer. On non-`x86_64/linux` targets (or if
+    /// the solver reports SAT/overflow), returns `None` so the tactic falls
+    /// back cleanly to the Stage-0 Heather solver.
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    fn cutsat_solve_request(&self, n_vars: u64, words: &[u64]) -> Option<CutSatView> {
+        let out = heather_linked::cutsat::solve_buffer(n_vars, words)?;
+        Some(CutSatView {
+            leaf_kind: out.leaf_kind,
+            leaf_a: out.leaf_a,
+            leaf_b: out.leaf_b,
+            steps: out.steps,
+        })
+    }
+
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+    fn cutsat_solve_request(&self, _n_vars: u64, _words: &[u64]) -> Option<CutSatView> {
+        None
+    }
+
     fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
@@ -5430,8 +5588,8 @@ impl Host<'_> {
             }
             _ => {}
         }
-        if let Some(n) = crate::inductive::nat_value(t) {
-            return HeadView::Lit(n as u64);
+        if let Some(n) = crate::inductive::nat_numeral(t) {
+            return HeadView::Lit(n);
         }
         // `Succ(…)` is what a numeral's weak head normal form is.
         if let Term::Succ(p) = t {
@@ -5786,7 +5944,11 @@ impl Host<'_> {
                 let (ty, level) = run.local_ty(at, i);
                 Ok(Reified { term: Term::Var(LocalVar((n - 1 - i) as u32)), ty, level })
             }
-            RExpr::NatLit(k) => Ok(Reified { term: crate::inductive::nat_lit(*k as usize), ty: Type::Nat, level: Level::Zero }),
+            RExpr::NatLit(k) => Ok(Reified {
+                term: if k.is_zero() { Term::Zero } else { Term::NatLit(k.clone()) },
+                ty: Type::Nat,
+                level: Level::Zero,
+            }),
             RExpr::Global(g) => {
                 let key = run.globals.get(*g as usize).cloned().ok_or_else(|| Fault::Protocol(format!("global {g} was not issued by this run")))?;
                 let found = match key {
