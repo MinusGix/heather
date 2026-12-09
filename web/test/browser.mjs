@@ -1,7 +1,9 @@
 // The page, end to end, in headless Chromium: the playground shows its
-// goal, a level shows its starting goal, a partial proof shows the goal at
-// its hole with the hypotheses there, an error is located and underlined,
-// the reference solution solves the level, and nothing logs an error.
+// goal and round-trips through a share link, a level shows its starting
+// goal, a partial proof shows the goal at its hole with the hypotheses
+// there, the goal at the cursor follows a rewrite, hover shows a type, an
+// error is located and underlined, the reference solution solves the level,
+// and nothing logs an error.
 //
 //   scripts/web-build && node web/test/browser.mjs [screenshot-dir]
 //
@@ -63,6 +65,24 @@ try {
   assert.match(await text('#goals'), /⊢ double\(Succ\(n\)\) = Succ\(Succ\(double\(n\)\)\)/);
   await shot('playground');
 
+  // A share link carries the playground's text and opens to it, without
+  // replacing what another visitor's playground saved.
+  const sample = await text('.cm-content');
+  await page.click('#share');
+  await until(() => location.hash.startsWith('#code='));
+  const link = page.url();
+  const other = await browser.newPage();
+  await other.goto(`${base}#playground`);
+  await other.waitForFunction(() => /checked in/.test(document.querySelector('#status').textContent), null, { timeout: 60_000 });
+  await other.locator('.cm-content').click();
+  await other.keyboard.press('Control+A');
+  await other.keyboard.type('// my own work');
+  await other.waitForFunction(() => localStorage.getItem('heather:playground') === '// my own work', null, { timeout: 60_000 });
+  await other.goto(link);
+  await other.waitForFunction((want) => document.querySelector('.cm-content').innerText === want, sample, { timeout: 60_000 });
+  assert.equal(await other.evaluate(() => localStorage.getItem('heather:playground')), '// my own work');
+  await other.close();
+
   // A level opens on its goal.
   await page.goto(`${base}#world=natural_numbers&level=5`);
   await until(() => document.querySelector('#statement').textContent.includes('zero_add'));
@@ -78,7 +98,44 @@ try {
   assert.match(await text('#goals'), /\?step\s+n : MyNat\s+k : MyNat\s+⊢ add\(Z, S\(k\)\) = S\(k\)/);
   await shot('level-partial');
 
+  // The goal at the cursor follows the proof as it is typed: a level on
+  // rewriting shows the goal before the rewrite, then the one after it.
+  await page.goto(`${base}#world=natural_numbers&level=4`);
+  await until(() => document.querySelector('#statement').textContent.includes('succ_eq'));
+  await checked();
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('rewrite h;');
+  await checked();
+  await until(() => /At the cursor/.test(document.querySelector('#goals').textContent) && /⊢ S\(y\) = S\(y\)/.test(document.querySelector('#goals').textContent));
+  assert.match(await text('#goals'), /At the cursor\s+x : MyNat\s+y : MyNat\s+h : x = y\s+⊢ S\(y\) = S\(y\)/);
+  await page.keyboard.press('Home');
+  await until(() => /⊢ S\(x\) = S\(y\)/.test(document.querySelector('#goals').textContent));
+  await shot('level-cursor-goal');
+
+  // Hovering a name shows its type.
+  const box = await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.querySelector('.cm-content'), NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()); ) {
+      const at = node.textContent.indexOf('h;');
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x, y, width, height };
+    }
+    return null;
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await until(() => document.querySelector('.type-tooltip')?.textContent === 'x = y');
+  await page.mouse.move(0, 0);
+
   // An error is located in the editor's own lines and underlined.
+  await page.goto(`${base}#world=natural_numbers&level=5`);
+  await until(() => document.querySelector('#statement').textContent.includes('zero_add'));
+  await checked();
+  await page.locator('.cm-content').click();
   await page.keyboard.press('Control+A');
   await page.keyboard.type('nonsense_name');
   await until(() => document.querySelector('#messages').textContent.includes('nonsense_name'));
@@ -88,7 +145,8 @@ try {
   // The reference solution solves it, and the level list says so.
   await page.click('#solution');
   await until(() => document.querySelector('#banner').textContent.includes('solved'));
-  assert.equal(await page.locator('#levels li.solved').count(), 1);
+  // Level 4 (solved above by the rewrite) and this one.
+  assert.equal(await page.locator('#levels li.solved').count(), 2);
   await page.click('#hint');
   assert.match(await text('#hints'), /The Z case computes/);
   await shot('level-solved');

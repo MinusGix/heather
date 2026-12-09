@@ -67,6 +67,10 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
       const goals = start.diagnostics.flatMap((d) => d.goals);
       assert.ok(goals.length > 0, `${file} ${level.name}: no goal shown`);
       assert.ok(goals[0].start.utf16 >= start.body_at.utf16, `${file} ${level.name}: goal outside the body`);
+      // The info tree has the same goal at the start of the body.
+      const here = await host.goalAt(start.body_at.utf16);
+      assert.ok(here, `${file} ${level.name}: no goal at the body's start`);
+      assert.equal(here.statement, goals[0].statement, `${file} ${level.name}`);
     }
     console.log(`  ${level.name}: solved in ${solvedMs}`);
   }
@@ -75,6 +79,18 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
   const last = world.levels.length - 1;
   const cheat = await host.checkLevel(last, 'cheat()\n}\naxiom cheat(): Zero = Zero;\nfn pad() → Nat {\n    Zero');
   assert.equal(cheat.solved, false);
+}
+
+// The goal after a rewrite statement, and the type under a name.
+{
+  const src = 'theorem s(x: Nat, y: Nat, h: x = y): Succ(x) = Succ(y) {\n    rewrite h;\n}\n';
+  const report = await host.checkText('main', src);
+  assert.equal(report.ok, true, JSON.stringify(report.diagnostics, null, 1));
+  const after = await host.goalAt(src.indexOf(';') + 1);
+  assert.equal(after.statement, 'Succ(y) = Succ(y)');
+  assert.deepEqual(after.context.map(([n]) => n), ['x', 'y', 'h']);
+  const h = await host.typeAt(src.indexOf('h;'));
+  assert.equal(h.inferred, 'x = y');
 }
 
 console.log('smoke: ok');

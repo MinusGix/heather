@@ -84,6 +84,17 @@ export class Heather {
     this.#write(body);
     return this.#read(this.exports.heather_check_level(index));
   }
+
+  // The goal at UTF-16 offset `at` of the last text checked (a level's
+  // assembled text), or null: read from the check's info tree, no new check.
+  goalAt(at) {
+    return this.#read(this.exports.heather_goal_at(at));
+  }
+
+  // The type of the innermost expression at UTF-16 offset `at`, or null.
+  typeAt(at) {
+    return this.#read(this.exports.heather_type_at(at));
+  }
 }
 
 // A `Heather` that survives its module trapping: the state-setting calls
@@ -162,6 +173,23 @@ export class HeatherHost {
 
   checkLevel(index, body) {
     return this.#guard((h) => h.checkLevel(index, body));
+  }
+
+  // Queries of the last check: after a trap there is none, so null.
+  async goalAt(at) {
+    try {
+      return this.heather.goalAt(at);
+    } catch {
+      return null;
+    }
+  }
+
+  async typeAt(at) {
+    try {
+      return this.heather.typeAt(at);
+    } catch {
+      return null;
+    }
   }
 }
 

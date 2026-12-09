@@ -94,6 +94,8 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+#share { margin-left: 0.75rem; padding: 0.15rem 0.6rem; }
+body:has(main.world) #share { display: none; }
 #hints li { margin: 0.25rem 0; }
 
 #infoview h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 1rem 0 0.4rem; }
@@ -108,6 +110,8 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 .goal .hyp { white-space: pre-wrap; }
 .goal .turnstile { border-top: 1px solid var(--line); margin-top: 0.3rem; padding-top: 0.3rem; white-space: pre-wrap; }
 .none { color: var(--muted); font-style: italic; }
+.goal .hyp-name { font-weight: 600; }
+.type-tooltip { font: 13px/1.4 var(--code); white-space: pre-wrap; padding: 0.25rem 0.5rem; max-width: 60ch; }
 
 .message { font: 12.5px/1.45 var(--code); white-space: pre-wrap; border-left: 3px solid var(--err); padding: 0.2rem 0.5rem; margin-bottom: 0.5rem; cursor: pointer; }
 .message.warning { border-color: var(--warn); }

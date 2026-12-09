@@ -10,7 +10,7 @@
 
 import { basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView, hoverTooltip, keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, indentUnit } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
@@ -108,6 +108,12 @@ class Checker {
 
   check(op, args) {
     return this.post(op, args, CHECK_TIMEOUT_MS);
+  }
+
+  // A question about the last check (`goalAt`, `typeAt`): no new check, so
+  // no watchdog. Queued behind a check that is running.
+  query(op, args) {
+    return this.post(op, args, null).then((r) => r.result);
   }
 }
 
@@ -247,6 +253,10 @@ const app = {
   levelIndex: 0,
   offset: 0, // UTF-16 offset of the editor's text in the checked text
   report: null,
+  sharedText: null, // a share link's text, not saved over the playground until edited
+  checkedText: null, // the editor's text the report is about
+  cursorGoal: null, // the goal at the cursor, from the report's info tree
+  cursorAsked: 0, // the latest goal question, so a late answer is dropped
   hintsShown: 0,
 };
 
@@ -287,11 +297,13 @@ async function runCheck() {
       localStorage.setItem(bodyKey(app.world.id, app.world.levels[app.levelIndex].name), text);
       reply = await app.checker.check('checkLevel', [app.levelIndex, text]);
     } else {
-      localStorage.setItem('heather:playground', text);
+      if (text !== app.sharedText) localStorage.setItem('heather:playground', text);
       reply = await app.checker.check('checkText', ['main', text]);
     }
   } catch (error) {
     app.report = null;
+    app.checkedText = null;
+    app.cursorGoal = null;
     renderInfo({ error: error.message });
     setStatus('stopped');
     return;
@@ -299,9 +311,11 @@ async function runCheck() {
   // The text changed while checking: a newer check is coming.
   if (editorText() !== text) return;
   app.report = reply.result;
+  app.checkedText = text;
   app.offset = app.mode === 'world' ? reply.result.body_at?.utf16 ?? 0 : 0;
   showDiagnostics();
   renderInfo();
+  askCursorGoal();
   const total = performance.now() - started;
   setStatus(`checked in ${Math.round(reply.ms)} ms${total - reply.ms > 50 ? ` (${Math.round(total)} ms round trip)` : ''}`);
   if (app.mode === 'world' && reply.result.solved) {
@@ -309,6 +323,45 @@ async function runCheck() {
     renderLevels();
   }
 }
+
+// The info tree answers about the text it was built from: while the editor
+// shows that text, positions mean the same in both.
+function reportIsCurrent() {
+  return app.checkedText !== null && editorText() === app.checkedText;
+}
+
+// Ask the checker for the goal at the cursor, and show it when it comes.
+async function askCursorGoal() {
+  if (!reportIsCurrent()) return;
+  const asked = ++app.cursorAsked;
+  const at = app.view.state.selection.main.head + app.offset;
+  const goal = await app.checker.query('goalAt', [at]).catch(() => null);
+  if (asked !== app.cursorAsked || !reportIsCurrent()) return;
+  app.cursorGoal = goal;
+  renderInfo();
+}
+
+// The type under the mouse, from the last check's info tree.
+const typeHover = hoverTooltip(async (view, pos) => {
+  if (!reportIsCurrent()) return null;
+  const at = await app.checker.query('typeAt', [pos + app.offset]).catch(() => null);
+  if (!at || !reportIsCurrent() || at.start.utf16 < app.offset) return null;
+  const lines = [];
+  if (at.inferred) lines.push(at.inferred);
+  if (at.expected && at.expected !== at.inferred) lines.push(`${at.inferred ? 'expected ' : ''}${at.expected}`);
+  if (lines.length === 0) return null;
+  return {
+    pos: local(at.start.utf16),
+    end: Math.max(local(at.start.utf16), local(at.end.utf16)),
+    above: true,
+    create() {
+      const dom = document.createElement('div');
+      dom.className = 'type-tooltip';
+      dom.textContent = lines.join('\n');
+      return { dom };
+    },
+  };
+});
 
 // Report positions are the checked text's; the editor shows the part from
 // `app.offset` on.
@@ -366,19 +419,23 @@ function renderInfo(extra = {}) {
     banner.textContent = 'Everything checks.';
   }
 
-  // Goals, the one at the cursor first.
+  // The goal at the cursor, from the info tree, then the open holes, the
+  // one at the cursor first.
   const cursor = app.view.state.selection.main.head + app.offset;
-  const goals = report.diagnostics.flatMap((d) => d.goals);
+  const holes = report.diagnostics.flatMap((d) => d.goals);
   const distance = (g) => (cursor < g.start.utf16 ? g.start.utf16 - cursor : cursor > g.end.utf16 ? cursor - g.end.utf16 : 0);
-  goals.sort((a, b) => distance(a) - distance(b));
-  goalsEl.innerHTML = goals.length
-    ? goals
-        .map((g, i) => {
-          const hyps = g.context.map(([n, t]) => `<div class="hyp">${escapeHtml(n)} : ${escapeHtml(t)}</div>`).join('');
-          return `<div class="goal${i === 0 && distance(g) === 0 ? ' focused' : ''}"><div class="name">?${escapeHtml(g.name)}</div>${hyps}<div class="turnstile">⊢ ${escapeHtml(g.statement)}</div></div>`;
-        })
-        .join('')
-    : `<div class="none">${report.ok ? 'No goals.' : 'No open holes. Write `?goal` where you want to see one.'}</div>`;
+  holes.sort((a, b) => distance(a) - distance(b));
+  const card = (g, title, focused) => {
+    const hyps = g.context.map(([n, t]) => `<div class="hyp"><span class="hyp-name">${escapeHtml(n)}</span> : ${escapeHtml(t)}</div>`).join('');
+    return `<div class="goal${focused ? ' focused' : ''}"><div class="name">${escapeHtml(title)}</div>${hyps}<div class="turnstile">⊢ ${escapeHtml(g.statement)}</div></div>`;
+  };
+  const here = app.cursorGoal && reportIsCurrent() && app.cursorGoal.start.utf16 >= app.offset ? app.cursorGoal : null;
+  const cards = [];
+  if (here) cards.push(card(here, 'At the cursor', true));
+  holes.forEach((g) => cards.push(card(g, `?${g.name}`, !here && distance(g) === 0)));
+  goalsEl.innerHTML = cards.length
+    ? cards.join('')
+    : `<div class="none">${report.ok ? 'No goals.' : 'Put the cursor inside a proof to see its goal.'}</div>`;
 
   const messages = report.diagnostics.filter((d) => d.goals.length === 0);
   messagesEl.innerHTML = messages.length
@@ -427,6 +484,8 @@ function showLevel(index) {
   app.levelIndex = index;
   app.hintsShown = 0;
   app.report = null;
+  app.checkedText = null;
+  app.cursorGoal = null;
   // The world's introduction opens its first level.
   const worldIntro = index === 0 && app.world.intro ? markdown(app.world.intro) + '<hr>' : '';
   $('intro').innerHTML = worldIntro + `<h1>${index + 1}. ${escapeHtml(level.title || level.name)}</h1>` + markdown(level.intro);
@@ -460,25 +519,67 @@ async function openWorld(id, levelNumber) {
   showLevel(index);
 }
 
-function openPlayground() {
+// `shared`: a text from a share link, shown instead of the saved
+// playground, which it does not replace until it is edited.
+function openPlayground(shared = null) {
   app.mode = 'playground';
   app.offset = 0;
   app.report = null;
+  app.checkedText = null;
+  app.cursorGoal = null;
+  app.sharedText = shared;
   document.querySelector('main').className = 'playground';
-  setEditorText(localStorage.getItem('heather:playground') ?? PLAYGROUND);
+  setEditorText(shared ?? localStorage.getItem('heather:playground') ?? PLAYGROUND);
   scheduler.now();
 }
 
-function route() {
+// ---------------------------------------------------------------- share links
+
+// A playground travels in the URL's fragment, which no request carries:
+// `#code=` and the text, deflated (raw DEFLATE) and in URL-safe base64.
+async function encodeShare(text) {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function decodeShare(code) {
+  const binary = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Response(stream).text();
+}
+
+async function share() {
+  const url = `${location.origin}${location.pathname}#code=${await encodeShare(editorText())}`;
+  // Not a navigation: the page already shows this text.
+  history.replaceState(null, '', url);
+  app.sharedText = editorText();
+  try {
+    await navigator.clipboard.writeText(url);
+    setStatus('link copied');
+  } catch {
+    setStatus('link in the address bar');
+  }
+}
+
+async function route() {
   const params = new URLSearchParams(location.hash.slice(1));
   document.querySelectorAll('nav a').forEach((a) => a.classList.remove('active'));
   if (params.has('world')) {
     document.querySelector(`nav a[data-world="${params.get('world')}"]`)?.classList.add('active');
     openWorld(params.get('world'), Number(params.get('level')));
-  } else {
-    $('nav-playground').classList.add('active');
-    openPlayground();
+    return;
   }
+  $('nav-playground').classList.add('active');
+  let shared = null;
+  if (params.has('code')) {
+    shared = await decodeShare(params.get('code')).catch(() => null);
+    if (shared === null) setStatus('the share link is damaged');
+  }
+  openPlayground(shared);
 }
 
 // ---------------------------------------------------------------- start
@@ -495,9 +596,15 @@ async function main() {
         // Heather source is indented by four spaces (scripts/fmt).
         indentUnit.of('    '),
         lintGutter(),
+        typeHover,
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) scheduler.soon();
-          else if (update.selectionSet && app.report) renderInfo();
+          if (update.docChanged) {
+            scheduler.soon();
+            if (app.cursorGoal) {
+              app.cursorGoal = null;
+              renderInfo();
+            }
+          } else if (update.selectionSet && app.report) askCursorGoal();
         }),
       ],
     }),
@@ -525,6 +632,7 @@ async function main() {
 
   const version = await app.checker.version();
   setStatus(`ready (${version.name} ${version.version})`);
+  $('share').onclick = share;
   window.addEventListener('hashchange', route);
   route();
 }
