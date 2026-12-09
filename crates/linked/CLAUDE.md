@@ -20,6 +20,7 @@ repository root.
   wrapper in `src/`, and tests against an independent reference. Run `scripts/linked` before writing the wrapper: the compiler
   links this crate, so a wrapper of a symbol not yet generated stops the build
   that would generate it.
+- **Target `owned fn` (`generated/OWNED.tsv`) for new linked native code**, not `runtime fn` (`generated/EXPORTS.tsv`): `compile-owned` is the target pipeline for real Heather-in-Heather implementations (typed `&mut List<u64>`, `while`/`break`, verified optimizer + spilling).
 - **An `owned fn` export** is one line of `generated/OWNED.tsv`
   (`<module>\t<function>`): `scripts/linked` compiles it with
   `heather compile-owned --asm` (its zero-axiom `EndToEnd` certificate
