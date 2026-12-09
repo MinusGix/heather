@@ -23,8 +23,9 @@
 #                 compiled `owned fn`s against Rust over several workloads);
 #                 no SHA-256, scanner or compile; a minute or two
 #   --ds <filter> only the data-structure cases whose id contains <filter>
-#                 (`uf/`, `uf/mixed`, `/4096/`, `sort/random`): one structure
-#                 or workload, for an optimizer round
+#                 (`uf/`, `uf/mixed`, `/4096/`, `sort/random`, `solver`,
+#                 `solver/cc`, `solver/cutsat`): one structure or workload,
+#                 for an optimizer round
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
