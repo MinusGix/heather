@@ -1,0 +1,188 @@
+// End-to-end zero-axiom test suite for `by hgrind()` (HGrind Phase 2):
+// certified native x86-64 proof-producing Congruence Closure (`cc_solve.s`)
+// coupled with certified native x86-64 CutSat (`cutsat_solve.s`) over one
+// shared `goal_snapshot()` DAG.
+
+import logic;
+import bool;
+import nat;
+import int;
+import option;
+import pair;
+import list;
+import hgrind;
+
+// ---------------------------------------------------------------------------
+// 1. Pure EUF: transitivity, symmetry, higher-order & curried congruence
+
+theorem hg_trans_chain(a, b, c, d: Nat, h1: a = b, h2: c = b, h3: c = d): a = d {
+    by hgrind()
+}
+
+theorem hg_higher_order_cong(f, g: Nat → Nat, a, b: Nat, hf: f = g, ha: a = b): f(a) = g(b) {
+    by hgrind()
+}
+
+theorem hg_curried_multi_arg(
+    f, g: Nat → Nat → Nat,
+    a, b, c, d, x: Nat,
+    hf: f = g,
+    h1: a = x,
+    h2: x = c,
+    h3: b = d
+): f(a, b) = g(c, d) {
+    by hgrind()
+}
+
+theorem hg_nested_cong(f: Nat → Nat, a, b: Nat, h: a = b): f(f(f(a))) = f(f(f(b))) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 2. Constructor injectivity, disjointness, and polymorphic/field congruence
+
+theorem hg_pair_inj_cong(f: Nat → Nat, a, b, c, d: Nat, h: Pair(a, b) = Pair(c, d)): f(b) = f(d) {
+    by hgrind()
+}
+
+theorem hg_some_inj(a, b: Nat, h: Some(a) = Some(b)): a = b {
+    by hgrind()
+}
+
+theorem hg_some_cong(a, b: Nat, h: a = b): Some(a) = Some(b) {
+    by hgrind()
+}
+
+theorem hg_pair_cong(a, b, c, d: Nat, h1: a = c, h2: b = d): Pair(a, b) = Pair(c, d) {
+    by hgrind()
+}
+
+theorem hg_ctor_disjoint_false(x: Nat, y: Option<Nat>, h1: y = None, h2: y = Some(x)): False {
+    by hgrind()
+}
+
+theorem hg_ctor_disjoint_not(x: Nat): ¬(None<Nat> = Some(x)) {
+    by hgrind()
+}
+
+theorem hg_neq_clash_not(f: Nat → Nat, a, b, c, d: Nat, h1: a = b, h2: ¬(f(a) = f(b))): c = d {
+    by hgrind()
+}
+
+theorem hg_neq_clash_arrow(f: Nat → Nat, a, b: Nat, h1: a = b, h2: f(a) = f(b) → False): False {
+    by hgrind()
+}
+
+theorem hg_field_cong(p, q: Pair<Nat, Nat>, h: p = q): p.fst = q.fst {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Congruence modulo Squash `∥P∥`
+
+theorem hg_squash_nondep(P: Type, f: Nat → ∥P∥ → Nat, a, b: Nat, h: a = b, q1, q2: ∥P∥):
+    f(a, q1) = f(b, q2) {
+    by hgrind()
+}
+
+theorem hg_squash_dep(
+    f: (n: Nat) → ∥n < 10∥ → Nat,
+    a, b: Nat,
+    h: a = b,
+    q1: ∥a < 10∥,
+    q2: ∥b < 10∥
+): f(a, q1) = f(b, q2) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Pure LIA + divisibility via native CutSat
+
+theorem hg_lia_parity(x, y: Int, h: 2 * x = 2 * y + 1): False {
+    by hgrind()
+}
+
+theorem hg_lia_nat_le(a, b, c: Nat, h1: a <= b, h2: b + 1 <= c): a + 1 <= c {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 5. Combined CC → CutSat (EUF proves equality, CutSat closes arithmetic)
+
+theorem hg_cc_to_cutsat_int(
+    f: Int → Int,
+    a, b, x, y, z: Int,
+    h1: a = b,
+    h2: f(a) = x,
+    h3: f(b) = y,
+    h4: y + 1 <= z
+): x + 1 <= z {
+    by hgrind()
+}
+
+theorem hg_cc_to_cutsat_nat(
+    f: Nat → Nat,
+    a, b, x, y, z: Nat,
+    h1: a = b,
+    h2: f(a) = x,
+    h3: f(b) = y,
+    h4: y < z
+): x < z {
+    by hgrind()
+}
+
+theorem hg_ctor_inj_to_cutsat(a, b, x, y, z: Int, h1: Pair(a, x) = Pair(b, y), h2: y < z): x < z {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 6. Combined CutSat → CC (CutSat proves equality, CC closes congruence)
+
+theorem hg_cutsat_to_cc_antisym_int(f: Int → Int, x, y: Int, h1: x <= y, h2: y <= x): f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_cutsat_to_cc_antisym_nat(f: Nat → Nat, x, y: Nat, h1: x <= y, h2: y <= x): f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_cutsat_to_ho_cc(
+    f, g: Int → Int,
+    a, b: Int,
+    hf: f = g,
+    h1: a + 1 <= b,
+    h2: b <= a + 1
+): f(a + 1) = g(b) {
+    by hgrind()
+}
+
+theorem hg_cutsat_gcd_to_cc(f: Int → Int, x, y: Int, h: 2 * x = 2 * y): f(x) = f(y) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 7. Multi-round Nelson–Oppen ping-pong (CutSat → CC → CutSat)
+
+theorem hg_ping_pong_int(
+    f: Int → Int,
+    x, y, a, b, z: Int,
+    h1: x <= y,
+    h2: y <= x,
+    h3: f(x) = a,
+    h4: f(y) = b,
+    h5: b + 1 <= z
+): a + 1 <= z {
+    by hgrind()
+}
+
+theorem hg_ping_pong_nat(
+    f: Nat → Nat,
+    a, b, c, d, e: Nat,
+    h1: a + 1 <= b,
+    h2: b <= a + 1,
+    h3: f(a + 1) = c,
+    h4: f(b) = d,
+    h5: d < e
+): c < e {
+    by hgrind()
+}

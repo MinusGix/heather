@@ -587,12 +587,24 @@ inductive Req {
     // Returns `CSUnsat(leaf_kind, leaf_a, leaf_b, steps)` or `CSFallback`; the
     // caller independently verifies every step in the kernel via `cutsat_cert`.
     CutSatSolve(n_vars: Nat, words: List<Nat>),
+    // Run the certified native x86-64 proof-producing Congruence Closure solver
+    // (`lib/native/solver/cc_native.hthr`, linked via `heather-linked::cc`) on a
+    // flat serialized DAG + equations + disequations buffer.
+    CCSolve(words: List<Nat>),
 }
 
 // What the native CutSat solver found (`CutSatSolve`).
 inductive CutSatVerdict {
     CSUnsat(leaf_kind: Nat, leaf_a: Nat, leaf_b: Nat, steps: List<Nat>),
     CSFallback,
+}
+
+// What the native Congruence Closure solver found (`CCSolve`).
+inductive CCVerdict {
+    CCProved(edges: List<Nat>),
+    CCConflict(kind: Nat, a: Nat, b: Nat, edges: List<Nat>),
+    CCSat(reps: List<Nat>),
+    CCFallback,
 }
 
 // What the solver found (`Sat`).
@@ -658,6 +670,7 @@ fn Resp(r: Req) → Type {
         Snapshot(_, _, _) => Checked<SnapInfo>,
         BvArith(_, _) => Checked<Handle>,
         CutSatSolve(_, _) => Checked<CutSatVerdict>,
+        CCSolve(_) => Checked<CCVerdict>,
     }
 }
 
@@ -706,6 +719,8 @@ fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapIn
 fn goal_snapshot() → Tac<Checked<SnapInfo>> { ask(Snapshot([], 64, 4096)) }
 // Run the Heather-compiled native x86-64 CutSat solver on a serialized flat buffer.
 fn cutsat_solve_native(n_vars: Nat, words: List<Nat>) → Tac<Checked<CutSatVerdict>> { ask(CutSatSolve(n_vars, words)) }
+// Run the Heather-compiled native x86-64 Congruence Closure solver on a serialized flat buffer.
+fn cc_solve_native(words: List<Nat>) → Tac<Checked<CCVerdict>> { ask(CCSolve(words)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -834,6 +849,7 @@ inductive Answer {
     ARedex(c: Checked<RedexInfo>),
     ASnapshot(c: Checked<SnapInfo>),
     ACutSat(c: Checked<CutSatVerdict>),
+    ACC(c: Checked<CCVerdict>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -891,6 +907,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
         BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         CutSatSolve(_, _) => match a { ACutSat(c) => Fits(c), _ => Mismatch },
+        CCSolve(_) => match a { ACC(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1335,6 +1352,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Snapshot(_, _, _) => 49,
             BvArith(_, _) => 50,
             CutSatSolve(_, _) => 51,
+            CCSolve(_) => 52,
         },
     }
 }
@@ -2057,6 +2075,38 @@ fn host_cutsat_step_cons(a: Answer, w: Nat) → Answer {
 }
 
 fn host_cutsat_refused(why: String) → Answer { ACutSat(Refused(why)) }
+
+// `CCSolve`'s input buffer and answer constructors.
+fn host_cc_words(t: Tac<Expr>) → List<Nat> {
+    match t { Pure(_) => [], Ask(r, _) => match r { CCSolve(ws) => ws, _ => [] } }
+}
+
+fn host_cc_proved() → Answer { ACC(Accepted(CCProved([]))) }
+
+fn host_cc_conflict(kind, a, b: Nat) → Answer {
+    ACC(Accepted(CCConflict(kind, a, b, [])))
+}
+
+fn host_cc_sat() → Answer { ACC(Accepted(CCSat([]))) }
+
+fn host_cc_fallback() → Answer { ACC(Accepted(CCFallback)) }
+
+fn host_cc_word_cons(a: Answer, w: Nat) → Answer {
+    match a {
+        ACC(c) => match c {
+            Accepted(v) => match v {
+                CCProved(ws) => ACC(Accepted(CCProved(Cons(w, ws)))),
+                CCConflict(k, ca, cb, ws) => ACC(Accepted(CCConflict(k, ca, cb, Cons(w, ws)))),
+                CCSat(ws) => ACC(Accepted(CCSat(Cons(w, ws)))),
+                CCFallback => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn host_cc_refused(why: String) → Answer { ACC(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

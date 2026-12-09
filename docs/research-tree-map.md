@@ -1,6 +1,6 @@
 # Research-Tree & Capability Map
 
-Last updated: **2026-12-09** (HGrind Phase 1 reflected + certified native x86-64 CutSat solver linked into `heather-elab-lib`, zero-axiom `∥P∥` Squash ergonomics, and automatic functional induction + generalization `auto_induct` v2; plus `k0/horizon-1` milestones).
+Last updated: **2026-12-09** (HGrind Phase 1 + Phase 2: certified native x86-64 CutSat & proof-producing Congruence Closure solvers linked into `heather-elab-lib` + unified `by hgrind()` tactic with Model-Based Theory Combination, zero-axiom `∥P∥` Squash ergonomics, and `auto_induct` v2; plus `k0/horizon-1` milestones).
 
 A living capability map complementing [`docs/roadmap.md`](roadmap.md) (which
 owns area priorities and milestone definitions). Where `roadmap.md` tracks
@@ -138,8 +138,9 @@ state or concrete counterexamples when stuck.*
 - **Landed (2026-12-05 – 2026-12-09):**
   - `Snapshot(roots, depth, budget)` in `Tac` + `lib/std/tactic/reflect_kit.hthr` (`AtomTable`, `env_at`, `Decider::close`, `reflect_close`) + `by bool_taut()` (`lib/std/tactic/bool_taut.hthr`).
   - **HGrind Phase 1 — Unified Reflected CutSat + Certified Native x86-64 Solver (`by cutsat()`):** zero-axiom reflected certificate checker (`lib/std/tactic/cutsat_cert.hthr`), single-`Snapshot` tactic (`lib/std/tactic/cutsat.hthr` handling `Int`/`Nat`/`BitVec`/`ModEq`/`div`/`mod` with concrete counterexample models), and certified 50.7 KB native x86-64 solver (`lib/native/solver/cutsat_native.hthr` → `crates/linked/generated/cutsat_solve.s`, wired behind `CutSatSolve` tag 51 with 0 `unsafe` in `heather-elab-lib`, achieving 4× end-to-end eval speedup and 0.1–1.0 ms native search vs 97–231 ms Stage-0 on 10–18 variable benchmarks).
+  - **HGrind Phase 2 — Certified Native x86-64 Proof-Producing Congruence Closure + Unified `by hgrind()` (`CCSolve` tag 52):** binary-curried Nieuwenhuis–Oliveras proof-producing CC engine (`lib/native/solver/cc_native.hthr` → certified 31.6 KB x86-64 `crates/linked/generated/cc_solve.s`, 1,848 B stack, 0 `unsafe` wrapper `crates/linked/src/cc.rs`, 8/8 direct x86-64 tests in 0.00s) coupled with native CutSat inside `lib/std/tactic/hgrind.hthr` over one shared `goal_snapshot()` DAG, featuring minimal LCA `explain` replay, higher-order & polymorphic/constructor/field congruence, constructor injectivity & disjointness, congruence modulo `∥P∥` (both non-dependent and dependent `hg_congr_irrel`), and Model-Based Theory Combination (MBTC) CC ↔ CutSat ping-pong (`lib/_tests/std/tactic/hgrind_tests.hthr`, 24/24 zero-axiom tests, 0.1–0.2 ms native CC).
 - **Next unlocks:**
-  - HGrind Phase 2: reflected native e-graph / congruence closure + CutSat theory exchange (`Snapshot` + `AtomTable` + `crates/linked`) replacing Rust's `blackboard.rs`.
+  - HGrind Phase 3: native/Heather E-matching (`registered(T)` rewrite rules & quantified lemmas) + case-splitting + `bitvec` / `ring` theory bridges on top of `hgrind`, progressively retiring Rust's `blackboard.rs`.
   - `Wp` / `Site::Finishes` loop-proof tactic for looping x86 / foreign binaries (`issues/wp-obligation-tactic.md`).
   - Goal merging for deferred/accumulative obligations (`docs/tactics/goal-merging-design.md`), differential counterexample diagnostics (`issues/tactics-differential-counterexample-diagnostics.md`), and finishing `registered(T)` migration (`issues/automation-lemma-registries.md`).
 

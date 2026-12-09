@@ -37,6 +37,7 @@ linked!("copy_window.s");
 linked!("scan_token.s");
 linked!("scan_tokens.s");
 linked!("cutsat_solve.s");
+linked!("cc_solve.s");
 
 // Functions of words, declared `safe` on the strength of their certificates
 // (the crate's comment): nothing a caller passes can make the call
@@ -80,6 +81,7 @@ mod raw {
         pub unsafe fn scan_token(source: *const u8, source_length: u64, at: u64, previous: u64) -> u64;
         pub unsafe fn scan_tokens(out: *mut u8, out_length: u64, source: *const u8, source_length: u64, at: u64, previous: u64) -> u64;
         pub unsafe fn cutsat_solve(buf: *mut u8, buf_length: u64, n_vars: u64, max_rows: u64, max_rounds: u64) -> u64;
+        pub unsafe fn cc_solve(buf: *mut u8, buf_length: u64, mode: u64) -> u64;
     }
 }
 
@@ -403,4 +405,32 @@ pub fn cutsat_solve(buf: &mut [u8], n_vars: u64, max_rows: u64, max_rounds: u64)
     // The stack's room is the platform's to give, as for a function of
     // words (the crate's comment).
     unsafe { raw::cutsat_solve(buf.as_mut_ptr(), buf.len() as u64, n_vars, max_rows, max_rounds) }
+}
+
+/// `List::cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 1848 bytes.
+pub fn cc_solve(buf: &mut [u8], mode: u64) -> u64 {
+    // SAFETY (the premises of `cc_solve_native_returns`, in order):
+    // - the arguments are passed (`Stack::Passed`): six in their registers
+    //   and the rest above the return address, as the C ABI passes them;
+    //   the declaration's order is the table's, which the gate holds to the
+    //   code's signature.
+    // - each span's two words are its address and its length (`Borrow::words`):
+    //   its pointer and `len()`, for the span `buf`.
+    // - the bytes are readable there for the whole call (`Stack::InMemory`):
+    //   a slice is live, initialised memory while it is borrowed, and an
+    //   empty one is read nowhere.
+    // - no word the callee stores below this call's return address changes
+    //   them, and they end below 2^47 (`Loan::under`, `Loan::canonical`):
+    //   borrowed memory is never the unused stack below RSP, and Linux maps
+    //   nothing of a process above 2^47 unless it asks for that by a hint.
+    // - the bytes of `buf` may be stored into, and a byte stored there reads
+    //   back and changes no other byte of a span, no word of the stack and
+    //   none of the code (`Loan::writable`, `stored`, `apart`, `keeps`,
+    //   `keeps_code`): a `&mut [u8]` is writable memory nothing else
+    //   borrows for the whole call, so it shares no byte with another
+    //   argument, with the stack below this call or with the program's
+    //   code. The code stores into no other span (the lending's marks).
+    // The stack's room is the platform's to give, as for a function of
+    // words (the crate's comment).
+    unsafe { raw::cc_solve(buf.as_mut_ptr(), buf.len() as u64, mode) }
 }

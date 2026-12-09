@@ -693,6 +693,9 @@ pub enum Request {
     /// Certified native x86-64 CutSat solver (`heather_linked::cutsat`) on a
     /// serialized flat buffer of `u64` words.
     CutSatSolve(u64, Vec<u64>),
+    /// Certified native x86-64 Congruence Closure solver (`heather_linked::cc`)
+    /// on a serialized flat buffer of `u64` words.
+    CCSolve(Vec<u64>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -851,6 +854,15 @@ pub struct CutSatView {
     pub steps: Vec<u64>,
 }
 
+/// Verdict returned by `CCSolve` (`tactic::CCVerdict`).
+#[derive(Clone, Debug)]
+pub enum CCView {
+    Proved { edges: Vec<u64> },
+    Conflict { kind: u64, a: u64, b: u64, edges: Vec<u64> },
+    Sat { reps: Vec<u64> },
+    Fallback,
+}
+
 /// An answer, at the request's own kind. `Err` carries the reason a request
 /// that may be refused was.
 #[derive(Clone, Debug)]
@@ -894,6 +906,8 @@ pub enum Answer {
     Snapshot(Result<SnapView, String>),
     /// Native CutSat verdict (`CutSatSolve`): `Some(view)` on UNSAT, `None` on fallback.
     CutSat(Result<Option<CutSatView>, String>),
+    /// Native Congruence Closure verdict (`CCSolve`).
+    CC(Result<CCView, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -1475,6 +1489,32 @@ impl<B: Values> Interpreted<B> {
                 Ok(out)
             }
             Answer::CutSat(Err(why)) => self.call("host_cutsat_refused", vec![self.string_value(why)?]),
+            Answer::CC(Ok(CCView::Fallback)) => self.call("host_cc_fallback", vec![]),
+            Answer::CC(Ok(CCView::Proved { edges })) => {
+                let mut out = self.call("host_cc_proved", vec![])?;
+                for &w in edges.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Ok(CCView::Conflict { kind, a, b, edges })) => {
+                let mut out = self.call(
+                    "host_cc_conflict",
+                    vec![self.lit(*kind), self.lit(*a), self.lit(*b)],
+                )?;
+                for &w in edges.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Ok(CCView::Sat { reps })) => {
+                let mut out = self.call("host_cc_sat", vec![])?;
+                for &w in reps.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Err(why)) => self.call("host_cc_refused", vec![self.string_value(why)?]),
         }
     }
 
@@ -1747,6 +1787,18 @@ impl<B: Values> Interpreted<B> {
                     cur = self.call("host_nat_list_tail", vec![cur])?;
                 }
                 Ok(Step::Ask(Request::CutSatSolve(n_vars, words)))
+            }
+            52 => {
+                let mut cur = self.call("host_cc_words", vec![tree])?;
+                let mut words = Vec::new();
+                while self.nat_of("host_nat_list_nil", vec![cur.clone()])? == 0 {
+                    if words.len() >= READ_BUDGET {
+                        return Err("a CC buffer past the read budget".into());
+                    }
+                    words.push(self.nat_of("host_nat_list_head", vec![cur.clone()])?);
+                    cur = self.call("host_nat_list_tail", vec![cur])?;
+                }
+                Ok(Step::Ask(Request::CCSolve(words)))
             }
             other => Err(format!("a request tree with tag {other}")),
         }
@@ -3413,6 +3465,9 @@ impl Host<'_> {
                 Request::CutSatSolve(n_vars, words) => {
                     Answer::CutSat(Ok(self.cutsat_solve_request(n_vars, &words)))
                 }
+                Request::CCSolve(words) => {
+                    Answer::CC(Ok(self.cc_solve_request(&words)))
+                }
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
                 Request::Absurd(e, goal) => Answer::Handle(refusable(self.absurd_request(run, &e, goal, span))?),
@@ -4591,6 +4646,50 @@ impl Host<'_> {
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     fn cutsat_solve_request(&self, _n_vars: u64, _words: &[u64]) -> Option<CutSatView> {
         None
+    }
+
+    /// `CCSolve(words)`: invoke the Heather-compiled certified x86-64 Congruence
+    /// Closure solver (`heather_linked::cc::solve_flat`) on the flat buffer.
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    fn cc_solve_request(&self, words: &[u64]) -> CCView {
+        let Some(verdict) = heather_linked::cc::solve_flat(words) else {
+            return CCView::Fallback;
+        };
+        let flatten_edges = |edges: Vec<heather_linked::cc::CCProofEdge>| -> Vec<u64> {
+            let mut out = Vec::with_capacity(edges.len() * 6);
+            for e in edges {
+                out.push(e.edge_u);
+                out.push(e.edge_v);
+                out.push(e.kind);
+                out.push(e.arg_a);
+                out.push(e.arg_b);
+                out.push(e.dir);
+            }
+            out
+        };
+        match verdict {
+            heather_linked::cc::CCVerdict::Proved { edges } => {
+                CCView::Proved { edges: flatten_edges(edges) }
+            }
+            heather_linked::cc::CCVerdict::Conflict {
+                conflict_kind,
+                conflict_a,
+                conflict_b,
+                edges,
+            } => CCView::Conflict {
+                kind: conflict_kind,
+                a: conflict_a,
+                b: conflict_b,
+                edges: flatten_edges(edges),
+            },
+            heather_linked::cc::CCVerdict::Sat { reps } => CCView::Sat { reps },
+            heather_linked::cc::CCVerdict::Overflow => CCView::Fallback,
+        }
+    }
+
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+    fn cc_solve_request(&self, _words: &[u64]) -> CCView {
+        CCView::Fallback
     }
 
     fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {

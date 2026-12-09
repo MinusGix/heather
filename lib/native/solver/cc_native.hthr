@@ -1,0 +1,1098 @@
+// Certified Native x86-64 Proof-Producing Congruence Closure (`cc_solve`),
+// compiled via `heather compile-x86` and linked into `crates/linked` (`EXPORTS.tsv`).
+//
+// Implements binary curried Nieuwenhuis–Oliveras proof-producing congruence
+// closure over a caller-owned flat `&mut [u8]` little-endian `u64` buffer:
+//   - Path-halving union-find with union-by-size (`O(alpha(n))`).
+//   - Open-addressed power-of-2 multiplicative signature hash table (`O(1)` lookup,
+//     zero `UDiv`/`URem`).
+//   - Separate intrusive `left`/`right` use-lists per e-class for `O(n log n)`
+//     congruence propagation.
+//   - Constructor injectivity (`CtorInj`) and disjointness (`CtorDisjoint`)
+//     over curried constructor spines of arbitrary arity.
+//   - Uncompressed Nieuwenhuis–Oliveras proof forest (`pf_parent`) with
+//     on-merge smaller-tree re-rooting and LCA-based `explain(u, v)` proof
+//     extraction emitting minimal 6-word primitive justification edges.
+//
+// Buffer word layout (`u64` little-endian words, `NODE_STRIDE = 12`, `AUX_STRIDE = 6`):
+//   Header `buf[0..24]`:
+//     0: status        (0 = saturated/no target, 1 = target proved, 2 = conflict, 3 = overflow)
+//     1: n_nodes       (node count; node `i` at word `24 + i * 12`)
+//     2: n_eqs         (input equations count; eq `k` at `eqs_base + k * 2`: `[lhs, rhs]`)
+//     3: n_neqs        (input disequations count; neq `k` at `eqs_base + 2*n_eqs + k*2`)
+//     4: target_lhs    (`0xFFFFFFFFFFFFFFFF` = none)
+//     5: target_rhs
+//     6: conflict_kind (1 = NeqClash(neq_idx), 2 = CtorDisjoint(c1, c2))
+//     7: conflict_a    (neq_idx or c1)
+//     8: conflict_b    (0 or c2)
+//     9: proof_len     (number of 6-word proof edges emitted at `proof_base`)
+//    10: sig_mask      (`sig_cap - 1`, power-of-2 minus 1)
+//    11: aux_base      (word offset of `n_nodes * 6` aux array)
+//    12: sig_base      (word offset of `(sig_mask + 1) * 3` signature table)
+//    13: work_base     (word offset of `max_work * 5` worklist / explain queue)
+//    14: proof_base    (word offset of `max_proof * 6` proof edge output)
+//    15: eqs_base      (word offset of input eqs + neqs)
+//    16: max_work      (worklist capacity in 5-word entries)
+//    17: max_proof     (proof output capacity in 6-word edges)
+//    18: work_head     (queue read cursor)
+//    19: work_tail     (queue write cursor)
+//    20: ex_head       (explain queue read cursor)
+//    21: ex_tail       (explain queue write cursor)
+//    22: ex_status     (0 = ok, 3 = overflow)
+//    23: reserved
+//
+//   Node `i` at `b = 24 + i * 12`:
+//     +0: kind       (0 = atom, 1 = binary App(left, right))
+//     +1: left
+//     +2: right
+//     +3: ctor_ty    (0 = not a ctor root, else ty_id + 1)
+//     +4: ctor_tag   (constructor index within ctor_ty)
+//     +5: uf_parent  (union-find parent, initially `i`)
+//     +6: uf_size    (class size, initially `1`)
+//     +7: pf_parent  (proof-forest parent, `0xFFFFFFFFFFFFFFFF` = root)
+//     +8: pf_kind    (1 = Given(eq_id), 2 = Cong(n1, n2), 3 = CtorInj(r1, r2, field))
+//     +9: pf_a       (`eq_id` or `n1` or `r1`)
+//    +10: pf_b       (`0` or `n2` or `(r2 << 16) | field_idx`)
+//    +11: pf_dir     (0 = edge justifies `node = pf_parent`, 1 = `pf_parent = node`)
+//
+//   Aux `i` at `a = aux_base + i * 6`:
+//     +0: use_head_l (head of App list with `rep(left) == i`, `MAX` = nil)
+//     +1: use_next_l (next App in left-use-list)
+//     +2: use_head_r (head of App list with `rep(right) == i`, `MAX` = nil)
+//     +3: use_next_r (next App in right-use-list)
+//     +4: class_ctor (ctor node in class `i`, `MAX` = none)
+//     +5: ctor_arity (constructor field count for ctor root `i`)
+//
+//   Signature slot `s` at `sig_base + s * 3`:
+//     +0: key_l      (`rep(left) + 1`, `0` = empty)
+//     +1: key_r      (`rep(right)`)
+//     +2: node_id    (canonical App node)
+//
+//   Proof edge `e` at `proof_base + e * 6`:
+//     +0: edge_u     (source endpoint of forest edge)
+//     +1: edge_v     (target endpoint of forest edge)
+//     +2: kind       (1 = Given, 2 = Cong, 3 = CtorInj)
+//     +3: arg_a      (`eq_id` / `n1` / `r1`)
+//     +4: arg_b      (`0` / `n2` / `(r2 << 16) | field_idx`)
+//     +5: dir        (0 = justifies `edge_u = edge_v`, 1 = justifies `edge_v = edge_u`)
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import bitvec_div;
+import algebra;
+import omega;
+import rt;
+import rt_reflect;
+import rt_lower;
+import rt_loop;
+import rt_file;
+import rt_file_lower;
+import rt_file_loop;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_run;
+import function_ir_link;
+import function_ir_placeless;
+import runtime;
+import runtime_file;
+import stored_words;
+
+// ---------------------------------------------------------------------------
+// 1. Word accessors and pure helpers
+
+runtime fn cc_get(buf: List<u8>, blen, idx: u64) → u64 {
+    buf.u64_le_within(blen, idx << 3)
+}
+
+runtime fn List::cc_set(mut self buf: List<u8>, blen, idx, v: u64) → u64 {
+    buf.put_u64_le_within(blen, idx << 3, v)
+}
+
+runtime fn cc_node_base(id: u64) → u64 { 24 + id * 12 }
+
+runtime fn cc_aux_base(buf: List<u8>, blen, id: u64) → u64 {
+    cc_get(buf, blen, 11) + id * 6
+}
+
+runtime fn cc_sig_hash(rl, rr, mask: u64) → u64 {
+    let h1 = (rl + 1) * 0x9E3779B97F4A7C15;
+    let h2 = (rr + 1) * 0xBF58476D1CE4E5B9;
+    let h = h1 ⊕ (h2 >> 17) ⊕ (h2 << 13);
+    (h ⊕ (h >> 31)) & mask
+}
+
+// ---------------------------------------------------------------------------
+// 2. Union-find (read-only find with bounded steps, plus final compression)
+
+runtime fn cc_find_go(buf: List<u8>, blen, cur, step, limit: u64) → u64
+    decreases (limit - step).toNat() {
+    if h: step < limit {
+        let p = cc_get(buf, blen, cc_node_base(cur) + 5);
+        if p = cur {
+            cc_find_go(buf, blen, cur, step + 1, limit)
+        } else {
+            cc_find_go(buf, blen, p, step + 1, limit)
+        }
+    } else {
+        cur
+    }
+}
+
+runtime fn cc_find(buf: List<u8>, blen, id: u64) → u64 {
+    cc_find_go(buf, blen, id, 0, 32)
+}
+
+runtime fn List::cc_compress_all_go(mut self buf: List<u8>, blen, i, n_nodes: u64) → u64
+    decreases (n_nodes - i).toNat() {
+    match h: i.unsigned_lt_bit(n_nodes) {
+        False => 0,
+        True => {
+            buf.cc_set(blen, cc_node_base(i) + 5, cc_find(buf, blen, i));
+            buf.cc_compress_all_go(blen, i + 1, n_nodes)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, i, n_nodes, h); bv_omega };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Signature hash table (linear probing over power-of-2 table)
+
+// Probe for `(rl, rr)` packed as `(rl << 32) | rr` in `sig_table`.
+// Returns `(found_flag << 63) | slot_idx`, or `0xFFFFFFFFFFFFFFFF` if full.
+runtime fn cc_sig_probe_slot(buf: List<u8>, blen, rl_rr, slot, res: u64) → u64 {
+    if !(res = 0xFFFFFFFFFFFFFFFF) {
+        res
+    } else {
+        let sb = cc_get(buf, blen, 12) + slot * 3;
+        let kl = cc_get(buf, blen, sb);
+        let rl = rl_rr >> 32;
+        let rr = rl_rr & 0xFFFFFFFF;
+        if kl = 0 {
+            slot
+        } else if (kl = rl + 1) && (cc_get(buf, blen, sb + 1) = rr) {
+            0x8000000000000000 | slot
+        } else {
+            res
+        }
+    }
+}
+
+runtime fn cc_sig_probe_go(buf: List<u8>, blen, rl_rr, slot, step, limit, res: u64) → u64
+    decreases (limit - step).toNat() {
+    if h: step < limit {
+        let mask = cc_get(buf, blen, 10);
+        let res2 = cc_sig_probe_slot(buf, blen, rl_rr, slot, res);
+        cc_sig_probe_go(buf, blen, rl_rr, (slot + 1) & mask, step + 1, limit, res2)
+    } else {
+        res
+    }
+}
+
+runtime fn cc_sig_probe(buf: List<u8>, blen, rl, rr: u64) → u64 {
+    let mask = cc_get(buf, blen, 10);
+    let start = cc_sig_hash(rl, rr, mask);
+    let max_probes: u64 = if mask < 64 { mask + 1 } else { 64 };
+    cc_sig_probe_go(buf, blen, (rl << 32) | rr, start, 0, max_probes, 0xFFFFFFFFFFFFFFFF)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Worklist queue (`work_base + idx * 5`: `[a, b, kind, arg_a, arg_b]`)
+
+runtime fn List::cc_work_write_a(mut self buf: List<u8>, blen, pos, a, b, kind: u64) → u64 {
+    buf.cc_set(blen, pos, a);
+    buf.cc_set(blen, pos + 1, b);
+    buf.cc_set(blen, pos + 2, kind);
+    1
+}
+
+runtime fn List::cc_work_write_b(mut self buf: List<u8>, blen, pos, arg_a, arg_b, tail: u64) → u64 {
+    buf.cc_set(blen, pos + 3, arg_a);
+    buf.cc_set(blen, pos + 4, arg_b);
+    buf.cc_set(blen, 19, tail + 1);
+    1
+}
+
+runtime fn List::cc_enqueue_commit_at(mut self buf: List<u8>, blen, pos, a_b, kind, arg_a, arg_b, tail: u64) → u64 {
+    buf.cc_work_write_a(blen, pos, a_b >> 32, a_b & 0xFFFFFFFF, kind);
+    buf.cc_work_write_b(blen, pos, arg_a, arg_b, tail)
+}
+
+runtime fn List::cc_enqueue_commit(mut self buf: List<u8>, blen, a_b, kind, arg_a, arg_b, tail: u64) → u64 {
+    buf.cc_enqueue_commit_at(blen, cc_get(buf, blen, 13) + tail * 5, a_b, kind, arg_a, arg_b, tail)
+}
+
+runtime fn List::cc_enqueue(mut self buf: List<u8>, blen, a, b, kind, arg_a, arg_b: u64) → u64 {
+    let tail = cc_get(buf, blen, 19);
+    if tail < cc_get(buf, blen, 16) {
+        buf.cc_enqueue_commit(blen, (a << 32) | b, kind, arg_a, arg_b, tail)
+    } else {
+        buf.cc_set(blen, 0, 3);
+        0
+    }
+}
+
+// Insert App node `p` into signature table; if another App `q` already has
+// signature `(find(left(p)), find(right(p)))`, enqueue `Cong(p, q)`.
+runtime fn List::cc_sig_insert_at(mut self buf: List<u8>, blen, sb, rl, rr, p: u64) → u64 {
+    buf.cc_set(blen, sb, rl + 1);
+    buf.cc_set(blen, sb + 1, rr);
+    buf.cc_set(blen, sb + 2, p);
+    1
+}
+
+runtime fn cc_same_class(buf: List<u8>, blen, p, q: u64) → u64 {
+    if cc_find(buf, blen, p) = cc_find(buf, blen, q) { 1 } else { 0 }
+}
+
+runtime fn List::cc_register_sig_pair_do(mut self buf: List<u8>, blen, p, q, same: u64) → u64 {
+    if same = 1 { 1 } else { buf.cc_enqueue(blen, p, q, 2, p, q) }
+}
+
+runtime fn List::cc_register_sig_pair(mut self buf: List<u8>, blen, p, q: u64) → u64 {
+    buf.cc_register_sig_pair_do(blen, p, q, cc_same_class(buf, blen, p, q))
+}
+
+runtime fn List::cc_register_sig_hit(mut self buf: List<u8>, blen, p, slot: u64) → u64 {
+    buf.cc_register_sig_pair(blen, p, cc_get(buf, blen, cc_get(buf, blen, 12) + slot * 3 + 2))
+}
+
+runtime fn List::cc_register_sig_nonfull(mut self buf: List<u8>, blen, p, rl, rr, pr: u64) → u64 {
+    match pr.unsigned_lt_bit(0x8000000000000000) {
+        False => buf.cc_register_sig_hit(blen, p, pr & 0x7FFFFFFFFFFFFFFF),
+        True => buf.cc_sig_insert_at(blen, cc_get(buf, blen, 12) + pr * 3, rl, rr, p),
+    }
+}
+
+runtime fn List::cc_register_sig_do(mut self buf: List<u8>, blen, p, rl, rr, pr: u64) → u64 {
+    if pr = 0xFFFFFFFFFFFFFFFF {
+        buf.cc_set(blen, 0, 3);
+        0
+    } else {
+        buf.cc_register_sig_nonfull(blen, p, rl, rr, pr)
+    }
+}
+
+runtime fn List::cc_register_sig(mut self buf: List<u8>, blen, p: u64) → u64 {
+    let nb = cc_node_base(p);
+    let rl = cc_find(buf, blen, cc_get(buf, blen, nb + 1));
+    let rr = cc_find(buf, blen, cc_get(buf, blen, nb + 2));
+    buf.cc_register_sig_do(blen, p, rl, rr, cc_sig_probe(buf, blen, rl, rr))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Initialization: register all App nodes in signature table & use-lists,
+//    set `class_ctor` for constructor roots, and enqueue all input equations.
+
+runtime fn List::cc_link_use_l_at(mut self buf: List<u8>, blen, p, al: u64) → u64 {
+    buf.cc_set(blen, cc_aux_base(buf, blen, p) + 1, cc_get(buf, blen, al));
+    buf.cc_set(blen, al, p);
+    1
+}
+
+runtime fn List::cc_link_use_l(mut self buf: List<u8>, blen, p, l_rep: u64) → u64 {
+    buf.cc_link_use_l_at(blen, p, cc_aux_base(buf, blen, l_rep))
+}
+
+runtime fn List::cc_link_use_r_at(mut self buf: List<u8>, blen, p, ar: u64) → u64 {
+    buf.cc_set(blen, cc_aux_base(buf, blen, p) + 3, cc_get(buf, blen, ar + 2));
+    buf.cc_set(blen, ar + 2, p);
+    1
+}
+
+runtime fn List::cc_link_use_r(mut self buf: List<u8>, blen, p, r_rep: u64) → u64 {
+    buf.cc_link_use_r_at(blen, p, cc_aux_base(buf, blen, r_rep))
+}
+
+runtime fn List::cc_init_node(mut self buf: List<u8>, blen, i: u64) → u64 {
+    let nb = cc_node_base(i);
+    if !(cc_get(buf, blen, nb + 3) = 0) {
+        buf.cc_set(blen, cc_aux_base(buf, blen, i) + 4, i);
+        1
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_init_node_l_do(mut self buf: List<u8>, blen, i, is_app: u64) → u64 {
+    if is_app = 1 {
+        buf.cc_link_use_l(blen, i, cc_get(buf, blen, cc_node_base(i) + 1))
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_init_node_r_do(mut self buf: List<u8>, blen, i, is_app: u64) → u64 {
+    if is_app = 1 {
+        buf.cc_link_use_r(blen, i, cc_get(buf, blen, cc_node_base(i) + 2))
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_init_node_sig_do(mut self buf: List<u8>, blen, i, is_app: u64) → u64 {
+    if is_app = 1 {
+        buf.cc_register_sig(blen, i)
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_init_nodes_go(mut self buf: List<u8>, blen, i, n_nodes: u64) → u64
+    decreases (n_nodes - i).toNat() {
+    match h: i.unsigned_lt_bit(n_nodes) {
+        False => 1,
+        True => {
+            buf.cc_init_node(blen, i);
+            buf.cc_init_node_l_do(blen, i, cc_get(buf, blen, cc_node_base(i)));
+            buf.cc_init_node_r_do(blen, i, cc_get(buf, blen, cc_node_base(i)));
+            buf.cc_init_node_sig_do(blen, i, cc_get(buf, blen, cc_node_base(i)));
+            buf.cc_init_nodes_go(blen, i + 1, n_nodes)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, i, n_nodes, h); bv_omega };
+}
+
+runtime fn List::cc_enqueue_eqs_go(mut self buf: List<u8>, blen, k, n_eqs: u64) → u64
+    decreases (n_eqs - k).toNat() {
+    match h: k.unsigned_lt_bit(n_eqs) {
+        False => 1,
+        True => {
+            let eb = cc_get(buf, blen, 15) + k * 2;
+            buf.cc_enqueue(blen, cc_get(buf, blen, eb), cc_get(buf, blen, eb + 1), 1, k, 0);
+            buf.cc_enqueue_eqs_go(blen, k + 1, n_eqs)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, k, n_eqs, h); bv_omega };
+}
+
+// ---------------------------------------------------------------------------
+// 6. Nieuwenhuis–Oliveras proof-forest re-rooting & edge attachment
+
+runtime fn List::cc_pf_set_edge(mut self buf: List<u8>, blen, node, parent, kind, pa, pb, dir: u64) → u64 {
+    let nb = cc_node_base(node);
+    buf.cc_set(blen, nb + 7, parent);
+    buf.cc_set(blen, nb + 8, kind);
+    buf.cc_set(blen, nb + 9, pa);
+    buf.cc_set(blen, nb + 10, pb);
+    buf.cc_set(blen, nb + 11, dir);
+    1
+}
+
+// Re-root `cur`'s proof-forest tree at `cur`, flipping edges along the path to the old root.
+// Uses header scratch words `buf[20..24]` (unused during saturation) to stage the next edge.
+runtime fn List::cc_reroot_save_next(mut self buf: List<u8>, blen, cur: u64) → u64 {
+    let nb = cc_node_base(cur);
+    buf.cc_set(blen, 20, cc_get(buf, blen, nb + 7));
+    buf.cc_set(blen, 21, (cc_get(buf, blen, nb + 8) << 1) | (cc_get(buf, blen, nb + 11) ⊕ 1));
+    buf.cc_set(blen, 22, cc_get(buf, blen, nb + 9));
+    buf.cc_set(blen, 23, cc_get(buf, blen, nb + 10));
+    1
+}
+
+runtime fn List::cc_reroot_go(mut self buf: List<u8>, blen, cur, prev, pkd, pa, pb, rem: u64) → u64
+    decreases rem.toNat() {
+    match h: (0: u64).unsigned_lt_bit(rem) {
+        False => 1,
+        True => if cur = 0xFFFFFFFFFFFFFFFF {
+            buf.cc_reroot_go(blen, cur, prev, pkd, pa, pb, rem - 1)
+        } else {
+            buf.cc_reroot_save_next(blen, cur);
+            buf.cc_pf_set_edge(blen, cur, prev, pkd >> 1, pa, pb, pkd & 1);
+            buf.cc_reroot_go(blen, cc_get(buf, blen, 20), cur, cc_get(buf, blen, 21), cc_get(buf, blen, 22), cc_get(buf, blen, 23), rem - 1)
+        },
+    }
+    on ?dec1 := { let pos = bitvec_omega::unsigned_true(64, 0, rem, h); bv_omega };
+    on ?dec2 := { let pos = bitvec_omega::unsigned_true(64, 0, rem, h); bv_omega };
+}
+
+runtime fn List::cc_pf_link(mut self buf: List<u8>, blen, a, b, kd, arg_a, arg_b: u64) → u64 {
+    buf.cc_reroot_go(blen, a, 0xFFFFFFFFFFFFFFFF, 0, 0, 0, cc_get(buf, blen, 1));
+    buf.cc_pf_set_edge(blen, a, b, kd >> 1, arg_a, arg_b, kd & 1)
+}
+
+// ---------------------------------------------------------------------------
+// 7. Constructor injectivity / disjointness and use-list propagation on merge
+
+runtime fn List::cc_ctor_inj_go(mut self buf: List<u8>, blen, n1, n2, c1, c2, rem: u64) → u64
+    decreases rem.toNat() {
+    match h: (0: u64).unsigned_lt_bit(rem) {
+        False => 1,
+        True => {
+            let fidx = rem - 1;
+            let b1 = cc_node_base(n1);
+            let b2 = cc_node_base(n2);
+            buf.cc_enqueue(blen, cc_get(buf, blen, b1 + 2), cc_get(buf, blen, b2 + 2), 3, c1, (c2 << 16) | fidx);
+            buf.cc_ctor_inj_go(blen, cc_get(buf, blen, b1 + 1), cc_get(buf, blen, b2 + 1), c1, c2, fidx)
+        },
+    }
+    on ?dec1 := { let pos = bitvec_omega::unsigned_true(64, 0, rem, h); bv_omega };
+}
+
+runtime fn List::cc_set_ctor_disjoint(mut self buf: List<u8>, blen, c1, c2: u64) → u64 {
+    buf.cc_set(blen, 0, 2);
+    buf.cc_set(blen, 6, 2);
+    buf.cc_set(blen, 7, c1);
+    buf.cc_set(blen, 8, c2);
+    1
+}
+
+runtime fn cc_same_ctor_tag(buf: List<u8>, blen, c1, c2: u64) → u64 {
+    if cc_get(buf, blen, cc_node_base(c1) + 4) = cc_get(buf, blen, cc_node_base(c2) + 4) { 1 } else { 0 }
+}
+
+runtime fn List::cc_merge_ctors_same_do(mut self buf: List<u8>, blen, c1, c2, same_tag: u64) → u64 {
+    match same_tag.unsigned_lt_bit(1) {
+        True => buf.cc_set_ctor_disjoint(blen, c1, c2),
+        False => buf.cc_ctor_inj_go(blen, c1, c2, c1, c2, cc_get(buf, blen, cc_aux_base(buf, blen, c1) + 5)),
+    }
+}
+
+runtime fn List::cc_merge_ctors_same(mut self buf: List<u8>, blen, c1, c2: u64) → u64 {
+    buf.cc_merge_ctors_same_do(blen, c1, c2, cc_same_ctor_tag(buf, blen, c1, c2))
+}
+
+runtime fn cc_ctors_same_ty(buf: List<u8>, blen, c1, c2: u64) → u64 {
+    let t1 = cc_get(buf, blen, cc_node_base(c1) + 3);
+    let t2 = cc_get(buf, blen, cc_node_base(c2) + 3);
+    if !(t1 = 0) && (t1 = t2) { 1 } else { 0 }
+}
+
+runtime fn List::cc_merge_ctors_check(mut self buf: List<u8>, blen, c1, c2, same_ty: u64) → u64 {
+    if same_ty = 1 {
+        buf.cc_merge_ctors_same(blen, c1, c2)
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_merge_ctors_pair(mut self buf: List<u8>, blen, ab, c1, c2: u64) → u64 {
+    if c2 = 0xFFFFFFFFFFFFFFFF {
+        1
+    } else if c1 = 0xFFFFFFFFFFFFFFFF {
+        buf.cc_set(blen, ab + 4, c2);
+        1
+    } else {
+        buf.cc_merge_ctors_check(blen, c1, c2, cc_ctors_same_ty(buf, blen, c1, c2))
+    }
+}
+
+runtime fn List::cc_merge_ctors(mut self buf: List<u8>, blen, r_big, r_small: u64) → u64 {
+    let ab = cc_aux_base(buf, blen, r_big);
+    let as0 = cc_aux_base(buf, blen, r_small);
+    buf.cc_merge_ctors_pair(blen, ab, cc_get(buf, blen, ab + 4), cc_get(buf, blen, as0 + 4))
+}
+
+// Re-hash every App in `r_small`'s `left`-use-list and move it onto `r_big`'s `left`-use-list.
+runtime fn List::cc_move_use_l_one(mut self buf: List<u8>, blen, cur, r_big, nxt: u64) → u64 {
+    buf.cc_link_use_l(blen, cur, r_big);
+    buf.cc_register_sig(blen, cur);
+    nxt
+}
+
+runtime fn List::cc_move_use_l_go(mut self buf: List<u8>, blen, cur, r_big, step, limit: u64) → u64
+    decreases (limit - step).toNat() {
+    match h: step.unsigned_lt_bit(limit) {
+        False => 1,
+        True => if cur = 0xFFFFFFFFFFFFFFFF {
+            buf.cc_move_use_l_go(blen, cur, r_big, step + 1, limit)
+        } else {
+            let nxt = buf.cc_move_use_l_one(blen, cur, r_big, cc_get(buf, blen, cc_aux_base(buf, blen, cur) + 1));
+            buf.cc_move_use_l_go(blen, nxt, r_big, step + 1, limit)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+}
+
+runtime fn List::cc_move_use_r_one(mut self buf: List<u8>, blen, cur, r_big, nxt: u64) → u64 {
+    buf.cc_link_use_r(blen, cur, r_big);
+    buf.cc_register_sig(blen, cur);
+    nxt
+}
+
+runtime fn List::cc_move_use_r_go(mut self buf: List<u8>, blen, cur, r_big, step, limit: u64) → u64
+    decreases (limit - step).toNat() {
+    match h: step.unsigned_lt_bit(limit) {
+        False => 1,
+        True => if cur = 0xFFFFFFFFFFFFFFFF {
+            buf.cc_move_use_r_go(blen, cur, r_big, step + 1, limit)
+        } else {
+            let nxt = buf.cc_move_use_r_one(blen, cur, r_big, cc_get(buf, blen, cc_aux_base(buf, blen, cur) + 3));
+            buf.cc_move_use_r_go(blen, nxt, r_big, step + 1, limit)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+    on ?dec2 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+}
+
+runtime fn List::cc_clear_use_heads_at(mut self buf: List<u8>, blen, as0: u64) → u64 {
+    buf.cc_set(blen, as0, 0xFFFFFFFFFFFFFFFF);
+    buf.cc_set(blen, as0 + 2, 0xFFFFFFFFFFFFFFFF);
+    1
+}
+
+runtime fn List::cc_do_union_move(mut self buf: List<u8>, blen, r_big, n_nodes, hl, hr: u64) → u64 {
+    buf.cc_move_use_l_go(blen, hl, r_big, 0, n_nodes);
+    buf.cc_move_use_r_go(blen, hr, r_big, 0, n_nodes)
+}
+
+runtime fn List::cc_do_union_uses(mut self buf: List<u8>, blen, r_big, r_small, n_nodes, hl, hr: u64) → u64 {
+    buf.cc_do_union_move(blen, r_big, n_nodes, hl, hr);
+    buf.cc_merge_ctors(blen, r_big, r_small)
+}
+
+runtime fn List::cc_do_union_finish_go(mut self buf: List<u8>, blen, r_big, r_small, as0, hl, hr: u64) → u64 {
+    buf.cc_clear_use_heads_at(blen, as0);
+    buf.cc_do_union_uses(blen, r_big, r_small, cc_get(buf, blen, 1), hl, hr)
+}
+
+runtime fn List::cc_do_union_finish(mut self buf: List<u8>, blen, r_big, r_small, as0: u64) → u64 {
+    buf.cc_do_union_finish_go(blen, r_big, r_small, as0, cc_get(buf, blen, as0), cc_get(buf, blen, as0 + 2))
+}
+
+runtime fn List::cc_do_union_link(mut self buf: List<u8>, blen, r_big, r_small: u64) → u64 {
+    let bb = cc_node_base(r_big);
+    let bs = cc_node_base(r_small);
+    buf.cc_set(blen, bs + 5, r_big);
+    buf.cc_set(blen, bb + 6, cc_get(buf, blen, bb + 6) + cc_get(buf, blen, bs + 6));
+    1
+}
+
+runtime fn List::cc_do_union(mut self buf: List<u8>, blen, r_big, r_small: u64) → u64 {
+    buf.cc_do_union_link(blen, r_big, r_small);
+    buf.cc_do_union_finish(blen, r_big, r_small, cc_aux_base(buf, blen, r_small))
+}
+
+runtime fn List::cc_commit_merge(mut self buf: List<u8>, blen, a, b, ra_rb, kd, arg_a, arg_b: u64) → u64 {
+    buf.cc_pf_link(blen, a, b, kd, arg_a, arg_b);
+    buf.cc_do_union(blen, ra_rb >> 32, ra_rb & 0xFFFFFFFF)
+}
+
+runtime fn cc_pick(sw, x, y: u64) → u64 {
+    if sw = 1 { x } else { y }
+}
+
+runtime fn cc_merge_swap(buf: List<u8>, blen, ra, rb: u64) → u64 {
+    if cc_get(buf, blen, cc_node_base(ra) + 6) < cc_get(buf, blen, cc_node_base(rb) + 6) { 1 } else { 0 }
+}
+
+runtime fn List::cc_process_work_merge_sw(mut self buf: List<u8>, blen, pos, a, b, ra_rb, sw: u64) → u64 {
+    let ra = ra_rb >> 32;
+    let rb = ra_rb & 0xFFFFFFFF;
+    let kd = (cc_get(buf, blen, pos + 2) << 1) | (1 - sw);
+    buf.cc_commit_merge(blen, cc_pick(sw, a, b), cc_pick(sw, b, a), cc_pick(sw, (rb << 32) | ra, ra_rb), kd, cc_get(buf, blen, pos + 3), cc_get(buf, blen, pos + 4))
+}
+
+runtime fn List::cc_process_work_merge_opt(mut self buf: List<u8>, blen, pos, a, b, ra_rb, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => 1,
+        True => {
+            buf.cc_process_work_merge_sw(blen, pos, a, b, ra_rb, cc_merge_swap(buf, blen, ra_rb >> 32, ra_rb & 0xFFFFFFFF));
+            buf.cc_process_work_merge_opt(blen, pos, a, b, ra_rb, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn cc_work_ra_rb(buf: List<u8>, blen, pos: u64) → u64 {
+    (cc_find(buf, blen, cc_get(buf, blen, pos)) << 32) | cc_find(buf, blen, cc_get(buf, blen, pos + 1))
+}
+
+runtime fn cc_work_diff(ra_rb: u64) → u64 {
+    if (ra_rb >> 32) = (ra_rb & 0xFFFFFFFF) { 0 } else { 1 }
+}
+
+runtime fn List::cc_process_work_item_go(mut self buf: List<u8>, blen, pos, ra_rb: u64) → u64 {
+    buf.cc_process_work_merge_opt(blen, pos, cc_get(buf, blen, pos), cc_get(buf, blen, pos + 1), ra_rb, 0, cc_work_diff(ra_rb))
+}
+
+runtime fn cc_saturate_has_more(buf: List<u8>, blen: u64) → u64 {
+    if (cc_get(buf, blen, 0) = 0) && (cc_get(buf, blen, 18) < cc_get(buf, blen, 19)) { 1 } else { 0 }
+}
+
+runtime fn List::cc_saturate_one_do(mut self buf: List<u8>, blen, head, pos, ra_rb, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => 1,
+        True => {
+            buf.cc_set(blen, 18, head + 1);
+            buf.cc_process_work_item_go(blen, pos, ra_rb);
+            buf.cc_saturate_one_do(blen, head, pos, ra_rb, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_saturate_one_at(mut self buf: List<u8>, blen, head, pos: u64) → u64 {
+    buf.cc_saturate_one_do(blen, head, pos, cc_work_ra_rb(buf, blen, pos), 0, cc_saturate_has_more(buf, blen))
+}
+
+runtime fn List::cc_saturate_one(mut self buf: List<u8>, blen: u64) → u64 {
+    let head = cc_get(buf, blen, 18);
+    buf.cc_saturate_one_at(blen, head, cc_get(buf, blen, 13) + head * 5)
+}
+
+runtime fn List::cc_saturate_go(mut self buf: List<u8>, blen, step, limit: u64) → u64
+    decreases (limit - step).toNat() {
+    match h: step.unsigned_lt_bit(limit) {
+        False => 1,
+        True => {
+            buf.cc_saturate_one(blen);
+            buf.cc_saturate_go(blen, step + 1, limit)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+}
+
+// ---------------------------------------------------------------------------
+// 8. Check disequations for conflict after saturation
+
+runtime fn cc_neq_clash_step(buf: List<u8>, blen, neqs_base, k, n_neqs, hit: u64) → u64 {
+    if hit < n_neqs {
+        hit
+    } else {
+        let nb = neqs_base + k * 2;
+        let l = cc_get(buf, blen, nb);
+        let r = cc_get(buf, blen, nb + 1);
+        if cc_find(buf, blen, l) = cc_find(buf, blen, r) { k } else { hit }
+    }
+}
+
+runtime fn cc_find_neq_clash_go(buf: List<u8>, blen, neqs_base, k, n_neqs, hit: u64) → u64
+    decreases (n_neqs - k).toNat() {
+    if h: k < n_neqs {
+        let h2 = cc_neq_clash_step(buf, blen, neqs_base, k, n_neqs, hit);
+        cc_find_neq_clash_go(buf, blen, neqs_base, k + 1, n_neqs, h2)
+    } else {
+        hit
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Nieuwenhuis–Oliveras `explain(src, dst)` via LCA in `pf_parent`
+
+runtime fn cc_pf_depth_go(buf: List<u8>, blen, cur, d, rem: u64) → u64
+    decreases rem.toNat() {
+    if h: 0 < rem {
+        if cur = 0xFFFFFFFFFFFFFFFF {
+            cc_pf_depth_go(buf, blen, cur, d, rem - 1)
+        } else {
+            let p = cc_get(buf, blen, cc_node_base(cur) + 7);
+            if p = 0xFFFFFFFFFFFFFFFF {
+                cc_pf_depth_go(buf, blen, cur, d, rem - 1)
+            } else {
+                cc_pf_depth_go(buf, blen, p, d + 1, rem - 1)
+            }
+        }
+    } else {
+        d
+    }
+}
+
+runtime fn cc_pf_up_go(buf: List<u8>, blen, cur, steps, rem: u64) → u64
+    decreases rem.toNat() {
+    if h: 0 < rem {
+        if (steps = 0) || (cur = 0xFFFFFFFFFFFFFFFF) {
+            cc_pf_up_go(buf, blen, cur, steps, rem - 1)
+        } else {
+            cc_pf_up_go(buf, blen, cc_get(buf, blen, cc_node_base(cur) + 7), steps - 1, rem - 1)
+        }
+    } else {
+        cur
+    }
+}
+
+runtime fn cc_pf_lca_eq_go(buf: List<u8>, blen, u, v, rem: u64) → u64
+    decreases rem.toNat() {
+    if h: 0 < rem {
+        if (u = v) || (u = 0xFFFFFFFFFFFFFFFF) || (v = 0xFFFFFFFFFFFFFFFF) {
+            cc_pf_lca_eq_go(buf, blen, u, v, rem - 1)
+        } else {
+            cc_pf_lca_eq_go(buf, blen, cc_get(buf, blen, cc_node_base(u) + 7), cc_get(buf, blen, cc_node_base(v) + 7), rem - 1)
+        }
+    } else {
+        u
+    }
+}
+
+runtime fn cc_pf_lca(buf: List<u8>, blen, u, v: u64) → u64 {
+    let n = cc_get(buf, blen, 1);
+    let du = cc_pf_depth_go(buf, blen, u, 0, n);
+    let dv = cc_pf_depth_go(buf, blen, v, 0, n);
+    if du < dv {
+        let v2 = cc_pf_up_go(buf, blen, v, dv - du, n);
+        cc_pf_lca_eq_go(buf, blen, u, v2, n)
+    } else {
+        let u2 = cc_pf_up_go(buf, blen, u, du - dv, n);
+        cc_pf_lca_eq_go(buf, blen, u2, v, n)
+    }
+}
+
+// Check if edge `(u, v)` is already emitted in `proof_base[0..plen]` (dedup).
+runtime fn cc_proof_edge_step(buf: List<u8>, blen, pbase, uv, i, hit: u64) → u64 {
+    if 0 < hit {
+        1
+    } else {
+        let eb = pbase + i * 6;
+        let eu = cc_get(buf, blen, eb);
+        let ev = cc_get(buf, blen, eb + 1);
+        let u = uv >> 32;
+        let v = uv & 0xFFFFFFFF;
+        if ((eu = u) && (ev = v)) || ((eu = v) && (ev = u)) { 1 } else { 0 }
+    }
+}
+
+runtime fn cc_proof_has_edge_go(buf: List<u8>, blen, pbase, uv, i, plen, hit: u64) → u64
+    decreases (plen - i).toNat() {
+    if h: i < plen {
+        let h2 = cc_proof_edge_step(buf, blen, pbase, uv, i, hit);
+        cc_proof_has_edge_go(buf, blen, pbase, uv, i + 1, plen, h2)
+    } else {
+        hit
+    }
+}
+
+runtime fn List::cc_ex_push_commit_at(mut self buf: List<u8>, blen, pos, u, v, tail: u64) → u64 {
+    buf.cc_set(blen, pos, u);
+    buf.cc_set(blen, pos + 1, v);
+    buf.cc_set(blen, 21, tail + 1);
+    1
+}
+
+runtime fn List::cc_ex_push_commit(mut self buf: List<u8>, blen, u, v, tail: u64) → u64 {
+    buf.cc_ex_push_commit_at(blen, cc_get(buf, blen, 13) + tail * 5, u, v, tail)
+}
+
+runtime fn List::cc_ex_push(mut self buf: List<u8>, blen, u, v: u64) → u64 {
+    if u = v {
+        1
+    } else {
+        let tail = cc_get(buf, blen, 21);
+        if tail < cc_get(buf, blen, 16) {
+            buf.cc_ex_push_commit(blen, u, v, tail)
+        } else {
+            buf.cc_set(blen, 22, 3);
+            0
+        }
+    }
+}
+
+runtime fn List::cc_proof_write_a(mut self buf: List<u8>, blen, pos, u, v, kind: u64) → u64 {
+    buf.cc_set(blen, pos, u);
+    buf.cc_set(blen, pos + 1, v);
+    buf.cc_set(blen, pos + 2, kind);
+    1
+}
+
+runtime fn List::cc_proof_write_b(mut self buf: List<u8>, blen, pos, pa, pb, dir: u64) → u64 {
+    buf.cc_set(blen, pos + 3, pa);
+    buf.cc_set(blen, pos + 4, pb);
+    buf.cc_set(blen, pos + 5, dir);
+    1
+}
+
+runtime fn List::cc_ex_push_child(mut self buf: List<u8>, blen, pa, pb, off: u64) → u64 {
+    buf.cc_ex_push(blen, cc_get(buf, blen, cc_node_base(pa) + off), cc_get(buf, blen, cc_node_base(pb) + off))
+}
+
+runtime fn List::cc_ex_push_cong_go(mut self buf: List<u8>, blen, pa, pb, side: u64) → u64
+    decreases ((2: u64) - side).toNat() {
+    match h: side.unsigned_lt_bit(2) {
+        False => 1,
+        True => {
+            buf.cc_ex_push_child(blen, pa, pb, side + 1);
+            buf.cc_ex_push_cong_go(blen, pa, pb, side + 1)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, side, 2, h); bv_omega };
+}
+
+runtime fn List::cc_ex_push_cong(mut self buf: List<u8>, blen, pa, pb: u64) → u64 {
+    buf.cc_ex_push_cong_go(blen, pa, pb, 0)
+}
+
+runtime fn List::cc_emit_sub_obligations(mut self buf: List<u8>, blen, kind, pa, pb: u64) → u64 {
+    if kind = 2 {
+        buf.cc_ex_push_cong(blen, pa, pb)
+    } else if kind = 3 {
+        buf.cc_ex_push(blen, pa, pb >> 16)
+    } else {
+        1
+    }
+}
+
+runtime fn List::cc_emit_pf_edge_commit(mut self buf: List<u8>, blen, node, par, plen, kind, pa, pb: u64) → u64 {
+    buf.cc_proof_write_a(blen, cc_get(buf, blen, 14) + plen * 6, node, par, kind);
+    buf.cc_proof_write_b(blen, cc_get(buf, blen, 14) + plen * 6, pa, pb, cc_get(buf, blen, cc_node_base(node) + 11));
+    buf.cc_set(blen, 9, plen + 1);
+    buf.cc_emit_sub_obligations(blen, kind, pa, pb)
+}
+
+runtime fn List::cc_emit_pf_edge_go(mut self buf: List<u8>, blen, node, par, pbase, plen: u64) → u64 {
+    if cc_proof_has_edge_go(buf, blen, pbase, (node << 32) | par, 0, plen, 0) = 1 {
+        1
+    } else if !(plen < cc_get(buf, blen, 17)) {
+        buf.cc_set(blen, 22, 3);
+        0
+    } else {
+        let nb = cc_node_base(node);
+        buf.cc_emit_pf_edge_commit(blen, node, par, plen, cc_get(buf, blen, nb + 8), cc_get(buf, blen, nb + 9), cc_get(buf, blen, nb + 10))
+    }
+}
+
+runtime fn List::cc_emit_pf_edge(mut self buf: List<u8>, blen, node: u64) → u64 {
+    buf.cc_emit_pf_edge_go(blen, node, cc_get(buf, blen, cc_node_base(node) + 7), cc_get(buf, blen, 14), cc_get(buf, blen, 9))
+}
+
+runtime fn List::cc_walk_to_lca(mut self buf: List<u8>, blen, cur, lca, rem: u64) → u64
+    decreases rem.toNat() {
+    match h: (0: u64).unsigned_lt_bit(rem) {
+        False => 1,
+        True => if (cur = lca) || (cur = 0xFFFFFFFFFFFFFFFF) {
+            buf.cc_walk_to_lca(blen, cur, lca, rem - 1)
+        } else {
+            buf.cc_emit_pf_edge(blen, cur);
+            buf.cc_walk_to_lca(blen, cc_get(buf, blen, cc_node_base(cur) + 7), lca, rem - 1)
+        },
+    }
+    on ?dec1 := { let pos = bitvec_omega::unsigned_true(64, 0, rem, h); bv_omega };
+    on ?dec2 := { let pos = bitvec_omega::unsigned_true(64, 0, rem, h); bv_omega };
+}
+
+runtime fn List::cc_explain_pair_lca(mut self buf: List<u8>, blen, u, v, lca: u64) → u64 {
+    buf.cc_walk_to_lca(blen, u, lca, cc_get(buf, blen, 1));
+    buf.cc_walk_to_lca(blen, v, lca, cc_get(buf, blen, 1))
+}
+
+runtime fn List::cc_explain_pair(mut self buf: List<u8>, blen, u, v: u64) → u64 {
+    if u = v {
+        1
+    } else {
+        buf.cc_explain_pair_lca(blen, u, v, cc_pf_lca(buf, blen, u, v))
+    }
+}
+
+runtime fn List::cc_explain_step(mut self buf: List<u8>, blen, eh: u64) → u64 {
+    buf.cc_set(blen, 20, eh + 1);
+    let pos = cc_get(buf, blen, 13) + eh * 5;
+    buf.cc_explain_pair(blen, cc_get(buf, blen, pos), cc_get(buf, blen, pos + 1))
+}
+
+runtime fn cc_explain_has_more(buf: List<u8>, blen: u64) → u64 {
+    if (cc_get(buf, blen, 22) = 0) && (cc_get(buf, blen, 20) < cc_get(buf, blen, 21)) { 1 } else { 0 }
+}
+
+runtime fn List::cc_explain_one_do(mut self buf: List<u8>, blen, eh, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => 1,
+        True => {
+            buf.cc_explain_step(blen, eh);
+            buf.cc_explain_one_do(blen, eh, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_explain_one(mut self buf: List<u8>, blen: u64) → u64 {
+    buf.cc_explain_one_do(blen, cc_get(buf, blen, 20), 0, cc_explain_has_more(buf, blen))
+}
+
+runtime fn List::cc_explain_drain_go(mut self buf: List<u8>, blen, step, limit: u64) → u64
+    decreases (limit - step).toNat() {
+    match h: step.unsigned_lt_bit(limit) {
+        False => 1,
+        True => {
+            buf.cc_explain_one(blen);
+            buf.cc_explain_drain_go(blen, step + 1, limit)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, limit, h); bv_omega };
+}
+
+runtime fn List::cc_finish_explain(mut self buf: List<u8>, blen: u64) → u64 {
+    if cc_get(buf, blen, 22) = 3 {
+        buf.cc_set(blen, 0, 3);
+        3
+    } else {
+        cc_get(buf, blen, 0)
+    }
+}
+
+runtime fn List::cc_run_explain(mut self buf: List<u8>, blen, u, v: u64) → u64 {
+    buf.cc_set(blen, 9, 0);
+    buf.cc_set(blen, 20, 0);
+    buf.cc_set(blen, 21, 0);
+    buf.cc_set(blen, 22, 0);
+    buf.cc_ex_push(blen, u, v);
+    buf.cc_explain_drain_go(blen, 0, cc_get(buf, blen, 17));
+    buf.cc_finish_explain(blen)
+}
+
+// ---------------------------------------------------------------------------
+// 10. Top-level entry point: `List::cc_solve`
+
+runtime fn List::cc_report_neq_clash(mut self buf: List<u8>, blen, hit, neqs_base: u64) → u64 {
+    buf.cc_set(blen, 0, 2);
+    buf.cc_set(blen, 6, 1);
+    buf.cc_set(blen, 7, hit);
+    buf.cc_set(blen, 8, 0);
+    let nb = neqs_base + hit * 2;
+    buf.cc_run_explain(blen, cc_get(buf, blen, nb), cc_get(buf, blen, nb + 1))
+}
+
+runtime fn List::cc_report_target(mut self buf: List<u8>, blen, tl, tr: u64) → u64 {
+    buf.cc_set(blen, 0, 1);
+    buf.cc_run_explain(blen, tl, tr)
+}
+
+runtime fn cc_target_proved(buf: List<u8>, blen: u64) → u64 {
+    let tl = cc_get(buf, blen, 4);
+    let tr = cc_get(buf, blen, 5);
+    if !(tl = 0xFFFFFFFFFFFFFFFF) && (cc_find(buf, blen, tl) = cc_find(buf, blen, tr)) { 1 } else { 0 }
+}
+
+runtime fn List::cc_report_target_opt(mut self buf: List<u8>, blen, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_report_target(blen, cc_get(buf, blen, 4), cc_get(buf, blen, 5));
+            buf.cc_report_target_opt(blen, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_check_target(mut self buf: List<u8>, blen: u64) → u64 {
+    buf.cc_report_target_opt(blen, 0, cc_target_proved(buf, blen))
+}
+
+runtime fn List::cc_report_neq_opt(mut self buf: List<u8>, blen, hit, neqs_base, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_report_neq_clash(blen, hit, neqs_base);
+            buf.cc_report_neq_opt(blen, hit, neqs_base, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_check_target_opt(mut self buf: List<u8>, blen, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_check_target(blen);
+            buf.cc_check_target_opt(blen, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_check_neqs_do(mut self buf: List<u8>, blen, hit, neqs_base, has_hit: u64) → u64 {
+    buf.cc_report_neq_opt(blen, hit, neqs_base, 0, has_hit);
+    buf.cc_check_target_opt(blen, 0, 1 - has_hit)
+}
+
+runtime fn List::cc_check_neqs(mut self buf: List<u8>, blen: u64) → u64 {
+    let n_eqs = cc_get(buf, blen, 2);
+    let n_neqs = cc_get(buf, blen, 3);
+    let neqs_base = cc_get(buf, blen, 15) + n_eqs * 2;
+    let hit = cc_find_neq_clash_go(buf, blen, neqs_base, 0, n_neqs, n_neqs);
+    let has_hit: u64 = if hit < n_neqs { 1 } else { 0 };
+    buf.cc_check_neqs_do(blen, hit, neqs_base, has_hit)
+}
+
+runtime fn List::cc_explain_conflict_opt(mut self buf: List<u8>, blen, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_run_explain(blen, cc_get(buf, blen, 7), cc_get(buf, blen, 8));
+            buf.cc_explain_conflict_opt(blen, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_check_neqs_opt(mut self buf: List<u8>, blen, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_check_neqs(blen);
+            buf.cc_check_neqs_opt(blen, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_check_outcome_st(mut self buf: List<u8>, blen, st: u64) → u64 {
+    let is_c: u64 = if st = 2 { 1 } else { 0 };
+    let is_ok: u64 = if st = 0 { 1 } else { 0 };
+    buf.cc_explain_conflict_opt(blen, 0, is_c);
+    buf.cc_check_neqs_opt(blen, 0, is_ok)
+}
+
+runtime fn List::cc_check_outcome(mut self buf: List<u8>, blen: u64) → u64 {
+    buf.cc_check_outcome_st(blen, cc_get(buf, blen, 0))
+}
+
+runtime fn List::cc_solve_phase1(mut self buf: List<u8>, blen, n_nodes, n_eqs, max_work: u64) → u64 {
+    buf.cc_init_nodes_go(blen, 0, n_nodes);
+    buf.cc_enqueue_eqs_go(blen, 0, n_eqs);
+    buf.cc_saturate_go(blen, 0, max_work)
+}
+
+runtime fn List::cc_solve_phase2(mut self buf: List<u8>, blen, n_nodes: u64) → u64 {
+    buf.cc_compress_all_go(blen, 0, n_nodes);
+    buf.cc_check_outcome(blen)
+}
+
+runtime fn List::cc_solve_full_opt(mut self buf: List<u8>, blen, n_nodes, n_eqs, max_work, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_solve_phase1(blen, n_nodes, n_eqs, max_work);
+            buf.cc_solve_phase2(blen, n_nodes);
+            buf.cc_solve_full_opt(blen, n_nodes, n_eqs, max_work, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_solve_explain_opt(mut self buf: List<u8>, blen, step, run: u64) → u64
+    decreases (run - step).toNat() {
+    match h: step.unsigned_lt_bit(run) {
+        False => cc_get(buf, blen, 0),
+        True => {
+            buf.cc_run_explain(blen, cc_get(buf, blen, 4), cc_get(buf, blen, 5));
+            buf.cc_solve_explain_opt(blen, step + 1, run)
+        },
+    }
+    on ?dec1 := { let below = bitvec_omega::unsigned_true(64, step, run, h); bv_omega };
+}
+
+runtime fn List::cc_solve_go(mut self buf: List<u8>, blen, n_nodes, n_eqs, max_work, is_full: u64) → u64 {
+    buf.cc_solve_full_opt(blen, n_nodes, n_eqs, max_work, 0, is_full);
+    buf.cc_solve_explain_opt(blen, 0, 1 - is_full)
+}
+
+runtime fn List::cc_solve(mut self buf: List<u8>, blen, mode: u64) → u64 {
+    let is_full: u64 = if mode = 0 { 1 } else { 0 };
+    buf.cc_solve_go(blen, cc_get(buf, blen, 1), cc_get(buf, blen, 2), cc_get(buf, blen, 16), is_full)
+}
