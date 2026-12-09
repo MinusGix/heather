@@ -114,10 +114,19 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
 3. **Gap A3 (CLOSED on `k0/horizon-1`): Closing the `Soundness.lean` ↔ `Consistency.lean` Level Bridge**
    - *Closed:* Added `--max-level N` (`CheckConfig.maxLevel : Option Level`, `exprLevelsWithin`, `declLevelsWithin`) with Rust/Lean parity (`k0_check`, `k0_lean`, `scripts/k0-crosscheck`), and proved unconditional end-to-end executable-checker consistency in `crates/core-kernel/lean/CoreKernel/Spec/CheckConsistency.lean` (`checkEnv_le3_consistent`, `checkEnv_le3_no_empty`, `checkEnv_le3_no_sEmpty`, `checkEnv_le3_no_closed_empty_term`, axioms strictly `[propext, Classical.choice, Quot.sound]`, zero `sorry`).
 
-4. **Gap A4: `K0` Fragment vs. Full Heather `Ψ` (`IWf`, `M` Codata, Universe Polymorphism, Modal DeLaM)**
-   - *Today:* `export-k0` refuses `IWf`, `M`/codata, `ULam`/`UApp`, and modal terms (`□`, `box`, `letbox`, `CtxPi`, `TyPi`, code recursor). Thus `lib/native/bytes_level/` and `lib/std/itrees/` proofs are checked only by 43.3k-LOC `crates/kernel`, not yet by `K0`/`k0_lean`.
-   - *Impact:* Heather's strongest production artifacts (`owned fn` optimizing compiler, `Fresh` arena, `SwissTable`, drop-in `.o` proofs) do not yet pass through the tiny Lean-verified checker.
-   - *Fix:* Audit which exact refused constructs actually occur in `bytes_level`'s closure (often just `IWf` or a few helper lemmas!), then either (i) keep `bytes_level`'s proof closure inside `K0` (or compile `IWf → Wf` during export), and/or (ii) extend `K0 → K1` + Lean `Spec` with `IWf` and `M` codata; later add declarative DeLaM `Spec` for full `Ψ` (`K_full`).
+4. **Gap A4 (Audited on `k0/horizon-1` — much smaller than expected!):** `K0` Fragment vs. Full Heather `Ψ`
+   - *Audit results (`x86_64` + `linux_x86_64_sim` + `bytes_memory` + `bytes_level` + `bytes_level_whole` + `bytes_level_arena`, 15,020 total declarations):*
+     - **ZERO `IWf` refusals, ZERO `ULam`/`UApp` refusals, ZERO modal DeLaM refusals, ZERO `PairAt`/`InlAt`/`InrAt` spelling refusals, ZERO `k0_check` rejections, ZERO `--max-level 3` rejections!**
+     - The **only** two root refusals across the entire 15,020-decl native compiler stack were:
+       1. `14× NatLit(18446744073709551616)` (`2^64 = u64::MAX + 1`) — **now fixed** in `crates/cli/src/export_k0.rs` by peeling `Succ` down to `NatLit(u64::MAX)`.
+       2. `6× M` codata (`transition::ForeverN` / `StarDiagram::forever_n`, used only for infinite divergence, never referenced by terminating `Site::Returns` / `Tracks` cones).
+     - **First `bytes_level` theorem verified end-to-end by Lean 4 `k0_lean --max-level 3`:** `bytes_level_whole::Site::tracks_runs_as` exported with **1,117/1,117 decls verified** (`0` axioms, `0` skipped-fuel, `0` skipped-dep, `0` rejected, Rust↔Lean `diff = 0`).
+     - **Fuel profile on full unpruned closures (5M default fuel, `--max-level 3`):**
+       - `x86_64.hthr`: `5,986` exported, `5,962` verified, `10` skipped-fuel, `14` skipped-dep, `0` rejected.
+       - `bytes_level_whole.hthr`: `10,404` exported, `10,230` verified (`10,306` at 50M fuel: only `16` skipped-fuel), `0` rejected.
+       - `bytes_level.hthr`: `14,669` exported, `14,295` verified, `111` skipped-fuel, `263` skipped-dep, `0` rejected.
+       - `bytes_level_arena.hthr`: `14,904` exported, `14,530` verified, `111` skipped-fuel, `263` skipped-dep, `0` rejected.
+   - *Implication:* **`K0 → K1` does NOT need `IWf` for `bytes_level`!** Closing Gap A4 for the optimizing native compiler stack requires only fuel-friendly proof factoring for the ~16–111 high-fuel decls (and resolving pre-existing `master` elaboration errors in `bytes_level_agree.hthr:778` and `ownership/sequences.hthr:173` before auditing `bytes_level_replay` / `owned-native`). `M` codata is only needed if we also want to export infinite-divergence `ForeverN` proofs.
 
 5. **Gap A5: `K0.5` Runtime Performance & Memory Scaling**
    - *Today:* `K0.5` uses naive arena-backed WHNF without WHNF memoization or per-node hash-consing during substitution/conversion, and fixed BSS tables.

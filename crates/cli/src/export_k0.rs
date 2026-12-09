@@ -463,15 +463,35 @@ pub fn select_decls(
 
 fn print_refusal_summary(refused: &[RefusedDecl]) {
     let n = refused.len();
-    eprintln!(
-        "export-k0: bridge refused {n} declaration{}:",
-        if n == 1 { "" } else { "s" }
-    );
-    for r in refused.iter().take(10) {
-        eprintln!("  @{}\t{}\t{}", r.abs, r.name, r.reason);
+    let mut cascading = 0usize;
+    let mut root_counts: std::collections::BTreeMap<&str, (usize, Vec<&str>)> =
+        std::collections::BTreeMap::new();
+    for r in refused {
+        if r.reason.starts_with("depends on refused declaration") {
+            cascading += 1;
+        } else {
+            let entry = root_counts.entry(r.reason.as_str()).or_insert((0, Vec::new()));
+            entry.0 += 1;
+            if entry.1.len() < 3 {
+                entry.1.push(r.name.as_str());
+            }
+        }
     }
-    if n > 10 {
-        eprintln!("  ... and {} more", n - 10);
+    let root_total = n - cascading;
+    eprintln!(
+        "export-k0: bridge refused {n} declaration{} ({root_total} root, {cascading} cascading):",
+        if n == 1 { "" } else { "s" },
+    );
+    let mut sorted: Vec<(&str, usize, Vec<&str>)> = root_counts
+        .into_iter()
+        .map(|(reason, (count, samples))| (reason, count, samples))
+        .collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    for (reason, count, samples) in sorted.iter().take(15) {
+        eprintln!("  [{count}x] {reason}  (e.g. {})", samples.join(", "));
+    }
+    if sorted.len() > 15 {
+        eprintln!("  ... and {} more distinct root reasons", sorted.len() - 15);
     }
 }
 
@@ -694,13 +714,25 @@ impl<'a> Bridge<'a> {
 
             Term::Zero => rc(Node::Zero),
             Term::NatLit(n) => {
-                let val = n
-                    .as_u64()
-                    .ok_or_else(|| format!("NatLit ({n}) exceeds u64 in K0"))?;
-                if val == 0 {
-                    rc(Node::Zero)
+                if let Some(val) = n.as_u64() {
+                    if val == 0 {
+                        rc(Node::Zero)
+                    } else {
+                        rc(Node::NatLit(val))
+                    }
+                } else if let Some(v128) = n.as_u128()
+                    && v128 - (u64::MAX as u128) <= 64
+                {
+                    // Literals just above u64::MAX (notably 2^64 = u64::MAX + 1 in
+                    // 64-bit word arithmetic) peel cleanly into Succ chains over NatLit(u64::MAX).
+                    let extra = (v128 - (u64::MAX as u128)) as usize;
+                    let mut e = rc(Node::NatLit(u64::MAX));
+                    for _ in 0..extra {
+                        e = rc(Node::Succ(e));
+                    }
+                    e
                 } else {
-                    rc(Node::NatLit(val))
+                    return Err(format!("NatLit ({n}) exceeds u64 in K0"));
                 }
             }
             Term::Succ(n) => rc(Node::Succ(self.tm(n)?)),

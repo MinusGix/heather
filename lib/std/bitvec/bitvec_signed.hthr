@@ -382,8 +382,8 @@ theorem BitVec::toInt_ofInt_of_fits(k: Nat, z: Int,
             let nat_sum: (neg_w.toNat() + (m + 1) = Nat::pow(2, k + 1)) = { omega };
             let int_sum: (OfNat(neg_w.toNat()) + OfNat(m + 1) = OfNat(Nat::pow(2, k + 1))) =
                 trans(sym(Int::ofNat_add(neg_w.toNat(), m + 1)), cong(nat_sum, f := OfNat));
-            let neg_def: (NegSucc(m) = -OfNat(m + 1)) = refl;
-            omega
+            let res: (neg_w.toInt() = -OfNat(m + 1)) = { omega(ti, int_sum) };
+            res
         },
     }(lo, hi)
 }
