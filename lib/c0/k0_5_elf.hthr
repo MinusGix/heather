@@ -26,7 +26,7 @@
 //     0x1FA00000 .. 0x204AD000: 1,400,000-qword `work` stack buffer
 //
 //   stdin/stdout/exit protocol:
-//     1. Reads binary stream from fd 0 (`sys_read`) into `0x500000` (up to 40 MiB):
+//     1. Reads binary stream from fd 0 (`sys_read`) into `0x500000` (up to 64 MiB):
 //        `hdr[40 B]` ++ `arena[n_nodes * 64 B]` ++ (for mode 0/3: `decls[n_decls * 24 B]`).
 //     2. Calls `k0_5_arena_validate(0x500028, n_nodes, max_wire_depth)`; exits 1/2/3 on error.
 //     3. Dispatches on `hdr[4]` (`mode`):
@@ -34,7 +34,7 @@
 //        - `mode == 2`: WHNF-only (`root = hdr[2]`, `fuel = hdr[3]`); calls `LBL_WHNF(ctx, root, 1)`,
 //          exits `10 + err` if `ctx[7] != 0`, else writes 64-byte WHNF node to stdout, exits 0.
 //        - `mode == 0` (strict `allow_axioms = 0`) or `mode == 3` (`allow_axioms = 1`):
-//          copies `n_decls * 24 B` from `0x500028 + (n_nodes << 6)` to `0x3620000`,
+//          copies `n_decls * 24 B` from `0x500028 + (n_nodes << 6)` to `0x1F120000`,
 //          calls `LBL_CHECK_ENV(ctx, fuel, allow_axioms)`, writes 40-byte summary
 //          `[verified, axiom, skipped_fuel, skipped_dep, rejected]` to stdout, and exits:
 //          `20` if `rejected != 0`, `21` if `skipped_fuel + skipped_dep != 0`, else `0`!
@@ -62,7 +62,7 @@ import logic;
 import nat;
 
 // ---------------------------------------------------------------------------
-// 1. Verified 232-byte 3-PHDR Static ELF64 Header (up to 1 MiB RX + 64 MiB BSS)
+// 1. Verified 232-byte 3-PHDR Static ELF64 Header (up to 1 MiB RX + 512 MiB BSS)
 
 fn k0_5_bss_phdr() → List<BitVec(8)> {
     [
@@ -175,10 +175,10 @@ fn k0_5_init_ctx(p: Prog) → Prog {
 }
 
 fn k0_5_start_prog() → Prog {
-    // 1. Read stdin into 0x500000 (up to 40 MiB = 0x2800000 bytes)
+    // 1. Read stdin into 0x500000 (up to 64 MiB = 0x4000000 bytes)
     let p0 = then(Start, Block([
         MovRI(R12, BitVec::ofNat(0x500000)),
-        MovRI(R13, BitVec::ofNat(0x2800000)),
+        MovRI(R13, BitVec::ofNat(0x4000000)),
     ]));
     // Label 1: read_loop
     let p1 = At(p0, 1, Block([TestRR(R13, R13)]));
@@ -223,7 +223,7 @@ fn k0_5_start_prog() → Prog {
     let m5 = then(m4, Jcc(E, 6)); // mode == 2 -> WHNF-only
 
     // 4. Mode 0 / Mode 3 (`check_env`):
-    //    Copy `n_decls * 3` qwords from `0x500028 + (n_nodes << 6)` to `0x3620000` (`decls_in`)
+    //    Copy `n_decls * 3` qwords from `0x500028 + (n_nodes << 6)` to `0x1F120000` (`decls_in`)
     //    so dynamically allocated arena nodes at `arena[n_nodes..]` never overwrite `decls_in`!
     let d0 = then(m5, Block([MovRI(R14, BitVec::ofNat(0x500000))]));
     let d1 = then(d0, Load(WordLoad(destination := Rsi, base := R14))); // n_nodes
