@@ -7070,7 +7070,8 @@ impl HostMut<'_> {
                 // field read before a call), so its declarations keep every
                 // `let` an alias (issues/runtime-reflector-let-binders.md).
                 let outer = me.scope.loop_methods.replace(Vec::new());
-                let elaborated = match prefix == "owned" {
+                let word_ranges = matches!(prefix.as_str(), "owned" | "runtime");
+                let elaborated = me.scoped(|s| &mut s.prefer_word_ranges, word_ranges, |me| match prefix == "owned" {
                     false => me.elab_decl(d),
                     true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
                         Ok(()) => Ok(()),
@@ -7082,7 +7083,7 @@ impl HostMut<'_> {
                             me.elab_decl(d)
                         }
                     },
-                };
+                });
                 let methods = std::mem::replace(&mut me.scope.loop_methods, outer).unwrap_or_default();
                 elaborated?;
                 for m in methods {

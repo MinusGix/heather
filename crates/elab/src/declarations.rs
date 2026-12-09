@@ -1095,18 +1095,44 @@ impl DeclarationsMut<'_> {
     fn elab_loop_decl(&mut self, decl: &Decl) -> R<()> {
         // A range of numerals lists `Nat`s, and counts words where the body
         // needs its index to be one (docs/language/sequencing-surface-design.md §21):
-        // read at `Nat` first, which every range read before, and at `u64`
-        // where that is refused.
+        // in plain code, read at `Nat` first, which every range read before,
+        // and at `u64` where that is refused. Under a compiled prefix
+        // generator (`owned fn`, `runtime fn`), a numeral range whose index is
+        // unused (`for _ in 0..64`) would otherwise elaborate as `List<Nat>`
+        // and miss native lowering, so try `u64` words first and fall back to
+        // `Nat` lists only where the word reading is refused.
         // A range bounded by a `Nat` (`0..xs.len()`) is read last as a
         // count under its test (`Ranges::Counted`), where the body needs the
         // bound as a fact (`xs.at(i)`).
-        let lists = self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Lists));
-        let lists = match lists {
+        let run = |me: &mut Self, ranges: loops::Ranges| {
+            let saved_methods = me.scope.loop_methods.as_ref().map(Vec::len);
+            let res = me.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, ranges));
+            if res.is_err()
+                && let (Some(methods), Some(len)) = (me.scope.loop_methods.as_mut(), saved_methods)
+            {
+                methods.truncate(len);
+            }
+            res
+        };
+        let numeral = loops::has_numeral_range(decl);
+        let first = if self.scope.prefer_word_ranges && numeral {
+            loops::Ranges::Words
+        } else {
+            loops::Ranges::Lists
+        };
+        let tried = run(self, first);
+        let tried = match tried {
             Ok(()) => Ok(()),
-            Err(e) if loops::has_numeral_range(decl) => {
-                self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Words)).map_err(|w| match (e, w) {
-                    (ElabError::Elab { msg, span }, ElabError::Elab { msg: wmsg, .. }) => ElabError::Elab {
-                        msg: format!("{msg}\n(read with the range counting `u64` words instead: {wmsg})"),
+            Err(e) if numeral && !(first == loops::Ranges::Words && e.message().contains("this module needs `import loop;`")) => {
+                let second = if first == loops::Ranges::Words { loops::Ranges::Lists } else { loops::Ranges::Words };
+                let label = if second == loops::Ranges::Words {
+                    "read with the range counting `u64` words instead"
+                } else {
+                    "read with the range listing `Nat`s instead"
+                };
+                run(self, second).map_err(|alt| match (e, alt) {
+                    (ElabError::Elab { msg, span }, ElabError::Elab { msg: alt_msg, .. }) => ElabError::Elab {
+                        msg: format!("{msg}\n({label}: {alt_msg})"),
                         span,
                     },
                     (e, _) => e,
@@ -1114,9 +1140,9 @@ impl DeclarationsMut<'_> {
             }
             Err(e) => Err(e),
         };
-        match lists {
+        match tried {
             Err(e) if loops::has_bounded_range(decl) => {
-                self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Counted)).map_err(|_| e)
+                run(self, loops::Ranges::Counted).map_err(|_| e)
             }
             other => other,
         }

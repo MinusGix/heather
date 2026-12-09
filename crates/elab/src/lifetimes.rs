@@ -340,6 +340,12 @@ pub(crate) struct DynamicScope {
     /// (`statements::binds_as_redex`; docs/language/let-and-blocks-design.md
     /// §12). `false` everywhere else.
     pub(crate) let_redexes: bool,
+    /// While a declaration under a compiled prefix generator (`owned fn`,
+    /// `runtime fn`) is elaborated: a range of numerals (`0..64`) is read as
+    /// counting `u64` words first, falling back to `Nat` lists only where the
+    /// word reading is refused (docs/language/sequencing-surface-design.md
+    /// §21). `false` everywhere else.
+    pub(crate) prefer_word_ranges: bool,
     /// The declaration being elaborated, if its recursion plan is
     /// [`recursion::RecursionPlan::Misplaced`]: its recursion name, the
     /// parameter, and the refusal a self-call lowered on it raises
@@ -503,6 +509,7 @@ impl DynamicScope {
             member_owner: _,
             loop_methods: _,
             let_redexes: _,
+            prefer_word_ranges: _,
             misplaced_recursion,
             recursion_at_top: _,
             recursion_at_top_surface: _,

@@ -1,0 +1,184 @@
+// Literal ranges (`for _ in 0..64`, `for i in 0..64`, `for i in 2..6`) inside
+// `owned fn` (docs/language/sequencing-surface-design.md §21): under compiled
+// prefix generators (`owned fn`, `runtime fn`), numeral ranges prefer counted
+// `u64` loops first (falling back to `List<Nat>` only when the body requires
+// `Nat`), so an unused binder (`_` or `fuel`) still lowers natively and emits
+// `::placed` without needing `let lim: u64 = 64; for i in 0..lim`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// Harness: bytes-level run and x86_64 lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, λ _ => False, 256, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn wrote(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<List<u8>>> {
+    runs(ds, fs, λ _ => True, 256, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.heap.blocks)
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+// ---------------------------------------------------------------------------
+// 1. Unused wildcard binder `for _ in 0..64` (no `break`, `Loop::steps` path).
+
+owned fn bump64(x: u64) → u64 {
+    let mut acc: u64 = x;
+    for _ in 0..64 {
+        acc := acc + 1;
+    }
+    acc
+}
+
+theorem bump64_val(): bump64(10) = 74 { refl }
+theorem bump64_checked(): owned::check_prog_ok(bump64::schema, bump64::program, [True, True]) = True { bump64::checked }
+theorem bump64_placed(): owned::place_prog_ok(bump64::schema, bump64::program) = True { bump64::placed }
+theorem bump64_runs(): answers(bump64::schema, bump64::program, [word(10)], Nil) = Some([word(74)]) { refl }
+theorem bump64_lowers(): lowers(bump64::schema, bump64::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Unused named binder `for fuel in 0..64` with `break` (`f#run` path,
+//    matching `cutsat_native.hthr`'s fuel-bounded loops).
+
+owned fn halve_steps(x: u64) → u64 {
+    let mut v: u64 = x;
+    let mut steps: u64 = 0;
+    for fuel in 0..64 {
+        if v = 0 { break; }
+        v := v >> 1;
+        steps := steps + 1;
+    }
+    steps
+}
+
+theorem halve_steps_val(): halve_steps(16) = 5 { refl }
+theorem halve_steps_checked(): owned::check_prog_ok(halve_steps::schema, halve_steps::program, [True, True]) = True { halve_steps::checked }
+theorem halve_steps_placed(): owned::place_prog_ok(halve_steps::schema, halve_steps::program) = True { halve_steps::placed }
+theorem halve_steps_runs(): answers(halve_steps::schema, halve_steps::program, [word(16)], Nil) = Some([word(5)]) { refl }
+theorem halve_steps_lowers(): lowers(halve_steps::schema, halve_steps::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Used counter `for i in 0..64` as `u64`.
+
+owned fn sum_to_64() → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..64 {
+        acc := acc + i;
+    }
+    acc
+}
+
+theorem sum_to_64_val(): sum_to_64() = 2016 { refl }
+theorem sum_to_64_checked(): owned::check_prog_ok(sum_to_64::schema, sum_to_64::program, [True, True]) = True { sum_to_64::checked }
+theorem sum_to_64_placed(): owned::place_prog_ok(sum_to_64::schema, sum_to_64::program) = True { sum_to_64::placed }
+theorem sum_to_64_runs(): answers(sum_to_64::schema, sum_to_64::program, Nil, Nil) = Some([word(2016)]) { refl }
+theorem sum_to_64_lowers(): lowers(sum_to_64::schema, sum_to_64::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Buffer writes with `for i in 0..4` and `continue` with `for _ in 0..6`.
+
+owned fn fill4(buf: &mut List<u64>) {
+    for i in 0..4 {
+        buf[i.toNat()] := i + 10;
+    }
+}
+
+theorem fill4_val(): fill4([0, 0, 0, 0]).after = [10, 11, 12, 13] { refl }
+theorem fill4_checked(): owned::check_prog_ok(fill4::schema, fill4::program, [True, True]) = True { fill4::checked }
+theorem fill4_placed(): owned::place_prog_ok(fill4::schema, fill4::program) = True { fill4::placed }
+theorem fill4_wrote(): wrote(fill4::schema, fill4::program, [block(0), word(4)], [le64(0) ++ le64(0) ++ le64(0) ++ le64(0)]) =
+    Some([le64(10) ++ le64(11) ++ le64(12) ++ le64(13)]) { refl }
+theorem fill4_lowers(): lowers(fill4::schema, fill4::program) = True { refl }
+
+owned fn count_skip(x: u64) → u64 {
+    let mut n: u64 = x;
+    let mut hits: u64 = 0;
+    for _ in 0..6 {
+        n := n + 1;
+        if (n & 1) = 0 { continue; }
+        hits := hits + 1;
+    }
+    hits
+}
+
+theorem count_skip_val(): count_skip(0) = 3 { refl }
+theorem count_skip_checked(): owned::check_prog_ok(count_skip::schema, count_skip::program, [True, True]) = True { count_skip::checked }
+theorem count_skip_placed(): owned::place_prog_ok(count_skip::schema, count_skip::program) = True { count_skip::placed }
+theorem count_skip_runs(): answers(count_skip::schema, count_skip::program, [word(0)], Nil) = Some([word(3)]) { refl }
+theorem count_skip_lowers(): lowers(count_skip::schema, count_skip::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 5. Non-zero lower bound (`2..6`) and nested wildcard literal ranges.
+
+owned fn sum_2_6() → u64 {
+    let mut acc: u64 = 0;
+    for i in 2..6 {
+        acc := acc + i;
+    }
+    acc
+}
+
+theorem sum_2_6_val(): sum_2_6() = 14 { refl }
+theorem sum_2_6_placed(): owned::place_prog_ok(sum_2_6::schema, sum_2_6::program) = True { sum_2_6::placed }
+theorem sum_2_6_runs(): answers(sum_2_6::schema, sum_2_6::program, Nil, Nil) = Some([word(14)]) { refl }
+
+owned fn nested_wildcards() → u64 {
+    let mut acc: u64 = 0;
+    for _ in 0..4 {
+        for _ in 0..3 {
+            acc := acc + 1;
+        }
+    }
+    acc
+}
+
+theorem nested_wildcards_val(): nested_wildcards() = 12 { refl }
+theorem nested_wildcards_placed(): owned::place_prog_ok(nested_wildcards::schema, nested_wildcards::program) = True { nested_wildcards::placed }
+theorem nested_wildcards_runs(): answers(nested_wildcards::schema, nested_wildcards::program, Nil, Nil) = Some([word(12)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 6. Fallback to `Nat` lists when the body genuinely uses the index as `Nat`.
+
+owned fn nat_sum4() → Nat {
+    let mut s: Nat = 0;
+    for i in 0..4 {
+        s := s + i;
+    }
+    s
+}
+
+theorem nat_sum4_val(): nat_sum4() = 6 { refl }
