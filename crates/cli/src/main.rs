@@ -61,6 +61,7 @@ mod native;
 mod owned;
 mod probe;
 mod sat;
+mod web_bundle;
 
 /// Where the standard library lives when nobody says otherwise
 /// (docs/language/modules-design.md §3.2). Defaulted only if it exists, so a run from
@@ -223,6 +224,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "audit-obj" => audit_obj::run(rest),
         Some((cmd, rest)) if cmd == "export-k0" => heather_cli::export_k0::run(rest),
         Some((cmd, rest)) if cmd == "probe" => probe::run(rest),
+        Some((cmd, rest)) if cmd == "web-bundle" => web_bundle::run(rest),
         _ => usage(),
     }
 }
@@ -245,6 +247,7 @@ pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon 
                      \x20      heather audit-obj <file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check] [--work <dir>] [--cache-dir <dir>] [--accept-stale-images]\n\
                      \x20      heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [-o <file.k0>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...\n\
                      \x20      heather probe [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--min-lines <n>] [--max-depth <n>] [--timeout-ms <ms>] [--max-requests <n>] [--ladder <t1,t2,...>] [--only <decl>[,<decl>...]] [--json <file>] [--apply] <file-or-dir>...\n\
+                     \x20      heather web-bundle [-L <dir>]... [--cache-dir <dir>] -o <out-dir> <file-or-dir>...\n\
                      \n\
                      \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\
                      \x20      resource limits for development runs, off unless asked for (`dev` is memory=8G,cpu=120,core=0).";
