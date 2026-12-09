@@ -851,42 +851,7 @@ impl GoalArena {
                     .statement_spelling
                     .clone()
                     .unwrap_or_else(|| display(&goal.cx, &goal.ty));
-                // What each name means at the goal: a binder or alias that a
-                // later one of the same name shadows is not listed, so a
-                // local a split or a case re-bound shows once, at its
-                // re-bound type. Aliases are listed after the binders.
-                let names: Vec<&str> = goal.cx.names.iter().collect();
-                let aliases: Vec<_> = goal.cx.aliases.iter().collect();
-                let mut context: Vec<(String, String)> = Vec::new();
-                for (i, (name, entry)) in names.iter().zip(&goal.cx.gamma.entries).enumerate() {
-                    let shadowed = names[i + 1..].contains(name)
-                        || aliases.iter().any(|a| a.name == *name && a.depth > i);
-                    if !name.starts_with('#') && !shadowed {
-                        let mut shown = display(&goal.cx.prefix(i), &entry.ty);
-                        // A hypothesis an enclosing match refined is usable
-                        // at its type as written too, which is said here or
-                        // nowhere (docs/language/matching/arm-readings-design.md).
-                        if let Some(from) = crate::readings::Readings::written_position(&goal.cx, i)
-                            && let Some(outer) = goal.cx.gamma.entries.get(from)
-                        {
-                            let written = display(&goal.cx.prefix(from), &outer.ty);
-                            if written != shown {
-                                shown = format!("{shown}   (or as written: {written})");
-                            }
-                        }
-                        context.push((name.to_string(), shown));
-                    }
-                }
-                for (k, alias) in aliases.iter().enumerate() {
-                    let shadowed = aliases[k + 1..].iter().any(|b| b.name == alias.name)
-                        || names.iter().skip(alias.depth).any(|n| *n == alias.name);
-                    if !alias.name.starts_with('#') && !shadowed {
-                        context.push((
-                            alias.name.clone(),
-                            display(&goal.cx.prefix(alias.depth), &alias.ty),
-                        ));
-                    }
-                }
+                let context = context_lines(&goal.cx, false, &mut display);
                 GoalReport {
                     name: goal.name.clone(),
                     statement,
@@ -976,6 +941,54 @@ fn placeholder() -> GlobalBinding {
         level: Level::Zero,
         body: None,
     }
+}
+
+/// What each name means in `cx`, as a goal lists it: a binder or alias that a
+/// later one of the same name shadows is not listed, so a local a split or a
+/// case re-bound shows once, at its re-bound type. Aliases are listed after
+/// the binders, or, `in_source_order`, each after the binders it was
+/// introduced after, which is where its `let` stands. Shared by goal reports
+/// and the info tree (`info.rs`, in source order).
+pub(crate) fn context_lines(
+    cx: &Cx,
+    in_source_order: bool,
+    display: &mut impl FnMut(&Cx, &Type) -> String,
+) -> Vec<(String, String)> {
+    let names: Vec<&str> = cx.names.iter().collect();
+    let aliases: Vec<_> = cx.aliases.iter().collect();
+    // Each line with where it stands: binder `i` at `2i + 1`, an alias
+    // introduced after `d` binders at `2d`, so a stable sort interleaves.
+    let mut context: Vec<(usize, (String, String))> = Vec::new();
+    for (i, (name, entry)) in names.iter().zip(&cx.gamma.entries).enumerate() {
+        let shadowed = names[i + 1..].contains(name)
+            || aliases.iter().any(|a| a.name == *name && a.depth > i);
+        if !name.starts_with('#') && !shadowed {
+            let mut shown = display(&cx.prefix(i), &entry.ty);
+            // A hypothesis an enclosing match refined is usable
+            // at its type as written too, which is said here or
+            // nowhere (docs/language/matching/arm-readings-design.md).
+            if let Some(from) = crate::readings::Readings::written_position(cx, i)
+                && let Some(outer) = cx.gamma.entries.get(from)
+            {
+                let written = display(&cx.prefix(from), &outer.ty);
+                if written != shown {
+                    shown = format!("{shown}   (or as written: {written})");
+                }
+            }
+            context.push((2 * i + 1, (name.to_string(), shown)));
+        }
+    }
+    for (k, alias) in aliases.iter().enumerate() {
+        let shadowed = aliases[k + 1..].iter().any(|b| b.name == alias.name)
+            || names.iter().skip(alias.depth).any(|n| *n == alias.name);
+        if !alias.name.starts_with('#') && !shadowed {
+            context.push((2 * alias.depth, (alias.name.clone(), display(&cx.prefix(alias.depth), &alias.ty))));
+        }
+    }
+    if in_source_order {
+        context.sort_by_key(|(at, _)| *at);
+    }
+    context.into_iter().map(|(_, line)| line).collect()
 }
 
 #[cfg(test)]

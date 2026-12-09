@@ -215,6 +215,7 @@ mod goal_combinators;
 mod hypothesis_cases;
 mod hypothesis_invert;
 mod goals;
+mod info;
 pub mod host;
 mod indexed;
 mod interfaces;
@@ -312,6 +313,7 @@ pub const PRELUDE: &str = include_str!("prelude.hthr");
 pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
 
+pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
 pub use diagnostics::{ElabError, GoalReport, GoalSource, IndexedRoute, KernelSite, LintFix, Warning};
 pub use heather_syntax::Span;
 use crate::codata::Codata;
@@ -1106,6 +1108,10 @@ impl expr::LambdaInferenceElab for Elaborator {
 }
 
 impl statements::StatementElab for Elaborator {
+    fn note_scope(&self, from: usize, to: usize, cx: &Cx) {
+        info::InfoTree(self).scope(from, to, cx);
+    }
+
     fn lower_let_annotation(&self, cx: &Cx, annotation: &Ty) -> R<(Type, Level)> {
         self.elab_ty(cx, annotation)
             .map_err(|error| AppUnify(self).let_ty_hint(cx, annotation, error))
@@ -2201,6 +2207,22 @@ impl Elaborator {
         self.pass.kernel_pool.set_workers(workers);
     }
 
+    /// Record the info tree (`info.rs`): from now on every declaration's
+    /// expected types, inferred types and block scopes are spelled and kept
+    /// for [`Self::take_info`]. Off by default, and turning it off drops
+    /// what was kept. An editor's driver turns it on; a batch check pays one
+    /// branch per record site for its existence.
+    pub fn set_info_tree(&mut self, on: bool) {
+        self.policy.info = on.then(|| Rc::new(RefCell::new(Vec::new())));
+    }
+
+    /// The info tree's items since the last call, in the order their
+    /// declarations finished. Spans are the byte offsets of the module each
+    /// declaration came from, so a driver takes them after each module.
+    pub fn take_info(&mut self) -> Vec<InfoItem> {
+        self.policy.info.as_ref().map(|sink| std::mem::take(&mut *sink.borrow_mut())).unwrap_or_default()
+    }
+
     /// The configured worker count.
     pub fn kernel_workers(&self) -> usize {
         self.pass.kernel_pool.workers()
@@ -3109,6 +3131,7 @@ impl Elaborator {
             self.attempt.clear_goals();
             reserved = reserved.max(requested);
         };
+        info::InfoTree(self).harvest();
         self.attempt.finish();
         self.refresh_delta_psi();
         match r {

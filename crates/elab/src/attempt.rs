@@ -200,6 +200,11 @@ pub(super) struct DeclAttempt {
     /// parameter its recursion descended on: the meaning check
     /// (issues/recursion-meaning-check.md) splits on it.
     pub(super) recursion_decs: RefCell<Vec<String>>,
+    /// The info tree's records (`info.rs`), unspelled: empty unless a driver
+    /// asked for the info tree. A probe takes its records back with the rest
+    /// of what it did; the declaration's end spells and drains them
+    /// (`InfoTree::harvest`), before `finish`.
+    pub(super) info: RefCell<Vec<crate::info::InfoRecord>>,
     /// Within-attempt resolution memo (`resolve.rs`): caches global-closed
     /// successful instance/goal resolutions (both exact-scope and
     /// prefix-strengthened class resolutions) so repeated tactic/upcast
@@ -268,6 +273,7 @@ impl DeclAttempt {
         self.trivial_uses.get_mut().clear();
         self.telescope.get_mut().clear();
         self.recursion_decs.get_mut().clear();
+        self.info.get_mut().clear();
         self.direct_dependencies.get_mut().clear();
         self.children_annotations.get_mut().clear();
         self.wf_slot_annotations.get_mut().clear();
@@ -309,6 +315,7 @@ impl DeclAttempt {
         self.telescope.get_mut().clear();
         self.j_rewrite_checked.get_mut().clear();
         self.resolve_memo.get_mut().clear();
+        self.info.get_mut().clear();
     }
 
     /// Where a speculative probe started ([`crate::Elaborator::probe`]): the
@@ -356,6 +363,7 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
+            info,
             // Pure cache of goal-meta-free kernel-checked resolutions carrying
             // their own `(prefix_gamma, aliases, dicts, deps, pending)`: kept
             // across speculative probe rollbacks so repeated probes reuse
@@ -385,6 +393,7 @@ impl DeclAttempt {
             match_eq_carried: match_eq_carried.borrow().len(),
             telescope: telescope.borrow().clone(),
             recursion_decs: recursion_decs.borrow().len(),
+            info: info.borrow().len(),
         }
     }
 
@@ -442,6 +451,7 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
+            info,
             // Kept across probe rollbacks (see `Self::mark`).
             resolve_memo: _,
         } = self;
@@ -473,6 +483,7 @@ impl DeclAttempt {
         match_eq_carried.borrow_mut().truncate(mark.match_eq_carried);
         *telescope.borrow_mut() = mark.telescope;
         recursion_decs.borrow_mut().truncate(mark.recursion_decs);
+        info.borrow_mut().truncate(mark.info);
     }
 }
 
@@ -500,6 +511,7 @@ pub(super) struct AttemptMark {
     match_eq_carried: usize,
     telescope: crate::spine::Binders,
     recursion_decs: usize,
+    info: usize,
 }
 
 /// [`DeclAttempt::direct_dependencies`]: a set of qualified names that

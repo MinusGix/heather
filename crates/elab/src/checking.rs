@@ -477,6 +477,7 @@ impl Checking<'_> {
                 None => Ok(Term::Zero),
             };
         }
+        crate::info::InfoTree(self.0).expected(e.span, cx, expected);
         Inference(self).refuse_value_call(cx, e)?;
         // A relation written where a `Bool` is expected (`b == b' '`,
         // `0 < n`, `x ≠ y`) is its decision, `decide_bit<…>()`: the reading

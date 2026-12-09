@@ -626,6 +626,11 @@ pub(crate) struct Policy {
     pub(crate) probe_max_requests: Option<usize>,
     /// Optional counter of tactic host requests answered during a speculative probe.
     pub(crate) probe_requests_made: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// The info tree's sink (`info.rs`, [`Elaborator::set_info_tree`]): every
+    /// finished declaration's spelled records. `None` — the default — records
+    /// nothing. Shared by clones, like the collectors above, so a declaration
+    /// a clone elaborates for real reports where its driver reads.
+    pub(crate) info: Option<Rc<RefCell<Vec<crate::info::InfoItem>>>>,
 }
 
 impl Policy {
@@ -645,6 +650,7 @@ impl Policy {
             probe_deadline: None,
             probe_max_requests: None,
             probe_requests_made: None,
+            info: None,
         }
     }
 }
