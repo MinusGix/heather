@@ -1,0 +1,22 @@
+# Heather in the browser
+
+A static page that runs Heather's checker as WebAssembly: an editor, an
+infoview with the goals and messages, and tutorial worlds in the manner of
+Lean's Natural Number Game. Nothing runs on a server.
+
+```bash
+scripts/web-build                         # module + page into web/dist
+python3 -m http.server -d web/dist 8000   # then open http://localhost:8000
+node web/test/smoke.mjs                   # the module, as the page drives it
+node web/test/browser.mjs                 # the page, in headless Chromium
+```
+
+- `src/`: the page (`app.js`), the checker's worker (`worker.js`), the
+  module's JavaScript API (`heather.js`) and its WASI shim (`wasi.js`).
+- `worlds/`: tutorial worlds, each one `.hthr` file whose comments mark the
+  levels. `cargo test -p heather-web --test worlds` (through `scripts/test`)
+  checks every level is solved by its reference solution.
+- The Rust side is `crates/web`.
+
+Design, decisions and the world format: `docs/infrastructure/web-build-design.md`.
+Open directions: `issues/wasm-build.md`.

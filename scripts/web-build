@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Build Heather for the browser: the WebAssembly module (crates/web for
+# `wasm32-wasip1`) and the page that runs it (web/), into web/dist.
+#
+# Usage: scripts/web-build [--dev] [--wasm-only]
+#
+#   --dev        the dev profile (its optimized elaborator crates, line tables;
+#                faster to build, larger module) instead of release
+#   --wasm-only  build web/dist/heather.wasm and stop (no npm)
+#
+# Then serve web/dist with any static server, e.g.
+#   python3 -m http.server -d web/dist 8000
+# and test the module itself with `node web/test/smoke.mjs`.
+#
+# Why WASI and not `wasm32-unknown-unknown`: the elaborator reads the clock
+# (`Instant::now()` on every phase entry), which that target has none of and
+# panics on, while WASI gives it one through a 200-line first-party shim
+# (web/src/wasi.js). issues/wasm-build.md has the rest of the reasoning.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PROFILE=release
+WASM_ONLY=false
+for arg in "$@"; do
+  case "$arg" in
+    --dev) PROFILE=dev ;;
+    --wasm-only) WASM_ONLY=true ;;
+    *) echo "scripts/web-build: unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
+
+TARGET=wasm32-wasip1
+if ! rustup target list --installed | grep -qx "$TARGET"; then
+  rustup target add "$TARGET"
+fi
+
+# The stack: the elaborator and kernel recurse over terms, and a native
+# main thread has 8 MiB where a WebAssembly module's default is 1 MiB. It is
+# linear memory the module reserves at start, so it costs only its size.
+STACK_BYTES=$((16 << 20))
+
+# `cargo rustc --crate-type cdylib`: the crate is an rlib for its native
+# tests and only this build makes it a module (crates/web/Cargo.toml).
+PROFILE_FLAG=(--profile "$PROFILE")
+cargo rustc -p heather-web --lib --target "$TARGET" "${PROFILE_FLAG[@]}" --crate-type cdylib --quiet \
+  -- -C link-arg=-zstack-size=$STACK_BYTES
+
+case "$PROFILE" in
+  dev) OUT_DIR=debug ;;
+  *) OUT_DIR=$PROFILE ;;
+esac
+mkdir -p web/dist
+cp "target/$TARGET/$OUT_DIR/heather_web.wasm" web/dist/heather.wasm
+if command -v wasm-opt > /dev/null && [[ $PROFILE == release ]]; then
+  wasm-opt -O2 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+    web/dist/heather.wasm -o web/dist/heather.wasm
+fi
+echo "web/dist/heather.wasm: $(( $(stat -c %s web/dist/heather.wasm) / 1024 )) KiB ($PROFILE)"
+
+if [[ $WASM_ONLY == true ]]; then
+  exit 0
+fi
+
+cd web
+if [[ ! -d node_modules ]] || [[ package-lock.json -nt node_modules ]]; then
+  npm ci --no-audit --no-fund --loglevel=error
+fi
+node build.mjs

@@ -1,0 +1,185 @@
+// The Heather module's exports as a JavaScript API: one instance of
+// `crates/web` (its `src/host.rs` is the other side of this protocol).
+//
+// Strings cross the boundary as UTF-8 in the module's own buffers: a request
+// is written to the buffer `heather_input(len)` hands out, an answer (JSON)
+// is read from `heather_output()`. The module traps on a panic or a stack
+// overflow; after that the instance is unusable, so `HeatherHost` (below)
+// keeps the requests that set its state and replays them on a fresh one.
+
+import { ProcExit, importObject } from './wasi.js';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export class Heather {
+  // `module` is a compiled `WebAssembly.Module` (compile once, instantiate
+  // as often as a trap needs).
+  static async instantiate(module, { onOutput } = {}) {
+    let memory = null;
+    const imports = importObject(module, () => memory, onOutput);
+    const instance = await WebAssembly.instantiate(module, imports);
+    memory = instance.exports.memory;
+    // A reactor (a library built for WASI) initializes its runtime once.
+    if (instance.exports._initialize) instance.exports._initialize();
+    return new Heather(instance);
+  }
+
+  constructor(instance) {
+    this.exports = instance.exports;
+  }
+
+  #write(...parts) {
+    const encoded = parts.map((part) => encoder.encode(part));
+    const total = encoded.reduce((n, part) => n + part.length, 0);
+    const ptr = this.exports.heather_input(total);
+    const target = new Uint8Array(this.exports.memory.buffer, ptr, total);
+    let at = 0;
+    for (const part of encoded) {
+      target.set(part, at);
+      at += part.length;
+    }
+    return encoded[0].length;
+  }
+
+  #read(len) {
+    const ptr = this.exports.heather_output();
+    return JSON.parse(decoder.decode(new Uint8Array(this.exports.memory.buffer, ptr, len)));
+  }
+
+  version() {
+    return this.#read(this.exports.heather_version());
+  }
+
+  setFile(name, src) {
+    this.exports.heather_set_file(this.#write(name, src));
+  }
+
+  removeFile(name) {
+    this.#write(name);
+    this.exports.heather_remove_file();
+  }
+
+  clear() {
+    this.exports.heather_clear();
+  }
+
+  // Check a module the session holds.
+  check(name) {
+    this.#write(name);
+    return this.#read(this.exports.heather_check());
+  }
+
+  // Check `src` as module `name`, its imports from the session.
+  checkText(name, src) {
+    return this.#read(this.exports.heather_check_text(this.#write(name, src)));
+  }
+
+  loadWorld(src) {
+    this.#write(src);
+    return this.#read(this.exports.heather_load_world());
+  }
+
+  checkLevel(index, body) {
+    this.#write(body);
+    return this.#read(this.exports.heather_check_level(index));
+  }
+}
+
+// A `Heather` that survives its module trapping: the state-setting calls
+// are remembered and replayed on a fresh instance, and the call that trapped
+// answers a report saying so instead of throwing.
+export class HeatherHost {
+  static async create(module, { onOutput } = {}) {
+    const host = new HeatherHost(module, onOutput);
+    await host.#restart();
+    return host;
+  }
+
+  constructor(module, onOutput) {
+    this.module = module;
+    this.onOutput = onOutput ?? (() => {});
+    this.files = new Map();
+    this.world = null;
+    this.stderr = '';
+  }
+
+  async #restart() {
+    this.heather = await Heather.instantiate(this.module, {
+      onOutput: (fd, text) => {
+        if (fd === 2) this.stderr = (this.stderr + text).slice(-4000);
+        this.onOutput(fd, text);
+      },
+    });
+    for (const [name, src] of this.files) this.heather.setFile(name, src);
+    if (this.world !== null) this.heather.loadWorld(this.world);
+  }
+
+  async #guard(call) {
+    this.stderr = '';
+    try {
+      return call(this.heather);
+    } catch (error) {
+      const trapped = error instanceof WebAssembly.RuntimeError || error instanceof ProcExit || error instanceof RangeError;
+      if (!trapped) throw error;
+      await this.#restart();
+      const why = this.stderr.trim() || String(error.message ?? error);
+      return crashReport(why);
+    }
+  }
+
+  version() {
+    return this.heather.version();
+  }
+
+  setFile(name, src) {
+    this.files.set(name, src);
+    this.heather.setFile(name, src);
+  }
+
+  removeFile(name) {
+    this.files.delete(name);
+    this.heather.removeFile(name);
+  }
+
+  clear() {
+    this.files.clear();
+    this.heather.clear();
+  }
+
+  loadWorld(src) {
+    this.world = src;
+    return this.heather.loadWorld(src);
+  }
+
+  check(name) {
+    return this.#guard((h) => h.check(name));
+  }
+
+  checkText(name, src) {
+    return this.#guard((h) => h.checkText(name, src));
+  }
+
+  checkLevel(index, body) {
+    return this.#guard((h) => h.checkLevel(index, body));
+  }
+}
+
+function crashReport(message) {
+  const at = { byte: 0, utf16: 0, line: 1, column: 1 };
+  return {
+    ok: false,
+    crashed: true,
+    solved: false,
+    modules: [],
+    diagnostics: [{
+      severity: 'error',
+      module: '',
+      start: at,
+      end: at,
+      message: `Heather stopped unexpectedly (an internal error; the session was restarted):\n${message}`,
+      lint: null,
+      goals: [],
+    }],
+  };
+}
