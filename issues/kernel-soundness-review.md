@@ -133,8 +133,10 @@ notation.
   folds and their near misses (`probe_nat_state`, `NatRead`). A third test
   there checks by cost that the generated shapes are ones the classifier
   takes, so the sweeps cannot pass vacuously. The default
-  run compares 2.3K width folds and 2.2K words off a number; at 2.5× that,
-  5.8K and 5.6K, no disagreement.
+  run compares 2.3K width folds and 2.2K words off a number. A hunt at 60×
+  (`BITFOLD_FUZZ_SCALE=60`): 139K width folds (59K of them also by the
+  rewriter) and 134K words off a number (20K also by the rewriter), no
+  disagreement.
 
 `BITFOLD_FUZZ_SCALE` / `FOLD_FUZZ_SCALE` multiply the seeds, `*_SEED` replays
 one, `*_TRACE` prints each program.
@@ -146,9 +148,14 @@ Each is a unit of work for this issue:
 - **Substitution, bounds and syntactic equality**: `subst`, the cached
   free-variable bounds in `rc.rs` / `bounds.rs` (a wrong bound makes a
   substitution skip a subterm), `syntax_eq.rs`'s `PairMemo` and head check,
-  `level.rs`'s canonical one-word levels. Of these, `rc.rs`, `bounds.rs` and
-  `shape.rs` were read in the second session with nothing found, without
-  boundary probes; `subst`, `syntax_eq.rs` and `level.rs` are still owed.
+  `level.rs`'s canonical one-word levels. Of these, `rc.rs`, `bounds.rs`,
+  `shape.rs` and `syntax_eq.rs` were read in the second session with nothing
+  found, without boundary probes — for `syntax_eq.rs`: no field is skipped,
+  the head check only refuses, and the one `PairMemo` that outlives a single
+  comparison (`Conv::syntax_memo`) is only ever given closure bodies, which
+  the arena keeps for the whole query (a closure's forced value is written
+  beside its syntax, not over it; the one comparison of a temporary uses a
+  local memo). `subst` and `level.rs` are still owed.
 - **Replay without the kernel**: the semantic image and `decl-cache` paths
   ("kernel-rechecked or vouched for"), whether a crafted or stale image can
   stand in for a checked declaration, and whether the axiom audit sees every
