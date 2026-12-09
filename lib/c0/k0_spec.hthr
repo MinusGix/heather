@@ -2121,57 +2121,162 @@ fn k0_opt_map4(o0, o1, o2, o3: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr �
     }
 }
 
+// Factored 4x10 structural tag decoders (non-recursive in `k0_decode_arena_node`,
+// O(10) per bucket in K0 with zero `Nat::leb` overhead).
+fn k0_decode_b0(t, x: Nat, rest: Nat → Option<K0Expr>) → Option<K0Expr> {
+    match t {
+        Zero => Some(K0Var(x)),
+        Succ(t1) => match t1 {
+            Zero => Some(K0Const(x)),
+            Succ(t2) => match t2 {
+                Zero => Some(K0Sort(x)),
+                Succ(t3) => match t3 {
+                    Zero => Some(K0Unit(x)),
+                    Succ(t4) => match t4 {
+                        Zero => Some(K0Triv(x)),
+                        Succ(t5) => match t5 {
+                            Zero => Some(K0Empty(x)),
+                            Succ(t6) => match t6 {
+                                Zero => Some(K0Nat),
+                                Succ(t7) => match t7 {
+                                    Zero => Some(K0Zero),
+                                    Succ(t8) => match t8 {
+                                        Zero => Some(K0NatLit(x)),
+                                        Succ(t9) => match t9 {
+                                            Zero => Some(K0SEmpty(x)),
+                                            Succ(r) => rest(r),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn k0_decode_b1(r: Nat, d0, d1: Option<K0Expr>, rest: Nat → Option<K0Expr>) → Option<K0Expr> {
+    match r {
+        Zero => k0_opt_map1(d0, λ a => K0Fst(a)),
+        Succ(r1) => match r1 {
+            Zero => k0_opt_map1(d0, λ a => K0Snd(a)),
+            Succ(r2) => match r2 {
+                Zero => k0_opt_map1(d0, λ a => K0Succ(a)),
+                Succ(r3) => match r3 {
+                    Zero => k0_opt_map1(d0, λ a => K0Squash(a)),
+                    Succ(r4) => match r4 {
+                        Zero => k0_opt_map1(d0, λ a => K0UnsquashEmpty(a)),
+                        Succ(r5) => match r5 {
+                            Zero => k0_opt_map2(d0, d1, λ a b => K0App(a, b)),
+                            Succ(r6) => match r6 {
+                                Zero => k0_opt_map2(d0, d1, λ a b => K0Sum(a, b)),
+                                Succ(r7) => match r7 {
+                                    Zero => k0_opt_map2(d0, d1, λ a b => K0Refl(a, b)),
+                                    Succ(r8) => match r8 {
+                                        Zero => k0_opt_map2(d0, d1, λ a b => K0SRefl(a, b)),
+                                        Succ(r9) => match r9 {
+                                            Zero => k0_opt_map2(d0, d1, λ a b => K0MkSquash(a, b)),
+                                            Succ(q) => rest(q),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn k0_decode_b2(r, x: Nat, d0, d1, d2: Option<K0Expr>, rest: Nat → Option<K0Expr>) → Option<K0Expr> {
+    match r {
+        Zero => k0_opt_map2(d0, d1, λ a b => K0Pi(a, b)),
+        Succ(r1) => match r1 {
+            Zero => k0_opt_map2(d0, d1, λ a b => K0Lam(a, b)),
+            Succ(r2) => match r2 {
+                Zero => k0_opt_map2(d0, d1, λ a b => K0Sigma(a, b)),
+                Succ(r3) => match r3 {
+                    Zero => k0_opt_map2(d0, d1, λ a b => K0W(a, b)),
+                    Succ(r4) => match r4 {
+                        Zero => k0_opt_map2(d0, d1, λ a b => K0Wf(x, a, b)),
+                        Succ(r5) => match r5 {
+                            Zero => k0_opt_map2(d0, d1, λ a b => K0ElimEmpty(a, b)),
+                            Succ(r6) => match r6 {
+                                Zero => k0_opt_map2(d0, d1, λ a b => K0ElimSEmpty(a, b)),
+                                Succ(r7) => match r7 {
+                                    Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0Inl(a, b, c)),
+                                    Succ(r8) => match r8 {
+                                        Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0Inr(a, b, c)),
+                                        Succ(r9) => match r9 {
+                                            Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0Id(a, b, c)),
+                                            Succ(q) => rest(q),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn k0_decode_b3(r, x: Nat, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
+    match r {
+        Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0SEq(a, b, c)),
+        Succ(r1) => match r1 {
+            Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0J(a, b, c)),
+            Succ(r2) => match r2 {
+                Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0ElimSquash(a, b, c)),
+                Succ(r3) => match r3 {
+                    Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0ElimW(a, b, c)),
+                    Succ(r4) => match r4 {
+                        Zero => k0_opt_map3(d0, d1, d2, λ a b c => K0ElimWf(a, b, c)),
+                        Succ(r5) => match r5 {
+                            Zero => k0_opt_map4(d0, d1, d2, d3, λ a b c d => K0Pair(a, b, c, d)),
+                            Succ(r6) => match r6 {
+                                Zero => k0_opt_map4(d0, d1, d2, d3, λ a b c d => K0Sup(a, b, c, d)),
+                                Succ(r7) => match r7 {
+                                    Zero => k0_opt_map4(d0, d1, d2, d3, λ a b c d => K0Supf(x, a, b, c, d)),
+                                    Succ(r8) => match r8 {
+                                        Zero => k0_opt_map4(d0, d1, d2, d3, λ a b c d => K0Case(a, b, c, d)),
+                                        Succ(r9) => match r9 {
+                                            Zero => k0_opt_map4(d0, d1, d2, d3, λ a b c d => K0ElimNat(a, b, c, d)),
+                                            Succ(_) => None,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn k0_decode_node_step(nd: K0ArenaNode, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
+    k0_decode_b0(nd.tag, nd.aux, λ r1 =>
+        k0_decode_b1(r1, d0, d1, λ r2 =>
+            k0_decode_b2(r2, nd.aux, d0, d1, d2, λ r3 =>
+                k0_decode_b3(r3, nd.aux, d0, d1, d2, d3))))
+}
+
 // Exact 40-tag DAG decoder from K0.5 flat arena nodes to `K0Expr` (fuel >= DAG depth + 1).
 fn k0_decode_arena_node(fuel: Nat, nodes: List<K0ArenaNode>, idx: Nat) → Option<K0Expr> {
     match fuel {
         Zero => None,
         Succ(f) => match nodes.nth(idx) {
             None => None,
-            Some(nd) => {
-                let t = nd.tag;
-                let x = nd.aux;
-                if k0_nat_eqb(t, 0) { Some(K0Var(x)) }
-                else if k0_nat_eqb(t, 1) { Some(K0Const(x)) }
-                else if k0_nat_eqb(t, 2) { Some(K0Sort(x)) }
-                else if k0_nat_eqb(t, 3) { Some(K0Unit(x)) }
-                else if k0_nat_eqb(t, 4) { Some(K0Triv(x)) }
-                else if k0_nat_eqb(t, 5) { Some(K0Empty(x)) }
-                else if k0_nat_eqb(t, 6) { Some(K0Nat) }
-                else if k0_nat_eqb(t, 7) { Some(K0Zero) }
-                else if k0_nat_eqb(t, 8) { Some(K0NatLit(x)) }
-                else if k0_nat_eqb(t, 9) { Some(K0SEmpty(x)) }
-                else if k0_nat_eqb(t, 10) { k0_opt_map1(k0_decode_arena_node(f, nodes, nd.c0), λ a => K0Fst(a)) }
-                else if k0_nat_eqb(t, 11) { k0_opt_map1(k0_decode_arena_node(f, nodes, nd.c0), λ a => K0Snd(a)) }
-                else if k0_nat_eqb(t, 12) { k0_opt_map1(k0_decode_arena_node(f, nodes, nd.c0), λ a => K0Succ(a)) }
-                else if k0_nat_eqb(t, 13) { k0_opt_map1(k0_decode_arena_node(f, nodes, nd.c0), λ a => K0Squash(a)) }
-                else if k0_nat_eqb(t, 14) { k0_opt_map1(k0_decode_arena_node(f, nodes, nd.c0), λ a => K0UnsquashEmpty(a)) }
-                else if k0_nat_eqb(t, 15) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0App(a, b)) }
-                else if k0_nat_eqb(t, 16) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Sum(a, b)) }
-                else if k0_nat_eqb(t, 17) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Refl(a, b)) }
-                else if k0_nat_eqb(t, 18) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0SRefl(a, b)) }
-                else if k0_nat_eqb(t, 19) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0MkSquash(a, b)) }
-                else if k0_nat_eqb(t, 20) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Pi(a, b)) }
-                else if k0_nat_eqb(t, 21) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Lam(a, b)) }
-                else if k0_nat_eqb(t, 22) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Sigma(a, b)) }
-                else if k0_nat_eqb(t, 23) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0W(a, b)) }
-                else if k0_nat_eqb(t, 24) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0Wf(x, a, b)) }
-                else if k0_nat_eqb(t, 25) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0ElimEmpty(a, b)) }
-                else if k0_nat_eqb(t, 26) { k0_opt_map2(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), λ a b => K0ElimSEmpty(a, b)) }
-                else if k0_nat_eqb(t, 27) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0Inl(a, b, c)) }
-                else if k0_nat_eqb(t, 28) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0Inr(a, b, c)) }
-                else if k0_nat_eqb(t, 29) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0Id(a, b, c)) }
-                else if k0_nat_eqb(t, 30) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0SEq(a, b, c)) }
-                else if k0_nat_eqb(t, 31) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0J(a, b, c)) }
-                else if k0_nat_eqb(t, 32) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0ElimSquash(a, b, c)) }
-                else if k0_nat_eqb(t, 33) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0ElimW(a, b, c)) }
-                else if k0_nat_eqb(t, 34) { k0_opt_map3(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), λ a b c => K0ElimWf(a, b, c)) }
-                else if k0_nat_eqb(t, 35) { k0_opt_map4(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3), λ a b c d => K0Pair(a, b, c, d)) }
-                else if k0_nat_eqb(t, 36) { k0_opt_map4(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3), λ a b c d => K0Sup(a, b, c, d)) }
-                else if k0_nat_eqb(t, 37) { k0_opt_map4(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3), λ a b c d => K0Supf(x, a, b, c, d)) }
-                else if k0_nat_eqb(t, 38) { k0_opt_map4(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3), λ a b c d => K0Case(a, b, c, d)) }
-                else if k0_nat_eqb(t, 39) { k0_opt_map4(k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3), λ a b c d => K0ElimNat(a, b, c, d)) }
-                else { None }
-            },
+            Some(nd) => k0_decode_node_step(nd,
+                k0_decode_arena_node(f, nodes, nd.c0),
+                k0_decode_arena_node(f, nodes, nd.c1),
+                k0_decode_arena_node(f, nodes, nd.c2),
+                k0_decode_arena_node(f, nodes, nd.c3)),
         },
     }
 }
