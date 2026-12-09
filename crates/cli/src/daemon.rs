@@ -1293,7 +1293,9 @@ impl ResidentState {
                     let collect_timings = heather_elab::stats::collecting();
 
                     std::thread::scope(|scope| {
-                        let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+                        let (tx, rx) = std::sync::mpsc::channel::<
+                            Result<heather_cli::semantic::CompletedModule, Box<dyn std::any::Any + Send>>,
+                        >();
                         while total_done < n {
                             while in_flight < max_module_workers && !ready_queue.is_empty() {
                                 let pick_pos = if ready_queue.len() >= 2 {
@@ -1362,24 +1364,31 @@ impl ResidentState {
                                         }
                                     }
                                     heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
-                                        in_flight += 1;
                                         let tx = tx.clone();
                                         std::thread::Builder::new()
                                             .name("module-worker".into())
                                             .stack_size(heather_elab::DECODE_THREAD_STACK)
                                             .spawn_scoped(scope, move || {
                                                 heather_elab::mark_thread_has_decode_stack();
-                                                let done = prepared.execute(collect_timings);
+                                                let done = std::panic::catch_unwind(
+                                                    std::panic::AssertUnwindSafe(move || {
+                                                        prepared.execute(collect_timings)
+                                                    }),
+                                                );
                                                 let _ = tx.send(done);
                                             })
                                             .expect("spawn module worker");
+                                        in_flight += 1;
                                     }
                                 }
                             }
                             if total_done == n || in_flight == 0 {
                                 break;
                             }
-                            let done = rx.recv().expect("module worker finished");
+                            let done = match rx.recv().expect("module worker finished") {
+                                Ok(done) => done,
+                                Err(panic) => std::panic::resume_unwind(panic),
+                            };
                             in_flight -= 1;
                             let idx = done.index;
                             let outcome = semantic.commit_parallel(done);
@@ -1697,6 +1706,37 @@ fn read_response(r: &mut impl Read) -> std::io::Result<(u8, String, String)> {
     Ok((code[0], stdout, stderr))
 }
 
+const EXIT_INTERNAL_PANIC: u8 = 101;
+
+fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        s
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.as_str()
+    } else {
+        "unknown panic"
+    }
+}
+
+fn panic_error_response(payload: &(dyn std::any::Any + Send)) -> (u8, String, String) {
+    let msg = panic_payload_message(payload);
+    (
+        EXIT_INTERNAL_PANIC,
+        String::new(),
+        format!("internal error: daemon worker panicked: {msg}\n"),
+    )
+}
+
+fn run_request_catching_panic<F>(f: F) -> (u8, String, String)
+where
+    F: FnOnce() -> (u8, String, String),
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(resp) => resp,
+        Err(panic) => panic_error_response(&*panic),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // `heather daemon` server + client (Unix domain sockets)
 // ---------------------------------------------------------------------------
@@ -1933,9 +1973,9 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .spawn(move || loop {
                 let job = {
                     let (lock, cvar) = &*fast_w;
-                    let mut st = lock.lock().unwrap();
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
                     while st.queue.is_empty() && !st.closed {
-                        st = cvar.wait(st).unwrap();
+                        st = cvar.wait(st).unwrap_or_else(|e| e.into_inner());
                     }
                     match st.queue.pop_front() {
                         Some(job) => {
@@ -1945,23 +1985,39 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         None => break,
                     }
                 };
-                if let Some((code, stdout, stderr)) =
-                    state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
-                {
-                    let mut stream = job.stream;
-                    *last_w.lock().unwrap() = Instant::now();
-                    let _ = write_response(&mut stream, code, &stdout, &stderr);
-                } else {
-                    let (lock, cvar) = &*heavy_w;
-                    let mut st = lock.lock().unwrap();
-                    let key = job.dedupe_key.clone();
-                    st.queue.push_native(job, key);
-                    cvar.notify_one();
+                struct FastActiveGuard<'a>(&'a (Mutex<FastPoolState>, Condvar));
+                impl Drop for FastActiveGuard<'_> {
+                    fn drop(&mut self) {
+                        let (lock, cvar) = self.0;
+                        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        st.active = st.active.saturating_sub(1);
+                        cvar.notify_all();
+                    }
                 }
-                let (lock, cvar) = &*fast_w;
-                let mut st = lock.lock().unwrap();
-                st.active -= 1;
-                cvar.notify_all();
+                let _active_guard = FastActiveGuard(&fast_w);
+                let probe = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
+                }));
+                match probe {
+                    Ok(Some((code, stdout, stderr))) => {
+                        let mut stream = job.stream;
+                        *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                        let _ = write_response(&mut stream, code, &stdout, &stderr);
+                    }
+                    Ok(None) => {
+                        let (lock, cvar) = &*heavy_w;
+                        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        let key = job.dedupe_key.clone();
+                        st.queue.push_native(job, key);
+                        cvar.notify_one();
+                    }
+                    Err(panic) => {
+                        let mut stream = job.stream;
+                        *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                        let (code, stdout, stderr) = panic_error_response(&*panic);
+                        let _ = write_response(&mut stream, code, &stdout, &stderr);
+                    }
+                }
             })
             .expect("spawn daemon fast-lane worker");
         fast_handles.push(handle);
@@ -1983,7 +2039,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 heather_elab::mark_thread_has_decode_stack();
                 let (job, active_key, is_native) = {
                     let (lock, cvar) = &*pool_w;
-                    let mut st = lock.lock().unwrap();
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
                         let rss = current_vm_stats().map(|(rss, _)| rss);
                         let native_cap = native_concurrency_limit(max_workers, soft_rss_bytes, rss);
@@ -2003,11 +2059,40 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         if st.closed && st.queue.is_empty() {
                             return;
                         }
-                        st = cvar.wait(st).unwrap();
+                        st = cvar.wait(st).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                struct HeavyActiveGuard<'a> {
+                    pool: &'a (Mutex<HeavyPoolState>, Condvar),
+                    active_key: Option<String>,
+                    is_native: bool,
+                }
+                impl Drop for HeavyActiveGuard<'_> {
+                    fn drop(&mut self) {
+                        // Reset thread-local timing/COW collectors before this pooled
+                        // worker handles another request so `--timings` on one request
+                        // never leaks instrumentation or accumulated rows into later ones.
+                        stats::disable();
+                        let _ = stats::take_rows();
+                        let _ = stats::take_cow_sites();
+                        stats::reset_kernel_ns();
+                        let (lock, cvar) = self.pool;
+                        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        st.queue.finish_native(self.active_key.as_deref());
+                        st.active = st.active.saturating_sub(1);
+                        if self.is_native {
+                            st.active_native = st.active_native.saturating_sub(1);
+                        }
+                        cvar.notify_all();
+                    }
+                }
+                let _active_guard = HeavyActiveGuard {
+                    pool: &pool_w,
+                    active_key,
+                    is_native,
+                };
                 let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, .. } = job;
-                let (code, stdout, stderr) = match req {
+                let (code, stdout, stderr) = run_request_catching_panic(|| match req {
                     REQ_CHECK => {
                         let (code, stdout, stderr, _) = state_w.run_check(
                             Path::new(&cwd),
@@ -2030,25 +2115,12 @@ fn serve_unix(args: &[String]) -> ExitCode {
                             state_w.run_native(req, Path::new(&cwd), &args)
                         }
                     }
-                };
-                *last_w.lock().unwrap() = Instant::now();
+                });
+                *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 let _ = write_response(&mut stream, code, &stdout, &stderr);
-                // Reset thread-local timing/COW collectors before this pooled
-                // worker handles another request so `--timings` on one request
-                // never leaks instrumentation or accumulated rows into later ones.
-                stats::disable();
-                let _ = stats::take_rows();
-                let _ = stats::take_cow_sites();
-                stats::reset_kernel_ns();
-                state_w.maybe_trim_memory(soft_rss_bytes);
-                let (lock, cvar) = &*pool_w;
-                let mut st = lock.lock().unwrap();
-                st.queue.finish_native(active_key.as_deref());
-                st.active -= 1;
-                if is_native {
-                    st.active_native -= 1;
-                }
-                cvar.notify_all();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    state_w.maybe_trim_memory(soft_rss_bytes);
+                }));
             })
             .expect("spawn daemon worker");
         worker_handles.push(handle);
@@ -2825,5 +2897,141 @@ Max address space         34359738368          34359738368          bytes
         let (j2, k2, _, is_nat2) = q.pop_ready_with_native_limit(true).unwrap();
         assert_eq!((j2, is_nat2), ("n1", true));
         q.finish_native(k2.as_deref());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_worker_panic_replies_promptly_and_keeps_serving() {
+        use std::os::unix::net::UnixStream;
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::time::Duration;
+
+        struct Pool {
+            queue: super::HeavyQueue<(UnixStream, bool)>,
+            active: usize,
+            active_native: usize,
+            closed: bool,
+        }
+        let pool = Arc::new((
+            Mutex::new(Pool {
+                queue: super::HeavyQueue::new(),
+                active: 0,
+                active_native: 0,
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_pool = Arc::clone(&pool);
+        let worker = std::thread::spawn(move || loop {
+            let (mut stream, should_panic, active_key, is_native) = {
+                let (lock, cvar) = &*worker_pool;
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if let Some(((s, p), key, _, is_nat)) = st.queue.pop_ready_with_native_limit(true) {
+                        st.active += 1;
+                        if is_nat {
+                            st.active_native += 1;
+                        }
+                        break (s, p, key, is_nat);
+                    }
+                    if st.closed && st.queue.is_empty() {
+                        return;
+                    }
+                    st = cvar.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            struct Guard<'a> {
+                pool: &'a (Mutex<Pool>, Condvar),
+                key: Option<String>,
+                is_native: bool,
+            }
+            impl Drop for Guard<'_> {
+                fn drop(&mut self) {
+                    let (lock, cvar) = self.pool;
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    st.queue.finish_native(self.key.as_deref());
+                    st.active = st.active.saturating_sub(1);
+                    if self.is_native {
+                        st.active_native = st.active_native.saturating_sub(1);
+                    }
+                    cvar.notify_all();
+                }
+            }
+            let _guard = Guard { pool: &worker_pool, key: active_key, is_native };
+            let (code, stdout, stderr) = super::run_request_catching_panic(|| {
+                if should_panic {
+                    panic!("simulated subst.rs invariant failure");
+                }
+                (0, "ok\n".to_string(), String::new())
+            });
+            let _ = super::write_response(&mut stream, code, &stdout, &stderr);
+        });
+
+        // 1. Panicking native request with a dedupe key must reply with exit code 101 promptly
+        //    and release its dedupe key + active counters.
+        let (mut client1, server1) = UnixStream::pair().unwrap();
+        client1.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (mut client2, server2) = UnixStream::pair().unwrap();
+        client2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        {
+            let (lock, cvar) = &*pool;
+            let mut st = lock.lock().unwrap();
+            st.queue.push_native((server1, true), Some("same-key".into()));
+            st.queue.push_native((server2, false), Some("same-key".into()));
+            cvar.notify_all();
+        }
+        let (code1, out1, err1) = super::read_response(&mut client1).expect("panicking request must reply");
+        assert_eq!(code1, super::EXIT_INTERNAL_PANIC);
+        assert!(out1.is_empty());
+        assert!(err1.contains("simulated subst.rs invariant failure"), "stderr: {err1}");
+
+        // 2. Second request with the SAME dedupe key must not hang and must succeed cleanly.
+        let (code2, out2, err2) = super::read_response(&mut client2).expect("subsequent request must not hang");
+        assert_eq!(code2, 0);
+        assert_eq!(out2, "ok\n");
+        assert!(err2.is_empty());
+
+        {
+            let (lock, cvar) = &*pool;
+            let mut st = lock.lock().unwrap();
+            st.closed = true;
+            cvar.notify_all();
+        }
+        worker.join().unwrap();
+        let st = pool.0.lock().unwrap();
+        assert_eq!(st.active, 0);
+        assert_eq!(st.active_native, 0);
+    }
+
+    #[test]
+    fn scoped_module_worker_panic_propagates_without_deadlocking_rx() {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                std::thread::scope(|scope| {
+                    let (tx, rx) = std::sync::mpsc::channel::<
+                        Result<usize, Box<dyn std::any::Any + Send>>,
+                    >();
+                    let tx_w = tx.clone();
+                    scope.spawn(move || {
+                        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> usize {
+                            panic!("simulated module-worker panic");
+                        }));
+                        let _ = tx_w.send(res);
+                    });
+                    // Coordinator intentionally still holds `tx` (just like `run_check` / `check`).
+                    let _keep_tx_alive = &tx;
+                    match rx.recv().expect("worker channel") {
+                        Ok(v) => v,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    }
+                })
+            }));
+            let _ = done_tx.send(outcome.is_err());
+        });
+        let panicked = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("module-worker panic must not deadlock coordinator rx.recv()");
+        assert!(panicked);
     }
 }
