@@ -1703,7 +1703,7 @@ pub(crate) fn nat_term_source(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Resu
         }
         _ => {}
     }
-    for name in ["nat::Nat::add", "nat::Nat::mul", "nat::Nat::div", "nat::Nat::mod"] {
+    for name in ["nat::Nat::add", "nat::Nat::sub", "nat::Nat::mul", "nat::Nat::div", "nat::Nat::mod"] {
         if let Some(args) = named_args(elab, tm, name)
             && let [left, right] = args.as_slice()
         {
@@ -1736,16 +1736,25 @@ pub(crate) fn nat_term_source(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Resu
 }
 
 /// `case inl(v) { l => a, r => b }` contracted to `a[v]` (and `inr` to `b`),
-/// as often as the result is another such `case`: what a `match`'s motive
-/// leaves at an arm once its scrutinee is the arm's constructor.
+/// and `elimN(base, step, 0)` contracted to `base`, as often as the result is
+/// another such redex: what a `match`'s motive or a `whnf` projection leaves.
 fn case_on_constructor(cx: &Cx, tm: &Rc<Term>) -> Option<Rc<Term>> {
     let mut tm = Rc::clone(tm);
     let mut contracted = false;
-    while let Term::Case { case_l, case_r, scrut, .. } = &*tm {
-        let Some((left, val)) = crate::spelling::inj_of(scrut) else { break };
-        let body = if left { case_l } else { case_r };
-        tm = Rc::new(body.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(val))));
-        contracted = true;
+    loop {
+        match &*tm {
+            Term::Case { case_l, case_r, scrut, .. } => {
+                let Some((left, val)) = crate::spelling::inj_of(scrut) else { break };
+                let body = if left { case_l } else { case_r };
+                tm = Rc::new(body.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(val))));
+                contracted = true;
+            }
+            Term::ElimNat { base, scrut, .. } if matches!(&**scrut, Term::Zero) => {
+                tm = Rc::clone(base);
+                contracted = true;
+            }
+            _ => break,
+        }
     }
     contracted.then_some(tm)
 }
@@ -2161,6 +2170,9 @@ fn nat_affine_syntax_within(
         return nat_affine_syntax_within(elab, cx, &successor, atoms, depth - 1);
     }
     if let Some(index) = convertible_atom(elab, cx, tm, atoms, Carrier::Nat) {
+        if nat_term_source(elab, cx, &atoms.get(index).term).is_err() && nat_term_source(elab, cx, tm).is_ok() {
+            atoms.get_mut(index).term = Rc::clone(tm);
+        }
         return Ok(AffineSyntax::Atom { index });
     }
     let index = atoms.intern_by(
@@ -2226,19 +2238,11 @@ fn convertible_atom(
     atoms: &AtomTable<ReflectedAtom>,
     carrier: Carrier,
 ) -> Option<AtomId> {
-    fn field_view<'t>(elab: &Elaborator, t: &'t Rc<Term>) -> Option<(Vec<bool>, &'t Rc<Term>)> {
-        if let Some(named) = GeneratedDefs(elab).named_field_read(t) {
-            return Some(named);
-        }
-        let (p, r) = projection_path(t);
-        (!p.is_empty()).then_some((p, r))
-    }
     let same_head = |a: &Term, b: &Term| match (a, b) {
         (Term::GlobalTm { var: va, .. }, Term::GlobalTm { var: vb, .. }) => va == vb,
         _ => a == b,
     };
-    let tm_field = field_view(elab, tm);
-    let (path, receiver) = projection_path(tm);
+    let (path, receiver) = full_projection_path(elab, tm);
     let (head, args) = app_spine(receiver);
     let tm_is_plain_var = path.is_empty() && args.is_empty() && matches!(head, Term::Var(_));
     // In the gate's world: another module's `interface fn` stays folded at
@@ -2249,11 +2253,11 @@ fn convertible_atom(
         if atom.is_nat != (carrier == Carrier::Nat) || atom.division.is_some() {
             return false;
         }
-        let same_field_read = match (&tm_field, field_view(elab, &atom.term)) {
-            (Some((p1, r1)), Some((p2, r2))) => p1 == &p2 && terms_same_atom(r1, r2),
-            _ => false,
-        };
-        let (other_path, other_receiver) = projection_path(&atom.term);
+        let (other_path, other_receiver) = full_projection_path(elab, &atom.term);
+        let same_field_path = !path.is_empty() && path == other_path;
+        let same_field_read = same_field_path
+            && (terms_same_atom(receiver, other_receiver)
+                || !matches!((&**receiver, &**other_receiver), (Term::Var(_), Term::Var(_))));
         let (other_head, other_args) = app_spine(other_receiver);
         let other_is_plain_var = other_path.is_empty() && other_args.is_empty() && matches!(other_head, Term::Var(_));
         // Two distinct local variables are never definitionally equal.
@@ -2261,8 +2265,8 @@ fn convertible_atom(
             return false;
         }
         // Only spend conversion steps when:
-        // - both sides read the same field of the same receiver (named `RecProj`
-        //   with differing level/type args or inline `Fst`/`Snd`), or
+        // - both sides read the same flattened projection path off the same receiver
+        //   (mixing named `RecProj` with inline `Fst`/`Snd`, including match payloads), or
         // - both sides are non-empty calls with the same projection path and head, or
         // - at least one side's receiver is a literal constructor/pair/match
         //   (e.g. `Span(k, 1).base` vs `k`, or annotated constructor payloads).
@@ -2300,6 +2304,26 @@ fn convertible_atom(
         };
         oracle.convert_term(&cx.gamma, Layer::Prog, tm, &atom.term, ty, level).is_ok()
     })
+}
+
+/// The full projection path `tm` reads, outermost first (`true` for `fst`),
+/// flattening both inline `Fst`/`Snd` projections and named `RecProj` reads,
+/// together with the underlying non-projection receiver.
+fn full_projection_path<'t>(elab: &Elaborator, tm: &'t Rc<Term>) -> (Vec<bool>, &'t Rc<Term>) {
+    let mut path = Vec::new();
+    let mut cur = tm;
+    loop {
+        if let Some((first, pair)) = crate::spelling::proj_of(cur) {
+            path.push(first);
+            cur = pair;
+        } else if let Some((named_path, receiver)) = GeneratedDefs(elab).named_field_read(cur) {
+            path.extend(named_path);
+            cur = receiver;
+        } else {
+            break;
+        }
+    }
+    (path, cur)
 }
 
 /// Is `tm` a field read: an inline projection, or a named one
