@@ -1,0 +1,131 @@
+//! # The natural numbers, from nothing
+//! Every natural number is either zero, `Z`, or the successor `S(n)` of one
+//! before it. That is the whole definition below: there is no `2` or `+`
+//! until we build them.
+//!
+//! Each level asks you to prove one statement. You write only the proof's
+//! body; the panel on the right shows what is left to prove. A `?goal` in
+//! your proof is a hole: it shows its goal and the hypotheses you have
+//! there, and the level is solved once no hole is left.
+
+inductive MyNat { Z, S(MyNat) }
+
+// Addition recurses on its second argument: `a + 0 = a` and
+// `a + S(b) = S(a + b)`.
+fn add(a: MyNat, b: MyNat) → MyNat {
+    match b {
+        Z => a,
+        S(c) => S(add(a, c)),
+    }
+}
+
+fn one() → MyNat { S(Z) }
+fn two() → MyNat { S(one()) }
+fn three() → MyNat { S(two()) }
+fn four() → MyNat { S(three()) }
+
+// @level Computation
+// `add(a, Z)` *computes* to `a`: that is the first line of `add`'s
+// definition. When both sides of an equation compute to the same thing,
+// `refl` proves it.
+//
+// Replace `?goal` with `refl`.
+// @hint `refl` proves `x = x`, and anything that computes to it.
+theorem add_zero(a: MyNat): add(a, Z) = a {
+    refl
+}
+
+// @level The successor step
+// The second line of `add`'s definition is a computation rule too.
+// @hint Both sides compute to the same term, so the same proof works.
+theorem add_succ(a: MyNat, b: MyNat): add(a, S(b)) = S(add(a, b)) {
+    refl
+}
+
+// @level Two and two
+// Closed numbers compute all the way: `two()` unfolds to `S(S(Z))`, and
+// `add` unfolds step by step.
+// @hint There are no variables here, so everything computes.
+theorem two_add_two(): add(two(), two()) = four() {
+    refl
+}
+
+// @level Rewriting
+// A hypothesis `h: x = y` lets you replace `x` by `y` in the goal. The
+// statement `rewrite h;` does that; when it is the last thing in a block,
+// it also closes what is left by `refl`.
+//
+// Write the body as `{ rewrite h; }`.
+// @hint `rewrite h;` turns `S(x) = S(y)` into `S(y) = S(y)`.
+theorem succ_eq(x: MyNat, y: MyNat, h: x = y): S(x) = S(y) {
+    rewrite h;
+}
+
+// @level Induction
+// `add(Z, n) = n` does not compute: `add` recurses on its *second*
+// argument, and `n` is unknown. Split on `n` with `match`:
+//
+// ```
+// match n {
+//     Z => ?zero,
+//     S(k) => ?succ,
+// }
+// ```
+//
+// In the `S(k)` case you may call `zero_add(k)` itself: a proof by
+// induction is a recursive proof on a smaller argument.
+// @hint The `Z` case computes: `refl`.
+// @hint In the `S(k)` case, `rewrite add_succ(Z, k), zero_add(k);`.
+theorem zero_add(n: MyNat): add(Z, n) = n {
+    match n {
+        Z => refl,
+        S(k) => {
+            rewrite add_succ(Z, k), zero_add(k);
+        },
+    }
+}
+
+// @level Successor on the left
+// The same shape again, with the successor on the other side.
+// @hint Split on `b`; `rewrite add_succ(S(a), k), succ_add(a, k);` in the step.
+theorem succ_add(a: MyNat, b: MyNat): add(S(a), b) = S(add(a, b)) {
+    match b {
+        Z => refl,
+        S(k) => {
+            rewrite add_succ(S(a), k), succ_add(a, k);
+        },
+    }
+}
+
+// @level Commutativity
+// Every lemma so far is yours to use. `sym(h)` turns `h: x = y` into
+// `y = x`.
+// @hint Split on `b`. The `Z` case is `zero_add` the other way round.
+// @hint In the step, rewrite with `add_succ`, `succ_add`, and `add_comm(a, k)`.
+theorem add_comm(a: MyNat, b: MyNat): add(a, b) = add(b, a) {
+    match b {
+        Z => sym(zero_add(a)),
+        S(k) => {
+            rewrite add_succ(a, k), succ_add(k, a), add_comm(a, k);
+        },
+    }
+}
+
+// @level Associativity
+// @hint Split on `c`: addition recurses there.
+// @hint Each `add(_, S(_))` comes apart with `add_succ`.
+theorem add_assoc(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(a, add(b, c)) {
+    match c {
+        Z => refl,
+        S(k) => {
+            rewrite add_succ(add(a, b), k), add_succ(b, k), add_succ(a, add(b, k)), add_assoc(a, b, k);
+        },
+    }
+}
+
+// @level No induction needed
+// With associativity and commutativity in hand, this needs no `match`.
+// @hint `rewrite add_assoc(a, b, c), add_comm(b, c), add_assoc(a, c, b);`
+theorem add_right_comm(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(add(a, c), b) {
+    rewrite add_assoc(a, b, c), add_comm(b, c), add_assoc(a, c, b);
+}

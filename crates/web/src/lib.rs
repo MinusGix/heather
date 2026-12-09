@@ -1,0 +1,398 @@
+//! Heather in the browser: a checking session over modules held in memory
+//! (issues/wasm-build.md, docs/infrastructure/web-build-design.md).
+//!
+//! The CLI's loader reads files and the LSP's overlays one buffer on them;
+//! a page has no filesystem, so here the modules *are* the session: the page
+//! sets the text of each module it has (`set_file`), and a check resolves the
+//! root's import closure among them by name, as the loader resolves it among
+//! files (one module per name, the name a file's stem; docs/language/modules-design.md §3).
+//!
+//! A check elaborates the closure in dependency order on a fresh elaborator
+//! with the prelude, as the LSP does. The elaborator after the closure's
+//! *imports* is kept and cloned for the next check of the same imports, so
+//! re-checking an edited buffer re-elaborates the buffer, not its library.
+//!
+//! Nothing here is WebAssembly-specific: the session and the world format
+//! are tested natively (`tests/`), and `exports.rs`, the only part a native
+//! build leaves out, is the thin layer that moves bytes across the wasm
+//! boundary to [`host::Host`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use heather_elab::{ElabError, Elaborator, GoalReport, LintProfile, Span, Warning};
+
+pub mod host;
+pub mod json;
+pub mod world;
+
+#[cfg(target_family = "wasm")]
+mod exports;
+
+use json::Json;
+pub use world::{Level, World, WorldError, parse_world};
+
+/// The name a check gives a buffer that has none of its own (a level, a
+/// playground scratch file).
+pub const SCRATCH_MODULE: &str = "main";
+
+#[derive(Default)]
+pub struct Session {
+    files: BTreeMap<String, String>,
+    /// The elaborator after a closure's imports, and those imports' names
+    /// and sources: reused while they are unchanged.
+    prefix: Option<(Vec<(String, String)>, Elaborator, Vec<Diagnostic>)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A position in a module's text: the byte offset (what spans are), the
+/// UTF-16 offset (what a JavaScript string and an editor index by), and the
+/// 1-based line and character column (what a person reads).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub byte: usize,
+    pub utf16: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub name: String,
+    pub statement: String,
+    /// The hypotheses in scope, `(name, type)`, outermost first.
+    pub context: Vec<(String, String)>,
+    pub origin: Option<String>,
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    /// The module the diagnostic is in: the root, or one it imports.
+    pub module: String,
+    pub start: Position,
+    pub end: Position,
+    pub message: String,
+    /// The lint's name, for a warning.
+    pub lint: Option<String>,
+    /// For unsolved goals: each goal, with its context.
+    pub goals: Vec<Goal>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub diagnostics: Vec<Diagnostic>,
+    /// The modules checked, in order; the root last.
+    pub modules: Vec<String>,
+}
+
+impl Report {
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter().filter(|d| d.severity == Severity::Error)
+    }
+
+    pub fn ok(&self) -> bool {
+        self.errors().next().is_none()
+    }
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_file(&mut self, name: &str, src: &str) {
+        self.files.insert(name.to_string(), src.to_string());
+    }
+
+    pub fn remove_file(&mut self, name: &str) {
+        self.files.remove(name);
+    }
+
+    pub fn clear(&mut self) {
+        self.files.clear();
+        self.prefix = None;
+    }
+
+    pub fn file(&self, name: &str) -> Option<&str> {
+        self.files.get(name).map(String::as_str)
+    }
+
+    pub fn file_names(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
+    /// Check the module `root` the session holds.
+    pub fn check(&mut self, root: &str) -> Report {
+        match self.files.get(root).cloned() {
+            Some(src) => self.check_text(root, &src),
+            None => Report {
+                diagnostics: vec![plain(root, "", format!("no module `{root}` in this session"))],
+                modules: Vec::new(),
+            },
+        }
+    }
+
+    /// Check `src` as the module `name`, its imports taken from the session.
+    /// A session module of the same name is shadowed by `src`, not changed.
+    pub fn check_text(&mut self, name: &str, src: &str) -> Report {
+        let imports = match self.closure(name, src) {
+            Ok(imports) => imports,
+            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], modules: Vec::new() },
+        };
+        let mut diagnostics = Vec::new();
+        let elab = match self.prefix_for(&imports) {
+            Ok((elab, prefix_diagnostics)) => {
+                diagnostics.extend(prefix_diagnostics);
+                elab
+            }
+            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], modules: Vec::new() },
+        };
+        let mut elab = elab;
+        elab.set_lint_profile(LintProfile::Default);
+        let errors = elab.check_module_source(name, src);
+        let warnings = elab.take_warnings();
+        diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
+        diagnostics.extend(warnings.iter().map(|w| warning_diagnostic(name, src, w)));
+        let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
+        modules.push(name.to_string());
+        Report { diagnostics, modules }
+    }
+
+    /// Check a body for a tutorial level: the level's prefix, its header,
+    /// `body`, and `}`, as the module [`SCRATCH_MODULE`]. Positions in the
+    /// report are the assembled text's; [`LevelReport::body_at`] says where
+    /// the body starts in it.
+    pub fn check_level(&mut self, level: &Level, body: &str) -> LevelReport {
+        let (text, at) = level.assemble(body);
+        let mut report = self.check_text(SCRATCH_MODULE, &text);
+        let shape = level.shape_error(&text);
+        if let Some(msg) = &shape {
+            report.diagnostics.push(plain(SCRATCH_MODULE, &text, msg.clone()));
+        }
+        let solved = report.ok() && shape.is_none();
+        LevelReport { report, body_at: position(&text, at), solved }
+    }
+
+    /// The import closure of `root` (whose source is `src`) among the
+    /// session's modules, in dependency order, without `root` itself.
+    fn closure(&self, root: &str, src: &str) -> Result<Vec<(String, String)>, Diagnostic> {
+        let mut order = Vec::new();
+        let mut done = BTreeSet::new();
+        let mut stack = vec![root.to_string()];
+        self.visit(root, src, &mut stack, &mut done, &mut order)?;
+        Ok(order)
+    }
+
+    fn visit(
+        &self,
+        name: &str,
+        src: &str,
+        stack: &mut Vec<String>,
+        done: &mut BTreeSet<String>,
+        order: &mut Vec<(String, String)>,
+    ) -> Result<(), Diagnostic> {
+        for import in heather_syntax::leading_imports(src) {
+            let module = import.module;
+            if done.contains(&module) {
+                continue;
+            }
+            if stack.contains(&module) {
+                let mut cycle = stack.clone();
+                cycle.push(module);
+                return Err(spanned(name, src, import.module_span, format!("import cycle: {}", cycle.join(" → "))));
+            }
+            let Some(dep) = self.files.get(&module) else {
+                return Err(spanned(name, src, import.module_span, format!("no module `{module}` in this session")));
+            };
+            stack.push(module.clone());
+            self.visit(&module, dep, stack, done, order)?;
+            stack.pop();
+            done.insert(module.clone());
+            order.push((module, dep.clone()));
+        }
+        Ok(())
+    }
+
+    /// An elaborator that has checked the prelude and `imports`, from the
+    /// cache when the imports are the ones it holds, and the diagnostics
+    /// those imports raised.
+    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<(Elaborator, Vec<Diagnostic>), Diagnostic> {
+        if let Some((key, elab, diagnostics)) = &self.prefix
+            && key.as_slice() == imports
+        {
+            return Ok((elab.clone(), diagnostics.clone()));
+        }
+        let mut elab = Elaborator::with_prelude()
+            .map_err(|e| plain("prelude", "", format!("the Heather prelude failed to check: {e}")))?;
+        // No threads: one worker checks in line (crates/elab/src/pool.rs).
+        elab.set_kernel_workers(1);
+        let mut diagnostics = Vec::new();
+        for (name, src) in imports {
+            elab.set_lint_profile(LintProfile::Default);
+            let errors = elab.check_module_source(name, src);
+            // An import's warnings are its own author's business.
+            let _ = elab.take_warnings();
+            diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
+        }
+        self.prefix = Some((imports.to_vec(), elab.clone(), diagnostics.clone()));
+        Ok((elab, diagnostics))
+    }
+}
+
+/// [`Session::check_level`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelReport {
+    pub report: Report,
+    /// Where the player's body starts in the assembled text.
+    pub body_at: Position,
+    /// The body checks and stays inside the level's declaration.
+    pub solved: bool,
+}
+
+/// The position of byte `byte` in `src` (clamped to a character boundary).
+pub fn position(src: &str, byte: usize) -> Position {
+    let mut byte = byte.min(src.len());
+    while !src.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    let before = &src[..byte];
+    let line_start = before.rfind('\n').map_or(0, |nl| nl + 1);
+    Position {
+        byte,
+        utf16: before.encode_utf16().count(),
+        line: before.matches('\n').count() + 1,
+        column: src[line_start..byte].chars().count() + 1,
+    }
+}
+
+fn spanned(module: &str, src: &str, span: Span, message: String) -> Diagnostic {
+    Diagnostic {
+        severity: Severity::Error,
+        module: module.to_string(),
+        start: position(src, span.start),
+        end: position(src, span.end.max(span.start)),
+        message,
+        lint: None,
+        goals: Vec::new(),
+    }
+}
+
+fn plain(module: &str, src: &str, message: String) -> Diagnostic {
+    spanned(module, src, Span { start: 0, end: 0 }, message)
+}
+
+fn error_span(error: &ElabError) -> Span {
+    error.span().unwrap_or(Span { start: 0, end: 0 })
+}
+
+fn goal(src: &str, g: &GoalReport) -> Goal {
+    Goal {
+        name: g.name.clone(),
+        statement: g.statement.clone(),
+        context: g.context.clone(),
+        origin: g.origin.clone(),
+        start: position(src, g.span.start),
+        end: position(src, g.span.end.max(g.span.start)),
+    }
+}
+
+fn error_diagnostic(module: &str, src: &str, error: &ElabError) -> Diagnostic {
+    let mut d = spanned(module, src, error_span(error), error.to_string().trim_end().to_string());
+    if let ElabError::UnsolvedGoals { goals, .. } = error {
+        d.goals = goals.iter().map(|g| goal(src, g)).collect();
+    }
+    d
+}
+
+fn warning_diagnostic(module: &str, src: &str, warning: &Warning) -> Diagnostic {
+    let mut d = spanned(module, src, warning.span, warning.msg.clone());
+    d.severity = Severity::Warning;
+    d.lint = Some(warning.lint.name().to_string());
+    d
+}
+
+impl Position {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("byte", Json::Num(self.byte as u64)),
+            ("utf16", Json::Num(self.utf16 as u64)),
+            ("line", Json::Num(self.line as u64)),
+            ("column", Json::Num(self.column as u64)),
+        ])
+    }
+}
+
+impl Goal {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("name", Json::str(&self.name)),
+            ("statement", Json::str(&self.statement)),
+            (
+                "context",
+                Json::Arr(self.context.iter().map(|(n, t)| Json::Arr(vec![Json::str(n), Json::str(t)])).collect()),
+            ),
+            ("origin", Json::opt_str(self.origin.as_deref())),
+            ("start", self.start.to_json()),
+            ("end", self.end.to_json()),
+        ])
+    }
+}
+
+impl Diagnostic {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("severity", Json::str(match self.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            })),
+            ("module", Json::str(&self.module)),
+            ("start", self.start.to_json()),
+            ("end", self.end.to_json()),
+            ("message", Json::str(&self.message)),
+            ("lint", Json::opt_str(self.lint.as_deref())),
+            ("goals", Json::Arr(self.goals.iter().map(Goal::to_json).collect())),
+        ])
+    }
+}
+
+impl Report {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("ok", Json::Bool(self.ok())),
+            ("modules", Json::Arr(self.modules.iter().map(Json::str).collect())),
+            ("diagnostics", Json::Arr(self.diagnostics.iter().map(Diagnostic::to_json).collect())),
+        ])
+    }
+}
+
+impl LevelReport {
+    pub fn to_json(&self) -> Json {
+        let Json::Obj(mut fields) = self.report.to_json() else { unreachable!("a report is an object") };
+        fields.push(("solved", Json::Bool(self.solved)));
+        fields.push(("body_at", self.body_at.to_json()));
+        Json::Obj(fields)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_count_utf16_and_characters() {
+        // `a`, the two-unit `🙂`, `b`, the newline: `λ` is UTF-16 unit 5.
+        let p = position("a🙂b\nλx", 7);
+        assert_eq!((p.utf16, p.line, p.column), (5, 2, 1));
+        let p = position("a🙂b\nλx", 9);
+        assert_eq!((p.utf16, p.line, p.column), (6, 2, 2));
+        // Inside a character: clamped back to its start.
+        assert_eq!(position("🙂", 2).byte, 0);
+    }
+}

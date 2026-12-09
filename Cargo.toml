@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/numeral", "crates/sat", "crates/kernel", "crates/kernel-lib", "crates/core-kernel", "crates/run", "crates/syntax", "crates/elab", "crates/elab-lib", "crates/elab-unit", "crates/cache", "crates/linked", "crates/cli", "crates/lsp", "crates/export"]
+members = ["crates/numeral", "crates/sat", "crates/kernel", "crates/kernel-lib", "crates/core-kernel", "crates/run", "crates/syntax", "crates/elab", "crates/elab-lib", "crates/elab-unit", "crates/cache", "crates/linked", "crates/cli", "crates/lsp", "crates/export", "crates/web"]
 
 [workspace.package]
 version = "0.0.1"

@@ -226,6 +226,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-web"
+version = "0.0.1"
+dependencies = [
+ "heather-elab-lib",
+ "heather-syntax",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
