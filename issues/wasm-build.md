@@ -41,8 +41,9 @@ and re-checks an edited buffer in under 10 ms (cached import prefix).
 
 In rough order of value for a public playground and tutorials:
 
-1. [[web-infoview-goals-at-cursor]]: goals at the cursor, not only at
-   `?holes`; hover types. What makes it feel like Lean's infoview.
+1. [[web-infoview-goals-at-cursor]] (closed, the info tree): goals at the
+   cursor, hover types; next, [[info-tree-definitions]] and
+   [[info-tree-lazy-spelling]].
 2. [[wasm-library-bundle]]: give the page the library, so a world or the
    playground can `import nat;` and friends.
 3. [[wasm-library-images]]: load precomputed semantic images instead of

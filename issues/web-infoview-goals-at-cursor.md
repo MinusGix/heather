@@ -1,6 +1,6 @@
 ---
 title: Web infoview: the goal at the cursor, and types on hover
-status: open
+status: closed
 labels: [wasm,web,editor,diagnostics]
 area: language
 created: 2026-12-09
@@ -49,3 +49,18 @@ could expose; the info tree is the substrate either way, and the LSP
 
 - **[[wasm-build]]** owns the page and the session. Assumed here: only that
   a check returns structured goals with UTF-16 positions.
+
+## Log
+
+- 2026-12-09: Step 2 landed: the info tree (`crates/elab/src/info.rs`,
+  docs/elaborator/info-tree-design.md). Expected types, synthesized types and
+  block scopes are recorded per span under the attempt's rollback rules and
+  spelled when the declaration finishes, success or failure. The page shows
+  "At the cursor" in the infoview on every cursor move and the type on hover
+  (`Session::goal_at`/`type_at`, `web/test/browser.mjs`); the LSP answers
+  hover and `heather/goal` from the same tree. Step 1, the probe hole, is no
+  longer needed.
+
+  Follow-ups: go-to-definition, hover on binders and empty level bodies in
+  [[info-tree-definitions]]; spelling cost in [[info-tree-lazy-spelling]];
+  VS Code has no client yet, [[vscode-lsp-client]].

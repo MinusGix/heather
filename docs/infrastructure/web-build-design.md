@@ -139,10 +139,14 @@ checks and the parsed file still has exactly one item from the statement on,
 the level's declaration (`Level::shape_error`): a body that closes the brace
 to declare an `axiom` is refused.
 
-The goal display is the elaborator's own: a `?name` hole that no `on`
-discharges is an `UnsolvedGoals` error carrying each goal's statement and
-context, which the infoview renders as hypotheses over `⊢ goal`. Starting a
-level from `?goal` therefore shows its goal at once.
+The goal display is the elaborator's own, two ways. The goal at the cursor
+comes from the info tree (docs/elaborator/info-tree-design.md): each check
+records the expected type and context of every checked expression, and the
+page asks the worker for the one at the cursor whenever it moves, and for the
+type under the mouse on hover, with no new check (`goalAt`, `typeAt`). And a
+`?name` hole that no `on` discharges is an `UnsolvedGoals` error carrying its
+statement and context; the infoview lists those after the cursor's goal.
+Both render as hypotheses over `⊢ goal`.
 
 `crates/web/tests/worlds.rs` gates every world: the whole file checks, every
 reference solution solves its level, every starter does not, and a `?`
@@ -175,3 +179,38 @@ same through the built module.
   135 MiB.
 - In headless Chromium, the page's own checks (prelude-only world levels
   and the playground sample) report tens of milliseconds.
+
+## 6. Hosting the page elsewhere
+
+`web/dist` is the whole site and every path in it is relative
+(`heather.wasm`, `worker.js`, `worlds/index.json`), so it can be published
+under a subpath of another site, such as a `/play/` on the project's own
+domain, unchanged. What the host has to provide:
+
+- **`application/wasm`** for `heather.wasm`, so the browser compiles it
+  while it downloads (`WebAssembly.compileStreaming`). A host that says
+  otherwise still works, a little slower: the worker falls back to
+  compiling the whole buffer.
+- **Compression.** The module is 15 MB as built and 2.9 MB as brotli; a
+  host that negotiates `Content-Encoding` for `.wasm` is most of the first
+  visit's cost. Content-hashed names with long cache lifetimes make every
+  later visit free.
+- **Cross-origin isolation, for cancellation.** Stopping a check without
+  losing the session
+  ([wasm-check-cancellation](../../issues/wasm-check-cancellation.md)) needs a
+  `SharedArrayBuffer`, which a page has only when it is served with
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` (or `credentialless`).
+  Hosts that take a headers file (`_headers` on Netlify and Cloudflare
+  Pages) can set them; GitHub Pages cannot, and there a small service
+  worker that adds them to its own responses (the `coi-serviceworker`
+  pattern) is the usual answer. Without isolation the page still works: a
+  check that runs too long is stopped by the watchdog, which restarts the
+  worker and loses the cached imports.
+- **Share links** keep the program in the fragment (`#code=…`), which no
+  request carries, so they need nothing from the host.
+
+The build belongs in this repository's CI, which has the toolchain and the
+library the page bundles; the site's repository should take a built
+`web/dist` (a release artifact of a commit) rather than build Heather
+itself, so the published page names the commit it was built from.
