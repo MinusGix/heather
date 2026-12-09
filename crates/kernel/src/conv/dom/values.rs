@@ -735,6 +735,7 @@ fn extend_vars<'v>(
 
 fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
     let want = glen(env) + pending;
+    debug_assert!(c.sat <= want, "a type read in a scope shorter than the one it is a type at");
     let mut clo = c.clo;
     let mut sat = c.sat;
     if sat < want {
@@ -755,6 +756,7 @@ fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
 
 fn open_tm<'v>(env: &Env<'v>, c: &TmC<'v>, pending: u32) -> &'v TmClo<'v> {
     let want = glen(env) + pending;
+    debug_assert!(c.sat <= want, "a term read in a scope shorter than the one it is a term at");
     let mut clo = c.clo;
     let mut sat = c.sat;
     if sat < want {

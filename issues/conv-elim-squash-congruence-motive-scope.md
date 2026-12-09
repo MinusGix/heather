@@ -65,6 +65,12 @@ domain's subtraction was making by accident; with it both regression tests in
 in the rewriter. The other thirty call sites were read against the same
 contract and are in order.
 
+`open_ty` / `open_tm` gained the companion check, that a carrier is never
+read in a scope *shorter* than the one it is a type (or term) at. It did not
+catch this slip — a motive opened one binder too deep reads there as an
+ordinary weakening — and it fires nowhere in the kernel's tests or the fast
+lane; it is there for the opposite mistake.
+
 ## Left as is
 
 The two domains disagree about whether `elim_squash(…; g)` is δ-stuck on `g`

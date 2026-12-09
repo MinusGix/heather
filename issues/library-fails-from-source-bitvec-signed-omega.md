@@ -46,20 +46,28 @@ probably why this was not seen when the last elaborator commits landed: a
 and `conv/dom/values.rs` restored to 2d528e6 and `heather` rebuilt, the
 command above fails with the same two errors.
 
-## Also in that run's output, not followed up
+## The modules
 
-```
-error: the kernel rejected `sparse_mem_of_has#aux3`: NotConvertible. … the kernel refused
-  `lt_of_unsigned_lt_bit(unwrap_or(nth(sparse, toNat(x)), ofNat(0)), len_u64(dense), a)`, which has type
-  `toNat(…) < toNat(len_u64(dense))`, where `toNat(…) < x11` is expected
-  (an elaborator gap: issues/elab-accepts-conjunction-for-equation.md)
-error: the kernel rejected `Body::turn_agrees`: NotConvertible. this has type
-  `turn(no, b.words) = turn(no, a.words)`, which does not convert to the type expected here
-error: `omega` got stuck … (lib/std/data vector_path / span lemmas, two instances)
-error: no instance for `SetInsertBounded<SparseSet, …>` / `MapRemove<SparseSet, …>`
-```
+`scripts/test -p heather-cli --test library` on the branch
+(`every_library_module_checks`), every error an `omega` that got stuck:
 
-These may all be downstream of the first failure (a module checked past a
-failed import) or separate regressions of the same commits; I did not
-separate them. A plain `scripts/test` (no stale images) on master is the
-check that will.
+- `lib/std/bitvec/bitvec_signed.hthr`: 2 errors
+- `lib/std/num/rat.hthr`: 11 errors
+- `lib/std/machine/vector_path.hthr`: 8 errors
+- `lib/_tests/std/itree/partial_fn_tests.hthr`: 2
+- `lib/_tests/std/data/view_prototype_tests.hthr`: 3
+- `lib/_tests/std/data/core_structures_tests.hthr`: 1
+- `lib/_tests/std/data/collection_api_tests.hthr`: 1
+- `lib/_tests/std/core/when_ergonomics_tests.hthr`: 2
+
+The first three were each checked again with the kernel sources at 2d528e6
+and fail the same way with the same counts; the `_tests` modules were not
+separated from their imports.
+
+The earlier `--fast` run also printed two `the kernel rejected …:
+NotConvertible` lines (`sparse_mem_of_has#aux3` in
+`lib/std/data/sparse_set.hthr`, `Body::turn_agrees` in
+`lib/native/bytes_level/`) and missing `SparseSet` instances. They did not
+recur in the library run above, so they were most likely modules checked
+past a failed import; a plain `scripts/test` on master is the check that
+will say.
