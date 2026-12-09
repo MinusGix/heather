@@ -55,6 +55,12 @@ class Checker {
     this.worker = new Worker('worker.js', { type: 'module' });
     this.pending = new Map();
     this.next = 1;
+    // A flag shared with the worker, where the page may share memory: an
+    // edit sets it to stop the check it supersedes, which then answers soon
+    // instead of running on (crates/web/src/exports.rs). Elsewhere only the
+    // watchdog stops a check.
+    this.interrupt = globalThis.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null;
+    if (this.interrupt) this.worker.postMessage({ type: 'interrupt', flag: this.interrupt });
     this.worker.onmessage = ({ data }) => {
       if (data.type === 'output') {
         console.debug(`heather ${data.fd === 2 ? 'stderr' : 'stdout'}:`, data.text);
@@ -107,7 +113,17 @@ class Checker {
   }
 
   check(op, args) {
-    return this.post(op, args, CHECK_TIMEOUT_MS);
+    if (this.interrupt) Atomics.store(this.interrupt, 0, 0);
+    this.checking = true;
+    const done = () => { this.checking = false; };
+    const reply = this.post(op, args, CHECK_TIMEOUT_MS);
+    reply.then(done, done);
+    return reply;
+  }
+
+  // Stop the running check, if any and if the worker can be asked.
+  supersede() {
+    if (this.interrupt && this.checking) Atomics.store(this.interrupt, 0, 1);
   }
 
   // A question about the last check (`goalAt`, `typeAt`): no new check, so
@@ -308,8 +324,9 @@ async function runCheck() {
     setStatus('stopped');
     return;
   }
-  // The text changed while checking: a newer check is coming.
-  if (editorText() !== text) return;
+  // The text changed while checking: a newer check is coming. (A check the
+  // edit interrupted answers early with `interrupted` set.)
+  if (editorText() !== text || reply.result.interrupted) return;
   app.report = reply.result;
   app.checkedText = text;
   app.offset = app.mode === 'world' ? reply.result.body_at?.utf16 ?? 0 : 0;
@@ -599,6 +616,8 @@ async function main() {
         typeHover,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
+            // The running check is about text that is gone.
+            app.checker.supersede();
             scheduler.soon();
             if (app.cursorGoal) {
               app.cursorGoal = null;

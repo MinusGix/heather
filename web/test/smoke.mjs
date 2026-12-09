@@ -93,4 +93,29 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
   assert.equal(h.inferred, 'x = y');
 }
 
+// The interrupt: a check asked to stop answers early, partial and marked so,
+// and the next check, not asked, is whole. (The page's flag is a
+// SharedArrayBuffer another thread sets; a counting function stands in.)
+{
+  let asked = 0;
+  let stopAfter = Infinity;
+  const stoppable = await HeatherHost.create(module, { interrupt: () => (++asked > stopAfter ? 1 : 0) });
+  const src = Array.from({ length: 20 }, (_, i) => `theorem t${i}(x: Nat, y: Nat, h: x = y): Succ(x) = Succ(y) {\n    rewrite h;\n}\n`).join('');
+  const whole = await stoppable.checkText('main', src);
+  assert.equal(whole.ok, true, JSON.stringify(whole.diagnostics, null, 1));
+  assert.equal(whole.interrupted, false);
+  assert.ok(asked > 20, `the interrupt was asked only ${asked} times`);
+  const perCheck = asked;
+  asked = 0;
+  stopAfter = Math.floor(perCheck / 2);
+  const stopped = await stoppable.checkText('main', src);
+  assert.equal(stopped.interrupted, true);
+  assert.equal(stopped.ok, false);
+  assert.ok(asked < perCheck, `asked ${asked} times of ${perCheck}: it did not stop early`);
+  stopAfter = Infinity;
+  const again = await stoppable.checkText('main', src);
+  assert.equal(again.ok, true);
+  assert.equal((await stoppable.goalAt(src.indexOf(';') + 1)).statement, 'Succ(y) = Succ(y)');
+}
+
 console.log('smoke: ok');

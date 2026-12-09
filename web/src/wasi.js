@@ -135,15 +135,21 @@ export function wasiImports(getMemory, onOutput = () => {}) {
 // The `wasi_snapshot_preview1` import object for `module`, naming every
 // function it imports (a Proxy is not enough for `WebAssembly.instantiate`,
 // which reads each import by name from a plain object).
-export function importObject(module, getMemory, onOutput) {
+//
+// `heather` is the module's own imports (`crates/web/src/exports.rs`):
+// `interrupted`, from `own.interrupted` or answering "no".
+export function importObject(module, getMemory, onOutput, own = {}) {
   const wasi = wasiImports(getMemory, onOutput);
   const preview1 = {};
+  const heather = {};
   for (const imp of WebAssembly.Module.imports(module)) {
     if (imp.module === 'wasi_snapshot_preview1' && imp.kind === 'function') {
       preview1[imp.name] = (...args) => wasi[imp.name](...args);
+    } else if (imp.module === 'heather' && imp.kind === 'function') {
+      heather[imp.name] = own[imp.name] ?? (() => 0);
     }
   }
-  return { wasi_snapshot_preview1: preview1 };
+  return { wasi_snapshot_preview1: preview1, heather };
 }
 
 export { EINVAL };

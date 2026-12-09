@@ -39,7 +39,13 @@ const server = createServer((req, res) => {
     res.writeHead(404).end();
     return;
   }
-  res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+  // Cross-origin isolated, as the page should be hosted: the checker then
+  // has its interrupt flag (docs/infrastructure/web-build-design.md §6).
+  res.writeHead(200, {
+    'content-type': types[extname(file)] ?? 'application/octet-stream',
+    'cross-origin-opener-policy': 'same-origin',
+    'cross-origin-embedder-policy': 'require-corp',
+  });
   createReadStream(file).pipe(res);
 });
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -62,6 +68,7 @@ try {
   // The playground's sample ends in a hole.
   await page.goto(`${base}#playground`);
   await checked();
+  assert.equal(await page.evaluate(() => crossOriginIsolated), true, 'served isolated, the checker has its interrupt');
   assert.match(await text('#goals'), /⊢ double\(Succ\(n\)\) = Succ\(Succ\(double\(n\)\)\)/);
   await shot('playground');
 

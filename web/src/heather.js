@@ -15,13 +15,22 @@ const decoder = new TextDecoder();
 export class Heather {
   // `module` is a compiled `WebAssembly.Module` (compile once, instantiate
   // as often as a trap needs).
-  static async instantiate(module, { onOutput } = {}) {
+  //
+  // `interrupt`, an `Int32Array` over a `SharedArrayBuffer`, lets another
+  // thread stop a running check: nonzero in its first element asks every
+  // check to stop soon, answering a report with `interrupted: true`. Whoever
+  // sets it clears it before the next check. (A function answering a
+  // number is asked instead, for tests.)
+  static async instantiate(module, { onOutput, interrupt } = {}) {
     let memory = null;
-    const imports = importObject(module, () => memory, onOutput);
+    const asked = typeof interrupt === 'function' ? interrupt : () => Atomics.load(interrupt, 0);
+    const own = interrupt ? { interrupted: asked } : {};
+    const imports = importObject(module, () => memory, onOutput, own);
     const instance = await WebAssembly.instantiate(module, imports);
     memory = instance.exports.memory;
     // A reactor (a library built for WASI) initializes its runtime once.
     if (instance.exports._initialize) instance.exports._initialize();
+    if (interrupt) instance.exports.heather_watch_interrupt(1);
     return new Heather(instance);
   }
 
@@ -101,14 +110,15 @@ export class Heather {
 // are remembered and replayed on a fresh instance, and the call that trapped
 // answers a report saying so instead of throwing.
 export class HeatherHost {
-  static async create(module, { onOutput } = {}) {
-    const host = new HeatherHost(module, onOutput);
+  static async create(module, { onOutput, interrupt } = {}) {
+    const host = new HeatherHost(module, onOutput, interrupt);
     await host.#restart();
     return host;
   }
 
-  constructor(module, onOutput) {
+  constructor(module, onOutput, interrupt) {
     this.module = module;
+    this.interrupt = interrupt;
     this.onOutput = onOutput ?? (() => {});
     this.files = new Map();
     this.world = null;
@@ -117,6 +127,7 @@ export class HeatherHost {
 
   async #restart() {
     this.heather = await Heather.instantiate(this.module, {
+      interrupt: this.interrupt,
       onOutput: (fd, text) => {
         if (fd === 2) this.stderr = (this.stderr + text).slice(-4000);
         this.onOutput(fd, text);

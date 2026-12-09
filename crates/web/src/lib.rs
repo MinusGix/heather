@@ -30,6 +30,7 @@ mod exports;
 
 use json::Json;
 pub use world::{Level, World, WorldError, parse_world};
+pub use heather_elab::Interrupt;
 
 /// The name a check gives a buffer that has none of its own (a level, a
 /// playground scratch file).
@@ -46,6 +47,8 @@ pub struct Session {
     last: Option<Checked>,
     /// Record no info tree ([`Self::set_info_tree`]).
     no_info: bool,
+    /// Asked during every check ([`Self::set_interrupt`]).
+    interrupt: Option<Interrupt>,
 }
 
 /// A checked buffer's text and what the elaborator knew at each span of it.
@@ -112,6 +115,9 @@ pub struct Report {
     pub diagnostics: Vec<Diagnostic>,
     /// The modules checked, in order; the root last.
     pub modules: Vec<String>,
+    /// The interrupt stopped this check ([`Session::set_interrupt`]): its
+    /// diagnostics are partial and belong to text a newer check replaces.
+    pub interrupted: bool,
 }
 
 impl Report {
@@ -119,8 +125,9 @@ impl Report {
         self.diagnostics.iter().filter(|d| d.severity == Severity::Error)
     }
 
+    /// The check finished, with no errors.
     pub fn ok(&self) -> bool {
-        self.errors().next().is_none()
+        !self.interrupted && self.errors().next().is_none()
     }
 }
 
@@ -157,7 +164,7 @@ impl Session {
             Some(src) => self.check_text(root, &src),
             None => Report {
                 diagnostics: vec![plain(root, "", format!("no module `{root}` in this session"))],
-                modules: Vec::new(),
+                ..Report::default()
             },
         }
     }
@@ -167,7 +174,7 @@ impl Session {
     pub fn check_text(&mut self, name: &str, src: &str) -> Report {
         let imports = match self.closure(name, src) {
             Ok(imports) => imports,
-            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], modules: Vec::new() },
+            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], ..Report::default() },
         };
         let mut diagnostics = Vec::new();
         let elab = match self.prefix_for(&imports) {
@@ -175,19 +182,36 @@ impl Session {
                 diagnostics.extend(prefix_diagnostics);
                 elab
             }
-            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], modules: Vec::new() },
+            Err(diagnostic) => return Report { diagnostics: vec![diagnostic], ..Report::default() },
         };
         let mut elab = elab;
+        let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
+        modules.push(name.to_string());
+        if elab.interrupted() {
+            return Report { diagnostics, modules, interrupted: true };
+        }
         elab.set_lint_profile(LintProfile::Default);
         elab.set_info_tree(!self.no_info);
         let errors = elab.check_module_source(name, src);
+        if elab.interrupted() {
+            // Partial, and about text a newer check replaces: the last
+            // complete check's info tree stays what queries read.
+            return Report { diagnostics, modules, interrupted: true };
+        }
         let warnings = elab.take_warnings();
         self.last = Some(Checked { src: src.to_string(), info: elab.take_info() });
         diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
         diagnostics.extend(warnings.iter().map(|w| warning_diagnostic(name, src, w)));
-        let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
-        modules.push(name.to_string());
-        Report { diagnostics, modules }
+        Report { diagnostics, modules, interrupted: false }
+    }
+
+    /// Ask `interrupted` during every check whether to stop
+    /// (`Elaborator::set_interrupt`): once it answers `true` the check
+    /// returns soon with [`Report::interrupted`] set, and an import prefix
+    /// it was building is not kept. The page's worker reads a flag the page
+    /// sets when a newer edit supersedes the check.
+    pub fn set_interrupt(&mut self, interrupted: Option<Interrupt>) {
+        self.interrupt = interrupted;
     }
 
     /// Whether checks record the info tree ([`Self::goal_at`],
@@ -294,21 +318,30 @@ impl Session {
         if let Some((key, elab, diagnostics)) = &self.prefix
             && key.as_slice() == imports
         {
-            return Ok((elab.clone(), diagnostics.clone()));
+            let mut elab = elab.clone();
+            elab.set_interrupt(self.interrupt.clone());
+            return Ok((elab, diagnostics.clone()));
         }
         let mut elab = Elaborator::with_prelude()
             .map_err(|e| plain("prelude", "", format!("the Heather prelude failed to check: {e}")))?;
         // No threads: one worker checks in line (crates/elab/src/pool.rs).
         elab.set_kernel_workers(1);
+        elab.set_interrupt(self.interrupt.clone());
         let mut diagnostics = Vec::new();
         for (name, src) in imports {
             elab.set_lint_profile(LintProfile::Default);
             let errors = elab.check_module_source(name, src);
             // An import's warnings are its own author's business.
             let _ = elab.take_warnings();
+            if elab.interrupted() {
+                // Half-built: never kept, and the caller sees the interrupt.
+                return Ok((elab, diagnostics));
+            }
             diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
         }
-        self.prefix = Some((imports.to_vec(), elab.clone(), diagnostics.clone()));
+        let mut kept = elab.clone();
+        kept.set_interrupt(None);
+        self.prefix = Some((imports.to_vec(), kept, diagnostics.clone()));
         Ok((elab, diagnostics))
     }
 }
@@ -448,6 +481,7 @@ impl Report {
             ("ok", Json::Bool(self.ok())),
             ("modules", Json::Arr(self.modules.iter().map(Json::str).collect())),
             ("diagnostics", Json::Arr(self.diagnostics.iter().map(Diagnostic::to_json).collect())),
+            ("interrupted", Json::Bool(self.interrupted)),
         ])
     }
 }

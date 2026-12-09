@@ -9,6 +9,11 @@
 //! `Vec`. A module instance is single-threaded (no threads on this target,
 //! and a page drives one instance from one worker), so the `thread_local!`
 //! is the whole state.
+//!
+//! One import, `heather.interrupted`, answers whether the page wants the
+//! running check to stop (`issues/wasm-check-cancellation.md`): the page's
+//! worker reads it from a `SharedArrayBuffer` the page writes to while the
+//! worker is busy. [`heather_watch_interrupt`] turns asking it on.
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
@@ -21,6 +26,22 @@ thread_local! {
 
 fn with<T>(f: impl FnOnce(&mut Host) -> T) -> T {
     HOST.with(|host| f(&mut host.borrow_mut()))
+}
+
+#[link(wasm_import_module = "heather")]
+unsafe extern "C" {
+    /// Nonzero once the page asks the running check to stop.
+    fn interrupted() -> i32;
+}
+
+/// Ask the page's `heather.interrupted` during every check from now on
+/// (`on` nonzero), or stop asking. A page that cannot share memory with its
+/// worker leaves it off and keeps its watchdog.
+#[unsafe(no_mangle)]
+pub extern "C" fn heather_watch_interrupt(on: u32) {
+    let asked: Option<crate::Interrupt> =
+        (on != 0).then(|| std::rc::Rc::new(|| unsafe { interrupted() } != 0) as crate::Interrupt);
+    with(|host| host.session.set_interrupt(asked));
 }
 
 /// The address of a `len`-byte input buffer for the next request.
