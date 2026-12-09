@@ -42,7 +42,7 @@ CLAUDE.md says when each one applies.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Checked example programs (`showcases.tsv` lists them) and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking |
+| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |

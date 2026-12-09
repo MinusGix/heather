@@ -1,0 +1,177 @@
+# Heather in the browser: the WebAssembly build and the web editor
+
+Status: first round landed 2026-12-09 (`crates/web`, `web/`,
+`scripts/web-build`). The open directions are in
+[wasm-build](../../issues/wasm-build.md) and the issues it links; this doc
+describes what exists and why it is shaped that way.
+
+## 1. What it is
+
+Heather's checker, compiled to WebAssembly, running in a Web Worker behind
+a page with an editor, an infoview (goals and messages) and tutorial
+*worlds*: sequences of levels in the manner of Lean's Natural Number Game.
+Nothing runs on a server; the page is static files.
+
+```
+web/dist/
+  index.html, app.js, style.css   the page (web/src/app.js)
+  worker.js                       the checker's thread (web/src/worker.js)
+  heather.wasm                    crates/web for wasm32-wasip1
+  worlds/*.hthr, worlds/index.json
+```
+
+Build and serve:
+
+```bash
+scripts/web-build                       # release module + page into web/dist
+python3 -m http.server -d web/dist 8000
+node web/test/smoke.mjs                 # the module, driven as the page drives it
+node web/test/browser.mjs               # the page in headless Chromium (Playwright)
+```
+
+## 2. The pieces
+
+| Piece | Where | What it does |
+|---|---|---|
+| Session | `crates/web/src/lib.rs` | Modules held in memory by name; a check resolves the root's import closure among them, elaborates it on a fresh prelude elaborator, and reports diagnostics with byte, UTF-16 and line/column positions and structured goals. |
+| World format | `crates/web/src/world.rs` | Parses a tutorial world (§4) and assembles a level's checked text from the player's body. |
+| Protocol | `crates/web/src/host.rs` | The request/answer protocol over two byte buffers, as safe Rust; tested natively. |
+| Exports | `crates/web/src/exports.rs` | `#[unsafe(no_mangle)]` forwarders to the protocol, built for WebAssembly only. |
+| WASI shim | `web/src/wasi.js` | The ~16 WASI preview-1 calls the module imports: clock, randomness, empty environment, stdout/stderr; the rest answer `ENOSYS`. |
+| JS API | `web/src/heather.js` | `Heather` (one module instance) and `HeatherHost` (replays state onto a fresh instance after a trap). Runs unchanged in Node. |
+| Page | `web/src/app.js`, `web/index.html` | CodeMirror 6 editor, infoview, world and level navigation, progress in `localStorage`. |
+
+## 3. Decisions
+
+### 3.1 `wasm32-wasip1`, not `wasm32-unknown-unknown`
+
+Both targets compile the elaborator (`cargo check` passes on both). The
+difference is at run time: `wasm32-unknown-unknown` has no clock, and
+`std::time::Instant::now()` *panics* there. The elaborator reads the clock
+on every phase entry (`crates/elab/src/stats.rs`), in `module_pass`, the
+kernel pool and the probe deadlines, so that target would need every call
+site moved behind a shim (or `web-time` plus `wasm-bindgen`). WASI gives the
+module a clock, an environment and stderr through imports that a 200-line
+first-party shim provides, and the code runs unchanged. WASI also keeps the
+door open to building the C dependencies with wasi-sdk later
+([wasm-sat-solver](../../issues/wasm-sat-solver.md)).
+
+### 3.2 A raw export ABI, not `wasm-bindgen`
+
+The protocol is small (a dozen calls, strings in, JSON out), so it is two
+buffers and `extern "C"` functions (`host.rs` describes it). That keeps the
+crate at zero external dependencies, keeps the JS side readable, and avoids
+pairing a `wasm-bindgen` CLI version with the crate's. The cost is one
+module with `#[unsafe(no_mangle)]`, under the workspace's usual
+`deny`-plus-one-`allow` pattern (as `crates/cache`, `crates/cli`).
+
+### 3.3 What a WebAssembly build leaves out
+
+Gated on `target_family = "wasm"`, one place each, all outcome-neutral or
+loudly refused:
+
+- **CaDiCaL** (`crates/sat`): C++, no C library to build against. `solve`
+  answers `SatError::Unavailable`; the `Sat` host request turns that into a
+  refusal naming the build. The solver is an untrusted oracle, so nothing
+  that checks elsewhere checks differently here; only SAT-decided goals
+  (`bv_decide`) are refused.
+- **mimalloc** (`crates/elab-lib`, `crates/elab-unit`): C. The module keeps
+  Rust's own allocator.
+- **The untrusted machine for tactics** (`crates/elab/src/host.rs`,
+  `Evaluation::DEFAULT`): it runs on a thread of its own, and WASI preview 1
+  has no threads. Tactic trees run on the kernel's evaluator, which the
+  machine falls back to on any failure anyway, so only the speed differs.
+  The machine's other users (`heather_run::Session`) already fall back when
+  a thread cannot be spawned.
+- **Kernel workers**: the session sets one worker, which spawns nothing
+  (`crates/elab/src/pool.rs`).
+- **64-bit layout assertions**: the `const` size checks written for 64-bit
+  pointers are under `#[cfg(target_pointer_width = "64")]`, as
+  `crates/kernel/src/value.rs`'s and `crates/run`'s already were.
+
+The module's stack is 16 MiB (`scripts/web-build`, `-zstack-size`), against
+the 1 MiB WebAssembly default; a native main thread has 8 MiB.
+
+### 3.4 The session caches the import prefix
+
+A check elaborates the prelude and the root's imports, then the root. The
+elaborator after the imports is kept, keyed by the imports' names and
+sources, and cloned for the next check with the same imports, so typing in
+a buffer re-elaborates the buffer only. This is the in-memory analogue of the
+CLI's semantic images, without their persistence ([wasm-library-images](../../issues/wasm-library-images.md)).
+
+### 3.5 Checking off the page's thread
+
+The module checks synchronously, so it runs in a module Web Worker. The page
+debounces edits, coalesces checks so only the latest text is checked, and
+restarts the worker if a check passes 60 s (the module cannot be interrupted
+mid-check; [wasm-check-cancellation](../../issues/wasm-check-cancellation.md)).
+`HeatherHost` replays the session's modules and world onto the fresh
+instance, and does the same after a trap (a panic or stack overflow), turning
+the trap into an error report that quotes the panic message from stderr.
+
+## 4. Worlds
+
+A world is one `.hthr` file under `web/worlds/`. It is an ordinary module,
+so `heather check` checks it and `scripts/fmt` formats it; comments mark the
+levels:
+
+```text
+//! # The natural numbers, from nothing     ← the world's title
+//! Introduction (Markdown), any number of //! lines.
+
+inductive MyNat { Z, S(MyNat) }             ← given code: everything outside a level
+
+// @level Computation                       ← a level, and its title
+// Its introduction (Markdown).
+// @hint One hint per line, shown one at a time.
+// @starter ?goal                           ← the body the editor opens with (default ?goal)
+theorem add_zero(a: MyNat): add(a, Z) = a { ← the statement: through the first line ending in {
+    refl                                    ← the reference solution
+}                                           ← a line that is exactly } ends the level
+```
+
+A level is checked as everything before its statement (the given code and
+every earlier level *with its reference solution*), the statement, the
+player's body and `}`. So a level may use every earlier level's lemma, and
+the player's own earlier proofs do not matter. A body is a solution when it
+checks and the parsed file still has exactly one item from the statement on,
+the level's declaration (`Level::shape_error`): a body that closes the brace
+to declare an `axiom` is refused.
+
+The goal display is the elaborator's own: a `?name` hole that no `on`
+discharges is an `UnsolvedGoals` error carrying each goal's statement and
+context, which the infoview renders as hypotheses over `⊢ goal`. Starting a
+level from `?goal` therefore shows its goal at once.
+
+`crates/web/tests/worlds.rs` gates every world: the whole file checks, every
+reference solution solves its level, every starter does not, and a `?`
+starter shows a goal inside the player's body. `web/test/smoke.mjs` checks the
+same through the built module.
+
+### Writing a world
+
+- Proofs by induction are recursive theorems over `match`: the recursive
+  call on the smaller argument is the induction hypothesis.
+- `cong(p)` anti-unifies against the goal as written and does not unfold
+  definitions: a goal like `add(Z, S(k)) = S(k)` needs `rewrite add_succ(Z, k), …;`
+  or a `calc` step `:= refl` first. Teach `rewrite` before `cong`.
+- A world that imports library modules needs those modules in the session
+  (the page loads only the world today; [wasm-library-bundle](../../issues/wasm-library-bundle.md)).
+
+## 5. Measured shape (2026-12-09, release module, Node 22)
+
+- Module: about 15 MB uncompressed (no `wasm-opt`); 4.2 MB with gzip -9,
+  2.9 MB with brotli at quality 11.
+- Prelude plus a small buffer: tens of milliseconds; a level re-check with a
+  cached prefix: single-digit to tens of milliseconds.
+- `examples/readme/sums.hthr` with its 19-module library closure (`logic`,
+  `nat`, `algebra`, `tactic`, `ring`, …) from source: about the native CLI's
+  single-threaded CPU time, cold; a re-check of the buffer after that: under
+  10 ms. Peak memory about 90 MiB.
+- `import omega; import grind; import simp;` (a 33-module closure) from
+  source: about 20 s cold against about 17 s of native wall time at eight
+  kernel workers; a re-check of the buffer: about 13 ms. Peak memory about
+  135 MiB.
+- In headless Chromium, the page's own checks (prelude-only world levels
+  and the playground sample) report tens of milliseconds.
