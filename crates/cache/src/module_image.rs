@@ -649,6 +649,49 @@ impl ModuleImageCache {
         self.load(ModuleCacheKey(key), stand_in, source_len, freshness)
     }
 
+    /// The image the store's source pointer names for `source`
+    /// ([`Self::load_candidate`]'s pointer): the newest image of that exact
+    /// source over whatever world it was elaborated over, if the store still
+    /// holds it. What `heather web-bundle` ships.
+    pub fn image_for_source(&self, source: SourceKey) -> Result<Option<PathBuf>, ModuleCacheError> {
+        let pointer = match std::fs::read(self.source_path(source)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let Ok(key) = <[u8; 32]>::try_from(pointer.as_slice()) else {
+            return Err(ModuleCacheError::Corrupt("module source pointer has the wrong length"));
+        };
+        let path = self.path(ModuleCacheKey(key));
+        Ok(path.exists().then_some(path))
+    }
+
+    /// The cache key an artifact's header carries, for [`Self::decode`] of
+    /// bytes whose key the caller does not compute (`crates/web`: an image
+    /// fetched by module name, held to its source and dependencies by the
+    /// replay's own checks instead). `None` when the header is not one.
+    pub fn key_of(bytes: &[u8]) -> Option<ModuleCacheKey> {
+        if bytes.len() < HEADER + CHECKSUM || &bytes[..8] != MAGIC {
+            return None;
+        }
+        Some(ModuleCacheKey(bytes[8..40].try_into().ok()?))
+    }
+
+    /// The world record's base from an artifact's bytes: the length of the
+    /// stand-in prefix to [`Self::decode`] it over before it is moved.
+    /// `None` when it carries no world record.
+    pub fn world_base_of(bytes: &[u8]) -> Option<u64> {
+        Self::key_of(bytes)?;
+        let semantic_len = usize::try_from(u64::from_le_bytes(bytes[104..112].try_into().ok()?)).ok()?;
+        let world_len = u64::from_le_bytes(bytes[120..128].try_into().ok()?);
+        if world_len < 9 {
+            return None;
+        }
+        let at = HEADER.checked_add(semantic_len)?;
+        let record = bytes.get(at..at.checked_add(9)?)?;
+        (record[0] == 1).then(|| u64::from_le_bytes(record[1..9].try_into().unwrap()))
+    }
+
     /// The world record's base, read without decoding the image: what the
     /// stand-in prefix of [`Self::load_candidate`] must be as long as.
     fn peek_world_base(&self, key: ModuleCacheKey) -> Result<Option<u64>, ModuleCacheError> {
