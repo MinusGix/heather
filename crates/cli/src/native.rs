@@ -445,21 +445,26 @@ fn parallel_warm_modules(
         imports_of.push(imps);
     }
     let mut ready: Vec<usize> = (0..n).filter(|&i| remaining_deps[i] == 0).collect();
-    let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+    type WarmResult = Result<heather_cli::semantic::CompletedModule, Box<dyn std::any::Any + Send>>;
+    let (tx, rx) = std::sync::mpsc::channel::<WarmResult>();
     let mut in_flight = 0usize;
     let mut aborted = false;
 
     std::thread::scope(|scope| {
-        let spawn_one = |prep: heather_cli::semantic::PreparedModule, tx: std::sync::mpsc::Sender<_>| {
-            let _ = std::thread::Builder::new()
+        let spawn_one = |prep: heather_cli::semantic::PreparedModule, tx: std::sync::mpsc::Sender<WarmResult>| {
+            std::thread::Builder::new()
                 .name("native-warm-worker".into())
                 .stack_size(heather_elab::DECODE_THREAD_STACK)
                 .spawn_scoped(scope, move || {
                     heather_elab::mark_thread_has_decode_stack();
-                    let done = prep.execute(false);
-                    heather_elab::clear_thread_caches();
+                    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                        let done = prep.execute(false);
+                        heather_elab::clear_thread_caches();
+                        done
+                    }));
                     let _ = tx.send(done);
-                });
+                })
+                .is_ok()
         };
 
         while !ready.is_empty() || in_flight > 0 {
@@ -495,13 +500,21 @@ fn parallel_warm_modules(
                         }
                     }
                     heather_cli::semantic::ParallelPlan::Spawn(prep) => {
-                        in_flight += 1;
-                        spawn_one(*prep, tx.clone());
+                        if spawn_one(*prep, tx.clone()) {
+                            in_flight += 1;
+                        } else {
+                            aborted = true;
+                            break;
+                        }
                     }
                 }
             }
             if in_flight > 0 {
                 let Ok(done) = rx.recv() else { break };
+                let done = match done {
+                    Ok(done) => done,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                };
                 in_flight -= 1;
                 let idx = done.index;
                 let outcome = session.commit_parallel(done);

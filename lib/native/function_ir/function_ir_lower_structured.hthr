@@ -1270,20 +1270,23 @@ fn StructuredRegion::plan_in(self region: StructuredRegion, file: File, after: R
         },
         Conditional(_, _, _, outputs, when_true, when_false) =>
             shared(reads_add(reads_add(reads_add(after, port_ids(outputs.entries)), when_false.reads()), when_true.reads()), λ (live: Reads()) => {
-                let arms = λ (mode: Bool) => {
+                let arms = λ (mode: Bool) (fresh_targets: Bool) => {
                     let outs = match mode { False => outputs.entries, True => outputs_read(outputs.entries, after) };
                     shared(pick_targets(outs, file, λ (id: Nat) => reads_has(live, id), entries, registers, pool,
-                        kept_clear(mode, registers) ++ writes, λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id), mode),
+                        kept_clear(mode, registers) ++ writes, λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id), fresh_targets),
                         λ (targets: List<Gpr>) =>
                         Planned::met(when_true.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
                             when_false.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
                             file.known))
                 };
                 match apart {
-                    True => arms(True),
-                    False => shared(arms(False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
+                    True => shared(arms(True, False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
                         True => first,
-                        False => arms(True),
+                        False => arms(True, True),
+                    }),
+                    False => shared(arms(False, False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
+                        True => first,
+                        False => arms(True, True),
                     }),
                 }
             }),

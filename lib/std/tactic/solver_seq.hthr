@@ -464,15 +464,21 @@ fn collect_proj_eqs(fuel: Nat, locals: List<LocalInfo>, h: Handle, acc: List<Exp
         Succ(f) => {
             let sub = λ (x: Handle) (a: List<Expr>) => collect_proj_eqs(f, locals, x, a);
             view(h).bind(λ v => match v {
-                HField(of, _, Nil) => whnf(h).bind(λ sc => match sc {
-                    Refused(_) => collect_proj_eqs(f, locals, of, acc),
+                HField(of, _, Nil) => next_spelling(Hd(h)).bind(λ ns => match ns {
                     Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, of, acc2)),
+                    Refused(_) => whnf(h).bind(λ sc => match sc {
+                        Refused(_) => collect_proj_eqs(f, locals, of, acc),
+                        Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, of, acc2)),
+                    }),
                 }),
                 HGlobal(_, _, Cons(arg, Nil)) => view(arg).bind(λ va => match va {
                     HLocal(_, Nil) => pure(acc),
-                    _ => whnf(h).bind(λ sc => match sc {
-                        Refused(_) => collect_proj_eqs(f, locals, arg, acc),
+                    _ => next_spelling(Hd(h)).bind(λ ns => match ns {
                         Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, arg, acc2)),
+                        Refused(_) => whnf(h).bind(λ sc => match sc {
+                            Refused(_) => collect_proj_eqs(f, locals, arg, acc),
+                            Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, arg, acc2)),
+                        }),
                     }),
                 }),
                 HGlobal(_, _, args) => collect_pe_handles(args, acc, sub),

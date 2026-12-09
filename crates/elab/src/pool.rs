@@ -411,7 +411,42 @@ impl Shared {
                     state = self.work.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let outcome = run(job.0, job.1);
+            let (index, item) = job;
+            // Guard `outstanding` even if something outside `item.check()`
+            // panics (e.g., stats or drop), so `KernelPool::join()` can never
+            // wedge waiting for `outstanding == 0`.
+            struct OutstandingGuard<'a> {
+                shared: &'a Shared,
+                fallback: Option<(usize, Rc<Deferred>)>,
+            }
+            impl Drop for OutstandingGuard<'_> {
+                fn drop(&mut self) {
+                    if let Some((index, item)) = self.fallback.take() {
+                        self.shared.failed.store(true, Ordering::Relaxed);
+                        let unsealed = item.unsealed.clone();
+                        let outcome = Outcome {
+                            index,
+                            item,
+                            verdict: Err(None),
+                            ns: 0,
+                            kernel: kstats::Snapshot::default(),
+                            unsealed,
+                        };
+                        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                        state.outcomes.push(outcome);
+                        state.outstanding = state.outstanding.saturating_sub(1);
+                        if state.outstanding == 0 {
+                            self.shared.done.notify_all();
+                        }
+                    }
+                }
+            }
+            let mut guard = OutstandingGuard {
+                shared: self,
+                fallback: Some((index, Rc::clone(&item))),
+            };
+            let outcome = run(index, item);
+            guard.fallback = None;
             if outcome.verdict.is_err() {
                 self.failed.store(true, Ordering::Relaxed);
             }

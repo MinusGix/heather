@@ -55,7 +55,7 @@ unsafe extern "sysv64" {
     pub safe fn sha256_t2(a: u64, b: u64, c: u64) -> u64;
     /// `sha256_next` of `lib/native/crypto/sha256_round.hthr`. STACK: 0 bytes.
     pub safe fn sha256_next(w2: u64, w7: u64, w15: u64, w16: u64) -> u64;
-    /// `scan_step` of `lib/lang/lexer/lexer_scan.hthr`, a function of `scan_token`'s program. STACK: 64 bytes.
+    /// `scan_step` of `lib/lang/lexer/lexer_scan.hthr`, a function of `scan_token`'s program. STACK: 48 bytes.
     pub safe fn scan_step(state: u64, byte: u64) -> u64;
     /// `scan_accept` of `lib/lang/lexer/lexer_scan.hthr`, a function of `scan_token`'s program. STACK: 0 bytes.
     pub safe fn scan_accept(state: u64) -> u64;
@@ -197,7 +197,7 @@ pub fn sha256_finish(ctx: &mut [u8]) -> u64 {
     unsafe { raw::sha256_finish(ctx.as_mut_ptr(), ctx.len() as u64) }
 }
 
-/// `count_newlines` of `lib/native/native_tool_spans.hthr`. STACK: 24 bytes.
+/// `count_newlines` of `lib/native/native_tool_spans.hthr`. STACK: 64 bytes.
 pub fn count_newlines(text: &[u8], count: u64) -> u64 {
     // SAFETY (the premises of `count_newlines_native_returns`, in order):
     // - the arguments are passed (`Stack::Passed`): six in their registers
@@ -330,7 +330,7 @@ pub fn copy_window(out: &mut [u8], text: &[u8], from: u64, end: u64) -> u64 {
     unsafe { raw::copy_window(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64, from, end) }
 }
 
-/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 184 bytes.
+/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 168 bytes.
 pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
     // SAFETY (the premises of `scan_token_native_returns`, in order):
     // - the arguments are passed (`Stack::Passed`): six in their registers
@@ -351,7 +351,7 @@ pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
     unsafe { raw::scan_token(source.as_ptr(), source.len() as u64, at, previous) }
 }
 
-/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 384 bytes.
+/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 376 bytes.
 pub fn scan_tokens(out: &mut [u8], source: &[u8], at: u64, previous: u64) -> u64 {
     // SAFETY (the premises of `scan_tokens_native_returns`, in order):
     // - the arguments are passed (`Stack::Passed`): six in their registers

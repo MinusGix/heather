@@ -1044,7 +1044,9 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             let collect_timings = heather_elab::stats::collecting();
 
             std::thread::scope(|scope| {
-                let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+                let (tx, rx) = std::sync::mpsc::channel::<
+                    Result<heather_cli::semantic::CompletedModule, Box<dyn std::any::Any + Send>>,
+                >();
                 while total_done < n {
                     while in_flight < max_module_workers && !ready_queue.is_empty() {
                         // Pick the highest critical-path ready module, preferring one not
@@ -1118,24 +1120,31 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 }
                             }
                             heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
-                                in_flight += 1;
                                 let tx = tx.clone();
                                 std::thread::Builder::new()
                                     .name("module-worker".into())
                                     .stack_size(heather_elab::DECODE_THREAD_STACK)
                                     .spawn_scoped(scope, move || {
                                         heather_elab::mark_thread_has_decode_stack();
-                                        let done = prepared.execute(collect_timings);
+                                        let done = std::panic::catch_unwind(
+                                            std::panic::AssertUnwindSafe(move || {
+                                                prepared.execute(collect_timings)
+                                            }),
+                                        );
                                         let _ = tx.send(done);
                                     })
                                     .expect("spawn module worker");
+                                in_flight += 1;
                             }
                         }
                     }
                     if total_done == n || in_flight == 0 {
                         break;
                     }
-                    let done = rx.recv().expect("module worker finished");
+                    let done = match rx.recv().expect("module worker finished") {
+                        Ok(done) => done,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    };
                     in_flight -= 1;
                     let idx = done.index;
                     let outcome = semantic.commit_parallel(done);

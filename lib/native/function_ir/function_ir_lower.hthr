@@ -4268,6 +4268,17 @@ fn Node::fresh(self node: Node, file: File, live, later, crossed, keeps: Nat →
 // `live` is what is read by the node or after it, `later` what is read
 // after it, and `crossed` what is read after a later call.
 // The values that prefer a callee-saved register are `keeps` (`Node::fresh`).
+// Whether `target` can receive `node`'s output without clobbering a value
+// needed after `node`: either nothing live is there, or it holds an operand
+// that dies at `node` and that `node` can overwrite in place (e.g. a `Move`
+// whose source is already in `target`).
+fn Node::target_free(self node: Node, file: File, live, later: Nat → Bool, target: Gpr) → Bool {
+    match file.at(target) {
+        None => True,
+        Some(held) => !live(held.id) || (!later(held.id) && mentions(node.overwritable(), held.id)),
+    }
+}
+
 fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, entries: List<Port>,
     registers, pool: List<Gpr>, crossed, keeps: Nat → Bool, kept: List<Gpr>) → Gpr
 {
@@ -4278,7 +4289,7 @@ fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, 
         False => fresh,
         True => match node.in_place(file, later) {
             None => fresh,
-            Some(r) => match !r.listed(kept) && (r.listed(pool) || (r.same(Rax) && !crossed(node.output_id()))) {
+            Some(r) => match (!r.listed(kept) || fresh.listed(kept)) && (r.listed(pool) || (r.same(Rax) && !crossed(node.output_id()))) {
                 True => r,
                 False => fresh,
             },
@@ -4286,7 +4297,7 @@ fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, 
     };
     match target_of(node.output_id(), entries, registers) {
         None => reuse,
-        Some(target) => match slot_free(file.at(target), live) { True => target, False => reuse },
+        Some(target) => match node.target_free(file, live, later, target) { True => target, False => reuse },
     }
 }
 

@@ -246,6 +246,10 @@ struct Graph {
     /// so congruence across squashed proof arguments (`When::val`, `Vec::at`,
     /// bounded APIs) fires automatically.
     squash_reps: Vec<NodeId>,
+    /// Representative nodes of `Type::Ty(_)` (type codes): convertible type
+    /// codes (e.g. a record name `CVar` vs its unfolded `Sigma`) share one
+    /// node id on interning so polymorphic dependent type arguments match.
+    type_reps: Vec<NodeId>,
     /// General negations `e : P → False` (`(P_handle, e)`) and non-negation
     /// hypotheses `(ty_handle, e)` seen in scope: if `fails : ¬P` meets
     /// `h : P`, immediately close the branch via `Clash::False(fails(h))`
@@ -294,6 +298,7 @@ impl Graph {
             cancelled: Vec::new(),
             cancel_made: Vec::new(),
             squash_reps: Vec::new(),
+            type_reps: Vec::new(),
             negs: Vec::new(),
             hyps: Vec::new(),
         }
@@ -668,6 +673,17 @@ impl Engine<'_, '_> {
         let mut why = String::from("congruence: the classes do not close the goal");
         if let Some(p) = self.arith(run, &g, goal, &form) {
             return Ok(p);
+        }
+        if let Some((l, r)) = sides
+            && self.arith_bridge(run, &mut g, l, r)
+        {
+            self.saturate(&mut g);
+            if let Some(c) = g.clash.clone() {
+                return self.clash_proof(run, &g, &c, goal);
+            }
+            if g.same(l, r) {
+                return self.explain_expr(run, &g, l, r);
+            }
         }
         // A `match` the goal is stuck on: its scrutinee (or one that one is
         // stuck on in turn) rewritten to its class's constructor, and only
@@ -1311,6 +1327,25 @@ impl Engine<'_, '_> {
         None
     }
 
+    /// Facts passed to `omega`: caller hints, reflected arithmetic facts, and
+    /// equations between distinct members of graph classes (capped at 48).
+    fn arith_facts(&self, run: &mut Run, g: &Graph) -> Vec<RExpr> {
+        let mut facts = self.facts.clone();
+        facts.extend(g.arith.iter().cloned());
+        for (_, members) in g.classes() {
+            if members.len() < 2 || facts.len() > 48 {
+                continue;
+            }
+            let first = members[0];
+            for &m in &members[1..] {
+                if let Ok(p) = self.explain_expr(run, g, first, m) {
+                    facts.push(p);
+                }
+            }
+        }
+        facts
+    }
+
     /// `omega` at a goal it may read: an order, or an equation at `Nat` or
     /// `Int`, with the graph's equations between such terms beside.
     fn arith(&self, run: &mut Run, g: &Graph, goal: u64, form: &GoalForm) -> Option<RExpr> {
@@ -1325,19 +1360,7 @@ impl Engine<'_, '_> {
             GoalForm::Other => {}
             _ => return None,
         }
-        let mut facts = self.facts.clone();
-        facts.extend(g.arith.iter().cloned());
-        for (_, members) in g.classes() {
-            if members.len() < 2 || facts.len() > 48 {
-                continue;
-            }
-            let first = members[0];
-            for &m in &members[1..] {
-                if let Ok(p) = self.explain_expr(run, g, first, m) {
-                    facts.push(p);
-                }
-            }
-        }
+        let facts = self.arith_facts(run, g);
         let mark = run.trail.len();
         match self.host.arith_request(run, goal, &facts, Decider::Omega, self.span) {
             Ok(h) => Some(RExpr::Hd(h)),
@@ -1346,6 +1369,142 @@ impl Engine<'_, '_> {
                 None
             }
         }
+    }
+
+    /// Goal-directed Nelson-Oppen bridge between congruence closure and `omega`:
+    /// walk down matching-head applications/constructors/fields from `(l, r)`
+    /// and ask `omega` to equate differing `Nat`/`Int` argument pairs.
+    fn arith_bridge(&self, run: &mut Run, g: &mut Graph, l: NodeId, r: NodeId) -> bool {
+        let mut visited = std::collections::HashSet::new();
+        let mut facts: Option<Vec<RExpr>> = None;
+        let mut budget = 4usize;
+        self.arith_bridge_pair(run, g, l, r, 0, &mut visited, &mut facts, &mut budget)
+    }
+
+    fn arith_bridge_pair(
+        &self,
+        run: &mut Run,
+        g: &mut Graph,
+        a: NodeId,
+        b: NodeId,
+        depth: usize,
+        visited: &mut std::collections::HashSet<(NodeId, NodeId)>,
+        facts: &mut Option<Vec<RExpr>>,
+        budget: &mut usize,
+    ) -> bool {
+        let (ra, rb) = (g.find(a), g.find(b));
+        if ra == rb {
+            return true;
+        }
+        if depth > 6 {
+            return false;
+        }
+        let key = if ra < rb { (ra, rb) } else { (rb, ra) };
+        if !visited.insert(key) {
+            return false;
+        }
+        if depth > 0 {
+            let is_arith = self
+                .host
+                .infer_request(run, &RExpr::Hd(g.nodes[a].h))
+                .ok()
+                .and_then(|ty| self.host.view_request(run, ty).ok())
+                .is_some_and(|v| matches!(v, HeadView::Global(_, name, _) if name == "Nat" || name == "Int"));
+            if is_arith {
+                if *budget == 0 {
+                    return false;
+                }
+                *budget -= 1;
+                let Ok(eq_goal) = self.host.as_type_request(
+                    run,
+                    &RExpr::Equation(Box::new(RExpr::Hd(g.nodes[a].h)), Box::new(RExpr::Hd(g.nodes[b].h))),
+                ) else {
+                    return false;
+                };
+                let arith_facts = facts.get_or_insert_with(|| self.arith_facts(run, g));
+                let mark = run.trail.len();
+                return match self.host.arith_request(run, eq_goal, arith_facts, Decider::Omega, self.span) {
+                    Ok(pf_h) => {
+                        trace!("arith_bridge: proved {} = {}", self.shown(run, g.nodes[a].h), self.shown(run, g.nodes[b].h));
+                        self.union(g, a, b, Just::Given(RExpr::Hd(pf_h)));
+                        true
+                    }
+                    Err(e) => {
+                        trace!("arith_bridge: failed {} = {}: {}", self.shown(run, g.nodes[a].h), self.shown(run, g.nodes[b].h), e.msg());
+                        run.restore(mark);
+                        false
+                    }
+                };
+            }
+        }
+        let mut ma = Vec::new();
+        let mut mb = Vec::new();
+        for n in 0..g.nodes.len() {
+            let r = g.find(n);
+            if r == ra {
+                ma.push(n);
+            } else if r == rb {
+                mb.push(n);
+            }
+        }
+        for &na in &ma {
+            for &nb in &mb {
+                let mut diffs: Vec<(NodeId, NodeId)> = Vec::new();
+                let mut compat = false;
+                if let (Some((ha, aa)), Some((hb, ab))) = (g.nodes[na].app.clone(), g.nodes[nb].app.clone())
+                    && g.same(ha, hb)
+                    && aa.len() == ab.len()
+                {
+                    let kinds = g.nodes[na].squash_args.clone();
+                    compat = true;
+                    for (idx, (&(xa, da), &(xb, db))) in aa.iter().zip(ab.iter()).enumerate() {
+                        if g.same(xa, xb) {
+                            continue;
+                        }
+                        if da || db {
+                            match kinds.as_ref().and_then(|ks| ks.get(idx)) {
+                                Some(crate::rewrite::SpineArgKind::Squash) => continue,
+                                Some(crate::rewrite::SpineArgKind::SquashDep) => diffs.push((xa, xb)),
+                                _ => {
+                                    compat = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            diffs.push((xa, xb));
+                        }
+                    }
+                } else if let (Some((ta, ia, fa)), Some((tb, ib, fb))) =
+                    (g.nodes[na].ctor.clone(), g.nodes[nb].ctor.clone())
+                    && ta == tb
+                    && ia == ib
+                    && fa.len() == fb.len()
+                {
+                    compat = true;
+                    for (&xa, &xb) in fa.iter().zip(fb.iter()) {
+                        if !g.same(xa, xb) {
+                            diffs.push((xa, xb));
+                        }
+                    }
+                } else if let (Some((fa, oa, _)), Some((fb, ob, _))) =
+                    (g.nodes[na].field.clone(), g.nodes[nb].field.clone())
+                    && fa == fb
+                    && !g.same(oa, ob)
+                {
+                    compat = true;
+                    diffs.push((oa, ob));
+                }
+                if compat
+                    && !diffs.is_empty()
+                    && diffs.into_iter().all(|(xa, xb)| {
+                        self.arith_bridge_pair(run, g, xa, xb, depth + 1, visited, facts, budget)
+                    })
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     // -----------------------------------------------------------------
@@ -1540,6 +1699,26 @@ impl Engine<'_, '_> {
                 if g.nodes.len() >= NODE_BUDGET {
                     return None;
                 }
+                // Canonicalize convertible type-code nodes (`Type::Ty(_)`) on
+                // interning so e.g. `CVar` and its unfolded `Sigma` share a
+                // node id as dependent type arguments to polymorphic functions.
+                let is_type_code = if let Ok((_, Held::Term(_, ty @ Type::Ty(_), lvl))) = run.held(h) {
+                    let oracle = self.host.goal_oracle().bounded(64);
+                    let gamma = &run.scopes[g.at].cx.gamma;
+                    for &prev_id in &g.type_reps {
+                        if let Ok((_, Held::Term(_, ref prev_ty, _))) = run.held(g.nodes[prev_id].h)
+                            && *prev_ty == ty
+                            && oracle
+                                .convert_term(gamma, Layer::Prog, &t, &g.nodes[prev_id].term, &ty, &lvl)
+                                .is_ok()
+                        {
+                            return Some(prev_id);
+                        }
+                    }
+                    true
+                } else {
+                    false
+                };
                 // A handle of an enclosing scope is issued again at the
                 // graph's, so every node's handle reads in one place.
                 let h = if run.held(h).ok()?.0 == g.at {
@@ -1555,6 +1734,9 @@ impl Engine<'_, '_> {
                 g.size.push(1);
                 g.edge.push(None);
                 g.ctor_of.push(None);
+                if is_type_code && g.type_reps.len() < 32 {
+                    g.type_reps.push(id);
+                }
                 // Any two terms of convertible `∥P∥` (`Type::Squash`) types are
                 // definitionally equal (`TyView::Squash => Ok(())`); unify them
                 // on interning via `Just::Defn` (`refl`) so congruence ignores
