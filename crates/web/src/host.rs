@@ -108,6 +108,20 @@ impl Host {
         self.answer(report.to_json())
     }
 
+    /// Output: the goal at UTF-16 offset `utf16` of the last text checked
+    /// (a level's assembled text: the page adds `body_at`), or `null`.
+    pub fn goal_at(&mut self, utf16: usize) -> usize {
+        let goal = self.session.goal_at(utf16);
+        self.answer(goal.map_or(Json::Null, |goal| goal.to_json()))
+    }
+
+    /// Output: the type at UTF-16 offset `utf16` of the last text checked,
+    /// or `null`.
+    pub fn type_at(&mut self, utf16: usize) -> usize {
+        let at = self.session.type_at(utf16);
+        self.answer(at.map_or(Json::Null, |at| at.to_json()))
+    }
+
     /// Output: what this build is.
     pub fn version(&mut self) -> usize {
         self.answer(Json::Obj(vec![
@@ -140,6 +154,22 @@ mod tests {
         let n = host.check();
         assert_eq!(n, host.output().len());
         assert!(out(&host).starts_with(r#"{"ok":true,"modules":["main"]"#), "{}", out(&host));
+    }
+
+    #[test]
+    fn the_goal_and_type_at_a_position_come_back_as_json() {
+        let mut host = Host::new();
+        let src = "theorem t(n: Nat): n = n {\n    refl\n}\n";
+        write(&mut host, &format!("main{src}"));
+        host.check_text(4);
+        let refl = src.find("refl").unwrap();
+        host.goal_at(refl);
+        assert!(out(&host).contains(r#""statement":"n = n""#), "{}", out(&host));
+        assert!(out(&host).contains(r#"["n","Nat"]"#), "{}", out(&host));
+        host.type_at(refl);
+        assert!(out(&host).contains(r#""expected":"n = n""#), "{}", out(&host));
+        host.goal_at(0);
+        assert_eq!(out(&host), "null");
     }
 
     #[test]

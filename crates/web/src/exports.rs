@@ -76,6 +76,16 @@ pub extern "C" fn heather_check_level(level: usize) -> usize {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn heather_goal_at(utf16: usize) -> usize {
+    with(|host| host.goal_at(utf16))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heather_type_at(utf16: usize) -> usize {
+    with(|host| host.type_at(utf16))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn heather_version() -> usize {
     with(Host::version)
 }

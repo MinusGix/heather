@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heather_elab::{ElabError, Elaborator, GoalReport, LintProfile, Span, Warning};
+use heather_elab::{ElabError, Elaborator, GoalReport, InfoItem, LintProfile, Span, Warning};
 
 pub mod host;
 pub mod json;
@@ -41,6 +41,28 @@ pub struct Session {
     /// The elaborator after a closure's imports, and those imports' names
     /// and sources: reused while they are unchanged.
     prefix: Option<(Vec<(String, String)>, Elaborator, Vec<Diagnostic>)>,
+    /// The last buffer checked, with its info tree: what [`Self::goal_at`]
+    /// and [`Self::type_at`] read.
+    last: Option<Checked>,
+    /// Record no info tree ([`Self::set_info_tree`]).
+    no_info: bool,
+}
+
+/// A checked buffer's text and what the elaborator knew at each span of it.
+struct Checked {
+    src: String,
+    info: Vec<InfoItem>,
+}
+
+/// The type at a cursor, for hover ([`Session::type_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeInfo {
+    pub start: Position,
+    pub end: Position,
+    /// The type the expression synthesized, where it was inferred.
+    pub inferred: Option<String>,
+    /// The type it was checked against, where it was checked.
+    pub expected: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +140,7 @@ impl Session {
     pub fn clear(&mut self) {
         self.files.clear();
         self.prefix = None;
+        self.last = None;
     }
 
     pub fn file(&self, name: &str) -> Option<&str> {
@@ -156,13 +179,57 @@ impl Session {
         };
         let mut elab = elab;
         elab.set_lint_profile(LintProfile::Default);
+        elab.set_info_tree(!self.no_info);
         let errors = elab.check_module_source(name, src);
         let warnings = elab.take_warnings();
+        self.last = Some(Checked { src: src.to_string(), info: elab.take_info() });
         diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
         diagnostics.extend(warnings.iter().map(|w| warning_diagnostic(name, src, w)));
         let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
         modules.push(name.to_string());
         Report { diagnostics, modules }
+    }
+
+    /// Whether checks record the info tree ([`Self::goal_at`],
+    /// [`Self::type_at`]): on by default. Only the buffer a check is asked
+    /// about records it, never its imports.
+    pub fn set_info_tree(&mut self, on: bool) {
+        self.no_info = !on;
+    }
+
+    /// The goal at UTF-16 offset `utf16` of the last buffer checked: the
+    /// expected type of the innermost checked expression there, in the
+    /// context of the latest statement before it (`heather_elab::goal_at`).
+    /// `name` is empty and `start`..`end` is that expression.
+    pub fn goal_at(&self, utf16: usize) -> Option<Goal> {
+        let last = self.last.as_ref()?;
+        let at = heather_elab::goal_at(&last.info, byte_of_utf16(&last.src, utf16))?;
+        Some(Goal {
+            name: String::new(),
+            statement: at.goal.to_string(),
+            context: at.context.to_vec(),
+            origin: None,
+            start: position(&last.src, at.span.start),
+            end: position(&last.src, at.span.end),
+        })
+    }
+
+    /// The type of the innermost expression at UTF-16 offset `utf16` of the
+    /// last buffer checked.
+    pub fn type_at(&self, utf16: usize) -> Option<TypeInfo> {
+        let last = self.last.as_ref()?;
+        let at = heather_elab::type_at(&last.info, byte_of_utf16(&last.src, utf16))?;
+        Some(TypeInfo {
+            start: position(&last.src, at.span.start),
+            end: position(&last.src, at.span.end),
+            inferred: at.inferred.map(str::to_string),
+            expected: at.expected.map(str::to_string),
+        })
+    }
+
+    /// How many info items the last check recorded (for tests and probes).
+    pub fn info_len(&self) -> usize {
+        self.last.as_ref().map_or(0, |last| last.info.len())
     }
 
     /// Check a body for a tutorial level: the level's prefix, its header,
@@ -254,6 +321,19 @@ pub struct LevelReport {
     pub body_at: Position,
     /// The body checks and stays inside the level's declaration.
     pub solved: bool,
+}
+
+/// The byte offset of UTF-16 offset `utf16` in `src`: the start of the
+/// character it falls in, or the end of `src`.
+pub fn byte_of_utf16(src: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (byte, c) in src.char_indices() {
+        if units + c.len_utf16() > utf16 {
+            return byte;
+        }
+        units += c.len_utf16();
+    }
+    src.len()
 }
 
 /// The position of byte `byte` in `src` (clamped to a character boundary).
@@ -372,6 +452,17 @@ impl Report {
     }
 }
 
+impl TypeInfo {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("start", self.start.to_json()),
+            ("end", self.end.to_json()),
+            ("inferred", Json::opt_str(self.inferred.as_deref())),
+            ("expected", Json::opt_str(self.expected.as_deref())),
+        ])
+    }
+}
+
 impl LevelReport {
     pub fn to_json(&self) -> Json {
         let Json::Obj(mut fields) = self.report.to_json() else { unreachable!("a report is an object") };
@@ -394,5 +485,16 @@ mod tests {
         assert_eq!((p.utf16, p.line, p.column), (6, 2, 2));
         // Inside a character: clamped back to its start.
         assert_eq!(position("🙂", 2).byte, 0);
+    }
+
+    #[test]
+    fn utf16_offsets_map_back_to_bytes() {
+        let src = "a🙂b\nλx";
+        for byte in [0, 1, 5, 6, 7, 9, 10] {
+            assert_eq!(byte_of_utf16(src, position(src, byte).utf16), byte);
+        }
+        // Inside the surrogate pair: the character's start; past the end: the end.
+        assert_eq!(byte_of_utf16(src, 2), 1);
+        assert_eq!(byte_of_utf16(src, 99), src.len());
     }
 }
