@@ -1,0 +1,1105 @@
+// K0.5 Verified `.k0` Text Wire Parser (`k0_5_parse`), written in `c0_high`.
+//
+// Parses the line-oriented UTF-8 `.k0` DAG text format (`crates/core-kernel/src/wire.rs`)
+// directly into the exact flat 64-byte node arena (`8 × u64` per node) and 24-byte
+// declaration table (`3 × u64` per decl) consumed by `k0_5_arena` / `./k0_5`:
+//
+//   uint64_t k0_5_parse_text(
+//       const uint8_t *buf,    // Rdi: input `.k0` UTF-8 bytes
+//       uint64_t       len,    // Rsi: input byte length
+//       uint64_t      *arena,  // Rdx: output node arena (`max_nodes * 64` bytes)
+//       uint64_t      *meta    // Rcx: [0]=max_nodes, [1]=decls_out_ptr, [2]=max_decls,
+//                              //      [3]=OUT n_nodes, [4]=OUT n_decls, [5]=scratch_u64
+//   );
+//
+// Architecture (multi-function `c0_high`, exercising `HLoad8`, `HStore`, `HCall3`,
+// `HCall4`, and `locals = 26 > 16` disp32 stack slots):
+//   1. `parse_u64_fn` (C0 ABI, label 10, 4 args, 10 locals):
+//        Skips horizontal whitespace (' ', '\t'), parses an unsigned 64-bit decimal
+//        integer with exact `u64` overflow detection, rejects trailing non-whitespace,
+//        stores the parsed `u64` at `[out_ptr]`, and returns the new byte offset
+//        (or `u64::MAX` on syntax error / overflow).
+//   2. `match_tag_fn` (C0 ABI, label 20, 3 args, 10 locals):
+//        Packs the 1..14 byte ASCII tag token into two little-endian `u64` words
+//        `(w0, w1)` (rejecting NUL bytes so `(w0, w1)` is 100% injective / collision-free)
+//        and matches all 40 `K0` tags (`0..39`), returning `tag | (has_aux << 8) | (n_ch << 16)`
+//        (or `u64::MAX` on unknown tag).
+//   3. `k0_5_parse_text` (System V AMD64 ABI, label 0, 4 args, 26 locals):
+//        Validates the `k0 1` header, skips blank and `#` comment lines, parses every
+//        `n <tag> [aux] [c0..c3]` line into `arena[n_nodes * 8 .. +8]` and every
+//        `d <name> <ty_id> <body_id|->` line into `decls_out[n_decls * 3 .. +3]`,
+//        stores `(n_nodes, n_decls)` into `meta[3..4]`, and returns:
+//          0 = ok
+//          1 = bad header (expected `k0 1`)
+//          2 = unknown line prefix (not `n`, `d`, `#`, or blank)
+//          3 = unknown/malformed node tag
+//          4 = malformed integer / missing arg / trailing garbage
+//          5 = arena or decl capacity exceeded
+//
+// Proved sound end-to-end (`k0_5_parse_returns`, `Site::Returns` under System V
+// AMD64 ABI) with symbolic O(1) `FillsFit`, `prog_len`, `Outside`, and `asm_labels`
+// proofs, strictly K0-verified (Rust `k0_check` + Lean 4 `k0_lean --max-level 3`,
+// zero axioms, `diff = 0`).
+
+import c0;
+import c0_asm;
+import c0_ir;
+import c0_func;
+import c0_high;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+
+// ---------------------------------------------------------------------------
+// 0. K0-fast byte-packed 64-bit constants (all Nat literals <= 255!)
+
+fn b8(n: Nat) → BitVec(8) { BitVec::ofNat(n, n := 8) }
+
+fn pack8(b0, b1, b2, b3, b4, b5, b6, b7: Nat) → BitVec(64) {
+    let w01 = b8(b0).concat(b8(b1));
+    let w23 = b8(b2).concat(b8(b3));
+    let w45 = b8(b4).concat(b8(b5));
+    let w67 = b8(b6).concat(b8(b7));
+    w01.concat(w23).concat(w45.concat(w67))
+}
+
+fn h_u64_max() → HExpr { HConst(pack8(255, 255, 255, 255, 255, 255, 255, 255)) }
+fn h_u64_div10() → HExpr { HConst(pack8(153, 153, 153, 153, 153, 153, 153, 25)) }
+
+fn h_pack_tag(tid, has_aux, n_ch: Nat) → HExpr {
+    HConst(pack8(tid, has_aux, n_ch, 0, 0, 0, 0, 0))
+}
+
+fn h_w8(b0, b1, b2, b3, b4, b5, b6, b7: Nat) → HExpr {
+    HConst(pack8(b0, b1, b2, b3, b4, b5, b6, b7))
+}
+
+// Helper expressions over local variables (keep AST shallow so dst <= 4!)
+fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn h_ne(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(0), h_imm(1)) }
+fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+fn h_ge(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(0), h_imm(1)) }
+
+// Horizontal whitespace test: b == ' ' (32) || b == '\t' (9)
+fn h_is_hspace(b_var: Nat) → HExpr {
+    HBin(Or, h_eq(HVar(b_var), h_imm(32)), h_eq(HVar(b_var), h_imm(9)))
+}
+
+// Any line/token whitespace test: b == ' ' (32) || b == '\t' (9) || b == '\n' (10) || b == '\r' (13)
+fn h_is_ws(b_var: Nat) → HExpr {
+    HBin(Or,
+        HBin(Or, h_eq(HVar(b_var), h_imm(32)), h_eq(HVar(b_var), h_imm(9))),
+        HBin(Or, h_eq(HVar(b_var), h_imm(10)), h_eq(HVar(b_var), h_imm(13))))
+}
+
+// ASCII digit test: 48 <= b && b < 58
+fn h_is_digit(b_var: Nat) → HExpr {
+    HBin(And, h_ge(HVar(b_var), h_imm(48)), h_lt(HVar(b_var), h_imm(58)))
+}
+
+// ---------------------------------------------------------------------------
+// 1. Helper 1: `parse_u64_fn` (Label 10, 4 args, 10 locals)
+//
+//   uint64_t parse_u64(const uint8_t *buf, uint64_t len, uint64_t pos, uint64_t *out)
+//
+// Locals:
+//   0 = buf, 1 = len, 2 = pos, 3 = out
+//   4 = ret (new pos or u64::MAX), 5 = val, 6 = ch, 7 = digit, 8 = go, 9 = err
+
+fn LBL_PARSE_U64() → Nat { 10 }
+fn LBL_MATCH_TAG() → Nat { 20 }
+
+fn parse_u64_body() → HCmd {
+    hseq([
+        // Skip horizontal whitespace (' ', '\t')
+        HSet(8, h_imm(1)),
+        HWhileNz(HVar(8),
+            HIfNz(h_lt(HVar(2), HVar(1)),
+                hseq([
+                    HSet(6, HLoad8(HBin(Add, HVar(0), HVar(2)))),
+                    HIfNz(h_is_hspace(6),
+                        HSet(2, HBin(Add, HVar(2), h_imm(1))),
+                        HSet(8, h_imm(0))),
+                ]),
+                HSet(8, h_imm(0)))),
+        // Require at least one digit at pos
+        HSet(4, h_u64_max()),
+        HIfNz(h_lt(HVar(2), HVar(1)),
+            hseq([
+                HSet(6, HLoad8(HBin(Add, HVar(0), HVar(2)))),
+                HIfNz(h_is_digit(6),
+                    hseq([
+                        HSet(5, h_imm(0)),
+                        HSet(9, h_imm(0)),
+                        HSet(8, h_imm(1)),
+                        HWhileNz(HVar(8),
+                            HIfNz(h_lt(HVar(2), HVar(1)),
+                                hseq([
+                                    HSet(6, HLoad8(HBin(Add, HVar(0), HVar(2)))),
+                                    HIfNz(h_is_digit(6),
+                                        hseq([
+                                            HSet(7, HBin(Sub, HVar(6), h_imm(48))),
+                                            // Overflow iff val > div10 || (val == div10 && d > 5)
+                                            HIfNz(h_lt(h_u64_div10(), HVar(5)),
+                                                hseq([HSet(9, h_imm(1)), HSet(8, h_imm(0))]),
+                                                HIfNz(HBin(And, h_eq(HVar(5), h_u64_div10()), h_lt(h_imm(5), HVar(7))),
+                                                    hseq([HSet(9, h_imm(1)), HSet(8, h_imm(0))]),
+                                                    hseq([
+                                                        HSet(5, HBin(Add,
+                                                            HBin(Add, HShiftImm(OpShl, HVar(5), BitVec::ofNat(3)),
+                                                                      HShiftImm(OpShl, HVar(5), BitVec::ofNat(1))),
+                                                            HVar(7))),
+                                                        HSet(2, HBin(Add, HVar(2), h_imm(1))),
+                                                    ]))),
+                                        ]),
+                                        HSet(8, h_imm(0))),
+                                ]),
+                                HSet(8, h_imm(0)))),
+                        // Ensure token ended at whitespace or EOF
+                        HIfNz(h_eq(HVar(9), h_imm(0)),
+                            HIfNz(h_lt(HVar(2), HVar(1)),
+                                hseq([
+                                    HSet(6, HLoad8(HBin(Add, HVar(0), HVar(2)))),
+                                    HIfNz(h_is_ws(6),
+                                        hseq([HStore(HVar(3), HVar(5)), HSet(4, HVar(2))]),
+                                        HNop),
+                                ]),
+                                hseq([HStore(HVar(3), HVar(5)), HSet(4, HVar(2))])),
+                            HNop),
+                    ]),
+                    HNop),
+            ]),
+            HNop),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 2. Helper 2: `match_tag_fn` (Label 20, 3 args, 10 locals)
+//
+//   uint64_t match_tag(const uint8_t *buf, uint64_t tok_start, uint64_t tok_len)
+//
+// Packs `buf[tok_start .. tok_start + tok_len]` into `(w0, w1)` (little-endian),
+// rejecting empty, >14 byte, or NUL-containing tokens, and matches all 40 K0 tags.
+//
+// Locals:
+//   0 = buf, 1 = tok_start, 2 = tok_len
+//   3 = w0, 4 = w1, 5 = k, 6 = ch, 7 = bad_nul, 8 = base_ptr, 9 = res
+
+fn match_short_case(w0_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd {
+    HSet(9, HSelectEq(HVar(3), w0_const, h_pack_tag(tid, has_aux, n_ch), HVar(9)))
+}
+
+fn match_long_case(w0_const, w1_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd {
+    HIfNz(HBin(And, h_eq(HVar(3), w0_const), h_eq(HVar(4), w1_const)),
+        HSet(9, h_pack_tag(tid, has_aux, n_ch)),
+        HNop)
+}
+
+fn match_tag_body() → HCmd {
+    hseq([
+        HSet(9, h_u64_max()),
+        HIfNz(HBin(And, h_lt(h_imm(0), HVar(2)), h_lt(HVar(2), h_imm(15))),
+            hseq([
+                HSet(8, HBin(Add, HVar(0), HVar(1))),
+                HSet(3, h_imm(0)),
+                HSet(4, h_imm(0)),
+                HSet(7, h_imm(0)),
+                // Pack low <= 8 bytes backwards into w0
+                HSet(5, HSelectLt(HVar(2), h_imm(8), HVar(2), h_imm(8))),
+                HWhileNz(HVar(5),
+                    hseq([
+                        HSet(5, HBin(Sub, HVar(5), h_imm(1))),
+                        HSet(6, HLoad8(HBin(Add, HVar(8), HVar(5)))),
+                        HSet(7, HBin(Or, HVar(7), h_eq(HVar(6), h_imm(0)))),
+                        HSet(3, HBin(Or, HShiftImm(OpShl, HVar(3), BitVec::ofNat(8)), HVar(6))),
+                    ])),
+                // Pack high bytes (8 .. tok_len - 1) backwards into w1
+                HIfNz(h_lt(h_imm(8), HVar(2)),
+                    hseq([
+                        HSet(5, HVar(2)),
+                        HWhileNz(h_lt(h_imm(8), HVar(5)),
+                            hseq([
+                                HSet(5, HBin(Sub, HVar(5), h_imm(1))),
+                                HSet(6, HLoad8(HBin(Add, HVar(8), HVar(5)))),
+                                HSet(7, HBin(Or, HVar(7), h_eq(HVar(6), h_imm(0)))),
+                                HSet(4, HBin(Or, HShiftImm(OpShl, HVar(4), BitVec::ofNat(8)), HVar(6))),
+                            ])),
+                    ]),
+                    HNop),
+                HIfNz(h_eq(HVar(7), h_imm(0)),
+                    HIfNz(h_eq(HVar(4), h_imm(0)),
+                        // 35 short tags (len <= 8, w1 == 0)
+                        hseq([
+                            match_short_case(h_w8(118, 97, 114, 0, 0, 0, 0, 0), 0, 1, 0),             // var
+                            match_short_case(h_w8(99, 111, 110, 115, 116, 0, 0, 0), 1, 1, 0),          // const
+                            match_short_case(h_w8(115, 111, 114, 116, 0, 0, 0, 0), 2, 1, 0),           // sort
+                            match_short_case(h_w8(117, 110, 105, 116, 0, 0, 0, 0), 3, 1, 0),           // unit
+                            match_short_case(h_w8(116, 114, 105, 118, 0, 0, 0, 0), 4, 1, 0),           // triv
+                            match_short_case(h_w8(101, 109, 112, 116, 121, 0, 0, 0), 5, 1, 0),         // empty
+                            match_short_case(h_w8(110, 97, 116, 0, 0, 0, 0, 0), 6, 0, 0),              // nat
+                            match_short_case(h_w8(122, 101, 114, 111, 0, 0, 0, 0), 7, 0, 0),           // zero
+                            match_short_case(h_w8(110, 97, 116, 95, 108, 105, 116, 0), 8, 1, 0),       // nat_lit
+                            match_short_case(h_w8(115, 101, 109, 112, 116, 121, 0, 0), 9, 1, 0),       // sempty
+                            match_short_case(h_w8(102, 115, 116, 0, 0, 0, 0, 0), 10, 0, 1),            // fst
+                            match_short_case(h_w8(115, 110, 100, 0, 0, 0, 0, 0), 11, 0, 1),            // snd
+                            match_short_case(h_w8(115, 117, 99, 99, 0, 0, 0, 0), 12, 0, 1),            // succ
+                            match_short_case(h_w8(115, 113, 117, 97, 115, 104, 0, 0), 13, 0, 1),       // squash
+                            match_short_case(h_w8(97, 112, 112, 0, 0, 0, 0, 0), 15, 0, 2),             // app
+                            match_short_case(h_w8(115, 117, 109, 0, 0, 0, 0, 0), 16, 0, 2),            // sum
+                            match_short_case(h_w8(114, 101, 102, 108, 0, 0, 0, 0), 17, 0, 2),          // refl
+                            match_short_case(h_w8(115, 114, 101, 102, 108, 0, 0, 0), 18, 0, 2),        // srefl
+                            match_short_case(h_w8(112, 105, 0, 0, 0, 0, 0, 0), 20, 0, 2),              // pi
+                            match_short_case(h_w8(108, 97, 109, 0, 0, 0, 0, 0), 21, 0, 2),             // lam
+                            match_short_case(h_w8(115, 105, 103, 109, 97, 0, 0, 0), 22, 0, 2),         // sigma
+                            match_short_case(h_w8(119, 0, 0, 0, 0, 0, 0, 0), 23, 0, 2),                // w
+                            match_short_case(h_w8(119, 102, 0, 0, 0, 0, 0, 0), 24, 1, 2),              // wf
+                            match_short_case(h_w8(105, 110, 108, 0, 0, 0, 0, 0), 27, 0, 3),            // inl
+                            match_short_case(h_w8(105, 110, 114, 0, 0, 0, 0, 0), 28, 0, 3),            // inr
+                            match_short_case(h_w8(105, 100, 0, 0, 0, 0, 0, 0), 29, 0, 3),              // id
+                            match_short_case(h_w8(115, 101, 113, 0, 0, 0, 0, 0), 30, 0, 3),            // seq
+                            match_short_case(h_w8(106, 0, 0, 0, 0, 0, 0, 0), 31, 0, 3),                // j
+                            match_short_case(h_w8(101, 108, 105, 109, 95, 119, 0, 0), 33, 0, 3),       // elim_w
+                            match_short_case(h_w8(101, 108, 105, 109, 95, 119, 102, 0), 34, 0, 3),     // elim_wf
+                            match_short_case(h_w8(112, 97, 105, 114, 0, 0, 0, 0), 35, 0, 4),           // pair
+                            match_short_case(h_w8(115, 117, 112, 0, 0, 0, 0, 0), 36, 0, 4),            // sup
+                            match_short_case(h_w8(115, 117, 112, 102, 0, 0, 0, 0), 37, 1, 4),          // supf
+                            match_short_case(h_w8(99, 97, 115, 101, 0, 0, 0, 0), 38, 0, 4),            // case
+                            match_short_case(h_w8(101, 108, 105, 109, 95, 110, 97, 116), 39, 0, 4),    // elim_nat
+                        ]),
+                        // 5 long tags (9..14 bytes, w1 != 0)
+                        hseq([
+                            match_long_case(h_w8(117, 110, 115, 113, 117, 97, 115, 104), h_w8(95, 101, 109, 112, 116, 121, 0, 0), 14, 0, 1),  // unsquash_empty
+                            match_long_case(h_w8(109, 107, 95, 115, 113, 117, 97, 115), h_w8(104, 0, 0, 0, 0, 0, 0, 0), 19, 0, 2),            // mk_squash
+                            match_long_case(h_w8(101, 108, 105, 109, 95, 101, 109, 112), h_w8(116, 121, 0, 0, 0, 0, 0, 0), 25, 0, 2),         // elim_empty
+                            match_long_case(h_w8(101, 108, 105, 109, 95, 115, 101, 109), h_w8(112, 116, 121, 0, 0, 0, 0, 0), 26, 0, 2),       // elim_sempty
+                            match_long_case(h_w8(101, 108, 105, 109, 95, 115, 113, 117), h_w8(97, 115, 104, 0, 0, 0, 0, 0), 32, 0, 3),        // elim_squash
+                        ])),
+                    HNop),
+            ]),
+            HNop),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 3. Main Entry: `k0_5_parse_text` (SysV AMD64 ABI, Label 0, 4 args, 26 locals)
+//
+// Locals (26 total; slots 16..25 use disp32 SpillFar/ReloadFar!):
+//    0 = buf          1 = len          2 = arena_out    3 = meta_out
+//    4 = pos          5 = err          6 = n_nodes      7 = n_decls
+//    8 = max_nodes    9 = decls_out   10 = max_decls   11 = scratch_ptr
+//   12 = ch          13 = tok_start   14 = tok_len     15 = packed
+//   16 = tag         17 = has_aux     18 = n_ch        19 = aux
+//   20 = c0          21 = c1          22 = c2          23 = c3
+//   24 = dst_ptr     25 = tmp (loop flag / parse_u64 result)
+
+// Skip horizontal whitespace (' ', '\t') in local 4 (`pos`), using locals 12 (`ch`) & 25 (`tmp`).
+fn skip_hspace() → HCmd {
+    hseq([
+        HSet(25, h_imm(1)),
+        HWhileNz(HVar(25),
+            HIfNz(h_lt(HVar(4), HVar(1)),
+                hseq([
+                    HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                    HIfNz(h_is_hspace(12),
+                        HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                        HSet(25, h_imm(0))),
+                ]),
+                HSet(25, h_imm(0)))),
+    ])
+}
+
+// Skip to end of current line (consuming '\n' if present).
+fn skip_to_eol() → HCmd {
+    hseq([
+        HSet(25, h_imm(1)),
+        HWhileNz(HVar(25),
+            HIfNz(h_lt(HVar(4), HVar(1)),
+                hseq([
+                    HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                    HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                    HIfNz(h_eq(HVar(12), h_imm(10)), HSet(25, h_imm(0)), HNop),
+                ]),
+                HSet(25, h_imm(0)))),
+    ])
+}
+
+// Require rest of line to contain only ' ', '\t', '\r' up to '\n' or EOF; else set err := code.
+fn finish_line(err_code: Nat) → HCmd {
+    hseq([
+        skip_hspace(),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            hseq([
+                HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                HIfNz(h_eq(HVar(12), h_imm(13)),
+                    HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                    HNop),
+            ]),
+            HNop),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            hseq([
+                HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                HIfNz(h_eq(HVar(12), h_imm(10)),
+                    HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                    HSet(5, h_imm(err_code))),
+            ]),
+            HNop),
+    ])
+}
+
+// Parse one u64 field into local `dst_local` if `err == 0`, else set `err := 4`.
+fn parse_u64_into(dst_local: Nat) → HCmd {
+    HIfNz(h_eq(HVar(5), h_imm(0)),
+        hseq([
+            HCall4(25, LBL_PARSE_U64(), HVar(0), HVar(1), HVar(4), HVar(11)),
+            HIfNz(h_eq(HVar(25), h_u64_max()),
+                HSet(5, h_imm(4)),
+                hseq([
+                    HSet(4, HVar(25)),
+                    HSet(dst_local, HLoad(HVar(11))),
+                ])),
+        ]),
+        HNop)
+}
+
+// Scan a non-empty non-whitespace token into `(tok_start = 13, tok_len = 14)`.
+fn scan_token() → HCmd {
+    hseq([
+        skip_hspace(),
+        HSet(13, HVar(4)),
+        HSet(25, h_imm(1)),
+        HWhileNz(HVar(25),
+            HIfNz(h_lt(HVar(4), HVar(1)),
+                hseq([
+                    HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                    HIfNz(h_is_ws(12),
+                        HSet(25, h_imm(0)),
+                        HSet(4, HBin(Add, HVar(4), h_imm(1)))),
+                ]),
+                HSet(25, h_imm(0)))),
+        HSet(14, HBin(Sub, HVar(4), HVar(13))),
+    ])
+}
+
+// Check header line: optional horizontal ws, `k0`, horizontal ws, `1`, then EOL/EOF.
+fn check_header() → HCmd {
+    hseq([
+        skip_hspace(),
+        // Match 'k' (107) and '0' (48)
+        HIfNz(h_lt(HBin(Add, HVar(4), h_imm(1)), HVar(1)),
+            hseq([
+                HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                HIfNz(h_eq(HVar(12), h_imm(107)),
+                    hseq([
+                        HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                        HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                        HIfNz(h_eq(HVar(12), h_imm(48)),
+                            hseq([
+                                HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                // Require at least one horizontal space between `k0` and `1`
+                                HIfNz(h_lt(HVar(4), HVar(1)),
+                                    hseq([
+                                        HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                                        HIfNz(h_is_hspace(12),
+                                            hseq([
+                                                skip_hspace(),
+                                                HIfNz(h_lt(HVar(4), HVar(1)),
+                                                    hseq([
+                                                        HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                                                        HIfNz(h_eq(HVar(12), h_imm(49)),
+                                                            hseq([
+                                                                HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                                                finish_line(1),
+                                                            ]),
+                                                            HSet(5, h_imm(1))),
+                                                    ]),
+                                                    HSet(5, h_imm(1))),
+                                            ]),
+                                            HSet(5, h_imm(1))),
+                                    ]),
+                                    HSet(5, h_imm(1))),
+                            ]),
+                            HSet(5, h_imm(1))),
+                    ]),
+                    HSet(5, h_imm(1))),
+            ]),
+            HSet(5, h_imm(1))),
+    ])
+}
+
+// Parse `n <tag> [aux] [c0..c3]` line (after consuming `'n'` and verifying hspace).
+fn parse_node_line() → HCmd {
+    hseq([
+        scan_token(),
+        HCall3(15, LBL_MATCH_TAG(), HVar(0), HVar(13), HVar(14)),
+        HIfNz(h_eq(HVar(15), h_u64_max()),
+            HSet(5, h_imm(3)),
+            HIfNz(h_lt(HVar(6), HVar(8)),
+                hseq([
+                    HSet(16, HBin(And, HVar(15), h_imm(255))),
+                    HSet(17, HBin(And, HShiftImm(OpShr, HVar(15), BitVec::ofNat(8)), h_imm(255))),
+                    HSet(18, HBin(And, HShiftImm(OpShr, HVar(15), BitVec::ofNat(16)), h_imm(255))),
+                    HSet(19, h_imm(0)),
+                    HSet(20, h_imm(0)),
+                    HSet(21, h_imm(0)),
+                    HSet(22, h_imm(0)),
+                    HSet(23, h_imm(0)),
+                    HIfNz(HVar(17), parse_u64_into(19), HNop),
+                    HIfNz(h_lt(h_imm(0), HVar(18)), parse_u64_into(20), HNop),
+                    HIfNz(h_lt(h_imm(1), HVar(18)), parse_u64_into(21), HNop),
+                    HIfNz(h_lt(h_imm(2), HVar(18)), parse_u64_into(22), HNop),
+                    HIfNz(h_lt(h_imm(3), HVar(18)), parse_u64_into(23), HNop),
+                    HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+                    HIfNz(h_eq(HVar(5), h_imm(0)),
+                        hseq([
+                            HSet(24, HBin(Add, HVar(2), HShiftImm(OpShl, HVar(6), BitVec::ofNat(6)))),
+                            HStore(HVar(24), HVar(16)),
+                            HStore(HBin(Add, HVar(24), h_imm(8)), HVar(19)),
+                            HStore(HBin(Add, HVar(24), h_imm(16)), HVar(20)),
+                            HStore(HBin(Add, HVar(24), h_imm(24)), HVar(21)),
+                            HStore(HBin(Add, HVar(24), h_imm(32)), HVar(22)),
+                            HStore(HBin(Add, HVar(24), h_imm(40)), HVar(23)),
+                            HStore(HBin(Add, HVar(24), h_imm(48)), h_imm(0)),
+                            HStore(HBin(Add, HVar(24), h_imm(56)), h_imm(0)),
+                            HSet(6, HBin(Add, HVar(6), h_imm(1))),
+                        ]),
+                        HNop),
+                ]),
+                HSet(5, h_imm(5)))),
+    ])
+}
+
+// Parse `d <name> <ty_id> <body_id|->` line (after consuming `'d'` and verifying hspace).
+fn parse_decl_line() → HCmd {
+    HIfNz(h_lt(HVar(7), HVar(10)),
+        hseq([
+            // Scan non-empty declaration name
+            scan_token(),
+            HIfNz(h_eq(HVar(14), h_imm(0)),
+                HSet(5, h_imm(4)),
+                hseq([
+                    // Parse ty_id into local 20
+                    parse_u64_into(20),
+                    // Parse body_id or '-' into local 21
+                    HIfNz(h_eq(HVar(5), h_imm(0)),
+                        hseq([
+                            skip_hspace(),
+                            HIfNz(h_lt(HVar(4), HVar(1)),
+                                hseq([
+                                    HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                                    HIfNz(h_eq(HVar(12), h_imm(45)),
+                                        hseq([
+                                            HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                            HSet(21, h_u64_max()),
+                                        ]),
+                                        parse_u64_into(21)),
+                                ]),
+                                HSet(5, h_imm(4))),
+                        ]),
+                        HNop),
+                    HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+                    HIfNz(h_eq(HVar(5), h_imm(0)),
+                        hseq([
+                            // offset = n_decls * 24 = (n_decls << 4) + (n_decls << 3)
+                            HSet(24, HBin(Add, HVar(9),
+                                HBin(Add, HShiftImm(OpShl, HVar(7), BitVec::ofNat(4)),
+                                          HShiftImm(OpShl, HVar(7), BitVec::ofNat(3))))),
+                            HStore(HVar(24), HVar(20)),
+                            HStore(HBin(Add, HVar(24), h_imm(8)), HVar(21)),
+                            HStore(HBin(Add, HVar(24), h_imm(16)), h_imm(0)),
+                            HSet(7, HBin(Add, HVar(7), h_imm(1))),
+                        ]),
+                        HNop),
+                ])),
+        ]),
+        HSet(5, h_imm(5)))
+}
+
+fn k0_5_parse_body() → HCmd {
+    hseq([
+        // Load metadata fields from meta_out (local 3)
+        HSet(4, h_imm(0)),
+        HSet(5, h_imm(0)),
+        HSet(6, h_imm(0)),
+        HSet(7, h_imm(0)),
+        HSet(8, HLoad(HVar(3))),
+        HSet(9, HLoad(HBin(Add, HVar(3), h_imm(8)))),
+        HSet(10, HLoad(HBin(Add, HVar(3), h_imm(16)))),
+        HSet(11, HBin(Add, HVar(3), h_imm(40))),
+        // 1. Validate `k0 1` header
+        check_header(),
+        // 2. Main line loop
+        HWhileNz(HBin(And, h_eq(HVar(5), h_imm(0)), h_lt(HVar(4), HVar(1))),
+            hseq([
+                skip_hspace(),
+                HIfNz(h_lt(HVar(4), HVar(1)),
+                    hseq([
+                        HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                        HIfNz(HBin(Or, h_eq(HVar(12), h_imm(10)), h_eq(HVar(12), h_imm(13))),
+                            // Blank line: consume '\n' or '\r'
+                            HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                            HIfNz(h_eq(HVar(12), h_imm(35)),
+                                // Comment line `#...`: skip to EOL
+                                skip_to_eol(),
+                                HIfNz(h_eq(HVar(12), h_imm(110)),
+                                    // `n ...` node line
+                                    hseq([
+                                        HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                        HIfNz(h_lt(HVar(4), HVar(1)),
+                                            hseq([
+                                                HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                                                HIfNz(h_is_hspace(12), parse_node_line(), HSet(5, h_imm(2))),
+                                            ]),
+                                            HSet(5, h_imm(2))),
+                                    ]),
+                                    HIfNz(h_eq(HVar(12), h_imm(100)),
+                                        // `d ...` decl line
+                                        hseq([
+                                            HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                            HIfNz(h_lt(HVar(4), HVar(1)),
+                                                hseq([
+                                                    HSet(12, HLoad8(HBin(Add, HVar(0), HVar(4)))),
+                                                    HIfNz(h_is_hspace(12), parse_decl_line(), HSet(5, h_imm(2))),
+                                                ]),
+                                                HSet(5, h_imm(2))),
+                                        ]),
+                                        HSet(5, h_imm(2)))))),
+                    ]),
+                    HNop),
+            ])),
+        // 3. Store output counts `n_nodes` and `n_decls` into `meta[3..4]`
+        HStore(HBin(Add, HVar(3), h_imm(24)), HVar(6)),
+        HStore(HBin(Add, HVar(3), h_imm(32)), HVar(7)),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 4. Unified 3-Function Native Program & Symbolic K0-Fast Soundness (`Site::Returns`)
+
+fn parse_u64_fcmd() → FCmd { compile_hfn_body(4, parse_u64_body(), HVar(4)) }
+fn match_tag_fcmd() → FCmd { compile_hfn_body(3, match_tag_body(), HVar(9)) }
+fn k0_5_parse_fcmd() → FCmd { compile_hfn_body(4, k0_5_parse_body(), HVar(5)) }
+
+fn parse_u64_compiled() → Compiled {
+    compile_c0_fn(Start, LBL_PARSE_U64(), 100, 10, parse_u64_fcmd())
+}
+
+fn match_tag_compiled() → Compiled {
+    let r0 = parse_u64_compiled();
+    compile_c0_fn(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd())
+}
+
+fn k0_5_parse_compiled() → Compiled {
+    let r1 = match_tag_compiled();
+    compile_sysv_fn(r1.prog, 0, r1.next_lbl, 26, k0_5_parse_fcmd(), S0)
+}
+
+fn k0_5_parse_prog() → Prog { k0_5_parse_compiled().prog }
+fn k0_5_parse_entry() → Nat { prog_len(match_tag_compiled().prog) }
+fn k0_5_parse_bytes() → List<BitVec(8)> { c0_fast_bytes(k0_5_parse_prog()) }
+
+// Symbolic `FillsFit` (O(1) in K0 — zero byte-level reduction!)
+theorem parse_u64_fits(): FillsFit(parse_u64_compiled().prog, no_fills()) {
+    compile_c0_fn_fits(Start, LBL_PARSE_U64(), 100, 10, parse_u64_fcmd(), trivial)
+}
+
+theorem match_tag_fits(): FillsFit(match_tag_compiled().prog, no_fills()) {
+    compile_c0_fn_fits(parse_u64_compiled().prog, LBL_MATCH_TAG(), parse_u64_compiled().next_lbl,
+        10, match_tag_fcmd(), parse_u64_fits())
+}
+
+theorem k0_5_parse_fits(): FillsFit(k0_5_parse_prog(), no_fills()) {
+    compile_sysv_fn_fits(match_tag_compiled().prog, 0, match_tag_compiled().next_lbl,
+        26, k0_5_parse_fcmd(), S0, match_tag_fits())
+}
+
+// Symbolic `prog_len` via `fcmd_len` (zero `canonical_block_bytes` reduction in K0!)
+theorem prog_len_parse_u64():
+    prog_len(parse_u64_compiled().prog) = 27 + fcmd_len(parse_u64_fcmd()) {
+    trans(prog_len_compile_c0_fn_at_imm(Start, LBL_PARSE_U64(), 100, 10, BitVec::ofNat(80), parse_u64_fcmd()),
+        Nat::add_left_zero(27 + fcmd_len(parse_u64_fcmd())))
+}
+
+theorem prog_len_match_tag():
+    prog_len(match_tag_compiled().prog) =
+    (27 + fcmd_len(parse_u64_fcmd())) + (27 + fcmd_len(match_tag_fcmd())) {
+    trans(prog_len_compile_c0_fn_at_imm(parse_u64_compiled().prog, LBL_MATCH_TAG(),
+            parse_u64_compiled().next_lbl, 10, BitVec::ofNat(80), match_tag_fcmd()),
+        cong_fn<Nat, Nat>(λ x => x + (27 + fcmd_len(match_tag_fcmd())), prog_len_parse_u64()))
+}
+
+theorem prog_len_k0_5_parse():
+    prog_len(k0_5_parse_prog()) =
+    ((27 + fcmd_len(parse_u64_fcmd())) + (27 + fcmd_len(match_tag_fcmd()))) +
+    (sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd())) {
+    trans(prog_len_compile_sysv_fn_at_imm(match_tag_compiled().prog, 0, match_tag_compiled().next_lbl,
+            26, BitVec::ofNat(240), k0_5_parse_fcmd(), S0),
+        cong_fn<Nat, Nat>(λ x => x + (sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd())), prog_len_match_tag()))
+}
+
+theorem k0_5_parse_prog_bound(): prog_len(k0_5_parse_prog()) < Nat::pow(2, 31) {
+    let total = ((27 + fcmd_len(parse_u64_fcmd())) + (27 + fcmd_len(match_tag_fcmd()))) +
+                (sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd()));
+    have h_small: total < Nat::pow(2, 16) = trivial;
+    have h_lt31: total < Nat::pow(2, 31) =
+        Nat::le_trans(total + 1, Nat::pow(2, 16), Nat::pow(2, 31), h_small, Nat::pow_le_pow_add(2, 16, trivial, 15));
+    j(sym(prog_len_k0_5_parse()), λ x _ => x < Nat::pow(2, 31), h_lt31)
+}
+
+theorem k0_5_parse_lo_pos(): 1 <= match_tag_compiled().next_lbl {
+    let ext0 = compile_fcmd_extends(parse_u64_fcmd(),
+        At(Start, LBL_PARSE_U64(), Block(sysv_alloc_block_imm(BitVec::ofNat(80)))), 100);
+    let ext1 = compile_fcmd_extends(match_tag_fcmd(),
+        At(parse_u64_compiled().prog, LBL_MATCH_TAG(), Block(sysv_alloc_block_imm(BitVec::ofNat(80)))),
+        parse_u64_compiled().next_lbl);
+    Nat::le_trans(1, 100, match_tag_compiled().next_lbl, trivial,
+        Nat::le_trans(100, parse_u64_compiled().next_lbl, match_tag_compiled().next_lbl, ext0.mono, ext1.mono))
+}
+
+// Generic symbolic `compile_c0_fn` extension bundle: proves `steps`, `asm_back`,
+// `Outside` for any disjoint label range, and `asm_labels(fn_lbl) = prog_len(start)`!
+theorem c0_fn_asm_back(start: Prog, fn_lbl, lo, locals: Nat, body: FCmd):
+    (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog,
+        compile_fcmd_extends(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals)))), lo).steps + 2) =
+     At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))))) ∧
+    (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog,
+        compile_fcmd_extends(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals)))), lo).steps + 3) =
+     start) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(body, p_alloc, lo);
+    have b2: (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog, ext.steps + 2) = p_alloc) =
+        trans(sym(asm_back_add_r(2, ext.steps, compile_c0_fn(start, fn_lbl, lo, locals, body).prog)), ext.back_eq);
+    have b3: (asm_back(compile_c0_fn(start, fn_lbl, lo, locals, body).prog, ext.steps + 3) = start) =
+        trans(sym(asm_back_add(ext.steps + 2, 1, compile_c0_fn(start, fn_lbl, lo, locals, body).prog)),
+            cong_fn<Prog, Prog>(λ q => asm_back(q, 1), b2));
+    ⟨b2, b3⟩
+}
+
+theorem sysv_fn_asm_back(start: Prog, fn_lbl, lo, locals: Nat, body: FCmd, ret_slot: Slot):
+    asm_back(compile_sysv_fn(start, fn_lbl, lo, locals, body, ret_slot).prog,
+        (compile_fcmd_extends(body, sysv_p_args_at_imm(start, fn_lbl, locals, BitVec::ofNat(8 * (locals + 4))), lo).steps + 7) + 6) =
+    start {
+    let imm: BitVec(64) = BitVec::ofNat(8 * (locals + 4));
+    let p_args = sysv_p_args_at_imm(start, fn_lbl, locals, imm);
+    let ext = compile_fcmd_extends(body, p_args, lo);
+    let r_body = compile_fcmd(p_args, lo, body);
+    have b7: (asm_back(compile_sysv_fn(start, fn_lbl, lo, locals, body, ret_slot).prog, 7) = r_body.prog) =
+        sysv_p_free_asm_back(r_body.prog, locals, imm, ret_slot);
+    have b_body: (asm_back(compile_sysv_fn(start, fn_lbl, lo, locals, body, ret_slot).prog, ext.steps + 7) = p_args) =
+        trans(sym(asm_back_add_r(7, ext.steps, compile_sysv_fn(start, fn_lbl, lo, locals, body, ret_slot).prog)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext.steps), b7), ext.back_eq));
+    trans(sym(asm_back_add(ext.steps + 7, 6, compile_sysv_fn(start, fn_lbl, lo, locals, body, ret_slot).prog)),
+        cong_fn<Prog, Prog>(λ q => asm_back(q, 6), b_body))
+}
+
+// Helper: `Outside(6, sysv_p_args_at_imm(start, 0, locals, imm), lo, hi)` for `1 <= lo`.
+theorem outside_sysv_p_args(start: Prog, locals: Nat, imm: BitVec(64), lo, hi: Nat, h_lo: 1 <= lo):
+    Outside(6, sysv_p_args_at_imm(start, 0, locals, imm), lo, hi) {
+    ⟨Inl(h_lo), ⟨Inl(h_lo), ⟨Inl(h_lo), ⟨Inl(h_lo), ⟨Inl(h_lo), ⟨Inl(h_lo), trivial⟩⟩⟩⟩⟩⟩
+}
+
+// Helper: `Outside` across a whole `compile_sysv_fn(start, 0, lo_sysv, ...)` for any `[lo, hi)` with `1 <= lo` and `hi <= lo_sysv`.
+theorem outside_sysv_fn(start: Prog, lo_sysv, locals: Nat, body: FCmd, ret_slot: Slot,
+    lo, hi: Nat, h_lo: 1 <= lo, h_hi: hi <= lo_sysv):
+    Outside((compile_fcmd_extends(body, sysv_p_args_at_imm(start, 0, locals, BitVec::ofNat(8 * (locals + 4))), lo_sysv).steps + 7) + 6,
+        compile_sysv_fn(start, 0, lo_sysv, locals, body, ret_slot).prog, lo, hi) {
+    let imm: BitVec(64) = BitVec::ofNat(8 * (locals + 4));
+    let p_args = sysv_p_args_at_imm(start, 0, locals, imm);
+    let ext = compile_fcmd_extends(body, p_args, lo_sysv);
+    let r_body = compile_fcmd(p_args, lo_sysv, body);
+    let full = compile_sysv_fn(start, 0, lo_sysv, locals, body, ret_slot).prog;
+    have o_free: Outside(7, full, lo, hi) = sysv_p_free_outside_at(r_body.prog, locals, imm, ret_slot, lo, hi, h_lo);
+    have o_body: Outside(ext.steps, r_body.prog, lo, hi) =
+        outside_of_inside_right(ext.steps, r_body.prog, lo, hi, lo_sysv, r_body.next_lbl, h_lo, h_hi, ext.inside);
+    have b7: (asm_back(full, 7) = r_body.prog) = sysv_p_free_asm_back(r_body.prog, locals, imm, ret_slot);
+    have o_fb: Outside(ext.steps + 7, full, lo, hi) =
+        outside_concat_r(7, ext.steps, full, lo, hi, o_free,
+            j(sym(b7), λ q _ => Outside(ext.steps, q, lo, hi), o_body));
+    have b_body: (asm_back(full, ext.steps + 7) = p_args) =
+        trans(sym(asm_back_add_r(7, ext.steps, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext.steps), b7), ext.back_eq));
+    outside_concat(ext.steps + 7, 6, full, lo, hi, o_fb,
+        j(sym(b_body), λ q _ => Outside(6, q, lo, hi), outside_sysv_p_args(start, locals, imm, lo, hi, h_lo)))
+}
+
+// Helper: `Outside` across a whole `compile_c0_fn(start, fn_lbl, lo_fn, ...)` for any `[lo, hi)`
+// with `1 <= lo`, `hi <= lo_fn`, and `fn_lbl` outside `[lo, hi)`.
+theorem outside_c0_fn(start: Prog, fn_lbl, lo_fn, locals: Nat, body: FCmd,
+    lo, hi: Nat, h_lo: 1 <= lo, h_hi: hi <= lo_fn, fn_out: (fn_lbl < lo) ∨ (hi <= fn_lbl)):
+    Outside(compile_fcmd_extends(body, At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals)))), lo_fn).steps + 3,
+        compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog, lo, hi) {
+    let p_alloc = At(start, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(body, p_alloc, lo_fn);
+    let r_body = compile_fcmd(p_alloc, lo_fn, body);
+    let full = compile_c0_fn(start, fn_lbl, lo_fn, locals, body).prog;
+    have o_epi: Outside(2, full, lo, hi) = ⟨Inl(h_lo), ⟨Inl(h_lo), trivial⟩⟩;
+    have o_body: Outside(ext.steps, r_body.prog, lo, hi) =
+        outside_of_inside_right(ext.steps, r_body.prog, lo, hi, lo_fn, r_body.next_lbl, h_lo, h_hi, ext.inside);
+    have o_eb: Outside(ext.steps + 2, full, lo, hi) = outside_concat_r(2, ext.steps, full, lo, hi, o_epi, o_body);
+    have b2: (asm_back(full, ext.steps + 2) = p_alloc) = (c0_fn_asm_back(start, fn_lbl, lo_fn, locals, body)).left;
+    outside_concat(ext.steps + 2, 1, full, lo, hi, o_eb,
+        j(sym(b2), λ q _ => Outside(1, q, lo, hi), ⟨fn_out, trivial⟩))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Callee Specs & End-to-End Machine-Code Soundness (`k0_5_parse_returns`)
+//
+// Callee specification for `parse_u64_fn` (Label 10) and `match_tag_fn` (Label 20),
+// weakened in O(1) via `fcmd_step_weaken` and dischargeable from `HStep` via
+// `parse_u64_spec_of_hstep` / `match_tag_spec_of_hstep`!
+
+fn ParseCalleeSpec<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    tgt, d_call: Nat, env: Env(), m_pushed: M, post: Env() → M → Type) → Type {
+    match nat_eqb(tgt, LBL_PARSE_U64()) {
+        True =>
+            (88 <= d_call) ∧
+            Exists<Nat>(λ f_tot =>
+                FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    f_tot, parse_u64_fcmd(), env, m_pushed,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2))),
+        False =>
+            (tgt = LBL_MATCH_TAG()) ∧
+            ((88 <= d_call) ∧
+             Exists<Nat>(λ f_tot =>
+                 FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                     f_tot, match_tag_fcmd(), env, m_pushed,
+                     λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2)))),
+    }
+}
+
+theorem parse_spec_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    tgt, d_call: Nat, env: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    h: ParseCalleeSpec(site, stack, tgt, d_call, env, m, p1)):
+    ParseCalleeSpec(site, stack, tgt, d_call, env, m, p2) {
+    match nat_eqb(tgt, LBL_PARSE_U64()) as λ b =>
+        (match b {
+            True => (88 <= d_call) ∧ Exists<Nat>(λ f_tot =>
+                FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    f_tot, parse_u64_fcmd(), env, m,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p1(env2, m2))),
+            False => (tgt = LBL_MATCH_TAG()) ∧ ((88 <= d_call) ∧ Exists<Nat>(λ f_tot =>
+                FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    f_tot, match_tag_fcmd(), env, m,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p1(env2, m2)))),
+        }) →
+        (match b {
+            True => (88 <= d_call) ∧ Exists<Nat>(λ f_tot =>
+                FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    f_tot, parse_u64_fcmd(), env, m,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p2(env2, m2))),
+            False => (tgt = LBL_MATCH_TAG()) ∧ ((88 <= d_call) ∧ Exists<Nat>(λ f_tot =>
+                FCmdStep(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    f_tot, match_tag_fcmd(), env, m,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p2(env2, m2)))),
+        }) {
+        True => λ hh => ⟨hh.left, Exists(hh.right.witness,
+            fcmd_step_weaken(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                λ _ _ _ _ _ _ _ a => false_elim(a), hh.right.witness, parse_u64_fcmd(), env, m,
+                λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p1(env2, m2),
+                λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p2(env2, m2),
+                λ env2 m2 h2 => ⟨h2.left, imp(env2, m2, h2.right)⟩, hh.right.proof))⟩,
+        False => λ hh => ⟨hh.left, ⟨hh.right.left, Exists(hh.right.right.witness,
+            fcmd_step_weaken(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                λ _ _ _ _ _ _ _ a => false_elim(a), hh.right.right.witness, match_tag_fcmd(), env, m,
+                λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p1(env2, m2),
+                λ env2 m2 => StackAboveEq(stack, d_call - 8, m, m2) ∧ p2(env2, m2),
+                λ env2 m2 h2 => ⟨h2.left, imp(env2, m2, h2.right)⟩, hh.right.right.proof))⟩⟩,
+    }(h)
+}
+
+// High-level `HStep` bridges into `ParseCalleeSpec`: callers prove `HStep` once!
+theorem parse_u64_spec_of_hstep<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d_call: Nat, d_ge88: 88 <= d_call, d_le: d_call <= stack.size,
+    env: Env(), m_pushed: M, fuel: Nat, post: Env() → M → Type,
+    h_body: (henv0: HEnv()) → HArgsMatch(4, env, henv0) →
+        HStep(site, stack, (d_call - 8) - 80, 10, λ _ _ _ _ _ => logic::False,
+            fuel, parse_u64_body(), henv0,
+            h_init_mem(stack, (d_call - 8) - 80, 4, env, m_pushed),
+            HRetPost<M>(site.data, 10, HVar(4),
+                λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1)))):
+    ParseCalleeSpec(site, stack, LBL_PARSE_U64(), d_call, env, m_pushed, post) {
+    let d_sub = (d_call - 8) - 80;
+    have d_ge8: 8 <= d_call = Nat::le_trans(8, 88, d_call, trivial, d_ge88);
+    have sub_ge80: 80 <= d_call - 8 = Nat::le_sub_of_add_le(80, 8, d_call, d_ge88);
+    have eq_i: (d_sub + 80 = d_call - 8) = Nat::sub_add_cancel(80, d_call - 8, sub_ge80);
+    have i_room: (d_call - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d_call, d_ge8)), λ x _ => x <= stack.size, d_le);
+    have room_sub: d_sub + 80 <= stack.size =
+        j(sym(eq_i), λ x _ => x <= stack.size, Nat::le_trans(d_call - 8, (d_call - 8) + 8, stack.size, Nat::le_add_l(d_call - 8, 8), i_room));
+    let ex_step = compile_hfn_body_step(site, stack, d_sub, 10, 4, trivial, far_slots_of_le32(10, trivial), room_sub,
+        λ _ _ _ _ _ => logic::False, λ _ _ _ _ _ _ _ a => false_elim(a),
+        parse_u64_body(), HVar(4), fuel, env, m_pushed,
+        λ rval m2 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(env2, m2),
+        h_body);
+    ⟨d_ge88, Exists(ex_step.witness,
+        fcmd_step_weaken(site, stack, d_sub, λ _ _ _ _ _ => logic::False,
+            λ _ _ _ _ _ _ _ a => false_elim(a), ex_step.witness, parse_u64_fcmd(), env, m_pushed,
+            λ env2 m2 => StackAboveEq(stack, d_sub + 80, m_pushed, m2) ∧
+                ((ev: Env()) → (ev(S0) = env2(S0)) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(ev, m2)),
+            λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2),
+            λ env2 m2 h2 => {
+                have ab_i: StackAboveEq(stack, d_call - 8, m_pushed, m2) = j(eq_i, λ b _ => StackAboveEq(stack, b, m_pushed, m2), h2.left);
+                ⟨ab_i, h2.right(env2, refl, ab_i)⟩
+            }, ex_step.proof))⟩
+}
+
+theorem match_tag_spec_of_hstep<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d_call: Nat, d_ge88: 88 <= d_call, d_le: d_call <= stack.size,
+    env: Env(), m_pushed: M, fuel: Nat, post: Env() → M → Type,
+    h_body: (henv0: HEnv()) → HArgsMatch(3, env, henv0) →
+        HStep(site, stack, (d_call - 8) - 80, 10, λ _ _ _ _ _ => logic::False,
+            fuel, match_tag_body(), henv0,
+            h_init_mem(stack, (d_call - 8) - 80, 3, env, m_pushed),
+            HRetPost<M>(site.data, 10, HVar(9),
+                λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1)))):
+    ParseCalleeSpec(site, stack, LBL_MATCH_TAG(), d_call, env, m_pushed, post) {
+    let d_sub = (d_call - 8) - 80;
+    have d_ge8: 8 <= d_call = Nat::le_trans(8, 88, d_call, trivial, d_ge88);
+    have sub_ge80: 80 <= d_call - 8 = Nat::le_sub_of_add_le(80, 8, d_call, d_ge88);
+    have eq_i: (d_sub + 80 = d_call - 8) = Nat::sub_add_cancel(80, d_call - 8, sub_ge80);
+    have i_room: (d_call - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d_call, d_ge8)), λ x _ => x <= stack.size, d_le);
+    have room_sub: d_sub + 80 <= stack.size =
+        j(sym(eq_i), λ x _ => x <= stack.size, Nat::le_trans(d_call - 8, (d_call - 8) + 8, stack.size, Nat::le_add_l(d_call - 8, 8), i_room));
+    let ex_step = compile_hfn_body_step(site, stack, d_sub, 10, 3, trivial, far_slots_of_le32(10, trivial), room_sub,
+        λ _ _ _ _ _ => logic::False, λ _ _ _ _ _ _ _ a => false_elim(a),
+        match_tag_body(), HVar(9), fuel, env, m_pushed,
+        λ rval m2 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(env2, m2),
+        h_body);
+    ⟨refl, ⟨d_ge88, Exists(ex_step.witness,
+        fcmd_step_weaken(site, stack, d_sub, λ _ _ _ _ _ => logic::False,
+            λ _ _ _ _ _ _ _ a => false_elim(a), ex_step.witness, match_tag_fcmd(), env, m_pushed,
+            λ env2 m2 => StackAboveEq(stack, d_sub + 80, m_pushed, m2) ∧
+                ((ev: Env()) → (ev(S0) = env2(S0)) → StackAboveEq(stack, d_call - 8, m_pushed, m2) → post(ev, m2)),
+            λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2),
+            λ env2 m2 h2 => {
+                have ab_i: StackAboveEq(stack, d_call - 8, m_pushed, m2) = j(eq_i, λ b _ => StackAboveEq(stack, b, m_pushed, m2), h2.left);
+                ⟨ab_i, h2.right(env2, refl, ab_i)⟩
+            }, ex_step.proof))⟩⟩
+}
+
+// Symbolic `C0Callee` for `match_tag_fn` (Label 20) — zero `Prog` unfolding in K0!
+theorem match_tag_is_callee<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64)):
+    C0Callee<M>(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, LBL_MATCH_TAG(),
+        ParseCalleeSpec(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, LBL_MATCH_TAG())) {
+    let site = Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin);
+    let r0 = parse_u64_compiled();
+    let r1 = match_tag_compiled();
+    let full = k0_5_parse_prog();
+    let imm_sysv: BitVec(64) = BitVec::ofNat(240);
+    let p_args = sysv_p_args_at_imm(r1.prog, 0, 26, imm_sysv);
+    let ext_sysv = compile_fcmd_extends(k0_5_parse_fcmd(), p_args, r1.next_lbl);
+    let k_mt = (ext_sysv.steps + 7) + 6;
+    have at_mt: (asm_back(full, k_mt) = r1.prog) =
+        sysv_fn_asm_back(r1.prog, 0, r1.next_lbl, 26, k0_5_parse_fcmd(), S0);
+    let ext0 = compile_fcmd_extends(parse_u64_fcmd(), At(Start, LBL_PARSE_U64(), Block(sysv_alloc_block_imm(BitVec::ofNat(80)))), 100);
+    let p_alloc1 = At(r0.prog, LBL_MATCH_TAG(), Block(sysv_alloc_block_imm(BitVec::ofNat(80))));
+    let ext1 = compile_fcmd_extends(match_tag_fcmd(), p_alloc1, r0.next_lbl);
+    have lo1_ge100: 100 <= r0.next_lbl = ext0.mono;
+    have lo1_pos: 1 <= r0.next_lbl = Nat::le_trans(1, 100, r0.next_lbl, trivial, lo1_ge100);
+    have o_sysv_1: Outside(k_mt, full, r0.next_lbl, r1.next_lbl) =
+        outside_sysv_fn(r1.prog, r1.next_lbl, 26, k0_5_parse_fcmd(), S0, r0.next_lbl, r1.next_lbl, lo1_pos, Nat::le_refl(r1.next_lbl));
+    have o_epi1: Outside(2, r1.prog, r0.next_lbl, r1.next_lbl) = ⟨Inl(lo1_pos), ⟨Inl(lo1_pos), trivial⟩⟩;
+    have out_body: Outside(k_mt + 2, full, r0.next_lbl, r1.next_lbl) =
+        outside_concat(k_mt, 2, full, r0.next_lbl, r1.next_lbl, o_sysv_1,
+            j(sym(at_mt), λ q _ => Outside(2, q, r0.next_lbl, r1.next_lbl), o_epi1));
+    // Prove `asm_labels(full)(20) = prog_len(r0.prog)` symbolically via `asm_labels_of_outside`!
+    have mt_lt_r0: 21 <= r0.next_lbl = Nat::le_trans(21, 100, r0.next_lbl, trivial, lo1_ge100);
+    have mt_lt_r1: 21 <= r1.next_lbl = Nat::le_trans(21, r0.next_lbl, r1.next_lbl, mt_lt_r0, ext1.mono);
+    have o_sysv_lbl: Outside(k_mt, full, 20, 21) =
+        outside_sysv_fn(r1.prog, r1.next_lbl, 26, k0_5_parse_fcmd(), S0, 20, 21, trivial, mt_lt_r1);
+    have o_mt_body: Outside(ext1.steps + 2, r1.prog, 20, 21) =
+        outside_concat_r(2, ext1.steps, r1.prog, 20, 21, ⟨Inl(trivial), ⟨Inl(trivial), trivial⟩⟩,
+            outside_of_inside_right(ext1.steps, compile_fcmd(p_alloc1, r0.next_lbl, match_tag_fcmd()).prog, 20, 21, r0.next_lbl, r1.next_lbl, trivial, mt_lt_r0, ext1.inside));
+    have out_lbl: Outside(k_mt + (ext1.steps + 2), full, 20, 21) =
+        outside_concat(k_mt, ext1.steps + 2, full, 20, 21, o_sysv_lbl,
+            j(sym(at_mt), λ q _ => Outside(ext1.steps + 2, q, 20, 21), o_mt_body));
+    have back_lbl: (asm_back(full, k_mt + (ext1.steps + 2)) = p_alloc1) =
+        trans(sym(asm_back_add(k_mt, ext1.steps + 2, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext1.steps + 2), at_mt),
+                (c0_fn_asm_back(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd())).left));
+    have lbl_eq: (asm_labels(full)(LBL_MATCH_TAG()) = prog_len(r0.prog)) =
+        asm_labels_of_outside(full, r0.prog, k_mt + (ext1.steps + 2), LBL_MATCH_TAG(), 20, 21,
+            Block(sysv_alloc_block_imm(BitVec::ofNat(80))), trivial, trivial, back_lbl, out_lbl);
+    have eb_le: prog_len(r0.prog) <= prog_len(full) =
+        prog_len_le_of_back(full, r0.prog, k_mt + (ext1.steps + 3),
+            trans(sym(asm_back_add(k_mt, ext1.steps + 3, full)),
+                trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext1.steps + 3), at_mt),
+                    (c0_fn_asm_back(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd())).right)));
+    have entry_bound: prog_len(r0.prog) < Nat::pow(2, 31) =
+        Nat::le_trans(prog_len(r0.prog) + 1, prog_len(full) + 1, Nat::pow(2, 31),
+            Nat::add_le_mono_r(1, prog_len(r0.prog), prog_len(full), eb_le), k0_5_parse_prog_bound());
+    compile_c0_fn_callee(site, stack, k0_5_parse_fits(), k0_5_parse_prog_bound(),
+        r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, k_mt,
+        match_tag_fcmd(), lo1_pos, far_slots_of_le32(10, trivial),
+        at_mt, out_body, lbl_eq, entry_bound,
+        λ _ _ _ _ _ => logic::False,
+        no_callees(site, stack, k0_5_parse_prog_bound()),
+        ParseCalleeSpec(site, stack, LBL_MATCH_TAG()),
+        λ d_call env m_pushed post d_ge8 d_le h_sp => {
+            have i_room: (d_call - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d_call, d_ge8)), λ x _ => x <= stack.size, d_le);
+            Exists(h_sp.right.right.witness, ⟨Nat::le_sub_of_add_le(80, 8, d_call, h_sp.right.left),
+                fcmd_step_weaken(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    λ _ _ _ _ _ _ _ a => false_elim(a), h_sp.right.right.witness, match_tag_fcmd(), env, m_pushed,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2),
+                    λ env2 m2 => (read_word(site.data, m2, stack.at(d_call - 8)) = read_word(site.data, m_pushed, stack.at(d_call - 8))) ∧ post(env2, m2),
+                    λ env2 m2 h2 => ⟨h2.left(d_call - 8, Nat::le_refl(d_call - 8), i_room), h2.right⟩,
+                    h_sp.right.right.proof)⟩)
+        })
+}
+
+// Symbolic `C0Callee` for `parse_u64_fn` (Label 10) — zero `Prog` unfolding in K0!
+theorem parse_u64_is_callee<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64)):
+    C0Callee<M>(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, LBL_PARSE_U64(),
+        ParseCalleeSpec(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, LBL_PARSE_U64())) {
+    let site = Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin);
+    let r0 = parse_u64_compiled();
+    let r1 = match_tag_compiled();
+    let full = k0_5_parse_prog();
+    let imm_sysv: BitVec(64) = BitVec::ofNat(240);
+    let p_args = sysv_p_args_at_imm(r1.prog, 0, 26, imm_sysv);
+    let ext_sysv = compile_fcmd_extends(k0_5_parse_fcmd(), p_args, r1.next_lbl);
+    let k_mt = (ext_sysv.steps + 7) + 6;
+    let p_alloc0 = At(Start, LBL_PARSE_U64(), Block(sysv_alloc_block_imm(BitVec::ofNat(80))));
+    let ext0 = compile_fcmd_extends(parse_u64_fcmd(), p_alloc0, 100);
+    let p_alloc1 = At(r0.prog, LBL_MATCH_TAG(), Block(sysv_alloc_block_imm(BitVec::ofNat(80))));
+    let ext1 = compile_fcmd_extends(match_tag_fcmd(), p_alloc1, r0.next_lbl);
+    let k_u64 = k_mt + (ext1.steps + 3);
+    have at_mt: (asm_back(full, k_mt) = r1.prog) =
+        sysv_fn_asm_back(r1.prog, 0, r1.next_lbl, 26, k0_5_parse_fcmd(), S0);
+    have at_u64: (asm_back(full, k_u64) = r0.prog) =
+        trans(sym(asm_back_add(k_mt, ext1.steps + 3, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext1.steps + 3), at_mt),
+                (c0_fn_asm_back(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd())).right));
+    have o_sysv_0: Outside(k_mt, full, 100, r0.next_lbl) =
+        outside_sysv_fn(r1.prog, r1.next_lbl, 26, k0_5_parse_fcmd(), S0, 100, r0.next_lbl, trivial, ext1.mono);
+    have o_mt_0: Outside(ext1.steps + 3, r1.prog, 100, r0.next_lbl) =
+        outside_c0_fn(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd(),
+            100, r0.next_lbl, trivial, Nat::le_refl(r0.next_lbl), Inl(trivial));
+    have o_k0: Outside(k_u64, full, 100, r0.next_lbl) =
+        outside_concat(k_mt, ext1.steps + 3, full, 100, r0.next_lbl, o_sysv_0,
+            j(sym(at_mt), λ q _ => Outside(ext1.steps + 3, q, 100, r0.next_lbl), o_mt_0));
+    have out_body: Outside(k_u64 + 2, full, 100, r0.next_lbl) =
+        outside_concat(k_u64, 2, full, 100, r0.next_lbl, o_k0,
+            j(sym(at_u64), λ q _ => Outside(2, q, 100, r0.next_lbl), ⟨Inl(trivial), ⟨Inl(trivial), trivial⟩⟩));
+    // Prove `asm_labels(full)(10) = 0` symbolically via `asm_labels_of_outside`!
+    have u64_lt_r0: 11 <= r0.next_lbl = Nat::le_trans(11, 100, r0.next_lbl, trivial, ext0.mono);
+    have u64_lt_r1: 11 <= r1.next_lbl = Nat::le_trans(11, r0.next_lbl, r1.next_lbl, u64_lt_r0, ext1.mono);
+    have o_sysv_lbl: Outside(k_mt, full, 10, 11) =
+        outside_sysv_fn(r1.prog, r1.next_lbl, 26, k0_5_parse_fcmd(), S0, 10, 11, trivial, u64_lt_r1);
+    have o_mt_lbl: Outside(ext1.steps + 3, r1.prog, 10, 11) =
+        outside_c0_fn(r0.prog, LBL_MATCH_TAG(), r0.next_lbl, 10, match_tag_fcmd(),
+            10, 11, trivial, u64_lt_r0, Inr(trivial));
+    have o_u64_body: Outside(ext0.steps + 2, r0.prog, 10, 11) =
+        outside_concat_r(2, ext0.steps, r0.prog, 10, 11, ⟨Inl(trivial), ⟨Inl(trivial), trivial⟩⟩,
+            outside_of_inside_right(ext0.steps, compile_fcmd(p_alloc0, 100, parse_u64_fcmd()).prog, 10, 11, 100, r0.next_lbl, trivial, trivial, ext0.inside));
+    have o_k0_lbl: Outside(k_u64, full, 10, 11) =
+        outside_concat(k_mt, ext1.steps + 3, full, 10, 11, o_sysv_lbl,
+            j(sym(at_mt), λ q _ => Outside(ext1.steps + 3, q, 10, 11), o_mt_lbl));
+    have out_lbl: Outside(k_u64 + (ext0.steps + 2), full, 10, 11) =
+        outside_concat(k_u64, ext0.steps + 2, full, 10, 11, o_k0_lbl,
+            j(sym(at_u64), λ q _ => Outside(ext0.steps + 2, q, 10, 11), o_u64_body));
+    have back_lbl: (asm_back(full, k_u64 + (ext0.steps + 2)) = p_alloc0) =
+        trans(sym(asm_back_add(k_u64, ext0.steps + 2, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext0.steps + 2), at_u64),
+                (c0_fn_asm_back(Start, LBL_PARSE_U64(), 100, 10, parse_u64_fcmd())).left));
+    have lbl_eq: (asm_labels(full)(LBL_PARSE_U64()) = prog_len(Start)) =
+        asm_labels_of_outside(full, Start, k_u64 + (ext0.steps + 2), LBL_PARSE_U64(), 10, 11,
+            Block(sysv_alloc_block_imm(BitVec::ofNat(80))), trivial, trivial, back_lbl, out_lbl);
+    compile_c0_fn_callee(site, stack, k0_5_parse_fits(), k0_5_parse_prog_bound(),
+        Start, LBL_PARSE_U64(), 100, 10, k_u64,
+        parse_u64_fcmd(), trivial, far_slots_of_le32(10, trivial),
+        at_u64, out_body, lbl_eq,
+        Nat::le_trans(1, Nat::pow(2, 10), Nat::pow(2, 31), trivial, Nat::pow_le_pow_add(2, 10, trivial, 21)),
+        λ _ _ _ _ _ => logic::False,
+        no_callees(site, stack, k0_5_parse_prog_bound()),
+        ParseCalleeSpec(site, stack, LBL_PARSE_U64()),
+        λ d_call env m_pushed post d_ge8 d_le h_sp => {
+            have i_room: (d_call - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d_call, d_ge8)), λ x _ => x <= stack.size, d_le);
+            Exists(h_sp.right.witness, ⟨Nat::le_sub_of_add_le(80, 8, d_call, h_sp.left),
+                fcmd_step_weaken(site, stack, (d_call - 8) - 80, λ _ _ _ _ _ => logic::False,
+                    λ _ _ _ _ _ _ _ a => false_elim(a), h_sp.right.witness, parse_u64_fcmd(), env, m_pushed,
+                    λ env2 m2 => StackAboveEq(stack, d_call - 8, m_pushed, m2) ∧ post(env2, m2),
+                    λ env2 m2 => (read_word(site.data, m2, stack.at(d_call - 8)) = read_word(site.data, m_pushed, stack.at(d_call - 8))) ∧ post(env2, m2),
+                    λ env2 m2 h2 => ⟨h2.left(d_call - 8, Nat::le_refl(d_call - 8), i_room), h2.right⟩,
+                    h_sp.right.proof)⟩)
+        })
+}
+
+theorem parse_callees<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64)):
+    (target: Nat) → C0Callee<M>(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, target,
+        ParseCalleeSpec(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack, target)) {
+    let site = Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin);
+    let bound = k0_5_parse_prog_bound();
+    λ target => match nat_eqb(target, LBL_PARSE_U64()) as λ b => (nat_eqb(target, LBL_PARSE_U64()) = b) →
+        C0Callee<M>(site, stack, target, ParseCalleeSpec(site, stack, target)) {
+        True => λ h_eq =>
+            j(sym(nat_eq_of_eqb_true(target, LBL_PARSE_U64(), h_eq)),
+              λ tt _ => C0Callee<M>(site, stack, tt, ParseCalleeSpec(site, stack, tt)),
+              parse_u64_is_callee(fetch, data, stack, origin)),
+        False => λ h_ne_u64 => match nat_eqb(target, LBL_MATCH_TAG()) as λ b => (nat_eqb(target, LBL_MATCH_TAG()) = b) →
+            C0Callee<M>(site, stack, target, ParseCalleeSpec(site, stack, target)) {
+            True => λ h_eq =>
+                j(sym(nat_eq_of_eqb_true(target, LBL_MATCH_TAG(), h_eq)),
+                  λ tt _ => C0Callee<M>(site, stack, tt, ParseCalleeSpec(site, stack, tt)),
+                  match_tag_is_callee(fetch, data, stack, origin)),
+            False => λ h_ne_mt => C0Callee(
+                entry := asm_labels(site.program)(target),
+                label_eq := refl,
+                entry_bound := Nat::le_trans(asm_labels(site.program)(target) + 1, prog_len(site.program) + 1, Nat::pow(2, 31),
+                    Nat::add_le_mono_r(1, asm_labels(site.program)(target), prog_len(site.program), asm_labels_le_prog_len(site.program, target)), bound),
+                runs := λ _ d_c env m p _ _ h_sp => {
+                    let h_sp_f: (target = LBL_MATCH_TAG()) ∧ ((88 <= d_c) ∧ Exists<Nat>(λ f_tot =>
+                        FCmdStep(site, stack, (d_c - 8) - 80, λ _ _ _ _ _ => logic::False,
+                            f_tot, match_tag_fcmd(), env, m,
+                            λ env2 m2 => StackAboveEq(stack, d_c - 8, m, m2) ∧ p(env2, m2)))) =
+                        j(h_ne_u64, λ bb _ => match bb {
+                            True => (88 <= d_c) ∧ Exists<Nat>(λ f_tot =>
+                                FCmdStep(site, stack, (d_c - 8) - 80, λ _ _ _ _ _ => logic::False,
+                                    f_tot, parse_u64_fcmd(), env, m,
+                                    λ env2 m2 => StackAboveEq(stack, d_c - 8, m, m2) ∧ p(env2, m2))),
+                            False => (target = LBL_MATCH_TAG()) ∧ ((88 <= d_c) ∧ Exists<Nat>(λ f_tot =>
+                                FCmdStep(site, stack, (d_c - 8) - 80, λ _ _ _ _ _ => logic::False,
+                                    f_tot, match_tag_fcmd(), env, m,
+                                    λ env2 m2 => StackAboveEq(stack, d_c - 8, m, m2) ∧ p(env2, m2)))),
+                        }, h_sp);
+                    false_elim(
+                        j(trans(sym(h_ne_mt), cong_fn<Nat, Bool>(λ x => nat_eqb(x, LBL_MATCH_TAG()), h_sp_f.left)),
+                          λ bb _ => match bb as λ _ => Type { True => logic::False, False => 0 = 0 }, refl))
+                }),
+        }(refl),
+    }(refl)
+}
+
+// End-to-end strictly K0-verified System V AMD64 machine-code soundness theorem
+// for `k0_5_parse_text` (`k0_5_parse_prog()`, `k0_5_parse_entry()`, `k0_5_parse_bytes()`):
+theorem k0_5_parse_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
+    stack: Stack<M>(fetch, data), origin: BitVec(64),
+    fuel: Nat, post: BitVec(64) → M → Type):
+    Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin).Returns(
+        stack, k0_5_parse_entry(),
+        HSysVPre(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin),
+            stack, 26, 4, k0_5_parse_body(), HVar(5),
+            ParseCalleeSpec(Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin), stack), fuel, post),
+        HSysVPost(post)) {
+    let site = Site<M>(fetch, data, k0_5_parse_prog(), Nil, origin);
+    compile_hsysv_returns(fetch, data, stack, origin,
+        match_tag_compiled().prog, 0, match_tag_compiled().next_lbl, 26, 4, k0_5_parse_body(), HVar(5),
+        match_tag_fits(), k0_5_parse_lo_pos(), k0_5_parse_prog_bound(), trivial, far_slots_of_le32(30, trivial),
+        ParseCalleeSpec(site, stack),
+        λ tgt d_c env m p1 p2 imp h => parse_spec_weaken(site, stack, tgt, d_c, env, m, p1, p2, imp, h),
+        parse_callees(fetch, data, stack, origin),
+        fuel, post)
+}
