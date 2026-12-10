@@ -1255,7 +1255,7 @@ record CoreSpecLctxLookup<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.dat
     k: (env_r: Env()) → (m_r: M) →
         (out: K05CoreStepOut<M>(site, stack, L, env, lctx, m, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m_r)) →
         StackAboveEq(stack, d_call - 8, m, m_r) →
-        (out.vb1 <= sn.vb + sl_vb_delta(sn.s_fuel, out.s_fuel1, idx + 1)) →
+        ((idx < lctx.len() → out.vb1 <= sn.vb + sl_vb_delta(sn.s_fuel, out.s_fuel1, idx + 1)) ∧ (lctx.len() <= idx → out.vb1 = sn.vb)) →
         (out.fuel1 = sn.fuel) → (out.depth1 = sn.depth) →
         (out.err1 = 0 →
             ((idx < lctx.len() →
@@ -4890,7 +4890,7 @@ fn LctxLookupBodyPost<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05CoreLayout<M>(site, stack), env: List<Option<K0Decl>>, lctx: List<K0Expr>,
     m0: M, sn: CoreSnap, idx: Nat, h_end: HEnv(), m_end: M) → Type {
     Exists<K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m_end)>(λ out =>
-        (out.vb1 <= sn.vb + sl_vb_delta(sn.s_fuel, out.s_fuel1, idx + 1)) ∧
+        ((idx < lctx.len() → out.vb1 <= sn.vb + sl_vb_delta(sn.s_fuel, out.s_fuel1, idx + 1)) ∧ (lctx.len() <= idx → out.vb1 = sn.vb)) ∧
         ((out.fuel1 = sn.fuel) ∧
          ((out.depth1 = sn.depth) ∧
           (out.err1 = 0 →
@@ -4994,7 +4994,7 @@ theorem hstep_lctx_lookup_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                                     ⟨trivial, Exists(BitVec::ofNat(idx), Exists(BitVec::ofNat(1), ⟨⟨trivial, ⟨trivial, sym(h1)⟩⟩, ⟨⟨trivial, refl⟩, refl⟩⟩))⟩),
                                 λ m4 out4 rid hvb4 hfu4 hdp4 hrid_lt hdec4 =>
                                     Exists(core_step_out_push_stack(L, sn, hp13, out4),
-                                        ⟨hvb4, ⟨hfu4, ⟨hdp4, λ he0 =>
+                                        ⟨⟨λ _ => hvb4, λ hge => false_elim(Nat::lt_irrefl(idx, Nat::le_trans(idx + 1, lctx.len(), idx, hlt, hge)))⟩, ⟨hfu4, ⟨hdp4, λ he0 =>
                                             ⟨λ _ => Exists(rid, Exists(ty, ⟨refl, ⟨hrid_lt, ⟨ex_l.proof.proof.right.right.left, hdec4(he0)⟩⟩⟩)),
                                              λ hge => false_elim(Nat::lt_irrefl(idx, Nat::le_trans(idx + 1, lctx.len(), idx, hlt, hge)))⟩⟩⟩⟩),
                                 henv := h_3)
@@ -5017,7 +5017,7 @@ theorem hstep_lctx_lookup_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                     hw_set_p(rc, trivial, hev_m1, λ m2 hp2 => {
                         have hp12 = heap_pres_trans(site, stack, StackDisj(stack), m, m1, m2, hp1, hp2);
                         Exists(core_step_out_push_stack(L, sn, hp12, core_step_out_refl(L, core_state_of_stack_pres(L, st, hp12))),
-                            ⟨Nat::le_add_l(sn.vb, sl_vb_delta(sn.s_fuel, sn.s_fuel, idx + 1)),
+                            ⟨⟨λ hlt => false_elim(Nat::lt_irrefl(idx, Nat::le_trans(idx + 1, lctx.len(), idx, hlt, hge))), λ _ => refl⟩,
                              ⟨refl, ⟨refl, λ _ =>
                                  ⟨λ hlt => false_elim(Nat::lt_irrefl(idx, Nat::le_trans(idx + 1, lctx.len(), idx, hlt, hge))),
                                   λ _ => refl⟩⟩⟩⟩)
