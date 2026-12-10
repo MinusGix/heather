@@ -1,0 +1,72 @@
+---
+title: Replay x86-hol's hardware observations against the x86-64 model
+status: open
+labels: [native,x86,testing]
+area: heather-in-heather
+milestone: [hih-program-logic]
+created: 2026-12-10
+updated: 2026-12-10
+---
+
+Heather's x86-64 model is checked against hardware by runs recorded in test
+comments ("neither run is repeated by the suite",
+`lib/_tests/std/arch/x86_64/x86_64_narrow_forms_tests.hthr`). Sequent's
+[x86-hol](https://github.com/SequentAI/x86-hol) commits 5,143 observations of
+real x86-64 hardware (bytes, input state, reached state or fault) and
+regenerates them in its CI. `docs/surveys/sequent-hol-isa-survey.md` §5
+replayed them through `decode_instruction` and `execute_register` by
+evaluation: 422 decode as register instructions, 198 more as step forms, and
+all 412 that could be executed agree on every register and every flag
+Heather defines. This issue makes that a checked, repeatable part of the
+suite.
+
+## Scope
+
+- A generator (a `scripts/` tool; the case format is in the survey's
+  Appendix A) that reads x86-hol's `tests/x86ExecCases*Script.sml` at a
+  pinned commit and writes a test module under
+  `lib/_tests/std/arch/x86_64/`: for each observation the model decodes, a
+  closed theorem that the decoded length, the registers and the defined
+  flags after `execute_register` are the observed ones, proved by `refl`.
+  A `--check` mode regenerates and compares, as `scripts/linked --check`
+  does.
+- The generated module carries a header naming the source commit and
+  Sequent's BSD-3-Clause notice, and the licence text enters the tree with
+  it (survey §6). The repository has no third-party notices file today;
+  this is the change that adds one.
+- Fault cases: `Divide` observations against `div_faults` (the probe
+  checked the ten `DIV` cases by hand), then `Load`/`Store`/`Fetch` once
+  the memory forms are in.
+- The 198 memory, stack and control forms: a concrete memory behind
+  `ByteReadAccess`/`FetchAccess` built from the case's data and stack
+  windows, so `decode_step_form` cases are executed and their windows
+  compared.
+- A coverage report by mnemonic (decoded and compared, decoded only, not
+  modelled), so a new instruction form shows up as cases moving columns.
+
+## What the probe already found
+
+- No disagreement on any compared register or flag.
+- 378 of 2,187 observed-defined flag bits are ones the model leaves
+  undefined (shifts by a count, `ROL`, `POPCNT`, `TZCNT`/`LZCNT`,
+  `MUL`/`IMUL`). Sound, and a measure of what `lift-obj` cannot prove about
+  foreign code that reads those flags. Whether to tighten them is a
+  separate decision (survey §8).
+- `DIV r64` cannot be replayed: `div_quotient` is `Nat::ldiv` on a 128-bit
+  dividend, which does not evaluate ([[nat-wide-evaluation]]).
+
+## Done when
+
+The generated module checks in the `--pr` lane when its inputs change, a
+deliberately wrong expected value is refused, and the hardware-evidence
+paragraph of `docs/how-heather-earns-trust.md` §3 cites the corpus and its
+commit in place of an unrepeatable run.
+
+## What it assumes from elsewhere
+
+- **[[x86-64-machine-model]]** owns the model the cases run against; a
+  disagreement is filed there.
+- **[[nat-wide-evaluation]]** blocks the `DIV` cases.
+- **[[float-conformance-vectors]]** is the same idea for the float
+  specification; x86-hol's SSE floating-point cases are vectors for it once
+  the model has SSE.

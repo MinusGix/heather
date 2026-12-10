@@ -40,6 +40,23 @@ dffbc08b32b9f0d76b08826b1d3d507368fe0eac5dfbc0a2d336ae61b59a2c74  k-x86-64-seman
 17561838476eaf4d2d7dfa70b55df73fc557a9ae8e5bcd37ce81947736e27873  x86isa-books-acl2-2017.pdf
 ```
 
+### Added later: Sequent's HOL4 models (2026-12-10)
+
+Not part of the 2026-08-25 cache; clone at the pinned commits when needed.
+
+| Local path | Upstream/version | Role | Licence boundary |
+|---|---|---|---|
+| `models/x86-hol/` | [SequentAI/x86-hol](https://github.com/SequentAI/x86-hol), `4f90811e3f499e3300e3a76cf18cd26dcb3194c7` | Executable HOL4 model of 64-bit user-mode x86-64 (integer through BMI2/ADX, SSE–SSE4.2, AVX, AVX2, FMA3, F16C) with a committed corpus of hardware observations, an XED encoding-space sweep and a per-mnemonic undefined-flags audit. A proof-oriented cross-check, and a source of regenerable conformance vectors. | BSD-3-Clause, Sequent Inc. Read and compare freely; a copied or translated file, the observation corpus included, keeps Sequent's notice. |
+| `models/arm64-hol/` | [SequentAI/arm64-hol](https://github.com/SequentAI/arm64-hol), `cf4f74c7ef1a347f32ad2121a8e584cde14bb511` | The same for A64 at EL0, with a simulation proof against Arm's ASL-derived Armv9.4-A specification (`asl-equiv/`). Relevant only if an A64 model is started. | BSD-3-Clause, Sequent; `asl-equiv/model/` is BSD-3-Clause-Clear (Arm), `asl-equiv/lib/` is Lem's and Sail's. |
+
+Both are two weeks old at these commits and change daily, so a use of them
+names its commit. `docs/surveys/sequent-hol-isa-survey.md` has what they
+contain, how they compare with Heather's model, the licence review §2 below
+asks for, and a probe replaying x86-hol's observations against Heather's
+decoder and executor. In the authority order of §2 they sit with ACL2
+X86ISA and K (item 3), and their observation corpus is native differential
+evidence (item 6).
+
 ### AMD manual links
 
 AMD moved the combined manual from the revision 4.09 URL found by its search
