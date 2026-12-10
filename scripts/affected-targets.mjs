@@ -35,7 +35,7 @@ export const GLOBAL = /^(Cargo\.toml|Cargo\.lock|\.cargo\/|rust-toolchain|script
 // No test binary reads these (scripts/test's own checks run on every lane).
 // A file some `.d` names is never one of these, whatever its path.
 // (vendor/sequent-isa/ is generated ISA models that only scripts/hol-import checks.)
-export const NO_TEST = /^(docs\/(?!showcase\/)|issues\/|perf\/|book\/|book\.toml$|editors\/|scripts\/|vendor\/sequent-isa\/|\.claude\/|\.gitignore$|\.gitattributes$)|\.md$/;
+export const NO_TEST = /^(docs\/(?!showcase\/)|issues\/|perf\/|book\/|book\.toml$|editors\/|scripts\/|vendor\/sequent-isa\/|\.claude\/|\.gitignore$|\.gitattributes$|LICENSE-(MIT|APACHE)$)|\.md$/;
 // Read at run time by tests (lib/ also at compile time, through include_str!).
 export const RUNTIME_DATA = /^(lib\/|examples\/|docs\/showcase\/|tree-sitter-heather\/|crates\/linked\/generated\/)/;
 // Sub-trees of RUNTIME_DATA whose readers name them explicitly in their own

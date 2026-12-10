@@ -639,6 +639,9 @@ Minus's answers to the two decisions the spike left:
   `issues/isa-model-platform-assumption.md` owns that; it reverses the
   direction §4.3 proposed, where Heather's rules stayed the authority.
 
+The top-level `LICENSE-MIT` and `LICENSE-APACHE` that §6 and §9 found
+missing were added the same day.
+
 On trusting the translation: since the Heather text is what gets assumed,
 the useful evidence is evidence about the Heather text. Replaying hardware
 observations tests it against silicon directly, and HOL `EVAL` vectors test

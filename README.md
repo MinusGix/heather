@@ -296,3 +296,8 @@ The first check of a file checks the library modules it imports, which takes a f
 - `crates/`: `kernel` (`Ψ`), `core-kernel` (`K0` Rust + `lean/` Lean 4 twin & metatheory), `elab`, `syntax`, `cli` (`heather`), `linked` (compiled Heather linked into Rust), `lsp`, `cache`.
 - `examples/`: checked examples (`owned-native/`, `readme/`, `sort/`, `x86-native/`, `binary-search/`, `utf8/`).
 - `issues/`: repo-local issue tracker (`scripts/issue`).
+- `vendor/`: third-party material under its own licences (`THIRD-PARTY-NOTICES.md`).
+
+## Licence
+
+Heather is licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option. The directories under `vendor/` are other people's work, or translations of it, and keep their own licences; [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists them.

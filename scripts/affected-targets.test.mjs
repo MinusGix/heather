@@ -73,6 +73,7 @@ test("files no .d names fall back by where they are", () => {
   // Nothing reads these.
   assert.equal(pick(["docs/a.md", "issues/b.md", "crates/kernel/DESIGN.md", "scripts/perf"]), "");
   assert.equal(pick(["vendor/sequent-isa/x86isa.hthr", "vendor/sequent-isa/dump/x86.sexp.xz", ".gitattributes"]), "");
+  assert.equal(pick(["LICENSE-MIT", "LICENSE-APACHE"]), "");
   assert.equal(pick(["docs/showcase/a.hthr"]), "gate");
 });
 

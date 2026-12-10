@@ -1,8 +1,8 @@
 # Third-party material in this repository
 
-Heather is MIT OR Apache-2.0 (`Cargo.toml`). The directories below hold
-other people's work, or translations of it, under their own licences. Each
-keeps its licence text beside it.
+Heather is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`). The
+directories below hold other people's work, or translations of it, under
+their own licences. Each keeps its licence text beside it.
 
 | Directory | What | Licence | In a distributed `heather` binary? |
 |---|---|---|---|
