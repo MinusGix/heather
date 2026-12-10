@@ -680,21 +680,12 @@ fn share_spelled(rec: &mut HashMap<(usize, u32), Option<Spelled>>) {
     }
 }
 
-/// Record `spelled` at `key`, or mark the key ambiguous (`None`) when the
-/// node was already viewed at a different former.
-fn keep_spelled(rec: &RefCell<HashMap<(usize, u32), Option<Spelled>>>, key: (usize, u32), spelled: Spelled) {
-    let mut rec = rec.borrow_mut();
-    match rec.get_mut(&key) {
-        None => {
-            rec.insert(key, Some(spelled));
-        }
-        Some(slot) => {
-            if slot.as_ref() != Some(&spelled) {
-                *slot = None;
-            }
-        }
-    }
-}
+/// One spelling record slot: `None` means the node was viewed at two
+/// incompatible formers (must be unshared); `Some((s, gid))` keeps the
+/// recorded former and the `Γ` identity it was recorded under so same-`Γ`
+/// convertible views can be unified without splitting.
+type SpellSlot = Option<(Spelled, usize)>;
+type SpellRecord = HashMap<(usize, u32), SpellSlot>;
 
 /// **The quote boundary** (`docs/elaborator/intro-by-type-design.md` §2.3): `t : ty @ level` in `gamma` with every checked spelling
 /// translated to its component form, so it can be the payload of a `box`.
@@ -768,25 +759,34 @@ fn spell_checked(
     const PASSES: usize = 16;
     let base = gamma.entries.len() as u32;
     let mut t = t;
-    for _ in 0..PASSES {
+    let cache = Rc::new(GlobalCache::for_psi(psi));
+    for pass in 0..PASSES {
         if !crate::subst::has_checked_spelling(&t, all) {
             return Ok(t);
         }
-        let tc = Tc::with_mode(fuel, TcMode::Spell { all, record: RefCell::new(HashMap::new()) });
-        let env = Env {
-            psi: psi.clone(),
-            cache: Rc::new(GlobalCache::for_psi(psi)),
-            gamma: gamma.clone(),
-            layer,
-            univs,
-            under_box: false,
-            #[cfg(feature = "value-metrics")]
-            value_metrics: None,
+        let clean = (!all).then(|| crate::subst::SpellingClean::for_tm(&t));
+        let mut spelled = if clean.as_ref().is_some_and(|c| c.is_clean_tm(&t)) {
+            HashMap::new()
+        } else {
+            let tc = Tc::with_mode(
+                fuel,
+                TcMode::Spell { all, clean, record: RefCell::new(HashMap::new()) },
+            );
+            let env = Env {
+                psi: psi.clone(),
+                cache: Rc::clone(&cache),
+                gamma: gamma.clone(),
+                layer,
+                univs,
+                under_box: false,
+                #[cfg(feature = "value-metrics")]
+                value_metrics: None,
+            };
+            tc.tm_check_ty(&env, &t, ty, level)?;
+            tc.mode.into_spellings()
         };
-        tc.tm_check_ty(&env, &t, ty, level)?;
-        let mut spelled = tc.mode.into_spellings();
         share_spelled(&mut spelled);
-        let (next, replaced) = crate::subst::rebuild_checked_spellings(&t, &spelled, base, all);
+        let (next, replaced) = crate::subst::rebuild_checked_spellings(&t, &spelled, base, all, pass < 4);
         // `replaced` counts the nodes unshared for an ambiguous record too:
         // the next pass sees each occurrence on its own.
         if replaced == 0 {
@@ -840,25 +840,34 @@ fn spell_checked_ty(
     const PASSES: usize = 16;
     let base = gamma.entries.len() as u32;
     let mut t = t;
-    for _ in 0..PASSES {
+    let cache = Rc::new(GlobalCache::for_psi(psi));
+    for pass in 0..PASSES {
         if !crate::subst::has_checked_spelling_ty(&t, all) {
             return Ok(t);
         }
-        let tc = Tc::with_mode(fuel, TcMode::Spell { all, record: RefCell::new(HashMap::new()) });
-        let env = Env {
-            psi: psi.clone(),
-            cache: Rc::new(GlobalCache::for_psi(psi)),
-            gamma: gamma.clone(),
-            layer,
-            univs,
-            under_box: false,
-            #[cfg(feature = "value-metrics")]
-            value_metrics: None,
+        let clean = (!all).then(|| crate::subst::SpellingClean::for_ty(&t));
+        let mut spelled = if clean.as_ref().is_some_and(|c| c.is_clean_ty(&t)) {
+            HashMap::new()
+        } else {
+            let tc = Tc::with_mode(
+                fuel,
+                TcMode::Spell { all, clean, record: RefCell::new(HashMap::new()) },
+            );
+            let env = Env {
+                psi: psi.clone(),
+                cache: Rc::clone(&cache),
+                gamma: gamma.clone(),
+                layer,
+                univs,
+                under_box: false,
+                #[cfg(feature = "value-metrics")]
+                value_metrics: None,
+            };
+            tc.ty_check(&env, &t, level)?;
+            tc.mode.into_spellings()
         };
-        tc.ty_check(&env, &t, level)?;
-        let mut spelled = tc.mode.into_spellings();
         share_spelled(&mut spelled);
-        let (next, replaced) = crate::subst::rebuild_checked_spellings_ty(&t, &spelled, base, all);
+        let (next, replaced) = crate::subst::rebuild_checked_spellings_ty(&t, &spelled, base, all, pass < 4);
         // `replaced` counts the nodes unshared for an ambiguous record too:
         // the next pass sees each occurrence on its own.
         if replaced == 0 {
@@ -1775,6 +1784,9 @@ enum TcMode {
         /// Whether every checked spelling is recorded, or only the
         /// introductions the export spells.
         all: bool,
+        /// Nodes proved free of export-spelled checked introductions
+        /// (`!all` only, on already kernel-checked inputs).
+        clean: Option<crate::subst::SpellingClean>,
         /// At each checked spelling the checker visits, the components of
         /// the former it viewed, keyed by the node's address and Γ's
         /// length.
@@ -1785,7 +1797,7 @@ enum TcMode {
         /// branch annotation where the scrutinee is a constructor). Such a
         /// node's entry is `None`, and the rebuild unshares it for the next
         /// pass.
-        record: RefCell<HashMap<(usize, u32), Option<Spelled>>>,
+        record: RefCell<SpellRecord>,
     },
     /// [`locate_refusal`]'s checker: the gate, keeping the innermost check
     /// that failed, the first time an error passes through
@@ -1812,7 +1824,7 @@ impl TcMode {
 
     /// The spelling record, on the quote-boundary translation's checker.
     #[inline]
-    fn spellings(&self) -> Option<&RefCell<HashMap<(usize, u32), Option<Spelled>>>> {
+    fn spellings(&self) -> Option<&RefCell<SpellRecord>> {
         match self {
             TcMode::Spell { record, .. } => Some(record),
             _ => None,
@@ -1833,6 +1845,28 @@ impl TcMode {
         matches!(self, TcMode::Spell { all: true, .. })
     }
 
+    /// Whether this checker is spelling an already-checked export declaration
+    /// (`spell_checked_for_export`), where clean subtrees and final `conv_ty`
+    /// checks cannot record any spellings and can be skipped.
+    #[inline]
+    fn is_export_spell(&self) -> bool {
+        matches!(self, TcMode::Spell { clean: Some(_), .. })
+    }
+
+    /// Whether `t` was proved free of checked introductions in this export
+    /// spelling pass.
+    #[inline]
+    fn is_clean_tm(&self, t: &Rc<Term>) -> bool {
+        matches!(self, TcMode::Spell { clean: Some(c), .. } if c.is_clean_tm(t))
+    }
+
+    /// Whether `t` was proved free of checked introductions in this export
+    /// spelling pass.
+    #[inline]
+    fn is_clean_ty(&self, t: &Rc<Type>) -> bool {
+        matches!(self, TcMode::Spell { clean: Some(c), .. } if c.is_clean_ty(t))
+    }
+
     /// [`locate_refusal`]'s slot, on its checker.
     #[inline]
     fn refused_slot(&self) -> Option<&RefCell<Option<RefusedSite>>> {
@@ -1845,7 +1879,11 @@ impl TcMode {
     /// The spelling record, taken out of a spelling checker.
     fn into_spellings(self) -> HashMap<(usize, u32), Option<Spelled>> {
         match self {
-            TcMode::Spell { record, .. } => record.into_inner(),
+            TcMode::Spell { record, .. } => record
+                .into_inner()
+                .into_iter()
+                .map(|(k, v)| (k, v.map(|(s, _)| s)))
+                .collect(),
             _ => panic!("not a spelling checker"),
         }
     }
@@ -2585,7 +2623,9 @@ impl Tc {
     /// views are syntax, so a component that is still a selection means the
     /// translator is not in eager mode, and nothing is kept.
     fn record(&self, env: &Env, t: &Term, form: &TyForm) {
-        let Some(rec) = self.mode.spellings() else { return };
+        if self.mode.spellings().is_none() {
+            return;
+        }
         if !self.mode.spell_all() && matches!(t, Term::FstAt { .. } | Term::SndAt { .. } | Term::AppAt { .. }) {
             return;
         }
@@ -2624,7 +2664,84 @@ impl Tc {
             }
             _ => return,
         };
-        keep_spelled(rec, (t as *const Term as usize, env.gamma.entries.len() as u32), spelled);
+        self.keep_spelled(env, (t as *const Term as usize, env.gamma.entries.len() as u32), spelled);
+    }
+
+    /// Record `spelled` at `key`, unifying same-`Γ` convertible views so
+    /// syntactic unfolding differences do not force spurious unsharing splits.
+    fn keep_spelled(&self, env: &Env, key: (usize, u32), spelled: Spelled) {
+        let Some(rec) = self.mode.spellings() else { return };
+        let gid = env.gamma.entries.identity_addr();
+        let prev = {
+            let mut rec = rec.borrow_mut();
+            match rec.get_mut(&key) {
+                None => {
+                    rec.insert(key, Some((spelled, gid)));
+                    return;
+                }
+                Some(None) => return,
+                Some(Some((prev, prev_gid))) => {
+                    if *prev == spelled {
+                        return;
+                    }
+                    if *prev_gid != gid {
+                        *rec.get_mut(&key).unwrap() = None;
+                        return;
+                    }
+                    prev.clone()
+                }
+            }
+        };
+        if !self.spelled_convertible(env, &prev, &spelled) {
+            rec.borrow_mut().insert(key, None);
+        }
+    }
+
+    fn spelled_convertible(&self, env: &Env, a: &Spelled, b: &Spelled) -> bool {
+        match (a, b) {
+            (
+                Spelled::Sigma { fst_level: fl1, snd_level: sl1, fst: f1, snd: s1 },
+                Spelled::Sigma { fst_level: fl2, snd_level: sl2, fst: f2, snd: s2 },
+            ) => {
+                fl1 == fl2
+                    && sl1 == sl2
+                    && self.conv_ty(env, ITyRef::Syn(f1), ITyRef::Syn(f2), fl1).is_ok()
+                    && self
+                        .conv_ty(
+                            &self.push_lam_entry(env, f1, fl1),
+                            ITyRef::Syn(s1),
+                            ITyRef::Syn(s2),
+                            sl1,
+                        )
+                        .is_ok()
+            }
+            (
+                Spelled::Sum { lhs_level: ll1, rhs_level: rl1, lhs: l1, rhs: r1 },
+                Spelled::Sum { lhs_level: ll2, rhs_level: rl2, lhs: l2, rhs: r2 },
+            ) => {
+                ll1 == ll2
+                    && rl1 == rl2
+                    && self.conv_ty(env, ITyRef::Syn(l1), ITyRef::Syn(l2), ll1).is_ok()
+                    && self.conv_ty(env, ITyRef::Syn(r1), ITyRef::Syn(r2), rl1).is_ok()
+            }
+            (
+                Spelled::Pi { dom_level: dl1, cod_level: cl1, dom: d1, cod: c1 },
+                Spelled::Pi { dom_level: dl2, cod_level: cl2, dom: d2, cod: c2 },
+            ) => {
+                dl1 == dl2
+                    && cl1 == cl2
+                    && self.conv_ty(env, ITyRef::Syn(d1), ITyRef::Syn(d2), dl1).is_ok()
+                    && self
+                        .conv_ty(
+                            &self.push_lam_entry(env, d1, dl1),
+                            ITyRef::Syn(c1),
+                            ITyRef::Syn(c2),
+                            cl1,
+                        )
+                        .is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// [`Tc::view_v`] of a borrowed expected type — the unannotated intros'
@@ -2787,6 +2904,9 @@ impl Tc {
         }
         // Step cases: ⊢_i t_k : T_k[δ_{<k}] @ l_k.
         for (k, entry) in target.entries.iter().enumerate() {
+            if self.mode.is_clean_tm(&delta.terms[k]) {
+                continue;
+            }
             let prefix = LocalSubst { tail: delta.tail, terms: delta.terms[..k].to_vec() };
             let ty = entry.ty.apply_local(&prefix);
             self.tm_check_ty(env, &delta.terms[k], &ty, &entry.level)?;
@@ -2820,6 +2940,9 @@ impl Tc {
     /// closed-type memo (module docs, §The typing memo): a locally closed
     /// type's level is inferred once per gate, whatever Γ it recurs in.
     fn ty_check(&self, env: &Env, t: &Rc<Type>, l: &Level) -> R {
+        if self.mode.is_clean_ty(t) {
+            return Ok(());
+        }
         if !closed_memo_candidate(t) {
             return self.ty_check_syn(env, t, l);
         }
@@ -3138,6 +3261,9 @@ impl Tc {
     /// [`Tc::tm_check`]'s rules, judged on this frame.
     #[inline(always)]
     fn tm_check_here(&self, env: &Env, t: &Rc<Term>, ty: ITyRef, l: &Level) -> R {
+        if self.mode.is_clean_tm(t) {
+            return Ok(());
+        }
         #[cfg(feature = "value-metrics")]
         let _frame = self.diag_enter(t, "check");
         if self.mode.refused_slot().is_some() {
@@ -3362,7 +3488,11 @@ impl Tc {
         // shortcut is taken only where the presupposition is the premise.
         let presupposed_here = !env.under_box
             && (env.layer.computes() || !env.cache.binds_prog_type(&env.psi));
-        if self.mode.spellings().is_some()
+        if self.mode.is_export_spell() {
+            if !self.mode.is_clean_ty(dom) {
+                self.ty_check(env, dom, dom_level)?;
+            }
+        } else if self.mode.spellings().is_some()
             || !presupposed_here
             || ps.as_syn().is_none_or(|p| p != &**dom)
         {
@@ -3500,6 +3630,9 @@ impl Tc {
                 if self.mode.refused_slot().is_some() {
                     return self.conv_ty_noting(env, t, ty, &inferred, l);
                 }
+                if self.mode.is_export_spell() {
+                    return Ok(());
+                }
                 self.conv_ty(env, ty, inferred.as_ref(), l)
             }
         }
@@ -3528,7 +3661,11 @@ impl Tc {
     /// forms; outlined as [`Tc::tm_check_memo`] is.
     #[inline(never)]
     fn tm_infer_memo(&self, env: &Env, t: &Rc<Term>) -> R<(ITy, Level)> {
-        let strong = if self.mode.spellings().is_some() { None } else { self.strengthened(env, t) };
+        let strong = if self.mode.spellings().is_some() && !self.mode.is_clean_tm(t) {
+            None
+        } else {
+            self.strengthened(env, t)
+        };
         let exact = Scope::of(env, t);
         let hit = {
             let judged = self.judged.borrow();
@@ -3800,7 +3937,7 @@ impl Tc {
         if let Term::Var(x) = &**head
             && selections.len() <= 64
             && !self.mode.eager()
-            && self.mode.spellings().is_none()
+            && !self.mode.spells_elims()
             && env.layer.type_layer().computes()
         {
             let Some(e) = env.gamma.entries.nth_inner(x.0) else {
@@ -4059,8 +4196,10 @@ impl Tc {
                 {
                     match &pending {
                         Some((_, args)) => {
-                            let dom_at = crate::subst::inst_local_ty_rc(dom, &env.gamma, 0, args);
-                            self.tm_check_rc(env, arg, &dom_at, dom_level)?;
+                            if !self.mode.is_clean_tm(arg) {
+                                let dom_at = crate::subst::inst_local_ty_rc(dom, &env.gamma, 0, args);
+                                self.tm_check_rc(env, arg, &dom_at, dom_level)?;
+                            }
                         }
                         None => self.tm_check_rc(env, arg, dom, dom_level)?,
                     }
@@ -4088,9 +4227,9 @@ impl Tc {
     /// One `app@` node `t = app@(f; arg)`, `f` inferred as `fun_ty`.
     fn app_at_node(&self, env: &Env, t: &Term, fun_ty: ITy, arg: &Rc<Term>) -> R<(ITy, Level)> {
         if let Some(Type::Pi { dom_level, cod_level, dom, cod }) = fun_ty.as_syn() {
-            if let Some(rec) = self.mode.spellings().filter(|_| self.mode.spell_all()) {
-                keep_spelled(
-                    rec,
+            if self.mode.spellings().is_some() && self.mode.spell_all() {
+                self.keep_spelled(
+                    env,
                     (t as *const Term as usize, env.gamma.entries.len() as u32),
                     Spelled::Pi {
                         dom_level: dom_level.clone(),

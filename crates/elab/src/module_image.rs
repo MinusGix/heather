@@ -34,7 +34,7 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2d";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2e";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x26";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -3308,6 +3308,7 @@ fn encode_delta_into(w: &mut Writer, delta: &ModuleDelta, magic: &[u8; 8]) {
         // every dependent.
         w.vec(&delta.sealed, put_sealed);
         w.vec(&delta.opened_dependencies, put_sealed);
+        w.vec(&delta.export_proofs, put_sealed);
     }
 }
 
@@ -3880,12 +3881,16 @@ fn decode_delta_here(
     let scope_at_entry = r.option(get_scope)?;
     let sealed = r.vec(get_sealed)?;
     let opened_dependencies = r.vec(get_sealed)?;
+    let export_proofs = r.vec(get_sealed)?;
     r.finish()?;
     // A sealed proof sits beside a theorem of the extension, in order; an
     // opened dependency proof inside the prefix it was opened from.
     let theorem = |k: usize| matches!(extension.get(k), Some(GlobalBinding::Tm { body: None, .. }));
     if sealed.windows(2).any(|w| w[0].0 >= w[1].0) || sealed.iter().any(|(k, _)| !theorem(*k)) {
         return Err(ModuleImageDecodeError::InvalidStructure("a sealed proof is not beside a theorem"));
+    }
+    if export_proofs.windows(2).any(|w| w[0].0 >= w[1].0) || export_proofs.iter().any(|(k, _)| !theorem(*k)) {
+        return Err(ModuleImageDecodeError::InvalidStructure("an export proof is not beside a theorem"));
     }
     if opened_dependencies.windows(2).any(|w| w[0].0 >= w[1].0)
         || opened_dependencies.iter().any(|(i, _)| *i >= actual)
@@ -3910,7 +3915,7 @@ fn decode_delta_here(
     }
     let delta = ModuleDelta {
         module, dependencies: ModuleDependencyIdentity::new(hashes), dependency_psi,
-        extension, sealed, opened_dependencies, scope, events,
+        extension, sealed, export_proofs, opened_dependencies, scope, events,
         items,
         warnings: Vec::new(),
         scope_at_entry,
@@ -4242,6 +4247,7 @@ mod tests {
             warnings: Vec::new(),
             scope_at_entry: None,
             sealed: Vec::new(),
+            export_proofs: Vec::new(),
             opened_dependencies: Vec::new(),
         };
         assert_eq!(
@@ -4273,6 +4279,7 @@ mod tests {
             warnings: Vec::new(),
             scope_at_entry: None,
             sealed: Vec::new(),
+            export_proofs: Vec::new(),
             opened_dependencies: Vec::new(),
         };
         assert_eq!(

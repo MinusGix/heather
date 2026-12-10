@@ -666,6 +666,8 @@ pub enum DeclStatus {
 pub struct CheckReport {
     pub env: Env,
     pub statuses: Vec<DeclStatus>,
+    /// Fuel consumed per declaration (`0` when skipped before checking).
+    pub fuel_used: Vec<u64>,
 }
 
 impl CheckReport {
@@ -706,6 +708,7 @@ fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
 pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
     let mut env = Env::new();
     let mut statuses = Vec::with_capacity(decls.len());
+    let mut fuel_used = Vec::with_capacity(decls.len());
 
     for (idx, decl) in decls.iter().enumerate() {
         let mut refs = Vec::new();
@@ -730,6 +733,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
         if let Some(r) = out_of_scope {
             env.slots.push(None);
             statuses.push(DeclStatus::Rejected(Error::UnknownConst(r)));
+            fuel_used.push(0);
             continue;
         }
         if !bad_deps.is_empty() {
@@ -737,12 +741,14 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
             bad_deps.dedup();
             env.slots.push(None);
             statuses.push(DeclStatus::SkippedDependsOn(bad_deps));
+            fuel_used.push(0);
             continue;
         }
 
         if decl.body.is_none() && !config.allow_axioms {
             env.slots.push(None);
             statuses.push(DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())));
+            fuel_used.push(0);
             continue;
         }
 
@@ -750,6 +756,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
             if !decl_levels_within(decl, max_level) {
                 env.slots.push(None);
                 statuses.push(DeclStatus::Rejected(Error::LevelOverflow));
+                fuel_used.push(0);
                 continue;
             }
         }
@@ -763,6 +770,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
                 Ok(())
             }
         });
+        fuel_used.push(config.fuel_per_decl.saturating_sub(budget.fuel));
 
         match verdict {
             Ok(()) => {
@@ -784,5 +792,5 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
         }
     }
 
-    CheckReport { env, statuses }
+    CheckReport { env, statuses, fuel_used }
 }

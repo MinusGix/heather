@@ -1,0 +1,671 @@
+// Machine-code soundness packaging for `k0_5_conv` (Labels 21..24, 26..29)
+// + core-callee lifting (Labels 10..20) + generic host-program extraction helpers.
+//
+// Zero Heather axioms, strictly K0-verified under `--max-level 3`.
+
+import nat;
+import bool;
+import list;
+import option;
+import logic;
+import bitvec;
+import bitvec_nat;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import c0;
+import c0_ir;
+import c0_func;
+import c0_high;
+import c0_high_hoare;
+import c0_high_state;
+import k0_spec;
+import k0_5_sound;
+import k0_exec;
+import k0_alg;
+import k0_5_arena;
+import k0_5_arena_sound;
+import k0_5_core;
+import k0_5_core_sound;
+import k0_5_conv;
+import k0_5_conv_spec;
+import k0_5_conv_helpers_sound;
+import k0_5_conv_eq_tm_sound;
+import k0_5_conv_neut_sound;
+import k0_5_conv_neut_hi_sound;
+
+// ---------------------------------------------------------------------------
+// 1. Generic host-program extraction & stepping (reused by `k0_5_check_sound`)
+
+fn host_extract_ge(full, p_prev: Prog, fn_lbl, lbl_hi, lo_base, lo_fn, locals, n_args: Nat,
+    body: HCmd, ret_expr: HExpr, avail: Nat → Type,
+    bound: prog_len(full) < Nat::pow(2, 31),
+    hi_pos: 1 <= lbl_hi, lo_ge: lbl_hi <= lo_base, lo_le: lo_base <= lo_fn,
+    fn_pos: 1 <= fn_lbl, fn_lt: fn_lbl < lbl_hi, fn_avail: avail(fn_lbl),
+    v: CoreHostView(full, compile_hfn(p_prev, fn_lbl, lo_fn, locals, n_args, body, ret_expr).prog,
+        lo_base, compile_hfn(p_prev, fn_lbl, lo_fn, locals, n_args, body, ret_expr).next_lbl, avail)) →
+    CoreFnLoc(full, p_prev, fn_lbl, lo_fn, locals, n_args, body, ret_expr) {
+    let fbody = compile_hfn_body(n_args, body, ret_expr);
+    let r = compile_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody);
+    let p_alloc = At(p_prev, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(fbody, p_alloc, lo_fn);
+    have lo_pos: 1 <= lo_fn = Nat::le_trans(1, lbl_hi, lo_fn, hi_pos, Nat::le_trans(lbl_hi, lo_base, lo_fn, lo_ge, lo_le));
+    have fn1_le_lo: fn_lbl + 1 <= lo_fn = Nat::le_trans(fn_lbl + 1, lbl_hi, lo_fn, fn_lt, Nat::le_trans(lbl_hi, lo_base, lo_fn, lo_ge, lo_le));
+    have o_int_fn: Outside(v.k, full, lo_fn, r.next_lbl) =
+        outside_narrow(v.k, full, lo_base, r.next_lbl, lo_fn, r.next_lbl, lo_le, Nat::le_refl(r.next_lbl), v.out_int);
+    have out_body: Outside(v.k + 2, full, lo_fn, r.next_lbl) =
+        outside_concat(v.k, 2, full, lo_fn, r.next_lbl, o_int_fn,
+            j(sym(v.at_sub), λ q _ => Outside(2, q, lo_fn, r.next_lbl), ⟨Inl(lo_pos), ⟨Inl(lo_pos), trivial⟩⟩));
+    have o_body_lbl: Outside(ext.steps + 2, r.prog, fn_lbl, fn_lbl + 1) =
+        outside_concat_r(2, ext.steps, r.prog, fn_lbl, fn_lbl + 1, ⟨Inl(fn_pos), ⟨Inl(fn_pos), trivial⟩⟩,
+            outside_of_inside_right(ext.steps, compile_fcmd(p_alloc, lo_fn, fbody).prog, fn_lbl, fn_lbl + 1, lo_fn, r.next_lbl, fn_pos, fn1_le_lo, ext.inside));
+    have out_lbl: Outside(v.k + (ext.steps + 2), full, fn_lbl, fn_lbl + 1) =
+        outside_concat(v.k, ext.steps + 2, full, fn_lbl, fn_lbl + 1, v.out_lbl(fn_lbl, fn_avail),
+            j(sym(v.at_sub), λ q _ => Outside(ext.steps + 2, q, fn_lbl, fn_lbl + 1), o_body_lbl));
+    have back_lbl: (asm_back(full, v.k + (ext.steps + 2)) = p_alloc) =
+        trans(sym(asm_back_add(v.k, ext.steps + 2, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext.steps + 2), v.at_sub),
+                (core_c0_fn_asm_back(p_prev, fn_lbl, lo_fn, locals, fbody)).left));
+    have lbl_eq: (asm_labels(full, fn_lbl) = prog_len(p_prev)) =
+        asm_labels_of_outside(full, p_prev, v.k + (ext.steps + 2), fn_lbl, fn_lbl, fn_lbl + 1,
+            Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))), Nat::le_refl(fn_lbl), Nat::le_refl(fn_lbl + 1), back_lbl, out_lbl);
+    have eb_le: prog_len(p_prev) <= prog_len(full) =
+        prog_len_le_of_back(full, p_prev, v.k + (ext.steps + 3),
+            trans(sym(asm_back_add(v.k, ext.steps + 3, full)),
+                trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext.steps + 3), v.at_sub),
+                    (core_c0_fn_asm_back(p_prev, fn_lbl, lo_fn, locals, fbody)).right)));
+    have entry_bound: prog_len(p_prev) < Nat::pow(2, 31) =
+        Nat::le_trans(prog_len(p_prev) + 1, prog_len(full) + 1, Nat::pow(2, 31),
+            Nat::add_le_mono_r(1, prog_len(p_prev), prog_len(full), eb_le), bound);
+    CoreFnLoc(k_fn := v.k, lo_pos := lo_pos, at_fn := v.at_sub, out_body := out_body, lbl_eq := lbl_eq, entry_bound := entry_bound)
+}
+
+fn host_step_ge(full, p_prev: Prog, fn_lbl, lbl_hi, lo_base, lo_fn, locals: Nat, fbody: FCmd,
+    avail: Nat → Type,
+    hav_bounds: (lbl: Nat) → avail(lbl) → (1 <= lbl) ∧ (lbl < lbl_hi),
+    hi_pos: 1 <= lbl_hi, lo_ge: lbl_hi <= lo_base, lo_le: lo_base <= lo_fn, fn_lt: fn_lbl < lbl_hi,
+    v: CoreHostView(full, compile_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody).prog,
+        lo_base, compile_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody).next_lbl, avail)) →
+    CoreHostView(full, p_prev, lo_base, lo_fn, λ lbl => avail(lbl) ∧ (lbl = fn_lbl → logic::False)) {
+    let r = compile_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody);
+    let p_alloc = At(p_prev, fn_lbl, Block(sysv_alloc_block_imm(BitVec::ofNat(8 * locals))));
+    let ext = compile_fcmd_extends(fbody, p_alloc, lo_fn);
+    let k_next = v.k + (ext.steps + 3);
+    have at_prev: (asm_back(full, k_next) = p_prev) =
+        trans(sym(asm_back_add(v.k, ext.steps + 3, full)),
+            trans(cong_fn<Prog, Prog>(λ q => asm_back(q, ext.steps + 3), v.at_sub),
+                (core_c0_fn_asm_back(p_prev, fn_lbl, lo_fn, locals, fbody)).right));
+    have lo_pos: 1 <= lo_base = Nat::le_trans(1, lbl_hi, lo_base, hi_pos, lo_ge);
+    have fn_lt_lb: fn_lbl < lo_base = Nat::le_trans(fn_lbl + 1, lbl_hi, lo_base, fn_lt, lo_ge);
+    have o_int_prev: Outside(k_next, full, lo_base, lo_fn) =
+        outside_concat(v.k, ext.steps + 3, full, lo_base, lo_fn,
+            outside_narrow(v.k, full, lo_base, r.next_lbl, lo_base, lo_fn, Nat::le_refl(lo_base), ext.mono, v.out_int),
+            j(sym(v.at_sub), λ q _ => Outside(ext.steps + 3, q, lo_base, lo_fn),
+                core_outside_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody, lo_base, lo_fn, lo_pos, Nat::le_refl(lo_fn), Inl(fn_lt_lb))));
+    CoreHostView(
+        k := k_next,
+        at_sub := at_prev,
+        out_lbl := λ lbl hl => {
+            let hb = hav_bounds(lbl, hl.left);
+            have fn_out: (fn_lbl < lbl) ∨ (lbl + 1 <= fn_lbl) =
+                match k0_nat_lt_dec(fn_lbl, lbl) {
+                    Inl(hlt) => Inl(hlt),
+                    Inr(hge) => Inr(nat_lt_of_le_ne(lbl, fn_lbl, hge, hl.right)),
+                };
+            have lbl1_le: lbl + 1 <= lo_fn = Nat::le_trans(lbl + 1, lbl_hi, lo_fn, hb.right, Nat::le_trans(lbl_hi, lo_base, lo_fn, lo_ge, lo_le));
+            outside_concat(v.k, ext.steps + 3, full, lbl, lbl + 1, v.out_lbl(lbl, hl.left),
+                j(sym(v.at_sub), λ q _ => Outside(ext.steps + 3, q, lbl, lbl + 1),
+                    core_outside_c0_fn(p_prev, fn_lbl, lo_fn, locals, fbody, lbl, lbl + 1, hb.left, lbl1_le, fn_out)))
+        },
+        out_int := o_int_prev,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 2. `ProgAfterConv`, `ConvAllLocs` & `conv_all_locs` (Labels 21..24, 26..29)
+
+record ProgAfterConv(full, start: Prog, lo_conv: Nat) {
+    k_after: Nat,
+    at_conv: asm_back(full, k_after) = compile_k0_5_conv(start, lo_conv).prog,
+    lo_ge30: 30 <= lo_conv,
+    out_lbls: Outside(k_after, full, 21, 30),
+    out_int: Outside(k_after, full, lo_conv, compile_k0_5_conv(start, lo_conv).next_lbl),
+}
+
+fn conv_r0(start: Prog, lo_conv: Nat) → Compiled { compile_c0_fn(start, LBL_SAME_LEAF(), lo_conv, 6, same_leaf_fcmd()) }
+fn conv_r1(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r0(start, lo_conv); compile_c0_fn(r.prog, LBL_DELTA_HEAD(), r.next_lbl, 7, delta_head_fcmd()) }
+fn conv_r2(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r1(start, lo_conv); compile_c0_fn(r.prog, LBL_UNFOLD_ONCE(), r.next_lbl, 10, unfold_once_fcmd()) }
+fn conv_r3(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r2(start, lo_conv); compile_c0_fn(r.prog, LBL_REDUCE_EQ(), r.next_lbl, 11, reduce_eq_fcmd()) }
+fn conv_r4(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r3(start, lo_conv); compile_c0_fn(r.prog, LBL_IS_DEF_EQ_TY(), r.next_lbl, 11, is_def_eq_ty_fcmd()) }
+fn conv_r5(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r4(start, lo_conv); compile_c0_fn(r.prog, LBL_IS_DEF_EQ(), r.next_lbl, 12, is_def_eq_fcmd()) }
+fn conv_r6(start: Prog, lo_conv: Nat) → Compiled { let r = conv_r5(start, lo_conv); compile_c0_fn(r.prog, LBL_EQ_NEUTRAL(), r.next_lbl, 12, eq_neutral_fcmd()) }
+
+record ConvAllLocs(full, start: Prog, lo_conv: Nat) {
+    loc21: CoreFnLoc(full, start, LBL_SAME_LEAF(), lo_conv, 6, 3, same_leaf_hbody(), HVar(3)),
+    loc22: CoreFnLoc(full, conv_r0(start, lo_conv).prog, LBL_DELTA_HEAD(), conv_r0(start, lo_conv).next_lbl, 7, 2, delta_head_hbody(), HVar(2)),
+    loc23: CoreFnLoc(full, conv_r1(start, lo_conv).prog, LBL_UNFOLD_ONCE(), conv_r1(start, lo_conv).next_lbl, 10, 2, unfold_once_hbody(), HVar(2)),
+    loc24: CoreFnLoc(full, conv_r2(start, lo_conv).prog, LBL_REDUCE_EQ(), conv_r2(start, lo_conv).next_lbl, 11, 4, reduce_eq_hbody(), HVar(4)),
+    loc26: CoreFnLoc(full, conv_r3(start, lo_conv).prog, LBL_IS_DEF_EQ_TY(), conv_r3(start, lo_conv).next_lbl, 11, 3, is_def_eq_ty_hbody(), HVar(3)),
+    loc27: CoreFnLoc(full, conv_r4(start, lo_conv).prog, LBL_IS_DEF_EQ(), conv_r4(start, lo_conv).next_lbl, 12, 4, is_def_eq_hbody(), HVar(4)),
+    loc28: CoreFnLoc(full, conv_r5(start, lo_conv).prog, LBL_EQ_NEUTRAL(), conv_r5(start, lo_conv).next_lbl, 12, 3, eq_neutral_hbody(), HVar(3)),
+    loc29: CoreFnLoc(full, conv_r6(start, lo_conv).prog, LBL_EQ_NEUTRAL_HI(), conv_r6(start, lo_conv).next_lbl, 16, 4, eq_neutral_hi_hbody(), HVar(4)),
+}
+
+fn conv_all_locs(full, start: Prog, lo_conv: Nat,
+    bound: prog_len(full) < Nat::pow(2, 31),
+    pa: ProgAfterConv(full, start, lo_conv)) → ConvAllLocs(full, start, lo_conv) {
+    let r0 = conv_r0(start, lo_conv);
+    let r1 = conv_r1(start, lo_conv);
+    let r2 = conv_r2(start, lo_conv);
+    let r3 = conv_r3(start, lo_conv);
+    let r4 = conv_r4(start, lo_conv);
+    let r5 = conv_r5(start, lo_conv);
+    let r6 = conv_r6(start, lo_conv);
+    have le0: lo_conv <= r0.next_lbl = (compile_fcmd_extends(same_leaf_fcmd(), At(start, LBL_SAME_LEAF(), Block(sysv_alloc_block_imm(BitVec::ofNat(48)))), lo_conv)).mono;
+    have le1: lo_conv <= r1.next_lbl = Nat::le_trans(lo_conv, r0.next_lbl, r1.next_lbl, le0, (compile_fcmd_extends(delta_head_fcmd(), At(r0.prog, LBL_DELTA_HEAD(), Block(sysv_alloc_block_imm(BitVec::ofNat(56)))), r0.next_lbl)).mono);
+    have le2: lo_conv <= r2.next_lbl = Nat::le_trans(lo_conv, r1.next_lbl, r2.next_lbl, le1, (compile_fcmd_extends(unfold_once_fcmd(), At(r1.prog, LBL_UNFOLD_ONCE(), Block(sysv_alloc_block_imm(BitVec::ofNat(80)))), r1.next_lbl)).mono);
+    have le3: lo_conv <= r3.next_lbl = Nat::le_trans(lo_conv, r2.next_lbl, r3.next_lbl, le2, (compile_fcmd_extends(reduce_eq_fcmd(), At(r2.prog, LBL_REDUCE_EQ(), Block(sysv_alloc_block_imm(BitVec::ofNat(88)))), r2.next_lbl)).mono);
+    have le4: lo_conv <= r4.next_lbl = Nat::le_trans(lo_conv, r3.next_lbl, r4.next_lbl, le3, (compile_fcmd_extends(is_def_eq_ty_fcmd(), At(r3.prog, LBL_IS_DEF_EQ_TY(), Block(sysv_alloc_block_imm(BitVec::ofNat(88)))), r3.next_lbl)).mono);
+    have le5: lo_conv <= r5.next_lbl = Nat::le_trans(lo_conv, r4.next_lbl, r5.next_lbl, le4, (compile_fcmd_extends(is_def_eq_fcmd(), At(r4.prog, LBL_IS_DEF_EQ(), Block(sysv_alloc_block_imm(BitVec::ofNat(96)))), r4.next_lbl)).mono);
+    have le6: lo_conv <= r6.next_lbl = Nat::le_trans(lo_conv, r5.next_lbl, r6.next_lbl, le5, (compile_fcmd_extends(eq_neutral_fcmd(), At(r5.prog, LBL_EQ_NEUTRAL(), Block(sysv_alloc_block_imm(BitVec::ofNat(96)))), r5.next_lbl)).mono);
+    let a7: Nat → Type = λ lbl => (21 <= lbl) ∧ (lbl < 30);
+    let b7: (lbl: Nat) → a7(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => ⟨Nat::le_trans(1, 21, lbl, trivial, h.left), h.right⟩;
+    let v7: CoreHostView(full, compile_k0_5_conv(start, lo_conv).prog, lo_conv, compile_k0_5_conv(start, lo_conv).next_lbl, a7) =
+        CoreHostView(k := pa.k_after, at_sub := pa.at_conv,
+            out_lbl := λ lbl hb => outside_narrow(pa.k_after, full, 21, 30, lbl, lbl + 1, hb.left, hb.right, pa.out_lbls),
+            out_int := pa.out_int);
+    let loc29 = host_extract_ge(full, r6.prog, LBL_EQ_NEUTRAL_HI(), 30, lo_conv, r6.next_lbl, 16, 4, eq_neutral_hi_hbody(), HVar(4),
+        a7, bound, trivial, pa.lo_ge30, le6, trivial, trivial, ⟨trivial, trivial⟩, v7);
+    let v6 = host_step_ge(full, r6.prog, LBL_EQ_NEUTRAL_HI(), 30, lo_conv, r6.next_lbl, 16, eq_neutral_hi_fcmd(), a7, b7, trivial, pa.lo_ge30, le6, trivial, v7);
+    let a6: Nat → Type = λ lbl => a7(lbl) ∧ (lbl = 29 → logic::False);
+    let b6: (lbl: Nat) → a6(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b7(lbl, h.left);
+    let loc28 = host_extract_ge(full, r5.prog, LBL_EQ_NEUTRAL(), 30, lo_conv, r5.next_lbl, 12, 3, eq_neutral_hbody(), HVar(3),
+        a6, bound, trivial, pa.lo_ge30, le5, trivial, trivial, ⟨⟨trivial, trivial⟩, nat_ne_of_same_false(28, 29, refl)⟩, v6);
+    let v5 = host_step_ge(full, r5.prog, LBL_EQ_NEUTRAL(), 30, lo_conv, r5.next_lbl, 12, eq_neutral_fcmd(), a6, b6, trivial, pa.lo_ge30, le5, trivial, v6);
+    let a5: Nat → Type = λ lbl => a6(lbl) ∧ (lbl = 28 → logic::False);
+    let b5: (lbl: Nat) → a5(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b6(lbl, h.left);
+    let loc27 = host_extract_ge(full, r4.prog, LBL_IS_DEF_EQ(), 30, lo_conv, r4.next_lbl, 12, 4, is_def_eq_hbody(), HVar(4),
+        a5, bound, trivial, pa.lo_ge30, le4, trivial, trivial, ⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(27, 29, refl)⟩, nat_ne_of_same_false(27, 28, refl)⟩, v5);
+    let v4 = host_step_ge(full, r4.prog, LBL_IS_DEF_EQ(), 30, lo_conv, r4.next_lbl, 12, is_def_eq_fcmd(), a5, b5, trivial, pa.lo_ge30, le4, trivial, v5);
+    let a4: Nat → Type = λ lbl => a5(lbl) ∧ (lbl = 27 → logic::False);
+    let b4: (lbl: Nat) → a4(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b5(lbl, h.left);
+    let loc26 = host_extract_ge(full, r3.prog, LBL_IS_DEF_EQ_TY(), 30, lo_conv, r3.next_lbl, 11, 3, is_def_eq_ty_hbody(), HVar(3),
+        a4, bound, trivial, pa.lo_ge30, le3, trivial, trivial, ⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(26, 29, refl)⟩, nat_ne_of_same_false(26, 28, refl)⟩, nat_ne_of_same_false(26, 27, refl)⟩, v4);
+    let v3 = host_step_ge(full, r3.prog, LBL_IS_DEF_EQ_TY(), 30, lo_conv, r3.next_lbl, 11, is_def_eq_ty_fcmd(), a4, b4, trivial, pa.lo_ge30, le3, trivial, v4);
+    let a3: Nat → Type = λ lbl => a4(lbl) ∧ (lbl = 26 → logic::False);
+    let b3: (lbl: Nat) → a3(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b4(lbl, h.left);
+    let loc24 = host_extract_ge(full, r2.prog, LBL_REDUCE_EQ(), 30, lo_conv, r2.next_lbl, 11, 4, reduce_eq_hbody(), HVar(4),
+        a3, bound, trivial, pa.lo_ge30, le2, trivial, trivial, ⟨⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(24, 29, refl)⟩, nat_ne_of_same_false(24, 28, refl)⟩, nat_ne_of_same_false(24, 27, refl)⟩, nat_ne_of_same_false(24, 26, refl)⟩, v3);
+    let v2 = host_step_ge(full, r2.prog, LBL_REDUCE_EQ(), 30, lo_conv, r2.next_lbl, 11, reduce_eq_fcmd(), a3, b3, trivial, pa.lo_ge30, le2, trivial, v3);
+    let a2: Nat → Type = λ lbl => a3(lbl) ∧ (lbl = 24 → logic::False);
+    let b2: (lbl: Nat) → a2(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b3(lbl, h.left);
+    let loc23 = host_extract_ge(full, r1.prog, LBL_UNFOLD_ONCE(), 30, lo_conv, r1.next_lbl, 10, 2, unfold_once_hbody(), HVar(2),
+        a2, bound, trivial, pa.lo_ge30, le1, trivial, trivial, ⟨⟨⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(23, 29, refl)⟩, nat_ne_of_same_false(23, 28, refl)⟩, nat_ne_of_same_false(23, 27, refl)⟩, nat_ne_of_same_false(23, 26, refl)⟩, nat_ne_of_same_false(23, 24, refl)⟩, v2);
+    let v1 = host_step_ge(full, r1.prog, LBL_UNFOLD_ONCE(), 30, lo_conv, r1.next_lbl, 10, unfold_once_fcmd(), a2, b2, trivial, pa.lo_ge30, le1, trivial, v2);
+    let a1: Nat → Type = λ lbl => a2(lbl) ∧ (lbl = 23 → logic::False);
+    let b1: (lbl: Nat) → a1(lbl) → (1 <= lbl) ∧ (lbl < 30) = λ lbl h => b2(lbl, h.left);
+    let loc22 = host_extract_ge(full, r0.prog, LBL_DELTA_HEAD(), 30, lo_conv, r0.next_lbl, 7, 2, delta_head_hbody(), HVar(2),
+        a1, bound, trivial, pa.lo_ge30, le0, trivial, trivial, ⟨⟨⟨⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(22, 29, refl)⟩, nat_ne_of_same_false(22, 28, refl)⟩, nat_ne_of_same_false(22, 27, refl)⟩, nat_ne_of_same_false(22, 26, refl)⟩, nat_ne_of_same_false(22, 24, refl)⟩, nat_ne_of_same_false(22, 23, refl)⟩, v1);
+    let v0 = host_step_ge(full, r0.prog, LBL_DELTA_HEAD(), 30, lo_conv, r0.next_lbl, 7, delta_head_fcmd(), a1, b1, trivial, pa.lo_ge30, le0, trivial, v1);
+    let a0: Nat → Type = λ lbl => a1(lbl) ∧ (lbl = 22 → logic::False);
+    let loc21 = host_extract_ge(full, start, LBL_SAME_LEAF(), 30, lo_conv, lo_conv, 6, 3, same_leaf_hbody(), HVar(3),
+        a0, bound, trivial, pa.lo_ge30, Nat::le_refl(lo_conv), trivial, trivial, ⟨⟨⟨⟨⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(21, 29, refl)⟩, nat_ne_of_same_false(21, 28, refl)⟩, nat_ne_of_same_false(21, 27, refl)⟩, nat_ne_of_same_false(21, 26, refl)⟩, nat_ne_of_same_false(21, 24, refl)⟩, nat_ne_of_same_false(21, 23, refl)⟩, nat_ne_of_same_false(21, 22, refl)⟩, v0);
+    ConvAllLocs(loc21 := loc21, loc22 := loc22, loc23 := loc23, loc24 := loc24,
+        loc26 := loc26, loc27 := loc27, loc28 := loc28, loc29 := loc29)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Budget arithmetic & core-callee lifting (Labels 10..20)
+
+theorem d_sub_ge_conv(d_call, locs, base, rem: Nat,
+    h_ok: (base + (8 * locs + 8)) + 384 * rem <= d_call):
+    (8 * locs <= d_call - 8) ∧ (base + 384 * rem <= (d_call - 8) - 8 * locs) {
+    have h_eq: ((base + 384 * rem) + (8 * locs + 8) = (base + (8 * locs + 8)) + 384 * rem) =
+        trans(Nat::add_assoc(base, 384 * rem, 8 * locs + 8),
+            trans(cong_fn<Nat, Nat>(λ x => base + x, Nat::add_comm(384 * rem, 8 * locs + 8)),
+                sym(Nat::add_assoc(base, 8 * locs + 8, 384 * rem))));
+    d_sub_ge_of_call(d_call, locs, base + 384 * rem, j(sym(h_eq), λ x _ => x <= d_call, h_ok))
+}
+
+fn mk_conv_callee_core_lifted<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    start_core: Prog, lo_core: Nat, pa_core: ProgAfterCore(site.program, start_core, lo_core),
+    L: K05ConvLayout<M>(site, stack), d_max, target: Nat,
+    h_eq: (d_c: Nat) → (e_c: Env()) → (m: M) → (p: Env() → M → Type) →
+        conv_check_spec<M>(site, stack, L, target, d_c, e_c, m, p) →
+        ConvSpecCoreLifted<M>(site, stack, L, target, d_c, e_c, m, p)) →
+    C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d_max, target)) {
+    let e = asm_labels(site.program, target);
+    have eb: e < Nat::pow(2, 31) =
+        Nat::le_trans(e + 1, prog_len(site.program) + 1, Nat::pow(2, 31),
+            Nat::add_le_mono_r(1, e, prog_len(site.program), asm_labels_le_prog_len(site.program, target)), bound);
+    C0Callee(
+        entry := e,
+        label_eq := refl,
+        entry_bound := eb,
+        runs := λ g0 d env_c m_pushed post d_ge8 d_le hsp_p => {
+            let ex = h_eq(d, env_c, m_pushed, post, hsp_p.right);
+            let env = ex.witness;
+            let lctx = ex.proof.witness;
+            let r = ex.proof.proof.witness;
+            let c = k0_5_core_callees(site, stack, fh, fits, bound, start_core, lo_core, pa_core, L.core, env, lctx, r, target);
+            j(sym(c.label_eq), λ ent _ =>
+                site.Returns(stack, ent,
+                    λ i s => (i + 8 = d) ∧ ((StateRel(env_c, s.gprs) ∧
+                        ((read_gpr(Rbp, s.gprs) = read_gpr(Rbp, g0)) ∧
+                         ((read_gpr(Rbx, s.gprs) = read_gpr(Rbx, g0)) ∧
+                          ((read_gpr(Rsi, s.gprs) = read_gpr(Rsi, g0)) ∧
+                           (read_gpr(Rdi, s.gprs) = read_gpr(Rdi, g0)))))) ∧
+                        (s.memory = m_pushed)),
+                    λ i s t => Exists<Env()>(λ (env2: Env()) =>
+                        (StateRel(env2, t.gprs) ∧
+                         ((read_gpr(Rbp, t.gprs) = read_gpr(Rbp, g0)) ∧
+                          ((read_gpr(Rbx, t.gprs) = read_gpr(Rbx, g0)) ∧
+                           ((read_gpr(Rsi, t.gprs) = read_gpr(Rsi, g0)) ∧
+                            (read_gpr(Rdi, t.gprs) = read_gpr(Rdi, g0)))))) ∧
+                        post(env2, t.memory))),
+                c.runs(g0, d, env_c, m_pushed, post, d_ge8, d_le, ex.proof.proof.proof))
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 4. All 8 `k0_5_conv` `C0Callee` constructors at stack bound `Succ(d0)` from `IH(d0)`
+
+fn mk_conv_callee_same_leaf<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_SAME_LEAF(), lo_fn, 6, 3, same_leaf_hbody(), HVar(3)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_SAME_LEAF(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_SAME_LEAF())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_SAME_LEAF(), lo_fn, 6, 3, loc.k_fn,
+        same_leaf_hbody(), HVar(3), loc.lo_pos, trivial, far_slots_of_le32(6, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_SAME_LEAF()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_of_call(d_call, 6, 64, Nat::le_trans(120, 128, d_call, trivial, sp.d_ok));
+            let d_sub = (d_call - 8) - 48;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 48, d_ge8, hsp_p.left);
+            have hroom: d_sub + 48 <= stack.size = d_sub_room(stack, d_call, 6, d_ge8, d_le, hd.left);
+            have hr24: d_sub + 24 <= stack.size = Nat::le_trans(d_sub + 24, d_sub + 48, stack.size, Nat::add_le_mono_l(d_sub, 24, 48, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 3, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem3(site, stack, fh, d_sub, hr24, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 6, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let ret_p = HRetPost<M>(site.data, 6, HVar(3), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(15, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 6,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, 15, same_leaf_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_same_leaf_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.e_a, sp.e_b, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq), trans(hargs.right.right, sp.s2_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(3), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, hab,
+                                    heap_pres_trans(site, stack, StackDisj(stack), m_pushed, m_in, m_end, hp_in, hp.left),
+                                    λ hnz => hp.right(j(hev2, λ v _ => is_zero_bits(64, v) = False, hnz)))⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_delta_head<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_DELTA_HEAD(), lo_fn, 7, 2, delta_head_hbody(), HVar(2)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_DELTA_HEAD(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_DELTA_HEAD())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_DELTA_HEAD(), lo_fn, 7, 2, loc.k_fn,
+        delta_head_hbody(), HVar(2), loc.lo_pos, trivial, far_slots_of_le32(7, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_DELTA_HEAD()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_of_call(d_call, 7, 64, sp.d_ok);
+            let d_sub = (d_call - 8) - 56;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 56, d_ge8, hsp_p.left);
+            have hroom: d_sub + 56 <= stack.size = d_sub_room(stack, d_call, 7, d_ge8, d_le, hd.left);
+            have hr16: d_sub + 16 <= stack.size = Nat::le_trans(d_sub + 16, d_sub + 56, stack.size, Nat::add_le_mono_l(d_sub, 16, 56, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 2, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem2(site, stack, fh, d_sub, hr16, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 7, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let f_tot = Succ(Succ(Succ(hwhile_fuel(27, Succ(sp.e_id)))));
+            let ret_p = HRetPost<M>(site.data, 7, HVar(2), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(f_tot, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 7,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, f_tot, delta_head_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_delta_head_body(L, rc, henv0, m_in, sp.sn, sp.e_id, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.e_lt,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right, sp.s1_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(2), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => {
+                                    have hp_tot = heap_pres_trans(site, stack, StackDisj(stack), m_pushed, m_in, m_end, hp_in, hp.left);
+                                    sp.k(env2, m_end, hab, hp_tot,
+                                        λ hnz => k0_has_delta_head_map(DeclBodyOk(L.core, sp.env, m_end), DeclBodyOk(L.core, sp.env, m_pushed),
+                                            λ c hc => ⟨hc.left, Exists(hc.right.witness,
+                                                ⟨trans(sym(word_buf_read_of_stack_pres<M>(L.core.decl_bodies_wb, hp_tot, c,
+                                                    Nat::le_trans(c + 1, sp.env.len(), L.core.decl_cap, hc.left, sp.st.core.decl_mem.left))),
+                                                 hc.right.proof.left), hc.right.proof.right⟩)⟩,
+                                            sp.sn.nodes, sp.e_id,
+                                            hp.right(j(hev2, λ v _ => is_zero_bits(64, v.add(BitVec::ofNat(1, n := 64))) = False, hnz))))
+                                }⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_unfold_once<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_UNFOLD_ONCE(), lo_fn, 10, 2, unfold_once_hbody(), HVar(2)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_UNFOLD_ONCE(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_UNFOLD_ONCE())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_UNFOLD_ONCE(), lo_fn, 10, 2, loc.k_fn,
+        unfold_once_hbody(), HVar(2), loc.lo_pos, trivial, far_slots_of_le32(10, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_UNFOLD_ONCE()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_conv(d_call, 10, 936, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 80;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 80, d_ge8, hsp_p.left);
+            have hroom: d_sub + 80 <= stack.size = d_sub_room(stack, d_call, 10, d_ge8, d_le, hd.left);
+            have hr16: d_sub + 16 <= stack.size = Nat::le_trans(d_sub + 16, d_sub + 80, stack.size, Nat::add_le_mono_l(d_sub, 16, 80, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 2, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem2(site, stack, fh, d_sub, hr16, env_c, m_pushed);
+            have hdh_in: K0HasDeltaHead(DeclBodyOk(L.core, sp.env, m_in), sp.sn.nodes, sp.e_id) =
+                k0_has_delta_head_map(DeclBodyOk(L.core, sp.env, m_pushed), DeclBodyOk(L.core, sp.env, m_in),
+                    λ c hc => decl_body_ok_pres(L.core, sp.env, sp.st.core.decl_mem.left, conv_pres_of_stack(L.core, hp_in), c, hc),
+                    sp.sn.nodes, sp.e_id, sp.hdh);
+            let rc: HRunCtx<M>(site, stack, d_sub, 10, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let ret_p = HRetPost<M>(site.data, 10, HVar(2), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(55, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 10,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, 55, unfold_once_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_unfold_once_body(L, rc, henv0, m_in, sp.sn, sp.e_id, sp.e, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.e_lt, sp.dec_e, hdh_in,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right, sp.s1_eq)),
+                        λ h_end m_end hp => {
+                            let out = hp.witness; let ex = hp.proof;
+                            Exists(BitVec::ofNat(ex.witness), ⟨⟨trivial, ⟨trivial, sym(ex.proof.left)⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, out), hab,
+                                    Exists(ex.witness, ⟨hev2, ex.proof.right⟩))⟩)
+                        }, p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_reduce_eq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_REDUCE_EQ(), lo_fn, 11, 4, reduce_eq_hbody(), HVar(4)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_REDUCE_EQ(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_REDUCE_EQ())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_REDUCE_EQ(), lo_fn, 11, 4, loc.k_fn,
+        reduce_eq_hbody(), HVar(4), loc.lo_pos, trivial, far_slots_of_le32(11, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_REDUCE_EQ()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_conv(d_call, 11, 1056, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 88;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 88, d_ge8, hsp_p.left);
+            have hroom: d_sub + 88 <= stack.size = d_sub_room(stack, d_call, 11, d_ge8, d_le, hd.left);
+            have hr32: d_sub + 32 <= stack.size = Nat::le_trans(d_sub + 32, d_sub + 88, stack.size, Nat::add_le_mono_l(d_sub, 32, 88, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 4, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem4(site, stack, fh, d_sub, hr32, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 11, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let f_tot = reduce_eq_fuel(sp.sn.fuel);
+            let ret_p = HRetPost<M>(site.data, 11, HVar(4), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(f_tot, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 11,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, f_tot, reduce_eq_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_reduce_eq_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.eta_mode, sp.e_a, sp.e_b, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq),
+                            trans(hargs.right.right.left, sp.s2_eq), trans(hargs.right.right.right, sp.s3_eq)),
+                        λ h_end m_end hp => {
+                            let out = hp.witness;
+                            let ex_st = hp.proof; let ex_ra = ex_st.proof; let ex_rb = ex_ra.proof;
+                            let p = ex_rb.proof;
+                            Exists(BitVec::ofNat(ex_st.witness), ⟨⟨trivial, ⟨trivial, sym(p.right.left)⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, out), hab,
+                                    Exists(ex_st.witness, Exists(ex_ra.witness, Exists(ex_rb.witness,
+                                        ⟨p.left, ⟨hev2, p.right.right⟩⟩))))⟩)
+                        }, p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_eq_ty<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_IS_DEF_EQ_TY(), lo_fn, 11, 3, is_def_eq_ty_hbody(), HVar(3)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_IS_DEF_EQ_TY(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_IS_DEF_EQ_TY())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_IS_DEF_EQ_TY(), lo_fn, 11, 3, loc.k_fn,
+        is_def_eq_ty_hbody(), HVar(3), loc.lo_pos, trivial, far_slots_of_le32(11, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_IS_DEF_EQ_TY()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_conv(d_call, 11, 928, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 88;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 88, d_ge8, hsp_p.left);
+            have hroom: d_sub + 88 <= stack.size = d_sub_room(stack, d_call, 11, d_ge8, d_le, hd.left);
+            have hr24: d_sub + 24 <= stack.size = Nat::le_trans(d_sub + 24, d_sub + 88, stack.size, Nat::add_le_mono_l(d_sub, 24, 88, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 3, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem3(site, stack, fh, d_sub, hr24, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 11, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let ret_p = HRetPost<M>(site.data, 11, HVar(3), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(160, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 11,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, 160, is_def_eq_ty_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_is_def_eq_ty_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.e_a, sp.e_b, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq), trans(hargs.right.right, sp.s2_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(3), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, hp.witness), hab,
+                                    λ hnz herr => hp.proof(j(hev2, λ v _ => is_zero_bits(64, v) = False, hnz), herr))⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_eq_tm<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_IS_DEF_EQ(), lo_fn, 12, 4, is_def_eq_hbody(), HVar(4)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_IS_DEF_EQ(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_IS_DEF_EQ())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_IS_DEF_EQ(), lo_fn, 12, 4, loc.k_fn,
+        is_def_eq_hbody(), HVar(4), loc.lo_pos, trivial, far_slots_of_le32(12, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_IS_DEF_EQ()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_conv(d_call, 12, 920, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 96;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 96, d_ge8, hsp_p.left);
+            have hroom: d_sub + 96 <= stack.size = d_sub_room(stack, d_call, 12, d_ge8, d_le, hd.left);
+            have hr32: d_sub + 32 <= stack.size = Nat::le_trans(d_sub + 32, d_sub + 96, stack.size, Nat::add_le_mono_l(d_sub, 32, 96, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 4, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem4(site, stack, fh, d_sub, hr32, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 12, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let f_tot = is_def_eq_fuel(sp.sn.fuel);
+            let ret_p = HRetPost<M>(site.data, 12, HVar(4), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(f_tot, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 12,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, f_tot, is_def_eq_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_is_def_eq_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.ty_id, sp.e_a, sp.e_b, sp.e_ty, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.a_lt, sp.b_lt, sp.ty_lt, sp.dec_a, sp.dec_b, sp.dec_ty,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq),
+                            trans(hargs.right.right.left, sp.s2_eq), trans(hargs.right.right.right, sp.s3_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(4), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, hp.witness), hab,
+                                    λ hnz herr => hp.proof.right(j(hev2, λ v _ => is_zero_bits(64, v) = False, hnz), herr))⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_eq_neut<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_EQ_NEUTRAL(), lo_fn, 12, 3, eq_neutral_hbody(), HVar(3)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_EQ_NEUTRAL(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_EQ_NEUTRAL())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_EQ_NEUTRAL(), lo_fn, 12, 3, loc.k_fn,
+        eq_neutral_hbody(), HVar(3), loc.lo_pos, trivial, far_slots_of_le32(12, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_EQ_NEUTRAL()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let hd = d_sub_ge_conv(d_call, 12, 920, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 96;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 96, d_ge8, hsp_p.left);
+            have hroom: d_sub + 96 <= stack.size = d_sub_room(stack, d_call, 12, d_ge8, d_le, hd.left);
+            have hr24: d_sub + 24 <= stack.size = Nat::le_trans(d_sub + 24, d_sub + 96, stack.size, Nat::add_le_mono_l(d_sub, 24, 96, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 3, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem3(site, stack, fh, d_sub, hr24, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 12, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let ret_p = HRetPost<M>(site.data, 12, HVar(3), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(318, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 12,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, 318, eq_neutral_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_eq_neutral_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.e_a, sp.e_b, hd.right,
+                            conv_state_of_stack(L, sp.st, hp_in), sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq), trans(hargs.right.right, sp.s2_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(3), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, hp.witness), hab,
+                                    λ hnz herr => {
+                                        let ex = hp.proof.right(j(hev2, λ v _ => is_zero_bits(64, v.add(BitVec::ofNat(1, n := 64))) = False, hnz), herr);
+                                        Exists(ex.witness, Exists(ex.proof.witness,
+                                            ⟨trans(hev2, ex.proof.proof.left), ex.proof.proof.right⟩))
+                                    })⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}
+
+fn mk_conv_callee_eq_neut_hi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack),
+    fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
+    L: K05ConvLayout<M>(site, stack),
+    {p_prev: Prog}, {lo_fn: Nat},
+    loc: CoreFnLoc(site.program, p_prev, LBL_EQ_NEUTRAL_HI(), lo_fn, 16, 4, eq_neutral_hi_hbody(), HVar(4)),
+    d0: Nat,
+    ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
+    C0Callee<M>(site, stack, LBL_EQ_NEUTRAL_HI(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_EQ_NEUTRAL_HI())) {
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_EQ_NEUTRAL_HI(), lo_fn, 16, 4, loc.k_fn,
+        eq_neutral_hi_hbody(), HVar(4), loc.lo_pos, trivial, far_slots_of_le32(16, trivial),
+        loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
+        conv_spec_le<M>(site, stack, L, d0),
+        conv_spec_le_weaken<M>(site, stack, L, d0), ih,
+        conv_spec_le<M>(site, stack, L, Succ(d0), LBL_EQ_NEUTRAL_HI()),
+        λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
+            let sp = hsp_p.right;
+            let rem = sp.sn.max_depth - sp.sn.depth;
+            have hd_1160: 1160 + 384 * rem <= d_call =
+                Nat::le_trans(1160 + 384 * rem, 1280 + 384 * rem, d_call,
+                    Nat::add_le_mono_r(384 * rem, 1160, 1280, trivial), sp.d_ok);
+            let hd = d_sub_ge_conv(d_call, 16, 1024, rem, hd_1160);
+            let d_sub = (d_call - 8) - 128;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 128, d_ge8, hsp_p.left);
+            have hroom: d_sub + 128 <= stack.size = d_sub_room(stack, d_call, 16, d_ge8, d_le, hd.left);
+            have hr32: d_sub + 32 <= stack.size = Nat::le_trans(d_sub + 32, d_sub + 128, stack.size, Nat::add_le_mono_l(d_sub, 32, 128, trivial), hroom);
+            let m_in = h_init_mem(stack, d_sub, 4, env_c, m_pushed);
+            have hp_in = heap_pres_h_init_mem4(site, stack, fh, d_sub, hr32, env_c, m_pushed);
+            let rc: HRunCtx<M>(site, stack, d_sub, 16, conv_check_spec<M>(site, stack, L)) =
+                HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
+            let ret_p = HRetPost<M>(site.data, 16, HVar(4), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            ⟨hd.left, Exists(691, λ henv0 hargs =>
+                hstep_map_callee_spec(site, stack, d_sub, 16,
+                    conv_check_spec<M>(site, stack, L),
+                    conv_spec_le<M>(site, stack, L, d0),
+                    rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, 691, eq_neutral_hi_hbody(), henv0, m_in, ret_p,
+                    (hw_weak(rc.spec_weaken,
+                        hstep_eq_neutral_hi_body(L, rc, henv0, m_in, sp.sn, sp.a_id, sp.b_id, sp.tag, sp.e_a, sp.e_b,
+                            conv_state_of_stack(L, sp.st, hp_in), hd.right, sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b,
+                            λ na hna => trans(cong_fn<K0ArenaNode, Nat>(λ n => n.tag, k0_option_some_inj(na, sp.nd_a, trans(sym(hna), sp.nth_a))), sp.tag_a),
+                            λ nb hnb => trans(cong_fn<K0ArenaNode, Nat>(λ n => n.tag, k0_option_some_inj(nb, sp.nd_b, trans(sym(hnb), sp.nth_b))), sp.tag_b),
+                            sp.tag_hi,
+                            trans(hargs.left, sp.s0_eq), trans(hargs.right.left, sp.s1_eq),
+                            trans(hargs.right.right.left, sp.s2_eq), trans(hargs.right.right.right, sp.s3_eq)),
+                        λ h_end m_end hp =>
+                            Exists(h_end(4), ⟨⟨trivial, ⟨trivial, refl⟩⟩,
+                                λ env2 hev2 hab => sp.k(env2, m_end, conv_out_pre_stack(L, hp_in, hp.witness), hab,
+                                    λ hnz herr => {
+                                        let ex = hp.proof.right(j(hev2, λ v _ => is_zero_bits(64, v.add(BitVec::ofNat(1, n := 64))) = False, hnz), herr);
+                                        Exists(ex.witness, Exists(ex.proof.witness,
+                                            ⟨trans(hev2, ex.proof.proof.left), ex.proof.proof.right⟩))
+                                    })⟩),
+                        p2 := ret_p)).run))⟩
+        })
+}

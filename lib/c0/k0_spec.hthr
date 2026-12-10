@@ -23,7 +23,7 @@ import option;
 // 1. K0 Syntax, De Bruijn Algebra, and Derived Formers
 
 // Maximum universe level in K0 (`2^64 - 1`).
-fn k0_max_level() → Nat { 18446744073709551615 }
+fn k0_max_level() → Nat { Nat::pow(2, 64) - 1 }
 
 fn k0_nat_eqb(a, b: Nat) → Bool { a.leb(b) && b.leb(a) }
 

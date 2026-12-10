@@ -23,42 +23,37 @@ fn repo_root() -> PathBuf {
 #[test]
 fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let root = repo_root();
-    let modules = loader::load(
-        &root.join("lib/c0/k0_5_elf.hthr"),
-        &[root.join("lib/std"), root.join("lib")],
-    )
-    .map_err(|e| e.msg)
-    .expect("load k0_5_elf closure");
+    let search_dirs = [root.join("lib/std"), root.join("lib")];
+    let modules = loader::load(&root.join("lib/c0/k0_5_elf.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_5_elf closure");
+    let parse_sound_modules = loader::load(&root.join("lib/c0/k0_5_parse_sound.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_5_parse_sound closure");
+    let alg_modules = loader::load(&root.join("lib/c0/k0_alg.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_alg closure");
 
     let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
     let (cache, _) = heather_cache::Cache::open(decl_cache);
     let cache = Arc::new(cache);
     let mut e = Elaborator::with_prelude_for_export().expect("prelude");
     e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    for m in &modules {
-        e.elab_module_source(&m.name, &m.src)
-            .unwrap_or_else(|err| panic!("{}: {err}", m.name));
+    let mut loaded = std::collections::HashSet::new();
+    for m in modules
+        .iter()
+        .chain(parse_sound_modules.iter())
+        .chain(alg_modules.iter())
+    {
+        if loaded.insert(m.name.clone()) {
+            e.elab_module_source(&m.name, &m.src)
+                .unwrap_or_else(|err| panic!("{}: {err}", m.name));
+        }
     }
     let whnf_src = std::fs::read_to_string(root.join("lib/c0/k0_5_whnf.hthr"))
         .expect("read lib/c0/k0_5_whnf.hthr");
     e.elab_module_source("k0_5_whnf", &whnf_src)
         .unwrap_or_else(|err| panic!("k0_5_whnf: {err}"));
-    let high_src = std::fs::read_to_string(root.join("lib/c0/c0_high.hthr"))
-        .expect("read lib/c0/c0_high.hthr");
-    e.elab_module_source("c0_high", &high_src)
-        .unwrap_or_else(|err| panic!("c0_high: {err}"));
-    let parse_src = std::fs::read_to_string(root.join("lib/c0/k0_5_parse.hthr"))
-        .expect("read lib/c0/k0_5_parse.hthr");
-    e.elab_module_source("k0_5_parse", &parse_src)
-        .unwrap_or_else(|err| panic!("k0_5_parse: {err}"));
-    let spec_src = std::fs::read_to_string(root.join("lib/c0/k0_spec.hthr"))
-        .expect("read lib/c0/k0_spec.hthr");
-    e.elab_module_source("k0_spec", &spec_src)
-        .unwrap_or_else(|err| panic!("k0_spec: {err}"));
-    let sound_src = std::fs::read_to_string(root.join("lib/c0/k0_5_sound.hthr"))
-        .expect("read lib/c0/k0_5_sound.hthr");
-    e.elab_module_source("k0_5_sound", &sound_src)
-        .unwrap_or_else(|err| panic!("k0_5_sound: {err}"));
     e.set_gate(Arc::new(heather_elab::gate::NoGate));
 
     let all_roots: &[&str] = &[
@@ -84,10 +79,13 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "c0_high::demo_mix_is_callee",
         "c0_high::demo_hash_array_returns",
         "c0_high::demo_ergo_returns",
-        // lib/c0/k0_5_parse.hthr
+        // lib/c0/k0_5_parse.hthr + k0_5_parse_helpers_sound.hthr + k0_5_parse_sound.hthr
         "k0_5_parse::k0_5_parse_returns",
         "k0_5_parse::parse_u64_spec_of_hstep",
         "k0_5_parse::match_tag_spec_of_hstep",
+        "k0_5_parse_helpers_sound::match_tag_spec_of_buf",
+        "k0_5_parse_helpers_sound::parse_u64_spec_of_buf",
+        "k0_5_parse_sound::k0_5_parse_machine_sound",
         // lib/c0/k0_spec.hthr
         "k0_spec::k0_valid_mono",
         "k0_spec::k0_strict_env_wf_le3_push_def",
@@ -122,6 +120,9 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_5_elf::k0_5_elf_fits",
         "k0_5_elf::k0_5_elf_file_fits_1m",
         "k0_5_elf::k0_5_elf_exit_contract",
+        // lib/c0/k0_alg.hthr (algorithmic-to-declarative K0 metatheory)
+        "k0_alg::k0_alg_check_env_sound",
+        "k0_alg::k0_alg_check_env_le3_sound",
     ];
 
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();
