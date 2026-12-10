@@ -14,11 +14,19 @@
 //! one to its source and its dependencies before it replays it, re-checking
 //! it in the kernel (`crates/web/src/images.rs`). A module the store has no
 //! image of is shipped as source, and the page elaborates it.
+//!
+//! The page reads the manifest at start and fetches a module's files only
+//! when a check's closure needs them (`web/src/heather.js`). Their names
+//! carry a hash of their bytes (`sources/<module>.<hash>.hthr`), so a file
+//! never changes under its name: a server can let browsers keep them
+//! (`Cache-Control: immutable`), and the page's worker keeps them across
+//! visits in Cache Storage. Only `library.json` names the current ones.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use heather_cache::module_image::{ModuleImageCache, SourceKey};
+use heather_cache::sha256;
 
 use crate::loader;
 
@@ -93,13 +101,13 @@ fn bundle(search: &[PathBuf], cache_dir: &Path, out: &Path, roots: &[String]) ->
     let mut images = 0;
     for (module, imports) in &modules {
         let file = file_name(&module.name);
-        let source = format!("sources/{file}.hthr");
+        let source = format!("sources/{file}.{}.hthr", content_hash(module.src.as_bytes()));
         write(&out.join(&source), module.src.as_bytes())?;
         let key = SourceKey::for_source(&module.name, &module.src, module.lint_profile());
         let image = match store.image_for_source(key).map_err(|e| format!("the store at {}: {e}", cache_dir.display()))? {
             Some(path) => {
                 let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                let image = format!("images/{file}.hmi");
+                let image = format!("images/{file}.{}.hmi", content_hash(&bytes));
                 write(&out.join(&image), &bytes)?;
                 images += 1;
                 format!("\"{image}\"")
@@ -119,6 +127,12 @@ fn bundle(search: &[PathBuf], cache_dir: &Path, out: &Path, roots: &[String]) ->
     let manifest = format!("{{\n  \"modules\": [\n{}\n  ]\n}}\n", entries.join(",\n"));
     write(&out.join("library.json"), manifest.as_bytes())?;
     Ok((modules.len(), images))
+}
+
+/// The part of a file's name that changes with its bytes: 64 bits of their
+/// SHA-256, in hex.
+fn content_hash(bytes: &[u8]) -> String {
+    sha256::hex(&sha256::sha256(bytes))[..16].to_string()
 }
 
 /// A module name as a file name: `::` would be a path separator nowhere

@@ -201,10 +201,60 @@ fn the_sorting_closure_replays_whole() {
     let modules = bundle(&repo, &dir.join("bundle"), &[], &["lib/std/data/sorting.hthr"]);
     assert!(modules.len() > 10 && modules.iter().all(|(_, _, image, _)| image.is_some()));
 
-    let mut session = session(&modules, true);
-    let report = session.check_text("main", "import sorting;\ntheorem t(): Zero = Zero { refl }\n");
+    // As the page starts: the manifest's imports alone. The first check
+    // names every module the buffer needs, at once and in dependency order.
+    let mut session = Session::new();
+    for (name, _, _, imports) in &modules {
+        session.set_imports(name, imports.clone());
+    }
+    let buffer = "import sorting;\ntheorem t(): Zero = Zero { refl }\n";
+    let report = session.check_text("main", buffer);
+    let mut all: Vec<&str> = modules.iter().map(|(name, _, _, _)| name.as_str()).collect();
+    let mut missing: Vec<&str> = report.missing.iter().map(String::as_str).collect();
+    for (at, name) in missing.iter().enumerate() {
+        let (_, _, _, imports) = modules.iter().find(|(n, _, _, _)| n == name).unwrap();
+        assert!(imports.iter().all(|i| missing[..at].contains(&i.as_str())), "`{name}` before its imports: {missing:?}");
+    }
+    all.sort_unstable();
+    missing.sort_unstable();
+    assert_eq!(missing, all, "the bundle is sorting's closure");
+
+    // The page fetches them: the check then replays every one.
+    for (name, source, image, _) in &modules {
+        session.set_file(name, source);
+        session.set_image(name, image.clone().unwrap());
+    }
+    let report = session.check_text("main", buffer);
     assert!(report.ok(), "{report:?}");
     let refused: Vec<_> = session.loads().iter().filter(|load| !load.replayed).collect();
     assert!(refused.is_empty(), "{refused:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A bundle's files are named by their bytes, so a browser may keep them:
+/// a module whose source changes gets new names, the others keep theirs.
+#[test]
+fn bundled_files_are_named_by_their_bytes() {
+    let (dir, _) = library("names");
+    let files = |out: &Path| -> Vec<String> {
+        let manifest = std::fs::read_to_string(out.join("library.json")).unwrap();
+        manifest
+            .split('"')
+            .filter(|part| part.starts_with("sources/") || part.starts_with("images/"))
+            .map(str::to_string)
+            .collect()
+    };
+    let before = files(&dir.join("bundle"));
+    assert_eq!(before.len(), 8, "{before:?}");
+    for file in &before {
+        let stem = file.rsplit_once('.').unwrap().0;
+        let hash = stem.rsplit_once('.').unwrap().1;
+        assert!(hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "{file}");
+    }
+    std::fs::write(dir.join("lib/d.hthr"), format!("{D}\n// edited\n")).unwrap();
+    bundle(&dir, &dir.join("bundle2"), &["lib"], &["lib/d.hthr"]);
+    let after = files(&dir.join("bundle2"));
+    let changed: Vec<&String> = after.iter().filter(|file| !before.contains(file)).collect();
+    assert!(changed.len() == 2 && changed.iter().all(|file| file.contains("/d.")), "{changed:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
