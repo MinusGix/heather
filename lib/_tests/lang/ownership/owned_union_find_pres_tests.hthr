@@ -29,7 +29,7 @@ import placement_seam;
 import spec_world;
 import spec_closed;
 
-fn ds() → List<owned::TypeDesc> { [DList(SWord(WBits(64))), DRecord(Object, [SNamed(0), SWord(WBits(64)), SWord(WBits(64))])] }
+fn ds() → List<owned::TypeDesc> { [DList(SWord(WBits(64)))] }
 fn T() → Nat → Type { spec_tys(ds()) }
 fn S() → Strs(T()) { spec_strs(ds()) }
 

@@ -8113,6 +8113,24 @@ fn schema_used_len(ds: List<TypeDesc>, fs: List<Func>) → Nat {
     close_used_named(ds.len() + 1, ds, funcs_used_named(fs))
 }
 
+fn entry_used_named(e: TypeEntry) → Nat {
+    nat_max_u(desc_used_named(e.desc), match e.packed { Some(sh) => shape_used_named(sh), None => 0 })
+}
+
+fn close_used_tbl(fuel: Nat, tbl: List<TypeEntry>, n: Nat) → Nat {
+    match fuel {
+        Zero => tbl.len(),
+        Succ(f) => {
+            let n1 = (tbl.take(n)).foldl(λ acc e => nat_max_u(acc, entry_used_named(e)), n);
+            match n1.leb(n) { True => n, False => close_used_tbl(f, tbl, n1) }
+        },
+    }
+}
+
+fn table_used_len(tbl: List<TypeEntry>, fs: List<Func>) → Nat {
+    close_used_tbl(tbl.len() + 1, tbl, funcs_used_named(fs))
+}
+
 fn is_id_prefix(m: List<Nat>, i, limit: Nat) → Bool {
     match limit {
         Zero => True,
@@ -8550,11 +8568,12 @@ fn resolve_one_unit(ds, h_used_ds: List<TypeDesc>, u: Unit) → Tac<ModKind> {
                 False => pure(MKFallback),
                 True => {
                     let is_poly = !exact;
+                    let need_poly = !exact || h_used_ds.len().same(0);
                     let ck_exact <- match exact as λ _ => Tac<Option<GlobalRef>> {
                         True => lookup_owner_suffix(owner, display, "::checked"),
                         False => pure(None),
                     };
-                    let ck_poly <- match prefix_concrete || poly_ok as λ _ => Tac<Option<GlobalRef>> {
+                    let ck_poly <- match need_poly && (prefix_concrete || poly_ok) as λ _ => Tac<Option<GlobalRef>> {
                         True => lookup_owner_suffix(owner, display, "::checked_poly"),
                         False => pure(None),
                     };
@@ -8566,7 +8585,7 @@ fn resolve_one_unit(ds, h_used_ds: List<TypeDesc>, u: Unit) → Tac<ModKind> {
                                 True => lookup_owner_suffix(owner, display, "::placed"),
                                 False => pure(None),
                             };
-                            let pl_poly <- match prefix_concrete || poly_ok as λ _ => Tac<Option<GlobalRef>> {
+                            let pl_poly <- match need_poly && (prefix_concrete || poly_ok) as λ _ => Tac<Option<GlobalRef>> {
                                 True => lookup_owner_suffix(owner, display, "::placed_poly"),
                                 False => pure(None),
                             };
@@ -9167,7 +9186,7 @@ fn publish_checked_mod(
     let emit_mod = can_mod && !body_jumps(f.body);
     let h_used_len = schema_used_len(ds, fs);
     let h_used_ds = ds.take(h_used_len);
-    let emit_poly = emit_mod && h_used_len.leb(ds.len());
+    let emit_poly = emit_mod && h_used_len.same(0);
     match has_loops {
         False => {
             let fq <- intern_at(func_ty, q_func(q, f));
@@ -9705,7 +9724,10 @@ fn owned(name: String, reprs: List<WordReprEntry> := registered(WordReprEntry), 
         Accepted(g) => {
             let qual_name <- canonical_global_name(name, g);
             let cache = OwnedCache(entries, reprs.map(λ (r: WordReprEntry) => str_to_codes(r.repr)));
-            let rd <- reflect_decl_with(sub_at(reprs, cache, 32), reprs, cache, name, g, Nil, False, Nil);
+            let rd0 <- reflect_decl_with(sub_at(reprs, cache, 32), reprs, cache, name, g, Nil, False, Nil);
+            let all_fs = Cons(rd0.f, rd0.units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
+            let used_len = table_used_len(rd0.tbl, all_fs);
+            let rd = Reflected(rd0.f, rd0.units, rd0.tbl.take(used_len), rd0.parts, rd0.stack, rd0.keep);
             let oe = compact_owned_entry(name, qual_name, reprs, rd);
             let ds <- publish(name, rd.tbl, rd.f, rd.units, oe);
             let wr <- repr_decls(name, g, reprs);

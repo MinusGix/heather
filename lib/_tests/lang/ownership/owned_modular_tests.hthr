@@ -132,12 +132,16 @@ theorem mod_u64_chain_poly_ok(extra: List<owned::TypeDesc>):
     And(mod_u64_chain::checked_poly(extra), mod_u64_chain::placed_poly(extra))
 }
 
-theorem mod_step5_poly_ok(extra: List<owned::TypeDesc>):
-    owned::check_prog_ok(Cons(owned::DList(shape::SWord(shape::WBits(64))), extra), mod_step5_top::program,
-        [True, True, True, True, True, True, True, True, True, True, True, True, True]) = True ∧
-    owned::place_prog_ok(Cons(owned::DList(shape::SWord(shape::WBits(64))), extra), mod_step5_top::program) = True
+// Verify trailing dead `LoopState` `DRecord` entries are trimmed from `::schema`,
+// so pure-`u64` loopy helpers have `ds = Nil` and every `List<u64>` routine shares
+// the exact schema `[DList(u64)]`.
+theorem mod_schemas_trimmed():
+    mod_gcd_u64::schema = Nil ∧
+    mod_u64_chain::schema = Nil ∧
+    mod_step1::schema = [owned::DList(shape::SWord(shape::WBits(64)))] ∧
+    mod_step5_top::schema = [owned::DList(shape::SWord(shape::WBits(64)))]
 {
-    And(mod_step5_top::checked_poly(extra), mod_step5_top::placed_poly(extra))
+    And(refl, And(refl, And(refl, refl)))
 }
 
 theorem mod_step5_checked_placed():
