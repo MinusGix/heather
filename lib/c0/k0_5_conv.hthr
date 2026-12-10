@@ -213,27 +213,34 @@ fn delta_head_fcmd() → FCmd { compile_hfn_body(2, delta_head_hbody(), HVar(2))
 
 fn unfold_once_hbody() → HCmd {
     hc_seq([
-        hc_load_arena(3, HVar(1), 0),
-        HIfNz(hc_eq(HVar(3), h_imm(1)),
-            hc_seq([
-                hc_load_arena(4, HVar(1), 1),
-                HSet(2, HLoad(HBin(Add, hc_ctx_load(3), HShiftImm(OpShl, HVar(4), BitVec::ofNat(3))))),
-            ]),
-            hc_seq([
-                hc_set_elim_scrut_field(4, 3),
-                HCall3(5, LBL_LOAD_ARENA(), HVar(0), HVar(1), HVar(4)),
-                HCall2(5, LBL_UNFOLD_ONCE(), HVar(0), HVar(5)),
-                hc_load_arena(6, HVar(1), 2),
-                HSet(6, HSelectEq(HVar(4), h_imm(2), HVar(5), HVar(6))),
-                hc_load_arena(7, HVar(1), 3),
-                HSet(7, HSelectEq(HVar(4), h_imm(3), HVar(5), HVar(7))),
-                hc_load_arena(8, HVar(1), 4),
-                HSet(8, HSelectEq(HVar(4), h_imm(4), HVar(5), HVar(8))),
-                hc_load_arena(9, HVar(1), 5),
-                HSet(9, HSelectEq(HVar(4), h_imm(5), HVar(5), HVar(9))),
-                hc_load_arena(4, HVar(1), 1),
-                hc_alloc_node(2, HVar(3), HVar(4), HVar(6), HVar(7), HVar(8), HVar(9)),
-            ])),
+        HSet(2, HVar(1)),
+        hc_depth_enter(3),
+        HIfNz(HVar(3), hc_seq([
+            hc_load_arena(3, HVar(1), 0),
+            HIfNz(hc_eq(HVar(3), h_imm(1)),
+                hc_seq([
+                    hc_load_arena(4, HVar(1), 1),
+                    HSet(2, HLoad(HBin(Add, hc_ctx_load(3), HShiftImm(OpShl, HVar(4), BitVec::ofNat(3))))),
+                ]),
+                hc_seq([
+                    hc_set_elim_scrut_field(4, 3),
+                    HCall3(5, LBL_LOAD_ARENA(), HVar(0), HVar(1), HVar(4)),
+                    HCall2(5, LBL_UNFOLD_ONCE(), HVar(0), HVar(5)),
+                    hc_if_ok(hc_seq([
+                        hc_load_arena(6, HVar(1), 2),
+                        HSet(6, HSelectEq(HVar(4), h_imm(2), HVar(5), HVar(6))),
+                        hc_load_arena(7, HVar(1), 3),
+                        HSet(7, HSelectEq(HVar(4), h_imm(3), HVar(5), HVar(7))),
+                        hc_load_arena(8, HVar(1), 4),
+                        HSet(8, HSelectEq(HVar(4), h_imm(4), HVar(5), HVar(8))),
+                        hc_load_arena(9, HVar(1), 5),
+                        HSet(9, HSelectEq(HVar(4), h_imm(5), HVar(5), HVar(9))),
+                        hc_load_arena(4, HVar(1), 1),
+                        hc_alloc_node(2, HVar(3), HVar(4), HVar(6), HVar(7), HVar(8), HVar(9)),
+                    ])),
+                ])),
+            hc_depth_exit(),
+        ]), HNop),
     ])
 }
 
