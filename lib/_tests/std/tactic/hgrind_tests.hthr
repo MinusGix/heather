@@ -396,13 +396,16 @@ theorem hg_neg_unprovable(a, b: Nat): a = b {
     by hgrind()
 }
 
-// expect-error: hgrind:
+// expect-error: hgrind: need a = b to merge f(a) and f(b)
+// expect-error: tried minimal missing bridge:
 theorem hg_neg_matching_loop_capped(f, g: Nat → Nat, a, b: Nat, loop_hyp: (x: Nat) → f(x) = f(g(x))):
     f(a) = f(b) {
     by hgrind()
 }
 
 // expect-error: hgrind:
+// expect-error: at `c = False`
+// expect-error: closed 1 of 2 branches; this branch remained open
 theorem hg_neg_undecidable_branch(c: Bool, a, b: Nat):
     (match c { True => a, False => b }) = a {
     by hgrind()
@@ -509,5 +512,79 @@ theorem hg_p3b_bv_shift_add_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < 1844674
 // expect-error: hgrind:
 theorem hg_p3b_neg_nested_u64_unprovable(xs: List<u64>, n, x: u64):
     hg_nested_u64_check(xs, n, x) = 1 {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 16. Wave 1B: Focused failure diagnostics (minimal missing bridge,
+//     surviving branch path, and CutSat counterexample / overflow hint)
+
+// Minimal missing bridge on multi-arg function congruence.
+// expect-error: hgrind: need a = b to merge f(a, k) and f(b, k)
+// expect-error: tried minimal missing bridge: need `a = b` to merge `f(a, k)` and `f(b, k)`
+// expect-error: tried lhs cc class:
+theorem hg_diag_minimal_bridge_fn(f: Nat → Nat → Nat, a, b, k: Nat):
+    f(a, k) = f(b, k) {
+    by hgrind()
+}
+
+// Minimal missing bridge modulo CC classes and nested congruence.
+// expect-error: hgrind: need a = b to merge f(g(a), k) and f(g(b), k)
+// expect-error: tried minimal missing bridge:
+theorem hg_diag_minimal_bridge_mod_cc(
+    f: Nat → Nat → Nat, g: Nat → Nat,
+    x, y, a, b, k: Nat,
+    hx: x = f(g(a), k),
+    hy: y = f(g(b), k),
+): x = y {
+    by hgrind()
+}
+
+// Minimal missing bridge on constructor congruence.
+// expect-error: hgrind: need a = b to merge Pair(a, k) and Pair(b, k)
+theorem hg_diag_minimal_bridge_ctor(a, b, k: Nat):
+    Pair(a, k) = Pair(b, k) {
+    by hgrind()
+}
+
+// Distinct constructor mismatch diagnostic.
+// expect-error: hgrind: cannot merge distinct constructors None and Some(a)
+theorem hg_diag_ctor_mismatch(a: Nat):
+    (None<Nat>) = Some(a) {
+    by hgrind()
+}
+
+// Surviving branch path on `List` case split (`xs = []` open, `Cons` closed).
+// expect-error: hgrind:
+// expect-error: at `xs = []`
+// expect-error: closed 1 of 2 branches; this branch remained open
+theorem hg_diag_surviving_branch_list_nil(xs: List<Nat>):
+    (match xs { Nil => 0, Cons(_, _) => 1 }) = 1 {
+    by hgrind()
+}
+
+// Surviving branch path on rule-blocker `j = i ∨ j ≠ i` split (same-key branch
+// closes; distinct-key branch remains open without `hg_map_get(m, j) = v`).
+// expect-error: hgrind:
+// expect-error: at `j = i -> False`
+// expect-error: closed 1 of 2 branches; this branch remained open
+// expect-error: tried lhs cc class: {hg_map_get(hg_map_put(m, i, v), j), hg_map_get(m, j)}
+theorem hg_diag_surviving_branch_rule_blocker(m: Nat → Nat, i, j, v: Nat):
+    hg_map_get(hg_map_put(m, i, v), j) = v {
+    by hgrind()
+}
+
+// CutSat counterexample model note when arithmetic atoms are active.
+// expect-error: hgrind:
+// expect-error: tried cutsat model:
+theorem hg_diag_cutsat_model(a, b: Nat, h: a <= b): a < b {
+    by hgrind()
+}
+
+// BitVec overflow hint when modular `u64` arithmetic fails without a fits guard.
+// expect-error: hgrind:
+// expect-error: tried overflow hint:
+theorem hg_diag_bv_overflow_hint(a, b: u64):
+    (a + b).toNat() = a.toNat() + b.toNat() {
     by hgrind()
 }
