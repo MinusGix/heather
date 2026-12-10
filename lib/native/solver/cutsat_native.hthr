@@ -18,8 +18,10 @@
 //     [0] kind:       0 = dead, 1 = CLe, 2 = CEq, 3 = CDvd, 4 = CNe
 //     [1] proof_id:   row id in `cutsat_cert`'s `NatMap<CAtom>` DB
 //     [2] dvd_mod:    for CDvd: d > 0 (u64), with 0 encoding 2^64 (`U64_MOD`)
-//     [3] const_neg:  0 if const >= 0, 1 if const < 0 (zero always has neg = 0)
-//     [4] const_mag:  |const| in u64 (full 65-bit signed range [-2^64+1, 2^64-1])
+//     [3] const_neg:  0 if 0 <= const < 2^64, 1 if -2^64 < const < 0,
+//                     3 if const = +2^64 (mag = 0), 4 if const = -2^64 (mag = 0)
+//     [4] const_mag:  |const| in u64 for neg in {0, 1}, or 0 for neg in {3, 4}
+//                     (full closed range [-2^64, +2^64], zero always has (0, 0))
 //     [5 + v] coeff:  two's-complement i64 in u64 (|coeff| <= 0x3FFF_FFFF)
 //
 //   Proof step `k` at word `proof_base + k * 6`: `[tag, out_id, a1, a2, a3, a4]`
@@ -142,12 +144,72 @@ owned fn cs_sdiv_pos(x: u64, d: u64) → u64 {
     if x < 0x8000000000000000 { cs_div(x, d) } else { 0 - cs_div(0 - x, d) }
 }
 
-// Signed-magnitude `(neg, mag)` arithmetic (`neg = 2` signals overflow).
+// Signed-magnitude `(neg, mag)` arithmetic over `[-2^64, +2^64]`:
+// `neg = 0` (+mag), `neg = 1` (-mag), `neg = 2` (overflow),
+// `neg = 3` (+2^64, mag = 0), `neg = 4` (-2^64, mag = 0).
+
+owned fn cs_sm_neg_cn(cn: u64, cm: u64) → u64 {
+    if cn = 0 {
+        if 0 < cm { 1 } else { 0 }
+    } else if cn = 1 {
+        0
+    } else if cn = 3 {
+        4
+    } else if cn = 4 {
+        3
+    } else {
+        2
+    }
+}
 
 owned fn cs_sm_add_neg(an: u64, am: u64, bn: u64, bm: u64) → u64 {
-    if an = bn {
+    if (an = 2) || (bn = 2) {
+        2
+    } else if an = 3 {
+        if bn = 0 {
+            if bm = 0 { 3 } else { 2 }
+        } else if bn = 1 {
+            if bm = 0 { 3 } else { 0 }
+        } else if bn = 4 {
+            0
+        } else {
+            2
+        }
+    } else if an = 4 {
+        if bn = 0 {
+            if bm = 0 { 4 } else { 1 }
+        } else if bn = 1 {
+            if bm = 0 { 4 } else { 2 }
+        } else if bn = 3 {
+            0
+        } else {
+            2
+        }
+    } else if bn = 3 {
+        if an = 0 {
+            if am = 0 { 3 } else { 2 }
+        } else if am = 0 {
+            3
+        } else {
+            0
+        }
+    } else if bn = 4 {
+        if an = 0 {
+            if am = 0 { 4 } else { 1 }
+        } else if am = 0 {
+            4
+        } else {
+            2
+        }
+    } else if an = bn {
         let s = am + bm;
-        if s < am { 2 } else if s = 0 { 0 } else { an }
+        if s < am {
+            if s = 0 { if an = 0 { 3 } else { 4 } } else { 2 }
+        } else if s = 0 {
+            0
+        } else {
+            an
+        }
     } else if am < bm {
         bn
     } else if am = bm {
@@ -158,14 +220,42 @@ owned fn cs_sm_add_neg(an: u64, am: u64, bn: u64, bm: u64) → u64 {
 }
 
 owned fn cs_sm_add_mag(an: u64, am: u64, bn: u64, bm: u64) → u64 {
-    if an = bn { am + bm } else if am < bm { bm - am } else { am - bm }
+    if (an = 2) || (bn = 2) {
+        0
+    } else if an = 3 {
+        if (bn = 1) && (0 < bm) { 0 - bm } else { 0 }
+    } else if an = 4 {
+        if (bn = 0) && (0 < bm) { 0 - bm } else { 0 }
+    } else if bn = 3 {
+        if (an = 1) && (0 < am) { 0 - am } else { 0 }
+    } else if bn = 4 {
+        if (an = 0) && (0 < am) { 0 - am } else { 0 }
+    } else if an = bn {
+        am + bm
+    } else if am < bm {
+        bm - am
+    } else {
+        am - bm
+    }
 }
 
 owned fn cs_sm_scale_neg(an: u64, am: u64, kn: u64, km: u64) → u64 {
-    if (am = 0) || (km = 0) {
+    if an = 2 {
+        2
+    } else if km = 0 {
+        0
+    } else if an = 3 {
+        if km = 1 { if kn = 0 { 3 } else { 4 } } else { 2 }
+    } else if an = 4 {
+        if km = 1 { if kn = 0 { 4 } else { 3 } } else { 2 }
+    } else if am = 0 {
         0
     } else if cs_div(0xFFFFFFFFFFFFFFFF, km) < am {
-        2
+        if (am = cs_div(0xFFFFFFFFFFFFFFFF, km) + 1) && (cs_mod(0xFFFFFFFFFFFFFFFF, km) + 1 = km) {
+            if an = kn { 3 } else { 4 }
+        } else {
+            2
+        }
     } else if an = kn {
         0
     } else {
@@ -174,7 +264,15 @@ owned fn cs_sm_scale_neg(an: u64, am: u64, kn: u64, km: u64) → u64 {
 }
 
 owned fn cs_sm_ceil_neg(an: u64, am: u64, d: u64) → u64 {
-    if (d = 0) || (am = 0) || (an = 0) {
+    if d = 0 {
+        0
+    } else if d = 1 {
+        an
+    } else if an = 3 {
+        0
+    } else if an = 4 {
+        1
+    } else if (am = 0) || (an = 0) {
         0
     } else if cs_div(am, d) = 0 {
         0
@@ -184,7 +282,16 @@ owned fn cs_sm_ceil_neg(an: u64, am: u64, d: u64) → u64 {
 }
 
 owned fn cs_sm_ceil_mag(an: u64, am: u64, d: u64) → u64 {
-    if (d = 0) || (am = 0) {
+    if d = 0 {
+        0
+    } else if d = 1 {
+        am
+    } else if an = 3 {
+        cs_div(0xFFFFFFFFFFFFFFFF, d) + 1
+    } else if an = 4 {
+        let q = cs_div(0xFFFFFFFFFFFFFFFF, d);
+        if cs_mod(0xFFFFFFFFFFFFFFFF, d) + 1 = d { q + 1 } else { q }
+    } else if am = 0 {
         0
     } else if an = 0 {
         let q = cs_div(am, d);
@@ -195,17 +302,11 @@ owned fn cs_sm_ceil_mag(an: u64, am: u64, d: u64) → u64 {
 }
 
 // `SDvdCut` new constant (`d = 0` encodes `2^64` with zero multiplications).
-// `cs_dvd_new_cn` returns `2` when the tightened constant would exceed `2^64 - 1`.
+// `cs_dvd_new_cn` returns `2` when the tightened constant would exceed `±2^64`.
 
 owned fn cs_dvd_new_cn(d: u64, p_cn: u64, p_cm: u64, dn: u64, dm: u64) → u64 {
     if d = 0 {
-        if dn = 1 {
-            p_cn
-        } else if (p_cn = 1) && (0 < p_cm) {
-            0
-        } else {
-            2
-        }
+        if dn = 1 { p_cn } else { cs_sm_add_neg(p_cn, p_cm, 3, 0) }
     } else {
         let cn0 = cs_sm_ceil_neg(dn, dm, d);
         let cm0 = cs_sm_ceil_mag(dn, dm, d);
@@ -216,7 +317,7 @@ owned fn cs_dvd_new_cn(d: u64, p_cn: u64, p_cm: u64, dn: u64, dm: u64) → u64 {
 
 owned fn cs_dvd_new_cm(d: u64, p_cn: u64, p_cm: u64, dn: u64, dm: u64) → u64 {
     if d = 0 {
-        if dn = 1 { p_cm } else { 0 - p_cm }
+        if dn = 1 { p_cm } else { cs_sm_add_mag(p_cn, p_cm, 3, 0) }
     } else {
         let cn0 = cs_sm_ceil_neg(dn, dm, d);
         let cm0 = cs_sm_ceil_mag(dn, dm, d);
@@ -327,11 +428,13 @@ owned fn cs_find_ne_clash(buf: List<u64>, b_ne: u64, n_rows: u64, n_vars: u64) �
 
 owned fn cs_norm_zero_row(buf: &mut List<u64>, b: u64, k: u64, pid: u64, d: u64, cn: u64, cm: u64) → u64 {
     let clash: u64 = if k = 1 {
-        if (cn = 0) && (0 < cm) { 1 } else { 0 }
+        if ((cn = 0) && (0 < cm)) || (cn = 3) { 1 } else { 0 }
     } else if k = 2 {
-        if 0 < cm { 2 } else { 0 }
+        if (0 < cm) || (cn = 3) || (cn = 4) { 2 } else { 0 }
     } else if d = 0 {
         if 0 < cm { 3 } else { 0 }
+    } else if (cn = 3) || (cn = 4) {
+        if cs_mod(0xFFFFFFFFFFFFFFFF, d) + 1 ≠ d { 3 } else { 0 }
     } else if cs_mod(cm, d) ≠ 0 {
         3
     } else {
@@ -350,7 +453,17 @@ owned fn cs_norm_div_row(buf: &mut List<u64>, b: u64, g: u64, n_vars: u64) → u
     let pid = cs_rd(buf, b + 1);
     let cn = cs_rd(buf, b + 3);
     let cm = cs_rd(buf, b + 4);
-    let parity_bad: u64 = if k = 2 { if cs_mod(cm, g) ≠ 0 { 1 } else { 0 } } else { 0 };
+    let parity_bad: u64 = if k = 2 {
+        if (cn = 3) || (cn = 4) {
+            if cs_mod(0xFFFFFFFFFFFFFFFF, g) + 1 ≠ g { 1 } else { 0 }
+        } else if cs_mod(cm, g) ≠ 0 {
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
     if parity_bad = 1 {
         cs_set_unsat(&mut buf, 5, pid, g)
     } else {
@@ -366,6 +479,12 @@ owned fn cs_norm_div_row(buf: &mut List<u64>, b: u64, g: u64, n_vars: u64) → u
             if k = 1 {
                 cs_wr(&mut buf, b + 3, cs_sm_ceil_neg(cn, cm, g));
                 cs_wr(&mut buf, b + 4, cs_sm_ceil_mag(cn, cm, g));
+            } else if cn = 3 {
+                cs_wr(&mut buf, b + 3, 0);
+                cs_wr(&mut buf, b + 4, cs_div(0xFFFFFFFFFFFFFFFF, g) + 1);
+            } else if cn = 4 {
+                cs_wr(&mut buf, b + 3, 1);
+                cs_wr(&mut buf, b + 4, cs_div(0xFFFFFFFFFFFFFFFF, g) + 1);
             } else {
                 cs_wr(&mut buf, b + 4, cs_div(cm, g));
             }
@@ -463,18 +582,26 @@ owned fn cs_try_dvd_pair(buf: &mut List<u64>, bd: u64, bl: u64, n_vars: u64) →
             let d = cs_rd(buf, bd + 2);
             let p_cm = cs_rd(buf, bd + 4);
             let p_cn0 = cs_rd(buf, bd + 3);
-            let p_cn: u64 = if rel = 2 { if 0 < p_cm { 1 - p_cn0 } else { p_cn0 } } else { p_cn0 };
+            let p_cn: u64 = if rel = 2 { cs_sm_neg_cn(p_cn0, p_cm) } else { p_cn0 };
             let q_cn = cs_rd(buf, bl + 3);
             let q_cm = cs_rd(buf, bl + 4);
-            let neg_p_cn: u64 = if 0 < p_cm { 1 - p_cn } else { 0 };
+            let neg_p_cn = cs_sm_neg_cn(p_cn, p_cm);
             let dn = cs_sm_add_neg(q_cn, q_cm, neg_p_cn, p_cm);
             let dm = cs_sm_add_mag(q_cn, q_cm, neg_p_cn, p_cm);
             if dn = 2 {
                 0
-            } else if dm = 0 {
+            } else if (dn = 0) && (dm = 0) {
                 0
             } else {
-                let fires: u64 = if d = 0 { 1 } else if cs_mod(dm, d) ≠ 0 { 1 } else { 0 };
+                let fires: u64 = if d = 0 {
+                    if (dn = 3) || (dn = 4) { 0 } else { 1 }
+                } else if (dn = 3) || (dn = 4) {
+                    if cs_mod(0xFFFFFFFFFFFFFFFF, d) + 1 ≠ d { 1 } else { 0 }
+                } else if cs_mod(dm, d) ≠ 0 {
+                    1
+                } else {
+                    0
+                };
                 if fires = 0 {
                     0
                 } else {
@@ -624,13 +751,7 @@ owned fn cs_try_antisym_row(buf: &mut List<u64>, r1: u64, n_rows: u64, n_vars: u
             let cm1 = cs_rd(buf, b1 + 4);
             let cn2 = cs_rd(buf, b2 + 3);
             let cm2 = cs_rd(buf, b2 + 4);
-            let opp: u64 = if (cm1 = 0) && (cm2 = 0) {
-                1
-            } else if (cm1 = cm2) && (cn1 ≠ cn2) {
-                1
-            } else {
-                0
-            };
+            let opp: u64 = if (cn1 ≠ 2) && (cn2 = cs_sm_neg_cn(cn1, cm1)) && (cm1 = cm2) { 1 } else { 0 };
             if opp = 1 {
                 if cs_vars_rel(buf, b1, b2, n_vars) = 2 {
                     res := cs_apply_antisym_pair(&mut buf, b1, b2);

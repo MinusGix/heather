@@ -1452,6 +1452,10 @@ theorem catom_modeq(atoms: List<Int>, dm: Nat, ea, eb: IExpr,
 fn CNeq<A>(a, b: A) → Type { a ≠ b }
 fn proj_l<P, Q>(h: P ∧ Q) → P { h.left }
 fn proj_r<P, Q>(h: P ∧ Q) → Q { h.right }
+theorem cutsat_squash_elim<P>(q: ∥P∥, f: P → False): False {
+    unsquash_empty(squash_map<P, False>(q, f))
+}
+theorem cutsat_squash_intro<P>(p: P): ∥P∥ { squash(p) }
 
 theorem cutsat_by_contra_le(a, b: Int, f: b < a → False): a <= b { Int::le_of_not_lt(b, a, f) }
 theorem cutsat_by_contra_lt(a, b: Int, f: b <= a → False): a < b { Int::lt_of_not_le(a, b, f) }

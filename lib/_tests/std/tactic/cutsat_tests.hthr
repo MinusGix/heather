@@ -266,7 +266,85 @@ theorem cutsat_nat_sub_nested(a, b, c: Nat, h: b + c <= a): (a - b) - c + b + c 
     by cutsat()
 }
 
-// 17. Refusal controls: satisfiable goals report concrete counterexample models
+// 17. Pruned `cutsat_cert`: two dependent-`let` `cutsat` calls in one theorem with many unused context hyps
+theorem cutsat_pruned_dependent_lets(
+    a, b, c, d, e, f, g, h_v, i, j, k, l: Nat,
+    u1: a <= b, u2: b <= c, u3: c <= d, u4: d <= e,
+    u5: e <= f, u6: f <= g, u7: g <= h_v, u8: h_v <= i,
+    u9: i <= j, u10: j <= k, u11: k <= l,
+    p1: a + 1 <= c, p2: c + 1 <= e): a + 2 <= e {
+    let mid: a + 1 <= e = by cutsat();
+    let mid2: a + 2 <= e = by cutsat();
+    mid2
+}
+
+// 18. `∥P∥` Squash hypothesis and goal unfolding (zero axioms)
+theorem cutsat_squash_single(a, b, c: Nat, h1: ∥a <= b∥, h2: b < c): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_and(a, b, c: Nat, h: ∥a <= b ∧ b < c∥): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_eq_ne(a, b, c: Nat, h1: ∥a = b∥, h2: ∥b ≠ c∥, h3: a <= c): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_nested_and(a, b, c, d: Nat, h: ∥a <= b ∧ (b <= c ∧ c < d)∥): a < d {
+    by cutsat()
+}
+
+theorem cutsat_squash_goal(a, b: Nat, h: ∥a + 1 <= b∥): ∥a < b∥ {
+    by cutsat()
+}
+
+// 19. Defined predicate and alias unfolding (`SlotFull` / `RingValid` / `let` aliases)
+spec fn DemoSlotFull(b: u8) → Type {
+    b < 0x80
+}
+
+spec fn DemoRingValid(len, cap: Nat) → Type {
+    len <= cap ∧ 0 < cap
+}
+
+fn demo_double(x: Nat) → Nat {
+    x + x
+}
+
+theorem cutsat_unfold_slot_full(b: u8, h: DemoSlotFull(b)): b.toNat() < 128 {
+    by cutsat()
+}
+
+theorem cutsat_unfold_squashed_ring_valid(len, cap: Nat, h: ∥DemoRingValid(len, cap)∥):
+    len < cap + 1 {
+    by cutsat()
+}
+
+theorem cutsat_unfold_let_and_fn_alias(x: Nat, h: x = 5): demo_double(x) = 10 {
+    let y = x + 1;
+    let _: (y = 6) = by cutsat();
+    by cutsat()
+}
+
+// 20. `fits(64)` / `< U64_MOD` (`±2^64` constant boundary)
+theorem cutsat_fits_64_add(a, b: Nat, ha: a.fits(64), hb: b < 10, hsum: a + b < U64_MOD):
+    (a + b).fits(64) {
+    by cutsat()
+}
+
+theorem cutsat_u64_mod_succ(x: u64, h: x.toNat() + 1 < U64_MOD):
+    (x + 1).toNat() = x.toNat() + 1 {
+    by cutsat()
+}
+
+// 21. Refusal controls: satisfiable goals report concrete counterexample models,
+// and non-arithmetic goals fail fast in 1 RPC without looking up bridge refs.
+// expect-error: cutsat: no arithmetic constraints
+theorem cutsat_refuses_non_arith(A, B: Type, h: A): B {
+    by cutsat()
+}
+
 // expect-error: cutsat: satisfiable
 theorem cutsat_refuses_sat(x, y: Int, h: x <= y): y <= x {
     by cutsat()
