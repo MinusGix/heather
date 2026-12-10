@@ -42,6 +42,7 @@ import checker;
 import checker_diag;
 import bytes_level;
 import placement;
+import owned_modular;
 import word_repr;
 import word_repr_find;
 import tactic;
@@ -123,7 +124,7 @@ fn prog_refusal_go(strs: Strs(schema_tys()), sigs: Nat → Sig, fs: List<Func>, 
         Cons(f, rest) => {
             let b = match local { Nil => True, Cons(x, _) => x };
             let lrest = match local { Nil => Nil, Cons(_, t) => t };
-            let here = match b {
+            let here: Option<Why> = match b {
                 True => f.refusal(schema_tys(), strs, sigs, λ _ => False, λ _ => False, i),
                 False => match Sig::ok(schema_tys(), strs, f.sig) { True => None, False => Some(WOwn) },
             };
@@ -162,6 +163,83 @@ theorem check_prog_ok_of(ds: List<TypeDesc>, fs: List<Func>, local: List<Bool>,
     check_prog_ok(ds, fs, local) = True
 {
     j(sym(h), λ o _ => (match o { None => True, Some(_) => False }) = True, refl)
+}
+
+fn leaf_sigs(f: Func) → Nat → Sig {
+    λ (g: Nat) => match g { Zero => f.sig, Succ(k) => (Nil: List<Sig>).nth(k).unwrap_or(f.sig) }
+}
+
+theorem check_ok_refusal(ds: List<TypeDesc>, f: Func, h: check_ok(ds, f) = True):
+    f.refusal(schema_tys(), schema_strs(ds), leaf_sigs(f), no_prim(), no_prim(), 0) = None
+{
+    let p = (Sig::ok(schema_tys(), schema_strs(ds), f.sig)).and_true_parts(
+        match f.refusal(schema_tys(), schema_strs(ds), leaf_sigs(f), no_prim(), no_prim(), 0) { None => True, Some(_) => False }, h);
+    match f.refusal(schema_tys(), schema_strs(ds), leaf_sigs(f), no_prim(), no_prim(), 0) as λ o =>
+        (match o { None => True, Some(_) => False }) = True → o = None {
+        None => λ _ => refl,
+        Some(_) => λ no => absurd(no),
+    }(p.right)
+}
+
+theorem prog_refusal_go_nth(strs: Strs(schema_tys()), sigs: Nat → Sig, fs: List<Func>):
+    (local: List<Bool>) → (i: Nat) →
+    prog_refusal_go(strs, sigs, fs, local, i) = None →
+    (k: Nat) → (k + 1).leb(fs.len()) = True → local.nth(k) = Some(True) →
+    (func_at(fs, k)).refusal(schema_tys(), strs, sigs, no_prim(), no_prim(), i + k) = None
+{
+    match fs {
+        Nil => λ _ _ _ k hk _ => absurd(hk),
+        Cons(f, rest) => λ local i h k hk hl =>
+            match local as λ ls =>
+                prog_refusal_go(strs, sigs, Cons(f, rest), ls, i) = None →
+                ls.nth(k) = Some(True) →
+                (func_at(Cons(f, rest), k)).refusal(schema_tys(), strs, sigs, no_prim(), no_prim(), i + k) = None {
+                Nil => λ _ no => absurd(no),
+                Cons(b, lrest) => λ hc hlc => {
+                    let here: Option<Why> = match b {
+                        True => f.refusal(schema_tys(), strs, sigs, λ _ => False, λ _ => False, i),
+                        False => match Sig::ok(schema_tys(), strs, f.sig) { True => None, False => Some(WOwn) },
+                    };
+                    let parts: (here = None ∧ prog_refusal_go(strs, sigs, rest, lrest, i + 1) = None) =
+                        match here as λ o =>
+                            (match o { Some(w) => Some(ProgFault(i, w)), None => prog_refusal_go(strs, sigs, rest, lrest, i + 1) }) = None →
+                            o = None ∧ prog_refusal_go(strs, sigs, rest, lrest, i + 1) = None {
+                            Some(_) => λ no => absurd(no),
+                            None => λ hrest => And(refl, hrest),
+                        }(hc);
+                    match k as λ jx =>
+                        (jx + 1).leb((Cons(f, rest)).len()) = True →
+                        (Cons(b, lrest)).nth(jx) = Some(True) →
+                        (func_at(Cons(f, rest), jx)).refusal(schema_tys(), strs, sigs, no_prim(), no_prim(), i + jx) = None {
+                        Zero => λ _ hb0 => {
+                            have hbt: (b = True) = Option::some_inj(b, True, hb0);
+                            j(hbt, λ bx _ => (match bx {
+                                True => f.refusal(schema_tys(), strs, sigs, λ _ => False, λ _ => False, i),
+                                False => match Sig::ok(schema_tys(), strs, f.sig) { True => None, False => Some(WOwn) },
+                            }) = None, parts.left)
+                        },
+                        Succ(kp) => λ hkp hlkp =>
+                            j(i.add_succ_left(kp), λ idx _ => (func_at(rest, kp)).refusal(schema_tys(), strs, sigs, no_prim(), no_prim(), idx) = None,
+                                prog_refusal_go_nth(strs, sigs, rest, lrest, i + 1, parts.right, kp, hkp, hlkp)),
+                    }(hk, hlc)
+                },
+            }(h, hl),
+    }
+}
+
+theorem check_prog_ok_at(ds: List<TypeDesc>, fs: List<Func>, local: List<Bool>,
+    h: check_prog_ok(ds, fs, local) = True,
+    k: Nat, hk: (k + 1).leb(fs.len()) = True, hl: local.nth(k) = Some(True)):
+    (func_at(fs, k)).refusal(schema_tys(), schema_strs(ds), prog_sigs(fs), no_prim(), no_prim(), k) = None
+{
+    have hnone: (prog_refusal_go(schema_strs(ds), prog_sigs(fs), fs, local, 0) = None) =
+        match prog_refusal_go(schema_strs(ds), prog_sigs(fs), fs, local, 0) as λ o =>
+            (match o { None => True, Some(_) => False }) = True → o = None {
+            None => λ _ => refl,
+            Some(_) => λ no => absurd(no),
+        }(h);
+    j(k.add_left_zero(), λ idx _ => (func_at(fs, k)).refusal(schema_tys(), schema_strs(ds), prog_sigs(fs), no_prim(), no_prim(), idx) = None,
+        prog_refusal_go_nth(schema_strs(ds), prog_sigs(fs), fs, local, 0, hnone, k, hk, hl))
 }
 
 // A loop function has no routine of its own (`place` inlines it where it is
@@ -237,10 +315,143 @@ theorem place_prog_ok_of(ds: List<TypeDesc>, fs, pfs: List<Func>,
     })(h1)
 }
 
+fn qk_place_cx_pfs(ds: List<TypeDesc>, pfs: List<Func>) → PCx(schema_tys()) {
+    place_cx(schema_tys(), schema_strs(ds), no_prim(), pfs)
+}
+
+theorem place_prog_ok_of_pfs(ds: List<TypeDesc>, fs, pfs: List<Func>,
+    heq: program_fns(fs) = pfs,
+    h: (place_all(schema_tys(), qk_place_cx_pfs(ds, pfs), pfs)).is_some() = True):
+    place_prog_ok(ds, fs) = True
+{
+    have h1: ((place_all(schema_tys(), qk_place_cx_pfs(ds, program_fns(fs)), program_fns(fs))).is_some() = True) =
+        j(sym(heq), λ xs _ => (place_all(schema_tys(), qk_place_cx_pfs(ds, xs), xs)).is_some() = True, h);
+    (match place_all(schema_tys(), qk_place_cx_pfs(ds, program_fns(fs)), program_fns(fs)) as λ o => o.is_some() = True → (o.map(λ rs => bytes_level::Program(rs))).is_some() = True {
+        None => λ no => absurd(no),
+        Some(_) => λ _ => refl,
+    })(h1)
+}
+
+theorem place_all_some_nth(tys: Nat → Type, cx: PCx(tys), fs: List<Func>):
+    (place_all(tys, cx, fs)).is_some() = True →
+    (k: Nat) → (k + 1).leb(fs.len()) = True →
+    body_jumps((func_at(fs, k)).body) = False →
+    ((func_at(fs, k)).place(tys, cx)).is_some() = True
+{
+    match fs {
+        Nil => λ _ _ hk _ => absurd(hk),
+        Cons(f, rest) => λ h k hk hnj => {
+            let head_o = match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) };
+            let parts: (head_o.is_some() = True ∧ (place_all(tys, cx, rest)).is_some() = True) =
+                match head_o as λ o1 =>
+                    (o1.and_then(λ r => (place_all(tys, cx, rest)).map(λ rs => Cons(r, rs)))).is_some() = True →
+                    o1.is_some() = True ∧ (place_all(tys, cx, rest)).is_some() = True {
+                    None => λ no => absurd(no),
+                    Some(r) => match place_all(tys, cx, rest) as λ o2 =>
+                            (o2.map(λ rs => Cons(r, rs))).is_some() = True →
+                            True = True ∧ o2.is_some() = True {
+                            None => λ no => absurd(no),
+                            Some(_) => λ _ => And(refl, refl),
+                        },
+                }(h);
+            match k as λ jx =>
+                (jx + 1).leb((Cons(f, rest)).len()) = True →
+                body_jumps((func_at(Cons(f, rest), jx)).body) = False →
+                ((func_at(Cons(f, rest), jx)).place(tys, cx)).is_some() = True {
+                Zero => λ _ hnj0 =>
+                    j(hnj0, λ b _ => (match b { True => Some(loop_stub()), False => f.place(tys, cx) }).is_some() = True, parts.left),
+                Succ(kp) => λ hkp hnjk => place_all_some_nth(tys, cx, rest, parts.right, kp, hkp, hnjk),
+            }(hk, hnj)
+        },
+    }
+}
+
+theorem place_prog_ok_at(ds: List<TypeDesc>, fs: List<Func>,
+    h: place_prog_ok(ds, fs) = True,
+    h0: body_jumps((func_at(fs, 0)).body) = False,
+    k: Nat, hk: (k + 1).leb(fs.len()) = True,
+    hkj: body_jumps((func_at(fs, k)).body) = False):
+    ((func_at(fs, k)).place(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), fs))).is_some() = True
+{
+    match fs as λ xs =>
+        place_prog_ok(ds, xs) = True →
+        body_jumps((func_at(xs, 0)).body) = False →
+        (k + 1).leb(xs.len()) = True →
+        body_jumps((func_at(xs, k)).body) = False →
+        ((func_at(xs, k)).place(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), xs))).is_some() = True {
+        Nil => λ _ _ no _ => absurd(no),
+        Cons(f, rest) => λ hp hnj0 hkc hnjk => {
+            have hpfs: (program_fns(Cons(f, rest)) = Cons(f, rest)) =
+                j(sym(hnj0), λ b _ => (match b { True => Cons(loop_entry(f, (Cons(f, rest)).len()), rest ++ [f]), False => Cons(f, rest) }) = Cons(f, rest), refl);
+            have hall_pfs: ((place_all(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), program_fns(Cons(f, rest))), program_fns(Cons(f, rest)))).is_some() = True) =
+                match place_all(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), program_fns(Cons(f, rest))), program_fns(Cons(f, rest))) as λ o =>
+                    (o.map(λ rs => bytes_level::Program(rs))).is_some() = True → o.is_some() = True {
+                    None => λ no => absurd(no),
+                    Some(_) => λ _ => refl,
+                }(hp);
+            have hall: ((place_all(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), Cons(f, rest)), Cons(f, rest))).is_some() = True) =
+                j(hpfs, λ xs _ => (place_all(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), xs), xs)).is_some() = True, hall_pfs);
+            place_all_some_nth(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), Cons(f, rest)), Cons(f, rest), hall, k, hkc, hnjk)
+        },
+    }(h, h0, hk, hkj)
+}
+
+theorem place_one_transport_direct_cx(
+    ds: List<TypeDesc>, fs1, fs2: List<Func>, f: Func,
+    h_nj: body_jumps(f.body) = False,
+    h_bound: body_calls_in(Nil, f.body) = True,
+    h_pl: (f.place(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), fs1))).is_some() = True,
+):
+    (match body_jumps(f.body) {
+        True => Some(loop_stub()),
+        False => f.place(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), fs2)),
+    }).is_some() = True
+{
+    place_one_transport_direct(schema_tys(), schema_strs(ds),
+        sigs_at(fs1), sigs_at(fs2),
+        prim_or_past(no_prim(), fs1.len()), prim_or_past(no_prim(), fs2.len()),
+        place_how(schema_tys(), schema_strs(ds), prim_or_past(no_prim(), fs1.len()), fs1, fs1.len()),
+        place_how(schema_tys(), schema_strs(ds), prim_or_past(no_prim(), fs2.len()), fs2, fs2.len()),
+        f, h_nj, h_bound, h_pl)
+}
+
+fn qk_bool_list_t() → Type { List<Bool> }
+fn qk_func_body(f: Func) → Body { f.body }
+fn qk_trivial() → True { trivial }
+fn qk_slots_embed_cons(fs1, fs2: List<Func>, srcs, dsts: List<Nat>, k, v: Nat, srest, drest: List<Nat>,
+    h1: SlotMatchSparse(fs1, fs2, srcs, dsts, k, v),
+    h2: SlotsEmbedSparse(fs1, fs2, srcs, dsts, srest, drest)) → SlotsEmbedSparse(fs1, fs2, srcs, dsts, Cons(k, srest), Cons(v, drest))
+{
+    And(h1, h2)
+}
+fn qk_sm_plain(fs1, fs2: List<Func>, srcs, dsts: List<Nat>, k, v: Nat,
+    h_sig: (func_at(fs2, v)).sig = (func_at(fs1, k)).sig,
+    h_nj1: body_jumps((func_at(fs1, k)).body) = False,
+    h_nj2: body_jumps((func_at(fs2, v)).body) = False,
+    h_in1: (k + 1).leb(fs1.len()) = True,
+    h_in2: (v + 1).leb(fs2.len()) = True) → SlotMatchSparse(fs1, fs2, srcs, dsts, k, v)
+{
+    SMPlain(h_sig, h_nj1, h_nj2, h_in1, h_in2)
+}
+fn qk_loop_eq_cons(fs1, fs2: List<Func>, srcs, dsts: List<Nat>, k, v: Nat, Q: Type,
+    h1: func_at(fs2, v) = renumber_func_sparse(srcs, dsts, func_at(fs1, k)),
+    h2: Q) → (func_at(fs2, v) = renumber_func_sparse(srcs, dsts, func_at(fs1, k))) ∧ Q
+{
+    And(h1, h2)
+}
+
 fn place_prog(ds: List<TypeDesc>, f: Func) → Option<bytes_level::Program> { place_program(ds, [f]) }
 
 fn place_ok(ds: List<TypeDesc>, f: Func) → Bool {
     (place_prog(ds, f)).is_some()
+}
+
+theorem place_ok_place(ds: List<TypeDesc>, f: Func,
+    h: place_ok(ds, f) = True,
+    hnj: body_jumps(f.body) = False):
+    (f.place(schema_tys(), place_cx(schema_tys(), schema_strs(ds), no_prim(), [f]))).is_some() = True
+{
+    place_prog_ok_at(ds, [f], h, hnj, 0, refl, hnj)
 }
 
 // `xs[i] := v`, the surface's index assignment, on a list (the reflector
@@ -775,11 +986,37 @@ fn build(items: List<Item>, last: Body) → Body {
     }
 }
 
+// Provenance of a routine in a caller's program: `UOwn` for the function
+// itself, its own lifted loops, external stubs, or non-cached callees;
+// `USpliced` for a routine spliced from a previously published `OwnedEntry`,
+// carrying everything needed to transport `owner::checked` / `owner::placed`
+// in O(|mod_srcs|) without re-checking or re-placing `owner`'s body.
+inductive UnitOrigin {
+    UOwn,
+    USpliced(
+        owner: String,
+        display: String,
+        owner_descs: List<TypeDesc>,
+        owner_used_descs: List<TypeDesc>,
+        has_prog: Bool,
+        prog_len: Nat,
+        src_idx: Nat,
+        own_pos: Nat,
+        slot_pos: Nat,
+        mod_srcs: List<Nat>,
+        mod_own: List<Nat>,
+        mod_jumps: List<Bool>,
+        dsts: List<Nat>,
+        id_t: Bool,
+        id_used: Bool,
+    ),
+}
+
 // A callee of the function being reflected, by its index in the program
 // (`Stmt::Call(1 + k, …)`): another function (signature only) or a loop the
 // reflector lifted out of this one (signature and body), which the published
 // program carries so it is checked and placed with its caller.
-record Unit { sig: Sig, body: Option<Body>, name: String, parts: List<Nat>, is_owned: Bool }
+record Unit { sig: Sig, body: Option<Body>, name: String, parts: List<Nat>, is_owned: Bool, origin: UnitOrigin }
 
 fn units_sigs(us: List<Unit>) → List<Sig> { us.map(λ u => u.sig) }
 
@@ -819,6 +1056,13 @@ record OwnedEntry {
     slots: List<CachedSlot>,
     parts: List<Nat>,
     stack: List<Nat>,
+    qual_name: List<Nat>,
+    mod_srcs: List<Nat>,
+    mod_own: List<Nat>,
+    mod_jumps: List<Bool>,
+    prog_len: Nat,
+    has_prog: Bool,
+    used_len: Nat,
 }
 
 record OwnedCache { entries: List<OwnedEntry>, repr_codes: List<List<Nat>> }
@@ -2726,7 +2970,7 @@ fn callee_of(e: REnv, callee_g: GlobalRef, gn: String, csig: Sig) → Tac<Callee
                 False => pure(None),
             };
             match ord {
-                None => pure(Callee(csig, 1 + e.callees.len(), e.with_callees(e.callees ++ [Unit(csig, None, base_name(gn), Nil, False)]), Nil)),
+                None => pure(Callee(csig, 1 + e.callees.len(), e.with_callees(e.callees ++ [Unit(csig, None, base_name(gn), Nil, False, UOwn)]), Nil)),
                 Some(rd) => match rd.stack {
                   Cons(_, _) => fail("`owned`: `" ++ gn ++ "` holds stack arrays (`List::on_stack`), so it is an entry only: a call of it from another `owned fn` would have to lend it the caller's scratch, which is not reflected yet", []),
                   Nil => pure(Callee(rd.f.sig, 1 + e.callees.len(), e.with_callees(rd.units).with_tbl(rd.tbl), rd.parts)),
@@ -5908,7 +6152,7 @@ fn loop_params_go(state: List<Nat>, splain: List<Bool>, i: Nat, ps: List<body::P
     match ps { Nil => Nil, Cons(p, rest) => Cons(loop_param(state, splain, i, p), loop_params_go(state, splain, i + 1, rest)) }
 }
 
-fn placeholder_unit() → Unit { Unit(Sig(Nil, Nil), None, "the loop", Nil, False) }
+fn placeholder_unit() → Unit { Unit(Sig(Nil, Nil), None, "the loop", Nil, False, UOwn) }
 
 // Reflect the lifted loop `g` (`f#run`, by its designated name `dname`) as a
 // function of the program: at index `1 + outer.len()` when `reserve` (a
@@ -5939,7 +6183,7 @@ fn reflect_lifted_loop(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), fu
                             let sshapes = rb.state.map(λ i => (ps.nth(i).map(λ p => p.code)).unwrap_or(nat_s()));
                             let res = pick_by(sshapes, rb.splain, True).map(λ sh => Result(sh, OFresh));
                             let sig = Sig(ps, res);
-                            let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(sig, Some(rb.body), dname, Nil, as_owned)), False => rb.callees };
+                            let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(sig, Some(rb.body), dname, Nil, as_owned, UOwn)), False => rb.callees };
                             pure(LoopFn(sig, rb.body, idx, cs1, rb.tbl, sshapes, rb.splain, rs.shape, ot.ofn.keep))
                         },
                     }
@@ -6414,7 +6658,7 @@ fn reflect_steps_once(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, args: 
                                                     let kept = drop_flagged(caps, unused);
                                                     let sig = Sig(kept.map(λ c => body::Param(c.local.shape, ByTake)) ++ shs.map(λ sh => body::Param(sh, ByTake)),
                                                         shs.map(λ sh => Result(sh, OFresh)));
-                                                    let cs1 = br.rb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), "its loop over words", Nil, False));
+                                                    let cs1 = br.rb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), "its loop over words", Nil, False, UOwn));
                                                     let e1 = eh.with_callees(cs1).with_tbl(br.rb.tbl);
                                                     let inits <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(init_h), False => pure([init_h]) };
                                                     let ri <- reflect_list(go, e1, inits);
@@ -6503,7 +6747,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                             ++ shs.map(λ sh => body::Param(sh, match shape_is_plain(yb.tbl, sh) { True => ByTake, False => ByWrite }))
                                             ++ [body::Param(u64_s(), ByTake)];
                                         let sig = Sig(ps, pick_by(shs, pl, True).map(λ sh => Result(sh, OFresh)));
-                                        let cs1 = yb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), hash_to_colons(step_n.chars), Nil, False));
+                                        let cs1 = yb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), hash_to_colons(step_n.chars), Nil, False, UOwn));
                                         let inits <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(fc.init), False => pure([fc.init]) };
                                         let ra <- reflect_list(go, e.with_callees(cs1).with_tbl(yb.tbl), sargs.take(nc) ++ [fc.xs] ++ inits);
                                         let e3 = ra.env.emit(Stmt::Lit(WBits(64), 0), u64_s());
@@ -7630,7 +7874,7 @@ fn erased_units(us: List<Unit>, es: List<Func>) → List<Unit> {
         Nil => Nil,
         Cons(u, rest) => match es {
             Nil => us,
-            Cons(g, more) => Cons(Unit(g.sig, u.body.map(λ (_: Body) => g.body), u.name, u.parts, u.is_owned), erased_units(rest, more)),
+            Cons(g, more) => Cons(Unit(g.sig, u.body.map(λ (_: Body) => g.body), u.name, u.parts, u.is_owned, UOwn), erased_units(rest, more)),
         },
     }
 }
@@ -7653,8 +7897,13 @@ fn qk_slocal(sig: Sig, body: Option<Body>, name: List<Nat>, parts: List<Nat>) �
     SLocal(sig, body, name, parts)
 }
 fn qk_sowned(name: List<Nat>) → CachedSlot { SOwned(name) }
-fn qk_owned_entry(name: List<Nat>, reprs: List<List<Nat>>, tbl: List<CachedType>, keep: List<Bool>, f: Func, slots: List<CachedSlot>, parts: List<Nat>, stack: List<Nat>) → OwnedEntry {
-    OwnedEntry(name, reprs, tbl, keep, f, slots, parts, stack)
+fn qk_owned_entry(
+    name: List<Nat>, reprs: List<List<Nat>>, tbl: List<CachedType>, keep: List<Bool>,
+    f: Func, slots: List<CachedSlot>, parts: List<Nat>, stack: List<Nat>,
+    qual_name: List<Nat>, mod_srcs: List<Nat>, mod_own: List<Nat>, mod_jumps: List<Bool>,
+    prog_len: Nat, has_prog: Bool, used_len: Nat,
+) → OwnedEntry {
+    OwnedEntry(name, reprs, tbl, keep, f, slots, parts, stack, qual_name, mod_srcs, mod_own, mod_jumps, prog_len, has_prog, used_len)
 }
 
 record EntryQRefs {
@@ -7732,6 +7981,13 @@ fn q_owned_entry(q: QRefs, eq: EntryQRefs, fq_opt: Option<Expr>, oe: OwnedEntry)
         q_list(q, Global(eq.cached_slot_t), λ (sl: CachedSlot) => q_cached_slot(q, eq, sl), oe.slots),
         q_nat_list(q, oe.parts),
         q_nat_list(q, oe.stack),
+        q_nat_list(q, oe.qual_name),
+        q_nat_list(q, oe.mod_srcs),
+        q_nat_list(q, oe.mod_own),
+        q_list(q, Global(q.bool_t), λ (b: Bool) => q_bool(q, b), oe.mod_jumps),
+        NatLit(oe.prog_len),
+        q_bool(q, oe.has_prog),
+        NatLit(oe.used_len),
     ])
 }
 
@@ -7795,7 +8051,79 @@ fn local_reach_go(fuel: Nat, units: List<Unit>, queue, seen: List<Nat>) → List
     }
 }
 
-fn compact_owned_entry(name: String, reprs: List<WordReprEntry>, rd: Reflected) → OwnedEntry {
+fn unit_jumps_fast(rd_f: Func, units: List<Unit>, k: Nat) → Bool {
+    match k {
+        Zero => body_jumps(rd_f.body),
+        Succ(kp) => match units.nth(kp) {
+            None => False,
+            Some(u) => match u.origin {
+                USpliced(_, _, _, _, _, _, _, _, slot_pos, _, _, mj, _, _, _) =>
+                    mj.nth(slot_pos).unwrap_or(match u.body { Some(b) => body_jumps(b), None => False }),
+                UOwn => match u.body { Some(b) => body_jumps(b), None => False },
+            },
+        },
+    }
+}
+
+fn nat_max_u(a, b: Nat) → Nat { match a.leb(b) { True => b, False => a } }
+
+fn shape_used_named(s: Shape) → Nat { match s { SWord(_) => 0, SNamed(k) => k + 1 } }
+
+fn sig_used_named(sg: Sig) → Nat {
+    let p = sg.params.foldl(λ acc (x: body::Param) => nat_max_u(acc, shape_used_named(x.code)), 0);
+    sg.results.foldl(λ acc (r: Result) => nat_max_u(acc, shape_used_named(r.code)), p)
+}
+
+fn body_used_named(b: Body) → Nat {
+    match b {
+        Ret(_) => 0,
+        Yield(_) => 0,
+        Jump(_) => 0,
+        Do(st, rest) => {
+            let u = match st { Stmt::Fresh(c, _, _) => shape_used_named(c), _ => 0 };
+            nat_max_u(u, body_used_named(rest))
+        },
+        Join(_, y, n, rest) => nat_max_u(body_used_named(y), nat_max_u(body_used_named(n), body_used_named(rest))),
+    }
+}
+
+fn funcs_used_named(fs: List<Func>) → Nat {
+    fs.foldl(λ acc (f: Func) => nat_max_u(acc, nat_max_u(sig_used_named(f.sig), body_used_named(f.body))), 0)
+}
+
+fn desc_used_named(d: TypeDesc) → Nat {
+    match d {
+        DList(el) => shape_used_named(el),
+        DRecord(_, fs) => fs.foldl(λ acc sh => nat_max_u(acc, shape_used_named(sh)), 0),
+        DOpaque(_) => 0,
+    }
+}
+
+fn close_used_named(fuel: Nat, ds: List<TypeDesc>, n: Nat) → Nat {
+    match fuel {
+        Zero => ds.len(),
+        Succ(f) => {
+            let n1 = (ds.take(n)).foldl(λ acc d => nat_max_u(acc, desc_used_named(d)), n);
+            match n1.leb(n) { True => n, False => close_used_named(f, ds, n1) }
+        },
+    }
+}
+
+fn schema_used_len(ds: List<TypeDesc>, fs: List<Func>) → Nat {
+    close_used_named(ds.len() + 1, ds, funcs_used_named(fs))
+}
+
+fn is_id_prefix(m: List<Nat>, i, limit: Nat) → Bool {
+    match limit {
+        Zero => True,
+        Succ(rem) => match m {
+            Nil => False,
+            Cons(v, rest) => match v.same(i) { True => is_id_prefix(rest, i + 1, rem), False => False },
+        },
+    }
+}
+
+fn compact_owned_entry(name, qual_name: String, reprs: List<WordReprEntry>, rd: Reflected) → OwnedEntry {
     let init_q = body_calls_go(rd.f.body, Nil);
     let reach = local_reach_go(rd.units.len() + 16, rd.units, init_q, Nil);
     // Preserve the original DFS discovery order of `rd.units` so spliced
@@ -7815,7 +8143,43 @@ fn compact_owned_entry(name: String, reprs: List<WordReprEntry>, rd: Reflected) 
     });
     let ctbl = rd.tbl.map(λ (e: TypeEntry) => CachedType(
         str_to_codes(e.key), e.desc, e.field_names.map(λ (s: String) => str_to_codes(s)), str_to_codes(e.ctor_name), e.packed));
-    OwnedEntry(str_to_codes(base_name(name)), reprs.map(λ (r: WordReprEntry) => str_to_codes(r.repr)), ctbl, rd.keep, f_c, slots, rd.parts, rd.stack)
+    let has_loops = rd.units.any_bit(λ u => u.body.is_some());
+    let mod_srcs: List<Nat> = match has_loops {
+        True => Cons(0, kept),
+        False => match rd.units {
+            Nil => match body_calls_in(Nil, rd.f.body) { True => Nil, False => [0] },
+            Cons(_, _) => Nil,
+        },
+    };
+    let mod_own: List<Nat> = match has_loops {
+        True => Cons(0, kept.filter(λ (g: Nat) => match rd.units.nth(g.sub(1)) {
+            Some(u) => !u.is_owned && u.body.is_some(),
+            None => False,
+        })),
+        False => match rd.units {
+            Nil => match body_calls_in(Nil, rd.f.body) { True => Nil, False => [0] },
+            Cons(_, _) => Nil,
+        },
+    };
+    let mod_jumps: List<Bool> = match has_loops {
+        True => mod_srcs.map(λ (k: Nat) => unit_jumps_fast(rd.f, rd.units, k)),
+        False => match rd.units {
+            Nil => [body_jumps(rd.f.body)],
+            Cons(_, _) => Nil,
+        },
+    };
+    let prog_len: Nat = match has_loops {
+        True => 1 + rd.units.len(),
+        False => match rd.units { Nil => 1, Cons(_, _) => 0 },
+    };
+    let all_fs = Cons(rd.f, rd.units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
+    let used_len = schema_used_len(table_descs(rd.tbl), all_fs);
+    OwnedEntry(
+        str_to_codes(base_name(name)),
+        reprs.map(λ (r: WordReprEntry) => str_to_codes(r.repr)),
+        ctbl, rd.keep, f_c, slots, rd.parts, rd.stack,
+        str_to_codes(qual_name), mod_srcs, mod_own, mod_jumps, prog_len, has_loops, used_len,
+    )
 }
 
 fn remap_stmt(id_t: Bool, tmap: List<Nat>, m: Nat → Nat, st: Stmt) → Stmt {
@@ -7839,7 +8203,7 @@ fn remap_body(id_t: Bool, tmap: List<Nat>, m: Nat → Nat, b: Body) → Body {
     }
 }
 
-record PendingLocal { idx: Nat, sig: Sig, body: Body, name: String, parts: List<Nat> }
+record PendingLocal { idx: Nat, sig: Sig, body: Body, name: String, parts: List<Nat>, slot_pos: Nat, own_pos: Nat }
 record SpliceState { callees: List<Unit>, tbl: List<TypeEntry>, cmap: List<Nat>, pending: List<PendingLocal> }
 
 fn splice_slots(
@@ -7847,6 +8211,7 @@ fn splice_slots(
     cache: OwnedCache,
     rshape: Shape → Shape,
     slots: List<CachedSlot>,
+    slot_pos, own_pos: Nat,
     st: SpliceState,
 ) → Tac<Option<SpliceState>> {
     match slots {
@@ -7857,13 +8222,13 @@ fn splice_slots(
                 let lname = codes_to_str(name_codes);
                 match obody {
                     None => {
-                        let u = Unit(remap_sig(rshape, sig), None, lname, parts, False);
-                        splice_slots(splice_one, cache, rshape, rest,
+                        let u = Unit(remap_sig(rshape, sig), None, lname, parts, False, UOwn);
+                        splice_slots(splice_one, cache, rshape, rest, slot_pos + 1, own_pos,
                             SpliceState(st.callees ++ [u], st.tbl, st.cmap ++ [slot_idx], st.pending))
                     },
                     Some(lb) => {
-                        let pend = PendingLocal(slot_idx, sig, lb, lname, parts);
-                        splice_slots(splice_one, cache, rshape, rest,
+                        let pend = PendingLocal(slot_idx, sig, lb, lname, parts, slot_pos, own_pos);
+                        splice_slots(splice_one, cache, rshape, rest, slot_pos + 1, own_pos + 1,
                             SpliceState(st.callees ++ [placeholder_unit()], st.tbl, st.cmap ++ [slot_idx], st.pending ++ [pend]))
                     },
                 }
@@ -7871,7 +8236,7 @@ fn splice_slots(
             SOwned(cname_codes) => {
                 let cname = codes_to_str(cname_codes);
                 match find_unit_in(cache, st.callees, cname, 0) {
-                    Some(k) => splice_slots(splice_one, cache, rshape, rest,
+                    Some(k) => splice_slots(splice_one, cache, rshape, rest, slot_pos + 1, own_pos,
                         SpliceState(st.callees, st.tbl, st.cmap ++ [1 + k], st.pending)),
                     None => match find_owned_entry(cache, cname_codes) {
                         None => pure(None),
@@ -7882,7 +8247,7 @@ fn splice_slots(
                                 None => pure(None),
                                 Some(rd_sub) => match rd_sub.stack {
                                     Cons(_, _) => fail("`owned`: `" ++ cname ++ "` holds stack arrays (`List::on_stack`), so it is an entry only: a call of it from another `owned fn` would have to lend it the caller's scratch, which is not reflected yet", []),
-                                    Nil => splice_slots(splice_one, cache, rshape, rest,
+                                    Nil => splice_slots(splice_one, cache, rshape, rest, slot_pos + 1, own_pos,
                                         SpliceState(rd_sub.units, rd_sub.tbl, st.cmap ++ [slot_idx], st.pending)),
                                 },
                             }
@@ -7894,14 +8259,23 @@ fn splice_slots(
     }
 }
 
-fn fill_pending(rshape: Shape → Shape, id_t: Bool, tmap: List<Nat>, remapper: Nat → Nat, pends: List<PendingLocal>, cs: List<Unit>) → List<Unit> {
+fn fill_pending(
+    owner, display: String,
+    owner_descs, owner_used_descs: List<TypeDesc>,
+    entry: OwnedEntry,
+    dsts: List<Nat>,
+    rshape: Shape → Shape, id_t, id_used: Bool, tmap: List<Nat>, remapper: Nat → Nat,
+    pends: List<PendingLocal>, cs: List<Unit>,
+) → List<Unit> {
     match pends {
         Nil => cs,
         Cons(p, rest) => {
             let sig1 = match id_t { True => p.sig, False => remap_sig(rshape, p.sig) };
             let body1 = remap_body(id_t, tmap, remapper, p.body);
-            let cs1 = cs.update(p.idx.sub(1), λ _ => Unit(sig1, Some(body1), p.name, p.parts, False));
-            fill_pending(rshape, id_t, tmap, remapper, rest, cs1)
+            let src_idx = entry.mod_srcs.nth(p.slot_pos).unwrap_or(0);
+            let orig = USpliced(owner, display, owner_descs, owner_used_descs, entry.has_prog, entry.prog_len, src_idx, p.own_pos, p.slot_pos, entry.mod_srcs, entry.mod_own, entry.mod_jumps, dsts, id_t, id_used);
+            let cs1 = cs.update(p.idx.sub(1), λ _ => Unit(sig1, Some(body1), p.name, p.parts, False, orig));
+            fill_pending(owner, display, owner_descs, owner_used_descs, entry, dsts, rshape, id_t, id_used, tmap, remapper, rest, cs1)
         },
     }
 }
@@ -7914,24 +8288,436 @@ fn splice_entry(fuel: Nat, cache: OwnedCache, display_name: String, entry: Owned
             Succ(f) => {
                 let mt = merge_cached_tbl(tbl, entry.tbl);
                 let id_t = is_id_map(mt.map, 0);
+                let id_used = is_id_prefix(mt.map, 0, entry.used_len);
                 let rshape = λ (sh: Shape) => match id_t { True => sh, False => remap_shape_by(mt.map, sh) };
                 let my_idx = 1 + outer.len();
                 let st0 = SpliceState(outer ++ [placeholder_unit()], mt.tbl, [my_idx], Nil);
-                let ost1 <- splice_slots(λ dn se o t => splice_entry(f, cache, dn, se, o, t), cache, rshape, entry.slots, st0);
+                let ost1 <- splice_slots(λ dn se o t => splice_entry(f, cache, dn, se, o, t), cache, rshape, entry.slots, 1, 1, st0);
                 match ost1 {
                     None => pure(None),
                     Some(st1) => {
                         let remapper = λ (g: Nat) => st1.cmap.nth(g).unwrap_or(g);
                         let sig1 = match id_t { True => entry.f.sig, False => remap_sig(rshape, entry.f.sig) };
                         let body1 = remap_body(id_t, mt.map, remapper, entry.f.body);
-                        let cs1 = st1.callees.update(my_idx.sub(1), λ _ => Unit(sig1, Some(body1), display_name, entry.parts, True));
-                        let cs2 = fill_pending(rshape, id_t, mt.map, remapper, st1.pending, cs1);
+                        let owner = codes_to_str(entry.qual_name);
+                        let owner_descs = entry.tbl.map(λ (ct: CachedType) => ct.desc);
+                        let owner_used_descs = owner_descs.take(entry.used_len);
+                        let dsts: List<Nat> = match entry.has_prog {
+                            True => st1.cmap,
+                            False => match entry.mod_srcs { Nil => Nil, Cons(_, _) => [my_idx] },
+                        };
+                        let my_orig = USpliced(owner, display_name, owner_descs, owner_used_descs, entry.has_prog, entry.prog_len, 0, 0, 0, entry.mod_srcs, entry.mod_own, entry.mod_jumps, dsts, id_t, id_used);
+                        let cs1 = st1.callees.update(my_idx.sub(1), λ _ => Unit(sig1, Some(body1), display_name, entry.parts, True, my_orig));
+                        let cs2 = fill_pending(owner, display_name, owner_descs, owner_used_descs, entry, dsts, rshape, id_t, id_used, mt.map, remapper, st1.pending, cs1);
                         pure(Some(Reflected(Func(sig1, body1), cs2, st1.tbl, entry.parts, Nil, entry.keep)))
                     },
                 }
             },
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// Compositional O(1)-per-callee modular verification & `::ir` / `::program`
+// reference sharing (Part 2 of issues/owned-small-leaf-inlining-and-helper-placement.md).
+
+fn shape_same(a, b: Shape) → Bool {
+    match a {
+        SWord(wa) => match b {
+            SWord(wb) => match wa {
+                WNat => match wb { WNat => True, WBits(_) => False },
+                WBits(na) => match wb { WNat => False, WBits(nb) => na.same(nb) },
+            },
+            SNamed(_) => False,
+        },
+        SNamed(ka) => match b { SWord(_) => False, SNamed(kb) => ka.same(kb) },
+    }
+}
+
+fn shapes_same(a, b: List<Shape>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match b { Nil => False, Cons(y, yr) => shape_same(x, y) && shapes_same(xr, yr) },
+    }
+}
+
+fn sharing_same(a, b: Sharing) → Bool {
+    match a {
+        Plain => match b { Plain => True, _ => False },
+        Object => match b { Object => True, _ => False },
+        Linear => match b { Linear => True, _ => False },
+    }
+}
+
+fn desc_same(a, b: TypeDesc) → Bool {
+    match a {
+        DList(ea) => match b { DList(eb) => shape_same(ea, eb), _ => False },
+        DRecord(sa, fa) => match b { DRecord(sb, fb) => sharing_same(sa, sb) && shapes_same(fa, fb), _ => False },
+        DOpaque(sa) => match b { DOpaque(sb) => sharing_same(sa, sb), _ => False },
+    }
+}
+
+fn descs_same(a, b: List<TypeDesc>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match b { Nil => False, Cons(y, yr) => desc_same(x, y) && descs_same(xr, yr) },
+    }
+}
+
+fn descs_is_prefix(pre, full: List<TypeDesc>) → Bool {
+    match pre {
+        Nil => True,
+        Cons(x, xr) => match full { Nil => False, Cons(y, yr) => desc_same(x, y) && descs_is_prefix(xr, yr) },
+    }
+}
+
+fn q_desc_prefix(q: QRefs, pre: List<TypeDesc>, tail_e: Expr) → Expr {
+    match pre {
+        Nil => tail_e,
+        Cons(d, rest) => ap3(Global(q.cons), Global(q.desc_t), q_desc(q, d), q_desc_prefix(q, rest, tail_e)),
+    }
+}
+
+fn mod_jumps_only_own(srcs: List<Nat>, jumps: List<Bool>, own: List<Nat>) → Bool {
+    match srcs {
+        Nil => True,
+        Cons(k, srest) => match jumps {
+            Nil => False,
+            Cons(b, jrest) => (match b { False => True, True => nat_in(own, k) }) && mod_jumps_only_own(srest, jrest, own),
+        },
+    }
+}
+
+record ModQRefs {
+    renumber_func_sparse_r: GlobalRef,
+    func_at_r: GlobalRef,
+    all_calls_in_r: GlobalRef,
+    all_calls_in_lookup_r: GlobalRef,
+    jumps_at_list_r: GlobalRef,
+    jumps_at_list_lookup_r: GlobalRef,
+    body_calls_in_r: GlobalRef,
+    body_jumps_r: GlobalRef,
+    body_jumps_renumber_sparse_false_r: GlobalRef,
+    body_jumps_renumber_sparse_true_r: GlobalRef,
+    sigs_embed_of_bool_r: GlobalRef,
+    jumps_all_cons_r: GlobalRef,
+    jumps_all_lookup_r: GlobalRef,
+    jumps_at_list_of_all_r: GlobalRef,
+    slots_embed_of_check_r: GlobalRef,
+    qk_loop_eq_cons_r: GlobalRef,
+    func_refusal_transport_sparse_r: GlobalRef,
+    func_refusal_transport_direct_r: GlobalRef,
+    place_one_transport_sparse_r: GlobalRef,
+    place_one_transport_direct_cx_r: GlobalRef,
+    place_one_loop_renumber_sparse_r: GlobalRef,
+    check_prog_ok_at_r: GlobalRef,
+    check_ok_refusal_r: GlobalRef,
+    leaf_sigs_r: GlobalRef,
+    place_prog_ok_of_pfs_r: GlobalRef,
+    qk_place_cx_pfs_r: GlobalRef,
+    place_prog_ok_at_r: GlobalRef,
+    place_ok_place_r: GlobalRef,
+    qk_slots_embed_cons_r: GlobalRef,
+    qk_trivial_r: GlobalRef,
+    qk_sm_plain_r: GlobalRef,
+    nat_list_t: GlobalRef,
+    bool_list_t: GlobalRef,
+}
+
+fn load_mod_qrefs() → Tac<ModQRefs> {
+    let renumber_func_sparse_r <- need_ref("owned_modular::renumber_func_sparse");
+    let func_at_r <- need_ref("placement::func_at");
+    let all_calls_in_r <- need_ref("owned_modular::all_calls_in");
+    let all_calls_in_lookup_r <- need_ref("owned_modular::all_calls_in_lookup");
+    let jumps_at_list_r <- need_ref("owned_modular::jumps_at_list");
+    let jumps_at_list_lookup_r <- need_ref("owned_modular::jumps_at_list_lookup");
+    let body_calls_in_r <- need_ref("owned_modular::body_calls_in");
+    let body_jumps_r <- need_ref("placement::body_jumps");
+    let body_jumps_renumber_sparse_false_r <- need_ref("owned_modular::body_jumps_renumber_sparse_false");
+    let body_jumps_renumber_sparse_true_r <- need_ref("owned_modular::body_jumps_renumber_sparse_true");
+    let sigs_embed_of_bool_r <- need_ref("owned_modular::sigs_embed_of_bool");
+    let jumps_all_cons_r <- need_ref("owned_modular::jumps_all_cons");
+    let jumps_all_lookup_r <- need_ref("owned_modular::jumps_all_lookup");
+    let jumps_at_list_of_all_r <- need_ref("owned_modular::jumps_at_list_of_all");
+    let slots_embed_of_check_r <- need_ref("owned_modular::slots_embed_of_check");
+    let qk_loop_eq_cons_r <- need_ref("owned::qk_loop_eq_cons");
+    let func_refusal_transport_sparse_r <- need_ref("owned_modular::func_refusal_transport_sparse");
+    let func_refusal_transport_direct_r <- need_ref("owned_modular::func_refusal_transport_direct");
+    let place_one_transport_sparse_r <- need_ref("owned_modular::place_one_transport_sparse");
+    let place_one_transport_direct_cx_r <- need_ref("owned::place_one_transport_direct_cx");
+    let place_one_loop_renumber_sparse_r <- need_ref("owned_modular::place_one_loop_renumber_sparse");
+    let check_prog_ok_at_r <- need_ref("owned::check_prog_ok_at");
+    let check_ok_refusal_r <- need_ref("owned::check_ok_refusal");
+    let leaf_sigs_r <- need_ref("owned::leaf_sigs");
+    let place_prog_ok_of_pfs_r <- need_ref("owned::place_prog_ok_of_pfs");
+    let qk_place_cx_pfs_r <- need_ref("owned::qk_place_cx_pfs");
+    let place_prog_ok_at_r <- need_ref("owned::place_prog_ok_at");
+    let place_ok_place_r <- need_ref("owned::place_ok_place");
+    let qk_slots_embed_cons_r <- need_ref("owned::qk_slots_embed_cons");
+    let qk_trivial_r <- need_ref("owned::qk_trivial");
+    let qk_sm_plain_r <- need_ref("owned::qk_sm_plain");
+    let nat_list_t <- need_ref("owned::qk_nat_list_t");
+    let bool_list_t <- need_ref("owned::qk_bool_list_t");
+    pure(ModQRefs(
+        renumber_func_sparse_r, func_at_r, all_calls_in_r, all_calls_in_lookup_r,
+        jumps_at_list_r, jumps_at_list_lookup_r, body_calls_in_r,
+        body_jumps_r, body_jumps_renumber_sparse_false_r, body_jumps_renumber_sparse_true_r,
+        sigs_embed_of_bool_r, jumps_all_cons_r, jumps_all_lookup_r, jumps_at_list_of_all_r,
+        slots_embed_of_check_r, qk_loop_eq_cons_r, func_refusal_transport_sparse_r,
+        func_refusal_transport_direct_r, place_one_transport_sparse_r, place_one_transport_direct_cx_r,
+        place_one_loop_renumber_sparse_r, check_prog_ok_at_r, check_ok_refusal_r, leaf_sigs_r,
+        place_prog_ok_of_pfs_r, qk_place_cx_pfs_r, place_prog_ok_at_r, place_ok_place_r,
+        qk_slots_embed_cons_r, qk_trivial_r, qk_sm_plain_r, nat_list_t, bool_list_t,
+    ))
+}
+
+inductive ModKind {
+    MKFallback,
+    MKDirectLeaf(
+        ir_g: GlobalRef,
+        checked_g: GlobalRef,
+        checked_poly_g: Option<GlobalRef>,
+        placed_g: Option<GlobalRef>,
+        placed_poly_g: Option<GlobalRef>,
+        mod_bound_g: GlobalRef,
+        mod_nj_g: GlobalRef,
+        is_poly: Bool,
+        poly_ok: Bool,
+        owner_used_len: Nat,
+    ),
+    MKSparseLeaf(
+        ir_g: GlobalRef,
+        checked_g: GlobalRef,
+        checked_poly_g: Option<GlobalRef>,
+        placed_g: Option<GlobalRef>,
+        placed_poly_g: Option<GlobalRef>,
+        mod_srcs_g: GlobalRef,
+        mod_bound_g: GlobalRef,
+        mod_nj_g: GlobalRef,
+        dst_idx: Nat,
+        is_poly: Bool,
+        poly_ok: Bool,
+        owner_used_len: Nat,
+    ),
+    MKSparseProg(
+        prog_g: GlobalRef,
+        checked_g: GlobalRef,
+        checked_poly_g: Option<GlobalRef>,
+        placed_g: Option<GlobalRef>,
+        placed_poly_g: Option<GlobalRef>,
+        mod_srcs_g: GlobalRef,
+        mod_bound_g: GlobalRef,
+        mod_jumps_g: GlobalRef,
+        src_idx: Nat,
+        own_pos: Nat,
+        slot_pos: Nat,
+        prog_len: Nat,
+        mod_srcs: List<Nat>,
+        mod_own: List<Nat>,
+        mod_jumps: List<Bool>,
+        dsts: List<Nat>,
+        is_poly: Bool,
+        poly_ok: Bool,
+        owner_used_len: Nat,
+    ),
+}
+
+fn lookup_opt(s: String) → Tac<Option<GlobalRef>> {
+    let c <- lookup(s);
+    match c { Accepted(g) => pure(Some(g)), Refused(_) => pure(None) }
+}
+
+fn lookup_owner_suffix(owner, display, suffix: String) → Tac<Option<GlobalRef>> {
+    let a <- lookup_opt(owner ++ suffix);
+    match a {
+        Some(g) => pure(Some(g)),
+        None => match str_same(owner, display) {
+            True => pure(None),
+            False => lookup_opt(display ++ suffix),
+        },
+    }
+}
+
+fn resolve_one_unit(ds, h_used_ds: List<TypeDesc>, u: Unit) → Tac<ModKind> {
+    match u.origin {
+        UOwn => pure(MKFallback),
+        USpliced(owner, display, owner_descs, owner_used_descs, has_prog, prog_len, src_idx, own_pos, slot_pos, mod_srcs, mod_own, mod_jumps, dsts, id_t, id_used) => {
+            let exact = id_t && descs_same(owner_descs, ds);
+            let prefix_concrete = id_used && descs_is_prefix(owner_used_descs, ds);
+            let poly_ok = id_used && descs_is_prefix(owner_used_descs, h_used_ds);
+            let owner_used_len = owner_used_descs.len();
+            match exact || prefix_concrete {
+                False => pure(MKFallback),
+                True => {
+                    let is_poly = !exact;
+                    let ck_exact <- match exact as λ _ => Tac<Option<GlobalRef>> {
+                        True => lookup_owner_suffix(owner, display, "::checked"),
+                        False => pure(None),
+                    };
+                    let ck_poly <- match prefix_concrete || poly_ok as λ _ => Tac<Option<GlobalRef>> {
+                        True => lookup_owner_suffix(owner, display, "::checked_poly"),
+                        False => pure(None),
+                    };
+                    let ck_main: Option<GlobalRef> = match exact { True => ck_exact, False => ck_poly };
+                    match ck_main {
+                        None => pure(MKFallback),
+                        Some(checked_g) => {
+                            let pl_exact <- match exact as λ _ => Tac<Option<GlobalRef>> {
+                                True => lookup_owner_suffix(owner, display, "::placed"),
+                                False => pure(None),
+                            };
+                            let pl_poly <- match prefix_concrete || poly_ok as λ _ => Tac<Option<GlobalRef>> {
+                                True => lookup_owner_suffix(owner, display, "::placed_poly"),
+                                False => pure(None),
+                            };
+                            let pl_main: Option<GlobalRef> = match exact { True => pl_exact, False => pl_poly };
+                            match has_prog {
+                                False => {
+                                    let oir <- lookup_owner_suffix(owner, display, "::ir");
+                                    let obd <- lookup_owner_suffix(owner, display, "::mod_bound");
+                                    let onj <- lookup_owner_suffix(owner, display, "::mod_nj");
+                                    match oir {
+                                        None => pure(MKFallback),
+                                        Some(ir_g) => match obd {
+                                            None => pure(MKFallback),
+                                            Some(mod_bound_g) => match onj {
+                                                None => pure(MKFallback),
+                                                Some(mod_nj_g) => match mod_srcs {
+                                                    Nil => pure(MKDirectLeaf(ir_g, checked_g, ck_poly, pl_main, pl_poly, mod_bound_g, mod_nj_g, is_poly, poly_ok, owner_used_len)),
+                                                    Cons(_, _) => {
+                                                        let osrcs <- lookup_owner_suffix(owner, display, "::mod_srcs");
+                                                        match osrcs {
+                                                            None => pure(MKFallback),
+                                                            Some(mod_srcs_g) => match dsts {
+                                                                Cons(d0, Nil) => pure(MKSparseLeaf(ir_g, checked_g, ck_poly, pl_main, pl_poly, mod_srcs_g, mod_bound_g, mod_nj_g, d0, is_poly, poly_ok, owner_used_len)),
+                                                                _ => pure(MKFallback),
+                                                            },
+                                                        }
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    }
+                                },
+                                True => match mod_srcs.len().same(dsts.len()) && mod_srcs.len().same(mod_jumps.len()) {
+                                    False => pure(MKFallback),
+                                    True => {
+                                        let oprog <- lookup_owner_suffix(owner, display, "::program");
+                                        let osrcs <- lookup_owner_suffix(owner, display, "::mod_srcs");
+                                        let obd <- lookup_owner_suffix(owner, display, "::mod_bound");
+                                        let oj <- lookup_owner_suffix(owner, display, "::mod_jumps");
+                                        match oprog {
+                                            None => pure(MKFallback),
+                                            Some(prog_g) => match osrcs {
+                                                None => pure(MKFallback),
+                                                Some(mod_srcs_g) => match obd {
+                                                    None => pure(MKFallback),
+                                                    Some(mod_bound_g) => match oj {
+                                                        None => pure(MKFallback),
+                                                        Some(mod_jumps_g) => pure(MKSparseProg(
+                                                            prog_g, checked_g, ck_poly, pl_main, pl_poly,
+                                                            mod_srcs_g, mod_bound_g, mod_jumps_g,
+                                                            src_idx, own_pos, slot_pos, prog_len,
+                                                            mod_srcs, mod_own, mod_jumps, dsts, is_poly, poly_ok, owner_used_len,
+                                                        )),
+                                                    },
+                                                },
+                                            },
+                                        }
+                                    },
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn resolve_mod_units_go(ds, h_used_ds: List<TypeDesc>, us: List<Unit>) → Tac<List<ModKind>> {
+    match us {
+        Nil => pure(Nil),
+        Cons(u, rest) => {
+            let mk <- resolve_one_unit(ds, h_used_ds, u);
+            let more <- resolve_mod_units_go(ds, h_used_ds, rest);
+            pure(Cons(mk, more))
+        },
+    }
+}
+
+fn resolve_mod_units(ds, h_used_ds: List<TypeDesc>, us: List<Unit>) → Tac<List<ModKind>> {
+    let rest <- resolve_mod_units_go(ds, h_used_ds, us);
+    pure(Cons(MKFallback, rest))
+}
+
+fn mod_can_skip_ck(mk: ModKind) → Bool {
+    match mk { MKFallback => False, _ => True }
+}
+
+fn mod_can_skip_pl(mk: ModKind, pfs_len: Nat) → Bool {
+    match mk {
+        MKFallback => False,
+        MKDirectLeaf(_, _, _, pl_g, _, _, _, _, _, _) => pl_g.is_some(),
+        MKSparseLeaf(_, _, _, pl_g, _, _, _, _, _, _, _, _) => pl_g.is_some() && Nat::leb(1, pfs_len),
+        MKSparseProg(_, _, _, pl_g, _, _, _, _, _, _, slot_pos, prog_len, mod_srcs, mod_own, mod_jumps, _, _, _, _) =>
+            match mod_jumps.nth(slot_pos).unwrap_or(False) {
+                True => True,
+                False => pl_g.is_some() && prog_len.leb(pfs_len) && mod_jumps_only_own(mod_srcs, mod_jumps, mod_own),
+            },
+    }
+}
+
+fn prog_refusal_mod_go(strs: Strs(schema_tys()), sigs: Nat → Sig, fs: List<Func>, local, skip: List<Bool>, i: Nat) → Option<ProgFault> {
+    match fs {
+        Nil => None,
+        Cons(f, rest) => {
+            let b = match local { Nil => True, Cons(x, _) => x };
+            let lrest = match local { Nil => Nil, Cons(_, t) => t };
+            let sk = match skip { Nil => False, Cons(x, _) => x };
+            let srest = match skip { Nil => Nil, Cons(_, t) => t };
+            let here: Option<Why> = match b {
+                True => match sk {
+                    True => None,
+                    False => f.refusal(schema_tys(), strs, sigs, λ _ => False, λ _ => False, i),
+                },
+                False => match Sig::ok(schema_tys(), strs, f.sig) { True => None, False => Some(WOwn) },
+            };
+            match here {
+                Some(w) => Some(ProgFault(i, w)),
+                None => prog_refusal_mod_go(strs, sigs, rest, lrest, srest, i + 1),
+            }
+        },
+    }
+}
+
+fn prog_refusal_mod(ds: List<TypeDesc>, fs: List<Func>, local, skip: List<Bool>) → Option<ProgFault> {
+    prog_refusal_mod_go(schema_strs(ds), prog_sigs(fs), fs, local, skip, 0)
+}
+
+fn place_all_mod_ok(cx: PCx(schema_tys()), fs: List<Func>, skip: List<Bool>) → Bool {
+    match fs {
+        Nil => True,
+        Cons(f, rest) => {
+            let sk = match skip { Nil => False, Cons(x, _) => x };
+            let srest = match skip { Nil => Nil, Cons(_, t) => t };
+            let ok = match sk {
+                True => True,
+                False => match body_jumps(f.body) { True => True, False => (f.place(schema_tys(), cx)).is_some() },
+            };
+            match ok { True => place_all_mod_ok(cx, rest, srest), False => False }
+        },
+    }
+}
+
+fn place_prog_ok_mod(ds: List<TypeDesc>, fs: List<Func>, skip: List<Bool>) → Bool {
+    let pfs = program_fns(fs);
+    let cx = place_cx(schema_tys(), schema_strs(ds), no_prim(), pfs);
+    let pskip: List<Bool> = match fs {
+        Nil => Nil,
+        Cons(f, _) => match body_jumps(f.body) { True => Cons(False, skip.drop(1) ++ [False]), False => skip },
+    };
+    place_all_mod_ok(cx, pfs, pskip)
 }
 
 fn intern_at(ty_h: Handle, e: Expr) → Tac<Expr> {
@@ -7948,72 +8734,440 @@ fn intern_expr(e: Expr) → Tac<Expr> {
     intern_at(ty_h, e)
 }
 
-fn intern_funcs(q: QRefs, func_ty: Handle, fs: List<Func>) → Tac<List<Expr>> {
+fn intern_dsts_mod(q: QRefs, nat_list_ty: Handle, plans: List<ModKind>) → Tac<List<Expr>> {
+    match plans {
+        Nil => pure(Nil),
+        Cons(mk, prest) => {
+            let de <- match mk as λ _ => Tac<Expr> {
+                MKSparseLeaf(_, _, _, _, _, _, _, _, dst_idx, _, _, _) => intern_at(nat_list_ty, q_nat_list(q, [dst_idx])),
+                MKSparseProg(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, dsts, _, _, _) => intern_at(nat_list_ty, q_nat_list(q, dsts)),
+                _ => pure(ap1(Global(q.nil), Global(q.nat_t))),
+            };
+            let more <- intern_dsts_mod(q, nat_list_ty, prest);
+            pure(Cons(de, more))
+        },
+    }
+}
+
+fn intern_funcs_mod(q: QRefs, mq: ModQRefs, func_ty: Handle, fs: List<Func>, plans: List<ModKind>, dsts_es: List<Expr>) → Tac<List<Expr>> {
     match fs {
         Nil => pure(Nil),
         Cons(g, rest) => {
-            let fe <- intern_at(func_ty, q_func(q, g));
-            let more <- intern_funcs(q, func_ty, rest);
+            let mk = match plans { Nil => MKFallback, Cons(x, _) => x };
+            let prest = match plans { Nil => Nil, Cons(_, t) => t };
+            let de = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+            let raw_fe: Expr = match mk {
+                MKFallback => q_func(q, g),
+                MKDirectLeaf(ir_g, _, _, _, _, _, _, _, _, _) => Global(ir_g),
+                MKSparseLeaf(ir_g, _, _, _, _, mod_srcs_g, _, _, _, _, _, _) =>
+                    ap3(Global(mq.renumber_func_sparse_r), Global(mod_srcs_g), de, Global(ir_g)),
+                MKSparseProg(prog_g, _, _, _, _, mod_srcs_g, _, _, src_idx, _, _, _, _, _, _, _, _, _, _) =>
+                    ap3(Global(mq.renumber_func_sparse_r), Global(mod_srcs_g), de,
+                        ap2(Global(mq.func_at_r), Global(prog_g), NatLit(src_idx))),
+            };
+            let fe <- intern_at(func_ty, raw_fe);
+            let more <- intern_funcs_mod(q, mq, func_ty, rest, prest, dsts_es.drop(1));
             pure(Cons(fe, more))
         },
     }
 }
 
-record CheckChain { flist: Expr, blist: Expr, proof: Expr }
-
-fn q_checked_chain(q: QRefs, flist_ty, blist_ty: Handle, rfl_e, strs_e, sigs_e: Expr, f_es, b_es: List<Expr>, i: Nat) → Tac<CheckChain> {
-    match f_es {
+// Intern every suffix of a list of `Expr`s so the spine is built once and
+// shared across `::program`, `::checked`, `::placed`, and `::mod_*`.
+fn intern_tails(q: QRefs, list_ty: Handle, elem_ty: Expr, es: List<Expr>) → Tac<List<Expr>> {
+    match es {
         Nil => {
-            let fnil <- intern_at(flist_ty, ap1(Global(q.nil), Global(q.func_t)));
-            let bnil <- intern_at(blist_ty, ap1(Global(q.nil), Global(q.bool_t)));
-            pure(CheckChain(fnil, bnil, rfl_e))
+            let nl <- intern_at(list_ty, ap1(Global(q.nil), elem_ty));
+            pure([nl])
         },
+        Cons(e, rest) => {
+            let ts <- intern_tails(q, list_ty, elem_ty, rest);
+            let tl = ts.nth(0).unwrap_or(ap1(Global(q.nil), elem_ty));
+            let hd <- intern_at(list_ty, ap3(Global(q.cons), elem_ty, e, tl));
+            pure(Cons(hd, ts))
+        },
+    }
+}
+
+fn build_sigs_embeds(q: QRefs, mq: ModQRefs, rfl_e, sigs_e: Expr, plans: List<ModKind>, dsts_es: List<Expr>) → List<Expr> {
+    match plans {
+        Nil => Nil,
+        Cons(mk, prest) => {
+            let dsts_e = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+            let se: Expr = match mk {
+                MKSparseLeaf(ir_g, _, _, _, _, mod_srcs_g, _, _, _, _, _, _) => {
+                    let sigs1_e = ap1(Global(mq.leaf_sigs_r), Global(ir_g));
+                    ap_all(Global(mq.sigs_embed_of_bool_r), [sigs1_e, sigs_e, Global(mod_srcs_g), dsts_e, rfl_e])
+                },
+                MKSparseProg(prog_g, _, _, _, _, mod_srcs_g, _, _, _, _, _, _, _, _, _, _, _, _, _) => {
+                    let sigs1_e = ap1(Global(q.prog_sigs_r), Global(prog_g));
+                    ap_all(Global(mq.sigs_embed_of_bool_r), [sigs1_e, sigs_e, Global(mod_srcs_g), dsts_e, rfl_e])
+                },
+                _ => Global(mq.qk_trivial_r),
+            };
+            Cons(se, build_sigs_embeds(q, mq, rfl_e, sigs_e, prest, dsts_es.drop(1)))
+        },
+    }
+}
+
+fn build_jumps_all_proof(
+    q: QRefs, mq: ModQRefs, rfl_e: Expr,
+    f_es, ftails, j_es, jtails: List<Expr>,
+    plans: List<ModKind>, dsts_es: List<Expr>,
+) → Expr {
+    match f_es {
+        Nil => rfl_e,
+        Cons(fe, frest) => match j_es {
+            Nil => rfl_e,
+            Cons(je, jrest) => {
+                let ftl = ftails.nth(1).unwrap_or(ap1(Global(q.nil), Global(q.func_t)));
+                let jtl = jtails.nth(1).unwrap_or(ap1(Global(q.nil), Global(q.bool_t)));
+                let mk = match plans { Nil => MKFallback, Cons(x, _) => x };
+                let prest = match plans { Nil => Nil, Cons(_, t) => t };
+                let de = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+                let h1: Expr = match mk {
+                    MKFallback => rfl_e,
+                    MKDirectLeaf(_, _, _, _, _, _, mod_nj_g, _, _, _) => Global(mod_nj_g),
+                    MKSparseLeaf(ir_g, _, _, _, _, mod_srcs_g, _, mod_nj_g, _, _, _, _) =>
+                        ap4(Global(mq.body_jumps_renumber_sparse_false_r), Global(mod_srcs_g), de, Global(ir_g), Global(mod_nj_g)),
+                    MKSparseProg(prog_g, _, _, _, _, mod_srcs_g, _, mod_jumps_g, src_idx, _, slot_pos, _, _, _, mod_jumps, _, _, _, _) => {
+                        let f_orig = ap2(Global(mq.func_at_r), Global(prog_g), NatLit(src_idx));
+                        match mod_jumps.nth(slot_pos).unwrap_or(False) {
+                            False => {
+                                let h_j1 = ap_all(Global(mq.jumps_at_list_lookup_r),
+                                    [Global(prog_g), Global(mod_srcs_g), Blank, Global(mod_jumps_g), NatLit(slot_pos), NatLit(src_idx), Global(q.bfalse), rfl_e, rfl_e]);
+                                ap4(Global(mq.body_jumps_renumber_sparse_false_r), Global(mod_srcs_g), de, f_orig, h_j1)
+                            },
+                            True => {
+                                let h_j1 = ap_all(Global(mq.jumps_at_list_lookup_r),
+                                    [Global(prog_g), Global(mod_srcs_g), Blank, Global(mod_jumps_g), NatLit(slot_pos), NatLit(src_idx), Global(q.btrue), rfl_e, rfl_e]);
+                                ap4(Global(mq.body_jumps_renumber_sparse_true_r), Global(mod_srcs_g), de, f_orig, h_j1)
+                            },
+                        }
+                    },
+                };
+                let h2 = build_jumps_all_proof(q, mq, rfl_e, frest, ftails.drop(1), jrest, jtails.drop(1), prest, dsts_es.drop(1));
+                ap_all(Global(mq.jumps_all_cons_r), [fe, ftl, je, jtl, h1, h2])
+            },
+        },
+    }
+}
+
+fn build_loop_slots_eq(
+    mq: ModQRefs, rfl_e: Expr,
+    prog_g, mod_srcs_g: GlobalRef,
+    pfs_e, dsts_e: Expr,
+    cur_s, cur_d: List<Nat>, cur_j: List<Bool>,
+) → Expr {
+    match cur_s {
+        Nil => Global(mq.qk_trivial_r),
+        Cons(k, srest) => match cur_d {
+            Nil => Global(mq.qk_trivial_r),
+            Cons(v, drest) => match cur_j {
+                Nil => Global(mq.qk_trivial_r),
+                Cons(is_j, jrest) => {
+                    let tl = build_loop_slots_eq(mq, rfl_e, prog_g, mod_srcs_g, pfs_e, dsts_e, srest, drest, jrest);
+                    match is_j {
+                        False => tl,
+                        True => ap_all(Global(mq.qk_loop_eq_cons_r), [
+                            Global(prog_g), pfs_e, Global(mod_srcs_g), dsts_e,
+                            NatLit(k), NatLit(v), Blank, rfl_e, tl,
+                        ]),
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn apply_mod_proof(
+    q: QRefs,
+    ds_tails: List<Expr>, h_used_ds: List<TypeDesc>,
+    ex_opt: Option<Expr>,
+    main_g: Option<GlobalRef>, poly_g: Option<GlobalRef>,
+    is_poly, poly_ok: Bool, owner_used_len: Nat,
+) → Option<Expr> {
+    match ex_opt {
+        None => main_g.map(λ g => match is_poly {
+            False => Global(g),
+            True => ap1(Global(g), ds_tails.nth(owner_used_len).unwrap_or(ap1(Global(q.nil), Global(q.desc_t)))),
+        }),
+        Some(ex_e) => match poly_ok {
+            False => None,
+            True => poly_g.map(λ pg => ap1(Global(pg), q_desc_prefix(q, h_used_ds.drop(owner_used_len), ex_e))),
+        },
+    }
+}
+
+fn build_ck_proofs(
+    q: QRefs, mq: ModQRefs,
+    ds_tails: List<Expr>, h_used_ds: List<TypeDesc>,
+    rfl_e, ds_e, strs_e, sigs_e: Expr,
+    ex_opt: Option<Expr>,
+    local: List<Bool>, plans: List<ModKind>, dsts_es, sigs_embeds: List<Expr>, i: Nat,
+) → List<Expr> {
+    match plans {
+        Nil => Nil,
+        Cons(mk, prest) => {
+            let b = match local { Nil => True, Cons(x, _) => x };
+            let lrest = match local { Nil => Nil, Cons(_, t) => t };
+            let dsts_e = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+            let h_sigs = sigs_embeds.nth(0).unwrap_or(Global(mq.qk_trivial_r));
+            let prf: Expr = match b {
+                False => rfl_e,
+                True => match mk {
+                    MKFallback => rfl_e,
+                    MKDirectLeaf(ir_g, checked_g, checked_poly_g, _, _, mod_bound_g, _, is_poly, poly_ok, owner_used_len) => {
+                        match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, Some(checked_g), checked_poly_g, is_poly, poly_ok, owner_used_len) {
+                            None => rfl_e,
+                            Some(hc) => {
+                                let h_ok = ap3(Global(mq.check_ok_refusal_r), ds_e, Global(ir_g), hc);
+                                ap_all(Global(mq.func_refusal_transport_direct_r), [
+                                    Global(q.schema_tys_r), strs_e,
+                                    ap1(Global(mq.leaf_sigs_r), Global(ir_g)), sigs_e,
+                                    NatLit(0), NatLit(i), Global(ir_g),
+                                    rfl_e, Global(mod_bound_g), h_ok,
+                                ])
+                            },
+                        }
+                    },
+                    MKSparseLeaf(ir_g, checked_g, checked_poly_g, _, _, mod_srcs_g, mod_bound_g, _, _, is_poly, poly_ok, owner_used_len) => {
+                        match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, Some(checked_g), checked_poly_g, is_poly, poly_ok, owner_used_len) {
+                            None => rfl_e,
+                            Some(hc) => {
+                                let sigs1_e = ap1(Global(mq.leaf_sigs_r), Global(ir_g));
+                                let h_ok = ap3(Global(mq.check_ok_refusal_r), ds_e, Global(ir_g), hc);
+                                ap_all(Global(mq.func_refusal_transport_sparse_r), [
+                                    Global(q.schema_tys_r), strs_e,
+                                    sigs1_e, sigs_e,
+                                    Global(mod_srcs_g), dsts_e,
+                                    NatLit(0), NatLit(i), Global(ir_g),
+                                    rfl_e, h_sigs, Global(mod_bound_g), h_ok,
+                                ])
+                            },
+                        }
+                    },
+                    MKSparseProg(prog_g, checked_g, checked_poly_g, _, _, mod_srcs_g, mod_bound_g, _, src_idx, own_pos, _, _, _, _, _, _, is_poly, poly_ok, owner_used_len) => {
+                        match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, Some(checked_g), checked_poly_g, is_poly, poly_ok, owner_used_len) {
+                            None => rfl_e,
+                            Some(hc) => {
+                                let sigs1_e = ap1(Global(q.prog_sigs_r), Global(prog_g));
+                                let f_orig = ap2(Global(mq.func_at_r), Global(prog_g), NatLit(src_idx));
+                                let h_bound = ap_all(Global(mq.all_calls_in_lookup_r),
+                                    [Global(mod_srcs_g), Global(prog_g), Blank, Global(mod_bound_g), NatLit(own_pos), NatLit(src_idx), rfl_e]);
+                                let h_ok = ap_all(Global(mq.check_prog_ok_at_r),
+                                    [ds_e, Global(prog_g), Blank, hc, NatLit(src_idx), rfl_e, rfl_e]);
+                                ap_all(Global(mq.func_refusal_transport_sparse_r), [
+                                    Global(q.schema_tys_r), strs_e,
+                                    sigs1_e, sigs_e,
+                                    Global(mod_srcs_g), dsts_e,
+                                    NatLit(src_idx), NatLit(i), f_orig,
+                                    rfl_e, h_sigs, h_bound, h_ok,
+                                ])
+                            },
+                        }
+                    },
+                },
+            };
+            Cons(prf, build_ck_proofs(q, mq, ds_tails, h_used_ds, rfl_e, ds_e, strs_e, sigs_e, ex_opt, lrest, prest, dsts_es.drop(1), sigs_embeds.drop(1), i + 1))
+        },
+    }
+}
+
+fn build_slots_embeds(
+    q: QRefs, mq: ModQRefs, rfl_e, pfs_e, j2_all_e, h_j2_all: Expr,
+    pfs_len: Nat, p_jumps: List<Bool>,
+    plans: List<ModKind>, dsts_es: List<Expr>,
+) → List<Option<Expr>> {
+    match plans {
+        Nil => Nil,
+        Cons(mk, prest) => {
+            let dsts_e = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+            let oe: Option<Expr> = match mk {
+                MKSparseLeaf(ir_g, _, _, pl_g, _, mod_srcs_g, _, mod_nj_g, dst_idx, _, _, _) =>
+                    match pl_g.is_some() && Nat::leb(1, pfs_len) {
+                        False => None,
+                        True => match p_jumps.nth(dst_idx) {
+                            Some(False) => {
+                                let fs1_e = ap3(Global(q.cons), Global(q.func_t), Global(ir_g), ap1(Global(q.nil), Global(q.func_t)));
+                                let h_nj2 = ap_all(Global(mq.jumps_all_lookup_r), [
+                                    pfs_e, j2_all_e, h_j2_all, NatLit(dst_idx), Global(q.bfalse), rfl_e,
+                                ]);
+                                let h_slot = ap_all(Global(mq.qk_sm_plain_r), [
+                                    fs1_e, pfs_e, Global(mod_srcs_g), dsts_e,
+                                    NatLit(0), NatLit(dst_idx), rfl_e, Global(mod_nj_g), h_nj2, rfl_e, rfl_e,
+                                ]);
+                                Some(ap_all(Global(mq.qk_slots_embed_cons_r), [
+                                    fs1_e, pfs_e, Global(mod_srcs_g), dsts_e,
+                                    NatLit(0), NatLit(dst_idx), ap1(Global(q.nil), Global(q.nat_t)), ap1(Global(q.nil), Global(q.nat_t)),
+                                    h_slot, Global(mq.qk_trivial_r),
+                                ]))
+                            },
+                            _ => None,
+                        },
+                    },
+                MKSparseProg(prog_g, _, _, pl_g, _, mod_srcs_g, mod_bound_g, mod_jumps_g, _, _, slot_pos, prog_len, mod_srcs, mod_own, mod_jumps, dsts, _, _, _) =>
+                    match mod_jumps.nth(slot_pos).unwrap_or(False) {
+                        True => None,
+                        False => match pl_g.is_some() && prog_len.leb(pfs_len) && mod_jumps_only_own(mod_srcs, mod_jumps, mod_own) {
+                            False => None,
+                            True => {
+                                let h_loops = build_loop_slots_eq(mq, rfl_e, prog_g, mod_srcs_g, pfs_e, dsts_e, mod_srcs, dsts, mod_jumps);
+                                Some(ap_all(Global(mq.slots_embed_of_check_r), [
+                                    Global(prog_g), pfs_e, Global(mod_srcs_g), dsts_e,
+                                    Blank, Blank, j2_all_e,
+                                    Global(mod_jumps_g), h_j2_all, Global(mod_bound_g), rfl_e, h_loops,
+                                ]))
+                            },
+                        },
+                    },
+                _ => None,
+            };
+            Cons(oe, build_slots_embeds(q, mq, rfl_e, pfs_e, j2_all_e, h_j2_all, pfs_len, p_jumps, prest, dsts_es.drop(1)))
+        },
+    }
+}
+
+fn build_pl_proofs(
+    q: QRefs, mq: ModQRefs,
+    ds_tails: List<Expr>, h_used_ds: List<TypeDesc>,
+    rfl_e, ds_e, strs_e, pfs_e, cx_e: Expr,
+    ex_opt: Option<Expr>,
+    plans: List<ModKind>, dsts_es: List<Expr>, slots_embeds: List<Option<Expr>>,
+) → List<Expr> {
+    match plans {
+        Nil => Nil,
+        Cons(mk, prest) => {
+            let dsts_e = dsts_es.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.nat_t)));
+            let oembed: Option<Expr> = match slots_embeds { Nil => None, Cons(x, _) => x };
+            let prf: Expr = match mk {
+                MKFallback => rfl_e,
+                MKDirectLeaf(ir_g, _, _, pl_g, pl_poly_g, mod_bound_g, mod_nj_g, is_poly, poly_ok, owner_used_len) => {
+                    match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, pl_g, pl_poly_g, is_poly, poly_ok, owner_used_len) {
+                        None => rfl_e,
+                        Some(hp) => {
+                            let fs1_e = ap3(Global(q.cons), Global(q.func_t), Global(ir_g), ap1(Global(q.nil), Global(q.func_t)));
+                            let h_pl = ap4(Global(mq.place_ok_place_r), ds_e, Global(ir_g), hp, Global(mod_nj_g));
+                            ap_all(Global(mq.place_one_transport_direct_cx_r), [
+                                ds_e, fs1_e, pfs_e, Global(ir_g), Global(mod_nj_g), Global(mod_bound_g), h_pl,
+                            ])
+                        },
+                    }
+                },
+                MKSparseLeaf(ir_g, _, _, pl_g, pl_poly_g, mod_srcs_g, mod_bound_g, mod_nj_g, _, is_poly, poly_ok, owner_used_len) => {
+                    match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, pl_g, pl_poly_g, is_poly, poly_ok, owner_used_len) {
+                        None => rfl_e,
+                        Some(hp) => match oembed {
+                            None => rfl_e,
+                            Some(h_embed) => {
+                                let fs1_e = ap3(Global(q.cons), Global(q.func_t), Global(ir_g), ap1(Global(q.nil), Global(q.func_t)));
+                                let h_pl = ap4(Global(mq.place_ok_place_r), ds_e, Global(ir_g), hp, Global(mod_nj_g));
+                                ap_all(Global(mq.place_one_transport_sparse_r), [
+                                    Global(q.schema_tys_r), strs_e, fs1_e, pfs_e,
+                                    Global(mod_srcs_g), dsts_e, Global(ir_g),
+                                    Global(mod_nj_g), Global(mod_bound_g), rfl_e, h_embed, h_pl,
+                                ])
+                            },
+                        },
+                    }
+                },
+                MKSparseProg(prog_g, _, _, pl_g, pl_poly_g, mod_srcs_g, mod_bound_g, mod_jumps_g, src_idx, own_pos, slot_pos, _, _, _, mod_jumps, _, is_poly, poly_ok, owner_used_len) => {
+                    let f_orig = ap2(Global(mq.func_at_r), Global(prog_g), NatLit(src_idx));
+                    match mod_jumps.nth(slot_pos).unwrap_or(False) {
+                        True => {
+                            let h_j = ap_all(Global(mq.jumps_at_list_lookup_r),
+                                [Global(prog_g), Global(mod_srcs_g), Blank, Global(mod_jumps_g), NatLit(slot_pos), NatLit(src_idx), Global(q.btrue), rfl_e, rfl_e]);
+                            ap_all(Global(mq.place_one_loop_renumber_sparse_r), [
+                                Global(q.schema_tys_r), cx_e, Global(mod_srcs_g), dsts_e, f_orig, h_j,
+                            ])
+                        },
+                        False => {
+                            match apply_mod_proof(q, ds_tails, h_used_ds, ex_opt, pl_g, pl_poly_g, is_poly, poly_ok, owner_used_len) {
+                                None => rfl_e,
+                                Some(hp) => match oembed {
+                                    None => rfl_e,
+                                    Some(h_embed) => {
+                                        let h_nj0 = ap_all(Global(mq.jumps_at_list_lookup_r),
+                                            [Global(prog_g), Global(mod_srcs_g), Blank, Global(mod_jumps_g), NatLit(0), NatLit(0), Global(q.bfalse), rfl_e, rfl_e]);
+                                        let h_njk = ap_all(Global(mq.jumps_at_list_lookup_r),
+                                            [Global(prog_g), Global(mod_srcs_g), Blank, Global(mod_jumps_g), NatLit(slot_pos), NatLit(src_idx), Global(q.bfalse), rfl_e, rfl_e]);
+                                        let h_bound = ap_all(Global(mq.all_calls_in_lookup_r),
+                                            [Global(mod_srcs_g), Global(prog_g), Blank, Global(mod_bound_g), NatLit(own_pos), NatLit(src_idx), rfl_e]);
+                                        let h_pl = ap_all(Global(mq.place_prog_ok_at_r),
+                                            [ds_e, Global(prog_g), hp, h_nj0, NatLit(src_idx), rfl_e, h_njk]);
+                                        ap_all(Global(mq.place_one_transport_sparse_r), [
+                                            Global(q.schema_tys_r), strs_e, Global(prog_g), pfs_e,
+                                            Global(mod_srcs_g), dsts_e, f_orig,
+                                            h_njk, h_bound, rfl_e, h_embed, h_pl,
+                                        ])
+                                    },
+                                },
+                            }
+                        },
+                    }
+                },
+            };
+            Cons(prf, build_pl_proofs(q, mq, ds_tails, h_used_ds, rfl_e, ds_e, strs_e, pfs_e, cx_e, ex_opt, prest, dsts_es.drop(1), slots_embeds.drop(1)))
+        },
+    }
+}
+
+fn q_checked_chain_of(
+    q: QRefs, rfl_e, strs_e, sigs_e: Expr,
+    f_es, b_es, ftails, btails, p_es: List<Expr>, i: Nat,
+) → Expr {
+    match f_es {
+        Nil => rfl_e,
         Cons(fe, frest) => match b_es {
-            Nil => {
-                let fnil <- intern_at(flist_ty, ap1(Global(q.nil), Global(q.func_t)));
-                let bnil <- intern_at(blist_ty, ap1(Global(q.nil), Global(q.bool_t)));
-                pure(CheckChain(fnil, bnil, rfl_e))
-            },
+            Nil => rfl_e,
             Cons(be, brest) => {
-                let tail <- q_checked_chain(q, flist_ty, blist_ty, rfl_e, strs_e, sigs_e, frest, brest, i + 1);
-                let fl <- intern_at(flist_ty, ap3(Global(q.cons), Global(q.func_t), fe, tail.flist));
-                let bl <- intern_at(blist_ty, ap3(Global(q.cons), Global(q.bool_t), be, tail.blist));
-                let prf = ap_all(Global(q.prog_refusal_cons_r), [strs_e, sigs_e, fe, tail.flist, be, tail.blist, NatLit(i), rfl_e, tail.proof]);
-                pure(CheckChain(fl, bl, prf))
+                let ftl = ftails.nth(1).unwrap_or(ap1(Global(q.nil), Global(q.func_t)));
+                let btl = btails.nth(1).unwrap_or(ap1(Global(q.nil), Global(q.bool_t)));
+                let pe = p_es.nth(0).unwrap_or(rfl_e);
+                let tail_p = q_checked_chain_of(q, rfl_e, strs_e, sigs_e, frest, brest, ftails.drop(1), btails.drop(1), p_es.drop(1), i + 1);
+                ap_all(Global(q.prog_refusal_cons_r), [strs_e, sigs_e, fe, ftl, be, btl, NatLit(i), pe, tail_p])
             },
         },
     }
 }
 
-record PlaceChain { flist: Expr, proof: Expr }
-
-fn q_placed_chain(q: QRefs, flist_ty: Handle, rfl_e, cx_e: Expr, f_es: List<Expr>) → Tac<PlaceChain> {
+fn q_placed_chain_of(
+    q: QRefs, rfl_e, cx_e: Expr,
+    f_es, ftails, p_es: List<Expr>,
+) → Expr {
     match f_es {
-        Nil => {
-            let fnil <- intern_at(flist_ty, ap1(Global(q.nil), Global(q.func_t)));
-            pure(PlaceChain(fnil, rfl_e))
-        },
+        Nil => rfl_e,
         Cons(fe, frest) => {
-            let tail <- q_placed_chain(q, flist_ty, rfl_e, cx_e, frest);
-            let fl <- intern_at(flist_ty, ap3(Global(q.cons), Global(q.func_t), fe, tail.flist));
-            let prf = ap_all(Global(q.place_all_some_cons_r), [Global(q.schema_tys_r), cx_e, fe, tail.flist, rfl_e, tail.proof]);
-            pure(PlaceChain(fl, prf))
+            let ftl = ftails.nth(1).unwrap_or(ap1(Global(q.nil), Global(q.func_t)));
+            let pe = p_es.nth(0).unwrap_or(rfl_e);
+            let tail_p = q_placed_chain_of(q, rfl_e, cx_e, frest, ftails.drop(1), p_es.drop(1));
+            ap_all(Global(q.place_all_some_cons_r), [Global(q.schema_tys_r), cx_e, fe, ftl, pe, tail_p])
         },
     }
 }
 
-fn publish_checked(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>, oe: OwnedEntry, reuse_fq: Bool) → Tac<List<Decl>> {
+fn publish_checked_mod(
+    name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>,
+    oe: OwnedEntry, reuse_fq, can_mod: Bool, plans: List<ModKind>,
+) → Tac<List<Decl>> {
     let ds = table_descs(tbl);
     let fs = Cons(f, units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
     let local = Cons(True, units.map(λ u => u.body.is_some()));
     let has_loops = units.any_bit(λ u => u.body.is_some());
     let q <- load_qrefs();
     let eq <- load_entry_qrefs();
-    let dq_raw = q_list(q, Global(q.desc_t), λ (d: TypeDesc) => q_desc(q, d), ds);
-    let dq <- intern_expr(dq_raw);
+    let mq <- load_mod_qrefs();
+    let schema_ty <- as_type(Global(q.schema_t)).or_fail("`owned`: schema_t: ");
+    let d_es = ds.map(λ (d: TypeDesc) => q_desc(q, d));
+    let ds_tails <- intern_tails(q, schema_ty, Global(q.desc_t), d_es);
+    let dq = ds_tails.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.desc_t)));
     let func_ty <- as_type(Global(q.func_t)).or_fail("`owned`: func_t: ");
     let rfl_e = ap2(Global(q.rfl), Blank, Blank);
     let schema_decl = Decl(AsValue, name ++ "::schema", Nil, Global(q.schema_t), dq);
+    let emit_mod = can_mod && !body_jumps(f.body);
+    let h_used_len = schema_used_len(ds, fs);
+    let h_used_ds = ds.take(h_used_len);
+    let emit_poly = emit_mod && h_used_len.leb(ds.len());
     match has_loops {
         False => {
             let fq <- intern_at(func_ty, q_func(q, f));
@@ -8024,14 +9178,65 @@ fn publish_checked(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit
                 Nil => {
                     let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
                         Equation(ap2(Global(q.check_ok_r), dq, fq), Global(q.btrue)), rfl_e);
-                    match place_ok(ds, f) {
+                    let placed_ok = place_ok(ds, f);
+                    let placed_decls: List<Decl> = match placed_ok {
+                        True => [Decl(AsTheorem, name ++ "::placed", Nil,
+                            Equation(ap2(Global(q.place_ok_r), dq, fq), Global(q.btrue)), rfl_e)],
+                        False => Nil,
+                    };
+                    let mod_decls <- match emit_mod as λ _ => Tac<List<Decl>> {
+                        False => pure(Nil),
                         True => {
-                            let placed_decl = Decl(AsTheorem, name ++ "::placed", Nil,
-                                Equation(ap2(Global(q.place_ok_r), dq, fq), Global(q.btrue)), rfl_e);
-                            pure([schema_decl, ir_decl, checked_decl, placed_decl, entry_decl])
+                            let call_free = body_calls_in(Nil, f.body);
+                            let self_ok = call_free || body_calls_in([0], f.body);
+                            match self_ok {
+                                False => pure(Nil),
+                                True => {
+                                    let fb_proj <- need_ref("owned::qk_func_body");
+                                    let fb_e = ap1(Global(fb_proj), fq);
+                                    let nj_decl = Decl(AsTheorem, name ++ "::mod_nj", Nil,
+                                        Equation(ap1(Global(mq.body_jumps_r), fb_e), Global(q.bfalse)), rfl_e);
+                                    let bdecls <- match call_free as λ _ => Tac<List<Decl>> {
+                                        True => {
+                                            let nil_nat = ap1(Global(q.nil), Global(q.nat_t));
+                                            let bd_decl = Decl(AsTheorem, name ++ "::mod_bound", Nil,
+                                                Equation(ap2(Global(mq.body_calls_in_r), nil_nat, fb_e), Global(q.btrue)), rfl_e);
+                                            pure([bd_decl, nj_decl])
+                                        },
+                                        False => {
+                                            let srcs_e <- intern_expr(q_nat_list(q, [0]));
+                                            let srcs_decl = Decl(AsValue, name ++ "::mod_srcs", Nil, Global(mq.nat_list_t), srcs_e);
+                                            let bd_decl = Decl(AsTheorem, name ++ "::mod_bound", Nil,
+                                                Equation(ap2(Global(mq.body_calls_in_r), srcs_e, fb_e), Global(q.btrue)), rfl_e);
+                                            pure([srcs_decl, bd_decl, nj_decl])
+                                        },
+                                    };
+                                    match emit_poly {
+                                        False => pure(bdecls),
+                                        True => {
+                                            let cx <- assume(Global(q.schema_t), "extra", None);
+                                            match cx {
+                                                Refused(_) => pure(bdecls),
+                                                Accepted(li) => {
+                                                    let ex = li.ref;
+                                                    let ds_poly_e = q_desc_prefix(q, h_used_ds, Local(ex));
+                                                    let ck_poly = Decl(AsTheorem, name ++ "::checked_poly", [tactic::Param(ex, False)],
+                                                        Equation(ap2(Global(q.check_ok_r), ds_poly_e, fq), Global(q.btrue)), rfl_e);
+                                                    let pl_poly: List<Decl> = match placed_ok {
+                                                        True => [Decl(AsTheorem, name ++ "::placed_poly", [tactic::Param(ex, False)],
+                                                            Equation(ap2(Global(q.place_ok_r), ds_poly_e, fq), Global(q.btrue)), rfl_e)],
+                                                        False => Nil,
+                                                    };
+                                                    pure(bdecls ++ [ck_poly] ++ pl_poly)
+                                                },
+                                            }
+                                        },
+                                    }
+                                },
+                            }
                         },
-                        False => pure([schema_decl, ir_decl, checked_decl, entry_decl]),
-                    }
+                    };
+                    pure([schema_decl, ir_decl, checked_decl] ++ placed_decls ++ mod_decls ++ [entry_decl])
                 },
                 Cons(_, _) => {
                     let cq = q_list(q, Global(q.sig_t), λ (s: Sig) => q_sig(q, s), units_sigs(units));
@@ -8045,22 +9250,33 @@ fn publish_checked(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit
         True => {
             let flist_ty <- as_type(Global(q.func_list_t)).or_fail("`owned`: func_list_t: ");
             let blist_ty <- infer(ap1(Global(q.nil), Global(q.bool_t))).or_fail("`owned`: bool_list_t: ");
-            let f_es <- intern_funcs(q, func_ty, fs);
+            let nat_list_ty <- as_type(Global(mq.nat_list_t)).or_fail("`owned`: nat_list_t: ");
+            let dsts_es <- intern_dsts_mod(q, nat_list_ty, plans);
+            let f_es <- intern_funcs_mod(q, mq, func_ty, fs, plans, dsts_es);
             let fq = f_es.nth(0).unwrap_or(q_func(q, f));
             let ir_decl = Decl(AsValue, name ++ "::ir", Nil, Global(q.func_t), fq);
             let b_es = local.map(λ (b: Bool) => match b { True => Global(q.btrue), False => Global(q.bfalse) });
-            let pq <- intern_at(flist_ty, q_list(q, Global(q.func_t), λ (e: Expr) => e, f_es));
+            let ftails <- intern_tails(q, flist_ty, Global(q.func_t), f_es);
+            let btails <- intern_tails(q, blist_ty, Global(q.bool_t), b_es);
+            let prog_e = ftails.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.func_t)));
+            let blist_e = btails.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.bool_t)));
             let strs_e <- intern_expr(ap1(Global(q.schema_strs_r), dq));
-            let sigs_e <- intern_expr(ap1(Global(q.prog_sigs_r), pq));
-            let ch <- q_checked_chain(q, flist_ty, blist_ty, rfl_e, strs_e, sigs_e, f_es, b_es, 0);
-            let prog_decl = Decl(AsValue, name ++ "::program", Nil, Global(q.func_list_t), ch.flist);
-            let checked_proof = ap4(Global(q.check_prog_ok_of_r), dq, ch.flist, ch.blist, ch.proof);
+            let sigs_e <- intern_expr(ap1(Global(q.prog_sigs_r), prog_e));
+            let sigs_embeds = build_sigs_embeds(q, mq, rfl_e, sigs_e, plans, dsts_es);
+            let ck_ps = build_ck_proofs(q, mq, ds_tails, h_used_ds, rfl_e, dq, strs_e, sigs_e, None, local, plans, dsts_es, sigs_embeds, 0);
+            let ck_chain = q_checked_chain_of(q, rfl_e, strs_e, sigs_e, f_es, b_es, ftails, btails, ck_ps, 0);
+            let prog_decl = Decl(AsValue, name ++ "::program", Nil, Global(q.func_list_t), prog_e);
+            let checked_proof = ap4(Global(q.check_prog_ok_of_r), dq, prog_e, blist_e, ck_chain);
             let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
-                Equation(ap3(Global(q.check_prog_ok_r), dq, ch.flist, ch.blist), Global(q.btrue)), checked_proof);
+                Equation(ap3(Global(q.check_prog_ok_r), dq, prog_e, blist_e), Global(q.btrue)), checked_proof);
             let entry_decl = Decl(AsRegistered("owned::OwnedEntry"), name ++ "::owned_entry", Nil, Global(eq.owned_entry_t), q_owned_entry(q, eq, None, oe));
-            match local.all_bit(λ b => b) && place_prog_ok(ds, fs) {
+            let fs_jumps = fs.map(λ g => body_jumps(g.body));
+            let pfs_len = match body_jumps(f.body) { True => fs.len() + 1, False => fs.len() };
+            let skip_pl = plans.map(λ mk => mod_can_skip_pl(mk, pfs_len));
+            let placed_ok = local.all_bit(λ b => b) && place_prog_ok_mod(ds, fs, skip_pl);
+            let pl_res <- match placed_ok as λ _ => Tac<Pair<List<Decl>, Pair<List<Expr>, Pair<List<Expr>, Pair<List<ModKind>, Pair<List<Expr>, Pair<List<Option<Expr>>, Option<Pair<Expr, Expr>>>>>>>>> {
+                False => pure(Pair(Nil, Pair(Nil, Pair(Nil, Pair(Nil, Pair(Nil, Pair(Nil, None))))))),
                 True => {
-                    let pfs = program_fns(fs);
                     let pf_es <- match body_jumps(f.body) as λ _ => Tac<List<Expr>> {
                         False => pure(f_es),
                         True => {
@@ -8068,15 +9284,108 @@ fn publish_checked(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit
                             pure(Cons(entry_e, f_es.drop(1) ++ [fq]))
                         },
                     };
-                    let cx_e <- intern_expr(ap2(Global(q.qk_place_cx_r), dq, ch.flist));
-                    let pch <- q_placed_chain(q, flist_ty, rfl_e, cx_e, pf_es);
-                    let placed_proof = ap_all(Global(q.place_prog_ok_of_r), [dq, ch.flist, pch.flist, rfl_e, pch.proof]);
+                    let pftails <- match body_jumps(f.body) as λ _ => Tac<List<Expr>> {
+                        False => pure(ftails),
+                        True => intern_tails(q, flist_ty, Global(q.func_t), pf_es),
+                    };
+                    let pfs_e = pftails.nth(0).unwrap_or(prog_e);
+                    let p_plans: List<ModKind> = match body_jumps(f.body) {
+                        False => plans,
+                        True => Cons(MKFallback, plans.drop(1) ++ [MKFallback]),
+                    };
+                    let p_dsts: List<Expr> = match body_jumps(f.body) {
+                        False => dsts_es,
+                        True => Cons(ap1(Global(q.nil), Global(q.nat_t)), dsts_es.drop(1) ++ [ap1(Global(q.nil), Global(q.nat_t))]),
+                    };
+                    let p_jumps: List<Bool> = match body_jumps(f.body) {
+                        False => fs_jumps,
+                        True => Cons(False, fs_jumps.drop(1) ++ [True]),
+                    };
+                    let p_j_es = p_jumps.map(λ (b: Bool) => q_bool(q, b));
+                    let p_jtails <- intern_tails(q, blist_ty, Global(q.bool_t), p_j_es);
+                    let j2_all_e = p_jtails.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.bool_t)));
+                    let h_j2_all <- intern_expr(build_jumps_all_proof(q, mq, rfl_e, pf_es, pftails, p_j_es, p_jtails, p_plans, p_dsts));
+                    let slots_embeds = build_slots_embeds(q, mq, rfl_e, pfs_e, j2_all_e, h_j2_all, pfs_len, p_jumps, p_plans, p_dsts);
+                    let cx_e <- intern_expr(ap2(Global(mq.qk_place_cx_pfs_r), dq, pfs_e));
+                    let pl_ps = build_pl_proofs(q, mq, ds_tails, h_used_ds, rfl_e, dq, strs_e, pfs_e, cx_e, None, p_plans, p_dsts, slots_embeds);
+                    let pl_chain = q_placed_chain_of(q, rfl_e, cx_e, pf_es, pftails, pl_ps);
+                    let placed_proof = ap_all(Global(mq.place_prog_ok_of_pfs_r), [dq, prog_e, pfs_e, rfl_e, pl_chain]);
                     let placed_decl = Decl(AsTheorem, name ++ "::placed", Nil,
-                        Equation(ap2(Global(q.place_prog_ok_r), dq, ch.flist), Global(q.btrue)), placed_proof);
-                    pure([schema_decl, ir_decl, prog_decl, checked_decl, placed_decl, entry_decl])
+                        Equation(ap2(Global(q.place_prog_ok_r), dq, prog_e), Global(q.btrue)), placed_proof);
+                    let j_saved: Option<Pair<Expr, Expr>> = match body_jumps(f.body) {
+                        False => Some(Pair(j2_all_e, h_j2_all)),
+                        True => None,
+                    };
+                    pure(Pair([placed_decl], Pair(pf_es, Pair(pftails, Pair(p_plans, Pair(p_dsts, Pair(slots_embeds, j_saved)))))))
                 },
-                False => pure([schema_decl, ir_decl, prog_decl, checked_decl, entry_decl]),
-            }
+            };
+            let placed_decls = pl_res.fst;
+            let mod_decls <- match emit_mod && all_calls_in(oe.mod_srcs, fs, oe.mod_own) as λ _ => Tac<List<Decl>> {
+                False => pure(Nil),
+                True => {
+                    let mod_srcs_e <- intern_expr(q_nat_list(q, oe.mod_srcs));
+                    let mod_own_e <- intern_expr(q_nat_list(q, oe.mod_own));
+                    let mod_jumps_e <- intern_expr(q_list(q, Global(q.bool_t), λ (b: Bool) => q_bool(q, b), oe.mod_jumps));
+                    let srcs_decl = Decl(AsValue, name ++ "::mod_srcs", Nil, Global(mq.nat_list_t), mod_srcs_e);
+                    let bound_decl = Decl(AsTheorem, name ++ "::mod_bound", Nil,
+                        Equation(ap3(Global(mq.all_calls_in_r), mod_srcs_e, prog_e, mod_own_e), Global(q.btrue)), rfl_e);
+                    let j_pair <- match pl_res.snd.snd.snd.snd.snd.snd as λ _ => Tac<Pair<Expr, Expr>> {
+                        Some(jp) => pure(jp),
+                        None => {
+                            let j_es = fs_jumps.map(λ (b: Bool) => q_bool(q, b));
+                            let jtails <- intern_tails(q, blist_ty, Global(q.bool_t), j_es);
+                            let j_all_e = jtails.nth(0).unwrap_or(ap1(Global(q.nil), Global(q.bool_t)));
+                            let h_j_all <- intern_expr(build_jumps_all_proof(q, mq, rfl_e, f_es, ftails, j_es, jtails, plans, dsts_es));
+                            pure(Pair(j_all_e, h_j_all))
+                        },
+                    };
+                    let jumps_prf = ap_all(Global(mq.jumps_at_list_of_all_r), [
+                        prog_e, j_pair.fst, j_pair.snd, mod_srcs_e, mod_jumps_e, rfl_e,
+                    ]);
+                    let jumps_decl = Decl(AsTheorem, name ++ "::mod_jumps", Nil,
+                        Equation(ap2(Global(mq.jumps_at_list_r), prog_e, mod_srcs_e), mod_jumps_e), jumps_prf);
+                    let base_mod: List<Decl> = [srcs_decl, bound_decl, jumps_decl];
+                    match emit_poly {
+                        False => pure(base_mod),
+                        True => {
+                            let cx <- assume(Global(q.schema_t), "extra", None);
+                            match cx {
+                                Refused(_) => pure(base_mod),
+                                Accepted(li) => {
+                                    let ex = li.ref;
+                                    let ex_e = Local(ex);
+                                    let ds_poly_e = q_desc_prefix(q, h_used_ds, ex_e);
+                                    let strs_poly = ap1(Global(q.schema_strs_r), ds_poly_e);
+                                    let ck_ps_poly = build_ck_proofs(q, mq, ds_tails, h_used_ds, rfl_e, ds_poly_e, strs_poly, sigs_e, Some(ex_e), local, plans, dsts_es, sigs_embeds, 0);
+                                    let ck_chain_poly = q_checked_chain_of(q, rfl_e, strs_poly, sigs_e, f_es, b_es, ftails, btails, ck_ps_poly, 0);
+                                    let ck_poly_prf = ap4(Global(q.check_prog_ok_of_r), ds_poly_e, prog_e, blist_e, ck_chain_poly);
+                                    let ck_poly = Decl(AsTheorem, name ++ "::checked_poly", [tactic::Param(ex, False)],
+                                        Equation(ap3(Global(q.check_prog_ok_r), ds_poly_e, prog_e, blist_e), Global(q.btrue)), ck_poly_prf);
+                                    let pl_poly: List<Decl> = match placed_ok {
+                                        False => Nil,
+                                        True => {
+                                            let pf_es = pl_res.snd.fst;
+                                            let pftails = pl_res.snd.snd.fst;
+                                            let p_plans = pl_res.snd.snd.snd.fst;
+                                            let p_dsts = pl_res.snd.snd.snd.snd.fst;
+                                            let slots_embeds = pl_res.snd.snd.snd.snd.snd.fst;
+                                            let pfs_e = pftails.nth(0).unwrap_or(prog_e);
+                                            let cx_poly = ap2(Global(mq.qk_place_cx_pfs_r), ds_poly_e, pfs_e);
+                                            let pl_ps_poly = build_pl_proofs(q, mq, ds_tails, h_used_ds, rfl_e, ds_poly_e, strs_poly, pfs_e, cx_poly, Some(ex_e), p_plans, p_dsts, slots_embeds);
+                                            let pl_chain_poly = q_placed_chain_of(q, rfl_e, cx_poly, pf_es, pftails, pl_ps_poly);
+                                            let pl_poly_prf = ap_all(Global(mq.place_prog_ok_of_pfs_r), [ds_poly_e, prog_e, pfs_e, rfl_e, pl_chain_poly]);
+                                            [Decl(AsTheorem, name ++ "::placed_poly", [tactic::Param(ex, False)],
+                                                Equation(ap2(Global(q.place_prog_ok_r), ds_poly_e, prog_e), Global(q.btrue)), pl_poly_prf)]
+                                        },
+                                    };
+                                    pure(base_mod ++ [ck_poly] ++ pl_poly)
+                                },
+                            }
+                        },
+                    }
+                },
+            };
+            pure([schema_decl, ir_decl, prog_decl, checked_decl] ++ placed_decls ++ mod_decls ++ [entry_decl])
         },
     }
 }
@@ -8087,7 +9396,7 @@ fn publish_erased(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>
     let local = Cons(True, units.map(λ u => u.body.is_some()));
     match prog_refusal(ds, fs, local) {
         Some(pf) => refuse(name, tbl, fs, units, pf),
-        None => publish_checked(name, tbl, f, units, oe, False),
+        None => publish_checked_mod(name, tbl, f, units, oe, False, False, fs.map(λ _ => MKFallback)),
     }
 }
 
@@ -8098,17 +9407,25 @@ fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>, oe: O
     let ds = table_descs(tbl);
     let fs = Cons(f, units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
     let local = Cons(True, units.map(λ u => u.body.is_some()));
-    match prog_refusal(ds, fs, local) {
-        Some(pf) => refuse(name, tbl, fs, units, pf),
-        None => match tbl.any_bit(λ e => is_world_entry(e)) {
-            False => {
-                let reuse_fq = match units { Nil => True, Cons(_, _) => False };
-                publish_checked(name, tbl, f, units, oe, reuse_fq)
-            },
-            True => {
+    match tbl.any_bit(λ e => is_world_entry(e)) {
+        True => match prog_refusal(ds, fs, local) {
+            Some(pf) => refuse(name, tbl, fs, units, pf),
+            None => {
                 let es = erase_world(tbl, fs);
                 publish_erased(name, tbl, es.nth(0).unwrap_or(f), erased_units(units, es.drop(1)), oe)
             },
+        },
+        False => {
+            let h_used_ds = ds.take(schema_used_len(ds, fs));
+            let plans <- resolve_mod_units(ds, h_used_ds, units);
+            let skip_ck = plans.map(λ mk => mod_can_skip_ck(mk));
+            match prog_refusal_mod(ds, fs, local, skip_ck) {
+                Some(pf) => refuse(name, tbl, fs, units, pf),
+                None => {
+                    let reuse_fq = match units { Nil => True, Cons(_, _) => False };
+                    publish_checked_mod(name, tbl, f, units, oe, reuse_fq, True, plans)
+                },
+            }
         },
     }
 }
@@ -8142,7 +9459,7 @@ fn reflect_tuple_decl(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), rep
                         let rb <- reflect_body_with(go, 128, env, RTuple(plan), ot.body);
                         let sig = Sig(ofn.params, plan.results);
                         let body = match reserve { True => renumber_self(idx, rb.body), False => rb.body };
-                        let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(sig, Some(body), name, plan.parts(), True)), False => rb.callees };
+                        let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(sig, Some(body), name, plan.parts(), True, UOwn)), False => rb.callees };
                         pure(Reflected(Func(sig, body), cs1, rb.tbl, plan.parts(), Nil, ofn.keep))
                     },
                     },
@@ -8212,7 +9529,7 @@ fn reflect_decl_with(sub: Sub(), reprs: List<WordReprEntry>, cache: OwnedCache, 
                                         None => fail("`owned fn " ++ name ++ "`: unsupported returned-view region", []),
                                         Some(f) => {
                                             let body = match reserve { True => renumber_self(idx, f.body), False => f.body };
-                                            let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(f.sig, Some(body), name, Nil, True)), False => rb.callees };
+                                            let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(f.sig, Some(body), name, Nil, True, UOwn)), False => rb.callees };
                                             pure(Reflected(Func(f.sig, body), cs1, rb.tbl, Nil, sp.arrays.map(λ (a: StackArr) => a.count), ofn.keep))
                                         },
                                     }
@@ -8358,14 +9675,38 @@ fn repr_decls(name: String, g: GlobalRef, reprs: List<WordReprEntry>) → Tac<Li
     }
 }
 
+fn canonical_global_name(name: String, g: GlobalRef) → Tac<String> {
+    let ct <- infer(Global(g));
+    match ct {
+        Refused(_) => pure(name),
+        Accepted(gt) => {
+            let ch <- hole(gt);
+            match ch {
+                Refused(_) => pure(name),
+                Accepted(gh) => {
+                    let ok <- defeq(Hd(gh), Global(g));
+                    match ok {
+                        False => pure(name),
+                        True => view(gh).bind(λ v => match v {
+                            HGlobal(_, qn, _) => pure(qn),
+                            _ => pure(name),
+                        }),
+                    }
+                },
+            }
+        },
+    }
+}
+
 fn owned(name: String, reprs: List<WordReprEntry> := registered(WordReprEntry), entries: List<OwnedEntry> := registered(OwnedEntry)) → Tac<List<Decl>> {
     let cg <- lookup(name);
     match cg {
         Refused(why) => fail("`owned`: lookup `" ++ name ++ "` failed: " ++ why, []),
         Accepted(g) => {
+            let qual_name <- canonical_global_name(name, g);
             let cache = OwnedCache(entries, reprs.map(λ (r: WordReprEntry) => str_to_codes(r.repr)));
             let rd <- reflect_decl_with(sub_at(reprs, cache, 32), reprs, cache, name, g, Nil, False, Nil);
-            let oe = compact_owned_entry(name, reprs, rd);
+            let oe = compact_owned_entry(name, qual_name, reprs, rd);
             let ds <- publish(name, rd.tbl, rd.f, rd.units, oe);
             let wr <- repr_decls(name, g, reprs);
             match rd.stack {

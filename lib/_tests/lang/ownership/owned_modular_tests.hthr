@@ -1,0 +1,212 @@
+// Regression tests for compositional O(1)-per-callee modular `::checked` /
+// `::placed` proofs and `::ir` / `::program` reference sharing
+// (Part 2 of issues/owned-small-leaf-inlining-and-helper-placement.md):
+// - Multi-step call chain with loops and nested loops (`MKSparseProg`)
+// - Diamond call DAG deduplication with modular transport
+// - Large non-inlined call-free leaf sharing `Global(leaf::ir)` (`MKDirectLeaf`)
+// - `ds = Nil` polymorphic reuse (`::checked_poly` / `::placed_poly`) into
+//   both `ds = Nil` and `ds = [DList(u64)]` callers (as in `cutsat_native.hthr`)
+// - Self-recursive leaf (`MKSparseLeaf`)
+// - Graceful fallback on non-matching non-empty schemas
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import list_words;
+import owned;
+import body;
+import placement;
+import owned_modular;
+
+// ---------------------------------------------------------------------------
+// 1. `ds = Nil` large non-inlined call-free leaf (`MKDirectLeaf` + `::checked_poly`)
+
+owned fn mod_big_u64_leaf(x, y, z: u64) → u64 {
+    let a = x + y;
+    let b = y + z;
+    let c = a * b + x;
+    let d = c + a - b;
+    let e = d * c + z;
+    let f = e + a - z;
+    let g = f * d + c;
+    let h = g + e - f;
+    let k = h * g + d;
+    let m = k + f - e;
+    m + h + x + y + z
+}
+
+// Verify `::mod_bound`, `::mod_nj`, `::checked_poly`, `::placed_poly` exist.
+theorem mod_big_u64_leaf_poly_ok(extra: List<owned::TypeDesc>):
+    owned::check_ok(extra, mod_big_u64_leaf::ir) = True ∧
+    owned::place_ok(extra, mod_big_u64_leaf::ir) = True
+{
+    And(mod_big_u64_leaf::checked_poly(extra), mod_big_u64_leaf::placed_poly(extra))
+}
+
+// ---------------------------------------------------------------------------
+// 2. `ds = Nil` loopy function (`MKSparseProg` + `::checked_poly` / `::placed_poly`)
+
+owned fn mod_gcd_u64(a0, b0: u64) → u64 {
+    let mut a: u64 = a0;
+    let mut b: u64 = b0;
+    for _ in 0..64 {
+        if !(b == 0) {
+            let r = a - b;
+            a := b;
+            b := r;
+        }
+    }
+    a
+}
+
+// `ds = Nil` calling both `mod_gcd_u64` (`MKSparseProg`) and `mod_big_u64_leaf` (`MKDirectLeaf`).
+owned fn mod_u64_chain(a, b, c: u64) → u64 {
+    let g = mod_gcd_u64(a, b);
+    mod_big_u64_leaf(g, b, c)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Multi-step call chain + diamond DAG over `List<u64>` (`ds = [DList(u64)]`)
+//    calling `ds = Nil` helpers (`DSPoly`) AND `ds = [DList(u64)]` helpers (`DSExact`).
+
+owned fn mod_step1(buf: List<u64>, n: u64) → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..n {
+        if h: i < buf.len_u64() {
+            acc := acc + mod_big_u64_leaf(buf[i], i, acc);
+        }
+    }
+    acc
+}
+
+owned fn mod_step2(buf: &mut List<u64>, n: u64) → u64 {
+    let base = mod_step1(buf, n);
+    let mut s: u64 = base;
+    for i in 0..n {
+        if h: i < buf.len_u64() {
+            let v = mod_u64_chain(buf[i], s, i);
+            buf[i] := v;
+            s := s + v;
+        }
+    }
+    s
+}
+
+owned fn mod_step3(buf: &mut List<u64>, n: u64) → u64 {
+    let a = mod_step2(&mut buf, n);
+    let mut total: u64 = a;
+    for _ in 0..n {
+        let mut inner: u64 = 0;
+        for j in 0..n {
+            if h: j < buf.len_u64() {
+                inner := inner + buf[j];
+            }
+        }
+        total := total + inner;
+    }
+    total
+}
+
+// Diamond caller: calls `mod_step3`, `mod_step1`, and `mod_u64_chain`.
+owned fn mod_step4_diamond(buf: &mut List<u64>, n: u64) → u64 {
+    let x = mod_step3(&mut buf, n);
+    let y = mod_step1(buf, n);
+    let z = mod_u64_chain(x, y, n);
+    x + y + z
+}
+
+owned fn mod_step5_top(buf: &mut List<u64>, n: u64) → u64 {
+    let a = mod_step4_diamond(&mut buf, n);
+    let b = mod_step2(&mut buf, n);
+    a + b
+}
+
+theorem mod_u64_chain_poly_ok(extra: List<owned::TypeDesc>):
+    owned::check_prog_ok(extra, mod_u64_chain::program, [True, True, True, True]) = True ∧
+    owned::place_prog_ok(extra, mod_u64_chain::program) = True
+{
+    And(mod_u64_chain::checked_poly(extra), mod_u64_chain::placed_poly(extra))
+}
+
+theorem mod_step5_poly_ok(extra: List<owned::TypeDesc>):
+    owned::check_prog_ok(Cons(owned::DList(shape::SWord(shape::WBits(64))), extra), mod_step5_top::program,
+        [True, True, True, True, True, True, True, True, True, True, True, True, True]) = True ∧
+    owned::place_prog_ok(Cons(owned::DList(shape::SWord(shape::WBits(64))), extra), mod_step5_top::program) = True
+{
+    And(mod_step5_top::checked_poly(extra), mod_step5_top::placed_poly(extra))
+}
+
+theorem mod_step5_checked_placed():
+    mod_step5_top::checked = mod_step5_top::checked ∧
+    mod_step5_top::placed = mod_step5_top::placed
+{
+    And(refl, refl)
+}
+
+// Verify `mod_big_u64_leaf::ir` is directly shared in `mod_step1::program`.
+theorem mod_step1_shares_leaf_ir():
+    mod_step1::program.nth(2) = Some(mod_big_u64_leaf::ir)
+{
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 4. Mixed non-empty schema fallback
+
+record ModPair { x: u64, y: u64 }
+
+owned fn mod_pair_sum(ps: List<ModPair>, n: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in 0..n {
+        if h: i < ps.len_u64() {
+            s := s + ps[i].x + ps[i].y;
+        }
+    }
+    s
+}
+
+owned fn mod_mixed_top(ps: List<ModPair>, buf: List<u64>, n: u64) → u64 {
+    mod_pair_sum(ps, n) + mod_step1(buf, n) + mod_u64_chain(n, 1, 2)
+}
+
+theorem mod_mixed_top_ok():
+    mod_mixed_top::checked = mod_mixed_top::checked ∧
+    mod_mixed_top::placed = mod_mixed_top::placed
+{
+    And(refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Self-recursive leaf (`MKSparseLeaf`)
+
+owned fn mod_countdown(n: u64, acc: u64) → u64
+    decreases n.toNat()
+{
+    if n == 0 {
+        acc
+    } else {
+        mod_countdown(n - 1, acc + n)
+    }
+}
+
+owned fn mod_uses_countdown(buf: List<u64>, n: u64) → u64 {
+    let base = mod_countdown(n, 0);
+    let mut s: u64 = base;
+    for i in 0..n {
+        if h: i < buf.len_u64() {
+            s := s + buf[i];
+        }
+    }
+    s
+}
+
+theorem mod_uses_countdown_ok():
+    mod_uses_countdown::checked = mod_uses_countdown::checked ∧
+    mod_uses_countdown::placed = mod_uses_countdown::placed
+{
+    And(refl, refl)
+}
