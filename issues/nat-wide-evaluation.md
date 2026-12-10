@@ -5,7 +5,7 @@ labels: [nat,evaluation,floating-point]
 area: mathematics
 milestone: [math-float]
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-10
 ---
 
 Two of `nat.hthr`'s workhorses stop evaluating near a thousand bits, which
@@ -54,3 +54,4 @@ exponential `ldiv`); fixing those makes the library respellings optional.
   landed `Nat::pow_sq` (`pow_sq_eq`) and the quotient-width `ldiv_fuel`
   (`ldiv_fuel_bounded`) and routes literals through windows instead;
   `round_rat` itself is unchanged ([[float-round-rat-division-cost]]).
+- 2026-12-10: A second customer (docs/surveys/sequent-hol-isa-survey.md §5): the x86 model's `DIV r64` is `div_quotient`, `Nat::ldiv` on a 128-bit dividend, and `heather eval` does not finish one such division inside the `dev` CPU rail. A 74-bit by 40-bit `Nat::ldiv(12345678901234567890123, 987654321987)` alone runs past 60 CPU-seconds in the untrusted evaluator, while `Nat::ldiv(1000, 7)` is a few thousand steps. So the failure starts far below binary64 sizes, and it is in `crates/run` as well as the kernel. It blocks replaying hardware observations of `DIV` ([[x86-hol-observation-replay]]).
