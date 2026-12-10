@@ -66,12 +66,12 @@ for stage in "$@"; do
       ;;
     translate-x86)
       mkdir -p "$W/x86"
-      python3 -I "$here/hol2hthr.py" "$W/export/x86.sexp" $X86_THYS "$W/x86/x86isa.hthr" \
+      python3 -I -B "$here/hol2hthr.py" "$W/export/x86.sexp" $X86_THYS "$W/x86/x86isa.hthr" \
         --lib $X86_LIBS --hints "$here/hints.json" --report "$W/x86/report.json"
       ;;
     translate-arm64)
       mkdir -p "$W/arm64"
-      python3 -I "$here/hol2hthr.py" "$W/export/arm64.sexp" $ARM_THYS "$W/arm64/arm64isa.hthr" \
+      python3 -I -B "$here/hol2hthr.py" "$W/export/arm64.sexp" $ARM_THYS "$W/arm64/arm64isa.hthr" \
         --lib $ARM_LIBS --hints "$here/hints.json" --report "$W/arm64/report.json"
       ;;
     check-x86)   check "$W/x86" x86isa ;;
@@ -80,14 +80,14 @@ for stage in "$@"; do
       # Untrusted evaluation of every hardware observation on the generated model, ten cases a file.
       mkdir -p "$W/x86/replay"
       cp "$here/heather/replay_harness.hthr" "$here/heather/hol_prelude.hthr" "$W/x86/"
-      python3 -I "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
+      python3 -I -B "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
       # RANGE="first last" replays a slice of the corpus.
-      python3 -I "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${RANGE:-}
+      python3 -I -B "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${RANGE:-}
       (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
         xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits dev,cpu=900 -L lib -L "$1" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$W/x86")
-      python3 -I "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
+      python3 -I -B "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
       ;;
-    compare-x86) python3 -I "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay" ;;
+    compare-x86) python3 -I -B "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay" ;;
     *) echo "unknown stage $stage" >&2; exit 2 ;;
   esac
 done
