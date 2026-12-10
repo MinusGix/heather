@@ -407,3 +407,107 @@ theorem hg_neg_undecidable_branch(c: Bool, a, b: Nat):
     (match c { True => a, False => b }) = a {
     by hgrind()
 }
+
+// ---------------------------------------------------------------------------
+// 15. Phase 3b: Multi-step Bool/record/predicate unfolding, `List::len_update`,
+//     nested `u64` `if`-congruence/reduction, `Exists` unpacking, & fast refusal
+
+// Nested `u64` `if` reduction & CC congruence on inner scrutinees (`sparse_has_*` pattern).
+fn hg_nested_u64_check(xs: List<u64>, n, x: u64) → u64 {
+    if x.unsigned_lt_bit(n) {
+        let v = xs.nth(x.toNat()).unwrap_or(0);
+        if v.unsigned_lt_bit(n) {
+            if v.eq_bit(x) { (1: u64) } else { 0 }
+        } else { 0 }
+    } else { 0 }
+}
+
+theorem hg_p3b_nested_if_false_mid(
+    xs: List<u64>, n, x, v: u64,
+    b1: x.unsigned_lt_bit(n) = True,
+    ev: xs.nth(x.toNat()).unwrap_or(0) = v,
+    b2: v.unsigned_lt_bit(n) = False,
+): hg_nested_u64_check(xs, n, x) = 0 {
+    by hgrind()
+}
+
+theorem hg_p3b_nested_if_hit_mod_cc(
+    xs: List<u64>, n, x, v: u64,
+    b1: x.unsigned_lt_bit(n) = True,
+    ev: xs.nth(x.toNat()).unwrap_or(0) = v,
+    b2: v.unsigned_lt_bit(n) = True,
+    b3: v.eq_bit(x) = True,
+): hg_nested_u64_check(xs, n, x) = 1 {
+    by hgrind()
+}
+
+// Record field projection beta-reduction + `List::len_update` / `List::len_replicate`.
+record HGBuf<V> {
+    buf: List<V>,
+    head: Nat,
+}
+
+fn HGBuf::cap<V>(self b: HGBuf<V>) → Nat { b.buf.len() }
+
+fn HGBuf::put_head<V>(self b: HGBuf<V>, v: V) → HGBuf<V> {
+    HGBuf<V>(buf := b.buf.update(b.head, λ _ => v), head := b.head)
+}
+
+theorem hg_p3b_record_proj_len_update<V>(b: HGBuf<V>, v: V):
+    b.put_head(v).cap() = b.cap() {
+    by hgrind()
+}
+
+fn HGBuf::new<V>(fill: V, cap: Nat) → HGBuf<V> {
+    HGBuf<V>(buf := List::replicate(fill, cap), head := 0)
+}
+
+theorem hg_p3b_record_proj_len_replicate<V>(fill: V, cap: Nat):
+    HGBuf::new(fill, cap).cap() = cap {
+    by hgrind()
+}
+
+// Polymorphic `List::update` + `Option::unwrap_or_of_some` (`ctrl_at_put_*` pattern).
+fn hg_at_u64(xs: List<u64>, i: Nat) → u64 { xs.nth(i).unwrap_or(0) }
+
+theorem hg_p3b_list_update_other(xs: List<u64>, i, j: Nat, v: u64, ne: j ≠ i):
+    hg_at_u64(xs.update(i, λ _ => v), j) = hg_at_u64(xs, j) {
+    by hgrind()
+}
+
+// Transparent predicate unfolding on goal & hyp (`slot_full_of_eq` pattern).
+fn HGP3bSmall(v: u64) → Type { v < 0x80 }
+
+theorem hg_p3b_pred_transport(a, b: u64, eq: a = b, ha: HGP3bSmall(a)): HGP3bSmall(b) {
+    by hgrind()
+}
+
+// `Exists` record predicate + `Nil.nth` clash (`SlotMap::not_has_empty` pattern).
+record HGShelf<V> { entries: List<V> }
+fn HGShelf::empty<V>() → HGShelf<V> { HGShelf<V>(entries := Nil) }
+fn HGShelf::Has<V>(self s: HGShelf<V>, idx: Nat) → Type {
+    Exists<V>(λ v => s.entries.nth(idx) = Some(v))
+}
+
+theorem hg_p3b_not_has_empty<V>(idx: Nat): ¬HGShelf::empty<V>().Has(idx) {
+    by hgrind()
+}
+
+// Compound negated conjunction local `h : (P ∧ Q) → False` on `≠` goal (`slot_idx_ne` pattern).
+theorem hg_p3b_slot_idx_ne(g1, l1, g2, l2: Nat, ll1: l1 < 8, ll2: l2 < 8, ne: (g1 = g2 ∧ l1 = l2) → False):
+    8 * g1 + l1 ≠ 8 * g2 + l2 {
+    by hgrind()
+}
+
+// `BitVec(64)` `<<` + `2^64` (`group_slot_toNat` pattern).
+theorem hg_p3b_bv_shift_add_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < 18446744073709551616, h_l: lane.toNat() < 8):
+    ((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat() {
+    by hgrind()
+}
+
+// Fast-fail refusal control on unprovable nested `u64` `if` goal.
+// expect-error: hgrind:
+theorem hg_p3b_neg_nested_u64_unprovable(xs: List<u64>, n, x: u64):
+    hg_nested_u64_check(xs, n, x) = 1 {
+    by hgrind()
+}
