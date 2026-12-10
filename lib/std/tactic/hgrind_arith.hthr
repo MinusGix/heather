@@ -13,6 +13,8 @@ import string;
 import tactic;
 import reflect_kit;
 import cutsat_cert;
+import cutsat_solver;
+import cutsat_diag;
 import cutsat;
 import hgrind_core;
 
@@ -1318,10 +1320,7 @@ fn reflect_bool_locals(
 // 6b. Failure-only CutSat counterexample model & BitVec overflow diagnostics
 
 fn hg_int_str(v: Int) → String {
-    match v {
-        OfNat(n) => nat_dec_str(n),
-        NegSucc(n) => "-" ++ nat_dec_str(Succ(n)),
-    }
+    cutsat_diag::cs_int_dec_str(v)
 }
 
 fn hg_atom_is_const_lit(k: CutRefs, s: SnapInfo, a: AtomEntry) → Bool {
@@ -1376,7 +1375,7 @@ fn hg_model_notes_capped(
                     match dup {
                         True => hg_model_notes_capped(k, s, g, reps, rest, i + 1, limit, seen_reps, m),
                         False => {
-                            let s_val = hg_int_str(eval_model_lookup(m, i));
+                            let s_val = hg_int_str(cutsat_solver::eval_model_lookup(m, i));
                             let seen2: List<Nat> = match hg_atom_cc_rep(g, reps, a) {
                                 Some(rid) => Cons(rid, seen_reps),
                                 None => seen_reps,

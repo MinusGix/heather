@@ -16,6 +16,7 @@ import string;
 import tactic;
 import reflect_kit;
 import cutsat_cert;
+import cutsat_diag;
 import cutsat;
 import solver_laws;
 import hgrind_core;
@@ -1837,7 +1838,7 @@ fn hg_show_snap(fuel: Nat, s: SnapInfo, sn: Nat) → String {
                         Cons(rec_sn, Nil) => hg_show_snap(f, s, rec_sn) ++ "." ++ fname,
                         Cons(rec_sn, rest) => hg_show_snap(f, s, rec_sn) ++ "." ++ fname ++ "(" ++ show_args(rest) ++ ")",
                     },
-                    SLit(n) => nat_dec_str(n),
+                    SLit(n) => cutsat_diag::cs_nat_dec_str(n),
                     SEq => match two_args(node.args) {
                         Some(Pair(a, b)) => hg_show_snap(f, s, a) ++ " = " ++ hg_show_snap(f, s, b),
                         None => "=",
@@ -2866,8 +2867,8 @@ fn prove_case_branches_go(
                     hg_branch_assumption(r, scrut_is_or, b, locals).bind(λ oassump => {
                         let closed_total = closed_before + closed_after;
                         let verdict: String = match closed_total {
-                            Zero => "branch " ++ nat_dec_str(idx + 1) ++ " of " ++ nat_dec_str(total) ++ " remained open (0 of " ++ nat_dec_str(total) ++ " branches closed)",
-                            Succ(_) => "closed " ++ nat_dec_str(closed_total) ++ " of " ++ nat_dec_str(total) ++ " branches; this branch remained open",
+                            Zero => "branch " ++ cutsat_diag::cs_nat_dec_str(idx + 1) ++ " of " ++ cutsat_diag::cs_nat_dec_str(total) ++ " remained open (0 of " ++ cutsat_diag::cs_nat_dec_str(total) ++ " branches closed)",
+                            Succ(_) => "closed " ++ cutsat_diag::cs_nat_dec_str(closed_total) ++ " of " ++ cutsat_diag::cs_nat_dec_str(total) ++ " branches; this branch remained open",
                         };
                         let bnote: Note = match oassump {
                             Some(ah) => At(Hd(ah), Tried("surviving branch", verdict)),
