@@ -84,3 +84,48 @@ fn positions_are_utf16_for_the_page() {
     assert_eq!(d.start.utf16, utf16_start);
     assert_eq!(d.start.line, 2);
 }
+
+/// Modules known only by their manifest entry (imports, no source yet), as
+/// the page holds a bundled library before fetching it: a check whose
+/// closure reaches them lists all of them at once, in dependency order,
+/// through the manifest's imports, and checks nothing until they are set.
+#[test]
+fn modules_known_only_by_their_manifest_entry_are_listed_missing() {
+    let mut s = Session::new();
+    s.set_imports("numbers", Vec::new());
+    s.set_imports("more", vec!["numbers".to_string()]);
+    s.set_imports("unused", Vec::new());
+    let main = "import numbers;\nimport more;\n\ntheorem twice_a(): flip_twice(A) = A { refl }\n";
+    let report = s.check_text("main", main);
+    assert_eq!(report.missing, vec!["numbers", "more"], "{report:?}");
+    assert!(!report.ok());
+    assert!(report.diagnostics[0].message.contains("not loaded yet: `numbers`, `more`"), "{report:?}");
+    // One fetched, the other still missing.
+    s.set_file("more", "import numbers;\n\nfn flip_twice(t: Two) → Two { flip(flip(t)) }\n");
+    assert_eq!(s.check_text("main", main).missing, vec!["numbers"]);
+    s.set_file("numbers", NUMBERS);
+    let report = s.check_text("main", main);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.modules, vec!["numbers", "more", "main"]);
+    // A qualified path names a module the same way, as the loader's rules
+    // say for a module on disk.
+    s.set_imports("other", Vec::new());
+    let qualified = "theorem t(): other::thing = other::thing { refl }\n";
+    assert_eq!(s.check_text("main", qualified).missing, vec!["other"]);
+}
+
+/// The common prelude, known only by its manifest entry, is imported
+/// implicitly as when its source is held: a buffer with no imports at all
+/// asks for it.
+#[test]
+fn an_unfetched_common_prelude_is_still_imported_implicitly() {
+    let mut s = Session::new();
+    s.set_imports("numbers", Vec::new());
+    s.set_imports(heather_elab::COMMON_MODULE, vec!["numbers".to_string()]);
+    let report = s.check_text("main", "theorem t(): Zero = Zero { refl }\n");
+    assert_eq!(report.missing, vec!["numbers".to_string(), heather_elab::COMMON_MODULE.to_string()]);
+    // `numbers` is in common's closure, so it does not import common.
+    s.set_file("numbers", NUMBERS);
+    let report = s.check("numbers");
+    assert!(report.ok(), "{report:?}");
+}

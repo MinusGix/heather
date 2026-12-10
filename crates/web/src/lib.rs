@@ -136,6 +136,11 @@ pub struct Report {
     /// The interrupt stopped this check ([`Session::set_interrupt`]): its
     /// diagnostics are partial and belong to text a newer check replaces.
     pub interrupted: bool,
+    /// Modules of the closure the session knows only by their manifest
+    /// entry ([`Session::set_imports`]), with no source yet, in dependency
+    /// order: nothing was checked. The page fetches them and checks again
+    /// (`web/src/heather.js`, `HeatherHost`).
+    pub missing: Vec<String>,
 }
 
 impl Report {
@@ -145,7 +150,7 @@ impl Report {
 
     /// The check finished, with no errors.
     pub fn ok(&self) -> bool {
-        !self.interrupted && self.errors().next().is_none()
+        !self.interrupted && self.missing.is_empty() && self.errors().next().is_none()
     }
 }
 
@@ -176,6 +181,13 @@ impl Session {
     /// The modules `name` imports, as `heather web-bundle`'s manifest lists
     /// them (the CLI's loader resolved them): used in place of reading them
     /// from its source, which can only approximate the loader's rules.
+    ///
+    /// A module given its imports but no source ([`Self::set_file`]) is one
+    /// the page can fetch: it resolves imports and qualified paths as a
+    /// session module does, and a check whose closure reaches it answers
+    /// [`Report::missing`] instead of checking, listing every such module
+    /// of the closure at once (the manifest's imports name theirs, so none
+    /// needs its source to be walked).
     pub fn set_imports(&mut self, name: &str, imports: Vec<String>) {
         self.imports.insert(name.to_string(), imports);
         self.prefix = None;
@@ -218,10 +230,15 @@ impl Session {
     /// Check `src` as the module `name`, its imports taken from the session.
     /// A session module of the same name is shadowed by `src`, not changed.
     pub fn check_text(&mut self, name: &str, src: &str) -> Report {
-        let imports = match self.closure(name, src) {
-            Ok(imports) => imports,
+        let (imports, missing) = match self.closure(name, src) {
+            Ok(closure) => closure,
             Err(diagnostic) => return Report { diagnostics: vec![diagnostic], ..Report::default() },
         };
+        if !missing.is_empty() {
+            let list: Vec<String> = missing.iter().map(|m| format!("`{m}`")).collect();
+            let message = format!("the library modules this imports are not loaded yet: {}", list.join(", "));
+            return Report { diagnostics: vec![plain(name, src, message)], missing, ..Report::default() };
+        }
         let mut diagnostics = Vec::new();
         let elab = match self.prefix_for(&imports) {
             Ok((elab, prefix_diagnostics)) => {
@@ -234,7 +251,7 @@ impl Session {
         let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
         modules.push(name.to_string());
         if elab.interrupted() {
-            return Report { diagnostics, modules, interrupted: true };
+            return Report { diagnostics, modules, interrupted: true, missing: Vec::new() };
         }
         elab.set_lint_profile(LintProfile::Default);
         elab.set_info_tree(!self.no_info);
@@ -242,13 +259,13 @@ impl Session {
         if elab.interrupted() {
             // Partial, and about text a newer check replaces: the last
             // complete check's info tree stays what queries read.
-            return Report { diagnostics, modules, interrupted: true };
+            return Report { diagnostics, modules, interrupted: true, missing: Vec::new() };
         }
         let warnings = elab.take_warnings();
         self.last = Some(Checked { src: src.to_string(), info: elab.take_info() });
         diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
         diagnostics.extend(warnings.iter().map(|w| warning_diagnostic(name, src, w)));
-        Report { diagnostics, modules, interrupted: false }
+        Report { diagnostics, modules, interrupted: false, missing: Vec::new() }
     }
 
     /// Ask `interrupted` during every check whether to stop
@@ -318,46 +335,51 @@ impl Session {
     }
 
     /// The import closure of `root` (whose source is `src`) among the
-    /// session's modules, in dependency order, without `root` itself.
-    fn closure(&self, root: &str, src: &str) -> Result<Vec<(String, String)>, Diagnostic> {
-        let mut order = Vec::new();
-        let mut done = BTreeSet::new();
-        let mut stack = vec![root.to_string()];
-        self.visit(root, src, &mut stack, &mut done, &mut order)?;
-        Ok(order)
+    /// session's modules, in dependency order, without `root` itself; and
+    /// the modules of it the session has no source for yet
+    /// ([`Report::missing`]), also in dependency order.
+    fn closure(&self, root: &str, src: &str) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
+        let mut walk = Walk { stack: vec![root.to_string()], done: BTreeSet::new(), order: Vec::new(), missing: Vec::new() };
+        self.visit(root, src, &mut walk)?;
+        Ok((walk.order, walk.missing))
     }
 
-    fn visit(
-        &self,
-        name: &str,
-        src: &str,
-        stack: &mut Vec<String>,
-        done: &mut BTreeSet<String>,
-        order: &mut Vec<(String, String)>,
-    ) -> Result<(), Diagnostic> {
+    /// Whether `module` is one the session holds or can fetch.
+    fn known(&self, module: &str) -> bool {
+        self.files.contains_key(module) || self.imports.contains_key(module)
+    }
+
+    fn visit(&self, name: &str, src: &str, walk: &mut Walk) -> Result<(), Diagnostic> {
         for (module, span) in self.imports_of(name, src) {
-            if done.contains(&module) {
+            if walk.done.contains(&module) {
                 continue;
             }
-            if stack.contains(&module) {
+            if walk.stack.contains(&module) {
                 // A written path naming a module this one is imported by is
                 // that module's function or type, not an import (`loader.rs`).
                 let Some(span) = span else { continue };
-                let mut cycle = stack.clone();
+                let mut cycle = walk.stack.clone();
                 cycle.push(module);
                 return Err(spanned(name, src, span, format!("import cycle: {}", cycle.join(" → "))));
             }
-            let Some(dep) = self.files.get(&module) else {
-                match span {
+            let dep = match self.files.get(&module) {
+                Some(dep) => Some(dep.clone()),
+                // Known by its manifest entry: walked through its imports,
+                // which `imports_of` reads from there, not from a source.
+                None if self.imports.contains_key(&module) => None,
+                None => match span {
                     Some(span) => return Err(spanned(name, src, span, format!("no module `{module}` in this session"))),
                     None => continue,
-                }
+                },
             };
-            stack.push(module.clone());
-            self.visit(&module, dep, stack, done, order)?;
-            stack.pop();
-            done.insert(module.clone());
-            order.push((module, dep.clone()));
+            walk.stack.push(module.clone());
+            self.visit(&module, dep.as_deref().unwrap_or(""), walk)?;
+            walk.stack.pop();
+            walk.done.insert(module.clone());
+            match dep {
+                Some(dep) => walk.order.push((module, dep)),
+                None => walk.missing.push(module),
+            }
         }
         Ok(())
     }
@@ -381,7 +403,7 @@ impl Session {
         for written in heather_syntax::written_paths(src) {
             if written != name
                 && written != heather_elab::PRELUDE_MODULE
-                && self.files.contains_key(&written)
+                && self.known(&written)
                 && !imports.iter().any(|(m, _)| *m == written)
             {
                 imports.push((written, None));
@@ -389,7 +411,7 @@ impl Session {
         }
         let common = heather_elab::COMMON_MODULE;
         if name != common
-            && self.files.contains_key(common)
+            && self.known(common)
             && !imports.iter().any(|(m, _)| m == common)
             && !self.common_closure().contains(name)
         {
@@ -407,13 +429,11 @@ impl Session {
             if !seen.insert(module.clone()) {
                 continue;
             }
-            let Some(src) = self.files.get(&module) else { continue };
-            match self.imports.get(&module) {
-                Some(imports) => todo.extend(imports.iter().cloned()),
-                None => {
-                    todo.extend(heather_syntax::leading_imports(src).into_iter().map(|i| i.module));
-                    todo.extend(heather_syntax::written_paths(src).into_iter().filter(|m| self.files.contains_key(m)));
-                }
+            if let Some(imports) = self.imports.get(&module) {
+                todo.extend(imports.iter().cloned());
+            } else if let Some(src) = self.files.get(&module) {
+                todo.extend(heather_syntax::leading_imports(src).into_iter().map(|i| i.module));
+                todo.extend(heather_syntax::written_paths(src).into_iter().filter(|m| self.known(m)));
             }
         }
         seen
@@ -472,6 +492,15 @@ impl Session {
         self.prefix = Some((imports.to_vec(), kept, diagnostics.clone(), self.loads.clone()));
         Ok((elab, diagnostics))
     }
+}
+
+/// A closure walk's state ([`Session::closure`]).
+struct Walk {
+    /// The modules being visited, the root first: an import of one is a cycle.
+    stack: Vec<String>,
+    done: BTreeSet<String>,
+    order: Vec<(String, String)>,
+    missing: Vec<String>,
 }
 
 /// [`Session::check_level`]'s answer.
@@ -610,6 +639,7 @@ impl Report {
             ("modules", Json::Arr(self.modules.iter().map(Json::str).collect())),
             ("diagnostics", Json::Arr(self.diagnostics.iter().map(Diagnostic::to_json).collect())),
             ("interrupted", Json::Bool(self.interrupted)),
+            ("missing", Json::Arr(self.missing.iter().map(Json::str).collect())),
         ])
     }
 }
