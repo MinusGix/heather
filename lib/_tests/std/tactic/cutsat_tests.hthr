@@ -5,6 +5,8 @@ import nat;
 import int;
 import bitvec;
 import bitvec_nat;
+import bitvec_bounds;
+import bitvec_shift_nat;
 import tactic;
 import cutsat_cert;
 import cutsat for tactics;
@@ -122,8 +124,160 @@ theorem cutsat_stage0_control(a, b, c: Int, h1: a <= b, h2: b <= c): a <= c {
     by cutsat_stage0()
 }
 
-// 14. Refusal control: satisfiable goal reports a concrete counterexample model
+// 14. `BitVec(w)` arithmetic (`u8`, `u32`, `u64`): `+`, `-`, `neg`, `* const`, `ofNat`, `<`, `<=`, `=`, `≠`, `fits`
+theorem cutsat_u64_add_nowrap(a, b: u64, h: a.toNat() + b.toNat() < U64_MOD):
+    (a + b).toNat() = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_add_wrap(a, b: u64, h: U64_MOD <= a.toNat() + b.toNat()):
+    (a + b).toNat() + U64_MOD = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_noborrow(a, b: u64, h: b <= a):
+    (a - b).toNat() + b.toNat() = a.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_borrow(a, b: u64, h: a < b):
+    (a - b).toNat() + b.toNat() = a.toNat() + U64_MOD {
+    by cutsat()
+}
+
+theorem cutsat_u64_add_sub_cancel_wrap(a, b: u64): (a + b) - b = a {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_add_cancel_wrap(a, b: u64): (a - b) + b = a {
+    by cutsat()
+}
+
+theorem cutsat_u64_succ_ne(a: u64): a + 1 ≠ a {
+    by cutsat()
+}
+
+theorem cutsat_u8_neg_nonzero(a: u8, h: a ≠ 0): a.toNat() + (-a).toNat() = U8_MOD {
+    by cutsat()
+}
+
+theorem cutsat_u64_mul_const(a: u64, h: 3 * a.toNat() < U64_MOD):
+    (BitVec::ofNat(3, n := 64) * a).toNat() = 3 * a.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u32_mul_const_r(a: u32, h: a.toNat() * 4 < U32_MOD):
+    (a * BitVec::ofNat(4, n := 32)).toNat() = a.toNat() * 4 {
+    by cutsat()
+}
+
+theorem cutsat_u64_ofNat_fits(i: Nat, h: i.fits(64)):
+    BitVec::ofNat(i, n := 64).toNat() = i {
+    by cutsat()
+}
+
+theorem cutsat_u64_ofNat_inj(i, j: Nat, hi: i.fits(64), hj: j.fits(64),
+    eq: BitVec::ofNat(i, n := 64) = BitVec::ofNat(j, n := 64)): i = j {
+    by cutsat()
+}
+
+theorem cutsat_u64_fits_goal(a, b: u64, h: a.toNat() + b.toNat() < 100):
+    (a.toNat() + b.toNat()).fits(64) {
+    by cutsat()
+}
+
+theorem cutsat_u64_order_and_ne(a, b, c: u64, h1: a < b, h2: b <= c): a ≠ c {
+    by cutsat()
+}
+
+theorem cutsat_u64_bool_preds(a, b: u64, h: a.unsigned_lt_bit(b) = True):
+    a.unsigned_le_bit(b) = True {
+    by cutsat()
+}
+
+theorem cutsat_u64_eq_bit_ne(a, b: u64, h: a.eq_bit(b) = False): a ≠ b {
+    by cutsat()
+}
+
+// 15. Real-world `swiss_table.hthr` shift & mask goals!
+theorem cutsat_group_slot_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane.toNat() < 8):
+    ((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_slot_div8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
+    (slot >> 3).toNat() = g {
+    by cutsat()
+}
+
+theorem cutsat_slot_mod8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
+    (slot & 7) = BitVec::ofNat(lane) {
+    by cutsat()
+}
+
+theorem cutsat_band_mask_bound(x: u64): (x & 15).toNat() < 16 {
+    by cutsat()
+}
+
+theorem cutsat_bor_bound(a, b: u64): (a | b).toNat() <= a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_widen_u8_u64(x: u8): BitVec::widen_8_64(x).toNat() = x.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_truncate_u64_u8(x: u64, h: x.toNat() < 256):
+    x.truncate(8, 56).toNat() = x.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_bv_toInt_auto(x: u64, h0: OfNat(0) <= x.toInt(), hhi: x.toInt() < OfNat(U64_MOD)):
+    x.toInt() = OfNat(x.toNat()) {
+    by cutsat()
+}
+
+theorem cutsat_and_hyp(a, b, c: Nat, h: a <= b ∧ b <= c): a <= c {
+    by cutsat()
+}
+
+// 16. `Nat::sub` (`a - b : Nat`): guarded, underflowing, loop measures, and nested!
+theorem cutsat_nat_sub_cancel(a, b: Nat, h: b <= a): (a - b) + b = a {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_underflow(a, b: Nat, h: a <= b): a - b = 0 {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_pos_implies_lt(a, b: Nat, h: 0 < a - b): b < a {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_zero_implies_le(a, b: Nat, h: a - b = 0): a <= b {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_loop_measure(n, i: Nat, h: i < n): n - (i + 1) < n - i {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_nested(a, b, c: Nat, h: b + c <= a): (a - b) - c + b + c = a {
+    by cutsat()
+}
+
+// 17. Refusal controls: satisfiable goals report concrete counterexample models
 // expect-error: cutsat: satisfiable
 theorem cutsat_refuses_sat(x, y: Int, h: x <= y): y <= x {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_u64_add_no_guard(a, b: u64): (a + b).toNat() = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_nat_sub_unguarded(a, b: Nat): (a - b) + b = a {
     by cutsat()
 }

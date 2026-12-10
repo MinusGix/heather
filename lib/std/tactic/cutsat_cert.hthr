@@ -22,6 +22,9 @@ import option;
 import pair;
 import nat_map;
 import reflect_kit;
+import bitvec;
+import bitvec_nat;
+import bitvec_shift_nat;
 
 // ---------------------------------------------------------------------------
 // 1. Canonical linear polynomials over `env: Nat → Int`
@@ -485,6 +488,7 @@ inductive CAtom {
     CEq(p: CPoly),          // p.eval(env) = 0
     CDvd(d: Nat, p: CPoly), // d > 0 ∧ ∃ k: Int, p.eval(env) = OfNat(d) * k
     CNe(p: CPoly),          // p.eval(env) ≠ 0
+    COrLe(p1: CPoly, p2: CPoly), // p1.eval(env) <= 0 ∨ p2.eval(env) <= 0
 }
 
 fn CAtom::denote(self a: CAtom, env: Nat → Int) → Type {
@@ -493,6 +497,7 @@ fn CAtom::denote(self a: CAtom, env: Nat → Int) → Type {
         CEq(p) => p.eval(env) = OfNat(0),
         CDvd(d, p) => (0 < d) ∧ (∃ k: Int, p.eval(env) = OfNat(d) * k),
         CNe(p) => p.eval(env) ≠ OfNat(0),
+        COrLe(p1, p2) => (p1.eval(env) <= OfNat(0)) ∨ (p2.eval(env) <= OfNat(0)),
     }
 }
 
@@ -520,6 +525,7 @@ inductive CProof {
     PFalseNe(i_ne: Nat, i_eq: Nat),
     PSplitLe(p: CPoly, out_le: Nat, br_le: CProof, out_gt: Nat, br_gt: CProof),
     PSplitNe(i_ne: Nat, out_lt: Nat, br_lt: CProof, out_gt: Nat, br_gt: CProof),
+    PSplitOr(i_or: Nat, out1: Nat, br1: CProof, out2: Nat, br2: CProof),
 }
 
 fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<Pair<Nat, CAtom>> {
@@ -697,6 +703,12 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
                 check_proof(nat_map_set(db, out_lt, CLe(p_lt)), br_lt)
                     && check_proof(nat_map_set(db, out_gt, CLe(p_gt)), br_gt)
             },
+            _ => False,
+        },
+        PSplitOr(i_or, out1, br1, out2, br2) => match nat_map_get(db, i_or) {
+            Some(COrLe(p1, p2)) =>
+                check_proof(nat_map_set(db, out1, CLe(p1)), br1)
+                    && check_proof(nat_map_set(db, out2, CLe(p2)), br2),
             _ => False,
         },
     }
@@ -1214,6 +1226,19 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
             },
             _ => absurd(hok),
         },
+        PSplitOr(i_or, out1, br1, out2, br2) => match g1: nat_map_get(db, i_or) {
+            Some(COrLe(p1, p2)) => {
+                let parts = check_proof(nat_map_set(db, out1, CLe(p1)), br1)
+                    .and_true_parts(check_proof(nat_map_set(db, out2, CLe(p2)), br2), hok);
+                match hdb(i_or, COrLe(p1, p2), g1) {
+                    Inl(h1) => check_proof_sound(nat_map_set(db, out1, CLe(p1)), env,
+                        db_holds_set(db, env, hdb, out1, CLe(p1), h1), br1, parts.left),
+                    Inr(h2) => check_proof_sound(nat_map_set(db, out2, CLe(p2)), env,
+                        db_holds_set(db, env, hdb, out2, CLe(p2), h2), br2, parts.right),
+                }
+            },
+            _ => absurd(hok),
+        },
     }
 }
 
@@ -1423,8 +1448,11 @@ theorem catom_modeq(atoms: List<Int>, dm: Nat, ea, eb: IExpr,
     And(trivial, Exists(k, trans(IExpr::eval_to_poly(ISub(ea, eb), env), eq_sub)))
 }
 
-// Goal-closing wrappers (classical-free: `Int` and `Nat` orders/equalities are decidable!)
+// Goal-closing wrappers (classical-free: `Int`, `Nat`, and `BitVec` orders/equalities are decidable!)
 fn CNeq<A>(a, b: A) → Type { a ≠ b }
+fn proj_l<P, Q>(h: P ∧ Q) → P { h.left }
+fn proj_r<P, Q>(h: P ∧ Q) → Q { h.right }
+
 theorem cutsat_by_contra_le(a, b: Int, f: b < a → False): a <= b { Int::le_of_not_lt(b, a, f) }
 theorem cutsat_by_contra_lt(a, b: Int, f: b <= a → False): a < b { Int::lt_of_not_le(a, b, f) }
 theorem cutsat_by_contra_eq(a, b: Int, f: a ≠ b → False): a = b {
@@ -1434,6 +1462,310 @@ theorem cutsat_by_contra_nat_le(a, b: Nat, f: OfNat(b) < OfNat(a) → False): a 
 theorem cutsat_by_contra_nat_lt(a, b: Nat, f: OfNat(b) <= OfNat(a) → False): a < b { Int::lt_of_not_le(OfNat(a), OfNat(b), f) }
 theorem cutsat_by_contra_nat_eq(a, b: Nat, f: a ≠ b → False): a = b {
     match Nat::eq_dec(a, b) { Inl(e) => e, Inr(ne) => false_elim(f(ne)) }
+}
+theorem cutsat_by_contra_bv_eq(w: Nat, a, b: BitVec(w), f: a ≠ b → False): a = b {
+    match Nat::eq_dec(a.toNat(), b.toNat()) {
+        Inl(e) => BitVec::toNat_inj(w, e),
+        Inr(ne) => false_elim(f(λ eq => ne(cong_fn(λ (v: BitVec(w)) => v.toNat(), eq)))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Zero-axiom `Nat::sub` and `BitVec(w)` arithmetic bridges
+
+theorem nat_le_sub_add(a, b: Nat): a <= (a - b) + b {
+    match Nat::le_total(b, a) {
+        Inl(hle) => j(sym(Nat::sub_add_cancel(b, a, hle)), λ t _ => a <= t, a.le_refl()),
+        Inr(hge) => Nat::le_trans(a, b, (a - b) + b, hge, (a - b).le_add_r(b)),
+    }
+}
+
+theorem catom_nat_sub_or(atoms: List<Int>, a, b: Nat, es, ea, eb: IExpr,
+    hs: es.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a - b),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b)):
+    COrLe(es.to_poly(), ISub(IAdd(es, eb), ea).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    match Nat::le_total(b, a) {
+        Inl(hle) => {
+            let h1: (OfNat((a - b) + b) <= OfNat(a)) =
+                j(sym(Nat::sub_add_cancel(b, a, hle)), λ t _ => OfNat(t) <= OfNat(a), a.le_refl());
+            let hsum: (es.eval(env) + eb.eval(env) = OfNat((a - b) + b)) =
+                trans(Int::cong(λ x => x + eb.eval(env), hs), Int::cong(λ y => OfNat(a - b) + y, hb));
+            let h1i: (es.eval(env) + eb.eval(env) <= ea.eval(env)) =
+                Int::le_respects(sym(hsum), sym(ha), h1);
+            Inr(catom_le(atoms, IAdd(es, eb), ea, h1i))
+        },
+        Inr(hge) => {
+            let hz: (a - b = 0) = Nat::sub_zero_of_le(a, b, hge);
+            let h0: (es.eval(env) <= OfNat(0)) =
+                Int::le_respects(sym(trans(hs, Int::cong_ofnat(hz))), refl, OfNat(0).le_refl());
+            Inl(Int::le_respects(sym(IExpr::eval_to_poly(es, env)), refl, h0))
+        },
+    }
+}
+
+theorem nat_mod_le(x, m: Nat): x.mod(m) <= x {
+    j(Nat::div_mul_add_mod(x, m), λ t _ => x.mod(m) <= t, Nat::le_add_r(x.div(m) * m, x.mod(m)))
+}
+
+theorem int_modeq_of_nat_mod(x, r, m: Nat, h: r = x.mod(m)):
+    Int::ModEq(m, OfNat(x), OfNat(r)) {
+    let recon: (x = r + x.div(m) * m) =
+        trans(sym(Nat::div_mul_add_mod(x, m)),
+            trans((x.div(m) * m).add_comm(x.mod(m)),
+                Nat::cong(λ v => v + x.div(m) * m, sym(h))));
+    Exists(OfNat(x.div(m)),
+        trans(Int::cong_ofnat(recon),
+            Int::cong(λ v => OfNat(r) + v, Int::ofNat_mul(x.div(m), m))))
+}
+
+theorem catom_dvd_of_nat_mod(atoms: List<Int>, dm, x, r: Nat, ex, er: IExpr,
+    hx: ex.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(x),
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(r),
+    hm: r = x.mod(Succ(dm))):
+    CDvd(Succ(dm), ISub(ex, er).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let meq: Int::ModEq(Succ(dm), OfNat(x), OfNat(r)) = int_modeq_of_nat_mod(x, r, Succ(dm), hm);
+    let meq2: Int::ModEq(Succ(dm), ex.eval(env), er.eval(env)) =
+        j(sym(hx), λ u _ => Int::ModEq(Succ(dm), u, er.eval(env)),
+            j(sym(hr), λ v _ => Int::ModEq(Succ(dm), OfNat(x), v), meq));
+    catom_modeq(atoms, dm, ex, er, meq2)
+}
+
+theorem catom_le_of_nat_mod(atoms: List<Int>, m, x, r: Nat, ex, er: IExpr,
+    hx: ex.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(x),
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(r),
+    hm: r = x.mod(m)):
+    CLe(ISub(er, ex).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let rle: (OfNat(r) <= OfNat(x)) = j(sym(hm), λ t _ => OfNat(t) <= OfNat(x), nat_mod_le(x, m));
+    catom_le(atoms, er, ex, Int::le_respects(sym(hr), sym(hx), rle))
+}
+
+theorem catom_lt_of_nat_mod(atoms: List<Int>, dm, x, r: Nat, er: IExpr,
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(r),
+    hm: r = x.mod(Succ(dm))):
+    CLe(ISub(IAdd(er, IConst(OfNat(1))), IConst(OfNat(Succ(dm)))).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let rlt: (OfNat(r) < OfNat(Succ(dm))) = j(sym(hm), λ t _ => OfNat(t) < OfNat(Succ(dm)), Nat::mod_lt(x, Succ(dm)));
+    catom_lt(atoms, er, IConst(OfNat(Succ(dm))), Int::le_respects(Int::cong(Int::isucc, sym(hr)), refl, rlt))
+}
+
+theorem bv_one_toNat(k: Nat): BitVec::one(n := Succ(k)).toNat() = 1 {
+    Nat::cong(λ x => 1 + x.twice(), BitVec::zero_toNat(k))
+}
+
+theorem bv_all_ones_toNat_succ(w: Nat): BitVec::all_ones(n := w).toNat() + 1 = Nat::pow(2, w) {
+    match w as λ k => BitVec::all_ones(n := k).toNat() + 1 = Nat::pow(2, k) {
+        Zero => refl,
+        Succ(k, ih) => {
+            let s = BitVec::all_ones(n := k).toNat();
+            let lhs: (BitVec::all_ones(n := k + 1).toNat() + 1 = Nat::twice(s + 1)) =
+                Nat::cong(λ x => x + 1, trans(Nat::add_succ_left(0, s.twice()), Nat::cong_succ(s.twice().add_left_zero())));
+            trans(lhs, trans(Nat::cong(Nat::twice, ih), sym(BitVec::pow_two_succ_twice(k))))
+        },
+    }
+}
+
+theorem bv_all_ones_toNat(w: Nat): BitVec::all_ones(n := w).toNat() = Nat::pow(2, w) - 1 {
+    trans(sym(BitVec::all_ones(n := w).toNat().add_sub_cancel(1)),
+        Nat::cong(λ x => x - 1, bv_all_ones_toNat_succ(w)))
+}
+
+theorem bv_toNat_mul_const_l(w, c: Nat, b: BitVec(w)):
+    BitVec::ofNat(c, n := w).mul(b).toNat() = (c.mod(Nat::pow(2, w)) * b.toNat()).mod(Nat::pow(2, w)) {
+    trans(BitVec::toNat_mul_mod(w, BitVec::ofNat(c), b),
+        Nat::cong(λ v => (v * b.toNat()).mod(Nat::pow(2, w)), BitVec::toNat_ofNat_mod(w, c)))
+}
+
+theorem bv_toNat_mul_const_r(w: Nat, a: BitVec(w), c: Nat):
+    a.mul(BitVec::ofNat(c)).toNat() = (a.toNat() * c.mod(Nat::pow(2, w))).mod(Nat::pow(2, w)) {
+    trans(BitVec::toNat_mul_mod(w, a, BitVec::ofNat(c)),
+        Nat::cong(λ v => (a.toNat() * v).mod(Nat::pow(2, w)), BitVec::toNat_ofNat_mod(w, c)))
+}
+
+theorem bv_toNat_shl_ge(w, k: Nat, a: BitVec(w), h: w <= k): a.shift_left(k).toNat() = 0 {
+    let d = k - w;
+    let kw: (k = w + d) = trans(sym(Nat::sub_add_cancel(w, k, h)), d.add_comm(w));
+    let pw = Nat::pow(2, w);
+    let p_eq: (Nat::pow(2, k) = pw * Nat::pow(2, d)) =
+        trans(Nat::cong(λ e => Nat::pow(2, e), kw), (2).pow_add(w, d));
+    let q = a.toNat() * Nat::pow(2, d);
+    let mul_eq: (a.toNat() * Nat::pow(2, k) = q * pw) =
+        trans(Nat::cong(λ p => a.toNat() * p, p_eq),
+            trans(Nat::cong(λ p => a.toNat() * p, pw.mul_comm(Nat::pow(2, d))),
+                sym(a.toNat().mul_assoc(Nat::pow(2, d), pw))));
+    let pw_pos: (0 < pw) = (2).one_le_pow(w, trivial);
+    let mod_z: ((q * pw).mod(pw) = 0) =
+        trans(sym(q.mul_mod_right(pw, pw)),
+            trans(Nat::cong(λ t => (q * t).mod(pw), pw.mod_self()),
+                (0).mod_of_lt(pw, pw_pos)));
+    trans(BitVec::toNat_shift_left_mod(w, a, k),
+        trans(Nat::cong(λ x => x.mod(pw), mul_eq), mod_z))
+}
+
+theorem bv_toNat_band_mask_ofNat(w, k: Nat, a: BitVec(w)):
+    a.band(BitVec::ofNat(Nat::pow(2, k) - 1)).toNat() = a.toNat().mod(Nat::pow(2, k)) {
+    trans(@cong(λ (m: BitVec(w)) => a.band(m).toNat(),
+            BitVec::ofNat(Nat::pow(2, k) - 1), BitVec::low_mask(k),
+            sym(BitVec::low_mask_eq_ofNat(w, k))),
+        BitVec::toNat_band_low_mask(w, k, a))
+}
+
+theorem bv_toNat_truncate_mod(n, extra: Nat, x: BitVec(extra + n)):
+    x.truncate(n, extra).toNat() = x.toNat().mod(Nat::pow(2, n)) {
+    trans(@cong(λ (v: BitVec(n)) => v.toNat(), x.truncate(n, extra), BitVec::ofNat(x.toNat()),
+            BitVec::truncate_eq_ofNat(n, extra, x)),
+        BitVec::toNat_ofNat_mod(n, x.toNat()))
+}
+
+theorem bv_sub_le_add(w: Nat, a, b: BitVec(w)): a.toNat() <= a.sub(b).toNat() + b.toNat() {
+    match Nat::le_total(b.toNat(), a.toNat()) {
+        Inl(hle) => {
+            let eq: (a.sub(b).toNat() + b.toNat() = a.toNat()) =
+                trans(Nat::cong(λ x => x + b.toNat(), toNat_sub(w, a, b, hle)),
+                    Nat::sub_add_cancel(b.toNat(), a.toNat(), hle));
+            j(sym(eq), λ t _ => a.toNat() <= t, a.toNat().le_refl())
+        },
+        Inr(hge) => Nat::le_trans(a.toNat(), b.toNat(), a.sub(b).toNat() + b.toNat(), hge, a.sub(b).toNat().le_add_r(b.toNat())),
+    }
+}
+
+theorem int_sub_eq_of_add(x, y, z: Int, h: x + y = z): x = z - y {
+    trans(sym(x.add_zero()),
+        trans(Int::cong(λ t => x + t, sym(y.add_neg())),
+            trans(sym(x.add_assoc(y, -y)), Int::cong(λ t => t + -y, h))))
+}
+
+theorem catom_bv_sub_dvd(atoms: List<Int>, w, dm: Nat, a, b: BitVec(w),
+    er, ea, eb: IExpr,
+    hdm: Succ(dm) = Nat::pow(2, w),
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.sub(b).toNat()),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.toNat()),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b.toNat())):
+    CDvd(Succ(dm), ISub(ISub(ea, eb), er).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let m = Nat::pow(2, w);
+    let x = a.toNat() + m - b.toNat();
+    let q = x.div(m);
+    let r = a.sub(b).toNat();
+    let r_eq: (r = x.mod(m)) = BitVec::toNat_sub_mod(w, a, b);
+    let fits: (b.toNat() <= a.toNat() + m) =
+        b.toNat().le_trans(m, a.toNat() + m, Nat::le_of_lt(b.toNat(), m, BitVec::toNat_lt_pow(w, b)), a.toNat().le_add_r(m));
+    let x_add_b: (x + b.toNat() = a.toNat() + m) = Nat::sub_add_cancel(b.toNat(), a.toNat() + m, fits);
+    let recon: (q * m + r = x) = trans(Nat::cong(λ v => q * m + v, r_eq), Nat::div_mul_add_mod(x, m));
+    let full_nat: ((q * m + r) + b.toNat() = a.toNat() + m) =
+        trans(Nat::cong(λ v => v + b.toNat(), recon), x_add_b);
+    let full_int: ((OfNat(q) * OfNat(m) + OfNat(r)) + OfNat(b.toNat()) = OfNat(a.toNat()) + OfNat(m)) =
+        trans(Int::cong(λ v => (v + OfNat(r)) + OfNat(b.toNat()), sym(Int::ofNat_mul(q, m))),
+            Int::cong_ofnat(full_nat));
+    // Rearrange to `(OfNat(a) - OfNat(b)) - OfNat(r) = OfNat(m) * (OfNat(q) - OfNat(1))`
+    let step1: ((OfNat(a.toNat()) - OfNat(b.toNat())) - OfNat(r) = (OfNat(q) - OfNat(1)) * OfNat(m)) = {
+        let s1: (OfNat(a.toNat()) + OfNat(m) = OfNat(q) * OfNat(m) + (OfNat(r) + OfNat(b.toNat()))) =
+            trans(sym(full_int), (OfNat(q) * OfNat(m)).add_assoc(OfNat(r), OfNat(b.toNat())));
+        let s2: ((OfNat(a.toNat()) + OfNat(m)) - OfNat(b.toNat()) = OfNat(q) * OfNat(m) + OfNat(r)) =
+            sym(int_sub_eq_of_add(OfNat(q) * OfNat(m) + OfNat(r), OfNat(b.toNat()), OfNat(a.toNat()) + OfNat(m), full_int));
+        let s3: (((OfNat(a.toNat()) + OfNat(m)) - OfNat(b.toNat())) - OfNat(r) = OfNat(q) * OfNat(m)) =
+            sym(int_sub_eq_of_add(OfNat(q) * OfNat(m), OfNat(r), (OfNat(a.toNat()) + OfNat(m)) - OfNat(b.toNat()), sym(s2)));
+        let lhs_rearr: (((OfNat(a.toNat()) - OfNat(b.toNat())) - OfNat(r)) + OfNat(m) =
+            ((OfNat(a.toNat()) + OfNat(m)) - OfNat(b.toNat())) - OfNat(r)) =
+            trans(Int::cong(λ t => t + OfNat(m),
+                    (OfNat(a.toNat()) - OfNat(b.toNat())).add_comm(-OfNat(r))),
+                trans((-OfNat(r)).add_assoc(OfNat(a.toNat()) - OfNat(b.toNat()), OfNat(m)),
+                    trans(Int::cong(λ t => -OfNat(r) + t,
+                            trans(OfNat(a.toNat()).add_assoc(-OfNat(b.toNat()), OfNat(m)),
+                                trans(Int::cong(λ t => OfNat(a.toNat()) + t, (-OfNat(b.toNat())).add_comm(OfNat(m))),
+                                    sym(OfNat(a.toNat()).add_assoc(OfNat(m), -OfNat(b.toNat())))))),
+                        (-OfNat(r)).add_comm((OfNat(a.toNat()) + OfNat(m)) - OfNat(b.toNat())))));
+        let s4: ((OfNat(a.toNat()) - OfNat(b.toNat())) - OfNat(r) = OfNat(q) * OfNat(m) - OfNat(m)) =
+            int_sub_eq_of_add((OfNat(a.toNat()) - OfNat(b.toNat())) - OfNat(r), OfNat(m), OfNat(q) * OfNat(m),
+                trans(lhs_rearr, s3));
+        let rhs_eq: (OfNat(q) * OfNat(m) - OfNat(m) = (OfNat(q) - OfNat(1)) * OfNat(m)) =
+            trans(Int::cong(λ t => OfNat(q) * OfNat(m) + t, sym(int_neg_one_mul(OfNat(m)))),
+                sym(OfNat(q).add_mul_distr(NegSucc(0), OfNat(m))));
+        trans(s4, rhs_eq)
+    };
+    let ev_eq: (ISub(ISub(ea, eb), er).to_poly().eval(env) = (OfNat(a.toNat()) - OfNat(b.toNat())) - OfNat(r)) =
+        trans(IExpr::eval_to_poly(ISub(ISub(ea, eb), er), env),
+            trans(Int::cong(λ t => t - er.eval(env),
+                    trans(Int::cong(λ t => t - eb.eval(env), ha), Int::cong(λ t => OfNat(a.toNat()) - t, hb))),
+                Int::cong(λ t => (OfNat(a.toNat()) - OfNat(b.toNat())) - t, hr)));
+    And(trivial, Exists(OfNat(q) - OfNat(1),
+        trans(ev_eq, trans(step1,
+            trans((OfNat(q) - OfNat(1)).mul_comm(OfNat(m)),
+                Int::cong(λ t => t * (OfNat(q) - OfNat(1)), Int::cong_ofnat(sym(hdm))))))))
+}
+
+theorem catom_bv_neg_dvd(atoms: List<Int>, w, dm: Nat, a: BitVec(w),
+    er, ea: IExpr,
+    hdm: Succ(dm) = Nat::pow(2, w),
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.neg().toNat()),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.toNat())):
+    CDvd(Succ(dm), IAdd(ea, er).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let m = Nat::pow(2, w);
+    let x = m - a.toNat();
+    let q = x.div(m);
+    let r = a.neg().toNat();
+    let r_eq: (r = x.mod(m)) = BitVec::toNat_neg_mod(w, a);
+    let fits: (a.toNat() <= m) = Nat::le_of_lt(a.toNat(), m, BitVec::toNat_lt_pow(w, a));
+    let x_add_a: (x + a.toNat() = m) = Nat::sub_add_cancel(a.toNat(), m, fits);
+    let recon: (q * m + r = x) = trans(Nat::cong(λ v => q * m + v, r_eq), Nat::div_mul_add_mod(x, m));
+    let full_nat: ((q * m + r) + a.toNat() = m) = trans(Nat::cong(λ v => v + a.toNat(), recon), x_add_a);
+    let full_int: ((OfNat(a.toNat()) + OfNat(r)) + OfNat(q) * OfNat(m) = OfNat(m)) =
+        trans(Int::cong(λ t => t + OfNat(q) * OfNat(m), OfNat(a.toNat()).add_comm(OfNat(r))),
+            trans((OfNat(r) + OfNat(a.toNat())).add_comm(OfNat(q) * OfNat(m)),
+                trans(sym((OfNat(q) * OfNat(m)).add_assoc(OfNat(r), OfNat(a.toNat()))),
+                    trans(Int::cong(λ v => (v + OfNat(r)) + OfNat(a.toNat()), sym(Int::ofNat_mul(q, m))),
+                        Int::cong_ofnat(full_nat)))));
+    let diff_eq: (OfNat(a.toNat()) + OfNat(r) = (OfNat(1) - OfNat(q)) * OfNat(m)) =
+        trans(int_sub_eq_of_add(OfNat(a.toNat()) + OfNat(r), OfNat(q) * OfNat(m), OfNat(m), full_int),
+            trans(Int::cong(λ t => t - OfNat(q) * OfNat(m), sym(OfNat(m).one_mul())),
+                trans(Int::cong(λ t => OfNat(1) * OfNat(m) + t,
+                        trans(sym(int_neg_one_mul(OfNat(q) * OfNat(m))),
+                            trans(sym(NegSucc(0).mul_assoc(OfNat(q), OfNat(m))),
+                                Int::cong(λ t => t * OfNat(m), int_neg_one_mul(OfNat(q)))))),
+                    sym(OfNat(1).add_mul_distr(-OfNat(q), OfNat(m))))));
+    let ev_eq: (IAdd(ea, er).to_poly().eval(env) = OfNat(a.toNat()) + OfNat(r)) =
+        trans(IExpr::eval_to_poly(IAdd(ea, er), env),
+            trans(Int::cong(λ t => t + er.eval(env), ha), Int::cong(λ t => OfNat(a.toNat()) + t, hr)));
+    And(trivial, Exists(OfNat(1) - OfNat(q),
+        trans(ev_eq, trans(diff_eq,
+            trans((OfNat(1) - OfNat(q)).mul_comm(OfNat(m)),
+                Int::cong(λ t => t * (OfNat(1) - OfNat(q)), Int::cong_ofnat(sym(hdm))))))))
+}
+
+theorem catom_bv_eq(atoms: List<Int>, w: Nat, a, b: BitVec(w), ea, eb: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.toNat()),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b.toNat()),
+    h: a = b):
+    CEq(ISub(ea, eb).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    catom_nat_eq(atoms, a.toNat(), b.toNat(), ea, eb, ha, hb, cong_fn(λ (v: BitVec(w)) => v.toNat(), h))
+}
+
+theorem catom_bv_ne(atoms: List<Int>, w: Nat, a, b: BitVec(w), ea, eb: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.toNat()),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b.toNat()),
+    h: a ≠ b):
+    CNe(ISub(ea, eb).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    catom_nat_ne(atoms, a.toNat(), b.toNat(), ea, eb, ha, hb, λ eq => h(BitVec::toNat_inj(w, eq)))
+}
+
+theorem bv_unsigned_le_bit_true(w: Nat, a, b: BitVec(w), h: a.toNat() <= b.toNat()):
+    a.unsigned_le_bit(b) = True {
+    match hb: b.unsigned_lt_bit(a) {
+        False => refl,
+        True => {
+            let lt: (OfNat(b.toNat()) < OfNat(a.toNat())) = BitVec::lt_of_unsigned_lt_bit(b, a, hb);
+            false_elim(OfNat(a.toNat()).not_lt_of_ge(OfNat(b.toNat()), h)(lt))
+        },
+    }
+}
+
+theorem bv_unsigned_le_bit_false(w: Nat, a, b: BitVec(w), h: b.toNat() < a.toNat()):
+    a.unsigned_le_bit(b) = False {
+    rewrite(BitVec::unsigned_lt_bit_true(b, a, h), refl)
 }
 
 // Syntax builders (so tactic code never needs constructor-as-term syntax).
@@ -1445,6 +1777,7 @@ fn mk_cle(p: CPoly) → CAtom { CLe(p) }
 fn mk_ceq(p: CPoly) → CAtom { CEq(p) }
 fn mk_cdvd(d: Nat, p: CPoly) → CAtom { CDvd(d, p) }
 fn mk_cne(p: CPoly) → CAtom { CNe(p) }
+fn mk_cor_le(p1, p2: CPoly) → CAtom { COrLe(p1, p2) }
 fn mk_iatom(i: Nat) → IExpr { IAtom(i) }
 fn mk_iconst(c: Int) → IExpr { IConst(c) }
 fn mk_iadd(a, b: IExpr) → IExpr { IAdd(a, b) }
@@ -1472,7 +1805,7 @@ fn mk_pfalse_dvd(i: Nat) → CProof { PFalseDvd(i) }
 fn mk_pfalse_ne(i_ne, i_eq: Nat) → CProof { PFalseNe(i_ne, i_eq) }
 fn mk_psplit_le(p: CPoly, ol: Nat, bl: CProof, og: Nat, bg: CProof) → CProof { PSplitLe(p, ol, bl, og, bg) }
 fn mk_psplit_ne(i_ne, ol: Nat, bl: CProof, og: Nat, bg: CProof) → CProof { PSplitNe(i_ne, ol, bl, og, bg) }
+fn mk_psplit_or(i_or, o1: Nat, b1: CProof, o2: Nat, b2: CProof) → CProof { PSplitOr(i_or, o1, b1, o2, b2) }
 fn mk_atoms_nil() → True { trivial }
 fn mk_atoms_cons<P, Q>(p: P, q: Q) → P ∧ Q { And(p, q) }
 fn mk_bool(b: Nat) → Bool { match b { Zero => False, Succ(_) => True } }
-
