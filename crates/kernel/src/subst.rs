@@ -366,6 +366,20 @@ trait Mapper {
         None
     }
 
+    /// Whether a shared node may be looked up / stored in [`Self::memo`].
+    /// Overridden by [`RebuildChecked`] to withhold memoization only on
+    /// ancestors of ambiguous split nodes so the rest of the DAG stays shared.
+    #[inline(always)]
+    fn memo_tm(&self, _t: &Rc<Term>) -> bool {
+        true
+    }
+
+    /// Type twin of [`Self::memo_tm`].
+    #[inline(always)]
+    fn memo_ty(&self, _t: &Rc<Type>) -> bool {
+        true
+    }
+
     /// Wrap a rebuilt type node in [`Rc`], optionally pre-populating its
     /// [`crate::rc::Head`] non-atomically without a later walk or `LOCK OR`.
     #[inline]
@@ -516,7 +530,7 @@ fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>
         return None;
     }
     let key = (Rc::as_ptr(t) as usize, m.memo_depths(at));
-    let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
+    let shared = Rc::strong_count(t) > 1 && m.memo_ty(t) && m.memo().is_some();
     if shared {
         if let Some(kept) = m.memo().and_then(|memo| memo.ty(&key)) {
             let out = kept.as_ref().map(Rc::clone);
@@ -777,7 +791,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
         };
     }
     let key = (Rc::as_ptr(t) as usize, m.memo_depths(at));
-    let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
+    let shared = Rc::strong_count(t) > 1 && m.memo_tm(t) && m.memo().is_some();
     if shared {
         if let Some(kept) = m.memo().and_then(|memo| memo.term(&key)) {
             let out = kept.as_ref().map(Rc::clone);
@@ -4042,9 +4056,18 @@ struct RebuildChecked<'a> {
     all: bool,
     replaced: u64,
     changes: Changes,
-    /// Shared-node memo, enabled whenever `spelled` contains no `None`
-    /// (ambiguous shared node that must be split into distinct `Rc`s).
-    memo: Option<NodeMemo>,
+    /// Shared-node memo, active for every node that does not reach an
+    /// ambiguous (`None`) split entry in `spelled`.
+    memo: NodeMemo,
+    /// Nodes that are (or transitively contain) an ambiguous `None` split
+    /// entry; only these nodes bypass memoization so they unshare cleanly
+    /// without exploding unrelated shared sub-DAGs.
+    split_anc_tm: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    split_anc_ty: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    /// Memo for non-split `pre_tm_rc` rewrites (keyed by `(ptr, depth)`),
+    /// keeping shared `PairAt`/`InlAt`/`InrAt`/`VecLit`/`VecItems` nodes
+    /// shared after spelling.
+    rebuilt_tm: std::collections::HashMap<(usize, u32), Rc<Term>>,
 }
 
 impl Mapper for RebuildChecked<'_> {
@@ -4056,11 +4079,24 @@ impl Mapper for RebuildChecked<'_> {
     }
 
     fn memo(&mut self) -> Option<&mut NodeMemo> {
-        self.memo.as_mut()
+        Some(&mut self.memo)
     }
 
-    fn pre_tm(&mut self, t: &Rc<Term>, at: Depths) -> Option<Term> {
+    #[inline]
+    fn memo_tm(&self, t: &Rc<Term>) -> bool {
+        self.split_anc_tm.is_empty() || !self.split_anc_tm.contains(&(Rc::as_ptr(t) as usize))
+    }
+
+    #[inline]
+    fn memo_ty(&self, t: &Rc<Type>) -> bool {
+        self.split_anc_ty.is_empty() || !self.split_anc_ty.contains(&(Rc::as_ptr(t) as usize))
+    }
+
+    fn pre_tm_rc(&mut self, t: &Rc<Term>, at: Depths) -> Option<Rc<Term>> {
         use crate::typing::Spelled;
+        let ptr = Rc::as_ptr(t) as usize;
+        let key = (ptr, self.base + at.local);
+        let cacheable = self.memo_tm(t);
         // A packed vector literal is a compact spelling too, and needs no
         // recorded view: it carries its own annotations, so its chain is
         // written out directly (`term::vec_lit_chain`).
@@ -4068,19 +4104,39 @@ impl Mapper for RebuildChecked<'_> {
             if !crate::term::vec_lit_in_range(*width, *bits) {
                 return None;
             }
+            if cacheable
+                && let Some(hit) = self.rebuilt_tm.get(&key)
+            {
+                self.replaced += 1;
+                return Some(Rc::clone(hit));
+            }
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let (zero, one) = (sub_tm(zero, self, at), sub_tm(one, self, at));
-            return Some(crate::term::vec_lit_chain(level, &elem, &zero, &one, *width, *bits));
+            let out = crate::term::vec_lit_chain(level, &elem, &zero, &one, *width, *bits).into_rc();
+            if cacheable {
+                self.rebuilt_tm.insert(key, Rc::clone(&out));
+            }
+            return Some(out);
         }
         // Likewise an items node (`term::vec_items_chain`): the chain is as
         // deep as the literal is long, which a reader of components asks for.
         if let Term::VecItems { level, elem, items, from } = &**t {
             let live = crate::term::vec_items_live(items, *from)?;
+            if cacheable
+                && let Some(hit) = self.rebuilt_tm.get(&key)
+            {
+                self.replaced += 1;
+                return Some(Rc::clone(hit));
+            }
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let live: Vec<Rc<Term>> = live.iter().map(|item| sub_tm(item, self, at)).collect();
-            return Some(crate::term::vec_items_chain(level, &elem, &live));
+            let out = crate::term::vec_items_chain(level, &elem, &live).into_rc();
+            if cacheable {
+                self.rebuilt_tm.insert(key, Rc::clone(&out));
+            }
+            return Some(out);
         }
         if !matches!(
             &**t,
@@ -4094,14 +4150,19 @@ impl Mapper for RebuildChecked<'_> {
         {
             return None;
         }
-        let key = (Rc::as_ptr(t) as usize, self.base + at.local);
         let Some(spelled) = self.spelled.get(&key)?.clone() else {
             // Viewed at two formers: the node is shared between places
             // that mean different things. Each occurrence gets a node of
             // its own, which the next pass records apart.
             self.replaced += 1;
-            return Some((**t).clone());
+            return Some((**t).clone().into_rc());
         };
+        if cacheable
+            && let Some(hit) = self.rebuilt_tm.get(&key)
+        {
+            self.replaced += 1;
+            return Some(Rc::clone(hit));
+        }
         let out = match (&**t, spelled) {
             (Term::PairAt { fst, snd, .. }, Spelled::Sigma { fst_level, snd_level, fst: s, snd: u }) => {
                 Term::Pair {
@@ -4143,27 +4204,38 @@ impl Mapper for RebuildChecked<'_> {
             },
             _ => return None,
         };
+        let out = out.into_rc();
+        if cacheable {
+            self.rebuilt_tm.insert(key, Rc::clone(&out));
+        }
         self.replaced += 1;
         Some(out)
     }
 }
 
 /// Rebuild `t` with every recorded checked spelling in its component form;
-/// returns the term and how many were replaced.
+/// returns the term and how many were replaced. When `narrow_splits` is true,
+/// split unsharing only propagates through checking-only forms (not through
+/// inferrable `GlobalTm`/`App`/`Pair`/etc. nodes), keeping `let`-chain DAGs
+/// shared.
 pub(crate) fn rebuild_checked_spellings(
     t: &Rc<Term>,
     spelled: &std::collections::HashMap<(usize, u32), Option<crate::typing::Spelled>>,
     base: u32,
     all: bool,
+    narrow_splits: bool,
 ) -> (Rc<Term>, u64) {
-    let has_splits = spelled.values().any(Option::is_none);
+    let (split_anc_tm, split_anc_ty) = split_ancestors(CleanNode::Tm(t), spelled, narrow_splits);
     let mut m = RebuildChecked {
         spelled,
         base,
         all,
         replaced: 0,
         changes: Changes::default(),
-        memo: (!has_splits).then(NodeMemo::default),
+        memo: NodeMemo::default(),
+        split_anc_tm,
+        split_anc_ty,
+        rebuilt_tm: std::collections::HashMap::new(),
     };
     let out = sub_tm(t, &mut m, Depths::default());
     (out, m.replaced)
@@ -4175,15 +4247,19 @@ pub(crate) fn rebuild_checked_spellings_ty(
     spelled: &std::collections::HashMap<(usize, u32), Option<crate::typing::Spelled>>,
     base: u32,
     all: bool,
+    narrow_splits: bool,
 ) -> (Rc<Type>, u64) {
-    let has_splits = spelled.values().any(Option::is_none);
+    let (split_anc_tm, split_anc_ty) = split_ancestors(CleanNode::Ty(t), spelled, narrow_splits);
     let mut m = RebuildChecked {
         spelled,
         base,
         all,
         replaced: 0,
         changes: Changes::default(),
-        memo: (!has_splits).then(NodeMemo::default),
+        memo: NodeMemo::default(),
+        split_anc_tm,
+        split_anc_ty,
+        rebuilt_tm: std::collections::HashMap::new(),
     };
     let out = sub_ty(t, &mut m, Depths::default());
     (out, m.replaced)
@@ -4355,6 +4431,371 @@ pub(crate) fn has_checked_spelling_ty(t: &Rc<Type>, all: bool) -> bool {
     let mut scan = SpellingScan::new(all);
     scan.push_ty(t);
     scan.run()
+}
+
+/// Bottom-up set of `Rc<Term>` / `Rc<Type>` node pointers in a DAG that contain
+/// no export-checked introduction spellings (`PairAt`, `InlAt`, `InrAt`).
+/// Used by `spell_checked_for_export` (whose input is already kernel-checked)
+/// to skip `tm_check` and `ty_check` on spelling-free subtrees in O(1).
+pub(crate) struct SpellingClean {
+    tm: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    ty: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+}
+
+#[derive(Clone, Copy)]
+enum CleanNode<'a> {
+    Tm(&'a Rc<Term>),
+    Ty(&'a Rc<Type>),
+}
+
+struct CleanPush<'a, 'b> {
+    stack: &'b mut Vec<(CleanNode<'a>, bool)>,
+    visited_tm: &'b std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    visited_ty: &'b std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+}
+
+impl<'a> CleanPush<'a, '_> {
+    #[inline]
+    fn push_ty(&mut self, t: &'a Rc<Type>) {
+        if !self.visited_ty.contains(&(Rc::as_ptr(t) as usize)) {
+            self.stack.push((CleanNode::Ty(t), false));
+        }
+    }
+
+    #[inline]
+    fn push_tm(&mut self, t: &'a Rc<Term>) {
+        if !self.visited_tm.contains(&(Rc::as_ptr(t) as usize)) {
+            self.stack.push((CleanNode::Tm(t), false));
+        }
+    }
+}
+
+struct CleanCheck<'b> {
+    dirty: bool,
+    dirty_tm: &'b std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    dirty_ty: &'b std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+}
+
+impl CleanCheck<'_> {
+    #[inline]
+    fn push_ty(&mut self, t: &Rc<Type>) {
+        if self.dirty_ty.contains(&(Rc::as_ptr(t) as usize)) {
+            self.dirty = true;
+        }
+    }
+
+    #[inline]
+    fn push_tm(&mut self, t: &Rc<Term>) {
+        if self.dirty_tm.contains(&(Rc::as_ptr(t) as usize)) {
+            self.dirty = true;
+        }
+    }
+}
+
+impl SpellingClean {
+    pub(crate) fn for_tm(root: &Rc<Term>) -> Self {
+        Self::build(CleanNode::Tm(root))
+    }
+
+    pub(crate) fn for_ty(root: &Rc<Type>) -> Self {
+        Self::build(CleanNode::Ty(root))
+    }
+
+    #[inline]
+    pub(crate) fn is_clean_tm(&self, t: &Rc<Term>) -> bool {
+        self.tm.contains(&(Rc::as_ptr(t) as usize))
+    }
+
+    #[inline]
+    pub(crate) fn is_clean_ty(&self, t: &Rc<Type>) -> bool {
+        self.ty.contains(&(Rc::as_ptr(t) as usize))
+    }
+
+    fn build(root: CleanNode<'_>) -> Self {
+        type PtrSet = std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>;
+        let mut visited_tm = PtrSet::default();
+        let mut visited_ty = PtrSet::default();
+        let mut dirty_tm = PtrSet::default();
+        let mut dirty_ty = PtrSet::default();
+        let mut clean_tm = PtrSet::default();
+        let mut clean_ty = PtrSet::default();
+        let mut stack = vec![(root, false)];
+
+        while let Some((node, expanded)) = stack.pop() {
+            match node {
+                CleanNode::Tm(t) => {
+                    let ptr = Rc::as_ptr(t) as usize;
+                    if !expanded {
+                        if !visited_tm.insert(ptr) {
+                            continue;
+                        }
+                        stack.push((CleanNode::Tm(t), true));
+                        let mut push = CleanPush {
+                            stack: &mut stack,
+                            visited_tm: &visited_tm,
+                            visited_ty: &visited_ty,
+                        };
+                        let val: &Term = t;
+                        crate::shape::term_shape!(scan_match! { Term, val, push, {
+                            Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                            Term::Succ(n) => push.push_tm(n),
+                            Term::BoxTy(ty) => push.push_ty(ty),
+                            Term::BoxTm(tm) => push.push_tm(tm),
+                            Term::GlobalTm { subst, .. } => {
+                                for arg in &subst.terms {
+                                    push.push_tm(arg);
+                                }
+                            }
+                            Term::VecItems { elem, items, from, .. } => {
+                                push.push_ty(elem);
+                                if let Some(live) = items.get(*from as usize..) {
+                                    for item in live {
+                                        push.push_tm(item);
+                                    }
+                                }
+                            }
+                        } });
+                    } else {
+                        let self_dirty = matches!(
+                            &**t,
+                            Term::PairAt { .. } | Term::InlAt { .. } | Term::InrAt { .. }
+                        );
+                        let mut chk = CleanCheck {
+                            dirty: self_dirty,
+                            dirty_tm: &dirty_tm,
+                            dirty_ty: &dirty_ty,
+                        };
+                        if !chk.dirty {
+                            let val: &Term = t;
+                            crate::shape::term_shape!(scan_match! { Term, val, chk, {
+                                Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                                Term::Succ(n) => chk.push_tm(n),
+                                Term::BoxTy(ty) => chk.push_ty(ty),
+                                Term::BoxTm(tm) => chk.push_tm(tm),
+                                Term::GlobalTm { subst, .. } => {
+                                    for arg in &subst.terms {
+                                        chk.push_tm(arg);
+                                    }
+                                }
+                                Term::VecItems { elem, items, from, .. } => {
+                                    chk.push_ty(elem);
+                                    if let Some(live) = items.get(*from as usize..) {
+                                        for item in live {
+                                            chk.push_tm(item);
+                                        }
+                                    }
+                                }
+                            } });
+                        }
+                        if chk.dirty {
+                            dirty_tm.insert(ptr);
+                        } else {
+                            clean_tm.insert(ptr);
+                        }
+                    }
+                }
+                CleanNode::Ty(t) => {
+                    let ptr = Rc::as_ptr(t) as usize;
+                    if !expanded {
+                        if !visited_ty.insert(ptr) {
+                            continue;
+                        }
+                        stack.push((CleanNode::Ty(t), true));
+                        let mut push = CleanPush {
+                            stack: &mut stack,
+                            visited_tm: &visited_tm,
+                            visited_ty: &visited_ty,
+                        };
+                        let val: &Type = t;
+                        crate::shape::type_shape!(scan_match! { Type, val, push, {
+                            Type::Nat | Type::Ty(_) => {}
+                            Type::GlobalTy { subst, .. } => {
+                                for arg in &subst.terms {
+                                    push.push_tm(arg);
+                                }
+                            }
+                        } });
+                    } else {
+                        let mut chk = CleanCheck {
+                            dirty: false,
+                            dirty_tm: &dirty_tm,
+                            dirty_ty: &dirty_ty,
+                        };
+                        let val: &Type = t;
+                        crate::shape::type_shape!(scan_match! { Type, val, chk, {
+                            Type::Nat | Type::Ty(_) => {}
+                            Type::GlobalTy { subst, .. } => {
+                                for arg in &subst.terms {
+                                    chk.push_tm(arg);
+                                }
+                            }
+                        } });
+                        if chk.dirty {
+                            dirty_ty.insert(ptr);
+                        } else {
+                            clean_ty.insert(ptr);
+                        }
+                    }
+                }
+            }
+        }
+        Self { tm: clean_tm, ty: clean_ty }
+    }
+}
+
+/// Compute the set of `Rc<Term>` and `Rc<Type>` pointers reachable from `root`
+/// that must bypass memoization so ambiguous (`None`) split nodes unshare.
+/// When `narrow` is true, only checking-only `Term` forms propagate upward
+/// (inferrable nodes determine their children's expected types independently of
+/// the outer expected type, so they stay memoized and preserve `let`-chain DAGs).
+fn split_ancestors(
+    root: CleanNode<'_>,
+    spelled: &std::collections::HashMap<(usize, u32), Option<crate::typing::Spelled>>,
+    narrow: bool,
+) -> (
+    std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+) {
+    type PtrSet = std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>;
+    let mut split_ptrs = PtrSet::default();
+    for (&(ptr, _), val) in spelled {
+        if val.is_none() {
+            split_ptrs.insert(ptr);
+        }
+    }
+    if split_ptrs.is_empty() {
+        return (PtrSet::default(), PtrSet::default());
+    }
+    let mut visited_tm = PtrSet::default();
+    let mut visited_ty = PtrSet::default();
+    let mut anc_tm = PtrSet::default();
+    let mut anc_ty = PtrSet::default();
+    let mut stack = vec![(root, false)];
+
+    while let Some((node, expanded)) = stack.pop() {
+        match node {
+            CleanNode::Tm(t) => {
+                let ptr = Rc::as_ptr(t) as usize;
+                if !expanded {
+                    if !visited_tm.insert(ptr) {
+                        continue;
+                    }
+                    stack.push((CleanNode::Tm(t), true));
+                    let mut push = CleanPush {
+                        stack: &mut stack,
+                        visited_tm: &visited_tm,
+                        visited_ty: &visited_ty,
+                    };
+                    let val: &Term = t;
+                    crate::shape::term_shape!(scan_match! { Term, val, push, {
+                        Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                        Term::Succ(n) => push.push_tm(n),
+                        Term::BoxTy(ty) => push.push_ty(ty),
+                        Term::BoxTm(tm) => push.push_tm(tm),
+                        Term::GlobalTm { subst, .. } => {
+                            for arg in &subst.terms {
+                                push.push_tm(arg);
+                            }
+                        }
+                        Term::VecItems { elem, items, from, .. } => {
+                            push.push_ty(elem);
+                            if let Some(live) = items.get(*from as usize..) {
+                                for item in live {
+                                    push.push_tm(item);
+                                }
+                            }
+                        }
+                    } });
+                } else {
+                    let is_checking_form = !narrow
+                        || matches!(
+                            &**t,
+                            Term::PairAt { ty: None, .. }
+                                | Term::InlAt { ty: None, .. }
+                                | Term::InrAt { ty: None, .. }
+                                | Term::Lam { .. }
+                                | Term::BoxTy(_)
+                                | Term::BoxTm(_)
+                                | Term::ULam { .. }
+                                | Term::CtxLam { .. }
+                                | Term::TyLam { .. }
+                        );
+                    let mut chk = CleanCheck {
+                        dirty: split_ptrs.contains(&ptr),
+                        dirty_tm: &anc_tm,
+                        dirty_ty: &anc_ty,
+                    };
+                    if !chk.dirty && is_checking_form {
+                        let val: &Term = t;
+                        crate::shape::term_shape!(scan_match! { Term, val, chk, {
+                            Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                            Term::Succ(n) => chk.push_tm(n),
+                            Term::BoxTy(ty) => chk.push_ty(ty),
+                            Term::BoxTm(tm) => chk.push_tm(tm),
+                            Term::GlobalTm { subst, .. } => {
+                                for arg in &subst.terms {
+                                    chk.push_tm(arg);
+                                }
+                            }
+                            Term::VecItems { elem, items, from, .. } => {
+                                chk.push_ty(elem);
+                                if let Some(live) = items.get(*from as usize..) {
+                                    for item in live {
+                                        chk.push_tm(item);
+                                    }
+                                }
+                            }
+                        } });
+                    }
+                    if chk.dirty {
+                        anc_tm.insert(ptr);
+                    }
+                }
+            }
+            CleanNode::Ty(t) => {
+                let ptr = Rc::as_ptr(t) as usize;
+                if !expanded {
+                    if !visited_ty.insert(ptr) {
+                        continue;
+                    }
+                    stack.push((CleanNode::Ty(t), true));
+                    let mut push = CleanPush {
+                        stack: &mut stack,
+                        visited_tm: &visited_tm,
+                        visited_ty: &visited_ty,
+                    };
+                    let val: &Type = t;
+                    crate::shape::type_shape!(scan_match! { Type, val, push, {
+                        Type::Nat | Type::Ty(_) => {}
+                        Type::GlobalTy { subst, .. } => {
+                            for arg in &subst.terms {
+                                push.push_tm(arg);
+                            }
+                        }
+                    } });
+                } else if !narrow {
+                    let mut chk = CleanCheck {
+                        dirty: false,
+                        dirty_tm: &anc_tm,
+                        dirty_ty: &anc_ty,
+                    };
+                    let val: &Type = t;
+                    crate::shape::type_shape!(scan_match! { Type, val, chk, {
+                        Type::Nat | Type::Ty(_) => {}
+                        Type::GlobalTy { subst, .. } => {
+                            for arg in &subst.terms {
+                                chk.push_tm(arg);
+                            }
+                        }
+                    } });
+                    if chk.dirty {
+                        anc_ty.insert(ptr);
+                    }
+                }
+            }
+        }
+    }
+    (anc_tm, anc_ty)
 }
 
 /// Whether `t` holds a checked spelling anywhere — the cheap question a caller
