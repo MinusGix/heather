@@ -1,6 +1,6 @@
 ---
 title: CutSat BitVec arithmetic and Nat truncated-subtraction reification + stdlib probe sweep
-status: open
+status: closed
 labels: [tactics,cutsat,bitvec,omega,perf]
 area: tactics
 milestone: [tac-arith]
@@ -53,7 +53,7 @@ real stdlib data structures:
 ## Done when
 
 - `by cutsat()` closes `BitVec(w)` linear/modular goals (`+`, `-`, `*` by const,
-  `<`/`<=`, `ofNat`, `toNat`, `fits`) via `cutsat_cert` with zero axioms.
-- `by cutsat()` handles `Nat::sub` (both guarded and unguarded via splitting).
+  `<`/`<=`, `ofNat`, `toNat`, `fits`) via `cutsat_cert` with zero axioms. ✓ (`0779803f5`, `9e01404fb`, 65/65 tests in `cutsat_tests.hthr`)
+- `by cutsat()` handles `Nat::sub` (both guarded and unguarded via splitting). ✓ (`COrLe` + `PSplitOr`)
 - A `heather probe` sweep across `lib/std/data/*` records hit rates, speedups,
-  and native-vs-Stage0 fallback frequencies.
+  and native-vs-Stage0 fallback frequencies. ✓ (94.3% `swiss_table`, 100% `sparse_set`, 90.2% `ring_buffer`, 87.8% `sorted_vec`; 22/22 probe wins; follow-up polish added pruned certs, 4–6.5× fewer RPCs, `∥P∥` Squash + predicate unfolding, and native `const = ±2^64` in `cutsat_native.hthr`.)

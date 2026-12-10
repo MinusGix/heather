@@ -3816,6 +3816,11 @@ fn ingest_hyp_go_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
     }
 }
 
+fn ingest_neg_hyp(kit: KitRefs, k: CutRefs, s: SnapInfo, fuel: Nat, inner: Nat, pf_e: Expr, st: ReifyState) → Tac<ReifyState> {
+    let _ = kit;
+    ingest_neg_hyp_a(k, s, [], fuel, inner, pf_e, st)
+}
+
 fn ingest_hyp(kit: KitRefs, k: CutRefs, s: SnapInfo, fuel: Nat, ty_node: Nat, pf_e: Expr, st: ReifyState) → Tac<ReifyState> {
     let _ = kit;
     ingest_hyp_go_a(k, s, [], fuel, 6, ty_node, pf_e, st)
