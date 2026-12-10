@@ -70,6 +70,24 @@ that they match hardware. This issue owns using them.
   needs symbolic operands, and what each costs in the kernel, is not
   measured.
 
+## What having the models opens up
+
+Filed separately (2026-12-10), each owning its own plan:
+
+- [[isa-checked-peephole-rules]]: rewrite rules found by search and
+  checked against the model, up to what the rest of the function observes.
+- [[native-vector-instructions]]: SSE/AVX and AES in compiled Heather.
+- [[lift-obj-generated-decoder]]: lifting foreign code beyond the forms
+  the hand-written model has.
+- [[backend-target-interface]]: the backend contract over a target record,
+  before A64.
+- [[float-ops-agree-with-sse-model]]: the float library against the
+  model's IEEE kernels.
+- [[isa-model-compiled-emulator]]: the model itself as a compiled program.
+- [[jit-against-isa-model]]: a JIT proved against the model.
+- [[hol-import-further-models]]: other HOL4 models through the same
+  script.
+
 ## Out of scope
 
 The operating system and loader side of the platform (system calls, ELF
