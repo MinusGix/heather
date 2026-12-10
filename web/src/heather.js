@@ -136,7 +136,8 @@ export class Heather {
 
 // A `Heather` that survives its module trapping: the state-setting calls
 // are remembered and replayed on a fresh instance, and the call that trapped
-// answers a report saying so instead of throwing.
+// answers a report saying so instead of throwing. It also fetches the
+// library modules a check needs (`loadLibrary`).
 export class HeatherHost {
   static async create(module, { onOutput, interrupt } = {}) {
     const host = new HeatherHost(module, onOutput, interrupt);
@@ -153,6 +154,10 @@ export class HeatherHost {
     this.imports = new Map();
     this.world = null;
     this.stderr = '';
+    // The bundled library (`loadLibrary`): how to read it and its
+    // manifest's entries by module name.
+    this.library = null;
+    this.fetches = 0;
   }
 
   async #restart() {
@@ -211,9 +216,13 @@ export class HeatherHost {
   }
 
   // The library `heather web-bundle` wrote under `base` (a URL or path
-  // prefix ending in `/`), read with `read(path, binary)`: its sources,
-  // resolved imports and images. Resolves to the module count, or 0 when
-  // there is no bundle.
+  // prefix ending in `/`), read with `read(path, binary, { immutable })`.
+  // Only its manifest is read here: each module's resolved imports are set,
+  // so the session knows every module by name, and a module's source and
+  // image are read when a check's closure first needs them (the session
+  // answers `missing`; see `#fetching`). `immutable` marks a file whose name
+  // changes with its bytes, which `read` may keep as long as it likes.
+  // Resolves to the module count, or 0 when there is no bundle.
   async loadLibrary(read, base = 'library/') {
     let manifest;
     try {
@@ -221,16 +230,47 @@ export class HeatherHost {
     } catch {
       return 0;
     }
-    await Promise.all(manifest.modules.map(async (m) => {
-      const [src, image] = await Promise.all([
-        read(base + m.source, false),
-        m.image ? read(base + m.image, true) : null,
-      ]);
-      this.setFile(m.name, src);
-      this.setImports(m.name, m.imports ?? []);
-      if (image) this.setImage(m.name, image);
-    }));
+    this.library = { read, base, modules: new Map(manifest.modules.map((m) => [m.name, m])) };
+    for (const m of manifest.modules) this.setImports(m.name, m.imports ?? []);
     return manifest.modules.length;
+  }
+
+  // The paths of every file the library's manifest names (to prune a cache).
+  libraryPaths() {
+    if (!this.library) return [];
+    const { base, modules } = this.library;
+    return [...modules.values()].flatMap((m) => [base + m.source, ...(m.image ? [base + m.image] : [])]);
+  }
+
+  // Read the library modules `names` (sources and images) into the session.
+  async #fetch(names) {
+    const { read, base, modules } = this.library;
+    await Promise.all(names.map(async (name) => {
+      const m = modules.get(name);
+      const [src, image] = await Promise.all([
+        read(base + m.source, false, { immutable: true }),
+        m.image ? read(base + m.image, true, { immutable: true }) : null,
+      ]);
+      this.setFile(name, src);
+      if (image) this.setImage(name, image);
+      this.fetches += 1;
+    }));
+  }
+
+  // Run a check, and while it answers library modules it is `missing`,
+  // fetch them and run it again. The session lists a closure's missing
+  // modules all at once, so one fetch normally suffices.
+  async #fetching(call) {
+    for (;;) {
+      const report = await this.#guard(call);
+      const missing = (report.missing ?? []).filter((name) => this.library?.modules.has(name) && !this.files.has(name));
+      if (missing.length === 0) return report;
+      try {
+        await this.#fetch(missing);
+      } catch (error) {
+        return failedReport(`The library modules this imports could not be fetched:\n${error?.message ?? error}`);
+      }
+    }
   }
 
   clear() {
@@ -246,15 +286,15 @@ export class HeatherHost {
   }
 
   check(name) {
-    return this.#guard((h) => h.check(name));
+    return this.#fetching((h) => h.check(name));
   }
 
   checkText(name, src) {
-    return this.#guard((h) => h.checkText(name, src));
+    return this.#fetching((h) => h.checkText(name, src));
   }
 
   checkLevel(index, body) {
-    return this.#guard((h) => h.checkLevel(index, body));
+    return this.#fetching((h) => h.checkLevel(index, body));
   }
 
   // Queries of the last check: after a trap there is none, so null.
@@ -276,18 +316,24 @@ export class HeatherHost {
 }
 
 function crashReport(message) {
+  return { ...failedReport(`Heather stopped unexpectedly (an internal error; the session was restarted):\n${message}`), crashed: true };
+}
+
+// A report of one error at the start of the buffer, for a check that could
+// not run.
+function failedReport(message) {
   const at = { byte: 0, utf16: 0, line: 1, column: 1 };
   return {
     ok: false,
-    crashed: true,
     solved: false,
     modules: [],
+    missing: [],
     diagnostics: [{
       severity: 'error',
       module: '',
       start: at,
       end: at,
-      message: `Heather stopped unexpectedly (an internal error; the session was restarted):\n${message}`,
+      message,
       lint: null,
       goals: [],
     }],

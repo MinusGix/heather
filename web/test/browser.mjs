@@ -3,7 +3,9 @@
 // goal, a partial proof shows the goal at its hole with the hypotheses
 // there, the goal at the cursor follows a rewrite, hover shows a type, an
 // error is located and underlined, the reference solution solves the level,
-// and nothing logs an error.
+// and nothing logs an error. With a library bundled (`scripts/web-build
+// --library …`), the first check fetches only the modules it needs, and a
+// reload reads them from the worker's Cache Storage, not the server.
 //
 //   scripts/web-build && node web/test/browser.mjs [screenshot-dir]
 //
@@ -11,7 +13,7 @@
 // is installed there, else from the global install (the cloud image has one).
 
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -32,8 +34,10 @@ function playwright() {
 }
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.map': 'application/json' };
+const served = [];
 const server = createServer((req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+  served.push(path);
   const file = join(dist, path === '/' ? 'index.html' : path);
   if (!file.startsWith(dist) || !existsSync(file)) {
     res.writeHead(404).end();
@@ -71,6 +75,25 @@ try {
   assert.equal(await page.evaluate(() => crossOriginIsolated), true, 'served isolated, the checker has its interrupt');
   assert.match(await text('#goals'), /⊢ double\(Succ\(n\)\) = Succ\(Succ\(double\(n\)\)\)/);
   await shot('playground');
+
+  // The bundled library: the playground imports nothing, so its first check
+  // fetched the common prelude's closure, which every buffer imports, and
+  // nothing else; a reload asks the server for the manifest alone.
+  const manifest = join(dist, 'library/library.json');
+  if (existsSync(manifest)) {
+    const count = JSON.parse(readFileSync(manifest, 'utf8')).modules.length;
+    const files = () => served.filter((path) => /^\/library\/(sources|images)\//.test(path));
+    const modules = new Set(files().map((path) => path.split('/')[3].split('.')[0]));
+    assert.ok(modules.size > 0 && modules.size < count, `fetched ${modules.size} of ${count} modules`);
+    const first = await text('#status');
+    served.length = 0;
+    await page.reload();
+    await checked();
+    const again = await text('#status');
+    assert.deepEqual(files(), [], 'the library files come from Cache Storage');
+    assert.ok(served.includes('/library/library.json'));
+    console.log(`browser: the playground fetched ${modules.size} of ${count} library modules (${first}), and none again on reload (${again})`);
+  }
 
   // A share link carries the playground's text and opens to it, without
   // replacing what another visitor's playground saved.

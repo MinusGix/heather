@@ -119,11 +119,15 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
 }
 
 // The bundled library (`scripts/web-build --library …`), when there is one:
-// every module of a buffer's closure is replayed from its image, none
-// elaborated, and the buffer checks over it. HEATHER_SMOKE_SOURCE=1 also
-// times the same closure elaborated from source, for comparison.
+// only its manifest is read at start; a check fetches the modules its
+// closure needs (a buffer with no imports, the common prelude's), every one
+// is replayed from its image, none elaborated, and the buffer checks over
+// it. HEATHER_SMOKE_SOURCE=1 also times the same closure elaborated from
+// source, for comparison.
 const libraryDir = join(here, '../dist/library/');
+const reads = [];
 const readLocal = async (path, binary) => {
+  reads.push(path);
   const bytes = await readFile(join(libraryDir, path.replace(/^library\//, '')));
   return binary ? new Uint8Array(bytes) : bytes.toString('utf8');
 };
@@ -133,22 +137,32 @@ const readLocal = async (path, binary) => {
   if (count === 0) {
     console.log('library: none bundled (scripts/web-build --library …)');
   } else {
-    const roots = JSON.parse(await readLocal('library.json', false)).modules.map((m) => m.name);
-    const root = roots[roots.length - 1];
+    assert.deepEqual(reads, ['library/library.json'], 'only the manifest is read at start');
+    const manifest = JSON.parse(await readLocal('library.json', false)).modules;
+    const root = manifest[manifest.length - 1].name;
+
+    // No imports: the common prelude's closure, which every buffer imports.
+    t = performance.now();
+    assert.equal((await library.checkText('main', 'theorem s(): Zero = Zero { refl }\n')).ok, true);
+    const prelude = library.fetches;
+    console.log(`library: a buffer with no imports fetches ${prelude} of ${count} modules and replays them in ${ms(t)}`);
+    assert.ok(prelude > 0 && prelude < count, `fetched ${prelude} of ${count}`);
+
     const buffer = `import ${root};\ntheorem t(): Zero = Zero { refl }\n`;
     t = performance.now();
     const report = await library.checkText('main', buffer);
     const firstMs = ms(t);
     assert.equal(report.ok, true, JSON.stringify(report.diagnostics.slice(0, 3), null, 1));
+    assert.equal(library.fetches, count, 'the root\'s closure is the whole bundle');
     const loads = library.loads();
     const refused = loads.filter((l) => !l.replayed);
     assert.deepEqual(refused, [], 'every import replayed from its image');
     t = performance.now();
     assert.equal((await library.checkText('main', buffer + '\ntheorem u(): Zero = Zero { refl }\n')).ok, true);
-    console.log(`library: ${count} modules; \`import ${root};\` replays ${loads.length} images in ${firstMs}, then checks in ${ms(t)}`);
+    console.log(`library: \`import ${root};\` fetches the other ${count - prelude} and replays all ${loads.length} images in ${firstMs}, then checks in ${ms(t)}`);
     if (process.env.HEATHER_SMOKE_SOURCE) {
       const plain = await HeatherHost.create(module);
-      for (const m of JSON.parse(await readLocal('library.json', false)).modules) {
+      for (const m of manifest) {
         plain.setFile(m.name, await readLocal(m.source, false));
         plain.setImports(m.name, m.imports);
       }
