@@ -1231,11 +1231,11 @@ fn eq_neut_elimnat_h() → HCmd {
                                                                     hc_eq_tm(12, HVar(10), HVar(11), HVar(9)),
                                                                 ])),
                                                                 hc_lctx_pop(),
-                                                                hc_lctx_pop(),
-                                                                HIfNz(hc_is_true_ok(12),
-                                                                    hc_subst0(4, HVar(8), HVar(5)),
-                                                                    HNop),
                                                             ])),
+                                                            hc_lctx_pop(),
+                                                            HIfNz(hc_is_true_ok(12),
+                                                                hc_subst0(4, HVar(8), HVar(5)),
+                                                                HNop),
                                                         ])),
                                                     ]),
                                                     HNop),
@@ -1273,28 +1273,28 @@ fn eq_neut_j_h() → HCmd {
                                 hc_if_ok(hc_lift(11, HVar(8), h_imm(0), h_imm(1))),
                                 hc_if_ok(hc_alloc0(12, 0, h_imm(0))),
                                 hc_if_ok(hc_alloc3(12, 29, HVar(10), HVar(11), HVar(12))),
-                                hc_if_ok(hc_lctx_push(HVar(12))),
+                                hc_lctx_push(HVar(12)),
                                 hc_if_ok(hc_seq([
                                     hc_load_arena(10, HVar(1), 2), // m1
                                     hc_load_arena(11, HVar(2), 2), // m2
                                     hc_eq_ty(12, HVar(10), HVar(11)),
                                     hc_lctx_pop(),
-                                    hc_lctx_pop(),
-                                    HIfNz(hc_is_true_ok(12),
-                                        hc_seq([
-                                            hc_alloc2(11, 17, HVar(7), HVar(8)), // Refl(a_ty, lhs)
-                                            hc_if_ok(HCall4(11, LBL_SUBST2(), HVar(0), HVar(10), HVar(8), HVar(11))),
-                                            hc_if_ok(hc_seq([
-                                                hc_load_arena(12, HVar(1), 3),
-                                                hc_load_arena(13, HVar(2), 3),
-                                                hc_eq_tm(12, HVar(12), HVar(13), HVar(11)),
-                                                HIfNz(hc_is_true_ok(12),
-                                                    HCall4(4, LBL_SUBST2(), HVar(0), HVar(10), HVar(9), HVar(5)),
-                                                    HNop),
-                                            ])),
-                                        ]),
-                                        HNop),
                                 ])),
+                                hc_lctx_pop(),
+                                HIfNz(hc_is_true_ok(12),
+                                    hc_seq([
+                                        hc_alloc2(11, 17, HVar(7), HVar(8)), // Refl(a_ty, lhs)
+                                        hc_if_ok(HCall4(11, LBL_SUBST2(), HVar(0), HVar(10), HVar(8), HVar(11))),
+                                        hc_if_ok(hc_seq([
+                                            hc_load_arena(12, HVar(1), 3),
+                                            hc_load_arena(13, HVar(2), 3),
+                                            hc_eq_tm(12, HVar(12), HVar(13), HVar(11)),
+                                            HIfNz(hc_is_true_ok(12),
+                                                HCall4(4, LBL_SUBST2(), HVar(0), HVar(10), HVar(9), HVar(5)),
+                                                HNop),
+                                        ])),
+                                    ]),
+                                    HNop),
                             ])),
                         ]),
                         HNop),
@@ -1318,30 +1318,34 @@ fn eq_neut_elimw_h() → HCmd {
             HIfNz(hc_is_true_ok(11),
                 hc_seq([
                     hc_lctx_push(HVar(7)),
-                    hc_if_ok(hc_lift(10, HVar(6), h_imm(0), h_imm(2))),
-                    hc_if_ok(hc_alloc2(10, 20, HVar(8), HVar(10))),
-                    hc_if_ok(hc_lctx_push(HVar(10))),
-                    hc_if_ok(hc_alloc0(10, 0, h_imm(1))), // v1
-                    hc_if_ok(hc_alloc0(11, 0, h_imm(0))), // v0
-                    hc_if_ok(hc_alloc2(11, 15, HVar(10), HVar(11))), // App(v1, v0)
-                    hc_if_ok(hc_lift(12, HVar(9), h_imm(1), h_imm(3))), // m1^(3,1)
-                    hc_if_ok(hc_subst0(11, HVar(12), HVar(11))),
-                    hc_if_ok(hc_lift(13, HVar(8), h_imm(0), h_imm(1))),
-                    hc_if_ok(hc_alloc2(11, 20, HVar(13), HVar(11))),
-                    hc_if_ok(hc_lctx_push(HVar(11))),
                     hc_if_ok(hc_seq([
-                        hc_lift(11, HVar(7), h_imm(0), h_imm(3)),
-                        hc_if_ok(hc_lift(13, HVar(8), h_imm(1), h_imm(3))),
-                        hc_if_ok(hc_alloc0(14, 0, h_imm(2))),
-                        hc_if_ok(hc_alloc4(11, 36, HVar(11), HVar(13), HVar(14), HVar(10))),
-                        hc_if_ok(hc_subst0(11, HVar(12), HVar(11))),
+                        hc_lift(10, HVar(6), h_imm(0), h_imm(2)),
+                        hc_if_ok(hc_alloc2(10, 20, HVar(8), HVar(10))),
+                        hc_lctx_push(HVar(10)),
                         hc_if_ok(hc_seq([
-                            hc_load_arena(13, HVar(1), 3),
-                            hc_load_arena(14, HVar(2), 3),
-                            hc_eq_tm(14, HVar(13), HVar(14), HVar(11)),
+                            hc_alloc0(10, 0, h_imm(1)), // v1
+                            hc_if_ok(hc_alloc0(11, 0, h_imm(0))), // v0
+                            hc_if_ok(hc_alloc2(11, 15, HVar(10), HVar(11))), // App(v1, v0)
+                            hc_if_ok(hc_lift(12, HVar(9), h_imm(1), h_imm(3))), // m1^(3,1)
+                            hc_if_ok(hc_subst0(11, HVar(12), HVar(11))),
+                            hc_if_ok(hc_lift(13, HVar(8), h_imm(0), h_imm(1))),
+                            hc_if_ok(hc_alloc2(11, 20, HVar(13), HVar(11))),
+                            hc_lctx_push(HVar(11)),
+                            hc_if_ok(hc_seq([
+                                hc_lift(11, HVar(7), h_imm(0), h_imm(3)),
+                                hc_if_ok(hc_lift(13, HVar(8), h_imm(1), h_imm(3))),
+                                hc_if_ok(hc_alloc0(14, 0, h_imm(2))),
+                                hc_if_ok(hc_alloc4(11, 36, HVar(11), HVar(13), HVar(14), HVar(10))),
+                                hc_if_ok(hc_subst0(11, HVar(12), HVar(11))),
+                                hc_if_ok(hc_seq([
+                                    hc_load_arena(13, HVar(1), 3),
+                                    hc_load_arena(14, HVar(2), 3),
+                                    hc_eq_tm(14, HVar(13), HVar(14), HVar(11)),
+                                ])),
+                                hc_lctx_pop(),
+                            ])),
+                            hc_lctx_pop(),
                         ])),
-                        hc_lctx_pop(),
-                        hc_lctx_pop(),
                         hc_lctx_pop(),
                         HIfNz(hc_is_true_ok(14),
                             hc_subst0(4, HVar(9), HVar(5)),
@@ -1368,33 +1372,37 @@ fn eq_neut_elimwf_h() → HCmd {
             HIfNz(hc_is_true_ok(11),
                 hc_seq([
                     hc_lctx_push(HVar(7)),
-                    hc_if_ok(hc_lift(10, HVar(6), h_imm(0), h_imm(1))),
-                    hc_if_ok(HCall4(10, LBL_MK_VEC(), HVar(0), HVar(14), HVar(10), HVar(8))),
-                    hc_if_ok(hc_lctx_push(HVar(10))),
-                    hc_if_ok(hc_lift(10, HVar(6), h_imm(0), h_imm(3))),
-                    hc_if_ok(hc_lift(11, HVar(8), h_imm(0), h_imm(2))),
-                    hc_if_ok(hc_alloc0(12, 0, h_imm(1))), // v1
-                    hc_if_ok(hc_alloc0(13, 0, h_imm(0))), // v0
-                    hc_if_ok(hc_mk_nth(10, HVar(14), HVar(10), HVar(11), HVar(12), HVar(13))),
-                    hc_if_ok(hc_lift(11, HVar(9), h_imm(1), h_imm(3))), // m1^(3,1)
-                    hc_if_ok(hc_subst0(10, HVar(11), HVar(10))),
-                    hc_if_ok(hc_lift(13, HVar(8), h_imm(0), h_imm(1))),
-                    hc_if_ok(HCall2(13, LBL_MK_FIN(), HVar(0), HVar(13))),
-                    hc_if_ok(hc_alloc2(10, 20, HVar(13), HVar(10))),
-                    hc_if_ok(hc_lctx_push(HVar(10))),
                     hc_if_ok(hc_seq([
-                        hc_lift(10, HVar(7), h_imm(0), h_imm(3)),
-                        hc_if_ok(hc_lift(13, HVar(8), h_imm(1), h_imm(3))),
-                        hc_if_ok(hc_alloc0(15, 0, h_imm(2))),
-                        hc_if_ok(hc_alloc_node(10, h_imm(37), HVar(14), HVar(10), HVar(13), HVar(15), HVar(12))),
-                        hc_if_ok(hc_subst0(10, HVar(11), HVar(10))),
+                        hc_lift(10, HVar(6), h_imm(0), h_imm(1)),
+                        hc_if_ok(HCall4(10, LBL_MK_VEC(), HVar(0), HVar(14), HVar(10), HVar(8))),
+                        hc_lctx_push(HVar(10)),
                         hc_if_ok(hc_seq([
-                            hc_load_arena(12, HVar(1), 3),
-                            hc_load_arena(13, HVar(2), 3),
-                            hc_eq_tm(13, HVar(12), HVar(13), HVar(10)),
+                            hc_lift(10, HVar(6), h_imm(0), h_imm(3)),
+                            hc_if_ok(hc_lift(11, HVar(8), h_imm(0), h_imm(2))),
+                            hc_if_ok(hc_alloc0(12, 0, h_imm(1))), // v1
+                            hc_if_ok(hc_alloc0(13, 0, h_imm(0))), // v0
+                            hc_if_ok(hc_mk_nth(10, HVar(14), HVar(10), HVar(11), HVar(12), HVar(13))),
+                            hc_if_ok(hc_lift(11, HVar(9), h_imm(1), h_imm(3))), // m1^(3,1)
+                            hc_if_ok(hc_subst0(10, HVar(11), HVar(10))),
+                            hc_if_ok(hc_lift(13, HVar(8), h_imm(0), h_imm(1))),
+                            hc_if_ok(HCall2(13, LBL_MK_FIN(), HVar(0), HVar(13))),
+                            hc_if_ok(hc_alloc2(10, 20, HVar(13), HVar(10))),
+                            hc_lctx_push(HVar(10)),
+                            hc_if_ok(hc_seq([
+                                hc_lift(10, HVar(7), h_imm(0), h_imm(3)),
+                                hc_if_ok(hc_lift(13, HVar(8), h_imm(1), h_imm(3))),
+                                hc_if_ok(hc_alloc0(15, 0, h_imm(2))),
+                                hc_if_ok(hc_alloc_node(10, h_imm(37), HVar(14), HVar(10), HVar(13), HVar(15), HVar(12))),
+                                hc_if_ok(hc_subst0(10, HVar(11), HVar(10))),
+                                hc_if_ok(hc_seq([
+                                    hc_load_arena(12, HVar(1), 3),
+                                    hc_load_arena(13, HVar(2), 3),
+                                    hc_eq_tm(13, HVar(12), HVar(13), HVar(10)),
+                                ])),
+                                hc_lctx_pop(),
+                            ])),
+                            hc_lctx_pop(),
                         ])),
-                        hc_lctx_pop(),
-                        hc_lctx_pop(),
                         hc_lctx_pop(),
                         HIfNz(hc_is_true_ok(13),
                             hc_subst0(4, HVar(9), HVar(5)),

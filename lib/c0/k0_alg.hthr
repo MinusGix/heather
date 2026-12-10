@@ -145,6 +145,7 @@ inductive K0AlgEqTmA(env: List<Option<K0Decl>>, R: List<K0Expr> → K0AlgJudge �
     AEqTmTyRed(ty1: K0Expr, hty: K0Reduces(env, ty, ty1), h: R(ctx, JAEqTm(ty1, a, b))),
     AEqTmRed(ra: K0Expr, rb: K0Expr, ha: K0Reduces(env, a, ra), hb: K0Reduces(env, b, rb),
         h: R(ctx, JAEqTm(ty, ra, rb))),
+    AEqTmSymm(h: R(ctx, JAEqTm(ty, b, a))),
     AEqTmUnit(l: Nat, eqty: ty = K0Unit(l)),
     AEqTmSEq(eTy: K0Expr, x: K0Expr, y: K0Expr, eqty: ty = K0SEq(eTy, x, y)),
     AEqTmSEmpty(l: Nat, eqty: ty = K0SEmpty(l)),
@@ -181,8 +182,8 @@ inductive K0AlgEqTmC(env: List<Option<K0Decl>>, R: List<K0Expr> → K0AlgJudge �
         eqa: a = K0Sup(d.s1, d.p1, d.a1, d.f1), eqb: b = K0Sup(d.s2, d.p2, d.a2, d.f2),
         h1: R(ctx, JAEqTm(d.shape, d.a1, d.a2)),
         h2: R(ctx, JAEqTm(K0Pi(k0_subst(d.pos, d.a1), k0_lift(K0W(d.shape, d.pos), 1, 0)), d.f1, d.f2))),
-    AEqTmSupf(d: K0CongSupfData, eqty: ty = K0Wf(d.l, d.shape, d.arity),
-        eqa: a = K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), eqb: b = K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2),
+    AEqTmSupf(d: K0CongSupfData, l1: Nat, l2: Nat, eqty: ty = K0Wf(d.l, d.shape, d.arity),
+        eqa: a = K0Supf(l1, d.s1, d.n1, d.a1, d.cs1), eqb: b = K0Supf(l2, d.s2, d.n2, d.a2, d.cs2),
         h1: R(ctx, JAEqTm(d.shape, d.a1, d.a2)),
         h2: R(ctx, JAEqTm(k0_mk_vec(d.l, K0Wf(d.l, d.shape, d.arity), k0_subst(d.arity, d.a1)), d.cs1, d.cs2))),
 }
@@ -518,6 +519,7 @@ theorem k0_alg_eq_tm_a_mono(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → 
         AEqTmRefl(eq) => AEqTmRefl(eq),
         AEqTmTyRed(ty1, hty, hr) => AEqTmTyRed(ty1, hty, imp(ctx, JAEqTm(ty1, a, b), hr)),
         AEqTmRed(ra, rb, ha, hb, hr) => AEqTmRed(ra, rb, ha, hb, imp(ctx, JAEqTm(ty, ra, rb), hr)),
+        AEqTmSymm(hr) => AEqTmSymm(imp(ctx, JAEqTm(ty, b, a), hr)),
         AEqTmUnit(l, eqty) => AEqTmUnit(l, eqty),
         AEqTmSEq(eTy, x, y, eqty) => AEqTmSEq(eTy, x, y, eqty),
         AEqTmSEmpty(l, eqty) => AEqTmSEmpty(l, eqty),
@@ -555,8 +557,8 @@ theorem k0_alg_eq_tm_c_mono(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → 
         AEqTmSup(d, eqty, eqa, eqb, h1, h2) =>
             AEqTmSup(d, eqty, eqa, eqb, imp(ctx, JAEqTm(d.shape, d.a1, d.a2), h1),
                 imp(ctx, JAEqTm(K0Pi(k0_subst(d.pos, d.a1), k0_lift(K0W(d.shape, d.pos), 1, 0)), d.f1, d.f2), h2)),
-        AEqTmSupf(d, eqty, eqa, eqb, h1, h2) =>
-            AEqTmSupf(d, eqty, eqa, eqb, imp(ctx, JAEqTm(d.shape, d.a1, d.a2), h1),
+        AEqTmSupf(d, l1, l2, eqty, eqa, eqb, h1, h2) =>
+            AEqTmSupf(d, l1, l2, eqty, eqa, eqb, imp(ctx, JAEqTm(d.shape, d.a1, d.a2), h1),
                 imp(ctx, JAEqTm(k0_mk_vec(d.l, K0Wf(d.l, d.shape, d.arity), k0_subst(d.arity, d.a1)), d.cs1, d.cs2), h2)),
     }
 }
@@ -1673,6 +1675,7 @@ theorem k0_alg_eq_tm_a_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
             have hmid = ih(ctx, JAEqTm(ty, ra, rb), hr, hwf, meta.core.base.subject_reduction(ctx, a, ra, ty, ha, hra), meta.core.base.subject_reduction(ctx, b, rb, ty, hb, hrb));
             k0_def_eq_trans(env, ctx, ty, a, ra, b, h1, k0_def_eq_trans(env, ctx, ty, ra, rb, b, hmid, k0_def_eq_symm(env, ctx, ty, b, rb, h2)))
         },
+        AEqTmSymm(hr) => k0_def_eq_symm(env, ctx, ty, b, a, ih(ctx, JAEqTm(ty, b, a), hr, hwf, hb, ha)),
         AEqTmUnit(l, eqty) => {
             have ha1 = j(eqty, λ t _ => K0HasType(env, ctx, a, t), ha);
             have hb1 = j(eqty, λ t _ => K0HasType(env, ctx, b, t), hb);
@@ -1887,21 +1890,27 @@ theorem k0_alg_eq_tm_c_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
                     k0_valid_mono(env, ha_s.witness, m, k0_le4_3(ha_eq.witness, hf_eq.witness, ha_s.witness, hb_s.witness), ctx, JHasType(K0Sup(d.s1, d.p1, d.a1, d.f1), K0W(d.shape, d.pos)), ha_s.proof),
                     k0_valid_mono(env, hb_s.witness, m, k0_le4_4(ha_eq.witness, hf_eq.witness, ha_s.witness, hb_s.witness), ctx, JHasType(K0Sup(d.s2, d.p2, d.a2, d.f2), K0W(d.shape, d.pos)), hb_s.proof))))))
         },
-        AEqTmSupf(d, eqty, eqa, eqb, h1, h2) => {
-            have ha_s = j(eqa, λ x _ => K0HasType(env, ctx, x, K0Wf(d.l, d.shape, d.arity)), j(eqty, λ t _ => K0HasType(env, ctx, a, t), ha));
-            have hb_s = j(eqb, λ x _ => K0HasType(env, ctx, x, K0Wf(d.l, d.shape, d.arity)), j(eqty, λ t _ => K0HasType(env, ctx, b, t), hb));
-            have ia = meta.tm_inv.has_type_supf_inv(ctx, d.l, d.s1, d.n1, d.a1, d.cs1, K0Wf(d.l, d.shape, d.arity), ha_s);
-            have ib = meta.tm_inv.has_type_supf_inv(ctx, d.l, d.s2, d.n2, d.a2, d.cs2, K0Wf(d.l, d.shape, d.arity), hb_s);
-            have wa = meta.core.base.wf_inj(ctx, d.l, d.l, d.s1, d.n1, d.shape, d.arity, ia.right.right);
-            have wb = meta.core.base.wf_inj(ctx, d.l, d.l, d.s2, d.n2, d.shape, d.arity, ib.right.right);
-            have ha1_ty = k0_has_type_conv(env, ctx, d.a1, d.s1, d.shape, ia.left, wa.right.left);
-            have ha2_ty = k0_has_type_conv(env, ctx, d.a2, d.s2, d.shape, ib.left, wb.right.left);
+        AEqTmSupf(d, l1, l2, eqty, eqa, eqb, h1, h2) => {
+            have ha_s0 = j(eqa, λ x _ => K0HasType(env, ctx, x, K0Wf(d.l, d.shape, d.arity)), j(eqty, λ t _ => K0HasType(env, ctx, a, t), ha));
+            have hb_s0 = j(eqb, λ x _ => K0HasType(env, ctx, x, K0Wf(d.l, d.shape, d.arity)), j(eqty, λ t _ => K0HasType(env, ctx, b, t), hb));
+            have ia0 = meta.tm_inv.has_type_supf_inv(ctx, l1, d.s1, d.n1, d.a1, d.cs1, K0Wf(d.l, d.shape, d.arity), ha_s0);
+            have ib0 = meta.tm_inv.has_type_supf_inv(ctx, l2, d.s2, d.n2, d.a2, d.cs2, K0Wf(d.l, d.shape, d.arity), hb_s0);
+            have wa = meta.core.base.wf_inj(ctx, l1, d.l, d.s1, d.n1, d.shape, d.arity, ia0.right.right);
+            have wb = meta.core.base.wf_inj(ctx, l2, d.l, d.s2, d.n2, d.shape, d.arity, ib0.right.right);
+            have eqa1: (a = K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1)) = trans(eqa, cong_fn<Nat, K0Expr>(λ lv => K0Supf(lv, d.s1, d.n1, d.a1, d.cs1), wa.left));
+            have eqb1: (b = K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2)) = trans(eqb, cong_fn<Nat, K0Expr>(λ lv => K0Supf(lv, d.s2, d.n2, d.a2, d.cs2), wb.left));
+            have ha_s = j(wa.left, λ lv _ => K0HasType(env, ctx, K0Supf(lv, d.s1, d.n1, d.a1, d.cs1), K0Wf(d.l, d.shape, d.arity)), ha_s0);
+            have hb_s = j(wb.left, λ lv _ => K0HasType(env, ctx, K0Supf(lv, d.s2, d.n2, d.a2, d.cs2), K0Wf(d.l, d.shape, d.arity)), hb_s0);
+            have hcs1_0 = j(wa.left, λ lv _ => K0HasType(env, ctx, d.cs1, k0_mk_vec(lv, K0Wf(lv, d.s1, d.n1), k0_subst(d.n1, d.a1))), ia0.right.left);
+            have hcs2_0 = j(wb.left, λ lv _ => K0HasType(env, ctx, d.cs2, k0_mk_vec(lv, K0Wf(lv, d.s2, d.n2), k0_subst(d.n2, d.a2))), ib0.right.left);
+            have ha1_ty = k0_has_type_conv(env, ctx, d.a1, d.s1, d.shape, ia0.left, wa.right.left);
+            have ha2_ty = k0_has_type_conv(env, ctx, d.a2, d.s2, d.shape, ib0.left, wb.right.left);
             have ha_eq = ih(ctx, JAEqTm(d.shape, d.a1, d.a2), h1, hwf, ha1_ty, ha2_ty);
-            have hcs1_ty = meta.conv1.supf_cs_conv(ctx, d.l, d.s1, d.n1, d.shape, d.arity, d.a1, d.a1, d.cs1, wa.right.left, wa.right.right, k0_def_eq_refl(env, ctx, d.a1, d.shape, ha1_ty), ia.right.left);
-            have hcs2_ty = meta.conv1.supf_cs_conv(ctx, d.l, d.s2, d.n2, d.shape, d.arity, d.a2, d.a1, d.cs2, wb.right.left, wb.right.right, k0_def_eq_symm(env, ctx, d.shape, d.a1, d.a2, ha_eq), ib.right.left);
+            have hcs1_ty = meta.conv1.supf_cs_conv(ctx, d.l, d.s1, d.n1, d.shape, d.arity, d.a1, d.a1, d.cs1, wa.right.left, wa.right.right, k0_def_eq_refl(env, ctx, d.a1, d.shape, ha1_ty), hcs1_0);
+            have hcs2_ty = meta.conv1.supf_cs_conv(ctx, d.l, d.s2, d.n2, d.shape, d.arity, d.a2, d.a1, d.cs2, wb.right.left, wb.right.right, k0_def_eq_symm(env, ctx, d.shape, d.a1, d.a2, ha_eq), hcs2_0);
             have hcs_eq = ih(ctx, JAEqTm(k0_mk_vec(d.l, K0Wf(d.l, d.shape, d.arity), k0_subst(d.arity, d.a1)), d.cs1, d.cs2), h2, hwf, hcs1_ty, hcs2_ty);
             let m = k0_v_max4(ha_eq.witness, hcs_eq.witness, ha_s.witness, hb_s.witness);
-            j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b), j(sym(eqa), λ _a _ => K0DefEq(env, ctx, K0Wf(d.l, d.shape, d.arity), _a, b), j(sym(eqb), λ _b _ => K0DefEq(env, ctx, K0Wf(d.l, d.shape, d.arity), K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), _b), k0_de_cong_tree_1(env, ctx, K0Wf(d.l, d.shape, d.arity), K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2), m,
+            j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b), j(sym(eqa1), λ _a _ => K0DefEq(env, ctx, K0Wf(d.l, d.shape, d.arity), _a, b), j(sym(eqb1), λ _b _ => K0DefEq(env, ctx, K0Wf(d.l, d.shape, d.arity), K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), _b), k0_de_cong_tree_1(env, ctx, K0Wf(d.l, d.shape, d.arity), K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2), m,
                 DECongSupf(d, refl, refl, refl,
                     k0_valid_mono(env, ha_eq.witness, m, k0_le4_1(ha_eq.witness, hcs_eq.witness, ha_s.witness, hb_s.witness), ctx, JDefEq(d.shape, d.a1, d.a2), ha_eq.proof),
                     k0_valid_mono(env, hcs_eq.witness, m, k0_le4_2(ha_eq.witness, hcs_eq.witness, ha_s.witness, hb_s.witness), ctx, JDefEq(k0_mk_vec(d.l, K0Wf(d.l, d.shape, d.arity), k0_subst(d.arity, d.a1)), d.cs1, d.cs2), hcs_eq.proof),
@@ -3039,6 +3048,12 @@ theorem k0_alg_eq_tm_red(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b,
     ha: K0Reduces(env, a, ra), hb: K0Reduces(env, b, rb), h: K0AlgEqTm(env, ctx, ty, ra, rb)):
     K0AlgEqTm(env, ctx, ty, a, b) {
     Exists(Succ(h.witness), AEqTmGroupA(AEqTmRed(ra, rb, ha, hb, h.proof)))
+}
+
+theorem k0_alg_eq_tm_symm(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    h: K0AlgEqTm(env, ctx, ty, b, a)):
+    K0AlgEqTm(env, ctx, ty, a, b) {
+    Exists(Succ(h.witness), AEqTmGroupA(AEqTmSymm(h.proof)))
 }
 
 theorem k0_alg_check_mk(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, t, exp: K0Expr,
