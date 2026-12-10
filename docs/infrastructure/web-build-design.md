@@ -107,8 +107,22 @@ The library comes as those images
 `web/dist/library`: each closure module's source, its image (the `.hmi` the
 store holds for that exact source), and `library.json`, which lists each
 module's imports as the CLI's loader resolved them (leading imports, the
-modules its qualified paths name, and the implicit `common`). The worker
-loads it all at start. A check replays an import's image instead of
+modules its qualified paths name, and the implicit `common`).
+
+The worker reads only `library.json` at start and gives the session each
+module's imports, so the session knows every bundled module by name before
+it has any source ([wasm-library-lazy-fetch](../../issues/wasm-library-lazy-fetch.md)).
+A check whose closure reaches modules with no source yet checks nothing
+and answers `missing`: all of them at once, in dependency order, walked
+through the manifest's imports. `HeatherHost` fetches those modules'
+sources and images and runs the check again, so resolution stays in Rust
+and one round of fetches serves a check. The files are named by a hash of
+their bytes (`sources/<module>.<hash>.hthr`), so the worker keeps them in
+Cache Storage across visits and reads them from there before the network.
+Each visit revalidates the manifest alone, and the worker drops kept files
+it no longer names.
+
+A check replays an import's image instead of
 elaborating it (`crates/web/src/images.rs`) when all of these hold:
 
 - its world record's modules are loaded already, in its dependency
@@ -204,7 +218,8 @@ same through the built module.
   replays the closure, kernel re-check included, in about 1.1 s against
   7.9 s elaborating it from source, then re-checks in about 2 ms. A buffer
   without imports replays `common`'s 20-module closure on its first check
-  in about 0.9 s.
+  in about 0.9 s. Fetched lazily, that first check needs `common`'s closure
+  only, not the whole bundle.
 - In headless Chromium, the page's own checks (prelude-only world levels
   and the playground sample) report tens of milliseconds.
 
@@ -222,7 +237,13 @@ domain, unchanged. What the host has to provide:
 - **Compression.** The module is 15 MB as built and 2.9 MB as brotli; a
   host that negotiates `Content-Encoding` for `.wasm` is most of the first
   visit's cost. Content-hashed names with long cache lifetimes make every
-  later visit free.
+  later visit free. The library's files are already named by their bytes
+  and kept in the worker's Cache Storage (§3.4), so they cost only the
+  first visit even on a host that caches for minutes, as GitHub Pages does.
+  Where the host takes headers, `Cache-Control: immutable` on
+  `library/sources/*` and `library/images/*` lets the HTTP cache do the
+  same. `library.json` must not be cached long, since it names the current
+  files.
 - **Cross-origin isolation, for cancellation.** Stopping a check without
   losing the session
   ([wasm-check-cancellation](../../issues/wasm-check-cancellation.md)) needs a

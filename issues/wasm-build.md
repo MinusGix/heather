@@ -44,10 +44,12 @@ In rough order of value for a public playground and tutorials:
 1. [[web-infoview-goals-at-cursor]] (closed, the info tree): goals at the
    cursor, hover types; next, [[info-tree-definitions]] and
    [[info-tree-lazy-spelling]].
-2. [[wasm-library-bundle]] and [[wasm-library-images]] (closed): the page
-   ships a library (`scripts/web-build --library <roots>`) as sources,
-   resolved imports and semantic images, which it replays and re-checks in
-   the kernel; next, [[wasm-library-lazy-fetch]].
+2. [[wasm-library-bundle]], [[wasm-library-images]] and
+   [[wasm-library-lazy-fetch]] (closed): the page ships a library
+   (`scripts/web-build --library <roots>`) as sources, resolved imports
+   and semantic images. It fetches a module when a check first needs it,
+   keeps the files across visits, and replays and re-checks the images in
+   the kernel. Next is [[wasm-library-site-bundle]].
 3. [[wasm-check-cancellation]]: an edit stops the check it supersedes
    through a shared flag (the page, when cross-origin isolated, and the
    LSP); left, the kernel and a per-check budget.
