@@ -35,6 +35,7 @@ const KEPT_ROOTS: &[(&str, &str)] = &[
     // native rebuild; nothing has consumed them since B2 (#156) burned the
     // per-function path.
     ("elf64_load", "kept for the native rebuild (native-program-logic-design §3)"),
+    ("k0_5_core_sound", "K0.5 core machine soundness; consumed by upcoming k0_5_conv_sound / k0_5_elf_sound"),
 ];
 
 fn hthr_files(dir: &Path, out: &mut Vec<PathBuf>) {
