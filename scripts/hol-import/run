@@ -1,0 +1,93 @@
+#!/bin/bash
+# Prototype: generate a Heather x86-64 (and A64) model from Sequent's HOL4 ISA
+# theories and replay their hardware observations against it.
+# See README.md here and docs/surveys/sequent-hol-isa-survey.md §10.
+#
+#   scripts/hol-import/run <workdir> <stage>...
+#
+# Stages, in order: toolchain fetch build-x86 export-x86 translate-x86
+# check-x86 replay-x86 [compare-x86]; and build-arm64 export-arm64
+# translate-arm64 check-arm64. Everything is written under <workdir>, which
+# must be outside the repository (the sources are BSD-3 third-party code and
+# the outputs are derived from them).
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+W=$(mkdir -p "$1" && cd "$1" && pwd); shift
+case "$W/" in "$repo"/*) echo "workdir must be outside the repository" >&2; exit 2;; esac
+
+X86_REV=4f90811e3f499e3300e3a76cf18cd26dcb3194c7      # SequentAI/x86-hol
+ARM_REV=cf4f74c7ef1a347f32ad2121a8e584cde14bb511      # SequentAI/arm64-hol
+POLY_TAG=v5.9.2                                        # polyml/polyml
+HOLBUILD_TAG=v0.15.58                                  # HOL-Theorem-Prover/holbuild
+JOBS=${JOBS:-3}
+HEATHER=${HEATHER:-$repo/target/release/heather}
+export PATH="$W/polyml-install/bin:$W/holbuild/bin:$PATH" LD_LIBRARY_PATH="$W/polyml-install/lib"
+
+X86_THYS=x86Isa,x86Aes,x86Fp,binary16,binary16Convert,binary16Flags,binary32,binary32Arith,binary32Flags,binary64,binary64Arith,binary64Flags,binaryFloatGrid
+X86_LIBS=binary_ieee,machine_ieee,binary64RoundProof,tables,RoundOp,Mult
+ARM_THYS=arm64Isa,arm64Simd,arm64Crypto
+ARM_LIBS=RoundOp,Mult,tables
+
+export_thys() {   # <project dir> <from theory> <theories> <out>
+  (cd "$1" && EXPORT_THY=$3 EXPORT_OUT=$4 holbuild run --from "$2" "$here/export.sml")
+}
+check() {         # <dir> <module>
+  cp "$here/heather/hol_prelude.hthr" "$1/"
+  (cd "$repo" && "$HEATHER" check "$1/$2.hthr" --limits dev,cpu=900 -L lib -L "$1" --cache --accept-stale-images)
+}
+
+for stage in "$@"; do
+  echo "=== $stage $(date +%T)"
+  case $stage in
+    toolchain)
+      [ -x "$W/polyml-install/bin/poly" ] || {
+        [ -d "$W/polyml-src" ] || git clone -b $POLY_TAG --depth 1 https://github.com/polyml/polyml.git "$W/polyml-src"
+        (cd "$W/polyml-src" && ./configure --prefix="$W/polyml-install" && make -j4 && make install)
+      }
+      [ -d "$W/holbuild/.git" ] || git clone https://github.com/HOL-Theorem-Prover/holbuild.git "$W/holbuild"
+      (cd "$W/holbuild" && git checkout --detach $HOLBUILD_TAG && make)
+      ;;
+    fetch)
+      [ -d "$W/x86-hol" ] || git clone https://github.com/SequentAI/x86-hol.git "$W/x86-hol"
+      [ -d "$W/arm64-hol" ] || git clone https://github.com/SequentAI/arm64-hol.git "$W/arm64-hol"
+      (cd "$W/x86-hol" && git checkout --detach $X86_REV)
+      (cd "$W/arm64-hol" && git checkout --detach $ARM_REV)
+      ;;
+    build-x86)   (cd "$W/x86-hol" && holbuild buildhol && holbuild -j$JOBS --max-heap 4096 build x86IsaTheory) ;;
+    build-arm64) (cd "$W/arm64-hol" && holbuild buildhol && holbuild -j$JOBS --max-heap 4096 build arm64IsaTheory) ;;
+    export-x86)
+      mkdir -p "$W/export"
+      export_thys "$W/x86-hol" x86IsaTheory "$X86_THYS,$X86_LIBS" "$W/export/x86.sexp"
+      ;;
+    export-arm64)
+      mkdir -p "$W/export"
+      export_thys "$W/arm64-hol" arm64IsaTheory "$ARM_THYS,$ARM_LIBS" "$W/export/arm64.sexp"
+      ;;
+    translate-x86)
+      mkdir -p "$W/x86"
+      python3 -I "$here/hol2hthr.py" "$W/export/x86.sexp" $X86_THYS "$W/x86/x86isa.hthr" \
+        --lib $X86_LIBS --hints "$here/hints.json" --report "$W/x86/report.json"
+      ;;
+    translate-arm64)
+      mkdir -p "$W/arm64"
+      python3 -I "$here/hol2hthr.py" "$W/export/arm64.sexp" $ARM_THYS "$W/arm64/arm64isa.hthr" \
+        --lib $ARM_LIBS --hints "$here/hints.json" --report "$W/arm64/report.json"
+      ;;
+    check-x86)   check "$W/x86" x86isa ;;
+    check-arm64) check "$W/arm64" arm64isa ;;
+    replay-x86)
+      # Untrusted evaluation of every hardware observation on the generated model, ten cases a file.
+      mkdir -p "$W/x86/replay"
+      cp "$here/heather/replay_harness.hthr" "$here/heather/hol_prelude.hthr" "$W/x86/"
+      python3 -I "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
+      # RANGE="first last" replays a slice of the corpus.
+      python3 -I "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${RANGE:-}
+      (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
+        xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits dev,cpu=900 -L lib -L "$1" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$W/x86")
+      python3 -I "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
+      ;;
+    compare-x86) python3 -I "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay" ;;
+    *) echo "unknown stage $stage" >&2; exit 2 ;;
+  esac
+done
