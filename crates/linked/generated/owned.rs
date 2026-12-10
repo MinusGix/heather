@@ -100,7 +100,7 @@ pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, a, b) }
 }
 
-/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 3488 bytes.
+/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 6216 bytes.
 pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -126,7 +126,7 @@ pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     unsafe { raw::cc_solve(buf.as_mut_ptr(), buf.len() as u64, mode) }
 }
 
-/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 4344 bytes.
+/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5744 bytes.
 pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
