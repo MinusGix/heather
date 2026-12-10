@@ -3113,17 +3113,33 @@ theorem hstep_eq_neut_core_br<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                                                             ⟨heval_hc_eq(trivial, ⟨trivial, ⟨trivial, sym(h4)⟩⟩, ⟨trivial, refl⟩, data := site.data, locals := 12, slot := 2, henv := henv, m := m, a := HVar(4), b := h_imm(38), va := BitVec::ofNat(na.tag), vb := BitVec::ofNat(38, n := 64)),
                                                              ⟨heval_hc_eq(trivial, ⟨trivial, ⟨trivial, sym(h4)⟩⟩, ⟨trivial, refl⟩, data := site.data, locals := 12, slot := 3, henv := henv, m := m, a := HVar(4), b := h_imm(39), va := BitVec::ofNat(na.tag), vb := BitVec::ofNat(39, n := 64)), refl⟩⟩))⟩, refl⟩⟩))⟩, refl⟩⟩))⟩;
                                             hw_if(rc.spec_weaken, he_hi,
-                                                λ _ => cc_eq_neut_hi(L, rc, a_id, b_id, na.tag, na, nb, e_a, e_b, out.st1, d_ge, trivial, trivial, h0,
-                                                    a_lt, b_lt, hna, hnb, refl, sym(htag_eq), dec_a, dec_b,
-                                                    ⟨trivial, ⟨trivial, sym(h1)⟩⟩, ⟨trivial, ⟨trivial, sym(h2)⟩⟩, ⟨trivial, ⟨trivial, sym(h4)⟩⟩,
-                                                    λ m1 o1 w3 hres =>
-                                                        Exists(conv_out_trans(L, out, o1),
-                                                            ⟨trans(henv_set_other(henv, 3, 0, w3, refl), h0),
-                                                             λ hnz3 herr1 => {
-                                                                 let ex = hres(j(henv_set_same(henv, 3, w3), λ v _ => is_zero_bits(64, v.add(BitVec::ofNat(1, n := 64))) = False, hnz3), herr1);
-                                                                 Exists(ex.witness, Exists(ex.proof.witness,
-                                                                     ⟨trans(henv_set_same(henv, 3, w3), ex.proof.proof.left), ex.proof.proof.right⟩))
-                                                             }⟩)),
+                                                λ hnz_hi => {
+                                                    have htag_hi: ((na.tag = 31) ∨ (na.tag = 33)) ∨ (((na.tag = 34) ∨ (na.tag = 38)) ∨ (na.tag = 39)) =
+                                                        match bv64_eval_or_nz(v3133, v3489, hnz_hi) {
+                                                            Inl(h3133) => match bv64_eval_or_nz(v31, v33, h3133) {
+                                                                Inl(h31) => Inl(Inl(bv64_eq_nz_of_lt64(na.tag, 31, hta64, bv64_small_lt_pow64(31, trivial), h31))),
+                                                                Inr(h33) => Inl(Inr(bv64_eq_nz_of_lt64(na.tag, 33, hta64, bv64_small_lt_pow64(33, trivial), h33))),
+                                                            },
+                                                            Inr(h3489) => match bv64_eval_or_nz(v34, v3839, h3489) {
+                                                                Inl(h34) => Inr(Inl(Inl(bv64_eq_nz_of_lt64(na.tag, 34, hta64, bv64_small_lt_pow64(34, trivial), h34)))),
+                                                                Inr(h3839) => match bv64_eval_or_nz(v38, v39, h3839) {
+                                                                    Inl(h38) => Inr(Inl(Inr(bv64_eq_nz_of_lt64(na.tag, 38, hta64, bv64_small_lt_pow64(38, trivial), h38)))),
+                                                                    Inr(h39) => Inr(Inr(bv64_eq_nz_of_lt64(na.tag, 39, hta64, bv64_small_lt_pow64(39, trivial), h39))),
+                                                                },
+                                                            },
+                                                        };
+                                                    cc_eq_neut_hi(L, rc, a_id, b_id, na.tag, na, nb, e_a, e_b, out.st1, d_ge, trivial, trivial, h0,
+                                                        a_lt, b_lt, hna, hnb, refl, sym(htag_eq), htag_hi, dec_a, dec_b,
+                                                        ⟨trivial, ⟨trivial, sym(h1)⟩⟩, ⟨trivial, ⟨trivial, sym(h2)⟩⟩, ⟨trivial, ⟨trivial, sym(h4)⟩⟩,
+                                                        λ m1 o1 w3 hres =>
+                                                            Exists(conv_out_trans(L, out, o1),
+                                                                ⟨trans(henv_set_other(henv, 3, 0, w3, refl), h0),
+                                                                 λ hnz3 herr1 => {
+                                                                     let ex = hres(j(henv_set_same(henv, 3, w3), λ v _ => is_zero_bits(64, v.add(BitVec::ofNat(1, n := 64))) = False, hnz3), herr1);
+                                                                     Exists(ex.witness, Exists(ex.proof.witness,
+                                                                         ⟨trans(henv_set_same(henv, 3, w3), ex.proof.proof.left), ex.proof.proof.right⟩))
+                                                                 }⟩))
+                                                },
                                                 λ _ => hw_nop_rc(rc, eq_neut_post_all_ones(L, 3, e_a, e_b, out, h0, h3)),
                                                 ft := 1, fe := 1)
                                         }, ft := 51, fe := 3)

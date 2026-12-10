@@ -1223,6 +1223,7 @@ record ConvSpecEqNeutHi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
     nth_b: sn.nodes.nth(b_id) = Some(nd_b),
     tag_a: nd_a.tag = tag,
     tag_b: nd_b.tag = tag,
+    tag_hi: ((tag = 31) ∨ (tag = 33)) ∨ (((tag = 34) ∨ (tag = 38)) ∨ (tag = 39)),
     dec_a: K0ArenaDec(sn.nodes, a_id, e_a),
     dec_b: K0ArenaDec(sn.nodes, b_id, e_b),
     s1_eq: env_c(S1) = BitVec::ofNat(a_id),
@@ -1337,66 +1338,8 @@ record ConvSpecInferHi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
         post(env_r, m_r),
 }
 
-// Flat target peeler for Labels `0..33` + `>= 34`.
-fn conv_peel_target(t: Nat, P: Nat → Type<1>,
-    h_lt10: (k: Nat) → k < 10 → P(k),
-    h_core: (k: Nat) → (10 <= k) → (k <= 20) → P(k),
-    h21: P(21), h22: P(22), h23: P(23), h24: P(24), h25: P(25),
-    h26: P(26), h27: P(27), h28: P(28), h29: P(29),
-    h30: P(30), h31: P(31), h32: P(32), h33: P(33),
-    h_ge34: (k: Nat) → P(k + 34)) → P(t) {
-    core_peel_target(t, P,
-        h_lt10(0, trivial), h_lt10(1, trivial), h_lt10(2, trivial), h_lt10(3, trivial), h_lt10(4, trivial),
-        h_lt10(5, trivial), h_lt10(6, trivial), h_lt10(7, trivial), h_lt10(8, trivial), h_lt10(9, trivial),
-        h_core(10, trivial, trivial), h_core(11, trivial, trivial), h_core(12, trivial, trivial),
-        h_core(13, trivial, trivial), h_core(14, trivial, trivial), h_core(15, trivial, trivial),
-        h_core(16, trivial, trivial), h_core(17, trivial, trivial), h_core(18, trivial, trivial),
-        h_core(19, trivial, trivial), h_core(20, trivial, trivial),
-        λ r => match r as λ n => P(n + 21) {
-            Zero => h21,
-            Succ(r1) => match r1 as λ n => P(Succ(n) + 21) {
-                Zero => h22,
-                Succ(r2) => match r2 as λ n => P(Succ(Succ(n)) + 21) {
-                    Zero => h23,
-                    Succ(r3) => match r3 as λ n => P(Succ(Succ(Succ(n))) + 21) {
-                        Zero => h24,
-                        Succ(r4) => match r4 as λ n => P(Succ(Succ(Succ(Succ(n)))) + 21) {
-                            Zero => h25,
-                            Succ(r5) => match r5 as λ n => P(Succ(Succ(Succ(Succ(Succ(n))))) + 21) {
-                                Zero => h26,
-                                Succ(r6) => match r6 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(n)))))) + 21) {
-                                    Zero => h27,
-                                    Succ(r7) => match r7 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))) + 21) {
-                                        Zero => h28,
-                                        Succ(r8) => match r8 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n)))))))) + 21) {
-                                            Zero => h29,
-                                            Succ(r9) => match r9 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))))) + 21) {
-                                                Zero => h30,
-                                                Succ(r10) => match r10 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n)))))))))) + 21) {
-                                                    Zero => h31,
-                                                    Succ(r11) => match r11 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))))))) + 21) {
-                                                        Zero => h32,
-                                                        Succ(r12) => match r12 as λ n => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n)))))))))))) + 21) {
-                                                            Zero => h33,
-                                                            Succ(r13) => j(
-                                                                sym(Nat::add_assoc(r13, 13, 21)),
-                                                                λ x _ => P(x), h_ge34(r13)),
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        })
-}
-
 // Unified callee specification for Labels `10..33`!
+// Split into flat small dispatch functions so `conv_check_spec_weaken` stays tiny and <100k K0 fuel.
 fn ConvSpecCoreLifted<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05ConvLayout<M>(site, stack),
     target, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
@@ -1404,26 +1347,395 @@ fn ConvSpecCoreLifted<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
         core_callee_spec<M>(site, stack, L.core, env, lctx, r, target, d_call, env_c, m, post))))
 }
 
+fn conv_check_spec_30<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => ConvSpecInferSort<M>(site, stack, L, d_call, env_c, m, post),
+        Succ(r1) => match r1 {
+            Zero => ConvSpecCheck<M>(site, stack, L, d_call, env_c, m, post),
+            Succ(r2) => match r2 {
+                Zero => ConvSpecInfer<M>(site, stack, L, d_call, env_c, m, post),
+                Succ(r3) => match r3 {
+                    Zero => ConvSpecInferHi<M>(site, stack, L, d_call, env_c, m, post),
+                    Succ(_) => logic::False,
+                },
+            },
+        },
+    }
+}
+
+fn conv_check_spec_26<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => ConvSpecEqTy<M>(site, stack, L, d_call, env_c, m, post),
+        Succ(r1) => match r1 {
+            Zero => ConvSpecEqTm<M>(site, stack, L, d_call, env_c, m, post),
+            Succ(r2) => match r2 {
+                Zero => ConvSpecEqNeut<M>(site, stack, L, d_call, env_c, m, post),
+                Succ(r3) => match r3 {
+                    Zero => ConvSpecEqNeutHi<M>(site, stack, L, d_call, env_c, m, post),
+                    Succ(r4) => conv_check_spec_30<M>(site, stack, L, r4, d_call, env_c, m, post),
+                },
+            },
+        },
+    }
+}
+
+fn conv_check_spec_21<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => ConvSpecSameLeaf<M>(site, stack, L, d_call, env_c, m, post),
+        Succ(r1) => match r1 {
+            Zero => ConvSpecDeltaHead<M>(site, stack, L, d_call, env_c, m, post),
+            Succ(r2) => match r2 {
+                Zero => ConvSpecUnfoldOnce<M>(site, stack, L, d_call, env_c, m, post),
+                Succ(r3) => match r3 {
+                    Zero => ConvSpecReduceEq<M>(site, stack, L, d_call, env_c, m, post),
+                    Succ(r4) => match r4 {
+                        Zero => logic::False,
+                        Succ(r5) => conv_check_spec_26<M>(site, stack, L, r5, d_call, env_c, m, post),
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn conv_check_spec_15<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => ConvSpecCoreLifted<M>(site, stack, L, 15, d_call, env_c, m, post),
+        Succ(r1) => match r1 {
+            Zero => ConvSpecCoreLifted<M>(site, stack, L, 16, d_call, env_c, m, post),
+            Succ(r2) => match r2 {
+                Zero => ConvSpecCoreLifted<M>(site, stack, L, 17, d_call, env_c, m, post),
+                Succ(r3) => match r3 {
+                    Zero => ConvSpecCoreLifted<M>(site, stack, L, 18, d_call, env_c, m, post),
+                    Succ(r4) => match r4 {
+                        Zero => ConvSpecCoreLifted<M>(site, stack, L, 19, d_call, env_c, m, post),
+                        Succ(r5) => match r5 {
+                            Zero => ConvSpecCoreLifted<M>(site, stack, L, 20, d_call, env_c, m, post),
+                            Succ(r6) => conv_check_spec_21<M>(site, stack, L, r6, d_call, env_c, m, post),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn conv_check_spec_10<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => ConvSpecCoreLifted<M>(site, stack, L, 10, d_call, env_c, m, post),
+        Succ(r1) => match r1 {
+            Zero => ConvSpecCoreLifted<M>(site, stack, L, 11, d_call, env_c, m, post),
+            Succ(r2) => match r2 {
+                Zero => ConvSpecCoreLifted<M>(site, stack, L, 12, d_call, env_c, m, post),
+                Succ(r3) => match r3 {
+                    Zero => ConvSpecCoreLifted<M>(site, stack, L, 13, d_call, env_c, m, post),
+                    Succ(r4) => match r4 {
+                        Zero => ConvSpecCoreLifted<M>(site, stack, L, 14, d_call, env_c, m, post),
+                        Succ(r5) => conv_check_spec_15<M>(site, stack, L, r5, d_call, env_c, m, post),
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn conv_check_spec_5<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
+    match r {
+        Zero => logic::False,
+        Succ(r1) => match r1 {
+            Zero => logic::False,
+            Succ(r2) => match r2 {
+                Zero => logic::False,
+                Succ(r3) => match r3 {
+                    Zero => logic::False,
+                    Succ(r4) => match r4 {
+                        Zero => logic::False,
+                        Succ(r5) => conv_check_spec_10<M>(site, stack, L, r5, d_call, env_c, m, post),
+                    },
+                },
+            },
+        },
+    }
+}
+
 fn conv_check_spec<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05ConvLayout<M>(site, stack),
     target, d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) → Type {
-    conv_peel_target(target, λ _ => Type,
-        λ _ _ => logic::False,
-        λ k _ _ => ConvSpecCoreLifted<M>(site, stack, L, k, d_call, env_c, m, post),
-        ConvSpecSameLeaf<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecDeltaHead<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecUnfoldOnce<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecReduceEq<M>(site, stack, L, d_call, env_c, m, post),
-        logic::False,
-        ConvSpecEqTy<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecEqTm<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecEqNeut<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecEqNeutHi<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecInferSort<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecCheck<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecInfer<M>(site, stack, L, d_call, env_c, m, post),
-        ConvSpecInferHi<M>(site, stack, L, d_call, env_c, m, post),
-        λ _ => logic::False)
+    match target {
+        Zero => logic::False,
+        Succ(r1) => match r1 {
+            Zero => logic::False,
+            Succ(r2) => match r2 {
+                Zero => logic::False,
+                Succ(r3) => match r3 {
+                    Zero => logic::False,
+                    Succ(r4) => match r4 {
+                        Zero => logic::False,
+                        Succ(r5) => conv_check_spec_5<M>(site, stack, L, r5, d_call, env_c, m, post),
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_wk_core<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), k, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    ex: ConvSpecCoreLifted<M>(site, stack, L, k, d_call, env_c, m, p1)):
+    ConvSpecCoreLifted<M>(site, stack, L, k, d_call, env_c, m, p2) {
+    Exists(ex.witness, Exists(ex.proof.witness, Exists(ex.proof.proof.witness,
+        core_callee_spec_weaken(site, stack, L.core, ex.witness, ex.proof.witness, ex.proof.proof.witness,
+            k, d_call, env_c, m, p1, p2, imp, ex.proof.proof.proof))))
+}
+
+theorem conv_check_spec_wk_eq_neut_hi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    sp: ConvSpecEqNeutHi<M>(site, stack, L, d_call, env_c, m, p1)):
+    ConvSpecEqNeutHi<M>(site, stack, L, d_call, env_c, m, p2) {
+    ConvSpecEqNeutHi(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.tag, sp.nd_a, sp.nd_b, sp.e_a, sp.e_b,
+        sp.a_lt, sp.b_lt, sp.nth_a, sp.nth_b, sp.tag_a, sp.tag_b, sp.tag_hi, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq, sp.s3_eq,
+        λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres)))
+}
+
+theorem conv_check_spec_wk_infer_hi<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm),
+    sp: ConvSpecInferHi<M>(site, stack, L, d_call, env_c, m, p1)):
+    ConvSpecInferHi<M>(site, stack, L, d_call, env_c, m, p2) {
+    ConvSpecInferHi(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.tag, sp.nd, sp.e,
+        sp.e_lt, sp.nth_e, sp.tag_eq, sp.tag_ge, sp.tag_lt, sp.dec_e, sp.s1_eq, sp.s2_eq,
+        λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres)))
+}
+
+theorem conv_check_spec_weaken_30<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_30<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_30<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    match r as λ n =>
+        conv_check_spec_30<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_30<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => λ sp => ConvSpecInferSort(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.s1_eq,
+            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_30<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_30<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => λ sp => ConvSpecCheck(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.exp_id, sp.e, sp.e_exp,
+                sp.e_lt, sp.exp_lt, sp.dec_e, sp.dec_exp, sp.s1_eq, sp.s2_eq,
+                λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_30<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_30<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => λ sp => ConvSpecInfer(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.s1_eq,
+                    λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_30<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_30<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => conv_check_spec_wk_infer_hi(site, stack, L, d_call, env_c, m, p1, p2, imp),
+                    Succ(_) => λ f => f,
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_weaken_26<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_26<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_26<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    match r as λ n =>
+        conv_check_spec_26<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_26<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => λ sp => ConvSpecEqTy(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
+            sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
+            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_26<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_26<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => λ sp => ConvSpecEqTm(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.ty_id, sp.e_a, sp.e_b, sp.e_ty,
+                sp.a_lt, sp.b_lt, sp.ty_lt, sp.dec_a, sp.dec_b, sp.dec_ty, sp.s1_eq, sp.s2_eq, sp.s3_eq,
+                λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_26<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_26<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => λ sp => ConvSpecEqNeut(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
+                    sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
+                    λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_26<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_26<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => conv_check_spec_wk_eq_neut_hi(site, stack, L, d_call, env_c, m, p1, p2, imp),
+                    Succ(r4) => conv_check_spec_weaken_30(site, stack, L, r4, d_call, env_c, m, p1, p2, imp),
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_weaken_21<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_21<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_21<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    match r as λ n =>
+        conv_check_spec_21<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_21<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => λ sp => ConvSpecSameLeaf(sp.d_ok, sp.s0_eq, sp.env, sp.lctx, sp.sn, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
+            sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
+            λ er mr hab hp heq => imp(er, mr, sp.k(er, mr, hab, hp, heq))),
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_21<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_21<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => λ sp => ConvSpecDeltaHead(sp.d_ok, sp.s0_eq, sp.env, sp.lctx, sp.sn, sp.st, sp.e_id, sp.e_lt, sp.s1_eq,
+                λ er mr hab hp hdh => imp(er, mr, sp.k(er, mr, hab, hp, hdh))),
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_21<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_21<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => λ sp => ConvSpecUnfoldOnce(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.hdh, sp.s1_eq,
+                    λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_21<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_21<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => λ sp => ConvSpecReduceEq(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.eta_mode, sp.e_a, sp.e_b,
+                        sp.a_lt, sp.b_lt, sp.eta_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq, sp.s3_eq,
+                        λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
+                    Succ(r4) => match r4 as λ n =>
+                        conv_check_spec_21<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p1) →
+                        conv_check_spec_21<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p2) {
+                        Zero => λ f => f,
+                        Succ(r5) => conv_check_spec_weaken_26(site, stack, L, r5, d_call, env_c, m, p1, p2, imp),
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_weaken_15<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_15<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_15<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    let wk_c = λ (k: Nat) => conv_check_spec_wk_core(site, stack, L, k, d_call, env_c, m, p1, p2, imp);
+    match r as λ n =>
+        conv_check_spec_15<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_15<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => wk_c(15),
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_15<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_15<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => wk_c(16),
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_15<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_15<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => wk_c(17),
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => wk_c(18),
+                    Succ(r4) => match r4 as λ n =>
+                        conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p1) →
+                        conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p2) {
+                        Zero => wk_c(19),
+                        Succ(r5) => match r5 as λ n =>
+                            conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(Succ(Succ(n))))), d_call, env_c, m, p1) →
+                            conv_check_spec_15<M>(site, stack, L, Succ(Succ(Succ(Succ(Succ(n))))), d_call, env_c, m, p2) {
+                            Zero => wk_c(20),
+                            Succ(r6) => conv_check_spec_weaken_21(site, stack, L, r6, d_call, env_c, m, p1, p2, imp),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_weaken_10<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_10<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_10<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    let wk_c = λ (k: Nat) => conv_check_spec_wk_core(site, stack, L, k, d_call, env_c, m, p1, p2, imp);
+    match r as λ n =>
+        conv_check_spec_10<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_10<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => wk_c(10),
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_10<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_10<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => wk_c(11),
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_10<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_10<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => wk_c(12),
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_10<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_10<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => wk_c(13),
+                    Succ(r4) => match r4 as λ n =>
+                        conv_check_spec_10<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p1) →
+                        conv_check_spec_10<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p2) {
+                        Zero => wk_c(14),
+                        Succ(r5) => conv_check_spec_weaken_15(site, stack, L, r5, d_call, env_c, m, p1, p2, imp),
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem conv_check_spec_weaken_5<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack),
+    r, d_call: Nat, env_c: Env(), m: M, p1, p2: Env() → M → Type,
+    imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
+    conv_check_spec_5<M>(site, stack, L, r, d_call, env_c, m, p1) →
+    conv_check_spec_5<M>(site, stack, L, r, d_call, env_c, m, p2) {
+    match r as λ n =>
+        conv_check_spec_5<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec_5<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => λ f => f,
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec_5<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec_5<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => λ f => f,
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec_5<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec_5<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => λ f => f,
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec_5<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec_5<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => λ f => f,
+                    Succ(r4) => match r4 as λ n =>
+                        conv_check_spec_5<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p1) →
+                        conv_check_spec_5<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p2) {
+                        Zero => λ f => f,
+                        Succ(r5) => conv_check_spec_weaken_10(site, stack, L, r5, d_call, env_c, m, p1, p2, imp),
+                    },
+                },
+            },
+        },
+    }
 }
 
 theorem conv_check_spec_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
@@ -1432,55 +1744,32 @@ theorem conv_check_spec_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, sit
     imp: (e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)):
     conv_check_spec<M>(site, stack, L, target, d_call, env_c, m, p1) →
     conv_check_spec<M>(site, stack, L, target, d_call, env_c, m, p2) {
-    let wk_core = λ (k: Nat) (ex: ConvSpecCoreLifted<M>(site, stack, L, k, d_call, env_c, m, p1)) => {
-        have r: ConvSpecCoreLifted<M>(site, stack, L, k, d_call, env_c, m, p2) =
-            Exists(ex.witness, Exists(ex.proof.witness, Exists(ex.proof.proof.witness,
-                core_callee_spec_weaken(site, stack, L.core, ex.witness, ex.proof.witness, ex.proof.proof.witness,
-                    k, d_call, env_c, m, p1, p2, imp, ex.proof.proof.proof))));
-        r
-    };
-    k0_peel40(target, λ t =>
-        conv_check_spec<M>(site, stack, L, t, d_call, env_c, m, p1) →
-        conv_check_spec<M>(site, stack, L, t, d_call, env_c, m, p2),
-        λ f => f, λ f => f, λ f => f, λ f => f, λ f => f,
-        λ f => f, λ f => f, λ f => f, λ f => f, λ f => f,
-        wk_core(10), wk_core(11), wk_core(12), wk_core(13), wk_core(14),
-        wk_core(15), wk_core(16), wk_core(17), wk_core(18), wk_core(19), wk_core(20),
-        λ sp => ConvSpecSameLeaf(sp.d_ok, sp.s0_eq, sp.env, sp.lctx, sp.sn, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
-            sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
-            λ er mr hab hp heq => imp(er, mr, sp.k(er, mr, hab, hp, heq))),
-        λ sp => ConvSpecDeltaHead(sp.d_ok, sp.s0_eq, sp.env, sp.lctx, sp.sn, sp.st, sp.e_id, sp.e_lt, sp.s1_eq,
-            λ er mr hab hp hdh => imp(er, mr, sp.k(er, mr, hab, hp, hdh))),
-        λ sp => ConvSpecUnfoldOnce(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.hdh, sp.s1_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecReduceEq(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.eta_mode, sp.e_a, sp.e_b,
-            sp.a_lt, sp.b_lt, sp.eta_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq, sp.s3_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ f => f,
-        λ sp => ConvSpecEqTy(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
-            sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecEqTm(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.ty_id, sp.e_a, sp.e_b, sp.e_ty,
-            sp.a_lt, sp.b_lt, sp.ty_lt, sp.dec_a, sp.dec_b, sp.dec_ty, sp.s1_eq, sp.s2_eq, sp.s3_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecEqNeut(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.e_a, sp.e_b,
-            sp.a_lt, sp.b_lt, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecEqNeutHi(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.a_id, sp.b_id, sp.tag, sp.nd_a, sp.nd_b, sp.e_a, sp.e_b,
-            sp.a_lt, sp.b_lt, sp.nth_a, sp.nth_b, sp.tag_a, sp.tag_b, sp.dec_a, sp.dec_b, sp.s1_eq, sp.s2_eq, sp.s3_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecInferSort(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.s1_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecCheck(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.exp_id, sp.e, sp.e_exp,
-            sp.e_lt, sp.exp_lt, sp.dec_e, sp.dec_exp, sp.s1_eq, sp.s2_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecInfer(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.e, sp.e_lt, sp.dec_e, sp.s1_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ sp => ConvSpecInferHi(sp.env, sp.lctx, sp.sn, sp.d_ok, sp.s0_eq, sp.st, sp.e_id, sp.tag, sp.nd, sp.e,
-            sp.e_lt, sp.nth_e, sp.tag_eq, sp.tag_ge, sp.tag_lt, sp.dec_e, sp.s1_eq, sp.s2_eq,
-            λ er mr out hab hres => imp(er, mr, sp.k(er, mr, out, hab, hres))),
-        λ f => f, λ f => f, λ f => f, λ f => f, λ f => f, λ f => f,
-        λ _ f => f)
+    match target as λ n =>
+        conv_check_spec<M>(site, stack, L, n, d_call, env_c, m, p1) →
+        conv_check_spec<M>(site, stack, L, n, d_call, env_c, m, p2) {
+        Zero => λ f => f,
+        Succ(r1) => match r1 as λ n =>
+            conv_check_spec<M>(site, stack, L, Succ(n), d_call, env_c, m, p1) →
+            conv_check_spec<M>(site, stack, L, Succ(n), d_call, env_c, m, p2) {
+            Zero => λ f => f,
+            Succ(r2) => match r2 as λ n =>
+                conv_check_spec<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p1) →
+                conv_check_spec<M>(site, stack, L, Succ(Succ(n)), d_call, env_c, m, p2) {
+                Zero => λ f => f,
+                Succ(r3) => match r3 as λ n =>
+                    conv_check_spec<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p1) →
+                    conv_check_spec<M>(site, stack, L, Succ(Succ(Succ(n))), d_call, env_c, m, p2) {
+                    Zero => λ f => f,
+                    Succ(r4) => match r4 as λ n =>
+                        conv_check_spec<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p1) →
+                        conv_check_spec<M>(site, stack, L, Succ(Succ(Succ(Succ(n)))), d_call, env_c, m, p2) {
+                        Zero => λ f => f,
+                        Succ(r5) => conv_check_spec_weaken_5(site, stack, L, r5, d_call, env_c, m, p1, p2, imp),
+                    },
+                },
+            },
+        },
+    }
 }
 
 // Depth-bounded spec for strong induction on `d_max: Nat` (mirrors `core_spec_le`).
@@ -3223,6 +3512,7 @@ theorem cc_eq_neut_hi<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
     a_lt: a_id < sn.nodes.len(), b_lt: b_id < sn.nodes.len(),
     nth_a: sn.nodes.nth(a_id) = Some(nd_a), nth_b: sn.nodes.nth(b_id) = Some(nd_b),
     tag_a: nd_a.tag = tag, tag_b: nd_b.tag = tag,
+    tag_hi: ((tag = 31) ∨ (tag = 33)) ∨ (((tag = 34) ∨ (tag = 38)) ∨ (tag = 39)),
     dec_a: K0ArenaDec(sn.nodes, a_id, e_a), dec_b: K0ArenaDec(sn.nodes, b_id, e_b),
     he_a: HExprEval(site.data, locals, henv, m, a_ex, 1, BitVec::ofNat(a_id)),
     he_b: HExprEval(site.data, locals, henv, m, b_ex, 2, BitVec::ofNat(b_id)),
@@ -3241,7 +3531,7 @@ theorem cc_eq_neut_hi<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
                 env := env, lctx := lctx, sn := sn, d_ok := d_ge, s0_eq := e0,
                 st := conv_state_of_stack(L, st, hp_p), a_id := a_id, b_id := b_id, tag := tag,
                 nd_a := nd_a, nd_b := nd_b, e_a := e_a, e_b := e_b, a_lt := a_lt, b_lt := b_lt,
-                nth_a := nth_a, nth_b := nth_b, tag_a := tag_a, tag_b := tag_b, dec_a := dec_a, dec_b := dec_b,
+                nth_a := nth_a, nth_b := nth_b, tag_a := tag_a, tag_b := tag_b, tag_hi := tag_hi, dec_a := dec_a, dec_b := dec_b,
                 s1_eq := e1, s2_eq := e2, s3_eq := e3,
                 k := λ er mr out_c sab hres =>
                     ⟨sab, λ mo hp_o => hpost(mo, conv_out_wrap_stack(L, hp_p, out_c, hp_o), er(S0), hres)⟩),
