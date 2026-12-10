@@ -1,0 +1,281 @@
+// Focused regression tests for small-leaf inlining in `lib/lang/ownership/owned.hthr`:
+// - Flat-array read/write helpers (`il_rd`, `il_wr` — same shape as `cc_rd`/`cc_wr`/`cs_rd`/`cs_wr`)
+// - Mutating leaf returning a word (`il_xchg`)
+// - Tail-branching scalar leaves (`il_is_neg`, `il_abs`, `il_sm_add_mag` — nested `if/else if/else`)
+// - Straight-line arithmetic leaf (`il_hash3`, 0 joins, <= 20 nodes)
+// - Packed-record list leaf (`il_pair_sum` — local `Atom::Var(callee_na + j)` + shifted type table)
+// - Two-buffer leaf (`il_copy_elem`): inlined when distinct, refused with aliasing diagnostic when aliased
+// - Non-eligible callees (looping / large) remain out-of-line calls
+// - End-to-end `::checked`, `::placed`, `bytes_level::run`, and `generate prove_spec_total`
+// Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+import bytes_memory;
+import bytes_level;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// Harness helpers
+
+fn count_calls(b: body::Body) → Nat {
+    match b {
+        Ret(_) => 0,
+        Yield(_) => 0,
+        Jump(_) => 0,
+        Do(s, rest) => (match s { Call(_, _, _) => 1, _ => 0 }) + count_calls(rest),
+        Join(_, y, n, rest) => count_calls(y) + count_calls(n) + count_calls(rest),
+    }
+}
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+    args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer>
+{
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>,
+    blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>>
+{
+    runs(ds, fs, λ _ => False, 128, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn wanswers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>,
+    blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>>
+{
+    runs(ds, fs, λ _ => True, 128, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn wrote(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>,
+    blocks: List<List<u8>>) → Option<List<List<u8>>>
+{
+    runs(ds, fs, λ _ => True, 128, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.heap.blocks)
+}
+
+// ---------------------------------------------------------------------------
+// 1. Flat-array read / write helpers (mirroring `cc_rd`/`cc_wr`/`cs_rd`/`cs_wr`)
+
+owned fn il_rd(buf: List<u64>, idx: u64) → u64 {
+    buf.nth(idx.toNat()).unwrap_or(0)
+}
+
+owned fn il_wr(buf: &mut List<u64>, idx, v: u64) {
+    buf[idx.toNat()] := v;
+}
+
+// Straight-line caller: multiple reads & consecutive writes + conditional write.
+owned fn il_swap_and_bump(buf: &mut List<u64>, pos: u64, cond: u64) → u64 {
+    let a = il_rd(buf, pos);
+    let b = il_rd(buf, pos + 1);
+    il_wr(&mut buf, pos, b);
+    il_wr(&mut buf, pos + 1, a);
+    if cond = 1 {
+        il_wr(&mut buf, pos + 2, a + b);
+    }
+    il_rd(buf, pos) + il_rd(buf, pos + 2)
+}
+
+theorem il_swap_and_bump_src(): il_swap_and_bump([10, 20, 0], 0, 1) = Mutated([20, 10, 30], 50) { refl }
+theorem il_swap_and_bump_no_calls(): count_calls(il_swap_and_bump::ir.body) = 0 { refl }
+theorem il_swap_and_bump_checked(): owned::check_ok(il_swap_and_bump::schema, il_swap_and_bump::ir) = True { il_swap_and_bump::checked }
+theorem il_swap_and_bump_placed(): owned::place_ok(il_swap_and_bump::schema, il_swap_and_bump::ir) = True { il_swap_and_bump::placed }
+theorem il_swap_and_bump_runs():
+    wanswers(il_swap_and_bump::schema, [il_swap_and_bump::ir], [block(0), word(3), word(0), word(1)],
+        [le64(10) ++ le64(20) ++ le64(0)]) = Some([word(50)]) { refl }
+theorem il_swap_and_bump_wrote():
+    wrote(il_swap_and_bump::schema, [il_swap_and_bump::ir], [block(0), word(3), word(0), word(1)],
+        [le64(10) ++ le64(20) ++ le64(0)]) = Some([le64(20) ++ le64(10) ++ le64(30)]) { refl }
+
+// Loop caller calling `il_rd` and `il_wr` inside a `for` loop — only 2 routines
+// (`il_accum_loop` + its lifted loop, ZERO `il_rd`/`il_wr` routines) and passes `prove_spec_total`.
+owned fn il_accum_loop(buf: &mut List<u64>, n: u64) → u64 {
+    let mut sum: u64 = 0;
+    for i in 0..n {
+        let v = il_rd(buf, i);
+        il_wr(&mut buf, i, v + 1);
+        sum := sum + il_rd(buf, i);
+    }
+    sum
+}
+
+theorem il_accum_loop_src(): il_accum_loop([1, 2, 3], 3) = Mutated([2, 3, 4], 9) { refl }
+theorem il_accum_loop_prog_len(): il_accum_loop::program.len() = 2 { refl }
+theorem il_accum_loop_loop_no_calls():
+    (il_accum_loop::program.nth(1)).map(λ (f: body::Func) => count_calls(f.body)) = Some(0) { refl }
+theorem il_accum_loop_checked():
+    owned::check_prog_ok(il_accum_loop::schema, il_accum_loop::program, [True, True]) = True { il_accum_loop::checked }
+theorem il_accum_loop_placed():
+    owned::place_prog_ok(il_accum_loop::schema, il_accum_loop::program) = True { il_accum_loop::placed }
+theorem il_accum_loop_runs():
+    wanswers(il_accum_loop::schema, il_accum_loop::program, [block(0), word(3), word(3)],
+        [le64(1) ++ le64(2) ++ le64(3)]) = Some([word(9)]) { refl }
+theorem il_accum_loop_wrote():
+    wrote(il_accum_loop::schema, il_accum_loop::program, [block(0), word(3), word(3)],
+        [le64(1) ++ le64(2) ++ le64(3)]) = Some([le64(2) ++ le64(3) ++ le64(4)]) { refl }
+generate prove_spec_total("il_accum_loop", il_accum_loop::program);
+
+// ---------------------------------------------------------------------------
+// 2. Mutating leaf that ALSO returns a word (`nr = 1, nw = 1`)
+
+owned fn il_xchg(buf: &mut List<u64>, idx, val: u64) → u64 {
+    let old = il_rd(buf, idx);
+    il_wr(&mut buf, idx, val);
+    old
+}
+
+owned fn il_xchg_caller(buf: &mut List<u64>, i: u64) → u64 {
+    let prev = il_xchg(&mut buf, i, 99);
+    prev + il_rd(buf, i)
+}
+
+theorem il_xchg_caller_src(): il_xchg_caller([7, 8], 1) = Mutated([7, 99], 107) { refl }
+theorem il_xchg_caller_no_calls(): count_calls(il_xchg_caller::ir.body) = 0 { refl }
+theorem il_xchg_caller_checked(): owned::check_ok(il_xchg_caller::schema, il_xchg_caller::ir) = True { il_xchg_caller::checked }
+theorem il_xchg_caller_placed(): owned::place_ok(il_xchg_caller::schema, il_xchg_caller::ir) = True { il_xchg_caller::placed }
+theorem il_xchg_caller_runs():
+    wanswers(il_xchg_caller::schema, [il_xchg_caller::ir], [block(0), word(2), word(1)],
+        [le64(7) ++ le64(8)]) = Some([word(107)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Tail-branching scalar leaves (nested `if/else if/else`, `ret_to_yield`)
+//    and straight-line arithmetic leaf (0 joins, 16 nodes)
+
+owned fn il_is_neg(x: u64) → u64 {
+    if x < 0x8000000000000000 { 0 } else { 1 }
+}
+
+owned fn il_abs(x: u64) → u64 {
+    if x < 0x8000000000000000 { x } else { 0 - x }
+}
+
+owned fn il_sm_add_mag(an, am, bn, bm: u64) → u64 {
+    if an = bn { am + bm } else if am < bm { bm - am } else { am - bm }
+}
+
+owned fn il_hash3(rl, rr, mask: u64) → u64 {
+    let h1 = (rl + 1) * 0x9E3779B97F4A7C15;
+    let h2 = (rr + 1) * 0xBF58476D1CE4E5B9;
+    let h = h1.bxor(h2 >> 17).bxor(h2 << 13);
+    h.bxor(h >> 31) & mask
+}
+
+owned fn il_scalar_combo(a, b, mask: u64) → u64 {
+    let an = il_is_neg(a);
+    let am = il_abs(a);
+    let bn = il_is_neg(b);
+    let bm = il_abs(b);
+    let mag = il_sm_add_mag(an, am, bn, bm);
+    mag + il_hash3(an, bn, mask)
+}
+
+theorem il_scalar_combo_no_calls(): count_calls(il_scalar_combo::ir.body) = 0 { refl }
+theorem il_scalar_combo_checked(): owned::check_ok(il_scalar_combo::schema, il_scalar_combo::ir) = True { il_scalar_combo::checked }
+theorem il_scalar_combo_placed(): owned::place_ok(il_scalar_combo::schema, il_scalar_combo::ir) = True { il_scalar_combo::placed }
+theorem il_scalar_combo_runs():
+    answers(il_scalar_combo::schema, [il_scalar_combo::ir], [word(5), word(3), word(0)], Nil) = Some([word(8)]) { refl }
+
+// Loop calling tail-branching leaves + `il_rd`: passes `prove_spec_total`.
+owned fn il_abs_sum_loop(buf: List<u64>, n: u64) → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..n {
+        let v = il_rd(buf, i);
+        let m = il_sm_add_mag(il_is_neg(v), il_abs(v), 0, 1);
+        acc := acc + m;
+    }
+    acc
+}
+
+theorem il_abs_sum_loop_prog_len(): il_abs_sum_loop::program.len() = 2 { refl }
+theorem il_abs_sum_loop_checked():
+    owned::check_prog_ok(il_abs_sum_loop::schema, il_abs_sum_loop::program, [True, True]) = True { il_abs_sum_loop::checked }
+theorem il_abs_sum_loop_placed():
+    owned::place_prog_ok(il_abs_sum_loop::schema, il_abs_sum_loop::program) = True { il_abs_sum_loop::placed }
+generate prove_spec_total("il_abs_sum_loop", il_abs_sum_loop::program);
+
+// ---------------------------------------------------------------------------
+// 4. Shifted type table + packed-record list leaf (`Atom::Var(callee_na + j)`)
+
+record IlPair64 { a: u64, b: u64 }
+
+owned fn il_pair_a(ps: List<IlPair64>, i: u64) → u64 {
+    if h: i < ps.len_u64() { ps[i].a } else { 0 }
+}
+
+// `List<u8>` is `SNamed(0)`, shifting `List<u64>` and `IlPair64`/`List<IlPair64>`.
+owned fn il_mixed_tbl(bs: List<u8>, xs: List<u64>, ps: List<IlPair64>, i: u64) → u64 {
+    let b0: u64 = if h: 0 < bs.len_u64() { bs[0].as_u64() } else { 0 };
+    b0 + il_rd(xs, i) + il_pair_a(ps, i)
+}
+
+theorem il_mixed_tbl_no_calls(): count_calls(il_mixed_tbl::ir.body) = 0 { refl }
+theorem il_mixed_tbl_checked(): owned::check_ok(il_mixed_tbl::schema, il_mixed_tbl::ir) = True { il_mixed_tbl::checked }
+theorem il_mixed_tbl_placed(): owned::place_ok(il_mixed_tbl::schema, il_mixed_tbl::ir) = True { il_mixed_tbl::placed }
+
+// ---------------------------------------------------------------------------
+// 5. Two-buffer leaf: inlined when distinct, refused when aliased
+
+owned fn il_copy_elem(dst: &mut List<u64>, src: List<u64>, i: u64) {
+    dst[i.toNat()] := src.nth(i.toNat()).unwrap_or(0);
+}
+
+owned fn il_copy_distinct(a: &mut List<u64>, b: List<u64>, i: u64) {
+    il_copy_elem(&mut a, b, i);
+}
+
+theorem il_copy_distinct_no_calls(): count_calls(il_copy_distinct::ir.body) = 0 { refl }
+theorem il_copy_distinct_checked(): owned::check_ok(il_copy_distinct::schema, il_copy_distinct::ir) = True { il_copy_distinct::checked }
+theorem il_copy_distinct_placed(): owned::place_ok(il_copy_distinct::schema, il_copy_distinct::ir) = True { il_copy_distinct::placed }
+
+// Aliasing check preserved: passing the same buffer for `&mut` and read refuses with call diagnostic.
+// expect-error: `owned fn il_copy_aliased` refused: ownership / aliasing check failed: calling `il_copy_elem`: `a` is passed twice, and one of them is lent `&mut`
+owned fn il_copy_aliased(a: &mut List<u64>, i: u64) {
+    il_copy_elem(&mut a, a, i);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Non-eligible callees (looping) stay out-of-line calls
+
+owned fn il_loop_callee(buf: List<u64>, n: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in 0..n {
+        s := s + il_rd(buf, i);
+    }
+    s
+}
+
+owned fn il_calls_loop(buf: List<u64>, n: u64) → u64 {
+    il_loop_callee(buf, n) + il_rd(buf, 0)
+}
+
+// `il_calls_loop` + `il_loop_callee` + `il_loop_callee#run` = 3 (no `il_rd`).
+theorem il_calls_loop_prog_len(): il_calls_loop::program.len() = 3 { refl }
+theorem il_calls_loop_has_one_call():
+    (il_calls_loop::program.nth(0)).map(λ (f: body::Func) => count_calls(f.body)) = Some(1) { refl }
+theorem il_calls_loop_checked():
+    owned::check_prog_ok(il_calls_loop::schema, il_calls_loop::program, [True, True, True]) = True { il_calls_loop::checked }
+theorem il_calls_loop_placed():
+    owned::place_prog_ok(il_calls_loop::schema, il_calls_loop::program) = True { il_calls_loop::placed }

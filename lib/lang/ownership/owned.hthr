@@ -2165,6 +2165,533 @@ fn find_unit_in(cache: OwnedCache, us: List<Unit>, name: String, k: Nat) → Opt
     find_unit_go(us, name, bn, uniq, k)
 }
 
+// Body size and cached type-table remapping helpers (shared by small-leaf
+// inlining at `call_whole` and cross-declaration callee splicing).
+fn body_len(b: Body) → Nat {
+    match b { Ret(_) => 1, Yield(_) => 1, Jump(_) => 1, Do(_, more) => 1 + body_len(more), Join(_, y, n, r) => 1 + body_len(y) + body_len(n) + body_len(r) }
+}
+
+record ParsedNat { val: Nat, rest: List<Char> }
+
+fn is_digit_code(code: Nat) → Bool { Nat::leb(48, code) && code.leb(57) }
+
+fn parse_digits(cs: List<Char>, acc: Nat) → ParsedNat {
+    match cs {
+        Nil => ParsedNat(acc, Nil),
+        Cons(c, rest) => match is_digit_code(c.code) {
+            True => parse_digits(rest, 10 * acc + c.code.sub(48)),
+            False => ParsedNat(acc, cs),
+        },
+    }
+}
+
+fn remap_key_inside(fuel: Nat, tmap: List<Nat>, cs: List<Char>) → String {
+    match fuel {
+        Zero => String(cs),
+        Succ(f) => match cs {
+            Nil => "",
+            Cons(c, rest) => match c.code.same(78) {
+                True => match rest {
+                    Cons(d, _) => match is_digit_code(d.code) {
+                        True => {
+                            let pn = parse_digits(rest, 0);
+                            "N" ++ nat_key(tmap.nth(pn.val).unwrap_or(pn.val)) ++ remap_key_inside(f, tmap, pn.rest)
+                        },
+                        False => String([c]) ++ remap_key_inside(f, tmap, rest),
+                    },
+                    Nil => String([c]),
+                },
+                False => String([c]) ++ remap_key_inside(f, tmap, rest),
+            },
+        },
+    }
+}
+
+fn remap_key_scan(tmap: List<Nat>, cs: List<Char>) → String {
+    match cs {
+        Nil => "",
+        Cons(c, rest) => match c.code.same(60) {
+            True => String([c]) ++ remap_key_inside(rest.len() + 1, tmap, rest),
+            False => String([c]) ++ remap_key_scan(tmap, rest),
+        },
+    }
+}
+
+fn remap_shape_by(tmap: List<Nat>, sh: Shape) → Shape {
+    match sh {
+        SWord(w) => SWord(w),
+        SNamed(k) => SNamed(tmap.nth(k).unwrap_or(k)),
+    }
+}
+
+fn remap_desc_by(tmap: List<Nat>, d: TypeDesc) → TypeDesc {
+    match d {
+        DList(el) => DList(remap_shape_by(tmap, el)),
+        DRecord(sh, fs) => DRecord(sh, fs.map(λ (s: Shape) => remap_shape_by(tmap, s))),
+        DOpaque(sh) => DOpaque(sh),
+    }
+}
+
+fn remap_type_key(tmap: List<Nat>, raw_key: String, desc: TypeDesc, packed: Option<Shape>) → String {
+    match desc {
+        DList(el) => {
+            let orig_el = packed.unwrap_or(el);
+            "List(" ++ shape_key(remap_shape_by(tmap, orig_el)) ++ ")"
+        },
+        _ => match count_code(raw_key.chars, 60).same(0) {
+            True => raw_key,
+            False => remap_key_scan(tmap, raw_key.chars),
+        },
+    }
+}
+
+record MergedTbl { tbl: List<TypeEntry>, map: List<Nat> }
+
+fn merge_cached_tbl_go(cur_tbl: List<TypeEntry>, tmap: List<Nat>, ctbl: List<CachedType>) → MergedTbl {
+    match ctbl {
+        Nil => MergedTbl(cur_tbl, tmap),
+        Cons(ct, rest) => {
+            let rkey = remap_type_key(tmap, codes_to_str(ct.key), ct.desc, ct.packed);
+            let rdesc = remap_desc_by(tmap, ct.desc);
+            let rpacked = ct.packed.map(λ (s: Shape) => remap_shape_by(tmap, s));
+            let entry = TypeEntry(rkey, rdesc, ct.field_names.map(λ (ns: List<Nat>) => codes_to_str(ns)), codes_to_str(ct.ctor_name), rpacked);
+            let it = intern_entry(cur_tbl, entry);
+            let new_idx = match it.shape { SNamed(k) => k, SWord(_) => 0 };
+            merge_cached_tbl_go(it.tbl, tmap ++ [new_idx], rest)
+        },
+    }
+}
+
+fn merge_cached_tbl(caller_tbl: List<TypeEntry>, ctbl: List<CachedType>) → MergedTbl {
+    merge_cached_tbl_go(caller_tbl, Nil, ctbl)
+}
+
+fn is_id_map(xs: List<Nat>, i: Nat) → Bool {
+    match xs {
+        Nil => True,
+        Cons(x, rest) => match x.same(i) { True => is_id_map(rest, i + 1), False => False },
+    }
+}
+
+fn remap_sig(rshape: Shape → Shape, s: Sig) → Sig {
+    Sig(s.params.map(λ (p: body::Param) => body::Param(rshape(p.code), p.mode)),
+        s.results.map(λ (r: Result) => Result(rshape(r.code), r.origin)))
+}
+
+// ---------------------------------------------------------------------------
+// Small-leaf inlining at `Body` IR level
+//
+// Inlines tiny, non-recursive pure leaf `owned fn`s (e.g. `cc_rd`, `cc_wr`,
+// `cs_rd`, `cs_wr`, scalar bit/sign helpers) directly into the caller's `REnv`
+// during `call_whole`. Eliminates the call boundary and `Back`/`Death`
+// write-back boilerplate, removes the leaf from `::program`, and exposes
+// repeated bounds checks and address calculations to `bytes_level_replay`.
+
+fn stmt_inlinable(st: Stmt) → Bool {
+    match st {
+        Op(_, _, _) => True,
+        Lit(_, _) => True,
+        Read(_) => True,
+        Write(_, _) => True,
+        Len(_, _) => True,
+        Cast(_, _) => True,
+        _ => False,
+    }
+}
+
+fn arm_inlinable(b: Body) → Bool {
+    match b {
+        Ret(_) => False,
+        Jump(_) => False,
+        Yield(_) => True,
+        Do(st, rest) => stmt_inlinable(st) && arm_inlinable(rest),
+        Join(_, y, n, rest) => arm_inlinable(y) && arm_inlinable(n) && arm_inlinable(rest),
+    }
+}
+
+fn tail_inlinable(b: Body) → Bool {
+    match b {
+        Ret(_) => True,
+        Jump(_) => False,
+        Yield(_) => False,
+        Do(st, rest) => stmt_inlinable(st) && tail_inlinable(rest),
+        Join(_, y, n, rest) => match y.exits() {
+            False => match n.exits() {
+                False => arm_inlinable(y) && arm_inlinable(n) && tail_inlinable(rest),
+                True => False,
+            },
+            True => match n.exits() {
+                True => tail_inlinable(y) && tail_inlinable(n),
+                False => False,
+            },
+        },
+    }
+}
+
+fn body_has_join(b: Body) → Bool {
+    match b {
+        Ret(_) => False,
+        Yield(_) => False,
+        Jump(_) => False,
+        Do(_, rest) => body_has_join(rest),
+        Join(_, _, _, _) => True,
+    }
+}
+
+fn inline_size_ok(b: Body) → Bool {
+    let n = body_len(b);
+    match body_has_join(b) {
+        False => n.leb(20),
+        True => n.leb(14),
+    }
+}
+
+fn param_inlinable(p: body::Param) → Bool {
+    match p.mode {
+        ByTake => is_word_shape(p.code),
+        ByRead => !is_word_shape(p.code),
+        ByWrite => !is_word_shape(p.code),
+    }
+}
+
+fn results_inlinable(rs: List<Result>) → Bool {
+    match rs {
+        Nil => True,
+        Cons(r, Nil) => is_word_shape(r.code) && (match r.origin { OFresh => True, _ => False }),
+        _ => False,
+    }
+}
+
+fn inline_var_same(a, b: Var) → Bool {
+    match a {
+        Arg(i) => match b { Arg(j) => i.same(j), Loc(_) => False },
+        Loc(i) => match b { Loc(j) => i.same(j), Arg(_) => False },
+    }
+}
+
+fn non_word_args(ps: List<body::Param>, xs: List<Var>) → List<Var> {
+    match ps {
+        Nil => Nil,
+        Cons(p, prest) => match xs {
+            Nil => Nil,
+            Cons(x, xrest) => match p.mode {
+                ByTake => non_word_args(prest, xrest),
+                ByRead => Cons(x, non_word_args(prest, xrest)),
+                ByWrite => Cons(x, non_word_args(prest, xrest)),
+            },
+        },
+    }
+}
+
+fn vars_all_distinct(xs: List<Var>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(x, rest) => !rest.any_bit(λ y => inline_var_same(x, y)) && vars_all_distinct(rest),
+    }
+}
+
+fn params_match_vars(e: REnv, ps: List<body::Param>, xs: List<Var>) → Bool {
+    match ps {
+        Nil => match xs { Nil => True, Cons(_, _) => False },
+        Cons(p, prest) => match xs {
+            Nil => False,
+            Cons(x, xrest) => e.var_shape(x).same(p.code) && params_match_vars(e, prest, xrest),
+        },
+    }
+}
+
+fn inline_var(arg_vars: List<Var>, d: Nat, v: Var) → Var {
+    match v {
+        Arg(i) => arg_vars.nth(i).unwrap_or(Arg(0)).shift(d),
+        Loc(j) => Loc(j),
+    }
+}
+
+fn inline_atom(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, a: Atom) → Atom {
+    match a {
+        Lit(n) => Atom::Lit(n),
+        Var(w) => match (w + 1).leb(callee_na) {
+            True => var_atom(caller_na, arg_vars.nth(w).unwrap_or(Arg(0)).shift(d)),
+            False => Atom::Var(caller_na + (w - callee_na)),
+        },
+    }
+}
+
+fn inline_step(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, s: Step) → Step {
+    match s {
+        SField(i) => SField(i),
+        SElem(a) => SElem(inline_atom(caller_na, callee_na, arg_vars, d, a)),
+        SWindow(lo, n) => SWindow(inline_atom(caller_na, callee_na, arg_vars, d, lo), inline_atom(caller_na, callee_na, arg_vars, d, n)),
+        SKey(a, b) => SKey(inline_atom(caller_na, callee_na, arg_vars, d, a), inline_atom(caller_na, callee_na, arg_vars, d, b)),
+        SVariant(i) => SVariant(i),
+    }
+}
+
+fn inline_place(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, p: Place) → Place {
+    Place(inline_var(arg_vars, d, p.root), p.steps.map(λ s => inline_step(caller_na, callee_na, arg_vars, d, s)))
+}
+
+fn inline_test(arg_vars: List<Var>, d: Nat, t: Test) → Test {
+    match t {
+        TLt(a, b) => TLt(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+        TLe(a, b) => TLe(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+        TEq(a, b) => TEq(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+    }
+}
+
+fn inline_stmt(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, st: Stmt) → Stmt {
+    match st {
+        Op(op, a, b) => Stmt::Op(op, inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+        Lit(w, n) => Stmt::Lit(w, n),
+        Read(p) => Stmt::Read(inline_place(caller_na, callee_na, arg_vars, d, p)),
+        Write(p, v) => Stmt::Write(inline_place(caller_na, callee_na, arg_vars, d, p), inline_var(arg_vars, d, v)),
+        Len(p, w) => Stmt::Len(inline_place(caller_na, callee_na, arg_vars, d, p), w),
+        Cast(v, w) => Stmt::Cast(inline_var(arg_vars, d, v), w),
+        _ => st,
+    }
+}
+
+fn steps_shape_in(tbl: List<TypeEntry>, sh: Shape, steps: List<Step>) → Shape {
+    match steps {
+        Nil => sh,
+        Cons(st, rest) => match st {
+            SField(i) => match record_fields_of(tbl, sh).and_then(λ re => field_shape_of(re, i)) {
+                Some(fsh) => steps_shape_in(tbl, fsh, rest),
+                None => nat_s(),
+            },
+            SElem(_) => match sh {
+                SNamed(k) => match tbl.nth(k) {
+                    Some(e) => match e.desc {
+                        DList(el) => steps_shape_in(tbl, el, rest),
+                        _ => nat_s(),
+                    },
+                    None => nat_s(),
+                },
+                SWord(_) => nat_s(),
+            },
+            SWindow(_, _) => steps_shape_in(tbl, sh, rest),
+            SKey(_, _) => nat_s(),
+            SVariant(_) => nat_s(),
+        },
+    }
+}
+
+fn inline_stmt_shape(tbl: List<TypeEntry>, caller_args: List<BLocal>, locs: List<Shape>, st: Stmt) → Option<Shape> {
+    let vshape = λ (v: Var) => match v {
+        Arg(i) => caller_args.nth(i).map(λ (b: BLocal) => b.shape).unwrap_or(nat_s()),
+        Loc(j) => locs.nth(j).unwrap_or(nat_s()),
+    };
+    match st {
+        Op(_, a, _) => Some(vshape(a)),
+        Lit(w, _) => Some(SWord(w)),
+        Read(p) => Some(steps_shape_in(tbl, vshape(p.root), p.steps)),
+        Write(_, _) => None,
+        Len(_, w) => Some(SWord(w)),
+        Cast(_, w) => Some(SWord(w)),
+        _ => None,
+    }
+}
+
+fn push_opt_shape(locs: List<Shape>, osh: Option<Shape>) → List<Shape> {
+    match osh { None => locs, Some(sh) => Cons(sh, locs) }
+}
+
+fn push_shapes_list(locs: List<Shape>, shs: List<Shape>) → List<Shape> {
+    match shs { Nil => locs, Cons(sh, rest) => push_shapes_list(Cons(sh, locs), rest) }
+}
+
+record InlinedArm { body: Body, yshs: List<Shape> }
+
+fn inline_arm(
+    tbl: List<TypeEntry>,
+    caller_args: List<BLocal>,
+    callee_na: Nat,
+    arg_vars: List<Var>,
+    locs: List<Shape>,
+    d: Nat,
+    b: Body,
+) → InlinedArm {
+    let caller_na = caller_args.len();
+    match b {
+        Yield(vs) => {
+            let vs1 = vs.map(λ v => inline_var(arg_vars, d, v));
+            let vshape = λ (v: Var) => match v {
+                Arg(i) => caller_args.nth(i).map(λ (bl: BLocal) => bl.shape).unwrap_or(nat_s()),
+                Loc(j) => locs.nth(j).unwrap_or(nat_s()),
+            };
+            InlinedArm(Yield(vs1), vs1.map(vshape))
+        },
+        Do(st, rest) => {
+            let st1 = inline_stmt(caller_na, callee_na, arg_vars, d, st);
+            let osh = inline_stmt_shape(tbl, caller_args, locs, st1);
+            let d1 = match osh { Some(_) => d + 1, None => d };
+            let r = inline_arm(tbl, caller_args, callee_na, arg_vars, push_opt_shape(locs, osh), d1, rest);
+            InlinedArm(Do(st1, r.body), r.yshs)
+        },
+        Join(t, y, n, rest) => {
+            let t1 = inline_test(arg_vars, d, t);
+            let iy = inline_arm(tbl, caller_args, callee_na, arg_vars, locs, d, y);
+            let in0 = inline_arm(tbl, caller_args, callee_na, arg_vars, locs, d, n);
+            let k = iy.yshs.len();
+            let ir = inline_arm(tbl, caller_args, callee_na, arg_vars, push_shapes_list(locs, iy.yshs), d + k, rest);
+            InlinedArm(Join(t1, iy.body, in0.body, ir.body), ir.yshs)
+        },
+        _ => InlinedArm(b, Nil),
+    }
+}
+
+fn inline_tail_to_yield(
+    tbl: List<TypeEntry>,
+    caller_args: List<BLocal>,
+    callee_na: Nat,
+    arg_vars: List<Var>,
+    locs: List<Shape>,
+    d: Nat,
+    n_ret: Nat,
+    b: Body,
+) → Body {
+    let caller_na = caller_args.len();
+    match b {
+        Ret(rs) => Yield(rs.map(λ v => inline_var(arg_vars, d, v))),
+        Do(st, rest) => {
+            let st1 = inline_stmt(caller_na, callee_na, arg_vars, d, st);
+            let osh = inline_stmt_shape(tbl, caller_args, locs, st1);
+            let d1 = match osh { Some(_) => d + 1, None => d };
+            Do(st1, inline_tail_to_yield(tbl, caller_args, callee_na, arg_vars, push_opt_shape(locs, osh), d1, n_ret, rest))
+        },
+        Join(t, y, n, rest) => {
+            let t1 = inline_test(arg_vars, d, t);
+            match y.exits() {
+                False => {
+                    let iy = inline_arm(tbl, caller_args, callee_na, arg_vars, locs, d, y);
+                    let in0 = inline_arm(tbl, caller_args, callee_na, arg_vars, locs, d, n);
+                    let k = iy.yshs.len();
+                    let r1 = inline_tail_to_yield(tbl, caller_args, callee_na, arg_vars, push_shapes_list(locs, iy.yshs), d + k, n_ret, rest);
+                    Join(t1, iy.body, in0.body, r1)
+                },
+                True => {
+                    let y1 = inline_tail_to_yield(tbl, caller_args, callee_na, arg_vars, locs, d, n_ret, y);
+                    let n1 = inline_tail_to_yield(tbl, caller_args, callee_na, arg_vars, locs, d, n_ret, n);
+                    let pass = nat_range(n_ret).map(λ k => Loc(n_ret - 1 - k));
+                    Join(t1, y1, n1, Yield(pass))
+                },
+            }
+        },
+        _ => b,
+    }
+}
+
+record InlinedSpine { env: REnv, ret_vars: List<Var> }
+
+fn inline_spine(
+    e: REnv,
+    callee_na: Nat,
+    arg_vars: List<Var>,
+    ret_codes: List<Shape>,
+    d: Nat,
+    b: Body,
+) → InlinedSpine {
+    let caller_na = e.args.len();
+    let locs = e.locs.map(λ (bl: BLocal) => bl.shape);
+    match b {
+        Ret(rs) => InlinedSpine(e, rs.map(λ v => inline_var(arg_vars, d, v))),
+        Do(st, rest) => {
+            let st1 = inline_stmt(caller_na, callee_na, arg_vars, d, st);
+            let osh = inline_stmt_shape(e.tbl, e.args, locs, st1);
+            match osh {
+                Some(sh) => inline_spine(e.emit(st1, sh), callee_na, arg_vars, ret_codes, d + 1, rest),
+                None => inline_spine(e.emit_void(st1), callee_na, arg_vars, ret_codes, d, rest),
+            }
+        },
+        Join(t, y, n, rest) => {
+            let t1 = inline_test(arg_vars, d, t);
+            match y.exits() {
+                False => {
+                    let iy = inline_arm(e.tbl, e.args, callee_na, arg_vars, locs, d, y);
+                    let in0 = inline_arm(e.tbl, e.args, callee_na, arg_vars, locs, d, n);
+                    let k = iy.yshs.len();
+                    let jn = Join(t1, iy.body, in0.body, Ret(Nil));
+                    let e1 = e.item(IJoin(jn)).push_shapes(iy.yshs);
+                    inline_spine(e1, callee_na, arg_vars, ret_codes, d + k, rest)
+                },
+                True => {
+                    let n_ret = ret_codes.len();
+                    let y1 = inline_tail_to_yield(e.tbl, e.args, callee_na, arg_vars, locs, d, n_ret, y);
+                    let n1 = inline_tail_to_yield(e.tbl, e.args, callee_na, arg_vars, locs, d, n_ret, n);
+                    let jn = Join(t1, y1, n1, Ret(Nil));
+                    let e1 = e.item(IJoin(jn)).push_shapes(ret_codes);
+                    let rvs = nat_range(n_ret).map(λ k => Loc(n_ret - 1 - k));
+                    InlinedSpine(e1, rvs)
+                },
+            }
+        },
+        _ => InlinedSpine(e, Nil),
+    }
+}
+
+fn try_inline_leaf(e: REnv, oe: OwnedEntry, arg_vars: List<Var>) → Option<Whole> {
+    // Cap inlining once the current function/loop path already has > 36 live
+    // locals so giant outer bodies stay within `bytes_level::Routine::valid`
+    // and `bytes_level_plan`'s single-`refl` budget; inner loops reset `e.locs`
+    // and get a full budget.
+    let basic_ok = e.locs.len().leb(36)
+        && match oe.slots { Nil => True, Cons(_, _) => False }
+        && match oe.parts { Nil => True, Cons(_, _) => False }
+        && match oe.stack { Nil => True, Cons(_, _) => False }
+        && oe.keep.all_bit(λ b => b)
+        && oe.f.sig.params.len().same(arg_vars.len())
+        && oe.f.sig.params.all_bit(param_inlinable)
+        && results_inlinable(oe.f.sig.results)
+        && inline_size_ok(oe.f.body)
+        && tail_inlinable(oe.f.body);
+    match basic_ok {
+        False => None,
+        True => {
+            let ws_idx = oe.f.sig.written();
+            let distinct_ok = match ws_idx {
+                Nil => True,
+                Cons(_, _) => vars_all_distinct(non_word_args(oe.f.sig.params, arg_vars)),
+            };
+            match distinct_ok {
+                False => None,
+                True => {
+                    let mt = merge_cached_tbl(e.tbl, oe.tbl);
+                    let id_t = is_id_map(mt.map, 0);
+                    let rshape = λ (sh: Shape) => match id_t { True => sh, False => remap_shape_by(mt.map, sh) };
+                    let sig1 = match id_t { True => oe.f.sig, False => remap_sig(rshape, oe.f.sig) };
+                    let e0 = e.with_tbl(mt.tbl);
+                    match params_match_vars(e0, sig1.params, arg_vars) {
+                        False => None,
+                        True => {
+                            let ret_codes = body::Sig::ret_codes(sig1);
+                            let nr = sig1.results.len();
+                            let nw = ws_idx.len();
+                            let sp = inline_spine(e0, sig1.params.len(), arg_vars, ret_codes, 0, oe.f.body);
+                            match sp.ret_vars.len().same(nr + nw) {
+                                False => None,
+                                True => {
+                                    let res_vars = sp.ret_vars.take(nr);
+                                    let w_vars = sp.ret_vars.drop(nr);
+                                    let wshs = ws_idx.map(λ pi => sig1.params.nth(pi).map(λ p => p.code).unwrap_or(nat_s()));
+                                    let answer: Option<ReflectedVal> = match sig1.results {
+                                        Cons(r, Nil) => res_vars.nth(0).map(λ v => rv_plain(sp.env, v, r.code)),
+                                        Nil => match w_vars {
+                                            Cons(w0, _) => Some(rv_plain(sp.env, w0, wshs.nth(0).unwrap_or(nat_s()))),
+                                            Nil => None,
+                                        },
+                                        _ => None,
+                                    };
+                                    answer.map(λ rv => Whole(rv, w_vars, wshs))
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
 // Whether `gn` is an `owned fn` (the prefix published its IR).
 fn is_owned_decl(gn: String) → Tac<Bool> {
     let c <- lookup(gn ++ "::ir");
@@ -2266,8 +2793,13 @@ fn call_whole(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: Glob
     match fast_ok {
         Some(oe) => {
             let ra <- reflect_expr_args(go, e, keep_args(oe.keep, args));
-            let ce <- callee_of(ra.env, callee_g, gn, Sig(Nil, Nil));
-            finish_call_whole(gn, None, ce, ra.vars)
+            match try_inline_leaf(ra.env, oe, ra.vars) {
+                Some(w) => pure(w),
+                None => {
+                    let ce <- callee_of(ra.env, callee_g, gn, Sig(Nil, Nil));
+                    finish_call_whole(gn, None, ce, ra.vars)
+                },
+            }
         },
         None => {
             let kind <- io_kind(callee_g, gn);
@@ -4176,10 +4708,6 @@ fn arg_leaf(b: Body) → Option<Body> {
         Do(_, more) => arg_leaf(more),
         Join(_, y, n, _) => match arg_leaf(y) { Some(l) => Some(l), None => arg_leaf(n) },
     }
-}
-
-fn body_len(b: Body) → Nat {
-    match b { Ret(_) => 1, Yield(_) => 1, Jump(_) => 1, Do(_, more) => 1 + body_len(more), Join(_, y, n, r) => 1 + body_len(y) + body_len(n) + body_len(r) }
 }
 
 // Origin of a local bound inside an exiting arm, relative to the pre-join
@@ -7288,113 +7816,6 @@ fn compact_owned_entry(name: String, reprs: List<WordReprEntry>, rd: Reflected) 
     let ctbl = rd.tbl.map(λ (e: TypeEntry) => CachedType(
         str_to_codes(e.key), e.desc, e.field_names.map(λ (s: String) => str_to_codes(s)), str_to_codes(e.ctor_name), e.packed));
     OwnedEntry(str_to_codes(base_name(name)), reprs.map(λ (r: WordReprEntry) => str_to_codes(r.repr)), ctbl, rd.keep, f_c, slots, rd.parts, rd.stack)
-}
-
-record ParsedNat { val: Nat, rest: List<Char> }
-
-fn is_digit_code(code: Nat) → Bool { Nat::leb(48, code) && code.leb(57) }
-
-fn parse_digits(cs: List<Char>, acc: Nat) → ParsedNat {
-    match cs {
-        Nil => ParsedNat(acc, Nil),
-        Cons(c, rest) => match is_digit_code(c.code) {
-            True => parse_digits(rest, 10 * acc + c.code.sub(48)),
-            False => ParsedNat(acc, cs),
-        },
-    }
-}
-
-fn remap_key_inside(fuel: Nat, tmap: List<Nat>, cs: List<Char>) → String {
-    match fuel {
-        Zero => String(cs),
-        Succ(f) => match cs {
-            Nil => "",
-            Cons(c, rest) => match c.code.same(78) {
-                True => match rest {
-                    Cons(d, _) => match is_digit_code(d.code) {
-                        True => {
-                            let pn = parse_digits(rest, 0);
-                            "N" ++ nat_key(tmap.nth(pn.val).unwrap_or(pn.val)) ++ remap_key_inside(f, tmap, pn.rest)
-                        },
-                        False => String([c]) ++ remap_key_inside(f, tmap, rest),
-                    },
-                    Nil => String([c]),
-                },
-                False => String([c]) ++ remap_key_inside(f, tmap, rest),
-            },
-        },
-    }
-}
-
-fn remap_key_scan(tmap: List<Nat>, cs: List<Char>) → String {
-    match cs {
-        Nil => "",
-        Cons(c, rest) => match c.code.same(60) {
-            True => String([c]) ++ remap_key_inside(rest.len() + 1, tmap, rest),
-            False => String([c]) ++ remap_key_scan(tmap, rest),
-        },
-    }
-}
-
-fn remap_shape_by(tmap: List<Nat>, sh: Shape) → Shape {
-    match sh {
-        SWord(w) => SWord(w),
-        SNamed(k) => SNamed(tmap.nth(k).unwrap_or(k)),
-    }
-}
-
-fn remap_desc_by(tmap: List<Nat>, d: TypeDesc) → TypeDesc {
-    match d {
-        DList(el) => DList(remap_shape_by(tmap, el)),
-        DRecord(sh, fs) => DRecord(sh, fs.map(λ (s: Shape) => remap_shape_by(tmap, s))),
-        DOpaque(sh) => DOpaque(sh),
-    }
-}
-
-fn remap_type_key(tmap: List<Nat>, raw_key: String, desc: TypeDesc, packed: Option<Shape>) → String {
-    match desc {
-        DList(el) => {
-            let orig_el = packed.unwrap_or(el);
-            "List(" ++ shape_key(remap_shape_by(tmap, orig_el)) ++ ")"
-        },
-        _ => match count_code(raw_key.chars, 60).same(0) {
-            True => raw_key,
-            False => remap_key_scan(tmap, raw_key.chars),
-        },
-    }
-}
-
-record MergedTbl { tbl: List<TypeEntry>, map: List<Nat> }
-
-fn merge_cached_tbl_go(cur_tbl: List<TypeEntry>, tmap: List<Nat>, ctbl: List<CachedType>) → MergedTbl {
-    match ctbl {
-        Nil => MergedTbl(cur_tbl, tmap),
-        Cons(ct, rest) => {
-            let rkey = remap_type_key(tmap, codes_to_str(ct.key), ct.desc, ct.packed);
-            let rdesc = remap_desc_by(tmap, ct.desc);
-            let rpacked = ct.packed.map(λ (s: Shape) => remap_shape_by(tmap, s));
-            let entry = TypeEntry(rkey, rdesc, ct.field_names.map(λ (ns: List<Nat>) => codes_to_str(ns)), codes_to_str(ct.ctor_name), rpacked);
-            let it = intern_entry(cur_tbl, entry);
-            let new_idx = match it.shape { SNamed(k) => k, SWord(_) => 0 };
-            merge_cached_tbl_go(it.tbl, tmap ++ [new_idx], rest)
-        },
-    }
-}
-
-fn merge_cached_tbl(caller_tbl: List<TypeEntry>, ctbl: List<CachedType>) → MergedTbl {
-    merge_cached_tbl_go(caller_tbl, Nil, ctbl)
-}
-
-fn is_id_map(xs: List<Nat>, i: Nat) → Bool {
-    match xs {
-        Nil => True,
-        Cons(x, rest) => match x.same(i) { True => is_id_map(rest, i + 1), False => False },
-    }
-}
-
-fn remap_sig(rshape: Shape → Shape, s: Sig) → Sig {
-    Sig(s.params.map(λ (p: body::Param) => body::Param(rshape(p.code), p.mode)),
-        s.results.map(λ (r: Result) => Result(rshape(r.code), r.origin)))
 }
 
 fn remap_stmt(id_t: Bool, tmap: List<Nat>, m: Nat → Nat, st: Stmt) → Stmt {

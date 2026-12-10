@@ -20,9 +20,10 @@ import list_words;
 
 record Pair64 { a: u64, b: u64 }
 
-// Leaf callee: tbl = [List(u64)] (SNamed(0)).
+// Shared callee (above small-leaf inlining threshold so it stays out-of-line
+// and exercises diamond deduplication): tbl = [List(u64)] (SNamed(0)).
 owned fn reuse_leaf_rd(xs: List<u64>, i: u64) → u64 {
-    if h: i < xs.len_u64() { xs[i] } else { 0 }
+    if h: i < xs.len_u64() { xs[i] + xs.nth(0).unwrap_or(0) + xs.nth(1).unwrap_or(0) } else { 0 }
 }
 
 // Mid callee with a local loop calling `reuse_leaf_rd`.
