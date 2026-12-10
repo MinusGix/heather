@@ -112,7 +112,11 @@ hand-written rules (`docs/surveys/sequent-hol-isa-survey.md` §9–§10,
 The rule above applies to it as written: what the script produces is a
 translation of BSD 3-Clause sources and keeps Sequent's notice wherever it is
 stored or shipped.  The rules in `lib/std/arch/x86_64/` remain original
-statements.
+statements.  The generated models and the dumps they come from are checked in
+under `vendor/sequent-isa/` with the upstream notices
+(`THIRD-PARTY-NOTICES.md`).  Minus's stated purpose for them, the same day, is
+to be what the compiler is proved against; `issues/isa-model-platform-assumption.md`
+owns how that meets the one-bottom-model rule of §3.
 
 ## 3. One bottom model, several proved views
 

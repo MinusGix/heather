@@ -7,7 +7,8 @@ models translate to Heather by script, and the generated x86-64 model
 agrees with 5,139 of Sequent's 5,143 hardware observations (the other four
 were not evaluated). Owners: `issues/hol-generated-isa-models.md`,
 `issues/x86-hol-observation-replay.md` and
-`issues/x86-flags-vendor-defined.md`. The prototype is `scripts/hol-import/`.
+`issues/x86-flags-vendor-defined.md`. The prototype is `scripts/hol-import/`;
+the generated models are checked in under `vendor/sequent-isa/` (§10.6).
 
 Minus's question (2026-12-10): Sequent published HOL4 formalizations of
 x86-64 and A64. Could Heather integrate them, so that its machine modelling
@@ -479,8 +480,9 @@ for x86-64 and A64 (§4.3), with the flag rules tightened beside it.
 
 §9 asked for a "generate from script" route. This section records a spike
 that built one end to end. The prototype is `scripts/hol-import/` (its
-README says how to run it); nothing of Sequent's and nothing generated is
-in the repository. `issues/hol-generated-isa-models.md` owns what follows.
+README says how to run it). At the time of the spike nothing of Sequent's
+and nothing generated was in the repository; §10.6 records what was checked
+in afterwards. `issues/hol-generated-isa-models.md` owns what follows.
 
 ### 10.1 The pipeline
 
@@ -615,6 +617,36 @@ and encoding corpora, and all of arm64-hol's 13,168 observations.
   46 KB line), every name prefixed `Sq`, and draws 541 lint warnings.
 
 ---
+
+### 10.6 Checked in, and what the model is for (2026-12-10)
+
+Minus's answers to the two decisions the spike left:
+
+- **The generated modules are checked in**, so that nobody builds HOL4 or
+  runs the translator in ordinary work, and the repository can point at
+  where each definition came from. They live in `vendor/sequent-isa/`
+  with the typed dumps they were generated from (22 MB and 7.5 MB of
+  S-expressions, 169 KB and 68 KB under `xz`), under BSD 3-Clause with the
+  notices of §6; `THIRD-PARTY-NOTICES.md` at the root is the notices file
+  §6 asked for. The dump is the only artifact that needs HOL4, so the
+  driver is split by need: `dump` (HOL4, on an upstream bump), `translate`
+  (Python, with a `--check` that the modules are what the dumps translate
+  to), `check` and `replay` (Heather). The export reproduces byte for
+  byte, and each dump names the commits it was taken from.
+- **The generated model is to be the platform assumption**: what Heather's
+  compiler is proved against and what tables are generated from, because
+  the sanity of the platform has to be assumed somewhere.
+  `issues/isa-model-platform-assumption.md` owns that; it reverses the
+  direction §4.3 proposed, where Heather's rules stayed the authority.
+
+On trusting the translation: since the Heather text is what gets assumed,
+the useful evidence is evidence about the Heather text. Replaying hardware
+observations tests it against silicon directly, and HOL `EVAL` vectors test
+the hand-written library meanings against HOL's kernel. A translator proved
+faithful would add Sequent's own assurance about their HOL text, and
+importing HOL proofs would not give computable definitions (HOL is
+classical, with a choice operator). `issues/hol-generated-isa-models.md`
+carries the plan.
 
 ## Appendix A. Reproducing the probe
 

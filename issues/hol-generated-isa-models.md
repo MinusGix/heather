@@ -29,8 +29,37 @@ that script as a prototype, `scripts/hol-import/` (survey §10):
   predicates rewritten off the reals and two termination hints
   (`hints.json`).
 
-This issue is the work between that prototype and something Heather relies
-on.
+Since then (2026-12-10) the generated modules and the typed dumps they
+come from are checked in under `vendor/sequent-isa/`, BSD 3-Clause, and the
+driver is split so that only an upstream bump needs HOL4
+(`scripts/hol-import/README.md`).
+
+This issue is the work between that and something Heather relies on.
+[[isa-model-platform-assumption]] owns what the models are then used for.
+
+## How the translation is to be trusted
+
+The models are to be the platform assumption, so the trusted statement is
+"the processor behaves as this Heather text says". The HOL origin is
+provenance and evidence for that statement, and the evidence worth most is
+evidence about the Heather text itself. In order of value for cost:
+
+- **Hardware replay as kernel theorems** (item 1). It tests the Heather
+  text against silicon directly and needs no HOL to re-check.
+- **HOL `EVAL` vectors** (item 2). They test the hand-written library
+  meanings, and any definition the hardware corpus does not reach, against
+  HOL's kernel.
+- **A cross-check through `cv`**, optional and untried. Sequent already
+  compile the x86-64 model to HOL's `cv` form with an equivalence proved in
+  HOL (`x86IsaCv`). That form uses about a dozen primitives over naturals
+  and pairs, so a translator for it has a boundary an order of magnitude
+  smaller than the library table. Its output is untyped and of no use to
+  prove against; it would serve only as a second model to evaluate the
+  typed one against.
+
+Not pursued: proving the translator faithful, which would add Sequent's
+assurance about their HOL text and not evidence about ours; and importing
+HOL proofs (see Out of scope).
 
 ## Scope
 
@@ -44,16 +73,19 @@ on.
    replay against Heather's *own* model.
 2. **Audit the hand-written boundary.** Each library entry is a claim that
    a Heather expression means what a HOL constant means. Check the table
-   mechanically: have HOL evaluate each library constant on sample inputs
-   (`EVAL`), export the values, and state them as Heather theorems. Record
-   beside each entry what it does where HOL leaves the function partial.
-   The three float overrides need the floating-point corpus before they
-   are believed.
+   mechanically: in the `dump` tier, have HOL evaluate each library
+   constant on sample inputs (`EVAL`; width edges, and NaNs, zeros and
+   subnormals for the float predicates), write the instances into the dump,
+   and have `translate` state them as `refl` theorems in a checked-in
+   module. Do the same per translated definition, which covers the decoder
+   paths no hardware observation exercises. Record beside each entry what
+   it does where HOL leaves the function partial. The three float overrides
+   need both this and the floating-point corpus before they are believed.
 3. **Shape of the output.** One module per HOL theory; a naming scheme
    that does not need the `Sq` prefix everywhere; output through
-   `scripts/fmt`; no lint warnings; a header in every generated file naming
-   the upstream commit and carrying Sequent's BSD 3-Clause notice; stable
-   output, so regenerating after an upstream bump gives a readable diff.
+   `scripts/fmt`; no lint warnings (582 today, and one line per
+   definition, so a diff after an upstream bump is unreadable). The header
+   naming the upstream commits and carrying the notices is done.
 4. **Relate it to `lib/std/arch/x86_64/`.** For the instructions both
    models have, prove that Heather's `Execute` step is one the generated
    `step` allows, reading the generated model's undefined-flag oracle
@@ -61,19 +93,28 @@ on.
    be justified against the generated model, and
    [[x86-flags-vendor-defined]] can read the vendor-defined flags
    off it.
-5. **Upstream drift.** A command that bumps the pinned commits, regenerates,
-   and reports which definitions changed and whether the replay still
-   agrees. Both upstreams change many times a day.
+5. **Upstream drift.** Bumping is `run dump`, `translate`, `check`,
+   `replay` after editing the pins. Missing: a report of which definitions
+   changed. Both upstreams change many times a day.
+6. **Keep the checked-in modules honest in the suite.** Nothing runs
+   `run translate --check` (seven seconds of Python, too slow for the
+   pre-checks of every `scripts/test`) or `run check` (the two modules take
+   about 22 s with a cold cache) automatically. Decide the lane; a `--pr`
+   step that runs when the diff touches `scripts/hol-import/` or
+   `vendor/sequent-isa/` would cover both.
 
-## Decisions for Minus
+## Decided (Minus, 2026-12-10)
 
-- **Where generated modules live.** Generated on demand (needs the HOL4
-  toolchain, about a quarter of an hour once, or a published copy of the
-  typed dump), or checked in (then the repository carries BSD 3-Clause
-  files and needs the notices file of survey §6).
-- **What the generated model is for.** A reference that Heather's own
-  rules are proved against (item 4), or the ISA itself for new territory
-  such as SSE/AVX and A64, where Heather has no rules to keep.
+- **Generated modules are checked in**, with the dumps, so ordinary work
+  never builds HOL4 or runs the translator, and the repository can point
+  at where each definition came from.
+- **The generated model is what the compiler is proved against** and what
+  tables are generated from ([[isa-model-platform-assumption]]).
+
+Still open: whether the hardware corpus is checked in too. It is 10.9 MB
+as JSON for x86-64 (1.9 MB under `xz`) and is fetched from x86-hol at the
+dump's commit today, which needs only git. Checking it in removes the last
+network dependency of the replay and survives the upstream going away.
 
 ## Found along the way
 
@@ -87,4 +128,10 @@ both evaluators ([[nat-wide-evaluation]]).
 
 Importing HOL4 theorems. Sequent's proofs about their definitions (IEEE
 kernels against `binary_ieee`, A64 against Arm's ASL) stay HOL theorems
-(survey §4.4).
+(survey §4.4). HOL is classical with a choice operator, so definitions
+imported faithfully would not compute, and the computable versions and
+their replay would be needed anyway.
+
+## Log
+
+- 2026-12-10: 2026-12-10: checked in. `vendor/sequent-isa/` holds the typed dumps (xz) and both generated modules under BSD 3-Clause, with `THIRD-PARTY-NOTICES.md` at the root. The driver is three tiers: `dump` (HOL4), `translate [--check]` (Python), `check`/`replay` (Heather). Verified: the export reproduces the earlier dumps byte for byte; `translate --check` passes on repeated runs; both checked-in modules kernel-check from scratch (15 s and 7 s); a forty-case replay slice through the new driver agrees. The body gained the trust plan and Minus's two decisions.

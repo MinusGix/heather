@@ -5,9 +5,10 @@ A **prototype** (2026-12-10) of the "generate from script" route in
 `issues/hol-generated-isa-models.md`. It reads
 [SequentAI/x86-hol](https://github.com/SequentAI/x86-hol) and
 [SequentAI/arm64-hol](https://github.com/SequentAI/arm64-hol) at the commits
-pinned in `run`, and writes Heather modules outside the repository. Nothing
-of Sequent's and nothing generated is checked in here: both stay BSD 3-Clause
-(survey §6).
+pinned in `run`, and writes `vendor/sequent-isa/`: the typed dumps and the
+Heather modules generated from them, which are checked in and stay BSD
+3-Clause (`vendor/sequent-isa/README.md`). The scripts here are Heather's
+own.
 
 ## What it does
 
@@ -42,25 +43,44 @@ tests/x86ExecCases*Script.sml ──parse_cases.py──▶ cases.json ──gen
 
 ## Running it
 
+`run` has three tiers, split by what each needs, so that day-to-day work
+never builds HOL4.
+
+| Tier | Command | Needs | When |
+|---|---|---|---|
+| Dump | `run dump <workdir> [x86] [arm64]` | HOL4, built under `<workdir>` outside the repository | Only to move to a newer upstream commit |
+| Translate | `run translate [--check] [x86] [arm64]` | Python | After changing the translator, the prelude or `hints.json` |
+| Check | `run check [x86] [arm64]` | Heather | Any time |
+| Check | `run replay <workdir>` | Heather and git | Any time |
+
 ```bash
-scripts/hol-import/run /path/outside/the/repo toolchain fetch build-x86 export-x86 translate-x86 check-x86
+scripts/hol-import/run translate --check
 ```
 
 ```bash
-scripts/hol-import/run /path/outside/the/repo replay-x86
+scripts/hol-import/run check
 ```
 
 ```bash
-scripts/hol-import/run /path/outside/the/repo build-arm64 export-arm64 translate-arm64 check-arm64
+scripts/hol-import/run replay /path/outside/the/repo
 ```
 
-`toolchain` builds Poly/ML and holbuild from source; `build-*` builds HOL4
-core and the ISA theories (about a quarter of an hour in all on four cores,
-once). Exporting takes about a minute, translating a few seconds, and
-`heather check` of the generated x86 module under twenty seconds.
-`replay-x86` evaluates every observation and takes tens of minutes;
-`CHUNK` sets the cases per file (the evaluator's step budget is per file)
-and `JOBS` the parallelism.
+- `dump` builds Poly/ML, holbuild, HOL4 core and the ISA theories on first
+  use (about a quarter of an hour on four cores), exports them (about a
+  minute) and compresses the result into `vendor/sequent-isa/dump/`. The
+  export is reproducible: the same commits give the same bytes. Each dump
+  starts with `(source "repository@commit")` lines, and the generated
+  modules repeat them, so a module says where it came from without anyone
+  keeping a pin in step.
+- `translate` takes a few seconds. `--check` writes nothing and fails if a
+  checked-in module is not what its dump translates to.
+- `check` is `heather check` of the checked-in modules (under twenty
+  seconds for x86-64 with a cold cache).
+- `replay` fetches x86-hol at the commit the dump names, for its hardware
+  observations, and evaluates every one on the checked-in model. It takes
+  tens of minutes; `RANGE="first last"` replays a slice, `CHUNK` sets the
+  cases per file (the evaluator's step budget is per file) and `JOBS` the
+  parallelism.
 
 ## What it is not yet
 

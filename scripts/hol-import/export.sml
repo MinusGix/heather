@@ -1,5 +1,7 @@
 (* Dump a HOL4 theory's datatypes and definitions as typed S-expressions.
-   usage: set EXPORT_THY and EXPORT_OUT, then `use` this file with the theory loaded. *)
+   usage: set EXPORT_THY and EXPORT_OUT, then `use` this file with the theory loaded.
+   EXPORT_SOURCE ("repository@commit;repository@commit") is written first, so a
+   dump says which sources it was taken from. *)
 open HolKernel boolLib;
 
 val thys = String.tokens (fn c => c = #",") (valOf (OS.Process.getEnv "EXPORT_THY"));
@@ -49,5 +51,7 @@ fun export thy = let
     (DB.theorems thy)
   in () end;
 
+val _ = List.app (fn src => pr ("(source " ^ q src ^ ")\n"))
+  (String.tokens (fn c => c = #";") (Option.getOpt (OS.Process.getEnv "EXPORT_SOURCE", "")));
 val _ = List.app export thys;
 val _ = TextIO.closeOut out;
