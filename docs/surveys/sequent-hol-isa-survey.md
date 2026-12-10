@@ -1,8 +1,9 @@
 # Sequent's HOL4 ISA models: what Heather can use of them
 
-Status: **survey, probe and recommendation**, 2026-12-10. Nothing here is
-scheduled; §8 lists what is Minus's to decide. Owner:
-`issues/x86-hol-observation-replay.md` for the one step recommended now.
+Status: **survey, probe and recommendation**, 2026-12-10, with Minus's
+answers of the same day in §9, which select the generated-model route of
+§4.3. Owners: `issues/x86-hol-observation-replay.md` and
+`issues/x86-flags-vendor-defined.md`.
 
 Minus's question (2026-12-10): Sequent published HOL4 formalizations of
 x86-64 and A64. Could Heather integrate them, so that its machine modelling
@@ -433,6 +434,38 @@ Decide:
 4. **Whether ARM is in view.** If so, arm64-hol changes the plan for it,
    and the first step would be building `asl-equiv` once to see the
    simulation theorem check.
+
+## 9. Minus's answers (2026-12-10)
+
+Given after reading §0–§8. The readings in brackets are the thread's, not
+Minus's words.
+
+1. **What it is for.** A large increase in the number of operations
+   Heather supports, with far less risk of getting them wrong. Sequent's
+   repositories are wanted as a trusted source of data more than as HOL;
+   integrating HOL itself would be "cute" and is not the goal.
+2. **Generating is welcome.** A "generate from script" method works well,
+   and pinning is not required. [Reading: nothing of Sequent's has to be
+   vendored. A script may read the upstream repositories and write Heather
+   modules and tests, recording the commit it read.] This lifts the
+   "original statements only" policy for a generated model; §4.3 is now the
+   plan and not a later option.
+3. **SSE and AVX are wanted**, definitely.
+4. **ARM is in view**, not immediately but soon enough to include.
+5. **Match hardware better**, up to what the hardware guarantees.
+   `issues/x86-flags-vendor-defined.md` owns the flags §5 measured.
+6. **Licence.** Heather is intended to be MIT/Apache-2.0. [Reading: this
+   confirms the intent behind `Cargo.toml`; the top-level licence files are
+   still to be added, with a copyright line that is Minus's to choose. A
+   generated module derived from Sequent's sources stays BSD 3-Clause
+   whether it is checked in or produced on demand; producing it on demand
+   keeps it out of the repository's own licence statement, checking it in
+   needs the notices file of §6.]
+
+What changes in the recommendation: §8's "decide" list is answered, and the
+order of work becomes the observation replay (§4.2, unchanged, and also the
+validation of everything generated), then a generator from the HOL sources
+for x86-64 and A64 (§4.3), with the flag rules tightened beside it.
 
 ---
 
