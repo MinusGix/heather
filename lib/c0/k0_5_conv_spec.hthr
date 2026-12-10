@@ -1122,13 +1122,13 @@ record ConvSpecReduceEq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
              ((read_word(site.data, m_r, WordBufAddr(L.core.ctx_ptr, 26)) = Some(BitVec::ofNat(ra_id))) ∧
               ((read_word(site.data, m_r, WordBufAddr(L.core.ctx_ptr, 27)) = Some(BitVec::ofNat(rb_id))) ∧
                ((st_w = 0 → out.sn1.err = 0 → K0AlgEqMet(env, lctx, e_a, e_b)) ∧
-                (st_w = 1 → out.sn1.err = 0 →
-                    (ra_id < out.sn1.nodes.len()) ∧
+                (st_w = 1 → (out.sn1.err = 0) ∧
+                    ((ra_id < out.sn1.nodes.len()) ∧
                     ((rb_id < out.sn1.nodes.len()) ∧
                      Exists<K0Expr>(λ ra => Exists<K0Expr>(λ rb =>
                          K0ArenaDec(out.sn1.nodes, ra_id, ra) ∧
                          (K0ArenaDec(out.sn1.nodes, rb_id, rb) ∧
-                          (K0Reduces(env, e_a, ra) ∧ K0Reduces(env, e_b, rb)))))))))))))) →
+                          (K0Reduces(env, e_a, ra) ∧ K0Reduces(env, e_b, rb))))))))))))))) →
         post(env_r, m_r),
 }
 
@@ -1564,7 +1564,11 @@ theorem cc_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
 
 theorem bv64_all_ones_add1():
     (BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1, n := 64))).add(BitVec::ofNat(1, n := 64)) = BitVec::ofNat(0, n := 64) {
-    BitVec::add_sub_cancel(64, BitVec::ofNat(0, n := 64), BitVec::ofNat(1, n := 64))
+    let z = BitVec::ofNat(0, n := 64);
+    let o = BitVec::ofNat(1, n := 64);
+    trans(sym(BitVec::iter_add_eq_add(64, z.sub(o), o)),
+        trans(cong_fn<BitVec(64), BitVec(64)>(λ x => x.iterate_increment(o.toNat()), sym(BitVec::iter_sub_eq_sub(64, z, o))),
+            BitVec::iterate_sub_add(64, o.toNat(), z)))
 }
 
 theorem bv64_all_ones_is_none():
@@ -2763,11 +2767,11 @@ theorem cc_reduce_eq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
     hpost: (m1: M) → (out: K05ConvStepOut<M>(site, stack, L, env, lctx, m, sn, m1)) →
         (st_w, ra_id, rb_id: Nat) → (st_w < 3) →
         (st_w = 0 → out.sn1.err = 0 → K0AlgEqMet(env, lctx, e_a, e_b)) →
-        (st_w = 1 → out.sn1.err = 0 →
-            (ra_id < out.sn1.nodes.len()) ∧ ((rb_id < out.sn1.nodes.len()) ∧
+        (st_w = 1 → (out.sn1.err = 0) ∧
+            ((ra_id < out.sn1.nodes.len()) ∧ ((rb_id < out.sn1.nodes.len()) ∧
             Exists<K0Expr>(λ ra => Exists<K0Expr>(λ rb =>
                 K0ArenaDec(out.sn1.nodes, ra_id, ra) ∧ (K0ArenaDec(out.sn1.nodes, rb_id, rb) ∧
-                (K0Reduces(env, e_a, ra) ∧ K0Reduces(env, e_b, rb))))))) →
+                (K0Reduces(env, e_a, ra) ∧ K0Reduces(env, e_b, rb)))))))) →
         post(henv_set(henv_set(henv_set(henv, st_dst, BitVec::ofNat(st_w)), ra_dst, BitVec::ofNat(ra_id)), rb_dst, BitVec::ofNat(rb_id)), m1)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), 3,
         hc_reduce_eq(st_dst, ra_dst, rb_dst, a_ex, b_ex, eta_mode), henv, m, post) {
