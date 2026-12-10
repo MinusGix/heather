@@ -70,3 +70,7 @@ commit in place of an unrepeatable run.
 - **[[float-conformance-vectors]]** is the same idea for the float
   specification; x86-hol's SSE floating-point cases are vectors for it once
   the model has SSE.
+
+## Log
+
+- 2026-12-10: The generator spike (survey §10, `scripts/hol-import/`) replayed this corpus on a model generated from x86-hol itself: 5,139 of 5,143 observations agree. That is a different check from this issue, which replays the corpus on Heather's own `decode_instruction`/`execute_register`; [[hol-generated-isa-models]] owns the generated model. `scripts/hol-import/parse_cases.py` already reads the case format and can serve as this issue's generator front end.

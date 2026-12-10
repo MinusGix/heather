@@ -1,9 +1,13 @@
 # Sequent's HOL4 ISA models: what Heather can use of them
 
-Status: **survey, probe and recommendation**, 2026-12-10, with Minus's
-answers of the same day in §9, which select the generated-model route of
-§4.3. Owners: `issues/x86-hol-observation-replay.md` and
-`issues/x86-flags-vendor-defined.md`.
+Status: **survey, probe, recommendation and a generator spike**,
+2026-12-10, with Minus's answers of the same day in §9, which select the
+generated-model route of §4.3, and the spike that tried it in §10: both
+models translate to Heather by script, and the generated x86-64 model
+agrees with 5,139 of Sequent's 5,143 hardware observations (the other four
+were not evaluated). Owners: `issues/hol-generated-isa-models.md`,
+`issues/x86-hol-observation-replay.md` and
+`issues/x86-flags-vendor-defined.md`. The prototype is `scripts/hol-import/`.
 
 Minus's question (2026-12-10): Sequent published HOL4 formalizations of
 x86-64 and A64. Could Heather integrate them, so that its machine modelling
@@ -13,11 +17,13 @@ what does their licence mean for Heather?
 Sources: [SequentAI/x86-hol](https://github.com/SequentAI/x86-hol) at
 `4f90811` and [SequentAI/arm64-hol](https://github.com/SequentAI/arm64-hol)
 at `cf4f74c`, read on 2026-12-10 (READMEs, the model theories, the test
-corpora, the licences); Heather at `be9d42f`. The HOL
-theories were **read, not built**: the cloud box has no Poly/ML or holbuild,
-so every claim about what HOL4 proves is the repositories' own, checked
-against their sources but not replayed. §5 is a probe that was run. The
-licence section is an engineering reading, not legal advice.
+corpora, the licences); Heather at `be9d42f`. For §0–§8 the HOL
+theories were **read, not built**, so every claim there about what HOL4
+proves is the repositories' own, checked against their sources but not
+replayed. §5 is a probe that was run. For §10 a HOL4 toolchain was built
+and HOL checked the ISA theories of both repositories (not their test
+theories, and not `asl-equiv`). The licence section is an engineering
+reading, not legal advice.
 
 ---
 
@@ -44,13 +50,15 @@ licence section is an engineering reading, not legal advice.
   and every flag Heather defines. That turns Heather's "ran once on the
   machine these tests were written on" evidence into a pinned, regenerable
   third-party corpus, with no model import and almost no licence surface.
-- **A translated model is plausible later, as a second model with a
-  refinement theorem, not as a replacement.** It conflicts with the current
+- **A translated model is plausible, as a second model beside Heather's
+  own.** As first written this bullet said "later": it conflicted with the
   policy that Heather's rules are original statements
-  (`docs/native/x86-64-reference-materials.md` §2), costs real kernel and
-  elaborator work at that size, and tracks an upstream that is still
-  moving. It becomes attractive when Heather wants SSE/AVX or wide
-  foreign-binary coverage faster than it can write the rules itself.
+  (`docs/native/x86-64-reference-materials.md` §2) and looked costly. §9
+  lifted the policy for a generated model and §10 tried it: a script now
+  produces the whole x86-64 model (decoder, executor, SSE/AVX, the IEEE
+  kernels) and the A64 one as Heather modules that the kernel accepts in
+  seconds. What it does not produce is any connection to Heather's own
+  `Execute`, or a proof that the translation is faithful.
 - **For ARM the calculation is different.** Heather has no A64 model at
   all, and arm64-hol carries a proof relating it to Arm's own
   ASL-derived specification. If an A64 backend is ever started, beginning
@@ -466,6 +474,145 @@ What changes in the recommendation: §8's "decide" list is answered, and the
 order of work becomes the observation replay (§4.2, unchanged, and also the
 validation of everything generated), then a generator from the HOL sources
 for x86-64 and A64 (§4.3), with the flag rules tightened beside it.
+
+## 10. The generator spike (2026-12-10)
+
+§9 asked for a "generate from script" route. This section records a spike
+that built one end to end. The prototype is `scripts/hol-import/` (its
+README says how to run it); nothing of Sequent's and nothing generated is
+in the repository. `issues/hol-generated-isa-models.md` owns what follows.
+
+### 10.1 The pipeline
+
+1. **Build HOL4 and the ISA theories.** Poly/ML 5.9.2 from source, holbuild
+   v0.15.58, HOL core at the revision both projects pin, then
+   `x86IsaTheory` and `arm64IsaTheory`: about a quarter of an hour on four
+   cores, once. So the definitions the generator reads are ones HOL
+   accepted, with the proofs in those theories checked on this box.
+2. **Export typed terms from HOL**, not from source text. A fifty-line SML
+   script (`export.sml`) prints every datatype, definition and `*_def`
+   theorem of the chosen theories as S-expressions in which each constant
+   and variable carries its type. There is no parser for HOL syntax and no
+   type inference on the Heather side.
+3. **Translate** (`hol2hthr.py`). Datatypes become `inductive` and `record`
+   declarations, words become `BitVec(n)`, pattern clauses become nested
+   `match`, `case`/`let`/`if` and record updates map directly, and equality
+   becomes a derived Boolean test. A width-polymorphic definition
+   (`'a word`) gets a `Nat` width parameter. A construct the translator
+   does not know is refused and reported with everything depending on it.
+4. **Check** the result with `heather check`, then **replay** Sequent's
+   hardware observations on it.
+
+### 10.2 How much translated
+
+| | x86-64 | A64 |
+|---|---|---|
+| Project theories read | 13 (`x86Isa`, AES, the IEEE kernels) | 3 (`arm64Isa`, SIMD, crypto) |
+| Definitions wanted | 446 | 203 |
+| Translated | 445 | 203 |
+| Library definitions pulled in on demand | 25 | 16 |
+| Datatypes | 61 | 14 |
+| Left out | 1 (`x86_next`) | 0 |
+| Places where HOL leaves a value unspecified | 0 | 0 |
+| Generated module | 462 KB | 210 KB |
+| `heather check`, no cache | 17 s | 9 s |
+
+`x86_next` is a relation that compares machine states containing
+functions; it is a specification, not part of the executable model. The
+finite-state layer (`x86IsaCv`) and Sequent's own test harness
+(`x86TestHarness`, `x86CaseTypes`, and a case theory of 1,024 cases)
+translate as well: 620 functions in all.
+
+The A64 run is the measure of reuse. The pipeline was written against
+x86-hol; on arm64-hol the first run translated 180 of 203 definitions, and
+six more library constants (list membership, `add_with_carry`, bit
+reversal, bit count, integer division, signed word division) brought it to
+all of them.
+
+What is **hand-written**, and so trusted beside the script:
+
+- The meaning of about 120 HOL library constants as Heather expressions
+  (the `LIB` table and a dozen special forms), and twenty helper functions
+  (`hol_prelude.hthr`) for the ones that are not one call (`><`, `@@`,
+  `add_with_carry`, `ALOOKUP`, …), with small kernel-checked examples.
+  Where HOL leaves a library function partial, the entry picks a value and
+  says so: `THE NONE`, `EL` past the end, `LOG2 0`, `Num` of a negative
+  integer, integer division by a non-positive divisor.
+- Three definitions replaced by hand because HOL states them through real
+  numbers: `float_compare`, `float_is_nan` and `float_is_zero`, now on the
+  sign, exponent and fraction fields.
+- Two termination hints: a `decreases` measure for `minpos_aux`, the one
+  x86 definition with a HOL termination proof, and a fuel counter for the
+  AES field multiplication, which recurses on a shifted word.
+
+### 10.3 Replay against hardware
+
+The x86-64 model was run on the main execution corpus of §5 through a
+small Heather harness over a functional machine state (registers, memory
+and permissions as functions; it mirrors `tests/x86TestHarnessScript.sml`):
+decode the bytes at the entry point, step until the observed stop address
+or a fault, and compare the fault, `rip`, the flags under the observation's
+mask, sixteen registers, sixteen XMM registers and the data and stack
+windows.
+
+| | Cases |
+|---|---|
+| Observations in the corpus | 5,143 |
+| Evaluated | 5,139 |
+| Agree on everything compared | 5,139 |
+| Disagree | 0 |
+| Not evaluated | 4 |
+
+The 5,139 include the fault cases (295 of the 296), the 2,971 cases that
+touch XMM state, and the 85 that run several instructions. The four not
+evaluated are 64-bit `idiv` cases with a negative 128-bit dividend: they
+exhaust the untrusted evaluator's step budget, the same wide-division cost
+as `issues/nat-wide-evaluation.md`. For comparison, §5 could evaluate 412
+cases on Heather's own model.
+
+This was **untrusted evaluation**. Two cases were also stated as theorems
+(`observe(…) = […] { refl }`): the kernel accepts each in about a second
+and refuses a copy with one flag bit changed (`NotConvertible`). So the
+corpus can become kernel-checked theorems over the generated model. The
+same statement through Sequent's translated harness does not check: it
+builds three 4 KiB pages in a `NatMap` per case and the kernel runs out of
+fuel.
+
+Not replayed: the floating-point, AVX, FMA, F16C and gather corpora (1,137
+cases; the harness needs MXCSR and the upper YMM halves), x86-hol's decode
+and encoding corpora, and all of arm64-hol's 13,168 observations.
+
+### 10.4 What this does and does not establish
+
+- **Established.** Sequent's definitions can be carried into Heather
+  mechanically and completely, for both architectures, by a script of
+  about a thousand lines. The kernel type-checks every generated
+  definition. The generated x86-64 model computes what an AMD EPYC did on
+  5,139 recorded runs, which tests the translator, the library table and
+  the model together.
+- **Not established.** That the Heather functions mean what the HOL
+  functions mean: the replay is evidence for that, not a proof, and it is
+  thinnest exactly where the corpus is (it has no floating-point cases
+  yet, so the three hand-written float predicates are untested). Sequent's
+  theorems about the model (the IEEE kernels against `binary_ieee`,
+  `step_cv_refines`, A64's `encode_of_decode` and the ASL simulation) stay
+  theorems about the HOL definitions and do not come along.
+- **Unrelated so far.** Nothing connects the generated model to
+  `lib/std/arch/x86_64/`. The two differ in shape as §3 lists: the
+  generated one is a function with an oracle for undefined flags, Heather's
+  is a relation with a defined-flags mask.
+
+### 10.5 What the spike ran into
+
+- The evaluator's step budget is per `heather eval` run, so the replay
+  evaluates two cases per file, and `heather eval` cannot print a numeral
+  past 64 bits (XMM values are reported as halves).
+- An `if` or `match` in argument position needs its type written; the
+  translator ascribes all of them.
+- Heather's measure search did not find `8 - i` for `minpos_aux`; the
+  `decreases` hint did.
+- The output is one module, one line per function (the executor is a
+  46 KB line), every name prefixed `Sq`, and draws 541 lint warnings.
 
 ---
 
