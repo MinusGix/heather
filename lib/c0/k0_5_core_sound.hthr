@@ -289,10 +289,47 @@ theorem mem_arena_match_to_core<M>(data: ByteReadAccess<M>, m: M, arena_ptr: Bit
     }
 }
 
-// Immutable buffer layout for `k0_5_core` (all 5 buffers + pairwise disjointness).
+// Read-only `ctx` slots untouched by `k0_5_core` (used by `k0_5_conv` / `k0_5_check`):
+// `11 = decl_tys`, `14 = decls_in`, `15 = decls_total`, `16 = visited`, `17 = summary`, `19 = cur_epoch`.
+fn CoreCtxRoSlot(k: Nat) → Type {
+    (k = 11) ∨ (((14 <= k) ∧ (k <= 17)) ∨ (k = 19))
+}
+
+theorem core_ctx_ro_lt20(k: Nat, hk: CoreCtxRoSlot(k)): k < 20 {
+    match hk {
+        Inl(e11) => j(sym(e11), λ x _ => x < 20, trivial),
+        Inr(r1) => match r1 {
+            Inl(h1417) => Nat::le_trans(k + 1, 18, 20, Nat::add_le_mono_r(1, k, 17, h1417.right), trivial),
+            Inr(e19) => j(sym(e19), λ x _ => x < 20, trivial),
+        },
+    }
+}
+
+theorem core_ctx_ro_gt10(k: Nat, hk: CoreCtxRoSlot(k)): 10 < k {
+    match hk {
+        Inl(e11) => j(sym(e11), λ x _ => 10 < x, trivial),
+        Inr(r1) => match r1 {
+            Inl(h1417) => Nat::le_trans(11, 14, k, trivial, h1417.left),
+            Inr(e19) => j(sym(e19), λ x _ => 10 < x, trivial),
+        },
+    }
+}
+
+theorem core_ctx_ro_ne18(k: Nat, hk: CoreCtxRoSlot(k)): (k < 18) ∨ (18 < k) {
+    match hk {
+        Inl(e11) => Inl(j(sym(e11), λ x _ => x < 18, trivial)),
+        Inr(r1) => match r1 {
+            Inl(h1417) => Inl(Nat::add_le_mono_r(1, k, 17, h1417.right)),
+            Inr(e19) => Inr(j(sym(e19), λ x _ => 18 < x, trivial)),
+        },
+    }
+}
+
+// Immutable buffer layout for `k0_5_core` (all 5 buffers + pairwise disjointness + read-only ctx values).
 record K05CoreLayout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)) {
     ctx_ptr: BitVec(64),
     ctx_wb: WordBuf<M>(site, stack, ctx_ptr, 32),
+    ctx_ro: Nat → BitVec(64),
     arena_ptr: BitVec(64),
     arena_cap: Nat,
     arena_ab: ArenaBuf<M>(site, stack, arena_ptr, arena_cap),
@@ -463,6 +500,7 @@ record K05CoreState<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     arena_wf: K05ArenaWF(nodes, looses, vb),
     arena_mem: MemArenaCoreMatch(site.data, m, L.arena_ptr, nodes, looses),
     ctx_mem: MemCtxCoreMatch(L, m, nodes.len(), env.len(), lctx.len(), err, fuel, depth, max_depth, s_fuel),
+    ctx_ro_mem: (k: Nat) → CoreCtxRoSlot(k) → read_word(site.data, m, WordBufAddr(L.ctx_ptr, k)) = Some(L.ctx_ro(k)),
     err_lt64: err < Nat::pow(2, 64),
     fuel_lt64: fuel < Nat::pow(2, 64),
     depth_lt64: depth < Nat::pow(2, 64),
@@ -524,6 +562,7 @@ theorem core_state_of_stack_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
             ⟨rd_ctx(12, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
             ⟨rd_ctx(13, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
              rd_ctx(18, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        ctx_ro_mem := λ k hk => rd_ctx(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         err_lt64 := st.err_lt64,
         fuel_lt64 := st.fuel_lt64,
         depth_lt64 := st.depth_lt64,
@@ -562,6 +601,7 @@ theorem core_state_of_ctx_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     st: K05CoreState<M>(site, stack, L, env, lctx, m0, nodes, looses, vb, err0, fuel0, depth0, max_depth, s_fuel0),
     hp: HeapPres(site, stack, WordBufDisj(L.ctx_ptr, 32), m0, m1),
     hctx1: MemCtxCoreMatch(L, m1, nodes.len(), env.len(), lctx.len(), err1, fuel1, depth1, max_depth, s_fuel1),
+    hctx_ro1: (k: Nat) → CoreCtxRoSlot(k) → read_word(site.data, m1, WordBufAddr(L.ctx_ptr, k)) = Some(L.ctx_ro(k)),
     herr1: err1 < Nat::pow(2, 64), hfuel1: fuel1 < Nat::pow(2, 64),
     hdepth1: depth1 < Nat::pow(2, 64), hsfuel1: s_fuel1 < Nat::pow(2, 64),
     hctx_wr1: WordBufWritable(stack, m1, L.ctx_ptr, 32)):
@@ -595,6 +635,7 @@ theorem core_state_of_ctx_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                  rd_a(i, i_lt, 7, trivial, BitVec::ofNat(looses(i)), p.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩
         },
         ctx_mem := hctx1,
+        ctx_ro_mem := hctx_ro1,
         err_lt64 := herr1,
         fuel_lt64 := hfuel1,
         depth_lt64 := hdepth1,
@@ -665,6 +706,7 @@ theorem core_state_of_ctx_scratch<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
         ⟨keep(12, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
         ⟨keep(13, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
          keep(18, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ k hk => keep(k, core_ctx_ro_lt20(k, hk), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         st.err_lt64, st.fuel_lt64, st.depth_lt64, st.sfuel_lt64, hctx_wr1)
 }
 
@@ -722,6 +764,7 @@ theorem core_state_of_work_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
             ⟨rd_ctx(12, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
             ⟨rd_ctx(13, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
              rd_ctx(18, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        ctx_ro_mem := λ k hk => rd_ctx(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         err_lt64 := st.err_lt64,
         fuel_lt64 := st.fuel_lt64,
         depth_lt64 := st.depth_lt64,
@@ -1483,6 +1526,8 @@ theorem core_state_of_ctx_err<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
         ⟨keep_gt(12, trivial, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
         ⟨keep_gt(13, trivial, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
          keep_gt(18, trivial, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ k hk => keep_gt(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial),
+            Nat::le_trans(8, 11, k, trivial, core_ctx_ro_gt10(k, hk)), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         herr1_lt, st.fuel_lt64, st.depth_lt64, st.sfuel_lt64, hctx_wr1)
 }
 
@@ -1520,6 +1565,8 @@ theorem core_state_of_ctx_fuel<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
         ⟨keep_gt(12, trivial, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
         ⟨keep_gt(13, trivial, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
          keep_gt(18, trivial, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ k hk => keep_gt(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial),
+            Nat::le_trans(9, 11, k, trivial, core_ctx_ro_gt10(k, hk)), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         st.err_lt64, hfuel1_lt, st.depth_lt64, st.sfuel_lt64, hctx_wr1)
 }
 
@@ -1557,6 +1604,8 @@ theorem core_state_of_ctx_depth<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
         ⟨keep_gt(12, trivial, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
         ⟨keep_gt(13, trivial, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
          keep_gt(18, trivial, trivial, BitVec::ofNat(s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ k hk => keep_gt(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial),
+            Nat::le_trans(10, 11, k, trivial, core_ctx_ro_gt10(k, hk)), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         st.err_lt64, st.fuel_lt64, hdepth1_lt, st.sfuel_lt64, hctx_wr1)
 }
 
@@ -1591,6 +1640,12 @@ theorem core_state_of_ctx_sfuel<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
         ⟨keep_lt(12, trivial, L.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
         ⟨keep_lt(13, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
          hrd⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ k hk => match core_ctx_ro_ne18(k, hk) {
+            Inl(hlt) => keep_lt(k, hlt, L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
+            Inr(hgt) => trans(hother(WordBufAddr(L.ctx_ptr, k),
+                word_buf_disjoint_lt<M>(L.ctx_wb, 18, k, trivial, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial), hgt)),
+                st.ctx_ro_mem(k, hk)),
+        },
         st.err_lt64, st.fuel_lt64, st.depth_lt64, hsfuel1_lt, hctx_wr1)
 }
 
@@ -3202,6 +3257,10 @@ theorem hstep_alloc_node_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                                                                                                                             arena_wf := k0_arena_wf_append(sn.nodes, sn.looses, sn.vb, nd, l_new, st.arena_wf, htag, haux, hl_vb, hc0, hc1, hc2, hc3, p10.right.left.proof.right.right),
                                                                                                                             arena_mem := ham_f,
                                                                                                                             ctx_mem := hctx_f,
+                                                                                                                            ctx_ro_mem := λ k hk =>
+                                                                                                                                trans(hp_7_f_ctx(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial)),
+                                                                                                                                    keep_ctx7(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial),
+                                                                                                                                        Inr(Nat::le_trans(2, 11, k, trivial, core_ctx_ro_gt10(k, hk))), L.ctx_ro(k), st6.ctx_ro_mem(k, hk))),
                                                                                                                             err_lt64 := st.err_lt64,
                                                                                                                             fuel_lt64 := st.fuel_lt64,
                                                                                                                             depth_lt64 := st.depth_lt64,
@@ -5915,7 +5974,7 @@ theorem core_state_of_vb_mono<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
     K05CoreState(
         arena_fit := st.arena_fit,
         arena_wf := k0_arena_wf_mono_vb(nodes, looses, vb0, vb1, st.arena_wf, hle, hlt),
-        arena_mem := st.arena_mem, ctx_mem := st.ctx_mem,
+        arena_mem := st.arena_mem, ctx_mem := st.ctx_mem, ctx_ro_mem := st.ctx_ro_mem,
         err_lt64 := st.err_lt64, fuel_lt64 := st.fuel_lt64, depth_lt64 := st.depth_lt64,
         max_depth_lt64 := st.max_depth_lt64, sfuel_lt64 := st.sfuel_lt64,
         decl_mem := st.decl_mem, lctx_mem := st.lctx_mem,
