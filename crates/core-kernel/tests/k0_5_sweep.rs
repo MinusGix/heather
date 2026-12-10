@@ -30,6 +30,9 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let parse_sound_modules = loader::load(&root.join("lib/c0/k0_5_parse_sound.hthr"), &search_dirs)
         .map_err(|e| e.msg)
         .expect("load k0_5_parse_sound closure");
+    let alg_modules = loader::load(&root.join("lib/c0/k0_alg.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_alg closure");
 
     let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
     let (cache, _) = heather_cache::Cache::open(decl_cache);
@@ -37,7 +40,11 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let mut e = Elaborator::with_prelude_for_export().expect("prelude");
     e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
     let mut loaded = std::collections::HashSet::new();
-    for m in modules.iter().chain(parse_sound_modules.iter()) {
+    for m in modules
+        .iter()
+        .chain(parse_sound_modules.iter())
+        .chain(alg_modules.iter())
+    {
         if loaded.insert(m.name.clone()) {
             e.elab_module_source(&m.name, &m.src)
                 .unwrap_or_else(|err| panic!("{}: {err}", m.name));
@@ -113,6 +120,9 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_5_elf::k0_5_elf_fits",
         "k0_5_elf::k0_5_elf_file_fits_1m",
         "k0_5_elf::k0_5_elf_exit_contract",
+        // lib/c0/k0_alg.hthr (algorithmic-to-declarative K0 metatheory)
+        "k0_alg::k0_alg_check_env_sound",
+        "k0_alg::k0_alg_check_env_le3_sound",
     ];
 
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();
