@@ -495,13 +495,12 @@ theorem k0_5_nat_le_pow2_17_81920(): 81920 <= Nat::pow(2, 17) {
 }
 
 theorem k0_5_elf_const_fits_19():
-    232 + (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384) < Nat::pow(2, 19) {
+    232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) < Nat::pow(2, 19) {
     have h14: 16384 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(16384, Nat::le_refl(16384));
     have h15: 32768 <= Nat::pow(2, 15) = k0_5_pow2_add_le(16384, 16384, 14, h14, h14);
     have h16: 65536 <= Nat::pow(2, 16) = k0_5_pow2_add_le(32768, 32768, 15, h15, h15);
     have h17: 131072 <= Nat::pow(2, 17) = k0_5_pow2_add_le(65536, 65536, 16, h16, h16);
     have h_sa: 4096 + 6144 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096 + 6144, trivial);
-    have h_sa16: 4096 + 6144 <= Nat::pow(2, 16) = Nat::le_trans(4096 + 6144, Nat::pow(2, 14), Nat::pow(2, 16), h_sa, Nat::pow_le_pow_add(2, 14, trivial, 2));
     have h_c1: (4096 + 6144) + 81920 <= Nat::pow(2, 17) = {
         have h_a: (4096 + 6144) + 16384 <= Nat::pow(2, 15) = k0_5_pow2_add_le(4096 + 6144, 16384, 14, h_sa, h14);
         have h_a16: (4096 + 6144) + 16384 <= Nat::pow(2, 16) = Nat::le_trans((4096 + 6144) + 16384, Nat::pow(2, 15), Nat::pow(2, 16), h_a, Nat::pow_le_pow_add(2, 15, trivial, 1));
@@ -510,65 +509,68 @@ theorem k0_5_elf_const_fits_19():
     };
     have h_c2: ((4096 + 6144) + 81920) + 131072 <= Nat::pow(2, 18) =
         k0_5_pow2_add_le((4096 + 6144) + 81920, 131072, 17, h_c1, h17);
-    have h_chk: 49152 <= Nat::pow(2, 16) =
-        k0_5_pow2_add_le(32768, 16384, 15, h15, Nat::le_trans(16384, Nat::pow(2, 14), Nat::pow(2, 15), h14, Nat::pow_le_pow_add(2, 14, trivial, 1)));
     have h_4k: 4096 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096, trivial);
-    have h_c3: (((4096 + 6144) + 81920) + 131072) + 49152 <= Nat::pow(2, 18) + Nat::pow(2, 16) =
-        Nat::add_le_mono(((4096 + 6144) + 81920) + 131072, Nat::pow(2, 18), 49152, Nat::pow(2, 16), h_c2, h_chk);
-    have h_c4: ((((4096 + 6144) + 81920) + 131072) + 49152) + 4096 <= (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14) =
-        Nat::add_le_mono((((4096 + 6144) + 81920) + 131072) + 49152, Nat::pow(2, 18) + Nat::pow(2, 16), 4096, Nat::pow(2, 14), h_c3, h_4k);
-    have h_c5: (((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096 <= ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono(((((4096 + 6144) + 81920) + 131072) + 49152) + 4096, (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14), 4096, Nat::pow(2, 14), h_c4, h_4k);
-    have h_c6: ((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384 <= (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096, ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14), 16384, Nat::pow(2, 14), h_c5, h14);
+    have h_c3: (((4096 + 6144) + 81920) + 131072) + 131072 <= Nat::pow(2, 18) + Nat::pow(2, 17) =
+        Nat::add_le_mono(((4096 + 6144) + 81920) + 131072, Nat::pow(2, 18), 131072, Nat::pow(2, 17), h_c2, h17);
+    have h_c4: ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096 <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14) =
+        Nat::add_le_mono((((4096 + 6144) + 81920) + 131072) + 131072, Nat::pow(2, 18) + Nat::pow(2, 17), 4096, Nat::pow(2, 14), h_c3, h_4k);
+    have h_c5: (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096 <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono(((((4096 + 6144) + 81920) + 131072) + 131072) + 4096, (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14), 4096, Nat::pow(2, 14), h_c4, h_4k);
+    have h_c6: ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 <= (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096, ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), 16384, Nat::pow(2, 14), h_c5, h14);
     have h_233: 232 + 1 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(233, trivial);
-    have h_c7: (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384) + (232 + 1) <=
-               ((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono(((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384,
-            (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+    have h_c7: (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1) <=
+               ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384,
+            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
             232 + 1, Nat::pow(2, 14), h_c6, h_233);
-    have h_rhs: ((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= Nat::pow(2, 19) = {
+    have h_rhs: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= Nat::pow(2, 19) = {
         have p15: Nat::pow(2, 14) + Nat::pow(2, 14) <= Nat::pow(2, 15) = k0_5_pow2_add_le(Nat::pow(2, 14), Nat::pow(2, 14), 14, Nat::le_refl(Nat::pow(2, 14)), Nat::le_refl(Nat::pow(2, 14)));
         have p16: Nat::pow(2, 15) + Nat::pow(2, 15) <= Nat::pow(2, 16) = k0_5_pow2_add_le(Nat::pow(2, 15), Nat::pow(2, 15), 15, Nat::le_refl(Nat::pow(2, 15)), Nat::le_refl(Nat::pow(2, 15)));
-        have p17: Nat::pow(2, 16) + Nat::pow(2, 16) <= Nat::pow(2, 17) = k0_5_pow2_add_le(Nat::pow(2, 16), Nat::pow(2, 16), 16, Nat::le_refl(Nat::pow(2, 16)), Nat::le_refl(Nat::pow(2, 16)));
-        have a1: ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 16), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15),
-                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 16), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
-        have a2: (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14) =
-            Nat::add_le_mono_r(Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14), (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15), a1);
-        have a3: ((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
-                 (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-            Nat::add_le_mono_r(Nat::pow(2, 14), (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14), a2);
-        have a4: (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
-                 ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 15) =
-            j(sym(Nat::add_assoc((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
-                Nat::add_le_mono_l((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
-        have a5: ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 15) <= (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 16) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 16), Nat::pow(2, 15), Nat::pow(2, 15))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 16),
-                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 16), Nat::pow(2, 15) + Nat::pow(2, 15), Nat::pow(2, 16), p16));
-        have a6: (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 16) <= Nat::pow(2, 18) + Nat::pow(2, 17) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18), Nat::pow(2, 16), Nat::pow(2, 16))), λ x _ => x <= Nat::pow(2, 18) + Nat::pow(2, 17),
-                Nat::add_le_mono_l(Nat::pow(2, 18), Nat::pow(2, 16) + Nat::pow(2, 16), Nat::pow(2, 17), p17));
-        have a7: Nat::pow(2, 18) + Nat::pow(2, 17) <= Nat::pow(2, 19) =
-            k0_5_pow2_add_le(Nat::pow(2, 18), Nat::pow(2, 17), 18, Nat::le_refl(Nat::pow(2, 18)), Nat::pow_le_pow_add(2, 17, trivial, 1));
-        Nat::le_trans(((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-            (((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14), Nat::pow(2, 19), a3,
-            Nat::le_trans((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-                ((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 15), Nat::pow(2, 19), a4,
-                Nat::le_trans(((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
-                    (Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 16), Nat::pow(2, 19), a5,
-                    Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 16),
-                        Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 19), a6, a7))))
+        have p17: Nat::pow(2, 16) <= Nat::pow(2, 17) = Nat::pow_le_pow_add(2, 16, trivial, 1);
+        have p18: Nat::pow(2, 17) + Nat::pow(2, 17) <= Nat::pow(2, 18) = k0_5_pow2_add_le(Nat::pow(2, 17), Nat::pow(2, 17), 17, Nat::le_refl(Nat::pow(2, 17)), Nat::le_refl(Nat::pow(2, 17)));
+        have a1: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15),
+                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
+        have a2: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14) =
+            Nat::add_le_mono_r(Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), a1);
+        have a3: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
+                 (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+            Nat::add_le_mono_r(Nat::pow(2, 14), (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14), a2);
+        have a4: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
+                 ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) =
+            j(sym(Nat::add_assoc((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
+                Nat::add_le_mono_l((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
+        have a5: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15), Nat::pow(2, 15))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
+                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15) + Nat::pow(2, 15), Nat::pow(2, 16), p16));
+        have a5b: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) =
+            Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 16), Nat::pow(2, 17), p17);
+        have a6: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) <= Nat::pow(2, 18) + Nat::pow(2, 18) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18), Nat::pow(2, 17), Nat::pow(2, 17))), λ x _ => x <= Nat::pow(2, 18) + Nat::pow(2, 18),
+                Nat::add_le_mono_l(Nat::pow(2, 18), Nat::pow(2, 17) + Nat::pow(2, 17), Nat::pow(2, 18), p18));
+        have a7: Nat::pow(2, 18) + Nat::pow(2, 18) <= Nat::pow(2, 19) =
+            k0_5_pow2_add_le(Nat::pow(2, 18), Nat::pow(2, 18), 18, Nat::le_refl(Nat::pow(2, 18)), Nat::le_refl(Nat::pow(2, 18)));
+        Nat::le_trans(((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14), Nat::pow(2, 19), a3,
+            Nat::le_trans((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+                ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15), Nat::pow(2, 19), a4,
+                Nat::le_trans(((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
+                    (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16), Nat::pow(2, 19), a5,
+                    Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
+                        (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17), Nat::pow(2, 19), a5b,
+                        Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17),
+                            Nat::pow(2, 18) + Nat::pow(2, 18), Nat::pow(2, 19), a6, a7)))))
     };
-    have h_comm: ((232 + (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384)) + 1 =
-                 (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384) + (232 + 1)) =
+    have h_comm: ((232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1 =
+                 (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1)) =
         trans(cong_fn<Nat, Nat>(λ x => x + 1,
-                Nat::add_comm(232, ((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384)),
-            Nat::add_assoc(((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384, 232, 1));
+                Nat::add_comm(232, ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)),
+            Nat::add_assoc(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, 232, 1));
     j(sym(h_comm), λ x _ => x <= Nat::pow(2, 19),
         Nat::le_trans(
-            (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384) + (232 + 1),
-            ((((Nat::pow(2, 18) + Nat::pow(2, 16)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+            (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1),
+            ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
             Nat::pow(2, 19), h_c7, h_rhs))
 }
 
@@ -582,8 +584,8 @@ theorem k0_5_elf_file_fits_1m(): 232 + prog_len(k0_5_elf_prog()) < Nat::pow(2, 2
     let l_u64   = 27 + fcmd_len(parse_u64_fcmd());
     let l_mt    = 27 + fcmd_len(match_tag_fcmd());
     let l_pt    = sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd());
-    have h_s1: (((l_start + l_arena) + l_core) + l_conv) + l_chk <= (((4096 + 6144) + 81920) + 131072) + 49152 =
-        Nat::add_le_mono(((l_start + l_arena) + l_core) + l_conv, ((4096 + 6144) + 81920) + 131072, l_chk, 49152,
+    have h_s1: (((l_start + l_arena) + l_core) + l_conv) + l_chk <= (((4096 + 6144) + 81920) + 131072) + 131072 =
+        Nat::add_le_mono(((l_start + l_arena) + l_core) + l_conv, ((4096 + 6144) + 81920) + 131072, l_chk, 131072,
             Nat::add_le_mono((l_start + l_arena) + l_core, (4096 + 6144) + 81920, l_conv, 131072,
                 Nat::add_le_mono(l_start + l_arena, 4096 + 6144, l_core, 81920,
                     Nat::add_le_mono(l_start, 4096, l_arena, 6144, k0_5_start_prog_len_le(), k0_5_arena_len_le()),
@@ -591,34 +593,34 @@ theorem k0_5_elf_file_fits_1m(): 232 + prog_len(k0_5_elf_prog()) < Nat::pow(2, 2
                 k0_5_conv_size_le()),
             k0_5_check_size_le());
     have h_s2: ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt <=
-               ((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384 =
+               ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 =
         Nat::add_le_mono(
             (((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt,
-            (((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096,
+            (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096,
             l_pt, 16384,
             Nat::add_le_mono(
                 ((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64,
-                ((((4096 + 6144) + 81920) + 131072) + 49152) + 4096,
+                ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096,
                 l_mt, 4096,
                 Nat::add_le_mono(
                     (((l_start + l_arena) + l_core) + l_conv) + l_chk,
-                    (((4096 + 6144) + 81920) + 131072) + 49152,
+                    (((4096 + 6144) + 81920) + 131072) + 131072,
                     l_u64, 4096, h_s1, len_parse_u64_fcmd_le()),
                 len_match_tag_fcmd_le()),
             k0_5_parse_text_len_le());
     have h_s3: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) <=
-               232 + (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384) =
+               232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) =
         Nat::add_le_mono_l(232,
             ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt,
-            ((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384, h_s2);
+            ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, h_s2);
     have h_small: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 19) =
         Nat::le_trans(
             (232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt)) + 1,
-            (232 + (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384)) + 1,
+            (232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1,
             Nat::pow(2, 19),
             Nat::add_le_mono_r(1,
                 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt),
-                232 + (((((((4096 + 6144) + 81920) + 131072) + 49152) + 4096) + 4096) + 16384), h_s3),
+                232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384), h_s3),
             k0_5_elf_const_fits_19());
     have h1: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 20) =
         Nat::le_trans(

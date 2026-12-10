@@ -147,60 +147,6 @@ fn hc_set_elim_scrut_field(dst_v, tag_v: Nat) → HCmd {
 }
 
 // ---------------------------------------------------------------------------
-// 1b. Legacy `FCmd` Helpers (kept temporarily for `k0_5_check` until Step 10)
-
-fn k_all_ones(dst: Slot) → FCmd {
-    FBase(CStmt(Bin(dst, Sub, k_imm(0), k_imm(1))))
-}
-
-fn k_set_imm(dst: Slot, n: Nat) → FCmd {
-    FBase(CStmt(Assign(dst, k_imm(n))))
-}
-
-fn k_set_L_imm(lslot, n: Nat) → FCmd {
-    fseq([k_set_imm(S2, n), FSpill(S2, lslot)])
-}
-
-fn k_is_some_ok(val_slot: Slot) → FCmd {
-    fseq([
-        FBase(CStmt(Seq(Bin(S7, Add, Var(val_slot), k_imm(1)),
-                        SelectEq(S7, Var(S7), k_imm(0), k_imm(0), k_imm(1))))),
-        k_load_ctx(S6, 7),
-        FBase(CStmt(Seq(SelectEq(S6, Var(S6), k_imm(0), k_imm(1), k_imm(0)),
-                        Bin(S7, And, Var(S7), Var(S6))))),
-    ])
-}
-
-fn k_is_true_ok(bool_slot: Slot) → FCmd {
-    fseq([
-        FBase(CStmt(SelectEq(S7, Var(bool_slot), k_imm(0), k_imm(0), k_imm(1)))),
-        k_load_ctx(S6, 7),
-        FBase(CStmt(Seq(SelectEq(S6, Var(S6), k_imm(0), k_imm(1), k_imm(0)),
-                        Bin(S7, And, Var(S7), Var(S6))))),
-    ])
-}
-
-fn k_whnf_L(lslot, unfold_delta: Nat) → FCmd {
-    fseq([FReload(S0, 0), FReload(S1, lslot), k_set_imm(S2, unfold_delta), FCall(LBL_WHNF())])
-}
-
-fn k_eq_ty_L(la, lb: Nat) → FCmd {
-    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FCall(LBL_IS_DEF_EQ_TY())])
-}
-
-fn k_eq_tm_L(la, lb, lty: Nat) → FCmd {
-    fseq([FReload(S0, 0), FReload(S1, la), FReload(S2, lb), FReload(S3, lty), FCall(LBL_IS_DEF_EQ())])
-}
-
-fn k_infer_L(lslot: Nat) → FCmd {
-    fseq([FReload(S0, 0), FReload(S1, lslot), FCall(LBL_INFER())])
-}
-
-fn k_if_err_skip(body: FCmd) → FCmd {
-    fseq([k_load_ctx(S6, 7), FIfNz(S6, FBase(CNop), body)])
-}
-
-// ---------------------------------------------------------------------------
 // 2. Label 21: `k0_5_same_leaf_fn` (`n_args=3, locals=6`)
 //    L0=ctx, L1=a, L2=b -> L3 (0/1)
 
