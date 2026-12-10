@@ -7,9 +7,12 @@ import logic;
 import bool;
 import nat;
 import int;
+import bitvec;
+import bitvec_nat;
 import option;
 import pair;
 import list;
+import solver_laws;
 import hgrind;
 
 // ---------------------------------------------------------------------------
@@ -184,5 +187,223 @@ theorem hg_ping_pong_nat(
     h4: f(b) = d,
     h5: d < e
 ): c < e {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 8. Phase 3: Top-level goal decomposition (`→`, `∧`, `↔`, `True`, `∥P∥`)
+
+theorem hg_decomp_imp_and(f: Nat → Nat, a, b, c, d: Nat):
+    (a = b ∧ c = d) → (f(a) = f(b) ∧ f(c) = f(d)) {
+    by hgrind()
+}
+
+theorem hg_decomp_iff(a, b: Nat): a = b ↔ b = a {
+    by hgrind()
+}
+
+theorem hg_decomp_true(): True {
+    by hgrind()
+}
+
+theorem hg_decomp_squash_goal(a, b: Nat, q: ∥a < b∥): ∥a < b + 1∥ {
+    by hgrind()
+}
+
+theorem hg_decomp_squash_false(x, y: Int, q: ∥2 * x = 2 * y + 1∥): False {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 9. Phase 3: Generation-bounded E-matching over `registered(GrindRule)` & `LensRule`
+
+fn hg_map_get(m: Nat → Nat, k: Nat) → Nat { m(k) }
+
+fn hg_map_put(m: Nat → Nat, k, v: Nat) → Nat → Nat {
+    λ j => match k.same(j) { True => v, False => m(j) }
+}
+
+theorem hg_map_get_put_same(m: Nat → Nat, k, v: Nat):
+    hg_map_get(hg_map_put(m, k, v), k) = v {
+    rewrite(k.same_self(), refl)
+}
+
+theorem hg_map_get_put_other(m: Nat → Nat, k, j, v: Nat, ne: j ≠ k):
+    hg_map_get(hg_map_put(m, k, v), j) = hg_map_get(m, j) {
+    let ne2: k ≠ j = λ eq => ne(sym(eq));
+    match found: k.same(j) {
+        False => refl,
+        True => false_elim(ne2(k.same_sound(j, found))),
+    }
+}
+
+register def hg_map_put_rules: GrindRule = grind_rule(name_of(hg_map_put), Rewrite, [
+    name_of(hg_map_get_put_same),
+    name_of(hg_map_get_put_other),
+]);
+
+// Modulo CC: `a = b` allows matching `hg_map_get(hg_map_put(m, a, v), b)`!
+theorem hg_ematch_grind_rule_mod_cc(m: Nat → Nat, a, b, v: Nat, h: a = b):
+    hg_map_get(hg_map_put(m, a, v), b) = v {
+    by hgrind()
+}
+
+// Combined CutSat → CC → E-matching modulo CC!
+theorem hg_ematch_cutsat_cc_rule(m: Nat → Nat, a, b, v: Nat, h1: a + 1 <= b, h2: b <= a + 1):
+    hg_map_get(hg_map_put(m, a + 1, v), b) = v {
+    by hgrind()
+}
+
+// Guarded registered rule whose side-condition `j ≠ i` is discharged by CutSat!
+theorem hg_ematch_guarded_by_cutsat(m: Nat → Nat, i, j, v: Nat, h: i < j):
+    hg_map_get(hg_map_put(m, i, v), j) = hg_map_get(m, j) {
+    by hgrind()
+}
+
+// Registered `LensRule` with symmetry discharging `HGApart(q, p)` from `HGApart(p, q)`!
+fn HGApart(p, q: Nat) → Type { p ≠ q }
+
+theorem HGApart::symm(p, q: Nat, h: HGApart(p, q)): HGApart(q, p) {
+    λ eq => h(sym(eq))
+}
+
+fn hg_lens_read(st: Nat → Nat, p: Nat) → Nat { st(p) }
+
+fn hg_lens_write(st: Nat → Nat, p, v: Nat) → Nat → Nat {
+    λ q => match p.same(q) { True => v, False => st(q) }
+}
+
+theorem hg_lens_frame_law(st: Nat → Nat, p, q, v: Nat, ap: HGApart(p, q)):
+    hg_lens_read(hg_lens_write(st, p, v), q) = hg_lens_read(st, q) {
+    match found: p.same(q) {
+        False => refl,
+        True => false_elim(ap(p.same_sound(q, found))),
+    }
+}
+
+register def hg_test_lens_rule: LensRule = lens_rule(
+    name_of(HGApart),
+    [name_of(HGApart::symm)],
+    [],
+    [name_of(hg_lens_frame_law)],
+);
+
+theorem hg_ematch_lens_rule_symm(st: Nat → Nat, p, q, v: Nat, ap: HGApart(p, q)):
+    hg_lens_read(hg_lens_write(st, q, v), p) = hg_lens_read(st, p) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 10. Phase 3: Local `∀` equality & guarded-equality instantiation
+
+theorem hg_local_forall_eq(f: Nat → Nat, a, b: Nat, h: (x: Nat) → f(x) = x + 1, hab: a = b):
+    f(a) = b + 1 {
+    by hgrind()
+}
+
+theorem hg_local_forall_guarded(f: Nat → Nat, a: Nat, h: (x: Nat) → x < 10 → f(x) = x, ha: a < 5):
+    f(a) < 5 {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 11. Phase 3: CutSat-decided branch rewrites (ZERO case-splitting: `split_depth := 0`!)
+
+theorem hg_decided_leb_true(a, b, x, y: Nat, h: a <= b):
+    (match a.leb(b) { True => x, False => y }) = x {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_same_false(a, b, x, y: Nat, h: a < b):
+    (match a.same(b) { True => x, False => y }) = y {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_bv_lt_true(a, b: u64, x, y: Nat, h: a.toNat() < b.toNat()):
+    (match a.unsigned_lt_bit(b) { True => x, False => y }) = x {
+    by hgrind_with([], split_depth := 0)
+}
+
+fn hg_wrap_add(head, offset, cap: Nat) → Nat {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(_) => head + offset,
+        Inr(_) => (head + offset) - cap,
+    }
+}
+
+theorem hg_decided_le_dec_inl(head, offset, cap: Nat, lt: head + offset < cap):
+    hg_wrap_add(head, offset, cap) = head + offset {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_le_dec_inr(head, offset, cap: Nat, ge: cap <= head + offset):
+    hg_wrap_add(head, offset, cap) = (head + offset) - cap {
+    by hgrind_with([], split_depth := 0)
+}
+
+// ---------------------------------------------------------------------------
+// 12. Phase 3: Bounded model-guided case splits
+
+theorem hg_split_wrap_add_lt(head, offset, cap: Nat, hh: head < cap, ho: offset < cap):
+    hg_wrap_add(head, offset, cap) < cap {
+    by hgrind()
+}
+
+theorem hg_split_wrap_add_inj(
+    head, i, j, cap: Nat,
+    hh: head < cap,
+    hi: i < cap,
+    hj: j < cap,
+    eq: hg_wrap_add(head, i, cap) = hg_wrap_add(head, j, cap)
+): i = j {
+    by hgrind()
+}
+
+// Rule-blocker case split (`i.same(j)` guided by `hg_map_get_put_other`'s undecided guard `j ≠ i`)!
+theorem hg_split_rule_blocker_same_or_other(m: Nat → Nat, i, j, v: Nat, hm: hg_map_get(m, j) = v):
+    hg_map_get(hg_map_put(m, i, v), j) = v {
+    by hgrind()
+}
+
+theorem hg_split_bool_match(c: Bool, a, b, k: Nat, ha: a = k, hb: b = k):
+    (match c { True => a, False => b }) = k {
+    by hgrind()
+}
+
+theorem hg_split_or_hyp(f: Nat → Nat, a, b, c, d: Nat, hor: a = b ∨ a = c, h1: f(b) = d, h2: f(c) = d):
+    f(a) = d {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 13. Phase 3: Combined `BitVec(64)` + `Nat::sub` + CC + E-matching
+
+theorem hg_bv_cutsat_to_cc(f: u64 → Nat, x, y: u64, h: x.toNat() = y.toNat()):
+    f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_nat_sub_cutsat_to_cc(f: Nat → Nat, a, b: Nat, h: b <= a):
+    f((a - b) + b) = f(a) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 14. Phase 3: Negative refusal controls (must fail fast without spinning!)
+
+// expect-error: hgrind:
+theorem hg_neg_unprovable(a, b: Nat): a = b {
+    by hgrind()
+}
+
+// expect-error: hgrind:
+theorem hg_neg_matching_loop_capped(f, g: Nat → Nat, a, b: Nat, loop_hyp: (x: Nat) → f(x) = f(g(x))):
+    f(a) = f(b) {
+    by hgrind()
+}
+
+// expect-error: hgrind:
+theorem hg_neg_undecidable_branch(c: Bool, a, b: Nat):
+    (match c { True => a, False => b }) = a {
     by hgrind()
 }
