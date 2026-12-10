@@ -47,17 +47,19 @@ Phase 3 closes that gap:
 - [[automation-lemma-registries]]
 - [[tactics-differential-counterexample-diagnostics]]
 
-## Progress (Phase 3a landed — `b3c5a2554`)
+## Progress (Phase 3b landed — `cf3e26b66`)
 
-- **Landed (48/48 tests in `hgrind_tests.hthr`, 0 warnings, 0 axioms):**
+- **Phase 3a + 3b landed (58/58 tests in `hgrind_tests.hthr`, 0 warnings, 0 axioms):**
   - Top-level fast-close (`refl`/exact local in 4–6 reqs) + structural decomposition (`True`, `→`/`∀`/`¬`, `∧`, `↔`, `∥P∥`, `Exists`).
   - Generation-bounded modulo-CC E-matching (`max_gen := 3`, `inst_budget := 48`) over `registered(GrindRule)` / `FrameRule` / `LensRule` + local `∀` equalities/guarded equalities, feeding minimal justified edges into CC.
-  - CutSat-decided branch rewrites (`Nat::same`, `Nat::leb`, `BitVec::eq_bit`, `BitVec::unsigned_lt_bit`/`le_bit`, `Bool`/`Nat::le_dec` matches) without splitting, plus bounded case splits (`split_depth := 3`) on `Or`, stuck `SMatch` scrutinees, rule guard blockers, and undecided Bool comparisons.
-  - Initial `heather probe` sweep across 6 `lib/std/data/*` files: **34 vs 45** (`hgrind` beats `cs_grind` on `ring_buffer` 9–8, uniquely closes `wrap_add_*` and `ctrl_byte_at_put_same`, and uses ~2× fewer RPCs on wins: 5,543 vs 10,842).
-- **Remaining (Phase 3b to surpass and retire `cs_grind`):**
-  1. Multi-step Bool/record definition unfolding (`sparse_has_*`, `SlotMap::not_has_empty`) and `List::len_update` coverage (`RingBuffer::cap_push_back/put`).
-  2. Faster failure-path bailout when saturation / split fanout grows large on unprovable goals (cutting probe failure wall time on `sparse_set`/`swiss_table`).
-  3. Wire `HEATHER_SOLVER=hgrind` / progressively retire `blackboard.rs`.
+  - CutSat-decided branch rewrites (`Nat::same`, `Nat::leb`, `BitVec::eq_bit`, `BitVec::unsigned_lt_bit`/`le_bit`, `Bool`/`Nat::le_dec` matches) without splitting, nested `Bool` match congruence modulo CC, record field projection beta-reduction, `List::len_update`/`len_replicate` frames, hidden-arg canonicalization, and bounded case splits (`split_depth := 3`).
+  - Demand-driven CutSat (`cut_refs_for_snap_ext` + pruned certs + persistent `RuleCache`/`CutCtx`/`HGRefs`) and linear `O(N)` serialization (`hg_rev` / `hg_cs_serialize_rows`, replacing naive `O(N²)` `List::rev` for a 10–30× speedup).
+  - **`heather probe` sweep across 6 `lib/std/data/*` files** (`--min-lines 1 --max-depth 0 --timeout-ms 5000 --max-requests 2000 --cache`):
+    - **4-file core (`ring_buffer`, `slot_map`, `sparse_set`, `swiss_table`):** **52 wins** vs `cs_grind`'s **42 (+10)** in **51.4s** failure wall vs `cs_grind`'s **101.6s** (**2.0× faster than `cs_grind`**, **8.1× faster than Phase 3a**).
+    - **6-file total:** **67 wins**, **52.45s** failure wall (**2.1× faster than `cs_grind`**, **8.6× faster than Phase 3a**), **0 timeouts** across 264 probed theorems, all 14 Phase 3a coverage gaps closed.
+- **Remaining (rollout / cleanup):**
+  1. Wire `HEATHER_SOLVER=hgrind` (or default ladder integration) and progressively retire `blackboard.rs` / interpreted `cs_grind`.
+  2. Switch `cutsat.hthr:4694` (`cs_push_rows`) and/or `List::rev` to linear tail-accumulator reverse so standalone `cutsat` gets the same `O(N)` serialization speedup.
 
 ## Done when
 

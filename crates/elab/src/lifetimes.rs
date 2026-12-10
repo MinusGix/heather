@@ -346,6 +346,12 @@ pub(crate) struct DynamicScope {
     /// word reading is refused (docs/language/sequencing-surface-design.md
     /// §21). `false` everywhere else.
     pub(crate) prefer_word_ranges: bool,
+    /// While elaborating the lowered outer declaration of a loop-containing
+    /// `fn` (`DeclarationsMut::elab_loop_family`): skip `elab_branch_equations`,
+    /// honoring the `!loops::has_loop(decl)` guard in `elab_decl_as` after
+    /// `loops::lower` has replaced the `while`/`for` with `Loop::run`/`f#run`.
+    /// Helper parts (`f#step`, etc.) keep `false` so `f::step::True` still works.
+    pub(crate) skip_branch_equations: bool,
     /// The declaration being elaborated, if its recursion plan is
     /// [`recursion::RecursionPlan::Misplaced`]: its recursion name, the
     /// parameter, and the refusal a self-call lowered on it raises
@@ -510,6 +516,7 @@ impl DynamicScope {
             loop_methods: _,
             let_redexes: _,
             prefer_word_ranges: _,
+            skip_branch_equations: _,
             misplaced_recursion,
             recursion_at_top: _,
             recursion_at_top_surface: _,

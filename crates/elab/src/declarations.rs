@@ -78,7 +78,7 @@ impl DeclarationsMut<'_> {
             // A definition's own equations, one per branch of the test its
             // body is (`branch_equations`): beside every `fn` that has one,
             // so a proof cites `f::True` and never restates `f`.
-            if decl.decreases.is_none() && decl.partial.is_none() && branch_equations::candidate(decl) && !loops::has_loop(decl) {
+            if !me.scope.skip_branch_equations && decl.decreases.is_none() && decl.partial.is_none() && branch_equations::candidate(decl) && !loops::has_loop(decl) {
                 let self_name = base_name(&decl.name).to_string();
                 // A recursion's equations and principle are built on demand
                 // (`demand_principles`): most recursive functions are never
@@ -1167,7 +1167,9 @@ impl DeclarationsMut<'_> {
         for part in &family.parts {
             match part {
                 loops::Part::State(d) => self.elab_inductive(d)?,
-                loops::Part::Decl(d) => self.elab_decl(d).map_err(|e| match e {
+                loops::Part::Decl(d) => {
+                    let is_outer = d.name == decl.name;
+                    self.scoped(|s| &mut s.skip_branch_equations, is_outer, |me| me.elab_decl(d)).map_err(|e| match e {
                     // A pass that goes round owes the measure's decrease
                     // (docs/language/loop-combinator-design.md §5).
                     ElabError::Elab { msg, span } if family.decreases.iter().any(|(s, _)| *s == span)
@@ -1181,7 +1183,8 @@ impl DeclarationsMut<'_> {
                         }
                     }
                     e => e,
-                })?,
+                })?
+                },
             }
         }
         // §7.1: always attempted, and never a reason to refuse `f` — the
