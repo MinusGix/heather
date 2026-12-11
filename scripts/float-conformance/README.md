@@ -43,7 +43,7 @@ scripts/float-conformance/run sweep /path/outside/the/repo/host.tsv /path/outsid
 scripts/float-conformance/run probes /path/outside/the/repo
 ```
 
-- `host` compiles the generator and writes `host.tsv` (about ninety
+- `host` compiles the generator and writes `host.tsv` (about eighty
   thousand vectors).
 - `sweep <vectors.tsv> <outdir> [stride]` evaluates the library on the
   vectors, or on every `stride`-th one, and reports per operation how many

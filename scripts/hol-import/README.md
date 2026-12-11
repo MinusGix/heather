@@ -15,7 +15,7 @@ own.
 ```
 HOL4 theory ──export.sml──▶ typed S-expressions ──hol2hthr.py──▶ Heather module
                                                    + hints.json     (checked by `heather check`)
-tests/x86ExecCases*Script.sml ──parse_cases.py──▶ cases.json ──gen_replay.py──▶ replay files
+tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_replay.py──▶ replay files
                                                    (evaluated on the generated model, compare_replay.py)
 ```
 
@@ -31,6 +31,13 @@ tests/x86ExecCases*Script.sml ──parse_cases.py──▶ cases.json ──gen
   constants that are not one Heather call (`><`, `@@`, `add_with_carry`,
   `ALOOKUP`, `LOG2`, …). The one-call meanings are the `LIB` table in
   `hol2hthr.py`. **Both are trusted**: a wrong entry is a wrong model.
+  One entry is not a plain renaming: `n DIV d` and `n MOD d` at a divisor
+  that is syntactically a power of two (`2`, `2 ** k`, or a variable a
+  `let` binds to one) become the shifts `h_div_pow2` and `h_mod_pow2`,
+  which the prelude proves equal to `Nat::div` and `Nat::mod`
+  (`h_div_pow2_eq`, `h_mod_pow2_eq`). Heather's evaluators run a shift on a
+  numeral of any width and `Nat::div` only on small ones, and the float
+  models divide numbers hundreds of bits wide by powers of two.
 - `hints.json` is the rest of the hand-written boundary: `decreases`
   measures and `fuel` counters for the HOL definitions that recurse on a
   well-founded measure, and `override` bodies for the HOL definitions that
@@ -39,7 +46,12 @@ tests/x86ExecCases*Script.sml ──parse_cases.py──▶ cases.json ──gen
 - `heather/replay_harness.hthr` runs the generated model on Sequent's
   hardware observations over a functional machine state (it mirrors
   `tests/x86TestHarnessScript.sml`), and `compare_replay.py` compares what
-  Heather computed with what the processor did.
+  Heather computed with what the processor did. There are four kinds of
+  observation, each with the agreement x86-hol defines for it: `exec`
+  (scalar and SSE integer; the de facto CPU profile), `fp` (SSE floating
+  point: a starting MXCSR, the MXCSR afterwards, reciprocal tables), `avx_fp`
+  (AVX, FMA and F16C floating point: one step) and `avx` (AVX integer and
+  gathers: the upper YMM halves and the FS and GS bases).
 
 ## Running it
 
@@ -78,9 +90,11 @@ scripts/hol-import/run replay /path/outside/the/repo
   seconds for x86-64 with a cold cache).
 - `replay` fetches x86-hol at the commit the dump names, for its hardware
   observations, and evaluates every one on the checked-in model. It takes
-  tens of minutes; `RANGE="first last"` replays a slice, `CHUNK` sets the
-  cases per file (the evaluator's step budget is per file) and `JOBS` the
-  parallelism.
+  tens of minutes; `CORPUS` picks the kinds (`exec,fp,avx_fp,avx`),
+  `RANGE="first last"` replays a slice, `CHUNK` sets the cases per file (the
+  evaluator's step budget is per file; a floating-point case wants a file to
+  itself), `JOBS` the parallelism and `LIMITS` the rails of each evaluation.
+  A file that has an output is not run again.
 
 ## What it is not yet
 
