@@ -188,6 +188,10 @@ theorem List::rev_fast_eq_rev<A>(self xs: List<A>): xs.rev_fast() = xs.rev() {
     trans(xs.rev_acc_eq(Nil), xs.rev().append_nil())
 }
 
+csimp theorem List::rev_eq_rev_fast<A>(self xs: List<A>): xs.rev() = xs.rev_fast() {
+    sym(xs.rev_fast_eq_rev())
+}
+
 theorem List::rev_append<A>(self xs: List<A>, ys: List<A>):
     (xs ++ ys).rev() = ys.rev() ++ xs.rev()
 {

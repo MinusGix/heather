@@ -558,6 +558,234 @@ impl DeclarationsMut<'_> {
         }
     }
 
+    /// Validate and register a checked `csimp theorem`
+    /// (`issues/csimp-verified-computational-replacement.md`):
+    ///
+    /// Under zero or more leading `Π`-binders, the theorem's kernel statement
+    /// must be an equality `lhs = rhs` (`Id` or `sEq`) where `lhs` and `rhs`
+    /// are defined `Layer::Code` global constants applied to the exact same
+    /// sequence of distinct bound variables covering every leading binder, and
+    /// adding `src → dst` introduces neither a duplicate replacement nor a
+    /// cycle.
+    fn register_csimp(&mut self, decl: &Decl) -> R<()> {
+        let refuse = |msg: String| Err(ElabError::Elab { msg, span: decl.span });
+        let Some(thm_key) = self.key_of(&decl.name) else {
+            return refuse(format!("`{}` is not a declared global", decl.name));
+        };
+        let Some(info) = self.names.global(&thm_key) else {
+            return refuse(format!("`{}` is not a declared global", decl.name));
+        };
+        let abs = info.abs as usize;
+        let Some(GlobalBinding::Tm { ctx, ty, .. }) = self.psi.bindings.get(abs) else {
+            return refuse(format!("`{}` is not a term declaration", decl.name));
+        };
+        if !ctx.entries.is_empty() {
+            return refuse(format!(
+                "`{}` has an open local context and cannot be registered as `csimp`",
+                decl.name
+            ));
+        }
+        let ty = Rc::clone(ty);
+
+        let mut num_binders = 0u32;
+        let mut cur: &Type = &ty;
+        while let Type::Pi { cod, .. } = cur {
+            num_binders += 1;
+            cur = cod;
+        }
+
+        let (lhs, rhs) = match cur {
+            Type::Id { lhs, rhs, .. } | Type::SEq { lhs, rhs, .. } => (lhs, rhs),
+            Type::El { tm, .. } => match &**tm {
+                Term::TmId { lhs, rhs, .. } | Term::TmSEq { lhs, rhs, .. } => (lhs, rhs),
+                _ => {
+                    return refuse(format!(
+                        "`csimp theorem {}` must conclude with an equality `f(…) = f_fast(…)`",
+                        decl.name
+                    ));
+                }
+            },
+            _ => {
+                return refuse(format!(
+                    "`csimp theorem {}` must conclude with an equality `f(…) = f_fast(…)`",
+                    decl.name
+                ));
+            }
+        };
+
+        fn decompose_side(
+            side: &Term,
+            scope_abs: usize,
+            label: &str,
+            decl_name: &str,
+            span: Span,
+        ) -> R<(usize, Vec<u32>, Vec<u32>)> {
+            let mut app_args: Vec<u32> = Vec::new();
+            let mut cur = side;
+            loop {
+                match cur {
+                    Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+                        let Term::Var(v) = &**arg else {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` must apply a single global \
+                                     constant directly to bound variables"
+                                ),
+                                span,
+                            });
+                        };
+                        app_args.push(v.0);
+                        cur = fun;
+                    }
+                    Term::GlobalTm { var, subst } => {
+                        if !matches!(subst.tail, heather_kernel::term::SubstTail::Empty) {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` has an open substitution tail"
+                                ),
+                                span,
+                            });
+                        }
+                        let mut subst_args = Vec::with_capacity(subst.terms.len());
+                        for t in &subst.terms {
+                            let Term::Var(v) = &**t else {
+                                return Err(ElabError::Elab {
+                                    msg: format!(
+                                        "the {label} of `csimp theorem {decl_name}` must apply a single global \
+                                         constant directly to bound variables"
+                                    ),
+                                    span,
+                                });
+                            };
+                            subst_args.push(v.0);
+                        }
+                        let Some(target_abs) = var.position(scope_abs) else {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` references an out-of-scope global"
+                                ),
+                                span,
+                            });
+                        };
+                        app_args.reverse();
+                        return Ok((target_abs, subst_args, app_args));
+                    }
+                    _ => {
+                        return Err(ElabError::Elab {
+                            msg: format!(
+                                "the {label} of `csimp theorem {decl_name}` must be a single defined global \
+                                 constant applied to bound variables"
+                            ),
+                            span,
+                        });
+                    }
+                }
+            }
+        }
+
+        let (src_abs, src_subst, src_apps) =
+            decompose_side(lhs, abs, "left-hand side", &decl.name, decl.span)?;
+        let (dst_abs, dst_subst, dst_apps) =
+            decompose_side(rhs, abs, "right-hand side", &decl.name, decl.span)?;
+
+        let mut seen = std::collections::HashSet::with_capacity(src_subst.len() + src_apps.len());
+        for &v in src_subst.iter().chain(src_apps.iter()) {
+            if v >= num_binders {
+                return refuse(format!(
+                    "the left-hand side of `csimp theorem {}` references a variable outside its leading parameters",
+                    decl.name
+                ));
+            }
+            if !seen.insert(v) {
+                return refuse(format!(
+                    "the left-hand side of `csimp theorem {}` must apply the function to distinct bound variables",
+                    decl.name
+                ));
+            }
+        }
+        if seen.len() != num_binders as usize {
+            return refuse(format!(
+                "every parameter of `csimp theorem {}` must be passed directly to both functions \
+                 (conditional equalities or extra hypotheses cannot be registered as `csimp`)",
+                decl.name
+            ));
+        }
+
+        if src_subst != dst_subst || src_apps != dst_apps {
+            return refuse(format!(
+                "the right-hand side of `csimp theorem {}` must pass the exact same arguments \
+                 in the exact same order as the left-hand side",
+                decl.name
+            ));
+        }
+
+        let (src_ctx_len, src_has_body, src_layer) = match self.psi.bindings.get(src_abs) {
+            Some(GlobalBinding::Tm { ctx, body, layer, .. }) => (ctx.entries.len(), body.is_some(), *layer),
+            _ => return refuse(format!("the left-hand side of `csimp theorem {}` is not a term definition", decl.name)),
+        };
+        let (dst_ctx_len, dst_has_body, dst_layer) = match self.psi.bindings.get(dst_abs) {
+            Some(GlobalBinding::Tm { ctx, body, layer, .. }) => (ctx.entries.len(), body.is_some(), *layer),
+            _ => return refuse(format!("the right-hand side of `csimp theorem {}` is not a term definition", decl.name)),
+        };
+        if !src_has_body {
+            return refuse(format!(
+                "the left-hand side of `csimp theorem {}` is opaque (a theorem or axiom) and has no body to replace",
+                decl.name
+            ));
+        }
+        if !dst_has_body {
+            return refuse(format!(
+                "the right-hand side of `csimp theorem {}` has no computational body (it is a theorem or axiom)",
+                decl.name
+            ));
+        }
+        if src_layer != Layer::Code || dst_layer != Layer::Code {
+            return refuse(format!(
+                "`csimp theorem {}` may only replace layer-c functions",
+                decl.name
+            ));
+        }
+        if src_ctx_len != dst_ctx_len {
+            return refuse(format!(
+                "the two functions in `csimp theorem {}` have incompatible calling conventions",
+                decl.name
+            ));
+        }
+
+        let Some(src_key) = self.names.global_name_at(src_abs as u32).map(str::to_string) else {
+            return refuse(format!("the left-hand side of `csimp theorem {}` is not a named global", decl.name));
+        };
+        let Some(dst_key) = self.names.global_name_at(dst_abs as u32).map(str::to_string) else {
+            return refuse(format!("the right-hand side of `csimp theorem {}` is not a named global", decl.name));
+        };
+
+        if src_key == dst_key {
+            return refuse(format!(
+                "`csimp theorem {}` cannot replace `{src_key}` with itself",
+                decl.name
+            ));
+        }
+        if let Some(prev) = self.traits.csimp_rule(&src_key) {
+            return refuse(format!(
+                "`{src_key}` already has a `csimp` replacement (`{}` via `{}`)",
+                prev.dst, prev.theorem
+            ));
+        }
+        if let Some(chain) = self.traits.csimp_cycle(&src_key, &dst_key) {
+            return refuse(format!(
+                "registering `csimp` replacement `{src_key}` → `{dst_key}` would create a cycle: {}",
+                chain.join(" → ")
+            ));
+        }
+
+        crate::module_delta::DeltasMut(self).semantic_commit_csimp(crate::traits::CsimpRule {
+            src: src_key,
+            dst: dst_key,
+            theorem: thm_key,
+        });
+        Ok(())
+    }
+
     fn elab_decl_owned(&mut self, decl: &Decl) -> R<()> {
         // `unfolding f, g`: the declaration sees through these interface
         // definitions, its gate included (docs/language/interface-definitions-design.md §4).
@@ -586,6 +814,25 @@ impl DeclarationsMut<'_> {
             Resolution(self).evidence_shape(decl)?;
             self.elab_decl_one(decl, None)?;
             return ResolutionMut(self).register_evidence(decl);
+        }
+        // A `csimp theorem` is an ordinary theorem proving `f(…) = f_fast(…)`,
+        // validated and registered for the untrusted evaluator (`crates/run`)
+        // once it has passed the kernel gate
+        // (issues/csimp-verified-computational-replacement.md).
+        if decl.is_csimp {
+            if decl.kind != DeclKind::Theorem {
+                return err(
+                    "`csimp` marks a `theorem`: a computational replacement is a proved equality \
+                     `f(…) = f_fast(…)` for the evaluator",
+                    decl.span,
+                );
+            }
+            let mut plain = decl.clone();
+            plain.is_csimp = false;
+            return self.session_transaction(|me| {
+                DeclarationsMut(me).elab_decl_owned(&plain)?;
+                DeclarationsMut(me).register_csimp(decl)
+            });
         }
         // An `interface fn` is elaborated as the `fn` it is, then registered,
         // with its unfolding equations beside it

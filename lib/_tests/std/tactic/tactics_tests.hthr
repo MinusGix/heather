@@ -7,5 +7,5 @@ theorem by_grind(a, b: Nat, h: a = b): b = a { by grind() }
 
 // A name two tactic modules declare is left out of the umbrella, and the
 // closure still reaches it qualified.
-// expect-error: unbound name `node_of`
-fn clashed() -> Nat { node_of }
+// expect-error: unbound name `apps`
+fn clashed() -> Nat { apps }

@@ -1948,13 +1948,14 @@ impl Host<'_> {
             return with(&mut kernel);
         }
         let prims = crate::function_ir_source::run_prims(self);
+        let csimp = crate::function_ir_source::run_csimp(self);
         let (to_machine, from_host) = std::sync::mpsc::channel();
         let (to_host, from_machine) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let failed = to_host.clone();
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    heather_run::with_machine(world, &prims, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
+                    heather_run::with_machine(world, &prims, &csimp, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
                 }));
                 let why = match ran {
                     Ok(Ok(())) => return,
@@ -3637,12 +3638,19 @@ impl Host<'_> {
     /// Are two types of the current world the same at scope `at`? Committed
     /// ones are converted as before. One mentioning unsolved holes is
     /// unified against the other, which must not ([`Self::solve`]).
+    fn gate_conv_types(&self, cx: &Cx, a: &Type, b: &Type, lvl: &Level) -> bool {
+        InterfaceDefs(self)
+            .gate_oracle()
+            .convert_type(&cx.gamma, Layer::Prog, a, b, lvl)
+            .is_ok()
+    }
+
     fn same_ty(&self, run: &mut Run, at: usize, a: &Type, b: &Type, lvl: &Level) -> Result<bool, Fault> {
         if run.world() == 0 {
             if a == b {
                 return Ok(true);
             }
-            return Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, a, b, lvl)));
+            return Ok(run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, a, b, lvl)));
         }
         let (pa, pb) = (run.partial_ty(a), run.partial_ty(b));
         if pa == pb {
@@ -3653,7 +3661,7 @@ impl Host<'_> {
         }
         match (run.committed_ty(&pa), run.committed_ty(&pb)) {
             // A context with an unsolved hole cannot be converted in.
-            (Some(x), Some(y)) => Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, &x, &y, lvl))),
+            (Some(x), Some(y)) => Ok(run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, &x, &y, lvl))),
             (None, Some(y)) => self.solve(run, at, &pa, &y, lvl),
             (Some(x), None) => self.solve(run, at, &pb, &x, lvl),
             // Two open types are the same when they are the same syntax: a
@@ -3670,7 +3678,7 @@ impl Host<'_> {
         let (Some(x), Some(y)) = (run.committed_ty(&pa), run.committed_ty(&pb)) else { return false };
         let Ok(cx) = run.cx(at) else { return false };
         matches!(
-            self.goal_oracle().convert_type(&cx.gamma, Layer::Prog, &x, &y, lvl),
+            InterfaceDefs(self).gate_oracle().convert_type(&cx.gamma, Layer::Prog, &x, &y, lvl),
             Err(heather_kernel::conv::ConvError::OutOfFuel)
         )
     }
@@ -3683,7 +3691,7 @@ impl Host<'_> {
         }
         if let (Some(a), Some(b), Some(ty)) = (run.committed_tm(&x.term), run.committed_tm(&y.term), run.committed_ty(&x.ty)) {
             let cx = run.cx(at)?;
-            return Ok(self.goal_oracle().convert_term(&cx.gamma, Layer::Prog, &a, &b, &ty, &x.level).is_ok());
+            return Ok(InterfaceDefs(self).gate_oracle().convert_term(&cx.gamma, Layer::Prog, &a, &b, &ty, &x.level).is_ok());
         }
         let refl = |r: &Reified| Type::Id {
             level: r.level.clone(),
@@ -3708,7 +3716,7 @@ impl Host<'_> {
         };
         let (committed, side) = committed;
         let cx = run.cx(at)?;
-        let oracle = self.goal_oracle();
+        let oracle = InterfaceDefs(self).gate_oracle();
         // A reduct is a committed term; the holes are the world's first globals.
         let m = run.world() as u32;
         for reduct in oracle.unfold(&cx.gamma, &committed, Unfold::HoleComparison) {
@@ -3772,7 +3780,7 @@ impl Host<'_> {
                 run.trail.push(j);
             }
         }
-        let same = run.cx(at).is_ok_and(|cx| self.conv_types(&cx, &solved, subj, lvl));
+        let same = run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, &solved, subj, lvl));
         if !same {
             run.restore(mark);
         }
@@ -4121,6 +4129,14 @@ impl Host<'_> {
         let abs = self.global_abs_of(*var).ok_or_else(|| Fault::Ill("its head is not a global this run can read".into()))?;
         self.spec_gate(run, abs)?;
         let name = self.global_name_at(abs).unwrap_or_else(|| "this global".into());
+        if let Some(withheld) = InterfaceDefs(self).withheld_policy()
+            && withheld.arity(abs).is_some()
+        {
+            let gamma = run.cx(at)?.gamma;
+            if InterfaceDefs(self).gate_oracle().bounded(1).unfold(&gamma, &t, Unfold::OneStep).next().is_none() {
+                return Err(Fault::Ill(format!("`{name}` is an interface definition withheld at these arguments")));
+            }
+        }
         let world = self.goal_psi();
         let len = world.bindings.len();
         let Some(GlobalBinding::Tm { ctx, ty: gty, body, .. }) = world.bindings.get(abs) else {
@@ -5739,7 +5755,7 @@ impl Host<'_> {
                 // lowers to), so a `View` of it still names it (wall 1 of
                 // docs/tactics/blackboard-solvers-design.md §3.3).
                 Some(t) => {
-                    let w = self.goal_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?;
+                    let w = InterfaceDefs(self).gate_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?;
                     let w = run.cx(at).ok().and_then(|cx| GeneratedDefs(self).respell_ty(&cx, &w)).unwrap_or(w);
                     Held::Type(crate::spelling::contract_projections_ty(&w), l)
                 }
@@ -5758,7 +5774,7 @@ impl Host<'_> {
                 // Projections of a reduct's pairs are read off, as `inj` and
                 // `absurd` read a computed side: a constructor value built
                 // through the checked spelling is a `View`'s `HCtor` only then.
-                let w = self.goal_oracle().whnf_term(&gamma, &t).map_err(out_of_fuel)?;
+                let w = InterfaceDefs(self).gate_oracle().whnf_term(&gamma, &t).map_err(out_of_fuel)?;
                 Held::Term((*crate::spelling::contract_projections(&Rc::new(w))).clone(), ty, l)
             }
         };
@@ -7286,6 +7302,7 @@ impl HostMut<'_> {
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: m.value,
             elaborates: None,

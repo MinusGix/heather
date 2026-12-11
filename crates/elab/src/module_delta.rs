@@ -20,7 +20,7 @@ use crate::metaprograms::MetaDef;
 use crate::names::{GlobalRegistration, NameKind, Scope};
 use crate::resolve::DerivedInst;
 use crate::slots::Slot;
-use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo, InstKey};
+use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo, InstKey};
 use crate::{pool, stats, ElabError, Elaborator, R};
 use crate::module_image::same_proof;
 use crate::module_pass::ModulePassMut;
@@ -393,6 +393,9 @@ pub(crate) enum DeltaEvent {
     /// A registered value (`register def`): its global, by key, under the
     /// key of its type.
     Registered { ty: String, global: String },
+    /// A verified computational replacement (`csimp theorem`): redirects `src`
+    /// to `dst` in the untrusted evaluator (`crates/run`).
+    Csimp(CsimpRule),
     /// An interface definition (`interfaces.rs`), by global key.
     Interface { key: String, info: crate::interfaces::InterfaceInfo },
     Repr {
@@ -679,6 +682,11 @@ impl DeltasMut<'_> {
     pub(crate) fn semantic_commit_registered(&mut self, ty: String, global: String) {
         Deltas(self).record_module_event(|| DeltaEvent::Registered { ty: ty.clone(), global: global.clone() });
         self.traits.commit_registered(ty, global);
+    }
+
+    pub(crate) fn semantic_commit_csimp(&mut self, rule: CsimpRule) {
+        Deltas(self).record_module_event(|| DeltaEvent::Csimp(rule.clone()));
+        self.traits.commit_csimp(rule);
     }
 
     pub(crate) fn semantic_commit_interface(&mut self, key: String, info: crate::interfaces::InterfaceInfo) {
@@ -1621,6 +1629,7 @@ impl DeltasMut<'_> {
             DeltaEvent::Derived(info) => self.semantic_commit_derived(info),
             DeltaEvent::Evidence(rule) => self.semantic_commit_evidence(rule),
             DeltaEvent::Registered { ty, global } => self.semantic_commit_registered(ty, global),
+            DeltaEvent::Csimp(rule) => self.semantic_commit_csimp(rule),
             DeltaEvent::Interface { key, info } => self.semantic_commit_interface(key, info),
             DeltaEvent::Repr { key, name, info, monomorph, obligations } => {
                 self.semantic_commit_repr(key, name, info, monomorph, obligations);
@@ -1673,6 +1682,8 @@ impl Deltas<'_> {
                 if self.traits.derived().iter().any(|old| old.abs == info.abs) => Some("derived-instance"),
             DeltaEvent::Evidence(rule) if self.traits.has_evidence(&rule.global) => Some("evidence-rule"),
             DeltaEvent::Registered { global, .. } if self.traits.is_registered(global) => Some("registered-value"),
+            DeltaEvent::Csimp(rule) if self.traits.has_csimp(&rule.src) => Some("csimp-replacement"),
+            DeltaEvent::Csimp(rule) if self.traits.csimp_cycle(&rule.src, &rule.dst).is_some() => Some("csimp-cycle"),
             DeltaEvent::Interface { key, .. } if self.interfaces.get(key).is_some() => Some("interface"),
             DeltaEvent::Repr { key, name, monomorph, .. }
                 if self.representations.for_spec(key).is_some()
@@ -1782,6 +1793,7 @@ mod tests {
             "self.traits.commit_instance(",
             "self.traits.commit_designation(",
             "self.traits.commit_derived(",
+            "self.traits.commit_csimp(",
             "self.representations.commit_repr(",
             "self.representations.commit_impl(",
             "self.meta_programs.commit(",

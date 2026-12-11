@@ -937,7 +937,7 @@ fn hg_op_field_name(n: Nat) → String {
 fn build_one_snap_node_gen(s: SnapInfo, b: CCBuild, sn_idx: Nat, sn: SNode, gen: Nat) → CCBuild {
     let has_hid = match sn.hidden { Nil => False, Cons(_, _) => True };
     let res: Pair<Nat, CCBuild> = match sn.head {
-        SGlobal(g, _) => match sn.args {
+        SGlobal(g, gname) => match sn.args {
             Nil => {
                 let key = HKGlobal(g.id, sn.hidden);
                 match find_head(b.heads, key) {
@@ -956,12 +956,23 @@ fn build_one_snap_node_gen(s: SnapInfo, b: CCBuild, sn_idx: Nat, sn: SNode, gen:
                     },
                 }
             },
-            Cons(_, _) => {
-                let key = HKGlobal(g.id, norm_hidden_snap(s, True, sn.hidden));
-                let head_e = apply_hidden_handles(s, Global(g), sn.hidden);
-                match intern_head_atom(s, b, key, head_e, False, "", has_hid, False, "", gen) {
-                    Pair(h_cc, b1) => curry_args(s, b1, sn_idx, h_cc, sn.args, 0, 0, 0, False, "", has_hid, False, "", gen),
-                }
+            Cons(_, _) => match str_eq(gname, "Succ") {
+                True => match intern_ctor_ty(b, g.id) {
+                    Pair(cty, b0) => {
+                        let key = HKGlobal(g.id, norm_hidden_snap(s, True, sn.hidden));
+                        let head_e = apply_hidden_handles(s, Global(g), sn.hidden);
+                        match intern_head_atom(s, b0, key, head_e, False, "", has_hid, True, "Succ", gen) {
+                            Pair(h_cc, b1) => curry_args(s, b1, sn_idx, h_cc, sn.args, cty, 1, sn.args.len(), False, "", has_hid, True, "Succ", gen),
+                        }
+                    },
+                },
+                False => {
+                    let key = HKGlobal(g.id, norm_hidden_snap(s, True, sn.hidden));
+                    let head_e = apply_hidden_handles(s, Global(g), sn.hidden);
+                    match intern_head_atom(s, b, key, head_e, False, "", has_hid, False, "", gen) {
+                        Pair(h_cc, b1) => curry_args(s, b1, sn_idx, h_cc, sn.args, 0, 0, 0, False, "", has_hid, False, "", gen),
+                    }
+                },
             },
         },
         SLocal(x) => match sn.args {
@@ -1860,7 +1871,10 @@ fn replay_edge_forward(
                         None => pure(None),
                         Some(pf_c) => inj_field(pf_c, fidx).bind(λ ic => match ic {
                             Accepted(h) => pure(Some(orient(Hd(h)))),
-                            Refused(_) => pure(None),
+                            Refused(_) => lookup("logic::eq_succ_inj").bind(λ lc => match lc {
+                                Accepted(si) => pure(Some(orient(App(App(App(Global(si), Blank), Blank), pf_c)))),
+                                Refused(_) => pure(None),
+                            }),
                         }),
                     })
                 },
