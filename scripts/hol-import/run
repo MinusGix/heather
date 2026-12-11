@@ -15,8 +15,11 @@
 #   run check [x86] [arm64]             Heather. Kernel-checks the modules.
 #   run replay <workdir>                Heather and git. Fetches x86-hol at the
 #       commit the dump names and evaluates its hardware observations on the
-#       checked-in x86-64 module. RANGE="first last" replays a slice, CHUNK
-#       sets the cases per file, JOBS the parallelism.
+#       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
+#       default all), RANGE="first end" the cases from first up to but not
+#       including end, CHUNK the cases per file, JOBS the parallelism, LIMITS
+#       the rails of each evaluation (default dev,cpu=900). A file that
+#       already has an output is not run again: delete its .out to rerun it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -115,11 +118,11 @@ case $tier in
     (cd "$W/x86-hol" && git checkout --detach "$rev")
     mkdir -p "$W/x86/replay"
     py "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
-    py "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${RANGE:-}
+    py "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${CORPUS:-all} ${RANGE:-}
     # Untrusted evaluation; the evaluator's step budget is per file, hence the small files.
     (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
-      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits dev,cpu=900 -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V")
+      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "${LIMITS:-dev,cpu=900}")
     py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
     ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
