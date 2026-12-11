@@ -130,9 +130,9 @@ fn an_unfetched_common_prelude_is_still_imported_implicitly() {
     assert!(report.ok(), "{report:?}");
 }
 
-/// A level imports what its world writes and nothing else: with the common
-/// prelude in the session, a playground buffer gets it implicitly and a
-/// level does not.
+/// A level imports what its world's `import` lines name and nothing else:
+/// with the common prelude in the session, a playground buffer gets it
+/// implicitly and a level does not, nor a module its body names.
 #[test]
 fn a_level_does_not_import_the_common_prelude() {
     let world = heather_web::parse_world(
@@ -145,4 +145,10 @@ fn a_level_does_not_import_the_common_prelude() {
     assert!(level.solved, "{level:?}");
     assert_eq!(level.report.modules, vec![heather_web::SCRATCH_MODULE]);
     assert_eq!(s.check_text("main", "theorem t(): Zero = Zero { refl }\n").missing, vec![heather_elab::COMMON_MODULE]);
+    // Nor a module a qualified path in the body names: the level checks
+    // without it, and the path does not resolve.
+    s.set_imports("automation", Vec::new());
+    let level = s.check_level(&world.levels[0], "automation::prove()");
+    assert!(level.report.missing.is_empty() && !level.solved, "{level:?}");
+    assert_eq!(level.report.modules, vec![heather_web::SCRATCH_MODULE]);
 }

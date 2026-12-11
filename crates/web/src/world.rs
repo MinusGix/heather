@@ -14,7 +14,8 @@
 //!
 //! // @level The title of a level
 //! // Its introduction, any number of plain comment lines (Markdown).
-//! // @hint One hint per line; shown one at a time.
+//! // @hint One hint per mark, shown one at a time; plain comment lines
+//! // right after it continue it.
 //! // @starter ?goal                     ← the body the editor starts from (default `?goal`)
 //! theorem zero_add(n: MyNat): add(Z, n) = n {
 //!     …the reference solution…
@@ -117,6 +118,8 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
             solution: String::new(),
         };
         let mut level_intro = Vec::new();
+        // Whether the line before was a hint's, which a plain line continues.
+        let mut in_hint = false;
         i += 1;
         // The level's comments, up to its declaration.
         while i < lines.len() {
@@ -125,11 +128,18 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
             let comment = comment.strip_prefix(' ').unwrap_or(comment);
             if let Some(hint) = comment.strip_prefix("@hint") {
                 level.hints.push(hint.trim().to_string());
+                in_hint = true;
             } else if let Some(starter) = comment.strip_prefix("@starter") {
                 level.starter = starter.trim().to_string();
+                in_hint = false;
             } else if comment.starts_with('@') {
                 return Err(WorldError { line: i + 1, msg: format!("unknown mark `{}`", comment.split_whitespace().next().unwrap_or(comment)) });
+            } else if in_hint && !comment.trim().is_empty() {
+                let hint = level.hints.last_mut().expect("a hint before");
+                hint.push(' ');
+                hint.push_str(comment.trim());
             } else {
+                in_hint = false;
                 level_intro.push(comment.to_string());
             }
             i += 1;
@@ -261,7 +271,7 @@ impl World {
 mod tests {
     use super::*;
 
-    const WORLD: &str = "//! # Tiny\n//! Hello.\n\ninductive B { T, F }\n\n// @level First\n// Prove it.\n// @hint Try `refl`.\ntheorem t_eq(): T = T {\n    refl\n}\n\n// @level Second\n// @starter refl\ntheorem f_eq():\n    F = F {\n    refl\n}\n";
+    const WORLD: &str = "//! # Tiny\n//! Hello.\n\ninductive B { T, F }\n\n// @level First\n// Prove it.\n// @hint Try\n// `refl`.\ntheorem t_eq(): T = T {\n    refl\n}\n\n// @level Second\n// @starter refl\ntheorem f_eq():\n    F = F {\n    refl\n}\n";
 
     #[test]
     fn levels_are_read_with_prefix_header_and_solution() {
@@ -277,7 +287,7 @@ mod tests {
         assert_eq!(first.starter, "?goal");
         assert_eq!(first.header, "theorem t_eq(): T = T {");
         assert_eq!(first.solution, "refl");
-        assert!(first.prefix.ends_with("// @hint Try `refl`.\n"));
+        assert!(first.prefix.ends_with("// @hint Try\n// `refl`.\n"));
         let second = &w.levels[1];
         assert_eq!(second.header, "theorem f_eq():\n    F = F {");
         assert_eq!(second.starter, "refl");

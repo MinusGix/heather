@@ -311,11 +311,12 @@ impl Session {
         self.check_source(name, src, true)
     }
 
-    /// [`Self::check_text`], giving `src` the common prelude as an implicit
-    /// import only when `implicit_common` says so. Its imports get it by
-    /// the loader's rules all the same.
-    fn check_source(&mut self, name: &str, src: &str, implicit_common: bool) -> Report {
-        let (imports, missing) = match self.closure(name, src, implicit_common) {
+    /// [`Self::check_text`], giving `src` the loader's implicit imports
+    /// (the modules its qualified paths name, and the common prelude) only
+    /// when `implicit` says so. Its imports get them by the loader's rules
+    /// all the same.
+    fn check_source(&mut self, name: &str, src: &str, implicit: bool) -> Report {
+        let (imports, missing) = match self.closure(name, src, implicit) {
             Ok(closure) => closure,
             Err(diagnostic) => return Report { diagnostics: vec![diagnostic], ..Report::default() },
         };
@@ -410,13 +411,15 @@ impl Session {
     /// report are the assembled text's; [`LevelReport::body_at`] says where
     /// the body starts in it.
     ///
-    /// A level imports what its world writes and nothing else: not the
-    /// common prelude a library bundle would give every other buffer. A
-    /// world that builds its own numbers from nothing teaches with the
-    /// prelude's tactics alone, and none of `common`'s lemmas or automation
-    /// solves a level the world has not taught yet. (A world that imports a
-    /// library module gets that module's own closure, `common` included,
-    /// as on the command line.)
+    /// A level imports what its world's `import` lines name and nothing
+    /// else: not the common prelude a library bundle gives every other
+    /// buffer, and not a module a qualified path names, which a player
+    /// could otherwise write in a body (`omega::…`). A world that builds
+    /// its own numbers from nothing teaches with the prelude's tactics
+    /// alone, and none of the library's lemmas or automation solves a level
+    /// the world has not taught yet. (A world that imports a library module
+    /// gets that module's own closure, `common` included, as on the command
+    /// line.)
     pub fn check_level(&mut self, level: &Level, body: &str) -> LevelReport {
         let (text, at) = level.assemble(body);
         let mut report = self.check_source(SCRATCH_MODULE, &text, false);
@@ -432,10 +435,10 @@ impl Session {
     /// session's modules, in dependency order, without `root` itself; and
     /// the modules of it the session has no source for yet
     /// ([`Report::missing`]), also in dependency order.
-    fn closure(&self, root: &str, src: &str, implicit_common: bool) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
+    fn closure(&self, root: &str, src: &str, implicit: bool) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
         let mut walk = Walk {
             stack: vec![root.to_string()],
-            root_common: implicit_common,
+            root_implicit: implicit,
             done: BTreeSet::new(),
             order: Vec::new(),
             missing: Vec::new(),
@@ -450,8 +453,8 @@ impl Session {
     }
 
     fn visit(&self, name: &str, src: &str, walk: &mut Walk) -> Result<(), Diagnostic> {
-        let common = walk.root_common || walk.stack.len() > 1;
-        for (module, span) in self.imports_of(name, src, common) {
+        let implicit = walk.root_implicit || walk.stack.len() > 1;
+        for (module, span) in self.imports_of(name, src, implicit) {
             if walk.done.contains(&module) {
                 continue;
             }
@@ -491,9 +494,9 @@ impl Session {
     /// (`crates/cli/src/loader.rs`): the leading imports, then each module
     /// of the session a qualified path names (visible qualified only,
     /// docs/language/modules-design.md §3.8), and the common prelude ahead
-    /// of all, for a module outside its closure, unless `implicit_common`
-    /// is false.
-    fn imports_of(&self, name: &str, src: &str, implicit_common: bool) -> Vec<(String, Option<Span>)> {
+    /// of all, for a module outside its closure. With `implicit` false, the
+    /// leading imports alone.
+    fn imports_of(&self, name: &str, src: &str, implicit: bool) -> Vec<(String, Option<Span>)> {
         if let Some(imports) = self.imports.get(name) {
             return imports.iter().map(|m| (m.clone(), None)).collect();
         }
@@ -502,6 +505,9 @@ impl Session {
             .filter(|i| i.module != heather_elab::PRELUDE_MODULE)
             .map(|i| (i.module, Some(i.module_span)))
             .collect();
+        if !implicit {
+            return imports;
+        }
         for written in heather_syntax::written_paths(src) {
             if written != name
                 && written != heather_elab::PRELUDE_MODULE
@@ -512,8 +518,7 @@ impl Session {
             }
         }
         let common = heather_elab::COMMON_MODULE;
-        if implicit_common
-            && name != common
+        if name != common
             && self.known(common)
             && !imports.iter().any(|(m, _)| m == common)
             && !self.common_closure().contains(name)
@@ -608,9 +613,9 @@ impl Session {
 struct Walk {
     /// The modules being visited, the root first: an import of one is a cycle.
     stack: Vec<String>,
-    /// Whether the root imports the common prelude implicitly (every other
-    /// module of the walk does, by the loader's rules).
-    root_common: bool,
+    /// Whether the root gets the loader's implicit imports (every other
+    /// module of the walk does).
+    root_implicit: bool,
     done: BTreeSet<String>,
     order: Vec<(String, String)>,
     missing: Vec<String>,
