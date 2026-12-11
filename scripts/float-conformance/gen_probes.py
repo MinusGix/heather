@@ -28,12 +28,9 @@ interchange encoding are
 
 and a recorded NaN is matched by `is_nan`, whatever its payload.
 
-binary64. Addition, subtraction, multiplication, fused multiply-add and the
-conversions are stated through the operations at every format, special values
-and signed zeros included. Division and square root at binary64 are left out:
-they still round through the format's whole exponent range, a 1075-bit count,
-and do not evaluate there (issues/float-ops-evaluate-at-binary64.md). `eval`
-reports what it leaves out.
+Every operation is stated through the library's own operation at every
+format, special values and signed zeros included. `eval` reports anything it
+leaves out; nothing is at present.
 """
 import sys
 
@@ -89,8 +86,6 @@ def parse(line):
 
 def call(op, fmt, mode, a, b, c):
     """The library call and the format of its result; (None, reason) for a vector that is left out."""
-    if fmt == 'b64' and op in ('div', 'sqrt'):
-        return None, op + ' at binary64'
     m = 'mode := ' + MODES[mode]
     if op == 'convert':
         frm, to = fmt.split('>')
