@@ -61,6 +61,9 @@ jobs:
       - name: Build the page and its library
         run: scripts/web-build --site
 
+      - name: The gating rules
+        run: node web/test/progress.mjs
+
       - name: The module, as the page drives it
         run: node web/test/smoke.mjs
 
