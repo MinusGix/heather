@@ -32,7 +32,7 @@
 //! of the crate.
 
 pub mod help;
-mod json;
+pub mod json;
 pub mod spec;
 
 /// How a flag takes its value.
@@ -334,7 +334,7 @@ pub struct CliError {
 }
 
 impl CliError {
-    fn new(code: &'static str, message: String) -> CliError {
+    pub(crate) fn new(code: &'static str, message: String) -> CliError {
         CliError { code, message, helps: Vec::new(), usage: None, notes: Vec::new() }
     }
 

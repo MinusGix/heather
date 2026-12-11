@@ -19,6 +19,7 @@
 // `check --expectations`' reader, here so its unit tests run with the lib.
 pub mod args;
 pub mod expect;
+pub mod explain;
 // Untrusted Ψ→K0 exporter and `heather export-k0` driver.
 pub mod export_k0;
 // The declarations of the functions `crates/linked` links, generated: here

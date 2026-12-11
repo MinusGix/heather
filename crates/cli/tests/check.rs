@@ -53,14 +53,14 @@ fn bad_file_prints_all_diagnostics_exit_one() {
     let err = String::from_utf8_lossy(&out.stderr);
     // A false `refl` keeps the kernel's verdict and is pointed at the `refl`,
     // with both sides (`issues/elab-refl-accepts-match-eta-kernel-rejects.md`) …
-    assert!(err.contains("error: the kernel rejected `broken`: NotConvertible"), "{err}");
+    assert!(err.contains("error[conv/mismatch]: the kernel rejected `broken`: NotConvertible"), "{err}");
     assert!(
         err.contains("`refl` needs both sides to be definitionally equal"),
         "{err}"
     );
     assert!(err.contains("--> bad.hthr:6:5"), "{err}");
     // … while a refusal checking holds no note about stays at its declaration.
-    assert!(err.contains("error: the kernel rejected `unchecked`: NotConvertible"), "{err}");
+    assert!(err.contains("error[conv/mismatch]: the kernel rejected `unchecked`: NotConvertible"), "{err}");
     assert!(err.contains("--> bad.hthr:12:1"), "{err}");
     assert!(err.contains("unsolved goals in `open_goal`"), "{err}");
     assert!(err.contains("bad.hthr: 3 errors"), "{err}");
@@ -380,7 +380,7 @@ fn warning_producing_modules_replay_the_same_diagnostics() {
     for run in 0..2 {
         let out = heather(&["check", "--cache-dir", &arg, "warning.hthr"]);
         assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("warning:"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("warning[lint/"));
         if let Some(cold) = &cold_diagnostics {
             assert_eq!(&out.stderr, cold, "cached diagnostics must be byte-identical");
         } else {
@@ -1018,4 +1018,107 @@ theorem nested(b: Bit, x: Nat, y: Nat, z: Nat, p: x = y, q: y = z): x = z {
     assert!(fixed.contains("B1 => rewrite(p, q, refl),"), "{fixed}");
 
     std::fs::remove_dir_all(&root).ok();
+}
+
+// ---------------------------------------------------------------------------
+// The formats (`docs/infrastructure/cli-design.md` §6.4, `src/report.rs`): the
+// same run, printed three ways, with the same verdict and exit code.
+
+/// Every line of a JSON-format run is one event of the `heather-events`
+/// schema, on stdout.
+fn events(out: &Output) -> Vec<String> {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<String> = stdout.lines().map(String::from).collect();
+    for line in &lines {
+        assert!(
+            line.starts_with("{\"v\":1,\"event\":\"") && line.ends_with('}'),
+            "not an event: {line}"
+        );
+    }
+    lines
+}
+
+#[test]
+fn a_json_run_is_a_stream_of_events_ending_in_its_exit_code() {
+    let out = heather(&["check", "--format", "json", "bad.hthr"]);
+    assert_eq!(out.status.code(), Some(1), "the format never changes the exit code");
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    let events = events(&out);
+    let diagnostics: Vec<&String> = events.iter().filter(|e| e.contains("\"event\":\"diagnostic\"")).collect();
+    assert_eq!(diagnostics.len(), 3, "{events:#?}");
+    for (d, code) in diagnostics.iter().zip(["conv/mismatch", "conv/mismatch", "elab/unsolved-goals"]) {
+        assert!(d.contains(&format!("\"code\":\"{code}\"")), "{d}");
+        assert!(d.contains("\"file\":\"bad.hthr\""), "{d}");
+    }
+    assert!(diagnostics[0].contains("\"line\":6,\"col\":5"), "{}", diagnostics[0]);
+    // An unsolved goal comes with its goals as data.
+    assert!(
+        diagnostics[2].contains("\"goals\":[{\"decl\":\"open_goal\",\"name\":"),
+        "{}",
+        diagnostics[2]
+    );
+    let verdict = &events[events.len() - 2];
+    assert!(verdict.contains("\"event\":\"verdict\",\"path\":\"bad.hthr\",\"status\":\"failed\""), "{verdict}");
+    assert!(verdict.contains("\"errors\":3"), "{verdict}");
+    assert_eq!(
+        events.last().unwrap(),
+        "{\"v\":1,\"event\":\"end\",\"status\":\"failed\",\"exit\":1,\"errors\":3,\"warnings\":0,\"served_by\":\"process\"}"
+    );
+}
+
+#[test]
+fn json_is_the_same_as_format_json() {
+    let a = heather(&["check", "--json", "good.hthr"]);
+    let b = heather(&["check", "--format=json", "good.hthr"]);
+    assert_eq!(a.status.code(), Some(0));
+    assert_eq!(a.stdout, b.stdout);
+    let events = events(&a);
+    assert!(
+        events[0].contains("\"status\":\"ok\",\"headline\":\"ok\",\"line\":\"good.hthr: ok\""),
+        "the record carries the ok line's words: {}",
+        events[0]
+    );
+}
+
+/// Short: one line per diagnostic and one per target, all on stdout, with
+/// the position the human header gives.
+#[test]
+fn a_short_run_is_one_line_per_diagnostic_and_target() {
+    let out = heather(&["check", "--format", "short", "bad.hthr"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    assert!(lines[0].starts_with("bad.hthr:6:5: error[conv/mismatch]: the kernel rejected `broken`"), "{stdout}");
+    assert_eq!(
+        lines[2],
+        "bad.hthr:21:5: error[elab/unsolved-goals]: unsolved goals in `open_goal`: ?later : id_nat(n) = id_nat(n)"
+    );
+    assert_eq!(lines[3], "bad.hthr: FAILED — 3 errors");
+    let warned = heather(&["check", "--format", "short", "warning.hthr"]);
+    assert_eq!(warned.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&warned.stdout);
+    assert!(stdout.contains(": warning[lint/"), "{stdout}");
+    assert!(stdout.ends_with("warning.hthr: ok\n"), "{stdout}");
+}
+
+#[test]
+fn a_load_failure_is_a_coded_diagnostic_in_every_format() {
+    let out = heather(&["check", "--format", "json", "cyc_a.hthr"]);
+    assert_eq!(out.status.code(), Some(2));
+    let events = events(&out);
+    assert!(events[0].contains("\"code\":\"load/import-cycle\""), "{}", events[0]);
+    assert!(events.last().unwrap().contains("\"exit\":2"));
+    let human = heather(&["check", "cyc_a.hthr"]);
+    let err = String::from_utf8_lossy(&human.stderr);
+    assert!(err.starts_with("error[load/import-cycle]: import cycle: "), "{err}");
+}
+
+#[test]
+fn an_unknown_format_is_refused() {
+    let out = heather(&["check", "--format", "xml", "good.hthr"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("`--format` takes `human`, `short` or `json`, not `xml`"), "{err}");
 }

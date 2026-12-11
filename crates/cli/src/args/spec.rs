@@ -336,22 +336,37 @@ pub static BUILD_WORKER: Flag = Flag {
 pub static CHECK_FLAGS: &[&Flag] = &[
     &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY,
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
-    &TIMINGS, &JSON_IGNORED_BY_CHECK, &KERNEL_WORKERS,
+    &TIMINGS, &FORMAT, &CHECK_JSON, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
     &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED,
 ];
 
-/// `check` reads its options with the parser `obligations` and `axioms`
-/// share, so it has always accepted their `--json`, and ignored it.
-pub static JSON_IGNORED_BY_CHECK: Flag = Flag {
+/// `--format`: how `check` prints its run (`crates/cli/src/report.rs`).
+pub static FORMAT: Flag = Flag {
+    name: "--format",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<human|short|json>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::Forward,
+    help: "how to print the run: `human` (the default), `short` (one line per diagnostic and per target, \
+           on stdout) or `json` (one event per line on stdout: notices, diagnostics with their codes, a \
+           verdict per target, an end). The format never changes the verdict or the exit code",
+};
+
+/// `check`'s `--json`. `check` reads its options with the parser
+/// `obligations` and `axioms` share, so it always accepted their `--json`;
+/// it now means what it says there.
+pub static CHECK_JSON: Flag = Flag {
     name: "--json",
     aliases: &[],
     arity: Arity::Switch,
     repeat: false,
-    group: Group::Internal,
+    group: Group::Output,
     effect: Effect::Presentation,
     daemon: Daemon::Forward,
-    help: "accepted and ignored by `check` (it is `obligations`' and `axioms`' flag)",
+    help: "the same as `--format json`",
 };
 
 // ---------------------------------------------------------------------------
@@ -443,7 +458,7 @@ pub static WATCH: Command = Command {
         &INTERVAL_MS,
         &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY,
         &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
-        &TIMINGS, &JSON_IGNORED_BY_CHECK, &KERNEL_WORKERS,
+        &TIMINGS, &FORMAT, &CHECK_JSON, &KERNEL_WORKERS,
         &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
         &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED,
     ],
@@ -1378,8 +1393,26 @@ pub static DAEMON: Command = Command {
 };
 
 /// Every command, in overview order.
+pub static EXPLAIN: Command = Command {
+    name: "explain",
+    section: Section::Check,
+    about: "what a diagnostic code means, and what usually fixes it",
+    positionals: &[Positional {
+        name: "[<code>]",
+        help: "a code as diagnostics print it (`conv/mismatch`), or a family (`tactic`); none lists every code",
+    }],
+    min: 0,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather explain conv/mismatch", "heather explain tactic", "heather explain"],
+    notes: &["The pages are `docs/diagnostics/<family>/<name>.md`, compiled in; a code without a page of its own prints its family's."],
+};
+
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS,
+    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN,
     &COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS,
     &LIFT_OBJ, &AUDIT_OBJ,
     &EXPORT_K0, &WEB_BUNDLE,

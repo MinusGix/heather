@@ -1,0 +1,603 @@
+//! What a `heather check` run reports, as events, and the three ways of
+//! printing them (`docs/infrastructure/cli-design.md` §6).
+//!
+//! A run is a sequence of events: notices (a cache throwing a file away, a
+//! stale image replayed), diagnostics (each with a `family/name` code), one
+//! verdict per target named on the command line (the assurance record: what
+//! the `ok` line says, typed), and an end. [`Reporter`] receives them and
+//! renders them as the run goes, so a run stopped by a rail has already
+//! printed everything that finished:
+//!
+//! - **human**: what `heather check` has always printed. Diagnostics and
+//!   notices on stderr, `ok` lines on stdout, colour only on a terminal.
+//! - **short**: one line per diagnostic and one per target, on stdout; the
+//!   cheapest rendering for a reader with little room.
+//! - **json**: one JSON object per line on stdout (`"v":1`), each with an
+//!   `"event"`; the `heather-events` schema.
+//!
+//! A format never changes a verdict or an exit code, only how it is printed.
+//! The process and the daemon (`daemon.rs`) report through the same code,
+//! so the two cannot drift apart in what they say.
+
+use std::io::Write;
+
+use heather_cli::args::json;
+use heather_elab::{ElabError, Warning};
+
+use crate::color;
+
+/// How a run is printed (`--format`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Format {
+    #[default]
+    Human,
+    Short,
+    Json,
+}
+
+impl Format {
+    pub(crate) fn parse(s: &str) -> Result<Format, String> {
+        match s {
+            "human" => Ok(Format::Human),
+            "short" => Ok(Format::Short),
+            "json" => Ok(Format::Json),
+            _ => Err(format!("`--format` takes `human`, `short` or `json`, not `{s}`")),
+        }
+    }
+}
+
+/// The version of the event schema, in every event (`"v"`).
+pub(crate) const EVENTS_VERSION: usize = 1;
+
+/// The assurance record of one target: everything its `ok` line says,
+/// typed, plus what the line leaves to the notices above it.
+pub(crate) struct Verdict<'a> {
+    /// The target as the command line spelled it.
+    pub path: &'a str,
+    pub ok: bool,
+    /// `--only`: the run elaborated just these declarations.
+    pub only: bool,
+    /// Declarations elaborated for `--only`.
+    pub forced_items: usize,
+    /// Declarations replayed after an edit (`--cache`) or for `--only`.
+    pub replayed_items: usize,
+    /// Refusals `// expect-error` directives expected, and got.
+    pub expected_refusals: usize,
+    /// `--cache`: what the stores answered. `None` for a run without one,
+    /// whose every declaration faced this process's kernel.
+    pub cache: Option<CacheCounts>,
+    /// `--accept-stale-images`: images of another build may be replayed.
+    pub stale_images: bool,
+}
+
+/// The cache's share of a verdict.
+pub(crate) struct CacheCounts {
+    pub kernel_checked: usize,
+    pub from_cache: usize,
+    pub modules_replayed: usize,
+    /// Modules moved onto a changed dependency world.
+    pub relocated: usize,
+    /// Replays a stored verdict vouched for whole.
+    pub vouched_whole: usize,
+    /// Modules the daemon answered from memory.
+    pub resident: usize,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+impl Verdict<'_> {
+    /// The status word and its qualifier, as the `ok` line opens: `ok`,
+    /// `ok (cache)`, `ok (only)`, `FAILED`. The bare `ok` is reserved for an
+    /// unqualified full check, which is why a gate can demand it.
+    pub(crate) fn headline(&self) -> &'static str {
+        match (self.ok, self.only, self.cache.is_some()) {
+            (false, _, _) => "FAILED",
+            (true, true, _) => "ok (only)",
+            (true, false, true) => "ok (cache)",
+            (true, false, false) => "ok",
+        }
+    }
+
+    /// What follows the headline on the human `ok` line, from ` — ` on.
+    fn detail(&self) -> String {
+        let refusals = match self.expected_refusals {
+            0 => String::new(),
+            n => format!(", {} matched", plural(n, "expected refusal", "expected refusals")),
+        };
+        if self.only {
+            // Reserved wording, like `(cache)`: a `--only` run never reads
+            // as a check of the module (`docs/infrastructure/check-only-design.md` §3).
+            return format!(
+                " — {} elaborated for --only, {} replayed{refusals}",
+                plural(self.forced_items, "declaration", "declarations"),
+                self.replayed_items,
+            );
+        }
+        match &self.cache {
+            Some(c) => {
+                // Modules moved onto a changed world are replays too, and said
+                // so only when there are any
+                // (`docs/infrastructure/module-interface-cutoff-design.md`); a replay a
+                // stored verdict vouched for whole asked nothing about its
+                // declarations (`docs/infrastructure/module-dag-design.md` §13).
+                let mut extra = String::new();
+                if c.relocated > 0 {
+                    extra.push_str(&format!(" ({} moved onto a changed dependency world)", c.relocated));
+                }
+                if c.vouched_whole > 0 {
+                    extra.push_str(&format!(" ({} vouched for whole)", c.vouched_whole));
+                }
+                if c.resident > 0 {
+                    extra.push_str(&format!(" ({} resident)", c.resident));
+                }
+                format!(
+                    " — {} kernel-checked, {} accepted from cache, {} replayed{extra}, {} replayed after an edit{refusals}",
+                    plural(c.kernel_checked, "declaration", "declarations"),
+                    c.from_cache,
+                    plural(c.modules_replayed, "semantic module", "semantic modules"),
+                    plural(self.replayed_items, "declaration", "declarations"),
+                )
+            }
+            // A green line that leaned on directives says how many refusals
+            // it matched, so it never reads like a file where everything
+            // checked.
+            None if self.expected_refusals > 0 => format!(" — {}", &refusals[2..]),
+            None => String::new(),
+        }
+    }
+
+    fn json(&self, errors: usize, warnings: usize, served_by: &str) -> String {
+        let cache = match &self.cache {
+            None => json::null(),
+            Some(c) => json::object(&[
+                ("kernel_checked", json::number(c.kernel_checked)),
+                ("from_cache", json::number(c.from_cache)),
+                ("modules_replayed", json::number(c.modules_replayed)),
+                ("relocated", json::number(c.relocated)),
+                ("vouched_whole", json::number(c.vouched_whole)),
+                ("resident", json::number(c.resident)),
+            ]),
+        };
+        json::object(&[
+            ("v", json::number(EVENTS_VERSION)),
+            ("event", json::string("verdict")),
+            ("path", json::string(self.path)),
+            ("status", json::string(if self.ok { "ok" } else { "failed" })),
+            ("headline", json::string(self.headline())),
+            ("line", json::string(&self.human_line(false))),
+            ("only", json::bool(self.only)),
+            ("forced_items", json::number(self.forced_items)),
+            ("replayed_items", json::number(self.replayed_items)),
+            ("expected_refusals", json::number(self.expected_refusals)),
+            ("cache", cache),
+            ("images", json::string(if self.stale_images { "accept-stale" } else { "exact" })),
+            ("env", weakening_env()),
+            ("errors", json::number(errors)),
+            ("warnings", json::number(warnings)),
+            ("served_by", json::string(served_by)),
+        ])
+    }
+
+    /// The human line: `path: ok (cache) — …`, or for a failed target the
+    /// short renderer's `path: FAILED — 1 error`.
+    fn human_line(&self, color: bool) -> String {
+        match self.headline().split_once(' ') {
+            Some((word, rest)) => format!("{}: {} {rest}{}", self.path, color::success(word, color), self.detail()),
+            None if self.ok => format!("{}: {}{}", self.path, color::success("ok", color), self.detail()),
+            None => format!("{}: FAILED", self.path),
+        }
+    }
+}
+
+/// The `HEATHER_*` variables set in this process that weaken a verdict or
+/// select what a run means: what an `ok` cannot show by itself.
+fn weakening_env() -> String {
+    use heather_cli::args::Effect;
+    json::array(
+        heather_cli::args::spec::ENV
+            .iter()
+            .filter(|v| matches!(v.effect, Effect::Weakens | Effect::Selects))
+            .filter_map(|v| {
+                let value = std::env::var_os(v.name)?;
+                Some(json::object(&[
+                    ("name", json::string(v.name)),
+                    ("value", json::string(&value.to_string_lossy())),
+                ]))
+            }),
+    )
+}
+
+/// `line:col`, one-based, columns in characters.
+fn line_col(src: &str, byte: usize) -> (usize, usize) {
+    let mut at = byte.min(src.len());
+    while !src.is_char_boundary(at) {
+        at -= 1;
+    }
+    let upto = &src[..at];
+    let line = upto.matches('\n').count() + 1;
+    let start = upto.rfind('\n').map_or(0, |nl| nl + 1);
+    (line, upto[start..].chars().count() + 1)
+}
+
+/// Receives a run's events and prints them in its format.
+pub(crate) struct Reporter<'a> {
+    format: Format,
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
+    out_color: bool,
+    err_color: bool,
+    /// `process` or `daemon`: who answered, in the verdicts.
+    served_by: &'static str,
+    /// Diagnostics since the last verdict, and in the whole run.
+    target: (usize, usize),
+    total: (usize, usize),
+}
+
+impl<'a> Reporter<'a> {
+    pub(crate) fn new(
+        format: Format,
+        out: &'a mut dyn Write,
+        err: &'a mut dyn Write,
+        (out_color, err_color): (bool, bool),
+        served_by: &'static str,
+    ) -> Self {
+        // Colour is a terminal's; the other formats are read by programs.
+        let human = format == Format::Human;
+        Reporter {
+            format,
+            out,
+            err,
+            out_color: out_color && human,
+            err_color: err_color && human,
+            served_by,
+            target: (0, 0),
+            total: (0, 0),
+        }
+    }
+
+    fn event(&mut self, fields: &[(&str, String)]) {
+        let mut all = vec![("v", json::number(EVENTS_VERSION))];
+        all.extend(fields.iter().cloned());
+        let _ = writeln!(self.out, "{}", json::object(&all));
+    }
+
+    /// A line the run says about itself: a cache file thrown away, a stale
+    /// image replayed. Never a diagnostic.
+    pub(crate) fn notice(&mut self, text: impl std::fmt::Display) {
+        match self.format {
+            Format::Json => {
+                let text = text.to_string();
+                self.event(&[("event", json::string("notice")), ("text", json::string(&text))]);
+            }
+            _ => {
+                let _ = writeln!(self.err, "{text}");
+            }
+        }
+    }
+
+    /// One module's diagnostics, rendered against its own source and path:
+    /// an error in an imported file is that file's error. `expect_hint` is
+    /// the number of `// expect-error` directives a run without
+    /// `--expectations` did not read.
+    pub(crate) fn module(
+        &mut self,
+        shown: &str,
+        src: &str,
+        errs: &[ElabError],
+        warns: &[Warning],
+        expect_hint: Option<usize>,
+    ) {
+        for w in warns {
+            self.target.1 += 1;
+            self.total.1 += 1;
+            let rendered = w.render_snippet(src, shown);
+            match self.format {
+                Format::Human => {
+                    let _ = write!(
+                        self.err,
+                        "{}",
+                        color::diagnostic(&rendered, color::Severity::Warning, self.err_color)
+                    );
+                    let _ = writeln!(self.err);
+                }
+                Format::Short => {
+                    let (line, col) = line_col(src, w.span.start);
+                    let _ = writeln!(self.out, "{shown}:{line}:{col}: warning[{}]: {}", w.code(), first_line(&w.msg));
+                }
+                Format::Json => {
+                    let fields = location(shown, src, w.span.start, w.span.end);
+                    self.diagnostic("warning", &w.code(), &w.msg, &rendered, fields, 1, None);
+                }
+            }
+        }
+        if !warns.is_empty() && self.format == Format::Human {
+            let count = plural(warns.len(), "warning", "warnings");
+            let _ = writeln!(self.err, "{shown}: {}", color::warning_count(&count, self.err_color));
+        }
+        if errs.is_empty() {
+            return;
+        }
+        // One source span elaborated for several declarations reports its
+        // error once per declaration: a `section` head binder is spliced into
+        // every member (docs/language/sections-design.md §5.3), a class
+        // field's type into every projection. Identical renderings are shown
+        // once, with their count.
+        let mut distinct: Vec<(String, &ElabError, usize)> = Vec::new();
+        for e in errs {
+            let text = e.render_snippet(src, shown);
+            match distinct.iter_mut().find(|(t, _, _)| *t == text) {
+                Some((_, _, k)) => *k += 1,
+                None => distinct.push((text, e, 1)),
+            }
+        }
+        self.target.0 += distinct.len();
+        self.total.0 += distinct.len();
+        for (i, (text, e, k)) in distinct.iter().enumerate() {
+            match self.format {
+                Format::Human => {
+                    if i > 0 {
+                        let _ = writeln!(self.err);
+                    }
+                    let _ = write!(self.err, "{}", color::diagnostic(text, color::Severity::Error, self.err_color));
+                    if *k > 1 {
+                        let _ = writeln!(
+                            self.err,
+                            "  = this error was reported {k} times at this span, once per declaration elaborating it"
+                        );
+                    }
+                }
+                Format::Short => {
+                    let at = match e.span() {
+                        Some(span) => {
+                            let (line, col) = line_col(src, span.start);
+                            format!("{shown}:{line}:{col}")
+                        }
+                        None => shown.to_string(),
+                    };
+                    let times = if *k > 1 { format!(" (reported {k} times)") } else { String::new() };
+                    let _ = writeln!(self.out, "{at}: error[{}]: {}{times}", e.code(), short_message(e));
+                }
+                Format::Json => {
+                    let fields = match e.span() {
+                        Some(span) => location(shown, src, span.start, span.end),
+                        None => vec![("file", json::string(shown))],
+                    };
+                    let goals = goals_json(e, src);
+                    self.diagnostic("error", &e.code(), e.to_string().trim_end(), text, fields, *k, goals);
+                }
+            }
+        }
+        let hint = expect_hint.map(|n| {
+            format!(
+                "{shown}: {} here; `heather check --expectations` reads them",
+                plural(n, "`// expect-error` directive", "`// expect-error` directives"),
+            )
+        });
+        match self.format {
+            Format::Human => {
+                let count = plural(distinct.len(), "error", "errors");
+                let _ = writeln!(self.err, "\n{shown}: {}", color::error_count(&count, self.err_color));
+                if let Some(hint) = hint {
+                    let _ = writeln!(self.err, "{hint}");
+                }
+            }
+            Format::Short => {
+                if let Some(hint) = hint {
+                    let _ = writeln!(self.out, "{hint}");
+                }
+            }
+            Format::Json => {
+                if let Some(hint) = hint {
+                    self.notice(&hint);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn diagnostic(
+        &mut self,
+        severity: &str,
+        code: &str,
+        message: &str,
+        rendered: &str,
+        location: Vec<(&str, String)>,
+        repeats: usize,
+        goals: Option<String>,
+    ) {
+        let mut fields = vec![
+            ("event", json::string("diagnostic")),
+            ("severity", json::string(severity)),
+            ("code", json::string(code)),
+            ("message", json::string(message)),
+        ];
+        fields.extend(location);
+        fields.push(("repeats", json::number(repeats)));
+        if let Some(goals) = goals {
+            fields.push(("goals", goals));
+        }
+        fields.push(("rendered", json::string(rendered)));
+        self.event(&fields);
+    }
+
+    /// An error of the run rather than of a file's contents: an unreadable
+    /// file, an `--only` name nothing declares, a forbidden axiom.
+    pub(crate) fn error(&mut self, code: &str, message: &str) {
+        self.target.0 += 1;
+        self.total.0 += 1;
+        let line = format!("error[{code}]: {message}");
+        match self.format {
+            Format::Human => {
+                let _ = writeln!(self.err, "{}", color::cli_error(&line, self.err_color));
+            }
+            Format::Short => {
+                let _ = writeln!(self.out, "{line}");
+            }
+            Format::Json => self.diagnostic("error", code, message, &format!("{line}\n"), Vec::new(), 1, None),
+        }
+    }
+
+    /// A target's verdict. The human format prints only a passing one, as
+    /// `heather check` always has: a failed target's diagnostics and counts
+    /// are its report.
+    pub(crate) fn verdict(&mut self, v: &Verdict) {
+        let (errors, warnings) = std::mem::take(&mut self.target);
+        match self.format {
+            Format::Human => {
+                if v.ok {
+                    let _ = writeln!(self.out, "{}", v.human_line(self.out_color));
+                }
+            }
+            Format::Short => {
+                let line = v.human_line(false);
+                let _ = if v.ok {
+                    writeln!(self.out, "{line}")
+                } else {
+                    let warned = match warnings {
+                        0 => String::new(),
+                        n => format!(", {}", plural(n, "warning", "warnings")),
+                    };
+                    writeln!(self.out, "{line} — {}{warned}", plural(errors, "error", "errors"))
+                };
+            }
+            Format::Json => {
+                let line = v.json(errors, warnings, self.served_by);
+                let _ = writeln!(self.out, "{line}");
+            }
+        }
+    }
+
+    /// The end of the run, with its exit code.
+    pub(crate) fn end(&mut self, exit: u8) {
+        if self.format == Format::Json {
+            let (errors, warnings) = self.total;
+            self.event(&[
+                ("event", json::string("end")),
+                ("status", json::string(if exit == 0 { "ok" } else { "failed" })),
+                ("exit", json::number(exit as usize)),
+                ("errors", json::number(errors)),
+                ("warnings", json::number(warnings)),
+                ("served_by", json::string(self.served_by)),
+            ]);
+        }
+        let _ = self.out.flush();
+        let _ = self.err.flush();
+    }
+}
+
+/// An error in one line: its message's first, except that an unsolved-goal
+/// listing names its goals (the listing's first line is only a heading).
+fn short_message(e: &ElabError) -> String {
+    match e {
+        ElabError::UnsolvedGoals { decl, goals } => {
+            let goals: Vec<String> = goals
+                .iter()
+                .map(|g| match g.name.strip_prefix("#decreasing:") {
+                    Some(f) => format!("decreasing {f} : {}", g.statement),
+                    None => format!("?{} : {}", g.name, g.statement),
+                })
+                .collect();
+            format!("unsolved goals in `{decl}`: {}", goals.join("; "))
+        }
+        _ => first_line(&e.to_string()).to_string(),
+    }
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or("")
+}
+
+fn location<'k>(shown: &str, src: &str, start: usize, end: usize) -> Vec<(&'k str, String)> {
+    let (line, col) = line_col(src, start);
+    let (end_line, end_col) = line_col(src, end.max(start));
+    vec![
+        ("file", json::string(shown)),
+        ("line", json::number(line)),
+        ("col", json::number(col)),
+        ("end_line", json::number(end_line)),
+        ("end_col", json::number(end_col)),
+        ("byte", json::array([json::number(start), json::number(end.max(start))])),
+    ]
+}
+
+/// An unsolved-goal listing's goals, decoded: what an agent fills in next.
+fn goals_json(e: &ElabError, src: &str) -> Option<String> {
+    let ElabError::UnsolvedGoals { decl, goals } = e else {
+        return None;
+    };
+    Some(json::array(goals.iter().map(|g| {
+        let (line, col) = line_col(src, g.span.start);
+        json::object(&[
+            ("decl", json::string(decl)),
+            ("name", json::string(&g.name)),
+            ("statement", json::string(&g.statement)),
+            (
+                "context",
+                json::array(g.context.iter().map(|(n, t)| {
+                    json::object(&[("name", json::string(n)), ("type", json::string(t))])
+                })),
+            ),
+            ("origin", g.origin.as_deref().map_or_else(json::null, json::string)),
+            ("line", json::number(line)),
+            ("col", json::number(col)),
+        ])
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(cache: Option<CacheCounts>) -> Verdict<'static> {
+        Verdict {
+            path: "f.hthr",
+            ok: true,
+            only: false,
+            forced_items: 0,
+            replayed_items: 1,
+            expected_refusals: 0,
+            cache,
+            stale_images: false,
+        }
+    }
+
+    /// The `ok` lines are the record rendered, and read as they always have.
+    #[test]
+    fn the_ok_lines_keep_their_words() {
+        assert_eq!(verdict(None).human_line(false), "f.hthr: ok");
+        let mut v = verdict(None);
+        v.expected_refusals = 2;
+        assert_eq!(v.human_line(false), "f.hthr: ok — 2 expected refusals matched");
+        let v = verdict(Some(CacheCounts {
+            kernel_checked: 1,
+            from_cache: 5,
+            modules_replayed: 2,
+            relocated: 0,
+            vouched_whole: 1,
+            resident: 0,
+        }));
+        assert_eq!(
+            v.human_line(false),
+            "f.hthr: ok (cache) — 1 declaration kernel-checked, 5 accepted from cache, \
+             2 semantic modules replayed (1 vouched for whole), 1 declaration replayed after an edit"
+        );
+        let mut v = verdict(None);
+        v.only = true;
+        v.forced_items = 1;
+        v.expected_refusals = 1;
+        assert_eq!(
+            v.human_line(false),
+            "f.hthr: ok (only) — 1 declaration elaborated for --only, 1 replayed, 1 expected refusal matched"
+        );
+        v.ok = false;
+        assert_eq!(v.human_line(false), "f.hthr: FAILED");
+    }
+
+    #[test]
+    fn positions_count_characters() {
+        assert_eq!(line_col("ab\nδx", 5), (2, 2));
+        assert_eq!(line_col("ab\nδx", 4), (2, 1), "inside a character: its start");
+    }
+}

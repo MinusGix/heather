@@ -60,6 +60,7 @@ mod audit_obj;
 mod native;
 mod owned;
 mod probe;
+mod report;
 mod sat;
 mod web_bundle;
 
@@ -230,6 +231,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "eval" => eval::run(rest),
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
+        Some((cmd, rest)) if cmd == "explain" => explain(rest),
         Some((cmd, rest)) if cmd == "compile-x86" => native::run(rest),
         Some((cmd, rest)) if cmd == "reflect" => native::reflect(rest),
         Some((cmd, rest)) if cmd == "warm-native" => native::warm(rest),
@@ -264,8 +266,12 @@ pub(crate) struct Opts {
     /// neither reads nor writes anything and behaves exactly as before.
     pub(crate) cache: bool,
     pub(crate) cache_dir: PathBuf,
-    /// `--json`: structured output for inspection subcommands.
+    /// `--json`: structured output for inspection subcommands; for `check`,
+    /// the same as `--format json`.
     pub(crate) json: bool,
+    /// `--format human|short|json`: how `check` prints its run
+    /// (`report.rs`). Never changes a verdict.
+    pub(crate) format: report::Format,
     /// Fail a check when any proved/computing declaration reaches a user
     /// axiom. The axiom declaration itself is an explicit policy input, not a
     /// violation until something depends on it.
@@ -355,6 +361,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         cache: false,
         cache_dir: heather_cache::default_dir(),
         json: false,
+        format: report::Format::Human,
         deny_axioms: false,
         review: false,
         fix: false,
@@ -399,7 +406,11 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             // process's own (`limits.rs`).
             "--daemon" | "--no-daemon" | "--socket" | "--limits" => {}
             "--cache" => opts.cache = true,
-            "--json" => opts.json = true,
+            "--json" => {
+                opts.json = true;
+                opts.format = report::Format::Json;
+            }
+            "--format" => opts.format = report::Format::parse(value)?,
             "--accept-stale-images" => {
                 opts.cache = true;
                 opts.images = ImageFreshness::AcceptStale;
@@ -453,6 +464,9 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
                 opts.search.push(p);
             }
         }
+    }
+    if opts.fix && opts.format != report::Format::Human {
+        return Err("`--fix` reports in the human format: drop `--format`".into());
     }
     if opts.build_jobs.is_some() && !opts.cache {
         return Err("`--build-jobs` builds module images: pass `--cache` (or `--cache-dir`)".into());
@@ -610,10 +624,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     // roots have in common is checked once. Loading says out loud when it
     // threw an existing file away (a stale kernel, a corrupted file) — the
     // one thing a cache must never do is quietly do nothing.
+    let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
+    let mut report =
+        report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process");
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-            eprintln!("{msg}");
+            report.notice(&msg);
         }
         Arc::new(c)
     });
@@ -635,10 +652,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let mut elab = match Elaborator::with_prelude() {
             Ok(e) => e,
             Err(e) => {
-                eprintln!(
-                    "{}: the prelude failed to check: {e}",
-                    color::internal_error_label(stderr_color)
-                );
+                report.error("elab/internal", &format!("the prelude failed to check: {e}"));
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -678,7 +693,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let roots = match roots_for_path(root_path, &search) {
             Ok(roots) => roots,
             Err(msg) => {
-                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                report.error(loader::load_code(&msg), &msg);
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -695,7 +711,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let graph = match loaded {
             Ok(g) => g,
             Err(e) => {
-                eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
+                report.error(e.code(), &e.msg);
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -798,7 +815,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
         let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
             for notice in &outcome.notices {
-                eprintln!("{notice}");
+                report.notice(notice);
             }
             forced_items += outcome.forced_items;
             // A module refused for its import's failure is not checked, and
@@ -847,61 +864,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     }
                 }
             }
-            if !warns.is_empty() {
-                let shown = display_path(&m.path, path);
-                for w in &warns {
-                    eprint!(
-                        "{}",
-                        color::diagnostic(
-                            &w.render_snippet(&m.src, &shown),
-                            color::Severity::Warning,
-                            stderr_color,
-                        )
-                    );
-                    eprintln!();
-                }
-                let n = warns.len();
-                let count = format!("{n} warning{}", if n == 1 { "" } else { "s" });
-                eprintln!("{shown}: {}", color::warning_count(&count, stderr_color));
-            }
-            if errs.is_empty() {
-                return;
-            }
-            root_ok = false;
-            failed = true;
             // Rendered against the module's own source and its own path: an
             // error in an imported file is that file's error.
-            let shown = display_path(&m.path, path);
-            // One source span elaborated for several declarations reports its
-            // error once per declaration: a `section` head binder is spliced
-            // into every member (docs/language/sections-design.md §5.3), a class field's
-            // type into every projection. Identical renderings are shown once,
-            // with their count.
-            let mut distinct: Vec<(String, usize)> = Vec::new();
-            for e in &errs {
-                let text = e.render_snippet(&m.src, &shown);
-                match distinct.iter_mut().find(|(t, _)| *t == text) {
-                    Some((_, k)) => *k += 1,
-                    None => distinct.push((text, 1)),
-                }
-            }
-            for (i, (text, k)) in distinct.iter().enumerate() {
-                if i > 0 {
-                    eprintln!();
-                }
-                eprint!("{}", color::diagnostic(text, color::Severity::Error, stderr_color));
-                if *k > 1 {
-                    eprintln!("  = this error was reported {k} times at this span, once per declaration elaborating it");
-                }
-            }
-            let n = distinct.len();
-            let count = format!("{n} error{}", if n == 1 { "" } else { "s" });
-            eprintln!("\n{shown}: {}", color::error_count(&count, stderr_color));
-            if let Some(n) = hint {
-                eprintln!(
-                    "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
-                    if n == 1 { "" } else { "s" },
-                );
+            report.module(&display_path(&m.path, path), &m.src, &errs, &warns, hint);
+            if !errs.is_empty() {
+                root_ok = false;
+                failed = true;
             }
         };
 
@@ -1125,10 +1093,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !unmet.is_empty() {
                 root_ok = false;
                 failed = true;
-                eprintln!(
-                    "{}: --only named {} that no module of the closure declares",
-                    color::error_label(stderr_color),
-                    unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                report.error(
+                    "check/only-unmet",
+                    &format!(
+                        "--only named {} that no module of the closure declares",
+                        unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                    ),
                 );
             }
         }
@@ -1137,81 +1107,48 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !violations.is_empty() {
                 root_ok = false;
                 failed = true;
-                for report in violations {
-                    let names = report
+                for violation in violations {
+                    let names = violation
                         .axioms
                         .iter()
                         .map(|a| a.axiom.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    eprintln!(
-                        "{}: `{}` depends on forbidden axiom{} {names}",
-                        color::error_label(stderr_color),
-                        report.target,
-                        if report.axioms.len() == 1 { "" } else { "s" },
+                    report.error(
+                        "check/forbidden-axiom",
+                        &format!(
+                            "`{}` depends on forbidden axiom{} {names}",
+                            violation.target,
+                            if violation.axioms.len() == 1 { "" } else { "s" },
+                        ),
                     );
                 }
             }
         }
-        // A green line that leaned on directives says how many refusals it
-        // matched, so it never reads like a file where everything checked.
-        let refusals = match refusals_matched {
-            0 => String::new(),
-            n => format!(", {n} expected refusal{} matched", if n == 1 { "" } else { "s" }),
+        let cache_counts = match (&cache, before) {
+            (Some(c), Some(before)) => {
+                let n = c.counts().since(&before);
+                Some(report::CacheCounts {
+                    kernel_checked: n.checked,
+                    from_cache: n.hits,
+                    modules_replayed: semantic.hits(),
+                    relocated: semantic.relocated(),
+                    vouched_whole: n.replay_hits,
+                    resident: 0,
+                })
+            }
+            _ => None,
         };
-        if root_ok && opts.only.is_some() {
-            // Reserved wording, like `(cache)`: a `--only` run never reads
-            // as a check of the module (`docs/infrastructure/check-only-design.md` §3).
-            println!(
-                "{path}: {} (only) — {} declaration{} elaborated for --only, {} replayed{refusals}",
-                color::success("ok", stdout_color),
-                forced_items,
-                if forced_items == 1 { "" } else { "s" },
-                semantic.replayed_items(),
-            );
-        } else if root_ok {
-            match (&cache, before) {
-                // The bare `ok` is reserved for a full check, so a green line
-                // from a cached run can never be mistaken for one — and a gate
-                // can mechanically demand the absence of `(cache)`.
-                (Some(c), Some(before)) => {
-                    let n = c.counts().since(&before);
-                    // Modules moved onto a changed world are replays too,
-                    // and said so only when there are any
-                    // (`docs/infrastructure/module-interface-cutoff-design.md`).
-                    let relocated = match semantic.relocated() {
-                        0 => String::new(),
-                        k => format!(" ({k} moved onto a changed dependency world)"),
-                    };
-                    // A replay a stored verdict vouched for whole asked
-                    // nothing about its declarations
-                    // (`docs/infrastructure/module-dag-design.md` §13).
-                    let relocated = match n.replay_hits {
-                        0 => relocated,
-                        k => format!("{relocated} ({k} vouched for whole)"),
-                    };
-                    println!(
-                        "{path}: {} (cache) — {} declaration{} kernel-checked, {} accepted \
-                         from cache, {} semantic module{} replayed{relocated}, {} declaration{} \
-                         replayed after an edit{refusals}",
-                        color::success("ok", stdout_color),
-                        n.checked,
-                        if n.checked == 1 { "" } else { "s" },
-                        n.hits,
-                        semantic.hits(),
-                        if semantic.hits() == 1 { "" } else { "s" },
-                        semantic.replayed_items(),
-                        if semantic.replayed_items() == 1 { "" } else { "s" },
-                    );
-                }
-                _ if refusals_matched > 0 => println!(
-                    "{path}: {} — {}",
-                    color::success("ok", stdout_color),
-                    &refusals[2..],
-                ),
-                _ => println!("{path}: {}", color::success("ok", stdout_color)),
-            }
-        }
+        report.verdict(&report::Verdict {
+            path,
+            ok: root_ok,
+            only: opts.only.is_some(),
+            forced_items,
+            replayed_items: semantic.replayed_items(),
+            expected_refusals: refusals_matched,
+            cache: cache_counts,
+            stale_images: opts.images == ImageFreshness::AcceptStale,
+        });
     }
     // Dumped before the cache is saved, and unconditionally: a run that ends
     // in diagnostics is exactly when attribution is consulted.
@@ -1219,7 +1156,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     if let Some(dest) = &opts.timings
         && let Err(e) = stats::dump(dest, &stats::take_rows())
     {
-        eprintln!("timings: could not write: {e}");
+        report.notice(&format!("timings: could not write: {e}"));
     }
     if let Some(c) = &cache
         && let Err(e) = c.save()
@@ -1227,9 +1164,32 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // Not a check failure: the answer stands, only the next run pays for
         // it again. Loud anyway, since a cache that silently never persists
         // looks exactly like a cache that never helps.
-        eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
+        report.notice(&format!("cache: could not write {}: {e}", opts.cache_dir.display()));
     }
-    (ExitCode::from(if failed { 1 } else { 0 }), pending_fixes)
+    let code = if failed { 1 } else { 0 };
+    report.end(code);
+    (ExitCode::from(code), pending_fixes)
+}
+
+/// `heather explain [<code>]` (`heather_cli::explain`): a code's page, or
+/// every code; on stdout, as help is.
+fn explain(args: &[String]) -> ExitCode {
+    match args.first() {
+        None => {
+            print!("{}", heather_cli::explain::list());
+            ExitCode::SUCCESS
+        }
+        Some(code) => match heather_cli::explain::explain(code) {
+            Ok(page) => {
+                print!("{page}");
+                ExitCode::SUCCESS
+            }
+            Err(refusal) => {
+                eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+                ExitCode::from(2)
+            }
+        },
+    }
 }
 
 /// Populate an elaborator for a read-only inspection command. These commands

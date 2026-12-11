@@ -21,6 +21,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("cli/unexpected-value", "an option that takes no value was given one (`--cache=x`)"),
     ("cli/missing-argument", "the command needs more arguments"),
     ("cli/unexpected-argument", "the command takes fewer arguments"),
+    ("cli/unknown-code", "`heather explain` was given a code no page answers"),
 ];
 
 const WIDTH: usize = 100;
@@ -308,7 +309,9 @@ pub fn spec_json() -> String {
             ("help", json::string(v.help)),
         ])
     });
-    let codes = CODES.iter().map(|(code, about)| json::object(&[("code", json::string(code)), ("about", json::string(about))]));
+    let codes = crate::explain::codes()
+        .into_iter()
+        .map(|(code, about)| json::object(&[("code", json::string(&code)), ("about", json::string(about))]));
     let mut out = json::object(&[
         ("schema", json::string("heather-cli-spec/1")),
         ("version", json::string(env!("CARGO_PKG_VERSION"))),

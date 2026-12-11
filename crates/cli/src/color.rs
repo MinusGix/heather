@@ -40,8 +40,13 @@ pub(crate) fn diagnostic(text: &str, severity: Severity, enabled: bool) -> Strin
     let mut out = String::with_capacity(text.len() + 96);
     for (i, line) in text.split_inclusive('\n').enumerate() {
         if i == 0 && line.starts_with(label) {
-            out.push_str(&paint(label, severity_code));
-            out.push_str(&line[label.len()..]);
+            // The heading is `error[<code>]: …`: the code is part of it.
+            let end = match line[label.len()..].strip_prefix('[') {
+                Some(rest) => rest.find(']').map_or(label.len(), |close| label.len() + close + 2),
+                None => label.len(),
+            };
+            out.push_str(&paint(&line[..end], severity_code));
+            out.push_str(&line[end..]);
             continue;
         }
         if let Some(at) = line.find("-->") {

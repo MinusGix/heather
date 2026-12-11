@@ -82,6 +82,42 @@ impl LoadError {
     fn at(msg: impl Into<String>, _path: &Path) -> Self {
         LoadError::new(msg)
     }
+
+    /// The error's diagnostic code (`docs/infrastructure/cli-design.md` §6.2).
+    pub fn code(&self) -> &'static str {
+        load_code(&self.msg)
+    }
+}
+
+/// The codes a run that cannot load its files reports, with what each means.
+pub const LOAD_CODES: &[(&str, &str)] = &[
+    ("load/unreadable", "a file or directory the run needs cannot be read"),
+    ("load/no-modules", "a directory named on the command line holds no `.hthr` files"),
+    ("load/module-not-found", "an `import` names a module no search directory holds"),
+    ("load/ambiguous-module", "an `import` names a module two search directories hold"),
+    ("load/duplicate-module", "two files of one closure have the same stem"),
+    ("load/bad-module-name", "a file whose stem is not an identifier, so it cannot be a module"),
+    ("load/import-cycle", "modules that import each other"),
+];
+
+/// The code of a loading failure, by its opening words; the messages are
+/// this module's own (and `roots_for_path`'s in `main.rs`).
+pub fn load_code(msg: &str) -> &'static str {
+    if msg.starts_with("import cycle") {
+        "load/import-cycle"
+    } else if msg.starts_with("two files claim the module name") {
+        "load/duplicate-module"
+    } else if msg.starts_with("cannot find module") {
+        "load/module-not-found"
+    } else if msg.contains("is in two search directories") {
+        "load/ambiguous-module"
+    } else if msg.contains("cannot be a module") || msg.contains("has no file name") {
+        "load/bad-module-name"
+    } else if msg.contains("contains no `.hthr` files") {
+        "load/no-modules"
+    } else {
+        "load/unreadable"
+    }
 }
 
 /// Load `root` and everything it imports, transitively.
