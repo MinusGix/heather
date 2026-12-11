@@ -146,7 +146,9 @@ const library = {
   running: new Map(), // closure → Promise<boolean>
 };
 
-const closureOf = (report) => report.modules.slice(0, -1);
+// A report's library modules: its imports but the root, and but the worlds
+// (session files, checked from source), which no library module imports.
+const closureOf = (report) => report.modules.slice(0, -1).filter((m) => !worldById(m));
 
 function isVerified(report) {
   return !report.trusted?.length || library.verified.has(closureOf(report).join('\n'));
@@ -308,8 +310,9 @@ function setStatus(text) {
 const app = {
   checker: null,
   view: null,
-  mode: null, // 'playground' | 'world'
-  worlds: [],
+  mode: null, // 'playground' | 'world' | 'map'
+  worlds: [], // worlds/index.json: { id, file, title, requires, levels: [{ name, title, header }] }
+  worldFiles: new Set(), // the worlds the session holds as modules
   world: null, // { id, title, intro, levels }
   levelIndex: 0,
   offset: 0, // UTF-16 offset of the editor's text in the checked text
@@ -350,6 +353,7 @@ function setEditorText(text) {
 const scheduler = new Scheduler(runCheck);
 
 async function runCheck() {
+  if (app.mode === 'map') return;
   const text = editorText();
   const started = performance.now();
   setStatus('checking…');
@@ -413,6 +417,7 @@ function settled(report) {
   if (app.mode === 'world' && report.solved) {
     markSolved(app.world.id, app.world.levels[app.levelIndex].name);
     renderLevels();
+    renderNav();
   }
 }
 
@@ -568,11 +573,22 @@ function renderLevels() {
   $('levels').querySelectorAll('li').forEach((li) => {
     li.onclick = () => (location.hash = `world=${app.world.id}&level=${Number(li.dataset.index) + 1}`);
   });
+  // This world's earlier levels, then every lemma of each world it
+  // imports, ticked where the player proved it there.
   const earlier = app.world.levels.slice(0, app.levelIndex);
-  $('inventory').innerHTML = earlier.length
-    ? earlier.map((l) => `<li>${escapeHtml(l.header.replace(/\s*\{\s*$/, '').replace(/^theorem\s+/, ''))}</li>`).join('')
-    : '<li class="none">None yet.</li>';
+  const lemma = (l, mine) => `<li class="${mine ? 'mine' : ''}" title="${mine ? 'you proved this' : ''}">${escapeHtml(statementOf(l.header))}</li>`;
+  const from = (worldById(app.world.id)?.requires ?? []).map(worldById).filter(Boolean);
+  $('inventory').innerHTML =
+    (earlier.length ? earlier.map((l) => lemma(l, false)).join('') : from.length ? '' : '<li class="none">None yet.</li>') +
+    from
+      .map((w) => {
+        const proved = solvedLevels(w.id);
+        return `<li class="from"><details open><summary>From ${escapeHtml(w.title)}</summary><ul>${w.levels.map((l) => lemma(l, proved.has(l.name))).join('')}</ul></details></li>`;
+      })
+      .join('');
 }
+
+const statementOf = (header) => header.replace(/\s*\{\s*$/, '').replace(/^theorem\s+/, '');
 
 // What a level adds to what a body may write, and what it holds back:
 // the words a body here may not write (a later level introduces them, or
@@ -604,7 +620,9 @@ function showLevel(index) {
   $('statement').textContent = level.header;
   $('hints').innerHTML = '';
   $('hint').disabled = level.hints.length === 0;
-  $('next').disabled = index + 1 >= app.world.levels.length;
+  const last = index + 1 >= app.world.levels.length;
+  $('next').textContent = last ? 'World map →' : 'Next level →';
+  $('notice').innerHTML = gateNotice(worldById(app.world.id));
   renderLevels();
   setEditorText(localStorage.getItem(bodyKey(app.world.id, level.name)) ?? level.starter);
   scheduler.now();
@@ -612,10 +630,17 @@ function showLevel(index) {
 
 async function openWorld(id, levelNumber) {
   if (app.world?.id !== id) {
-    const entry = app.worlds.find((w) => w.id === id);
+    const entry = worldById(id);
     if (!entry) {
-      location.hash = 'playground';
+      location.hash = 'map';
       return;
+    }
+    // The worlds this one builds on are modules of the session, so its
+    // levels' `import`s find them.
+    for (const dep of worldClosure(id)) {
+      if (app.worldFiles.has(dep)) continue;
+      await app.checker.setFile(dep, await (await fetch(worldById(dep).file)).text());
+      app.worldFiles.add(dep);
     }
     const src = await (await fetch(entry.file)).text();
     const world = await app.checker.loadWorld(src);
@@ -629,6 +654,131 @@ async function openWorld(id, levelNumber) {
   document.querySelector('main').className = 'world';
   const index = Math.max(0, Math.min(app.world.levels.length - 1, (levelNumber || 1) - 1));
   showLevel(index);
+}
+
+// ---------------------------------------------------------------- the world graph
+
+// A world builds on the worlds it imports. One whose prerequisites are not
+// all finished is marked on the map and says so, but opens: the lemmas it
+// uses are the reference solutions', not the player's.
+const worldById = (id) => app.worlds.find((w) => w.id === id);
+
+function worldProgress(world) {
+  const solved = solvedLevels(world.id);
+  return { solved: world.levels.filter((l) => solved.has(l.name)).length, total: world.levels.length };
+}
+
+function worldDone(world) {
+  const { solved, total } = worldProgress(world);
+  return solved === total;
+}
+
+// The prerequisites not finished yet.
+const unfinished = (world) => world.requires.map(worldById).filter((w) => w && !worldDone(w));
+
+function worldState(world) {
+  return worldDone(world) ? 'done' : unfinished(world).length ? 'locked' : 'open';
+}
+
+// The worlds `id` builds on, directly or through others, each after the
+// ones it builds on.
+function worldClosure(id, out = []) {
+  for (const dep of worldById(id)?.requires ?? []) {
+    if (out.includes(dep)) continue;
+    worldClosure(dep, out);
+    out.push(dep);
+  }
+  return out;
+}
+
+function firstUnsolved(world) {
+  const solved = solvedLevels(world.id);
+  const at = world.levels.findIndex((l) => !solved.has(l.name));
+  return at < 0 ? 1 : at + 1;
+}
+
+const worldLink = (world) => `#world=${encodeURIComponent(world.id)}&level=${firstUnsolved(world)}`;
+
+function gateNotice(world) {
+  const missing = world ? unfinished(world) : [];
+  if (!missing.length) return '';
+  const list = missing
+    .map((w) => {
+      const { solved, total } = worldProgress(w);
+      return `<a href="${worldLink(w)}">${escapeHtml(w.title)}</a> (${solved} of ${total} solved)`;
+    })
+    .join(' and ');
+  return `This world builds on ${list}. You can play it now: the lemmas it uses from there are proved for you.`;
+}
+
+function renderNav() {
+  $('nav-worlds').innerHTML = app.worlds
+    .map((w) => {
+      const state = worldState(w);
+      const { solved, total } = worldProgress(w);
+      const why = state === 'locked' ? `; builds on ${unfinished(w).map((d) => d.title).join(', ')}` : '';
+      return `<a href="#world=${encodeURIComponent(w.id)}" data-world="${escapeHtml(w.id)}" class="${state}" title="${solved} of ${total} solved${escapeHtml(why)}">${escapeHtml(w.title)}</a>`;
+    })
+    .join('');
+  const current = new URLSearchParams(location.hash.slice(1)).get('world');
+  if (current) document.querySelector(`nav a[data-world="${CSS.escape(current)}"]`)?.classList.add('active');
+}
+
+// The map: a world's column is how deep it sits in the graph (one past the
+// deepest world it builds on), its row its place in worlds/order.txt among
+// its column. An arrow runs from each world to each world built on it.
+const NODE = { width: 240, height: 92, gapX: 96, gapY: 28 };
+
+function renderMap() {
+  const column = new Map();
+  for (const w of app.worlds) column.set(w.id, Math.max(0, ...w.requires.map((r) => (column.get(r) ?? 0) + 1)));
+  const rows = new Map();
+  const place = new Map();
+  for (const w of app.worlds) {
+    const c = column.get(w.id);
+    const r = rows.get(c) ?? 0;
+    rows.set(c, r + 1);
+    place.set(w.id, { x: c * (NODE.width + NODE.gapX), y: r * (NODE.height + NODE.gapY) });
+  }
+  const width = Math.max(...[...place.values()].map((p) => p.x)) + NODE.width;
+  const height = Math.max(...[...place.values()].map((p) => p.y)) + NODE.height;
+  const edges = app.worlds.flatMap((w) =>
+    w.requires.filter((r) => place.has(r)).map((r) => {
+      const from = place.get(r);
+      const to = place.get(w.id);
+      const [x1, y1, x2, y2] = [from.x + NODE.width, from.y + NODE.height / 2, to.x, to.y + NODE.height / 2];
+      const bend = (x2 - x1) / 2;
+      return `<path marker-end="url(#arrow)" class="${worldDone(worldById(r)) ? 'done' : ''}" d="M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}"/>`;
+    }),
+  );
+  const nodes = app.worlds.map((w) => {
+    const { x, y } = place.get(w.id);
+    const { solved, total } = worldProgress(w);
+    const state = worldState(w);
+    const note = state === 'locked' ? `after ${unfinished(w).map((d) => escapeHtml(d.title)).join(', ')}` : state === 'done' ? 'done' : '';
+    return `<a class="world ${state}" data-world="${escapeHtml(w.id)}" href="${worldLink(w)}" style="left:${x}px;top:${y}px;width:${NODE.width}px;height:${NODE.height}px">
+      <span class="title">${escapeHtml(w.title)}</span>
+      <span class="bar"><span style="width:${(100 * solved) / total}%"></span></span>
+      <span class="count">${solved} of ${total} levels${note ? ` · ${note}` : ''}</span>
+    </a>`;
+  });
+  $('map').innerHTML = `<h1>Worlds</h1>
+    <p class="prose">Each world teaches a piece of Heather in levels: a statement to prove, a little at a time. An arrow
+    means the world it points to builds on the one it leaves: that world's lemmas are yours there. Start on the left.</p>
+    <div class="graph" style="width:${width}px;height:${height}px">
+      <svg width="${width}" height="${height}" aria-hidden="true">
+        <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        ${edges.join('')}
+      </svg>
+      ${nodes.join('')}
+    </div>`;
+}
+
+function openMap() {
+  app.mode = 'map';
+  app.report = null;
+  document.querySelector('main').className = 'map';
+  renderMap();
 }
 
 // `shared`: a text from a share link, shown instead of the saved
@@ -681,8 +831,14 @@ async function route() {
   const params = new URLSearchParams(location.hash.slice(1));
   document.querySelectorAll('nav a').forEach((a) => a.classList.remove('active'));
   if (params.has('world')) {
-    document.querySelector(`nav a[data-world="${params.get('world')}"]`)?.classList.add('active');
+    document.querySelector(`nav a[data-world="${CSS.escape(params.get('world'))}"]`)?.classList.add('active');
     openWorld(params.get('world'), Number(params.get('level')));
+    return;
+  }
+  // The map is the front page; the playground has its own link.
+  if (!params.has('playground') && !params.has('code')) {
+    $('nav-map').classList.add('active');
+    openMap();
     return;
   }
   $('nav-playground').classList.add('active');
@@ -727,9 +883,7 @@ async function main() {
   app.checker = new Checker(setStatus);
   app.checker.remember('trust', 'setTrustImages', [true]);
   app.worlds = await (await fetch('worlds/index.json')).json();
-  $('nav-worlds').innerHTML = app.worlds
-    .map((w) => `<a href="#world=${encodeURIComponent(w.id)}" data-world="${escapeHtml(w.id)}">${escapeHtml(w.title)}</a>`)
-    .join('');
+  renderNav();
 
   $('hint').onclick = () => {
     const level = app.world.levels[app.levelIndex];
@@ -743,7 +897,8 @@ async function main() {
   $('solution').onclick = () => {
     if (confirm('Replace your proof with a reference solution?')) setEditorText(app.world.levels[app.levelIndex].solution);
   };
-  $('next').onclick = () => (location.hash = `world=${app.world.id}&level=${app.levelIndex + 2}`);
+  $('next').onclick = () =>
+    (location.hash = app.levelIndex + 1 >= app.world.levels.length ? 'map' : `world=${app.world.id}&level=${app.levelIndex + 2}`);
 
   const version = await app.checker.version();
   setStatus(`ready (${version.name} ${version.version})`);

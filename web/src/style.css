@@ -63,6 +63,54 @@ main.playground #statement-end, main.playground #controls, main.playground #hint
 #levels li.solved::after { content: " ✓"; color: var(--ok); }
 #inventory { list-style: none; padding: 0; margin: 0; font: 12px/1.4 var(--code); }
 #inventory li { padding: 0.15rem 0; color: var(--muted); white-space: pre-wrap; }
+#inventory li.mine::after { content: " ✓"; color: var(--ok); }
+#inventory li.from { padding-top: 0.5rem; }
+#inventory summary { cursor: pointer; font: 600 12px/1.4 system-ui, sans-serif; color: var(--ink); }
+#inventory ul { list-style: none; padding: 0; margin: 0; }
+
+#notice:empty { display: none; }
+#notice { background: #fdf3e1; border: 1px solid #f0dcb4; color: #6b4a00; padding: 0.4rem 0.7rem; border-radius: 4px; font-size: 0.9rem; }
+main.playground #notice { display: none; }
+
+/* The world map, the front page: nothing else of the main grid shows. */
+#map { display: none; }
+main.map { grid-template-columns: minmax(0, 1fr); }
+main.map #sidebar, main.map #center, main.map #infoview { display: none; }
+main.map #map { display: block; overflow: auto; padding: 1.5rem 2rem; }
+#map h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+#map > p { max-width: 46rem; color: var(--muted); margin: 0 0 1.5rem; }
+#map .graph { position: relative; }
+#map svg { position: absolute; inset: 0; overflow: visible; }
+#map svg path { fill: none; stroke: #c9c3b6; stroke-width: 2; }
+#map svg path.done { stroke: var(--ok); }
+#map svg marker path { fill: #c9c3b6; stroke: none; }
+#map .world {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+#map .world:hover { border-color: var(--accent); }
+#map .world .title { font-weight: 600; }
+#map .world .bar { height: 6px; background: #eeebe4; border-radius: 3px; overflow: hidden; }
+#map .world .bar span { display: block; height: 100%; background: var(--accent); }
+#map .world .count { font-size: 0.8rem; color: var(--muted); }
+#map .world.done { border-color: #b9dcc6; }
+#map .world.done .bar span { background: var(--ok); }
+#map .world.locked { background: #f6f4ef; }
+#map .world.locked .title::before { content: "🔒 "; font-size: 0.85em; }
+nav a.done::after { content: " ✓"; color: var(--ok); }
+nav a.active.done::after { color: inherit; }
+nav a.locked:not(.active) { color: var(--muted); }
+#notice a { color: inherit; }
 
 #center { display: flex; flex-direction: column; gap: 0.5rem; }
 .prose code { font-family: var(--code); font-size: 0.9em; background: #f0ede6; padding: 0 0.2em; border-radius: 3px; }

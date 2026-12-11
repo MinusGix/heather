@@ -3,7 +3,8 @@
 // goal, a partial proof shows the goal at its hole with the hypotheses
 // there, the goal at the cursor follows a rewrite, hover shows a type, an
 // error is located and underlined, the reference solution solves the level,
-// and nothing logs an error. With a library bundled (`scripts/web-build
+// the world map shows the worlds and what each builds on, and nothing logs
+// an error. With a library bundled (`scripts/web-build
 // --library …`), the first check fetches only the modules it needs, and a
 // reload reads them from the worker's Cache Storage, not the server.
 //
@@ -155,6 +156,34 @@ try {
   await page.click('#hint');
   assert.match(await text('#hints'), /The Z case computes/);
   await shot('level-solved');
+
+  // The map, the front page: a node a world, an arrow for each import of a
+  // world by another. Multiplication builds on the natural numbers, not
+  // finished, so it is marked and says so but opens, and its levels rewrite
+  // with the addition lemmas, which the session holds as that world's module.
+  await page.goto(base);
+  await until(() => document.querySelectorAll('#map .world').length > 0);
+  const index = JSON.parse(readFileSync(join(dist, 'worlds/index.json'), 'utf8'));
+  assert.equal(await page.locator('#map .world').count(), index.length);
+  assert.equal(await page.locator('#map svg > path').count(), index.reduce((n, w) => n + w.requires.length, 0));
+  assert.match(await text('#map .world[data-world="natural_numbers"]'), /2 of 9 levels/);
+  assert.equal(await page.locator('#map .world.locked[data-world="multiplication"]').count(), 1);
+  await shot('map');
+  await page.click('#map .world[data-world="multiplication"]');
+  await until(() => document.querySelector('#statement').textContent.includes('mul_zero'));
+  assert.match(await text('#notice'), /builds on The natural numbers, from nothing \(2 of 9 solved\)/);
+  // The natural numbers' lemmas are in the inventory, the two the player
+  // proved ticked.
+  assert.match(await text('#inventory'), /From The natural numbers[^]*add_comm\(a: MyNat, b: MyNat\): add\(a, b\) = add\(b, a\)/);
+  assert.deepEqual(await page.locator('#inventory li.mine').allInnerTexts(), [
+    'succ_eq(x: MyNat, y: MyNat, h: x = y): S(x) = S(y)',
+    'zero_add(n: MyNat): add(Z, n) = n',
+  ]);
+  await page.goto(`${base}#world=multiplication&level=4`);
+  await until(() => document.querySelector('#statement').textContent.includes('mul_one'));
+  await checked();
+  await page.click('#solution');
+  await until(() => document.querySelector('#banner').textContent.includes('solved'));
 
   assert.deepEqual(errors, []);
   console.log('browser: ok');
