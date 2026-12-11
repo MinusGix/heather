@@ -49,7 +49,9 @@ In rough order of value for a public playground and tutorials:
    (`scripts/web-build --library <roots>`) as sources, resolved imports
    and semantic images. It fetches a module when a check first needs it,
    keeps the files across visits, and replays and re-checks the images in
-   the kernel. Next is [[wasm-library-site-bundle]].
+   the kernel. The site's bundle is `web/library-roots.txt`; images are
+   trusted for the first answer and verified in a second worker
+   ([[wasm-library-site-bundle]]).
 3. [[wasm-check-cancellation]]: an edit stops the check it supersedes
    through a shared flag (the page, when cross-origin isolated, and the
    LSP); left, the kernel and a per-check budget.
@@ -66,6 +68,7 @@ In rough order of value for a public playground and tutorials:
 
 - Hosting: the page is meant for formaliz.ing; what it needs from a host is
   `docs/infrastructure/web-build-design.md` §6.
-- Whether `web/` joins CI beyond the native world gate and the wasm
-  `cargo check` (the smoke test needs `scripts/web-build`, about five CPU
-  minutes for a release module).
+- CI is decided: `.github/workflows/web.yml` builds the site's page on
+  master and keeps `web/dist` as an artifact
+  (`docs/infrastructure/web-build-design.md` §6). Branches stay on the
+  native world gate and the wasm `cargo check`.

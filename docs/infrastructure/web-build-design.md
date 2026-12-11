@@ -133,8 +133,30 @@ elaborating it (`crates/web/src/images.rs`) when all of these hold:
 
 An image was built over its own canonical world, so it is moved here by
 module. A refused image falls back to source, and `Session::loads` says
-why. Buffers follow the loader's rules too, so with `common` in the bundle
-every buffer imports it implicitly, as on the command line.
+why, and how long each phase took. Buffers follow the loader's rules too,
+so with `common` in the bundle every playground buffer imports it
+implicitly, as on the command line. A tutorial level does not: it imports
+what its world writes and nothing else (`Session::check_level`). A world
+that builds its own numbers then teaches with the prelude's tactics alone,
+and none of `common`'s lemmas or automation solves a level early.
+
+**Trusted first, verified after.** About nine tenths of a replay is the
+kernel's re-check (§5), so the page splits it into two steps.
+
+1. The checker's session trusts its images (`Session::set_trust_images`).
+   It replays them under a gate that vouches for the replay and its
+   statements only, never for a declaration a check elaborates. Its report
+   lists the imports it `trusted`.
+2. The page then asks a second worker, made the first time a report
+   trusted anything, to `verify` those modules. That worker replays the
+   same closure in the same order with the re-check, and keeps the result
+   as its import prefix, so verifying the same imports again costs nothing.
+
+Until the verifier agrees, the status line says "verifying the library…",
+the banner does not call the buffer checked, and no level is marked
+solved. If an image fails the re-check, the checker stops trusting images
+and checks again. The buffer itself goes through the kernel in both
+workers either way. The price is a second module instance's memory.
 
 ### 3.5 Checking off the page's thread
 
@@ -220,8 +242,30 @@ same through the built module.
   without imports replays `common`'s 20-module closure on its first check
   in about 0.9 s. Fetched lazily, that first check needs `common`'s closure
   only, not the whole bundle.
-- In headless Chromium, the page's own checks (prelude-only world levels
-  and the playground sample) report tens of milliseconds.
+- Where a replay's time goes, for `sorting`'s 22 images in Node: decoding
+  about 80–100 ms, moving about 10–15 ms, and replaying, which is the
+  kernel's re-check, about 750–1000 ms.
+- In headless Chromium (2026-12-11, `node web/test/measure.mjs`, local
+  server, the site bundle), the first answer and then when the library is
+  verified:
+
+  | buffer | first visit | reload |
+  |---|---|---|
+  | a level (prelude only) | 120 ms | 120 ms |
+  | no imports (`common`'s 20 modules) | 330 ms, verified 1.0 s later | 280 ms, verified 1.0 s later |
+  | `import omega` | 370 ms, verified 1.0 s later | 320 ms, verified 1.0 s later |
+  | `import grind` | 500 ms, verified 2.4 s later | 390 ms, verified 2.4 s later |
+
+  Before images were trusted first, the same answers took 1.2 s (no
+  imports) and 2.6 s (`grind`). A reload fetches no library file, but it
+  replays the images again: Cache Storage saves the download, not the
+  replay. DevTools' CPU throttling slows the page's thread and not the
+  worker's, so it is no stand-in for a phone (4× throttling left these
+  numbers within noise).
+- `wasm-opt` (binaryen 132): `-O2` takes the module from 15.5 MB to
+  11.7 MB, but only from 2.90 MB to 2.80 MB as brotli and 4.28 MB to
+  3.97 MB as gzip. Check and replay times did not move beyond noise. The
+  build does not run it (it would add minutes for about 3% of the download).
 
 ## 6. Hosting the page elsewhere
 
@@ -268,3 +312,8 @@ The build belongs in this repository's CI, which has the toolchain and the
 library the page bundles; the site's repository should take a built
 `web/dist` (a release artifact of a commit) rather than build Heather
 itself, so the published page names the commit it was built from.
+`.github/workflows/web.yml` does that on every master push that touches
+the page, the library or the crates: `scripts/web-build --site`, the Node
+smoke test and the Chromium end-to-end test, `web/test/measure.mjs`'s table
+in the run's summary, and `web/dist` as the artifact `heather-web-<commit>`.
+The site's library is the closures of `web/library-roots.txt`.
