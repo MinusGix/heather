@@ -17,10 +17,13 @@
 // would have searched for (`Format::binade_unique`), and each case of the
 // decision is one of that file's lemmas about `h`.
 //
-// Two front ends for the operations follow it: `Format::round_exact` rounds
-// an exact dyadic with a sign for zero (products, conversions), and
+// Three front ends for the operations follow it. `Format::round_exact`
+// rounds an exact dyadic with a sign for zero (products, conversions).
 // `Format::round_sum` rounds the sum of two dyadics without forming a
 // mantissa as wide as the terms are far apart (sums, fused multiply-add).
+// `Format::round_quot` rounds a quotient of two naturals at a binary
+// exponent from one long division of about the precision's width, the
+// remainder being the sticky bit (division, a rational, a literal).
 
 import logic;
 import bool;
@@ -194,7 +197,7 @@ theorem Format::ovf_lt_limit(self F: Format): F.ovf_h() < F.limit_h() {
 // A value in a cell: `n` half-units of `2^(qmin + b)`, and when `st` strictly
 // more but less than `n + 1`.
 
-fn Format::Cell(self F: Format, x: Rat, b, n: Nat, st: Bool) → Type {
+fn Format::GridCell(self F: Format, x: Rat, b, n: Nat, st: Bool) → Type {
     match st {
         False => x ≈ F.grid((n * Nat::pow(2, b)).int()),
         True => F.grid((n * Nat::pow(2, b)).int()) < x ∧ x < F.grid(((n + 1) * Nat::pow(2, b)).int()),
@@ -212,16 +215,16 @@ record CellAt(F: Format, x: Rat, b, n: Nat, st: Bool) {
     inexact: st = True → n * Nat::pow(2, b) + 1 <= h + Nat::of_bit(s),
 }
 
-theorem Format::cell_nonneg(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st)): 0 <= x {
+theorem Format::cell_nonneg(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.GridCell(x, b, n, st)): 0 <= x {
     let N = n * Nat::pow(2, b);
     let z: (0 <= F.grid(N.int())) = Rat::le_respects(F.grid_zero(), F.grid(N.int()).same_refl(), F.grid_le(0, N.int(), omega));
-    match st as λ v => F.Cell(x, b, n, v) → 0 <= x {
+    match st as λ v => F.GridCell(x, b, n, v) → 0 <= x {
         False => λ (e: x ≈ F.grid(N.int())) => Rat::le_respects((0: Rat).same_refl(), Rat::same_sym(e), z),
         True => λ (w: F.grid(N.int()) < x ∧ x < F.grid(((n + 1) * Nat::pow(2, b)).int())) => Rat::le_trans(z, Rat::le_of_lt(w.left)),
     }(c)
 }
 
-theorem Format::cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st)): CellAt(F, x, b, n, st) {
+theorem Format::cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.GridCell(x, b, n, st)): CellAt(F, x, b, n, st) {
     let N = n * Nat::pow(2, b);
     let N1 = (n + 1) * Nat::pow(2, b);
     let h = F.rat_h(x);
@@ -229,7 +232,7 @@ theorem Format::cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x
     let a: F.Approx(x, h, s) = F.approx_respects(x.abs(), x, h, s, x.abs_of_nonneg(F.cell_nonneg(x, b, n, st, c)), F.rat_approx(x));
     let step: (N1 = Nat::pow(2, b) + N) = n.mul_succ_left(Nat::pow(2, b));
     let pos: (0 < Nat::pow(2, b)) = Nat::pow_pos(a := 2, n := b);
-    match st as λ v => F.Cell(x, b, n, v) → CellAt(F, x, b, n, v) {
+    match st as λ v => F.GridCell(x, b, n, v) → CellAt(F, x, b, n, v) {
         False => λ (e: x ≈ F.grid(N.int())) => {
             let le = F.le_cut(x, h, s, a, N.int(), Rat::le_of_same(Rat::same_sym(e)));
             let ge = F.ge_cut(x, h, s, a, N.int(), Rat::le_of_same(e));
@@ -463,7 +466,7 @@ record InCell(F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F)) {
     inexact: st = True → n * Nat::pow(2, b) + 1 <= h + Nat::of_bit(s),
 }
 
-theorem Format::in_cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+theorem Format::in_cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.GridCell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
     ok: F.canonical(n.half(), b).IsTrue()): InCell(F, x, b, n, st, Finite(False, n.half(), b, ok))
 {
     let k = n.half();
@@ -663,7 +666,7 @@ theorem Format::in_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bo
     }
 }
 
-theorem Format::past_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+theorem Format::past_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.GridCell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
     fits: n + 1 <= F.top() * 2, no: ¬F.canonical(n.half(), b).IsTrue()): RoundsTo(F, mode, x, F.past_cell(mode))
 {
     let at = F.cell_at(x, b, n, st, c);
@@ -685,7 +688,7 @@ theorem Format::past_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: 
 // Every mode rounds a value in a cell correctly. The two side conditions
 // say the cell is in the binade of its count: `n` has the significand's
 // width and one bit more, or the binade is the least.
-theorem Format::round_cell_correct(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+theorem Format::round_cell_correct(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.GridCell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
     fits: n + 1 <= F.top() * 2): RoundsTo(F, mode, x, F.round_cell(mode, b, n, st))
 {
     match F.canonical(n.half(), b).is_true_dec() {
@@ -814,7 +817,7 @@ fn Dyadic::Brackets(x: Rat, m: Nat, e: Int, sticky: Bool) → Type {
 // is one unit of `2^e` wide, so it has to be shifted down or not at all.
 theorem Format::cell_of_brackets(self F: Format, x: Rat, m: Nat, e: Int, sticky: Bool, b, up, dn: Nat,
     parts: e - (F.qmin() - 1 + b.int()) = up.int() - dn.int(), br: Dyadic::Brackets(x, m, e, sticky), wide: sticky = True → up = 0):
-    F.Cell(x, b, m.scale2(up, dn), sticky || m.scale2_lost(up, dn))
+    F.GridCell(x, b, m.scale2(up, dn), sticky || m.scale2_lost(up, dn))
 {
     let g = F.qmin() - 1 + b.int();
     let c0 = g - dn.int();
@@ -825,9 +828,9 @@ theorem Format::cell_of_brackets(self F: Format, x: Rat, m: Nat, e: Int, sticky:
     let sc = m.scale2_spec(up, dn);
     let rm = λ (a: Nat) => Dyadic::rescale_to(a, e, c0, up, omega(parts));
     let ga = λ (a: Nat) => Dyadic::same_trans(Dyadic::rescale_to(a, g, c0, dn, omega), Dyadic::same_sym(Dyadic::align(a.int(), F.qmin() - 1, b)));
-    match sticky as λ v => Dyadic::Brackets(x, m, e, v) → (v = True → up = 0) → F.Cell(x, b, n, v || m.scale2_lost(up, dn)) {
+    match sticky as λ v => Dyadic::Brackets(x, m, e, v) → (v = True → up = 0) → F.GridCell(x, b, n, v || m.scale2_lost(up, dn)) {
         False => λ (ex: x ≈ Dyadic(m.int(), e).rat()) _ =>
-            match m.scale2_lost(up, dn) as λ v => (v = False → n * D = m * U) → (v = True → n * D + 1 <= m * U) → F.Cell(x, b, n, v) {
+            match m.scale2_lost(up, dn) as λ v => (v = False → n * D = m * U) → (v = True → n * D + 1 <= m * U) → F.GridCell(x, b, n, v) {
                 False => λ eq _ => {
                     let q = eq(refl);
                     let same: (Dyadic((m * U).int(), c0) ≈ Dyadic((n * D).int(), c0)) =
@@ -1421,4 +1424,289 @@ theorem Format::round_sum_zero(self F: Format, mode: Mode, x, y: Dyadic, z: Bool
     let sz: (x + y ≈ 0) = Rat::same_trans(Rat::same_trans(x.rat_add(y), zero), Rat::same_sym(Dyadic::rat_zero()));
     F.rounds_zero_eq(mode, x.rat() + y.rat(), F.round_sum(mode, x, y, z), F.round_sum_correct(mode, x, y, z), zero, z,
         rewrite((x + y).sign_or_zero(z, sz), in := F.round_sum_sign(mode, x, y, z)))
+}
+
+// ---------------------------------------------------------------------------
+// Quotients: division, a rational, a decimal or hexadecimal literal.
+//
+// `n / d · 2^e` is not a dyadic in general, so it is handed to `round_at`
+// as a quotient with a sticky bit: with `n` scaled up or `d` scaled up by a
+// power of two `2^|s|`, the long division `⌊n · 2^s / d⌋` and whether it left
+// a remainder bracket the value at exponent `e - s`. A sticky bracket needs
+// `prec + 1` bits of quotient (`round_at_correct`'s `wide`), and a quotient
+// much wider than that is wasted work, so `s` is chosen to leave the quotient
+// between `prec + 1` and `prec + 5` bits. The shift is not trusted: the
+// division is run only when a comparison says the quotient will fit, the
+// result is used only when it is wide enough or exact, and otherwise the
+// quotient is taken on the format's half-unit grid, where no width is asked.
+// So any `s` is correct, and a good one is fast: `Format::quot_shift` reads
+// it from the two widths, and a literal estimates it from a logarithm
+// instead of measuring a thousand-bit power of ten.
+
+// `y = n / d · 2^e`, with the division cleared. The divisor may sit at any
+// exponent `g`; the scalings below move it.
+fn Dyadic::IsQuot(y: Rat, n, d: Nat, e, g: Int) → Type { y * Dyadic(d.int(), g).rat() ≈ Dyadic(n.int(), e + g).rat() }
+
+fn Dyadic::SignedQuot(x: Rat, neg: Bool, n, d: Nat, e, g: Int) → Type {
+    match neg { False => Dyadic::IsQuot(x, n, d, e, g), True => Dyadic::IsQuot(-x, n, d, e, g) }
+}
+
+theorem Rat::mul_cancel_lt({x, y, z: Rat}, hz: 0 < z, h: x * z < y * z): x < y {
+    Rat::lt_of_not_le(λ le => Rat::not_le_of_lt(h, Rat::mul_le_mono_r(le, Rat::le_of_lt(hz))))
+}
+
+theorem Rat::mul_cancel_same({x, y, z: Rat}, hz: 0 < z, h: x * z ≈ y * z): x ≈ y {
+    Rat::same_of_not_lt(h1 := λ (lt: x < y) => Rat::lt_irrefl(y * z, Rat::lt_respects(h, (y * z).same_refl(), Rat::mul_lt_mono_r(lt, hz))),
+        h2 := λ (lt: y < x) => Rat::lt_irrefl(y * z, Rat::lt_respects((y * z).same_refl(), h, Rat::mul_lt_mono_r(lt, hz))))
+}
+
+theorem Dyadic::mul_den(k, den: Nat, c, g: Int): Dyadic(k.int(), c).rat() * Dyadic(den.int(), g).rat() ≈ Dyadic((k * den).int(), c + g).rat() {
+    Rat::same_sym(Dyadic(k.int(), c).rat_mul(Dyadic(den.int(), g)))
+}
+
+// A quotient and remainder bracket the value they divide out of.
+theorem Dyadic::quot_brackets(y: Rat, num, den, q, r: Nat, c, g: Int, dpos: 0 < den, parts: q * den + r = num, lt: r < den, hy: Dyadic::IsQuot(y, num, den, c, g)):
+    Dyadic::Brackets(y, q, c, match r { Zero => False, Succ(_) => True })
+{
+    let D = Dyadic(den.int(), g).rat();
+    let dp: (0 < D) = Dyadic::rat_pos(Dyadic::pos_of_mant(g, dpos));
+    match r as λ v => q * den + v = num → v < den → Dyadic::Brackets(y, q, c, match v { Zero => False, Succ(_) => True }) {
+        Zero => λ pz _ => {
+            let en: (q * den = num) = omega(pz);
+            let top: (Dyadic(q.int(), c).rat() * D ≈ Dyadic(num.int(), c + g).rat()) = j(en, λ v _ => Dyadic(q.int(), c).rat() * D ≈ Dyadic(v.int(), c + g).rat(), Dyadic::mul_den(q, den, c, g));
+            Rat::mul_cancel_same(dp, Rat::same_trans(hy, Rat::same_sym(top)))
+        },
+        Succ(_) => λ ps ls => {
+            let sd: ((q + 1) * den = q * den + den) = ring;
+            let lo: (Dyadic((q * den).int(), c + g).rat() < Dyadic(num.int(), c + g).rat()) = Dyadic::lt_of_mant_lt((q * den).int(), num.int(), c + g, omega(ps));
+            let hi: (Dyadic(num.int(), c + g).rat() < Dyadic(((q + 1) * den).int(), c + g).rat()) =
+                Dyadic::lt_of_mant_lt(num.int(), ((q + 1) * den).int(), c + g, omega(ps, ls, sd));
+            And(Rat::mul_cancel_lt(dp, Rat::lt_respects(Rat::same_sym(Dyadic::mul_den(q, den, c, g)), Rat::same_sym(hy), lo)),
+                Rat::mul_cancel_lt(dp, Rat::lt_respects(Rat::same_sym(hy), Rat::same_sym(Dyadic::mul_den(q + 1, den, c, g)), hi)))
+        },
+    }(parts, lt)
+}
+
+// The scaled operands: `n · 2^s / d` for `s ≥ 0`, `n / (d · 2^-s)` below.
+fn Nat::quot_num(n: Nat, s: Int) → Nat { n * Nat::pow_sq(2, s.pos_part()) }
+
+fn Nat::quot_den(d: Nat, s: Int) → Nat { d * Nat::pow_sq(2, s.neg_part()) }
+
+theorem Nat::quot_den_pos(d: Nat, s: Int, dpos: 0 < d): 0 < Nat::quot_den(d, s) {
+    let pp: (0 < Nat::pow(2, s.neg_part())) = Nat::pow_pos(a := 2, n := s.neg_part());
+    Nat::mul_pos(a := d, b := Nat::pow_sq(2, s.neg_part()), pa := dpos, pb := j(sym(Nat::pow_sq_eq(2, s.neg_part())), λ v _ => 0 < v, pp))
+}
+
+// Scaling by `2^s` keeps the quotient and lowers its exponent by `s`.
+theorem Dyadic::quot_scale(y: Rat, n, d: Nat, e, g, s, c: Int, at: c + s = e, hy: Dyadic::IsQuot(y, n, d, e, g)):
+    Dyadic::IsQuot(y, n * Nat::pow(2, s.pos_part()), d * Nat::pow(2, s.neg_part()), c, g - s.neg_part().int())
+{
+    let up = s.pos_part();
+    let dn = s.neg_part();
+    let sp: (s = up.int() - dn.int()) = s.pos_sub_neg();
+    let g2 = g - dn.int();
+    let den: (Dyadic((d * Nat::pow(2, dn)).int(), g2).rat() ≈ Dyadic(d.int(), g).rat()) = Dyadic::rescale_to(d, g, g2, dn, omega);
+    let num: (Dyadic((n * Nat::pow(2, up)).int(), c + g2).rat() ≈ Dyadic(n.int(), e + g).rat()) = Dyadic::rescale_to(n, e + g, c + g2, up, omega(at, sp));
+    Rat::same_trans(Rat::mul_respects(y.same_refl(), den), Rat::same_trans(hy, Rat::same_sym(num)))
+}
+
+theorem Dyadic::quot_scaled(y: Rat, n, d: Nat, e, g, s, c: Int, at: c + s = e, hy: Dyadic::IsQuot(y, n, d, e, g)):
+    Dyadic::IsQuot(y, Nat::quot_num(n, s), Nat::quot_den(d, s), c, g - s.neg_part().int())
+{
+    let g2 = g - s.neg_part().int();
+    let base = Dyadic::quot_scale(y, n, d, e, g, s, c, at, hy);
+    let dn: Dyadic::IsQuot(y, n * Nat::pow(2, s.pos_part()), d * Nat::pow_sq(2, s.neg_part()), c, g2) =
+        j(sym(Nat::pow_sq_eq(2, s.neg_part())), λ w _ => Dyadic::IsQuot(y, n * Nat::pow(2, s.pos_part()), d * w, c, g2), base);
+    j(sym(Nat::pow_sq_eq(2, s.pos_part())), λ v _ => Dyadic::IsQuot(y, n * v, d * Nat::pow_sq(2, s.neg_part()), c, g2), dn)
+}
+
+theorem Dyadic::signed_quot_scaled(x: Rat, neg: Bool, n, d: Nat, e, g, s, c: Int, at: c + s = e, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    Dyadic::SignedQuot(x, neg, Nat::quot_num(n, s), Nat::quot_den(d, s), c, g - s.neg_part().int())
+{
+    match neg as λ b => Dyadic::SignedQuot(x, b, n, d, e, g) → Dyadic::SignedQuot(x, b, Nat::quot_num(n, s), Nat::quot_den(d, s), c, g - s.neg_part().int()) {
+        False => λ h => Dyadic::quot_scaled(x, n, d, e, g, s, c, at, h),
+        True => λ h => Dyadic::quot_scaled(-x, n, d, e, g, s, c, at, h),
+    }(hx)
+}
+
+// A division's answer, rounded at exponent `c`: the remainder is the sticky
+// bit.
+fn Format::round_divmod(self F: Format, mode: Mode, neg: Bool, c: Int, dm: nat::DivMod) → Float(F) {
+    match dm { MkDivMod(q, r) => F.round_at(mode, neg, q, c, match r { Zero => False, Succ(_) => True }) }
+}
+
+// Exact, or at least `prec + 1` bits of quotient.
+fn Format::quot_wide(self F: Format, dm: nat::DivMod) → Bool {
+    match dm { MkDivMod(q, r) => match r { Zero => True, Succ(_) => Nat::pow_sq(2, F.prec()).leb(q) } }
+}
+
+theorem Format::round_divmod_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, c: Int, num, den: Nat, g: Int, dm: nat::DivMod, dpos: 0 < den,
+    sp: nat::DivMod::Spec(num, den, dm), hx: Dyadic::SignedQuot(x, neg, num, den, c, g), wide: F.quot_wide(dm).IsTrue() ∨ c + 1 <= F.qmin()):
+    RoundsTo(F, mode, x, F.round_divmod(mode, neg, c, dm))
+{
+    match dm as λ v => nat::DivMod::Spec(num, den, v) → (F.quot_wide(v).IsTrue() ∨ c + 1 <= F.qmin()) → RoundsTo(F, mode, x, F.round_divmod(mode, neg, c, v)) {
+        MkDivMod(q, r) => λ (s: (q * den + r = num) ∧ (den <= 0 ∨ r < den)) w => {
+            let lt: (r < den) = match s.right { Inl(z) => false_elim(omega(z, dpos)), Inr(l) => l };
+            let br: Dyadic::SignedBrackets(x, neg, q, c, match r { Zero => False, Succ(_) => True }) =
+                match neg as λ b => Dyadic::SignedQuot(x, b, num, den, c, g) → Dyadic::SignedBrackets(x, b, q, c, match r { Zero => False, Succ(_) => True }) {
+                    False => λ h => Dyadic::quot_brackets(x, num, den, q, r, c, g, dpos, s.left, lt, h),
+                    True => λ h => Dyadic::quot_brackets(-x, num, den, q, r, c, g, dpos, s.left, lt, h),
+                }(hx);
+            let wd: ((match r { Zero => False, Succ(_) => True }) = True → F.prec() + 1 <= q.width() ∨ c + 1 <= F.qmin()) =
+                match r as λ v => (F.quot_wide(MkDivMod(q, v)).IsTrue() ∨ c + 1 <= F.qmin()) → (match v { Zero => False, Succ(_) => True }) = True
+                    → F.prec() + 1 <= q.width() ∨ c + 1 <= F.qmin()
+                {
+                    Zero => λ _ bad => absurd(bad),
+                    Succ(_) => λ ww _ => match ww {
+                        Inl(big) => Inl(q.width_of_pow_le(F.prec(), j(Nat::pow_sq_eq(2, F.prec()), λ v _ => v <= q, Nat::pow_sq(2, F.prec()).leb_sound(q, big)))),
+                        Inr(low) => Inr(low),
+                    },
+                }(w);
+            F.round_at_correct(mode, x, neg, q, c, match r { Zero => False, Succ(_) => True }, br, wd)
+        },
+    }(sp, wide)
+}
+
+theorem Format::round_divmod_sign(self F: Format, mode: Mode, neg: Bool, c: Int, dm: nat::DivMod): (F.round_divmod(mode, neg, c, dm)).SignIs(neg) {
+    match dm { MkDivMod(q, r) => F.round_at_sign(mode, neg, q, c, match r { Zero => False, Succ(_) => True }) }
+}
+
+// The quotient on the half-unit grid, in full: right for every operand, and
+// as long as the value is far above the grid.
+fn Format::round_quot_grid(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int) → Float(F) {
+    F.round_divmod(mode, neg, F.qmin() - 1, Nat::quot_num(n, e - (F.qmin() - 1)).ldiv(Nat::quot_den(d, e - (F.qmin() - 1))))
+}
+
+theorem Format::round_quot_grid_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, n, d: Nat, e, g: Int, dpos: 0 < d, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    RoundsTo(F, mode, x, F.round_quot_grid(mode, neg, n, d, e))
+{
+    let s = e - (F.qmin() - 1);
+    let num = Nat::quot_num(n, s);
+    let den = Nat::quot_den(d, s);
+    F.round_divmod_correct(mode, x, neg, F.qmin() - 1, num, den, g - s.neg_part().int(), num.ldiv(den), Nat::quot_den_pos(d, s, dpos), num.ldiv_spec(den),
+        Dyadic::signed_quot_scaled(x, neg, n, d, e, g, s, F.qmin() - 1, omega, hx), Inr(omega))
+}
+
+// Quotient bits the fast path allows. The widths' shift leaves
+// `2^(prec + 2) < q < 2^(prec + 4)`; one bit either side covers a shift
+// estimated a binade off.
+fn Format::quot_bits(self F: Format) → Nat { F.prec() + 5 }
+
+// The quotient would run past them.
+fn Format::quot_over(self F: Format, n, d: Nat, s: Int) → Bool {
+    (Nat::quot_den(d, s) * Nat::pow_sq(2, F.quot_bits())).leb(Nat::quot_num(n, s))
+}
+
+fn Format::quot_pick(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int, dm: nat::DivMod) → Float(F) {
+    match F.quot_wide(dm).is_true_dec() { Inl(_) => F.round_divmod(mode, neg, e - s, dm), Inr(_) => F.round_quot_grid(mode, neg, n, d, e) }
+}
+
+// `n / d · 2^e` rounded, sign `neg`, dividing at the shift `s`.
+fn Format::round_quot_at(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int) → Float(F) {
+    match F.quot_over(n, d, s).is_true_dec() {
+        Inl(_) => F.round_quot_grid(mode, neg, n, d, e),
+        Inr(_) => F.quot_pick(mode, neg, n, d, e, s, Nat::quot_num(n, s).ldiv_fuel(Nat::quot_den(d, s), F.quot_bits())),
+    }
+}
+
+theorem Format::quot_pick_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, n, d: Nat, e, s, g: Int, dm: nat::DivMod, dpos: 0 < d,
+    hx: Dyadic::SignedQuot(x, neg, n, d, e, g), sp: nat::DivMod::Spec(Nat::quot_num(n, s), Nat::quot_den(d, s), dm)):
+    RoundsTo(F, mode, x, F.quot_pick(mode, neg, n, d, e, s, dm))
+{
+    match F.quot_wide(dm).is_true_dec() {
+        Inl(w) => F.round_divmod_correct(mode, x, neg, e - s, Nat::quot_num(n, s), Nat::quot_den(d, s), g - s.neg_part().int(), dm, Nat::quot_den_pos(d, s, dpos), sp,
+            Dyadic::signed_quot_scaled(x, neg, n, d, e, g, s, e - s, omega, hx), Inl(w)),
+        Inr(_) => F.round_quot_grid_correct(mode, x, neg, n, d, e, g, dpos, hx),
+    }
+}
+
+theorem Format::round_quot_at_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, n, d: Nat, e, s, g: Int, dpos: 0 < d, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    RoundsTo(F, mode, x, F.round_quot_at(mode, neg, n, d, e, s))
+{
+    match F.quot_over(n, d, s).is_true_dec() as λ c => RoundsTo(F, mode, x, match c {
+        Inl(_) => F.round_quot_grid(mode, neg, n, d, e),
+        Inr(_) => F.quot_pick(mode, neg, n, d, e, s, Nat::quot_num(n, s).ldiv_fuel(Nat::quot_den(d, s), F.quot_bits())),
+    }) {
+        Inl(_) => F.round_quot_grid_correct(mode, x, neg, n, d, e, g, dpos, hx),
+        Inr(no) => {
+            let num = Nat::quot_num(n, s);
+            let den = Nat::quot_den(d, s);
+            let bits = F.quot_bits();
+            let nle: ¬(den * Nat::pow_sq(2, bits) <= num) = λ le => no((den * Nat::pow_sq(2, bits)).leb_complete(num, le));
+            let below: (num < den * Nat::pow_sq(2, bits)) = omega(nle);
+            let lt: (num < den * Nat::pow(2, bits)) = j(Nat::pow_sq_eq(2, bits), λ v _ => num < den * v, below);
+            F.quot_pick_correct(mode, x, neg, n, d, e, s, g, num.ldiv_fuel(den, bits), dpos, hx, Nat::ldiv_fuel_bounded(bits, num, den, lt))
+        },
+    }
+}
+
+theorem Format::quot_pick_sign(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int, dm: nat::DivMod): (F.quot_pick(mode, neg, n, d, e, s, dm)).SignIs(neg) {
+    match F.quot_wide(dm).is_true_dec() {
+        Inl(_) => F.round_divmod_sign(mode, neg, e - s, dm),
+        Inr(_) => F.round_divmod_sign(mode, neg, F.qmin() - 1, Nat::quot_num(n, e - (F.qmin() - 1)).ldiv(Nat::quot_den(d, e - (F.qmin() - 1)))),
+    }
+}
+
+theorem Format::round_quot_at_sign(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): (F.round_quot_at(mode, neg, n, d, e, s)).SignIs(neg) {
+    match F.quot_over(n, d, s).is_true_dec() as λ c => (match c {
+        Inl(_) => F.round_quot_grid(mode, neg, n, d, e),
+        Inr(_) => F.quot_pick(mode, neg, n, d, e, s, Nat::quot_num(n, s).ldiv_fuel(Nat::quot_den(d, s), F.quot_bits())),
+    }).SignIs(neg) {
+        Inl(_) => F.round_divmod_sign(mode, neg, F.qmin() - 1, Nat::quot_num(n, e - (F.qmin() - 1)).ldiv(Nat::quot_den(d, e - (F.qmin() - 1)))),
+        Inr(_) => F.quot_pick_sign(mode, neg, n, d, e, s, Nat::quot_num(n, s).ldiv_fuel(Nat::quot_den(d, s), F.quot_bits())),
+    }
+}
+
+// The shift that leaves `prec + 3` or `prec + 4` bits of quotient, from the
+// operands' widths.
+fn Format::quot_shift(self F: Format, n, d: Nat) → Int { (F.prec() + 3 + d.width()).int() - n.width().int() }
+
+fn Format::round_quot(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int) → Float(F) { F.round_quot_at(mode, neg, n, d, e, F.quot_shift(n, d)) }
+
+theorem Format::round_quot_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, n, d: Nat, e, g: Int, dpos: 0 < d, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    RoundsTo(F, mode, x, F.round_quot(mode, neg, n, d, e))
+{
+    F.round_quot_at_correct(mode, x, neg, n, d, e, F.quot_shift(n, d), g, dpos, hx)
+}
+
+theorem Format::round_quot_sign(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): (F.round_quot(mode, neg, n, d, e)).SignIs(neg) {
+    F.round_quot_at_sign(mode, neg, n, d, e, F.quot_shift(n, d))
+}
+
+// ---------------------------------------------------------------------------
+// A rational: its numerator's magnitude over its denominator.
+
+fn Rat::is_neg(self x: Rat) → Bool { match x.num { OfNat(_) => False, NegSucc(_) => True } }
+
+// A rational is the quotient of its numerator by its denominator.
+theorem Dyadic::quot_of_rat(x: Rat, n, d: Nat, hn: x.num = n.int(), hd: x.den.int() = d.int()): Dyadic::IsQuot(x, n, d, 0, 0) {
+    let p: (Nat::pow(2, Int::pos_part(OfNat(0))).int() = 1) = refl;
+    let q: (Nat::pow(2, Int::neg_part(OfNat(0))).int() = 1) = refl;
+    ring(p, q, hn, hd, x.den_mul(Dyadic(d.int(), 0).rat()))
+}
+
+fn Format::round_rat(self F: Format, mode: Mode, x: Rat) → Float(F) { F.round_quot(mode, x.is_neg(), x.num.natAbs(), x.den, 0) }
+
+theorem Format::round_rat_correct(self F: Format, mode: Mode, x: Rat): RoundsTo(F, mode, x, F.round_rat(mode, x)) {
+    match x {
+        Rat(a, d, dp) => match a {
+            OfNat(n) => F.round_quot_correct(mode, Rat(OfNat(n), d, dp), False, n, d, 0, 0, dp, Dyadic::quot_of_rat(Rat(OfNat(n), d, dp), n, d, refl, refl)),
+            NegSucc(k) => F.round_quot_correct(mode, Rat(NegSucc(k), d, dp), True, k + 1, d, 0, 0, dp, Dyadic::quot_of_rat(Rat(OfNat(k + 1), d, dp), k + 1, d, refl, refl)),
+        },
+    }
+}
+
+// So every correct rounding agrees with the computed one.
+theorem Format::rounds_is_round_rat(self F: Format, mode: Mode, x: Rat, r: Float(F), hr: RoundsTo(F, mode, x, r)): Float::Same(r, F.round_rat(mode, x)) {
+    F.rounds_unique(mode, x, r, F.round_rat(mode, x), hr, F.round_rat_correct(mode, x))
+}
+
+// So rounding a representable value returns it.
+theorem Format::round_rat_exact(self F: Format, mode: Mode, f: Finite(F)): Float::Same(F.round_rat(mode, f.val()), Fin(f)) {
+    F.rounds_unique(mode, f.val(), F.round_rat(mode, f.val()), Fin(f), F.round_rat_correct(mode, f.val()), F.rounds_exact(mode, f))
+}
+
+// The executable rounding, as a function of the value, is monotone.
+theorem Format::round_rat_mono(self F: Format, mode: Mode, x, y: Rat, xy: x <= y): Float::Le(F.round_rat(mode, x), F.round_rat(mode, y)) {
+    F.rounds_mono(mode, x, y, xy, F.round_rat(mode, x), F.round_rat(mode, y), F.round_rat_correct(mode, x), F.round_rat_correct(mode, y))
 }

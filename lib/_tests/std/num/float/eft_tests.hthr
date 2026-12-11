@@ -3,7 +3,7 @@
 // for each hypothesis. Tests, not library: nothing outside lib/_tests imports
 // this module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import option; import int; import omega; import rat;
-import dyadic; import float; import round; import arith; import eft; import p3109; import project;
+import dyadic; import float; import round; import round_at; import arith; import eft; import p3109; import project;
 fn h16(neg: Bool, m, b: Nat, ok: binary16().canonical(m, b).IsTrue()) → Finite(binary16()) { Finite(neg, m, b, ok) }
 fn one() → Finite(binary16()) { h16(False, 1024, 14, trivial) }
 fn three() → Finite(binary16()) { h16(False, 1536, 15, trivial) }

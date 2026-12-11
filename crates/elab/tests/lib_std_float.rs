@@ -19,7 +19,7 @@ use heather_elab::{Elaborator, SemanticImage};
 
 use crate::support::{self, Refusal};
 
-// lib-closure: error arith window literal
+// lib-closure: error arith literal
 const MODULES: &[(&str, &str)] = &[
     ("logic", include_str!("../../../lib/std/core/logic.hthr")),
     ("bool", include_str!("../../../lib/std/core/bool.hthr")),
@@ -53,7 +53,6 @@ const MODULES: &[(&str, &str)] = &[
     ("error", include_str!("../../../lib/std/num/float/error.hthr")),
     ("round_at", include_str!("../../../lib/std/num/float/round_at.hthr")),
     ("arith", include_str!("../../../lib/std/num/float/arith.hthr")),
-    ("window", include_str!("../../../lib/std/num/float/window.hthr")),
     ("literal", include_str!("../../../lib/std/num/float/literal.hthr")),
 ];
 

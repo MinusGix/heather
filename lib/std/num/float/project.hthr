@@ -48,6 +48,7 @@ import rat;
 import dyadic;
 import float;
 import round;
+import round_at;
 
 // The saturation modes (report §4.2).
 inductive Sat { SatFinite, SatPropagate, SatNone }

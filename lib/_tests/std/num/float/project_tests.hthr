@@ -3,7 +3,7 @@
 // Tests, not library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import option; import int; import omega; import rat;
-import dyadic; import float; import round; import p3109; import project;
+import dyadic; import float; import round; import round_at; import p3109; import project;
 fn val_or({F: Format}, r: Float(F), d: Rat) → Rat { match r { Fin(f) => f.val(), Inf(_, _) => d, NaN(_) => d } }
 fn inf_bit({F: Format}, r: Float(F)) → Bool { match r { Fin(_) => False, Inf(n, _) => !n, NaN(_) => False } }
 

@@ -1698,19 +1698,6 @@ theorem Format::rat_approx(self F: Format, x: Rat): F.Approx(x.abs(), F.rat_h(x)
     F.approx_div(x.abs(), x.num.natAbs(), refl, A.ldiv(B).quot())(A.ldiv(B).rem(), A.ldiv_parts(B), A.ldiv_rem_lt(B))
 }
 
-fn Format::round_rat(self F: Format, mode: Mode, x: Rat) → Float(F) {
-    match Rat::le_dec(0, x) { Inl(_) => F.round_signed(mode, False, F.rat_h(x), F.rat_st(x)), Inr(_) => F.round_signed(mode, True, F.rat_h(x), F.rat_st(x)) }
-}
-
-theorem Format::round_rat_correct(self F: Format, mode: Mode, x: Rat): RoundsTo(F, mode, x, F.round_rat(mode, x)) {
-    let a = F.rat_approx(x);
-    match Rat::le_dec(0, x) {
-        Inl(nn) => F.round_signed_correct(mode, x, False, F.rat_h(x), F.rat_st(x), F.approx_respects(x.abs(), x, F.rat_h(x), F.rat_st(x), x.abs_of_nonneg(nn), a)),
-        Inr(ng) => F.round_signed_correct(mode, x, True, F.rat_h(x), F.rat_st(x), F.approx_respects(x.abs(), -x, F.rat_h(x), F.rat_st(x),
-            x.abs_of_nonpos(Rat::le_of_lt(x := x, y := 0, h := Rat::lt_of_not_le(x := x, y := 0, h := ng))), a)),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Uniqueness: two correct roundings of the same value agree.
 
@@ -2118,11 +2105,6 @@ theorem Format::rounds_unique(self F: Format, mode: Mode, x: Rat, r, s: Float(F)
     }(hr)
 }
 
-// So every correct rounding agrees with the computed one.
-theorem Format::rounds_is_round_rat(self F: Format, mode: Mode, x: Rat, r: Float(F), hr: RoundsTo(F, mode, x, r)): Float::Same(r, F.round_rat(mode, x)) {
-    F.rounds_unique(mode, x, r, F.round_rat(mode, x), hr, F.round_rat_correct(mode, x))
-}
-
 // ---------------------------------------------------------------------------
 // A representable value rounds to itself in every mode.
 
@@ -2157,11 +2139,6 @@ theorem Format::rounds_exact(self F: Format, mode: Mode, f: Finite(F)): RoundsTo
         TowardNeg => Inl(b),
         TowardZero => And(λ _ => b, λ _ => a),
     }
-}
-
-// So rounding a representable value returns it.
-theorem Format::round_rat_exact(self F: Format, mode: Mode, f: Finite(F)): Float::Same(F.round_rat(mode, f.val()), Fin(f)) {
-    F.rounds_unique(mode, f.val(), F.round_rat(mode, f.val()), Fin(f), F.round_rat_correct(mode, f.val()), F.rounds_exact(mode, f))
 }
 
 // ---------------------------------------------------------------------------
@@ -2741,11 +2718,6 @@ theorem Format::rounds_mono(self F: Format, mode: Mode, x, y: Rat, xy: x <= y, r
         },
         NaN(_) => λ no => false_elim(no),
     }(hr)
-}
-
-// The executable rounding, as a function of the value, is monotone.
-theorem Format::round_rat_mono(self F: Format, mode: Mode, x, y: Rat, xy: x <= y): Float::Le(F.round_rat(mode, x), F.round_rat(mode, y)) {
-    F.rounds_mono(mode, x, y, xy, F.round_rat(mode, x), F.round_rat(mode, y), F.round_rat_correct(mode, x), F.round_rat_correct(mode, y))
 }
 
 // ---------------------------------------------------------------------------

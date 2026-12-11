@@ -5,7 +5,7 @@
 // Moved from crates/elab/tests/lib_std_float_arith.rs; the refusals that need
 // the checker stay in lib_std_float.rs.
 import logic; import bool; import nat; import option; import int; import omega; import rat;
-import dyadic; import float; import round; import error; import arith; import relation_props; import algebra_rel; import ordered_field;
+import dyadic; import float; import round; import round_at; import error; import arith; import relation_props; import algebra_rel; import ordered_field;
 fn val_or({F: Format}, r: Float(F), d: Rat) → Rat { match r { Fin(f) => f.val(), Inf(_, _) => d, NaN(_) => d } }
 fn neg_bit({F: Format}, r: Float(F)) → Bool { match r { Fin(f) => f.neg, Inf(n, _) => n, NaN(_) => False } }
 fn h16(neg: Bool, m, b: Nat, ok: binary16().canonical(m, b).IsTrue()) → Finite(binary16()) { Finite(neg, m, b, ok) }
