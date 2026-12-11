@@ -31,6 +31,7 @@ fn four() → MyNat { S(three()) }
 //
 // Replace `?goal` with `refl`.
 // @hint `refl` proves `x = x`, and anything that computes to it.
+// @introduces refl
 theorem add_zero(a: MyNat): add(a, Z) = a {
     refl
 }
@@ -57,6 +58,7 @@ theorem two_add_two(): add(two(), two()) = four() {
 //
 // Write the body as `{ rewrite h; }`.
 // @hint `rewrite h;` turns `S(x) = S(y)` into `S(y) = S(y)`.
+// @introduces rewrite
 theorem succ_eq(x: MyNat, y: MyNat, h: x = y): S(x) = S(y) {
     rewrite h;
 }
@@ -76,6 +78,7 @@ theorem succ_eq(x: MyNat, y: MyNat, h: x = y): S(x) = S(y) {
 // induction is a recursive proof on a smaller argument.
 // @hint The `Z` case computes: `refl`.
 // @hint In the `S(k)` case, `rewrite add_succ(Z, k), zero_add(k);`.
+// @introduces match
 theorem zero_add(n: MyNat): add(Z, n) = n {
     match n {
         Z => refl,
@@ -102,6 +105,7 @@ theorem succ_add(a: MyNat, b: MyNat): add(S(a), b) = S(add(a, b)) {
 // `y = x`.
 // @hint Split on `b`. The `Z` case is `zero_add` the other way round.
 // @hint In the step, rewrite with `add_succ`, `succ_add`, and `add_comm(a, k)`.
+// @introduces sym
 theorem add_comm(a: MyNat, b: MyNat): add(a, b) = add(b, a) {
     match b {
         Z => sym(zero_add(a)),
@@ -126,6 +130,7 @@ theorem add_assoc(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(a, add(
 // @level No induction needed
 // With associativity and commutativity in hand, this needs no `match`.
 // @hint `rewrite add_assoc(a, b, c), add_comm(b, c), add_assoc(a, c, b);`
+// @forbid match
 theorem add_right_comm(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(add(a, c), b) {
     rewrite add_assoc(a, b, c), add_comm(b, c), add_assoc(a, c, b);
 }

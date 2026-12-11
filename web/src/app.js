@@ -574,6 +574,22 @@ function renderLevels() {
     : '<li class="none">None yet.</li>';
 }
 
+// What a level adds to what a body may write, and what it holds back:
+// the words a body here may not write (a later level introduces them, or
+// this level rules them out) are refused at the word when checked.
+function levelWords(level) {
+  const word = (w, title) => `<code${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(w)}</code>`;
+  const lines = [];
+  if (level.introduces?.length) {
+    lines.push(`<span class="new">New here: ${level.introduces.map((w) => word(w)).join(' ')}</span>`);
+  }
+  if (level.forbidden?.length) {
+    const off = level.forbidden.map((f) => word(f.word, f.introduced_by ? `introduced in "${f.introduced_by}"` : 'not in this level'));
+    lines.push(`<span class="off">Not available here: ${off.join(' ')}</span>`);
+  }
+  return lines.join('');
+}
+
 function showLevel(index) {
   const level = app.world.levels[index];
   app.levelIndex = index;
@@ -584,6 +600,7 @@ function showLevel(index) {
   // The world's introduction opens its first level.
   const worldIntro = index === 0 && app.world.intro ? markdown(app.world.intro) + '<hr>' : '';
   $('intro').innerHTML = worldIntro + `<h1>${index + 1}. ${escapeHtml(level.title || level.name)}</h1>` + markdown(level.intro);
+  $('words').innerHTML = levelWords(level);
   $('statement').textContent = level.header;
   $('hints').innerHTML = '';
   $('hint').disabled = level.hints.length === 0;

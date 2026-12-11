@@ -73,6 +73,14 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
       assert.ok(here, `${file} ${level.name}: no goal at the body's start`);
       if (/^\?\w+$/.test(level.starter.trim())) assert.equal(here.statement, goals[0].statement, `${file} ${level.name}`);
     }
+    // A word the level holds back is refused where the body writes it.
+    for (const { word } of level.forbidden.slice(0, 1)) {
+      const refused = await host.checkLevel(i, word);
+      assert.equal(refused.solved, false, `${file} ${level.name}: \`${word}\` is accepted`);
+      const at = refused.diagnostics.find((d) => d.message.startsWith(`\`${word}\` is not`));
+      assert.ok(at, `${file} ${level.name}: no refusal of \`${word}\`: ${JSON.stringify(refused.diagnostics, null, 1)}`);
+      assert.equal(at.start.utf16, refused.body_at.utf16, `${file} ${level.name}: the refusal is not at the word`);
+    }
     console.log(`  ${level.name}: solved in ${solvedMs}`);
   }
 

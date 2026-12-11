@@ -65,6 +65,7 @@ theorem cons_append<A>(x: A, xs: MyList<A>, ys: MyList<A>): append(Cons(x, xs), 
 // ```
 // @hint The `Nil` case computes.
 // @hint In the `Cons(x, rest)` case: `rewrite cons_append(x, rest, Nil), append_nil(rest);`.
+// @introduces match
 theorem append_nil<A>(xs: MyList<A>): append(xs, Nil) = xs {
     match xs {
         Nil => refl,

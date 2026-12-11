@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use heather_web::{Session, parse_world};
+use heather_web::{Session, parse_world, words_of};
 
 fn worlds() -> Vec<(PathBuf, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/worlds");
@@ -56,4 +56,44 @@ fn every_level_is_solved_by_its_solution_and_not_by_its_starter() {
             }
         }
     }
+}
+
+/// A restriction names a word the world means: a word a level introduces
+/// is one its reference solution, or a later one, writes, and a word a level forbids for
+/// itself is one the world writes somewhere. A misspelled mark would
+/// otherwise forbid nothing.
+#[test]
+fn every_restriction_names_a_word_the_world_writes() {
+    for (path, src) in worlds() {
+        let world = parse_world(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let everywhere: Vec<String> = words_of(&src).into_iter().map(|(_, w)| w).collect();
+        for (k, level) in world.levels.iter().enumerate() {
+            let at = format!("{} level `{}`", path.display(), level.name);
+            let from_here: Vec<String> =
+                world.levels[k..].iter().flat_map(|l| words_of(&l.solution)).map(|(_, w)| w).collect();
+            for word in &level.introduces {
+                assert!(from_here.contains(word), "{at}: introduces `{word}`, which no solution from here on writes");
+            }
+            for (word, _) in level.forbidden.iter().filter(|(_, by)| by.is_none()) {
+                assert!(everywhere.contains(word), "{at}: forbids `{word}`, which the world never writes");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_body_using_a_word_before_its_level_is_refused_there() {
+    let src = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/worlds/natural_numbers.hthr"))
+        .expect("natural numbers world");
+    let world = parse_world(&src).expect("world");
+    let level = world.levels.iter().find(|l| l.name == "add_succ").expect("add_succ");
+    // The `match` proof checks, but `match` arrives with "Induction".
+    let body = "match b {\n    Z => refl,\n    S(k) => refl,\n}";
+    let mut session = Session::new();
+    let solved = session.check_level(level, body);
+    assert!(!solved.solved, "{:#?}", solved.report);
+    let refusal = solved.report.errors().find(|d| d.message.contains("`match` is not available yet")).expect("the refusal");
+    assert!(refusal.message.contains("\"Induction\""), "{}", refusal.message);
+    assert_eq!(refusal.start.byte, solved.body_at.byte, "at the word");
+    assert_eq!(solved.report.errors().count(), 1, "the proof itself checks: {:#?}", solved.report);
 }

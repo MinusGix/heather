@@ -47,6 +47,7 @@ theorem apply<P, Q>(p: P, f: P → Q): Q {
 // @starter λ p => ?goal
 // @hint Inside the `λ`, `f(p)` proves `Q`, and `g` turns that into `R`.
 // @hint `λ p => g(f(p))`.
+// @introduces λ
 theorem chain<P, Q, R>(f: P → Q, g: Q → R): P → R {
     λ p => g(f(p))
 }
@@ -63,6 +64,7 @@ theorem keep<P, Q>(p: P): Q → P {
 // A proof of `Both<P, Q>` is a record of two proofs:
 // `Both(left := …, right := …)`.
 // @hint `Both(left := p, right := q)`.
+// @introduces Both
 theorem both<P, Q>(p: P, q: Q): Both<P, Q> {
     Both(left := p, right := q)
 }
@@ -79,6 +81,7 @@ theorem both_swap<P, Q>(h: Both<P, Q>): Both<Q, P> {
 // To prove `Either<P, Q>`, prove one side: `This(p)` with a proof of `P`,
 // or `That(q)` with a proof of `Q`.
 // @hint You have a proof of `P`.
+// @introduces This, That
 theorem this_one<P, Q>(p: P): Either<P, Q> {
     This(p)
 }
@@ -95,6 +98,7 @@ theorem this_one<P, Q>(p: P): Either<P, Q> {
 // ```
 // @hint In the `This(p)` case you have `p: P`, and the goal wants
 // `Either<Q, P>`, so `That(p)`.
+// @introduces match
 theorem either_swap<P, Q>(h: Either<P, Q>): Either<Q, P> {
     match h {
         This(p) => That(p),

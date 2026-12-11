@@ -68,6 +68,12 @@ main.playground #statement-end, main.playground #controls, main.playground #hint
 .prose code { font-family: var(--code); font-size: 0.9em; background: #f0ede6; padding: 0 0.2em; border-radius: 3px; }
 .prose pre { font-family: var(--code); background: #f0ede6; padding: 0.5rem; border-radius: 4px; overflow: auto; }
 #intro h1 { font-size: 1.3rem; margin: 0 0 0.5rem; }
+#words:empty { display: none; }
+#words { font-size: 0.9rem; color: var(--muted); display: flex; flex-direction: column; gap: 0.15rem; }
+#words code { font-family: var(--code); font-size: 0.9em; padding: 0 0.25em; border-radius: 3px; }
+#words .new code { background: #e3f3e8; color: var(--ok); }
+#words .off code { background: #f0ede6; }
+main.playground #words { display: none; }
 
 #statement, #statement-end {
   margin: 0;
