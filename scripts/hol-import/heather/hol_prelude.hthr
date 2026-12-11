@@ -10,7 +10,27 @@ import int;
 import bitvec_count;
 
 fn h_lt(a: Nat, b: Nat) → Bool { !b.leb(a) }
-fn h_even(n: Nat) → Bool { n.mod(2).same(0) }
+// HOL's `n DIV 2 ** k` and `n MOD 2 ** k`, as shifts. `Nat::div` counts its
+// quotient out a unit at a time and the evaluators run it only on small
+// numerals, where halving runs on a numeral of any width; the float models
+// divide numbers a few hundred bits wide by powers of two. The translator
+// writes these where the divisor is syntactically a power of two, and they
+// are `div` and `mod` (`h_div_pow2_eq`, `h_mod_pow2_eq`).
+fn h_div_pow2(n: Nat, k: Nat) → Nat { n.shr(k) }
+fn h_mod_pow2(n: Nat, k: Nat) → Nat { n - n.shr(k) * (2: Nat).pow(k) }
+theorem h_div_pow2_eq(n: Nat, k: Nat): h_div_pow2(n, k) = n.div((2: Nat).pow(k)) { Nat::shr_eq_div(k, n) }
+theorem h_mod_pow2_eq(n: Nat, k: Nat): h_mod_pow2(n, k) = n.mod((2: Nat).pow(k)) {
+    let d = (2: Nat).pow(k);
+    let parts: (n.div(d) * d + n.mod(d) = n) = n.div_mul_add_mod(d);
+    let q: (n.shr(k) = n.div(d)) = Nat::shr_eq_div(k, n);
+    let cut: (n - n.div(d) * d = n.mod(d)) = omega(parts);
+    trans(Nat::cong(λ (w: Nat) => n - w * d, q), cut)
+}
+fn h_even(n: Nat) → Bool { h_mod_pow2(n, 1).same(0) }
+theorem h_even_eq(n: Nat): h_even(n) = n.mod(2).same(0) {
+    let e: (h_mod_pow2(n, 1) = n.mod(2)) = h_mod_pow2_eq(n, 1);
+    rewrite(e, refl)
+}
 fn h_min(a: Nat, b: Nat) → Nat { (if a.leb(b) { a } else { b }: Nat) }
 fn h_max(a: Nat, b: Nat) → Nat { (if a.leb(b) { b } else { a }: Nat) }
 

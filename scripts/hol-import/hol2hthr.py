@@ -161,6 +161,7 @@ class Translator:
         self.fresh_n = 0
         self.arb_sites = []
         self.current = None
+        self.pow2 = {}           # variable -> HOL term k, where a `let` bound the variable to 2 ** k
         for f in forms:
             if f[0] == 'datatype':
                 self.add_datatype(f)
@@ -542,6 +543,13 @@ class Translator:
             return over('(if %s { %s } else { %s }: %s)' % (tr(args[0]), tr(args[1]), tr(args[2]), ty), 3)
         if name in ('bool$LET', 'bool$literal_case'):
             if A < 2: return self.eta(t, h, args, 2)
+            # `let d = 2 ** k in … n DIV d …`: remember that d is a power of two while its body is translated.
+            k, f0 = pow2_exponent(self, args[1]), args[0]
+            if k is not None and k[0] == 'num' and f0[0] == 'l' and not binds(f0[2], s(f0[1][1])):
+                saved = self.pow2
+                self.pow2 = dict(saved); self.pow2[s(f0[1][1])] = k
+                try: return over(self.apply_fn(f0, [tr(args[1])]), 2)
+                finally: self.pow2 = saved
             return over(self.apply_fn(args[0], [tr(args[1])]), 2)
         if name == 'min$=':
             if A < 2: return self.eta(t, h, args, 2)
@@ -821,6 +829,33 @@ class Translator:
 
 # ------------------------------------------------------------------ library table
 
+def binds(t, name):
+    """Whether the term binds a variable of this name anywhere."""
+    if t[0] == 'l': return s(t[1][1]) == name or binds(t[2], name)
+    if t[0] == 'a': return binds(t[1], name) or binds(t[2], name)
+    return False
+
+def pow2_exponent(tr, d):
+    """The HOL term k when d is the numeral 2 (k = 1), `2 ** k`, or a variable a `let` bound to one; else None."""
+    if d[0] == 'num':
+        return ['num', '1'] if str(d[1]) == '2' else None
+    if d[0] == 'v':
+        return tr.pow2.get(s(d[1]))
+    h, args = strip_app(d)
+    if is_const(h, 'arithmetic$EXP') and len(args) == 2 and args[0][0] == 'num' and str(args[0][1]) == '2':
+        return args[1]
+    return None
+
+def by_pow2(method, shifted):
+    """`n DIV d` and `n MOD d`. At a divisor that is syntactically a power of two the quotient is a shift
+    (hol_prelude's h_div_pow2 and h_mod_pow2, proved equal to `div` and `mod` there): Heather's evaluators run
+    a shift on a numeral of any width, and `Nat::div` only on small ones."""
+    def go(tr, cty, a, raw):
+        k = pow2_exponent(tr, raw[1])
+        if k is None: return '(%s).%s(%s)' % (a[0], method, a[1])
+        return '%s(%s, %s)' % (shifted, a[0], tr.tr(k))
+    return go
+
 def m(method):          # receiver.method(rest...)
     return lambda tr, cty, a, raw: '(%s).%s(%s)' % (a[0], method, ', '.join(a[1:]))
 
@@ -848,7 +883,8 @@ LIB = {
     'num$0': (0, lambda *_: '(0: Nat)'),
     'num$SUC': (1, f('Succ')),
     'arithmetic$+': (2, op('+')), 'arithmetic$*': (2, op('*')),
-    'arithmetic$-': (2, m('sub')), 'arithmetic$DIV': (2, m('div')), 'arithmetic$MOD': (2, m('mod')),
+    'arithmetic$-': (2, m('sub')),
+    'arithmetic$DIV': (2, by_pow2('div', 'h_div_pow2')), 'arithmetic$MOD': (2, by_pow2('mod', 'h_mod_pow2')),
     'arithmetic$EXP': (2, m('pow')),
     'prim_rec$<': (2, f('h_lt')), 'arithmetic$<=': (2, m('leb')),
     'arithmetic$>': (2, lambda tr, cty, a, raw: 'h_lt(%s, %s)' % (a[1], a[0])),

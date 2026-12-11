@@ -5,7 +5,7 @@ labels: [mathematics,floating-point,x86,native]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 Heather's floating point is proved against the reals
@@ -48,3 +48,7 @@ Minus (2026-12-10): agreed on the value, not urgent.
   the smallest honest instance.
 - Exception flags: the model computes them; the library's operations may
   not all state them.
+
+## Log
+
+- 2026-12-11: The cheap part is done in both directions. Model against processor: the replay harness reads MXCSR, the upper YMM halves and FS/GS, and of x86-hol's 957 floating-point observations 583 run on the generated model and all 583 agree (`fp` 387 of 516, `avx_fp` 196 of 441); the rest give no answer, being the instructions that round a binary64 result and some multi-lane binary32 ones ([[nat-wide-evaluation]]). The three hand-written float predicates are exercised by every comparison, minimum, maximum and NaN case, all of which ran. Library against processor: [[float-conformance-vectors]]. What neither gives is the bridge theorem, and binary64 arithmetic of the model has no evidence here beyond Sequent's own.

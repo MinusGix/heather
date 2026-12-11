@@ -9,12 +9,27 @@ import option;
 import hol_prelude;
 import x86isa;
 
-def de_facto: SqX86Cpu = SqX86Cpu(
-    λ (rev: Bool) => λ (sz: SqSize) => λ (d: BitVec(64)) => Some(d),
-    sq_default_cpu.shld16_over,
-    λ (v: BitVec(16)) => Some((0: BitVec(16))),
-    sq_default_cpu.rcp32,
-    sq_default_cpu.rsqrt32);
+// The processor records of the upstream harness: 0 CpuDeFacto, 1 CpuFault, 2 fp_test_cpu
+// (CpuApprox over the two reciprocal tables, which gen_replay.py passes in).
+fn lookup32(table: List<Pair<Nat, Nat>>, x: BitVec(32)) → Option<BitVec(32)> {
+    (match table {
+        Nil => (None: Option<BitVec(32)>),
+        Cons(kv, rest) => (if kv.fst.same(x.toNat()) { Some((BitVec::ofNat(kv.snd): BitVec(32))) } else { lookup32(rest, x) }: Option<BitVec(32)>)
+    }: Option<BitVec(32)>)
+}
+fn cpu_of(kind: Nat, rcp: List<Pair<Nat, Nat>>, rsqrt: List<Pair<Nat, Nat>>) → SqX86Cpu {
+    (if kind.same(0) {
+        SqX86Cpu(
+            λ (rev: Bool) => λ (sz: SqSize) => λ (d: BitVec(64)) => Some(d),
+            sq_default_cpu.shld16_over,
+            λ (v: BitVec(16)) => Some((0: BitVec(16))),
+            sq_default_cpu.rcp32,
+            sq_default_cpu.rsqrt32)
+    } else { (if kind.same(1) { sq_default_cpu } else {
+        SqX86Cpu(sq_default_cpu.bit_scan_zero, sq_default_cpu.shld16_over, sq_default_cpu.bswap16,
+            λ (x: BitVec(32)) => lookup32(rcp, x), λ (x: BitVec(32)) => lookup32(rsqrt, x))
+    }: SqX86Cpu) }: SqX86Cpu)
+}
 
 fn within(lo: Nat, len: Nat, n: Nat) → Bool { lo.leb(n) && h_lt(n, lo + len) }
 
@@ -37,44 +52,66 @@ fn perms_of(dp: SqPerm, sp: SqPerm) → BitVec(64) → SqPerm {
     }
 }
 fn start(code: List<Nat>, entry: Nat, regs: List<Nat>, xmm: List<Nat>, flags: Nat, data: List<Nat>, ret: Nat,
-         dp: SqPerm, sp: SqPerm)
+         dp: SqPerm, sp: SqPerm, mxcsr: Nat, ymmh: List<Nat>, fs: Nat, gs: Nat)
     → SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))> {
     SqX86Machine(
         λ (r: BitVec(4)) => (BitVec::ofNat(h_el<Nat>(0, r.toNat(), regs)): BitVec(64)),
         λ (r: BitVec(4)) => (BitVec::ofNat(h_el<Nat>(0, r.toNat(), xmm)): BitVec(128)),
-        λ (r: BitVec(4)) => (0: BitVec(128)),
-        0, 0, BitVec::ofNat(entry), sq_word_flags(BitVec::ofNat(flags)), False, 0x1F80,
+        λ (r: BitVec(4)) => (BitVec::ofNat(h_el<Nat>(0, r.toNat(), ymmh)): BitVec(128)),
+        BitVec::ofNat(fs), BitVec::ofNat(gs), BitVec::ofNat(entry), sq_word_flags(BitVec::ofNat(flags)), False, BitVec::ofNat(mxcsr),
         mem_of(code, data, ret), perms_of(dp, sp))
 }
 fn fault_code(k: SqFaultKind) → Nat {
     (match k { SqUnsupported => 1, SqFetch => 2, SqLoad => 3, SqStore => 4, SqDivide => 5, SqAlignment => 6 }: Nat)
 }
 // The fault that stopped the run (0 for none) and the last state reached.
-fn run_to(fuel: Nat, stop: BitVec(64), u: SqEflags,
+fn run_to(cpu: SqX86Cpu, fuel: Nat, stop: BitVec(64), u: SqEflags,
           s: SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>)
     → Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>> {
     (if s.rip.eq_bit(stop) { Pair(0, s) } else {
         (match fuel {
             Zero => Pair(1, s),
-            Succ(k) => (match sq_step_(de_facto, u, s) {
-                SqNext(t) => run_to(k, stop, u, t),
+            Succ(k) => (match sq_step_(cpu, u, s) {
+                SqNext(t) => run_to(cpu, k, stop, u, t),
                 SqFault(kind) => Pair(fault_code(kind), s)
             }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
         }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
     }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
 }
+fn step_once(cpu: SqX86Cpu, u: SqEflags,
+             s: SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>)
+    → Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>> {
+    (match sq_step_(cpu, u, s) {
+        SqNext(t) => Pair(0, t),
+        SqFault(kind) => Pair(fault_code(kind), s)
+    }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
+}
 fn read_bytes(m: BitVec(64) → BitVec(8), a: Nat, n: Nat) → List<Nat> {
     List::range(n).map(λ (i: Nat) => m((BitVec::ofNat(a + i): BitVec(64))).toNat())
 }
-// [fault, rip, flags & mask, 16 registers, 16 xmm low halves, 16 xmm high halves, data window, stack window]
-fn observe(fuel: Nat, code: List<Nat>, entry: Nat, regs: List<Nat>, xmm: List<Nat>, flags: Nat, data: List<Nat>, ret: Nat,
+fn halves(x: BitVec(4) → BitVec(128)) → List<Nat> {
+    List::range(16).map(λ (i: Nat) => h_extract(64, 128, 63, 0, x((BitVec::ofNat(i): BitVec(4)))).toNat())
+        .append(List::range(16).map(λ (i: Nat) => h_extract(64, 128, 127, 64, x((BitVec::ofNat(i): BitVec(4)))).toNat()))
+}
+// One observation. `single` takes one step (avx_fp_agrees); otherwise the run goes to `stop` (0 for a
+// case observed to fault). The row is
+// [fault, rip, flags & mask, 16 registers, 16 xmm low halves, 16 xmm high halves,
+//  mxcsr, 16 ymm-upper low halves, 16 ymm-upper high halves, fs base, gs base, data window, stack window]
+fn observe(fuel: Nat, single: Bool, cpu: Nat, rcp: List<Pair<Nat, Nat>>, rsqrt: List<Pair<Nat, Nat>>,
+           mxcsr: Nat, ymmh: List<Nat>, fs: Nat, gs: Nat,
+           code: List<Nat>, entry: Nat, regs: List<Nat>, xmm: List<Nat>, flags: Nat, data: List<Nat>, ret: Nat,
            dp: SqPerm, sp: SqPerm, stop: Nat, uflags: Nat, mask: Nat, ndata: Nat, nstack: Nat) → List<Nat> {
-    let r = run_to(fuel, BitVec::ofNat(stop), sq_word_flags(BitVec::ofNat(uflags)), start(code, entry, regs, xmm, flags, data, ret, dp, sp));
+    let s = start(code, entry, regs, xmm, flags, data, ret, dp, sp, mxcsr, ymmh, fs, gs);
+    let u = sq_word_flags(BitVec::ofNat(uflags));
+    let r = (if single { step_once(cpu_of(cpu, rcp, rsqrt), u, s) }
+             else { run_to(cpu_of(cpu, rcp, rsqrt), fuel, BitVec::ofNat(stop), u, s) }
+             : Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>);
     let t = r.snd;
     Cons(r.fst, Cons(t.rip.toNat(), Cons(sq_flags_word(t.flags, t.df).band(BitVec::ofNat(mask)).toNat(),
         List::range(16).map(λ (i: Nat) => (t.regs)((BitVec::ofNat(i): BitVec(4))).toNat())
-            .append(List::range(16).map(λ (i: Nat) => h_extract(64, 128, 63, 0, (t.xmm)((BitVec::ofNat(i): BitVec(4)))).toNat()))
-            .append(List::range(16).map(λ (i: Nat) => h_extract(64, 128, 127, 64, (t.xmm)((BitVec::ofNat(i): BitVec(4)))).toNat()))
+            .append(halves(t.xmm))
+            .append(Cons(t.mxcsr.toNat(), halves(t.ymmh)))
+            .append([t.fs_base.toNat(), t.gs_base.toNat()])
             .append(read_bytes(t.mem, 0x200000, ndata))
             .append(read_bytes(t.mem, (0x301000: Nat).sub(nstack), nstack)))))
 }
