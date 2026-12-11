@@ -95,7 +95,11 @@ Useful mechanics:
   `heather help env` for every `HEATHER_*` variable and what it can change,
   and `heather help --json` for the whole interface as data
   (`crates/cli/src/args/spec.rs` declares it; `crates/cli/tests/cli_spec.rs`
-  holds every `heather …` line in the docs to it).
+  holds every `heather …` line in the docs to it). Every diagnostic has a
+  `family/name` code (`error[conv/mismatch]`); `heather explain <code>`
+  prints its page (`docs/diagnostics/`). `check --format short` prints one
+  line per diagnostic, and `--format json` (or `--json`) prints a stream of
+  events with codes, positions, goals and a typed verdict.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

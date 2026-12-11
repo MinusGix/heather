@@ -922,6 +922,51 @@ did, deleting its own token loop and its hand-kept `USAGE` string. Today the
 front door makes any undeclared flag unreachable, so the spec is already the
 surface; what is left is to delete the duplicated syntax.
 
+### 11.1.2 Status of P1 (2026-12-11)
+
+Landed:
+
+- **Codes** (`crates/elab/src/codes.rs`). Every `ElabError` and `Warning`
+  has a `code()`: by variant where that says enough (`parse/syntax`,
+  `conv/mismatch` for a `NotConvertible` or `HeadMismatch` refusal,
+  `elab/unsolved-goals`, `resolve/no-instance`), and otherwise by the
+  message's opening words (`resolve/unbound`, `elab/type-mismatch`,
+  `tactic/<name>` for a tactic's report, `termination/unproved`). §6.2
+  planned a `code` field on `ElabError::Elab`; classification came first
+  because the elaborator builds that variant in hundreds of places, and a
+  field can follow where a site wants a code its words do not show.
+  Loading failures are `load/*`, `check`'s own refusals `check/*`.
+  Unrecognised messages are `elab/unclassified`.
+- **Coded headings everywhere.** `render_snippet` heads a diagnostic
+  `error[<code>]:` / `warning[<code>]:`, so every command that prints one
+  shows its code, and a run-level error (`--only` naming nothing, a
+  forbidden axiom, an import cycle) is one coded line. The `-->` column now
+  counts characters, as the caret line under it always did (it counted
+  bytes, so a line with `→` before the span was reported too far right).
+- **The event stream** (`crates/cli/src/report.rs`). `check` reports
+  notices, diagnostics, a verdict per target and an end through one
+  `Reporter`, which the process and the daemon share (the daemon had its
+  own copy of the reporting and of the `ok` line). `--format human|short|json`
+  picks the renderer; `--json` is `--format json`. Human output is what it
+  was apart from the codes. Short and JSON go to stdout. A JSON diagnostic
+  carries its code, position (line, column, byte range), repeat count and
+  rendering. An unsolved-goal diagnostic also carries each goal's name,
+  statement and context.
+- **The assurance record**: the `verdict` event types the `ok` line
+  (headline, counts, cache counts, `--only`, image freshness, who served
+  it) and adds the `HEATHER_*` variables set that weaken or select. The
+  human `ok` line is rendered from the record and reads as before.
+- **`heather explain`**, with 22 pages in `docs/diagnostics/`: one per
+  family and one per common code; a code with no page of its own prints its
+  family's. `crates/cli/tests/explain.rs` holds every code to a page and
+  every page to a code. `help --json` lists every code.
+- **The LSP** publishes each diagnostic's code.
+
+Left: `--format` for `obligations` and `axioms` (they keep their own
+`--json`); module events (elaborated, replayed, stale) in the stream, which
+today arrive only as notice text; and a census of `elab/unclassified` by
+frequency, to choose the next classification rules.
+
 ### 11.2 Testing
 
 - The spec engine has unit tests, plus a **round-trip property**: for every
