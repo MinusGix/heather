@@ -8,7 +8,9 @@ of the system's stack: the program touches every page of its room as it
 starts (§4.3, `lib/std/os/linux/linux_x86_64_stack_growth.hthr`). Not built:
 the limit read and its refusal message (§4.2), the lines of §2.2, room as an
 expression and the explicit-stack combinator (§4.1), the mapped provider and
-memory acquired during the run (§5), signals (§6). Written 2026-11-17 after the audit of the Linux model
+memory acquired during the run (§5), signals (§6). §7 (other processors and
+emulators) is a measurement and the stance taken from it, added 2026-12-11.
+Written 2026-11-17 after the audit of the Linux model
 (`issues/io-stack-below-rsp-not-mapped.md`,
 `issues/elf-theorem-runtime-premises.md`,
 `issues/native-target-minimal-system-assumptions.md`). Minus's decisions of
@@ -403,7 +405,96 @@ should be handled eventually, and it is known to be hard; until then the
 presumed line stands. **Q5** stays open: ignore SIGPIPE at startup by
 default?
 
-## 7. Order of work
+## 7. Other processors, and emulators
+
+The contract's first line says the processor is an x86-64 as the vendors'
+manuals describe it. §1 asks that programs also run, within stated limits,
+on odder systems, emulators among them. An emulator is the case where that
+first line is claimed by the system and may be false: it is a second
+implementation of the manuals, with its own mistakes, and a binary cannot
+tell that it is running under one.
+
+Heather does not model any emulator and promises nothing about one. What
+follows is a measurement of one version of one emulator, kept because it
+shows where a program's theorem can stop describing its run, and so which
+promises are worth not making. The same differences may be absent from a
+newer version, and others present.
+
+### 7.1 Measured: QEMU's user-mode emulation against a processor (2026-12-11)
+
+An Intel Xeon against `qemu-x86_64` 8.2.2 (the version Ubuntu 24.04
+packages), with `scripts/float-conformance/run env`: every scalar SSE, FMA
+and F16C operation on a grid of edge operands, in four rounding modes, the
+result and the MXCSR status flags compared, 238,256 rows a side
+(`scripts/float-conformance/README.md` has the tool).
+
+| MXCSR control bits | Rows that differ | What differs |
+|---|---|---|
+| as a process starts | 480 results | Both operands NaNs with different payloads: the processor returns the first operand's, QEMU the one with the larger significand |
+| as a process starts | 39,064 status words | The denormal-operand flag: the processor sets it, QEMU never does |
+| DAZ and FTZ set | 5,715 more results | MIN and MAX with a denormal operand (the processor returns the chosen operand as a zero of its sign, QEMU returns its bits); both binary16 conversions (the processor ignores DAZ and FTZ there, QEMU applies them) |
+
+Everything else agreed on every row: correct rounding in all four modes,
+overflow, gradual underflow and the underflow flag (x86 detects tininess
+after rounding, and QEMU follows it), the invalid, divide-by-zero and
+inexact flags, MIN and MAX on zeros and on one NaN, conversion to integers
+out of range, ordered and unordered compares, and FMA including
+`0 · ∞ + NaN`.
+
+Integer code, as far as it has been tried: `wc_l_tool`, `echo_tool` and
+`cat_files_tool` (`lib/native/native_tools.hthr`, built by `write-elf`) give
+the same output and exit status on the processor and under QEMU with its
+default, `max`, `Conroe` and `Opteron_G1` processor models, on a few inputs
+each. That is not the tool tests, and it exercises only what those three
+programs execute.
+
+Not measured: an AMD processor, Rosetta (the translator behind amd64
+containers on Apple silicon), FEX, box64, Valgrind, or any system-call
+emulation layer. `env_vectors` is a static binary so that it can be carried
+to one of those and compared.
+
+### 7.2 What it changes
+
+None of it is a reason to describe QEMU in the model. Each difference is in
+a place where the answer already varies between architectures or was never
+part of IEEE 754, and the cheap response is the same in each case: the
+compiled program does not depend on it, and its theorem does not promise it.
+
+- **Which NaN.** A float result is promised to be a NaN when the library's
+  is, and no more: not its sign, not its payload, not which operand it came
+  from (`issues/float-nan-payloads.md`). The models keep the exact rule of
+  each processor; the compiler's theorem abstracts over it.
+- **The status flags.** MXCSR's six status bits are not part of what a
+  compiled function promises, and nothing the compiler emits reads them
+  (`issues/float-exception-flags.md`). The denormal-operand flag is the one
+  an emulator was seen to drop; the stance covers all six.
+- **The control bits.** Compiled float code presumes MXCSR's rounding
+  control, exception masks, DAZ and FTZ are as a process starts with them,
+  and never changes them (`issues/x86-mxcsr-entry-assumption.md`). The
+  measurement is the argument for a presumption over a model of every
+  setting: with those bits set otherwise, a theorem that covered them would
+  be false under QEMU.
+- **Which instructions.** The compiler emits instructions every x86-64 has
+  had since the first, or the contract names the extension it presumes. An
+  older processor, or an emulator configured as one, then faults or runs the
+  program; it cannot run different instructions from the same bytes (as
+  `LZCNT` is `BSR` where the extension is absent).
+- **Undefined flags, and what a system call leaves.** Already as cautious as
+  this asks: no step reads a flag its instruction leaves undefined
+  (`issues/x86-undefined-flags.md`), and after `SYSCALL` the model takes
+  RCX, R11 and the arithmetic flags as anything
+  (`lib/std/os/linux/linux_x86_64_io.hthr`). An emulator that translates the
+  system call has no reason to leave RIP and RFLAGS in those registers.
+
+A new line of the contract is wanted for the third item when float code is
+first compiled, `[standard]` at process start (the psABI gives the value)
+and `[presumed]` across calls into code Heather did not compile.
+
+What to measure next, in what order, and the list of integer instructions
+where processors and emulators are known to differ, is
+`issues/execution-environment-differences.md`.
+
+## 8. Order of work
 
 1. Done: the record and its printing.
 2. Done: providers as a compile option (`--stack system|segment`), the

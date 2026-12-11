@@ -28,28 +28,16 @@ interchange encoding are
 
 and a recorded NaN is matched by `is_nan`, whatever its payload.
 
-binary64. The library's operations round in half-units of the format's least
-exponent, a 1075-bit count at binary64, and do not evaluate there
-(issues/nat-wide-evaluation.md). A vector whose result is binary64 is
-therefore checked through `Format::round_dyadic_win`, the library's proved
-rounding of an exact dyadic in a window of the format: the exact sum, product
-or fused result of the operands is formed as a dyadic and rounded. That covers
-finite operands with a nonzero exact result (the sign of an exact zero and the
-special values are decided by the operation, not by rounding); division and
-square root, whose exact results are not dyadic, are left out. So is a sum
-whose terms lie more than WIDTH_LIMIT bits apart (an environment variable,
-default 2048): `Dyadic::add` writes a sum at the lesser exponent, a mantissa
-2098 bits wide for the largest and the least binary64 values, which the
-kernel does not round inside its default budget, and a few hundred bits
-already cost seconds there. `eval` reports what it leaves out.
+Every operation is stated through the library's own operation at every
+format, special values and signed zeros included. `eval` reports anything it
+leaves out; nothing is at present.
 """
-import os, sys
+import sys
 
 FORMATS = {'b16': (10, 5, 'binary16()', 'h'), 'b32': (23, 8, 'binary32()', 's'), 'b64': (52, 11, 'binary64()', 'd')}
-WIDTH_LIMIT = int(os.environ.get('WIDTH_LIMIT', '2048'))
 MODES = {'ne': 'NearestEven', 'dn': 'TowardNeg', 'up': 'TowardPos', 'tz': 'TowardZero'}
 HEADER = '''import logic; import bool; import nat; import option; import int; import omega; import rat;
-import dyadic; import float; import round; import error; import arith; import round_real;
+import dyadic; import float; import round; import error; import arith;
 '''
 HELPERS = ''.join('''fn %(p)sf(neg: Bool, m, b: Nat, ok: %(F)s.canonical(m, b).IsTrue()) → Float(%(F)s) { Fin(Finite(neg, m, b, ok)) }
 fn %(p)sq(neg: Bool, m, b: Nat, ok: %(F)s.canonical(m, b).IsTrue()) → Finite(%(F)s) { Finite(neg, m, b, ok) }
@@ -79,47 +67,6 @@ def value(fmt, bits):
         return '%sf(%s, %d, 0, trivial)' % (p, neg, f)
     return '%sf(%s, %d, %d, trivial)' % (p, neg, f + (1 << frac), e - 1)
 
-def finite(fmt, bits):
-    """The Finite behind a finite value's bits, as a term and as its dyadic (mantissa, exponent); None for Inf and NaN."""
-    frac, ebits, _, p = FORMATS[fmt]
-    neg = bits >> (frac + ebits)
-    e, f = (bits >> frac) & ((1 << ebits) - 1), bits & ((1 << frac) - 1)
-    if e == (1 << ebits) - 1:
-        return None
-    mag, bexp = (f, 0) if e == 0 else (f + (1 << frac), e - 1)
-    qmin = 2 - (1 << (ebits - 1)) - frac
-    return '%sq(%s, %d, %d, trivial)' % (p, 'True' if neg else 'False', mag, bexp), (-mag if neg else mag, qmin + bexp)
-
-# Dyadic::mul and Dyadic::add as lib/std/num/float/dyadic.hthr computes them: a sum is taken at the lesser
-# exponent, so its mantissa is as wide as the operands are far apart, whatever its value.
-def dmul(x, y): return x[0] * y[0], x[1] + y[1]
-def dadd(x, y):
-    e = min(x[1], y[1])
-    return x[0] * 2 ** (x[1] - e) + y[0] * 2 ** (y[1] - e), e
-def dwidth(x, y): return abs(x[1] - y[1]) + max(abs(x[0]).bit_length(), abs(y[0]).bit_length(), 1)
-
-def windowed(op, fmt, mode, a, b, c):
-    """A binary64 result through round_dyadic_win, or the reason it is left out."""
-    frm = fmt.split('>')[0]
-    if op in ('div', 'sqrt'):
-        return None, op + ' at binary64'
-    if op == 'sub':
-        op, b = 'add', b ^ (1 << 63)
-    xs = [finite(frm, v) for v in (a, b, c) if v is not None]
-    if any(x is None for x in xs):
-        return None, 'special value at binary64'
-    ts, vs = [x[0] + '.dyadic()' for x in xs], [x[1] for x in xs]
-    if op == 'add': exact, width = dadd(vs[0], vs[1]), dwidth(vs[0], vs[1])
-    elif op == 'mul': exact, width = dmul(vs[0], vs[1]), 0
-    elif op == 'fma': exact, width = dadd(dmul(vs[0], vs[1]), vs[2]), dwidth(dmul(vs[0], vs[1]), vs[2])
-    else: exact, width = vs[0], 0
-    if exact[0] == 0:
-        return None, 'exact zero at binary64'
-    if width > WIDTH_LIMIT:
-        return None, 'exact sum wider than %d bits at binary64' % WIDTH_LIMIT
-    d = {'add': '%s + %s', 'mul': '%s * %s', 'fma': '%s * %s + %s', 'convert': '%s'}[op] % tuple(ts)
-    return 'binary64().round_dyadic_win(%s, %s)' % (MODES[mode], d), None
-
 def outcome(op, fmt, a, b, c, e):
     """What sort of outcome a vector records, read off the bits alone."""
     frm, to = fmt.split('>')[0], fmt.split('>')[-1]
@@ -139,9 +86,6 @@ def parse(line):
 
 def call(op, fmt, mode, a, b, c):
     """The library call and the format of its result; (None, reason) for a vector that is left out."""
-    if fmt.split('>')[-1] == 'b64':
-        term, why = windowed(op, fmt, mode, a, b, c)
-        return (term, 'b64') if term else (None, why)
     m = 'mode := ' + MODES[mode]
     if op == 'convert':
         frm, to = fmt.split('>')

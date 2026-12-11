@@ -932,10 +932,11 @@ operation.
 - Sub is `a + (-b)`, so `x - x` is `+0` except toward `-∞`
   (`Finite::sub_self`) whatever `x`'s sign.
 - Div has no exact dyadic: the quotient is the rational `a.quot(b) =
-  a.val() · b.val()⁻¹` (`Rat::recip`, total), its magnitude meets the grid
-  through `rat_h`/`rat_st` as `round_rat` does, and its sign is the exclusive
-  or. The value theorem needs that sign to agree with the rational's
-  (`quot_signed`, four cases through the `Rat` sign rules).
+  a.val() · b.val()⁻¹` (`Rat::recip`, total). It is the quotient of the two
+  magnitudes at the difference of the exponents, rounded by
+  `Format::round_quot` (§20.2), and its sign is the exclusive or. The value
+  theorem needs that sign to agree with the rational's (`quot_signed`, by the
+  sign of each operand).
 - Conversion is `round_exact` into the target with the source's sign for
   zero. `convert_exact` says a value the target holds converts to it
   exactly, which covers widening; a theorem that every float of a narrower
@@ -1039,17 +1040,23 @@ the theorem transfers by the same argument (§17); at `Rat` the cell is the
 honest form. A test applies the theorem at a literal: binary16 `√2` rounds
 `1.414213563`.
 
-**The computation.** `√x` in half-units is the root of `x / 2^(2(qmin-1))
-= mag · 2^(bexp + 2 - qmin)`. Writing that as `N / 2^dn` (`sqrt_n`,
-`sqrt_dn`; the exponent's positive part scales `N` up), `h =
-isqrt(⌊N / 2^dn⌋)` and the root is exact when `h² · 2^dn = N`
-(`sqrt_h`, `sqrt_st`, proved as `Finite::sqrt_approx_mag`). Then
-`F.round_h(mode, h, st)` rounds it, as every other operation does
-(`Finite::sqrt_abs`, the root of the magnitude in every format).
-`Nat::isqrt` is in `nat.hthr`: the root `r` of `⌊n/4⌋` first, then `2r`
-or `2r + 1` by one comparison of `(2r + 1)²` with `n`, so a root of `b` bits
-costs `b` steps; `isqrt_spec` proves `IsRoot`, `r² ≤ n < (r + 1)²`, by hand
-like `ldiv`. Binary16 and binary32 roots evaluate by `refl`.
+**The computation.** The root at an exponent `c` is the integer root of
+`x / 2^(2c) = mag · 2^(q - 2c)`: writing that as a numerator over a power of
+two (`root_n`, the exponent's positive part scaling the numerator up),
+`m = isqrt` of the quotient (`root_m`) and the root is exact when nothing
+was lost (`root_lost`). `m` and that bit bracket `√x` at exponent `c`
+(`Dyadic::RootBrackets`, `Finite::root_brackets`), which is what
+`Format::round_at` (§20) rounds. `Finite::sqrt_abs` picks `c` so that the
+root has `prec + 1` bits (`sqrt_fine`, from the magnitude's width), which
+makes the numerator about twice the precision wide whatever the exponent. The choice is checked, not trusted (`sqrt_at`): the root is
+used when `c` is on the grid and the root is exact or has `prec + 1` bits,
+and otherwise the root is taken at the half-unit exponent `qmin - 1`
+(`sqrt_grid`), where §14.1's original computation lives and no width is
+asked. `Nat::isqrt` is in `nat.hthr`: the root `r` of `⌊n/4⌋` first, then
+`2r` or `2r + 1` by one comparison of `(2r + 1)²` with `n`, so a root of `b`
+bits costs `b` steps; `isqrt_spec` proves `IsRoot`, `r² ≤ n < (r + 1)²`, by
+hand like `ldiv`. Roots evaluate by `refl` at every format, binary64
+included.
 
 **Signs and specials.** IEEE 754 §9.2 (§6.3 for the zero): `√-0 = -0`
 (`sqrt_neg_zero`), a negative nonzero is NaN (`sqrt_neg`), a nonnegative
@@ -1064,8 +1071,7 @@ value; it landed with the root at the reals, §17 (`Finite::sqrt_real`,
 
 ## 15. Literals (`float-literal-entry`)
 
-Modules: `lib/std/num/float/window.hthr` (rounding in a window of a format)
-and `lib/std/num/float/literal.hthr` (rounding `mant · base^exp`, the
+Module: `lib/std/num/float/literal.hthr` (rounding `mant · base^exp`, the
 exactness bit, the float instances); the literal types and classes are in
 `rat.hthr`. Probes are in `lib/_tests/std/num/float/literal_tests.hthr`;
 the inexact warning and the hex refusal are tested in
@@ -1094,44 +1100,24 @@ position it is the `Rat` it denotes. A program writing one imports `rat`.
   `Float(F)`'s is `F.hex_exact(…).IsTrue()`, and a hex float with a bit past
   the format's precision is refused with a message that says so.
 
-**Why a window.** `round_rat` works in half-units of `2^qmin`, which at
-binary64 means a numerator about 1075 bits wide, an exponent search over 2046
-binades, and an overflow limit `2^2046`. With the kernel's depth budget at
-2048 (PR #187) `pow(2, 1075)` evaluates, but `pow(2, 2046)` and a full-width
-`ldiv` (one nested call per numerator bit) still run out, so `round_rat`
-does not evaluate at binary64, and it would be slow if it did.
-`F.window(j, c)` is `F` cut down to `c + 1` binades from `emin + j`: the
-same precision and specials, `emin + j` for `emin`, `c` for `span`. Its
-floats are `F`'s floats of those binades with the exponent field lowered by
-`j` (`win_up`, `win_down`). `Format::window_rounds` proves that a correct
-rounding in the window, read back in `F` (`F.widen`), is a correct rounding
-in `F`, at every format and mode, when the value is `InWindow`: nonnegative,
-at or above the window's least normal unless `j = 0`, and below its top
-binade unless the window reaches `F`'s top. The proof places every float of
-`F` (`win_region`): below the window's least normal or from its top binade
-on, a float is on the far side of some window float, so it neither rounds
-the value nor beats one that does.
+**`round_scaled`.** `x = mant · base^exp` is the quotient of
+`mant · base^exp⁺` by `base^exp⁻` (powers by squaring), and
+`Format::round_quot_at` (§20.2) rounds a quotient given a shift. The shift
+that leaves `prec + 3` quotient bits is estimated without measuring the
+power: the mantissa's width plus `⌊exp · log₂ base⌋`, using
+`lg ≈ 2^16 · log₂ base` (217706 for ten, exact for two;
+`Format::scaled_shift`). So `0.1` divides numbers of about sixty bits,
+`1e-300` scales by a thousand-bit power of ten and then divides for
+`prec + 5` bits, and `1e400` is `∞` after the same. `round_scaled_correct`
+holds for every format, mode, base and estimate: the estimate only decides
+speed, because `round_quot_at` checks what the shift produced and takes the
+quotient on the half-unit grid when it is not usable. A test rounds `0.1`
+with the logarithm given as zero and as a hundred times too large.
 
-**`round_scaled`.** For `x = mant · base^exp`, `win_j` estimates the binary
-exponent from the mantissa's width and `⌊exp · log₂ base⌋`, using
-`lg ≈ 2^16 · log₂ base` (217706 for ten, exact for two), and starts the
-window one binade below it, with `c = min(3, span)`. Then `x / 2^(qmin_W - 1)`
-is the fraction `num / den` (`sc_num`, `sc_den`, with powers by squaring),
-divided by `ldiv_fuel` with `prec + c + 1` quotient bits. The quotient and
-the remainder are the window's half-units and sticky bit (`sc_approx`,
-through `approx_div`). Each of the window's conditions is checked, not
-assumed:
-
-- the division fits the fuel (`num < den · 2^fuel`);
-- the low end: `j = 0` or `top ≤ h`;
-- the high end: the window reaches the top, or `h < top · 2^c`.
-
-When the estimate misses, the fallback is `F.round_rat`, which is correct
-but does not evaluate at binary64. Past the fuel in the top window the value
-is beyond the window's largest float and its overflow threshold, and
-`Format::rounds_beyond` says every such value rounds as `2^fuel` half-units
-does. So `1e400` is `∞` in constant work. `round_scaled_correct` holds for
-every format, mode, base and estimate, and the estimate only decides speed.
+This replaced a route that cut the format down to a window of four binades
+around the estimate and rounded there (`window.hthr`, `Format::window_rounds`),
+with its own conditions checked at each end. The shift-based rounding needs
+no window: it never forms a number as wide as the exponent range.
 
 **Exactness.** `Float::exact_scaled` compares `±mag · 2^q` and
 `mant · base^exp` by their cross-multiplied numerators, with powers by
@@ -1141,10 +1127,10 @@ being exactly the literal (`Float::Denotes`), both ways.
 rounding.
 
 **Costs.** These are shapes, not timings. A literal of ordinary magnitude
-works on numbers of about `prec + c` bits plus the scaling `base^|exp|`.
+works on numbers of about `prec + 5` bits plus the scaling `base^|exp|`.
 The scaling dominates at extreme exponents: `1e-300`, the subnormals, and
-values near the overflow limit divide numbers of about a thousand bits, and
-`ldiv`'s halving of a wide numerator is the cost there.
+values near the overflow limit divide numbers of about a thousand bits, by
+a division that runs for `prec + 5` quotient bits whatever their width.
 
 **What Rust does, and what this is not yet.** Rust's `dec2flt` tries
 Clinger's fast path (an exactly representable mantissa and power of ten
@@ -1152,8 +1138,8 @@ in one floating multiplication), then Eisel-Lemire (a 128-bit product
 with a table of powers of five, falling back when the product is too close
 to a halfway point), then a big-integer slow path. `round_scaled` is the slow
 path's arithmetic placed so that every number stays narrow. Eisel-Lemire is
-an enclosure test with a fallback, the same shape as the window's checked
-conditions, and is the refinement to make once the rounding runs natively.
+an enclosure test with a fallback, the same shape as the checked shift,
+and is the refinement to make once the rounding runs natively.
 
 Observations:
 
@@ -1847,3 +1833,203 @@ Observations:
   `vk_bound` from twenty seconds to a third of one.
 - A self-call that varies a parameter inside `∃` is refused for a
   `Type`-valued `fn` (`RecSum`), so `List::RecSum_of` is curried by hand.
+
+## 20. Rounding by shifts ([float-ops-evaluate-at-binary64](../../issues/float-ops-evaluate-at-binary64.md))
+
+Module: `lib/std/num/float/round_at.hthr`. Probes are in
+`lib/_tests/std/num/float/round_at_tests.hthr`. This is the rounding §5.2
+describes. Every operation rounds with it: addition, subtraction,
+multiplication, fused multiply-add and conversion (§20.1), and division,
+square root, a rational and a literal (§20.2).
+
+```heather
+fn Format::round_at(self F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool) → Float(F)
+
+theorem Format::round_at_correct(…, br: Dyadic::SignedBrackets(x, neg, m, e, sticky),
+    wide: sticky = True → F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin()):
+    RoundsTo(F, mode, x, F.round_at(mode, neg, m, e, sticky))
+```
+
+**What it is told.** The magnitude of `x` is `m · 2^e` exactly, or
+strictly between that and `(m + 1) · 2^e` when `sticky`
+(`Dyadic::Brackets`). A sticky bracket is one unit of `2^e` wide, so it
+decides the rounding only if that unit is at or below the round bit: the
+mantissa has the precision and one bit more, or `e` is below the least
+quantum. That is the side condition `wide`. An exact triple needs none
+(`Format::round_at_exact`).
+
+**What it computes.** Three steps, each on numbers no wider than `m`:
+
+1. The binade `b` of the value is read off the bit length of `m`
+   (`Format::binade_of`): how far the leading bit is above the least
+   normal's, and zero at or below it.
+2. `m` is shifted to half of that binade's quantum (`Nat::scale2`), giving
+   a count `n`: twice the significand, plus the round bit. Whether the
+   shift dropped a one joins the sticky bit (`Nat::scale2_lost`).
+3. `Format::round_cell(mode, b, n, st)` decides. The float at significand
+   `n.half()` is the one below; the one after it is the next significand
+   or the first of the next binade (`Format::float_after`), and there is
+   none after the largest. The mode picks between them from the round bit
+   and the sticky bit, a tie by the last bit of the lower one's code, and
+   overflow by the mode and whether the format has an infinity. A count
+   whose significand is not a float's (`Format::canonical` says no) is
+   past every float.
+
+**Why it is separate from `round_h`.** `round_h` (§11) states the
+magnitude in half-units of the least quantum `2^qmin`, so the number it
+is handed grows with the distance from the least subnormal whatever the
+operands are, and it finds the binade by a search over all of the
+format's binades. `round_at` never forms that number. Its tests in the
+computed path are booleans (`Nat::leb`, `Format::canonical`, the last
+bit), not decisions that return proofs, so both evaluators run it on
+machine-sized numbers at binary64.
+
+**How it is proved.** `round.hthr` stays the vocabulary of the proof and
+nothing in `round_at` evaluates it:
+
+- A cell `(b, n)` covers the half-unit counts from `n · 2^b` up to
+  `(n + 1) · 2^b` (`Format::GridCell`). The exact count `h` of the value, which
+  exists because the value is a rational (`Format::rat_approx`), lies in
+  it (`Format::cell_at`).
+- `b` is the binade `round_h` would have searched for
+  (`Format::binade_unique`: the search's result is the only binade whose
+  shifted count has the significand's width), so the float below is
+  `F.down(h)` and the float after is one `UpIs` describes
+  (`Format::in_cell_at`, `Format::float_after_cases`).
+- Each branch of the decision is then one of §11's lemmas about `h`:
+  `mid_low`, `mid_high`, `mid_tie`, `up_is_above`, `exceeds_top`,
+  `toward_zero_ok`. The round bit and the sticky bit are what those lemmas'
+  integer hypotheses say about `h` (`Nat::cell_split`).
+- The front end is arithmetic on shifts: the count has the significand's
+  width and one bit more (`Nat::scale2_normal`, `Nat::scale2_fits`), and a
+  bracketed value is in the cell its mantissa shifts to
+  (`Format::cell_of_brackets`).
+
+`Format::round_at_same` gives the bridge the operations need: any correct
+rounding of the bracketed value is `Float::Same` as `round_at`'s, so an
+operation can change its implementation and keep its theorems.
+`Format::round_at_sign` is the sign theorem (IEEE 754 §6.3).
+
+### 20.1 The operations on it
+
+`Format::round_exact`, the rounding of an exact dyadic with a sign for zero
+that §14 describes, is now `round_at` of the dyadic's sign, mantissa and
+exponent. Its three theorems (`round_exact_correct`, `round_exact_sign`,
+`round_exact_zero`) keep their statements, so `Finite::mul` and
+`Finite::convert` changed route without changing a line.
+
+A sum needs one more idea. `Dyadic::add` writes a sum at the lesser
+exponent, so its mantissa is as wide as the terms are far apart: about 2100
+bits for the largest binary64 value plus the least, whatever the answer.
+`Finite::add` and `Finite::fma` therefore round with
+
+```heather
+fn Format::round_sum(self F: Format, mode: Mode, x, y: Dyadic, z: Bool) → Float(F)
+
+theorem Format::round_sum_correct(…): RoundsTo(F, mode, x.rat() + y.rat(), F.round_sum(mode, x, y, z))
+theorem Format::round_sum_sign(…): (F.round_sum(mode, x, y, z)).SignIs((x + y).sign_or(z))
+theorem Format::round_sum_zero(…, zero: x.rat() + y.rat() ≈ 0): F.round_sum(mode, x, y, z) = Fin(Finite::zero(F, z))
+```
+
+which has four cases:
+
+- A zero term leaves the other term, rounded exactly. (A zero float sits at
+  the least exponent, so the exact sum `0 + x` would be as wide as `x` is
+  high.)
+- A term **far below** the other (`Format::far`) becomes a sticky bit. The
+  upper term's mantissa is extended to `prec + 2` bits if it is shorter
+  (`Format::far_shift`: a guard bit and a round bit under a full
+  significand, nothing under a product), and the lower term is far when all
+  of it lies under the last of those places. The value is then strictly
+  between two neighbouring mantissas at that place, the upper one's own and
+  the next when the signs agree, the one before and the upper one's own when
+  they differ (`Nat::far_mant`, `Dyadic::far_brackets`), which is exactly a
+  sticky bracket wide enough for `round_at` (`Nat::far_mant_wide`).
+- The same with the terms exchanged.
+- Otherwise the exact sum is formed. Its mantissa is at most three bits
+  wider than the two terms' together, whatever their exponents.
+
+The sign theorem is stated against the exact sum's sign as before. In the
+far cases it comes from the bracket: a dyadic strictly inside a signed
+bracket has that sign (`Dyadic::brackets_sign`), and dyadics of one value
+have one sign (`Dyadic::sign_or_respects`).
+
+**What this buys.** A binary64 sum, product or fused multiply-add checks by
+`refl` in tens of milliseconds at any operands, the largest value plus the
+least subnormal included; before, none did. `hardware_tests.hthr` states its
+binary64 vectors through `Float::add`, `sub`, `mul`, `fma` and `convert`
+themselves, special values and signed zeros included, and
+`round_sum_tests.hthr` covers each case above against exact rational
+arithmetic. All 32,288 binary64 vectors of the host grid for those
+operations go through `heather eval` in about two minutes on three cores,
+and every one agrees with the processor
+(`scripts/float-conformance/README.md`).
+
+### 20.2 Quotients, roots and literals
+
+Probes are in `lib/_tests/std/num/float/round_quot_tests.hthr`.
+
+A quotient is not a dyadic, but `round_at` only asks for a bracket, and a
+long division gives one: the quotient and whether the remainder is zero.
+
+```heather
+fn Format::round_quot_at(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int) → Float(F)
+fn Format::round_quot(self F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int) → Float(F)
+
+theorem Format::round_quot_at_correct(…, dpos: 0 < d, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    RoundsTo(F, mode, x, F.round_quot_at(mode, neg, n, d, e, s))
+```
+
+`Dyadic::SignedQuot(x, neg, n, d, e, g)` says the magnitude of `x` is
+`n / d · 2^e`, stated without a division (`Dyadic::IsQuot`; `g` is an
+exponent the divisor may sit at, which lets a float's own value be the
+divisor). `round_quot_at` scales `n` or `d` by `2^|s|`, divides, and rounds
+the quotient at exponent `e - s` with the remainder as the sticky bit
+(`Format::round_divmod`, `Dyadic::quot_brackets`).
+
+**Guess, check, fall back.** `round_at` needs a sticky quotient to have
+`prec + 1` bits, and a quotient much wider than that is wasted work, so the
+shift `s` matters for speed and for nothing else. The function takes any
+`s` and checks what it produced:
+
+- A comparison says whether the quotient would run past `prec + 5` bits
+  (`Format::quot_over`). If not, `ldiv_fuel` divides for exactly that many
+  bits, so the division's cost is set by the precision and not by how wide
+  `n` and `d` are.
+- The quotient is used if it is exact or has `prec + 1` bits
+  (`Format::quot_wide`).
+- Otherwise the quotient is taken at the half-unit exponent `qmin - 1`
+  (`Format::round_quot_grid`), where `round_at`'s side condition holds
+  without any width. That is the slow computation the old route always did.
+
+The correctness theorem holds for every `s`. `Format::quot_shift` reads a
+good one from the two widths, leaving a quotient of `prec + 3` or
+`prec + 4` bits, and `round_quot` uses it; that the guess lands is tested
+(the extremes of both operands' leading bits, and every hardware vector),
+not proved. The square root is the same pattern with `isqrt` for the
+division (§14.1), and a literal supplies its own shift from a logarithm
+(§15).
+
+- `Finite::div` is `round_quot` of the two magnitudes at the difference of
+  the exponents. `div_correct` and `div_sign` keep their statements.
+- `Format::round_rat` is `round_quot` of the numerator's magnitude and the
+  denominator at exponent zero. It moved here from `round.hthr` with its
+  theorems (`round_rat_correct`, `rounds_is_round_rat`, `round_rat_exact`,
+  `round_rat_mono`), statements unchanged.
+- `Format::round_scaled` is `round_quot_at` with the estimated shift.
+
+`Nat::ldiv` and `Nat::isqrt` compare by `Nat::leb` through `Nat::le_decb`:
+the decision they used before (`Nat::le_dec`) recurses on its arguments in
+the fast evaluator, so a division of machine-sized numbers did not finish
+there ([nat-wide-evaluation](../../issues/nat-wide-evaluation.md)).
+
+**What this buys.** A binary64 quotient, root or literal checks by `refl` in
+milliseconds to tens of milliseconds; a binary32 quotient took up to a
+second before and a binary64 one did not evaluate. `hardware_tests.hthr`
+states every operation through the operation itself at every format. All
+15,840 division and square-root vectors of the host grid, binary32 and
+binary64, agree with the processor through `heather eval`.
+
+**What is left** is in the issue: `round_h`'s computed half, `rat_h` and
+`window.hthr` no longer have an evaluating caller among the operations and
+can be removed where no proof reads them.

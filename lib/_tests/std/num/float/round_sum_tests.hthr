@@ -1,0 +1,238 @@
+// Probes of `Format::round_sum` (lib/std/num/float/round_at.hthr) through
+// `Float::add` and `Float::fma`: operands far apart, at the gap where a term
+// turns into a sticky bit, zero terms, and the sign of an exact zero. Tests,
+// not library: nothing outside lib/_tests imports this module.
+//
+// The expected values come from exact rational arithmetic outside the
+// library (Python `fractions`: the exact sum or fused result, then the
+// rounding rule spelled out), so a theorem here does not lean on the
+// library's own reasoning. Each is checked by the kernel by `refl`.
+import logic; import bool; import nat; import option; import int; import omega; import rat;
+import dyadic; import float; import round; import error; import arith;
+fn sf(neg: Bool, m, b: Nat, ok: binary32().canonical(m, b).IsTrue()) → Float(binary32()) { Fin(Finite(neg, m, b, ok)) }
+fn si(neg: Bool) → Float(binary32()) { Inf(neg, trivial) }
+fn df(neg: Bool, m, b: Nat, ok: binary64().canonical(m, b).IsTrue()) → Float(binary64()) { Fin(Finite(neg, m, b, ok)) }
+fn di(neg: Bool) → Float(binary64()) { Inf(neg, trivial) }
+
+// binary64. A term far below the other, of either sign and in either order: a sticky bit.
+theorem sum0(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum1(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := NearestAway) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum2(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum3(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum4(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum5(): Float::add(df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum6(): Float::add(df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum7(): Float::add(df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum8(): Float::add(df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum9(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum10(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := NearestAway) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum11(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum12(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum13(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum14(): Float::add(df(True, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum15(): Float::add(df(True, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardPos) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum16(): Float::add(df(True, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum17(): Float::add(df(True, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardZero) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum18(): Float::add(df(True, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum19(): Float::add(df(True, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(True, 9007199254740991, 1021, trivial) { refl }
+theorem sum20(): Float::add(df(True, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum21(): Float::add(df(True, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(True, 9007199254740991, 1021, trivial) { refl }
+theorem sum22(): Float::add(df(True, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum23(): Float::add(df(True, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum24(): Float::add(df(True, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(True, 4503599627370497, 1022, trivial) { refl }
+theorem sum25(): Float::add(df(True, 4503599627370496, 1022, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(True, 4503599627370496, 1022, trivial) { refl }
+
+// The largest value and the least: overflow only when rounding away, and a step down only toward zero.
+theorem sum26(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum27(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := NearestAway) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum28(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardPos) = di(False) { refl }
+theorem sum29(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum30(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum31(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum32(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum33(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740990, 2045, trivial) { refl }
+theorem sum34(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740990, 2045, trivial) { refl }
+theorem sum35(): Float::add(df(True, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum36(): Float::add(df(True, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum37(): Float::add(df(True, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = di(True) { refl }
+theorem sum38(): Float::add(df(True, 9007199254740991, 2045, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum39(): Float::add(df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := NearestEven) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum40(): Float::add(df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardPos) = df(True, 9007199254740990, 2045, trivial) { refl }
+theorem sum41(): Float::add(df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardNeg) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum42(): Float::add(df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardZero) = df(True, 9007199254740990, 2045, trivial) { refl }
+
+// At the gap where a term first counts as far (55 binades between full significands: below a guard and a round bit), and one binade short of it.
+theorem sum43(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 967, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum44(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 967, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum45(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 967, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum46(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 967, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum47(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370497, 967, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum48(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370497, 967, trivial), mode := TowardPos) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum49(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370497, 967, trivial), mode := TowardNeg) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum50(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370497, 967, trivial), mode := TowardZero) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum51(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 9007199254740991, 968, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum52(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 9007199254740991, 968, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum53(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 9007199254740991, 968, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum54(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 9007199254740991, 968, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum55(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 9007199254740991, 968, trivial), mode := NearestEven) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum56(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 9007199254740991, 968, trivial), mode := TowardPos) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum57(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 9007199254740991, 968, trivial), mode := TowardNeg) = df(False, 9007199254740991, 1021, trivial) { refl }
+theorem sum58(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 9007199254740991, 968, trivial), mode := TowardZero) = df(False, 9007199254740991, 1021, trivial) { refl }
+
+// The same against the least subnormal, one bit wide: far from 3 binades up.
+theorem sum59(): Float::add(df(False, 4503599627370496, 3, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 3, trivial) { refl }
+theorem sum60(): Float::add(df(False, 4503599627370496, 3, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370497, 3, trivial) { refl }
+theorem sum61(): Float::add(df(False, 4503599627370496, 3, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 4503599627370496, 3, trivial) { refl }
+theorem sum62(): Float::add(df(False, 4503599627370496, 3, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 4503599627370496, 3, trivial) { refl }
+theorem sum63(): Float::add(df(False, 4503599627370496, 3, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 3, trivial) { refl }
+theorem sum64(): Float::add(df(False, 4503599627370496, 3, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370496, 3, trivial) { refl }
+theorem sum65(): Float::add(df(False, 4503599627370496, 3, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2, trivial) { refl }
+theorem sum66(): Float::add(df(False, 4503599627370496, 3, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 2, trivial) { refl }
+theorem sum67(): Float::add(df(False, 4503599627370496, 2, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 2, trivial) { refl }
+theorem sum68(): Float::add(df(False, 4503599627370496, 2, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370497, 2, trivial) { refl }
+theorem sum69(): Float::add(df(False, 4503599627370496, 2, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 4503599627370496, 2, trivial) { refl }
+theorem sum70(): Float::add(df(False, 4503599627370496, 2, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 4503599627370496, 2, trivial) { refl }
+theorem sum71(): Float::add(df(False, 4503599627370496, 2, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 2, trivial) { refl }
+theorem sum72(): Float::add(df(False, 4503599627370496, 2, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370496, 2, trivial) { refl }
+theorem sum73(): Float::add(df(False, 4503599627370496, 2, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 1, trivial) { refl }
+theorem sum74(): Float::add(df(False, 4503599627370496, 2, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 1, trivial) { refl }
+
+// A subnormal upper term is short, so it is extended further: 3 · 2^-1074 and 1 · 2^-1074 are never far apart.
+theorem sum75(): Float::add(df(False, 3, 0, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 4, 0, trivial) { refl }
+theorem sum76(): Float::add(df(False, 3, 0, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4, 0, trivial) { refl }
+theorem sum77(): Float::add(df(False, 3, 0, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 4, 0, trivial) { refl }
+theorem sum78(): Float::add(df(False, 3, 0, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 4, 0, trivial) { refl }
+theorem sum79(): Float::add(df(False, 4503599627370495, 0, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370494, 0, trivial) { refl }
+theorem sum80(): Float::add(df(False, 4503599627370495, 0, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370494, 0, trivial) { refl }
+theorem sum81(): Float::add(df(False, 4503599627370495, 0, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 4503599627370494, 0, trivial) { refl }
+theorem sum82(): Float::add(df(False, 4503599627370495, 0, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 4503599627370494, 0, trivial) { refl }
+theorem sum83(): Float::add(df(False, 4503599627370496, 1, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(False, 9007199254740991, 0, trivial) { refl }
+theorem sum84(): Float::add(df(False, 4503599627370496, 1, trivial), df(True, 1, 0, trivial), mode := NearestAway) = df(False, 9007199254740991, 0, trivial) { refl }
+theorem sum85(): Float::add(df(False, 4503599627370496, 1, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(False, 9007199254740991, 0, trivial) { refl }
+theorem sum86(): Float::add(df(False, 4503599627370496, 1, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 0, trivial) { refl }
+theorem sum87(): Float::add(df(False, 4503599627370496, 1, trivial), df(True, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 0, trivial) { refl }
+
+// A term just past half a unit in the last place still rounds up: the exact sum, not a sticky bit.
+theorem sum88(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 969, trivial), mode := NearestEven) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum89(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 969, trivial), mode := NearestAway) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum90(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 969, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum91(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 969, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum92(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370497, 969, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum93(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 969, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum94(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 969, trivial), mode := NearestAway) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum95(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum96(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum97(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+
+// Zero terms: the other term exactly, whatever its exponent, and the IEEE sign of an exact zero.
+theorem sum98(): Float::add(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), mode := NearestEven) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum99(): Float::add(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardPos) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum100(): Float::add(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum101(): Float::add(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardZero) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum102(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 0, 0, trivial), mode := NearestEven) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum103(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 0, 0, trivial), mode := TowardPos) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum104(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 0, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum105(): Float::add(df(False, 9007199254740991, 2045, trivial), df(True, 0, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum106(): Float::add(df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem sum107(): Float::add(df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem sum108(): Float::add(df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem sum109(): Float::add(df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem sum110(): Float::add(df(True, 0, 0, trivial), df(True, 0, 0, trivial), mode := NearestEven) = df(True, 0, 0, trivial) { refl }
+theorem sum111(): Float::add(df(True, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardPos) = df(True, 0, 0, trivial) { refl }
+theorem sum112(): Float::add(df(True, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem sum113(): Float::add(df(True, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardZero) = df(True, 0, 0, trivial) { refl }
+theorem sum114(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem sum115(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem sum116(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem sum117(): Float::add(df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem sum118(): Float::add(df(True, 1, 0, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem sum119(): Float::add(df(True, 1, 0, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem sum120(): Float::add(df(True, 1, 0, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem sum121(): Float::add(df(True, 1, 0, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+
+// Fused multiply-add: the product far below the addend, far above it, and zero.
+theorem sum122(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum123(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum124(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum125(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum126(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(True, 4503599627370496, 1022, trivial), mode := NearestEven) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum127(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardPos) = df(True, 9007199254740991, 1021, trivial) { refl }
+theorem sum128(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem sum129(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardZero) = df(True, 9007199254740991, 1021, trivial) { refl }
+theorem sum130(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum131(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := NearestAway) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum132(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem sum133(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum134(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem sum135(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := NearestEven) = di(False) { refl }
+theorem sum136(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardPos) = di(False) { refl }
+theorem sum137(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum138(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem sum139(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(True, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := NearestEven) = di(True) { refl }
+theorem sum140(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(True, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum141(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(True, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = di(True) { refl }
+theorem sum142(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(True, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum143(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 1, 0, trivial) { refl }
+theorem sum144(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 1, 0, trivial) { refl }
+theorem sum145(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 1, 0, trivial) { refl }
+theorem sum146(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 1, 0, trivial) { refl }
+theorem sum147(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem sum148(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardPos) = df(False, 1, 0, trivial) { refl }
+theorem sum149(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardNeg) = df(False, 0, 0, trivial) { refl }
+theorem sum150(): Float::fma(df(False, 1, 0, trivial), df(False, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem sum151(): Float::fma(df(False, 1, 0, trivial), df(True, 1, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(True, 0, 0, trivial) { refl }
+theorem sum152(): Float::fma(df(False, 1, 0, trivial), df(True, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardPos) = df(True, 0, 0, trivial) { refl }
+theorem sum153(): Float::fma(df(False, 1, 0, trivial), df(True, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardNeg) = df(True, 1, 0, trivial) { refl }
+theorem sum154(): Float::fma(df(False, 1, 0, trivial), df(True, 1, 0, trivial), df(False, 0, 0, trivial), mode := TowardZero) = df(True, 0, 0, trivial) { refl }
+theorem sum155(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem sum156(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem sum157(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem sum158(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 4503599627370496, 1022, trivial), df(True, 4503599627370496, 1022, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem sum159(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := NearestEven) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum160(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardPos) = df(True, 9007199254740990, 2045, trivial) { refl }
+theorem sum161(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardNeg) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem sum162(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 1, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardZero) = df(True, 9007199254740990, 2045, trivial) { refl }
+
+// binary32.
+theorem sum163(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum164(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := NearestAway) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum165(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 8388609, 126, trivial) { refl }
+theorem sum166(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum167(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum168(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum169(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := NearestAway) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum170(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardPos) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum171(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum172(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum173(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 16777215, 253, trivial) { refl }
+theorem sum174(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = si(False) { refl }
+theorem sum175(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 16777215, 253, trivial) { refl }
+theorem sum176(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 16777215, 253, trivial) { refl }
+theorem sum177(): Float::add(sf(False, 1, 0, trivial), sf(True, 16777215, 253, trivial), mode := NearestEven) = sf(True, 16777215, 253, trivial) { refl }
+theorem sum178(): Float::add(sf(False, 1, 0, trivial), sf(True, 16777215, 253, trivial), mode := TowardPos) = sf(True, 16777214, 253, trivial) { refl }
+theorem sum179(): Float::add(sf(False, 1, 0, trivial), sf(True, 16777215, 253, trivial), mode := TowardNeg) = sf(True, 16777215, 253, trivial) { refl }
+theorem sum180(): Float::add(sf(False, 1, 0, trivial), sf(True, 16777215, 253, trivial), mode := TowardZero) = sf(True, 16777214, 253, trivial) { refl }
+theorem sum181(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 8388609, 100, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum182(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 8388609, 100, trivial), mode := TowardPos) = sf(False, 8388609, 126, trivial) { refl }
+theorem sum183(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 8388609, 100, trivial), mode := TowardNeg) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum184(): Float::add(sf(False, 8388608, 126, trivial), sf(False, 8388609, 100, trivial), mode := TowardZero) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum185(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 16777215, 101, trivial), mode := NearestEven) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum186(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 16777215, 101, trivial), mode := TowardPos) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum187(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 16777215, 101, trivial), mode := TowardNeg) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum188(): Float::add(sf(False, 8388608, 126, trivial), sf(True, 16777215, 101, trivial), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum189(): Float::fma(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum190(): Float::fma(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := TowardPos) = sf(False, 8388609, 126, trivial) { refl }
+theorem sum191(): Float::fma(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := TowardNeg) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum192(): Float::fma(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := TowardZero) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum193(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), sf(True, 1, 0, trivial), mode := NearestEven) = si(False) { refl }
+theorem sum194(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), sf(True, 1, 0, trivial), mode := TowardPos) = si(False) { refl }
+theorem sum195(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = sf(False, 16777215, 253, trivial) { refl }
+theorem sum196(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), sf(True, 1, 0, trivial), mode := TowardZero) = sf(False, 16777215, 253, trivial) { refl }
+theorem sum197(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum198(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardPos) = sf(False, 8388608, 126, trivial) { refl }
+theorem sum199(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = sf(False, 16777215, 125, trivial) { refl }
+theorem sum200(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
+
+// A negative control: one unit off is refused.
+// expect-error(kernel): the kernel rejected `sum_off_by_one`: NotConvertible
+theorem sum_off_by_one(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370498, 1022, trivial) { refl }
