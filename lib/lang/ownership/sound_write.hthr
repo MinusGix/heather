@@ -28,6 +28,7 @@ import sound_view;
 import solver_push_inv;
 import solver_induct;
 import solver_laws;
+import hgrind;
 
 // ---------------------------------------------------------------------------
 // Lens, selection-prefix, and `puts` helpers for `Write` & `Back`
@@ -339,39 +340,21 @@ theorem env_lvl_set_same(tys: Nat → Type, s: CSt, e: Env(tys), ha: e.args.len(
     x: Var, l: Nat, hl: s.lvl(x) = Some(l), f: Dyn(tys) → Dyn(tys)):
     env_lvl(tys, Env::set(tys, e, x, f), l) = f(env_lvl(tys, e, l))
 {
-    let ls = env_set_lens(tys, e, x, f);
-    let iv = cst_lvl_inv(s, x, l, hl);
-    let inb: match x { Arg(i) => i < e.args.len(), Loc(k) => k < e.locs.len() } = match x as λ x0 => s.lvl(x0) = Some(l) → match x0 { Arg(i) => i < e.args.len(), Loc(k) => k < e.locs.len() } {
-        Arg(i) => λ h => { let p = Bool::then_some((i + 1).leb(s.na), Some(i), l, h); let le = Nat::le_of_leb(i + 1, s.na, p.left); omega(le, ha) },
-        Loc(k) => λ h => { let p = Bool::then_some((k + 1).leb(s.nd), Some(s.na + s.nd - 1 - k), l, h); let le = Nat::le_of_leb(k + 1, s.nd, p.left); omega(le, hd) },
-    }(hl);
-    trans(env_lvl_of_var(tys, s, Env::set(tys, e, x, f), trans(ls.left, ha), trans(ls.right, hd), x, l, hl),
-        trans(env_get_set_same(tys, e, x, f, inb), cong_fn(f, sym(env_lvl_of_var(tys, s, e, ha, hd, x, l, hl)))))
+    by hgrind_with([env_set_lens, env_lvl_of_var, env_get_set_same])
 }
 
 theorem env_lvl_set_other(tys: Nat → Type, s: CSt, e: Env(tys), ha: e.args.len() = s.na, hd: e.locs.len() = s.nd,
     x: Var, l, k: Nat, hl: s.lvl(x) = Some(l), ltk: k < s.na + s.nd, ne: ¬(k = l), f: Dyn(tys) → Dyn(tys)):
     env_lvl(tys, Env::set(tys, e, x, f), k) = env_lvl(tys, e, k)
 {
-    let ls = env_set_lens(tys, e, x, f);
-    let iv = cst_lvl_inv(s, x, l, hl);
-    let vo_eq: (var_of((Env::set(tys, e, x, f)).args.len(), (Env::set(tys, e, x, f)).locs.len(), k) = var_of(e.args.len(), e.locs.len(), k)) =
-        trans(cong_fn(λ a => var_of(a, (Env::set(tys, e, x, f)).locs.len(), k), ls.left), cong_fn(λ d => var_of(e.args.len(), d, k), ls.right));
-    let ne_v: ¬(x = var_of(e.args.len(), e.locs.len(), k)) = λ eq => ne(sym(var_of_inj(s.na, s.nd, l, k, iv.left, ltk,
-        trans(iv.right, trans(eq, trans(cong_fn(λ a => var_of(a, e.locs.len(), k), ha), cong_fn(λ d => var_of(s.na, d, k), hd)))))));
-    trans(cong_fn(λ v => Env::get(tys, Env::set(tys, e, x, f), v), vo_eq), env_get_set_other(tys, e, x, var_of(e.args.len(), e.locs.len(), k), f, ne_v))
+    by hgrind_with([env_set_lens, cst_lvl_inv, var_of_inj, env_get_set_other])
 }
 
 theorem env_ws_set_other(tys: Nat → Type, s: CSt, e: Env(tys), ha: e.args.len() = s.na, hd: e.locs.len() = s.nd,
     x: Var, l, k: Nat, hl: s.lvl(x) = Some(l), ltk: k < s.na + s.nd, ne: ¬(k = l), f: Dyn(tys) → Dyn(tys)):
     (env_ws(tys, Env::set(tys, e, x, f))).nth(k) = (env_ws(tys, e)).nth(k)
 {
-    let ls = env_set_lens(tys, e, x, f);
-    let lte: (k < e.args.len() + e.locs.len()) = { omega(ltk, ha, hd) };
-    let lte1: (k < (Env::set(tys, e, x, f)).args.len() + (Env::set(tys, e, x, f)).locs.len()) = { let h1 = ls.left; let h2 = ls.right; omega(lte, h1, h2) };
-    trans(env_ws_nth(tys, Env::set(tys, e, x, f), k, lte1),
-        trans(cong_fn(λ d => Some(Dyn::ix(tys, d)), env_lvl_set_other(tys, s, e, ha, hd, x, l, k, hl, ltk, ne, f)),
-            sym(env_ws_nth(tys, e, k, lte))))
+    by hgrind_with([env_set_lens, env_ws_nth, env_lvl_set_other])
 }
 
 theorem renv_get_set_same(tys: Nat → Type, re: REnv(tys), x: Var, c: Cell(tys),
@@ -402,25 +385,14 @@ theorem renv_lvl_set_same(tys: Nat → Type, s: CSt, re: REnv(tys), ha: re.args.
     x: Var, l: Nat, hl: s.lvl(x) = Some(l), c: Cell(tys)):
     renv_lvl(tys, REnv::set(tys, re, x, c), l) = c
 {
-    let ls = renv_set_lens(tys, re, x, c);
-    let inb: match x { Arg(i) => i < re.args.len(), Loc(k) => k < re.locs.len() } = match x as λ x0 => s.lvl(x0) = Some(l) → match x0 { Arg(i) => i < re.args.len(), Loc(k) => k < re.locs.len() } {
-        Arg(i) => λ h => { let p = Bool::then_some((i + 1).leb(s.na), Some(i), l, h); let le = Nat::le_of_leb(i + 1, s.na, p.left); omega(le, ha) },
-        Loc(k) => λ h => { let p = Bool::then_some((k + 1).leb(s.nd), Some(s.na + s.nd - 1 - k), l, h); let le = Nat::le_of_leb(k + 1, s.nd, p.left); omega(le, hd) },
-    }(hl);
-    trans(renv_lvl_of_var(tys, s, REnv::set(tys, re, x, c), trans(ls.left, ha), trans(ls.right, hd), x, l, hl), renv_get_set_same(tys, re, x, c, inb))
+    by hgrind_with([renv_set_lens, renv_lvl_of_var, renv_get_set_same])
 }
 
 theorem renv_lvl_set_other(tys: Nat → Type, s: CSt, re: REnv(tys), ha: re.args.len() = s.na, hd: re.locs.len() = s.nd,
     x: Var, l, k: Nat, hl: s.lvl(x) = Some(l), ltk: k < s.na + s.nd, ne: ¬(k = l), c: Cell(tys)):
     renv_lvl(tys, REnv::set(tys, re, x, c), k) = renv_lvl(tys, re, k)
 {
-    let ls = renv_set_lens(tys, re, x, c);
-    let iv = cst_lvl_inv(s, x, l, hl);
-    let vo_eq: (var_of((REnv::set(tys, re, x, c)).args.len(), (REnv::set(tys, re, x, c)).locs.len(), k) = var_of(re.args.len(), re.locs.len(), k)) =
-        trans(cong_fn(λ a => var_of(a, (REnv::set(tys, re, x, c)).locs.len(), k), ls.left), cong_fn(λ d => var_of(re.args.len(), d, k), ls.right));
-    let ne_v: ¬(x = var_of(re.args.len(), re.locs.len(), k)) = λ eq => ne(sym(var_of_inj(s.na, s.nd, l, k, iv.left, ltk,
-        trans(iv.right, trans(eq, trans(cong_fn(λ a => var_of(a, re.locs.len(), k), ha), cong_fn(λ d => var_of(s.na, d, k), hd)))))));
-    trans(cong_fn(λ v => REnv::get(tys, REnv::set(tys, re, x, c), v), vo_eq), renv_get_set_other(tys, re, x, var_of(re.args.len(), re.locs.len(), k), c, ne_v))
+    by hgrind_with([renv_set_lens, cst_lvl_inv, var_of_inj, renv_get_set_other])
 }
 
 // `cs_grind()` reads a `Mem` in a level list as a `Nat::member` test wherever

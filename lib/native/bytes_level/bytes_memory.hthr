@@ -544,28 +544,13 @@ register def piece_rename_referent: GrindRule = GrindRule(name_of(HeapRenamed), 
 // A load of a reference reads the renamed reference.
 theorem Heap::load_ref_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc):
     renamed.load_ref(loc.rename(r)) = m.load_ref(loc).map(λ (t: Loc) => t.rename(r)) {
-    j(sym(m.take_renames(r, renamed, rel, loc, 8)), λ o _ =>
-            (match o { None => None, Some(piece) => piece.referent() }) = m.load_ref(loc).map(λ (t: Loc) => t.rename(r)),
-        (match m.take(loc, 8) as λ o =>
-            (match o.map(λ (p: Piece) => p.rename(r)) as λ _ => Option<Loc> { None => None, Some(piece) => piece.referent() }) =
-                (match o { None => None, Some(piece) => piece.referent() }).map(λ (t: Loc) => t.rename(r)) {
-            None => refl,
-            Some(piece) => piece.rename_referent(r),
-        }))
+    by cs_grind()
 }
 
 theorem Heap::copy_renames(self m: Heap, blocks: Blocks, r: Renaming, renamed: Heap, renamed_blocks: Blocks, rel: HeapRenamed(r, m, renamed),
     blocks_renamed: BlocksRenamed(r, blocks, renamed_blocks), target, source: Loc, n: Nat):
     HeapAlike(r, m.copy(blocks.written, target, source, n), renamed.copy(renamed_blocks.written, target.rename(r), source.rename(r), n)) {
-    j(sym(m.take_renames(r, renamed, rel, source, n)), λ o _ =>
-            HeapAlike(r, m.copy(blocks.written, target, source, n),
-                match o { None => None, Some(piece) => renamed.put(renamed_blocks.written, target.rename(r), piece) }),
-        (match m.take(source, n) as λ o =>
-            HeapAlike(r, match o { None => None, Some(piece) => m.put(blocks.written, target, piece) },
-                match o.map(λ (p: Piece) => p.rename(r)) { None => None, Some(piece) => renamed.put(renamed_blocks.written, target.rename(r), piece) }) {
-            None => trivial,
-            Some(piece) => m.put_renames(blocks, r, renamed, renamed_blocks, rel, blocks_renamed, target, piece),
-        }))
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------

@@ -588,3 +588,112 @@ theorem hg_diag_bv_overflow_hint(a, b: u64):
     (a + b).toNat() = a.toNat() + b.toNat() {
     by hgrind()
 }
+
+// ===========================================================================
+// 11. Conjunctive (`∧`) registered and explicit E-matching rule conclusions
+
+record HGBag { left: Nat, right: Nat }
+
+fn hg_bag_tag(b: HGBag, k: Nat) → HGBag {
+    match k {
+        Zero => b,
+        Succ(k1) => hg_bag_tag(b, k1),
+    }
+}
+
+theorem hg_bag_tag_lens(b: HGBag, k: Nat):
+    ((hg_bag_tag(b, k)).left = b.left) ∧ ((hg_bag_tag(b, k)).right = b.right) {
+    match k as λ n => ((hg_bag_tag(b, n)).left = b.left) ∧ ((hg_bag_tag(b, n)).right = b.right) {
+        Zero => ⟨refl, refl⟩,
+        Succ(_, ih) => ih,
+    }
+}
+
+register def hg_bag_tag_lens_rule: GrindRule =
+    GrindRule(name_of(hg_bag_tag), EMatch, [name_of(hg_bag_tag_lens)]);
+
+// Triggered from the left conjunct via registered `GrindRule` (cannot close by unfolding alone).
+theorem hg_conj_rule_left(b: HGBag, k: Nat):
+    (hg_bag_tag(b, k)).left = b.left {
+    by hgrind()
+}
+
+// Triggered from the right conjunct via registered `GrindRule`.
+theorem hg_conj_rule_right(b: HGBag, k: Nat):
+    (hg_bag_tag(b, k)).right = b.right {
+    by hgrind()
+}
+
+// Both conjuncts from one conjunctive rule feed into arithmetic simultaneously.
+theorem hg_conj_rule_both_arith(b: HGBag, k, n: Nat, h: b.left + b.right = n):
+    (hg_bag_tag(b, k)).left + (hg_bag_tag(b, k)).right = n {
+    by hgrind()
+}
+
+// Explicit conjunctive lemma passed via `hgrind_with` (without registration).
+fn hg_pair_step(p: Pair<Nat, Nat>, k: Nat) → Pair<Nat, Nat> {
+    match k {
+        Zero => Pair(p.fst + 1, p.snd + 2),
+        Succ(k1) => hg_pair_step(p, k1),
+    }
+}
+
+theorem hg_pair_step_parts(p: Pair<Nat, Nat>, k: Nat):
+    ((hg_pair_step(p, k)).fst = p.fst + 1) ∧ ((hg_pair_step(p, k)).snd = p.snd + 2) {
+    match k as λ n => ((hg_pair_step(p, n)).fst = p.fst + 1) ∧ ((hg_pair_step(p, n)).snd = p.snd + 2) {
+        Zero => ⟨refl, refl⟩,
+        Succ(_, ih) => ih,
+    }
+}
+
+theorem hg_conj_explicit_lemma(p: Pair<Nat, Nat>, k: Nat):
+    (hg_pair_step(p, k)).fst + (hg_pair_step(p, k)).snd = p.fst + p.snd + 3 {
+    by hgrind_with([hg_pair_step_parts])
+}
+
+// ===========================================================================
+// 12. Contrapositive injectivity & inversion-premise triggers
+
+fn hg_enc(b, k: Nat) → Nat {
+    match b {
+        Zero => k,
+        Succ(b1) => Succ(hg_enc(b1, k)),
+    }
+}
+
+theorem hg_enc_inj(b, k1, k2: Nat, h1: k1 < b, h2: k2 < b, eq: hg_enc(b, k1) = hg_enc(b, k2)): k1 = k2 {
+    match b as λ n => hg_enc(n, k1) = hg_enc(n, k2) → k1 = k2 {
+        Zero => λ e => e,
+        Succ(b1, ih) => λ e => ih(logic::eq_succ_inj(hg_enc(b1, k1), hg_enc(b1, k2), e)),
+    }(eq)
+}
+
+theorem hg_contra_inj_frame(m: Nat → Nat, b, l, k, v: Nat,
+    hl: l < b, hk: k < b, ne: ¬(k = l)):
+    hg_map_get(hg_map_put(m, hg_enc(b, l), v), hg_enc(b, k)) = hg_map_get(m, hg_enc(b, k)) {
+    by hgrind_with([hg_enc_inj])
+}
+
+// ===========================================================================
+// 13. Disjunctive (`Or`) and conjunctive (`And`) premise discharge
+
+theorem hg_or_prem_left(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = f(a) ∨ f(z) = f(b)) → g(z) = g(a),
+    hy: f(y) = f(a)):
+    g(y) = g(a) {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_or_prem_right(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = f(a) ∨ f(z) = f(b)) → g(z) = g(a),
+    hy: f(y) = f(b)):
+    g(y) = g(a) {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_and_prem(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = a ∧ g(z) = b) → f(z) + g(z) = a + b,
+    hf: f(y) = a, hg: g(y) = b):
+    f(y) + g(y) = a + b {
+    by hgrind_with([], split_depth := 0)
+}

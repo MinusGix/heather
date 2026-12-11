@@ -1,11 +1,11 @@
 ---
 title: cs_grind: split the scrutinee a registered rewrite exposes, not the outer call
-status: open
+status: closed
 labels: [tactics,cs_grind]
 area: tactics
 milestone: [lang-proof-modularity]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-11
 ---
 
 The native core (`crates/elab/src/blackboard.rs`, `Congruence`) now rewrites
@@ -42,3 +42,6 @@ Still open:
 ## Log
 
 - 2026-12-04: Core now rewrites before splitting and prefers shared scrutinees; take_renames converted. load_ref_renames/copy_renames and the sound_write lemmas still blocked (details above).
+- 2026-12-11: Closed all open targets:
+  - `Heap::load_ref_renames` and `Heap::copy_renames` (`lib/native/bytes_level/bytes_memory.hthr`) now close by one-line `by cs_grind()` via modulo-CC inner-scrutinee unwrapping, named-predicate preservation, CC prop-goal rewriting, type-aware snapshot interning / nullary polymorphic ctor hidden args, and `contract_projections` in `unfold_request`.
+  - `env_lvl_set_same`, `env_lvl_set_other`, `env_ws_set_other`, `renv_lvl_set_same`, and `renv_lvl_set_other` (`lib/lang/ownership/sound_write.hthr`) all now close in one line via `by hgrind_with(…)` using recursive conjunctive (`∧`) rule decomposition, modulo-CC `HMatch` premise discharge, inversion-premise triggers, and contrapositive injectivity discharge in `try_contra_inj_neq`.

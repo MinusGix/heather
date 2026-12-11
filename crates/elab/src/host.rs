@@ -2143,7 +2143,7 @@ impl SnapBuild {
         for &id in bucket.iter() {
             let same = match (&self.nodes[id].held, &held) {
                 (Held::Type(a, _), Held::Type(b, _)) => a == b,
-                (Held::Term(a, ..), Held::Term(b, ..)) => a == b,
+                (Held::Term(a, ty_a, _), Held::Term(b, ty_b, _)) => a == b && ty_a == ty_b,
                 _ => false,
             };
             if same {
@@ -4121,6 +4121,7 @@ impl Host<'_> {
             // arm it selects is read as written.
             let gamma = run.cx(at)?.gamma;
             let w = self.goal_oracle().whnf_term_opaque(&gamma, &t).map_err(|_| Fault::Ill("ran out of fuel reducing it".into()))?;
+            let w = (*crate::spelling::contract_projections(&Rc::new(w))).clone();
             if w != t {
                 return Ok(run.issue(at, Held::Term(w, ty, level)));
             }
@@ -4824,6 +4825,21 @@ impl Host<'_> {
                         j += 1;
                     } else {
                         hidden.push(a);
+                    }
+                }
+            } else if is_term
+                && args.is_empty()
+                && matches!(head, SnapHead::Ctor(..))
+                && let Ok((at, Held::Term(_, ty, _))) = run.held(handle)
+            {
+                let ty = self.unspell_here(&ty).unwrap_or(ty);
+                if matches!(ty, Type::Wf { .. } | Type::Sum { .. } | Type::Sigma { .. })
+                    && let Some(ind) = self.display_tag_of(&ty)
+                    && let Some(targs) = Inductives(self).display_targs(&run.scopes[at].cx, &ty, &ind)
+                {
+                    for (targ, tlevel) in targs {
+                        let th = run.issue(at, Held::Type(targ, tlevel));
+                        hidden.push(st.intern(run, th)?);
                     }
                 }
             }
