@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
 import { HeatherHost } from './src/heather.js';
+import { GATINGS } from './src/progress.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, 'dist');
@@ -75,6 +76,11 @@ for (const id of ids) {
   });
   await copyFile(join(here, file), join(dist, file));
 }
-await writeFile(join(dist, 'worlds/index.json'), JSON.stringify(worlds, null, 2));
+// The game's settings: `gating`, the rules a player starts with
+// (web/src/progress.js), which they may change on the map.
+const game = JSON.parse(await readFile(join(here, 'worlds/game.json'), 'utf8').catch(() => '{}'));
+const gating = game.gating ?? 'relaxed';
+if (!GATINGS.includes(gating)) throw new Error(`worlds/game.json: gating is one of ${GATINGS.join(', ')}, not ${JSON.stringify(gating)}`);
+await writeFile(join(dist, 'worlds/index.json'), JSON.stringify({ gating, worlds }, null, 2));
 
-console.log(`web/dist: app, worker, ${worlds.length} world(s), ${worlds.reduce((n, w) => n + w.levels.length, 0)} levels`);
+console.log(`web/dist: app, worker, ${worlds.length} world(s), ${worlds.reduce((n, w) => n + w.levels.length, 0)} levels, ${gating} gating`);

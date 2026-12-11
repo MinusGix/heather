@@ -43,6 +43,9 @@ const shot = (name) => shots && page.screenshot({ path: join(shots, `${name}.png
 try {
   // The playground's sample ends in a hole.
   await page.goto(`${base}#playground`);
+  // The sections up to the strict one play by relaxed rules, whatever the
+  // game's default.
+  await page.evaluate(() => localStorage.setItem('heather:gating', 'relaxed'));
   await checked();
   assert.equal(await page.evaluate(() => crossOriginIsolated), true, 'served isolated, the checker has its interrupt');
   assert.match(await text('#goals'), /⊢ double\(Succ\(n\)\) = Succ\(Succ\(double\(n\)\)\)/);
@@ -163,11 +166,11 @@ try {
   // with the addition lemmas, which the session holds as that world's module.
   await page.goto(base);
   await until(() => document.querySelectorAll('#map .world').length > 0);
-  const index = JSON.parse(readFileSync(join(dist, 'worlds/index.json'), 'utf8'));
-  assert.equal(await page.locator('#map .world').count(), index.length);
-  assert.equal(await page.locator('#map svg > path').count(), index.reduce((n, w) => n + w.requires.length, 0));
+  const { worlds } = JSON.parse(readFileSync(join(dist, 'worlds/index.json'), 'utf8'));
+  assert.equal(await page.locator('#map .world').count(), worlds.length);
+  assert.equal(await page.locator('#map svg > path').count(), worlds.reduce((n, w) => n + w.requires.length, 0));
   assert.match(await text('#map .world[data-world="natural_numbers"]'), /2 of 9 levels/);
-  assert.equal(await page.locator('#map .world.locked[data-world="multiplication"]').count(), 1);
+  assert.equal(await page.locator('#map a.world.waiting[data-world="multiplication"]').count(), 1);
   await shot('map');
   await page.click('#map .world[data-world="multiplication"]');
   await until(() => document.querySelector('#statement').textContent.includes('mul_zero'));
@@ -184,6 +187,39 @@ try {
   await checked();
   await page.click('#solution');
   await until(() => document.querySelector('#banner').textContent.includes('solved'));
+
+  // Strict rules, chosen on the map. Lists does not open until the natural
+  // numbers are finished, neither from the map nor by its address;
+  // multiplication, where a level was solved above, reopens.
+  // In the natural numbers a level opens once the levels before it are
+  // solved, and no reference solution is offered.
+  await page.goto(base);
+  await until(() => document.querySelectorAll('#map .world').length > 0);
+  await page.selectOption('#gating', 'strict');
+  assert.equal(await page.evaluate(() => localStorage.getItem('heather:gating')), 'strict');
+  assert.equal(await page.locator('#map div.world.closed[data-world="lists"]').count(), 1);
+  assert.equal(await page.locator('#map a.world[data-world="multiplication"]').count(), 1);
+  await shot('map-strict');
+  await page.goto(`${base}#world=lists&level=2`);
+  await until(() => document.querySelector('#map-notice')?.textContent.includes('Lists opens once you finish The natural numbers'));
+  assert.equal(new URL(page.url()).hash, '#map');
+  // Levels 4 and 5 were solved above and level 1 was not: asking for level
+  // 7 shows level 1, and says why. The solved levels reopen; the others
+  // after level 1 do not.
+  await page.goto(`${base}#world=natural_numbers&level=7`);
+  await until(() => document.querySelector('#statement').textContent.includes('add_zero'));
+  assert.equal(new URL(page.url()).hash, '#world=natural_numbers&level=1');
+  assert.match(await text('#notice'), /Level 7 opens once you have solved the levels before it/);
+  assert.equal(await page.locator('#solution').isVisible(), false);
+  assert.equal(await page.locator('#next').isDisabled(), true);
+  assert.equal(await page.locator('#levels li.closed').count(), 6);
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('refl');
+  await until(() => document.querySelector('#banner').textContent.includes('solved'));
+  assert.equal(await page.locator('#next').isDisabled(), false);
+  assert.equal(await page.locator('#levels li.closed').count(), 5);
+  await shot('level-strict');
 
   assert.deepEqual(errors, []);
   console.log('browser: ok');

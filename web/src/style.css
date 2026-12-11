@@ -118,11 +118,21 @@ main.map #map { display: block; overflow: auto; padding: 1.5rem 2rem; }
 #map .world .count { font-size: 0.8rem; color: var(--muted); }
 #map .world.done { border-color: #b9dcc6; }
 #map .world.done .bar span { background: var(--ok); }
-#map .world.locked { background: #f6f4ef; }
-#map .world.locked .title::before { content: "🔒 "; font-size: 0.85em; }
+#map .world.waiting { background: #f6f4ef; }
+#map .world.closed { cursor: not-allowed; opacity: 0.7; }
+#map .world.closed:hover { border-color: var(--line); }
+#map .world.closed .title::before { content: "🔒 "; font-size: 0.85em; }
+#map-notice { background: #fdf3e1; border: 1px solid #f0dcb4; color: #6b4a00; padding: 0.4rem 0.7rem; border-radius: 4px; max-width: 46rem; }
+#map .rules { margin-top: 1.5rem; display: flex; gap: 0.75rem; align-items: baseline; flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; }
+#map .rules label { color: var(--ink); font-weight: 600; }
+#map .rules select { font: inherit; margin-left: 0.4rem; }
 nav a.done::after { content: " ✓"; color: var(--ok); }
 nav a.active.done::after { color: inherit; }
-nav a.locked:not(.active) { color: var(--muted); }
+nav a.waiting:not(.active) { color: var(--muted); }
+nav a.closed { cursor: not-allowed; }
+nav a.closed::before { content: "🔒 "; font-size: 0.8em; }
+#levels li.closed { cursor: not-allowed; color: var(--muted); }
+#levels li.closed::after { content: " 🔒"; font-size: 0.8em; }
 #notice a { color: inherit; }
 
 #center { display: flex; flex-direction: column; gap: 0.5rem; }

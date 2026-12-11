@@ -16,6 +16,7 @@ import { StreamLanguage, indentUnit } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 
 import inventory from '../../tree-sitter-heather/syntax-inventory.json';
+import * as rules from './progress.js';
 
 const CHECK_DELAY_MS = 350;
 // A check past this is stopped: the worker is restarted with the session's
@@ -313,6 +314,9 @@ const app = {
   mode: null, // 'playground' | 'world' | 'map'
   worlds: [], // worlds/index.json: { id, file, title, requires, levels: [{ name, title, header }] }
   worldFiles: new Set(), // the worlds the session holds as modules
+  gating: 'relaxed', // the game's rules (worlds/game.json); the player may choose others (`gating()`)
+  mapNotice: null, // why the map shows instead of a world asked for
+  levelNotice: null, // why this level shows instead of the one asked for
   world: null, // { id, title, intro, levels }
   levelIndex: 0,
   offset: 0, // UTF-16 offset of the editor's text in the checked text
@@ -566,13 +570,23 @@ function lineOffset() {
 
 function renderLevels() {
   const solved = solvedLevels(app.world.id);
+  const rule = gating();
+  const opens = (i) => rules.levelOpens(app.world, i, solved, rule);
   $('world-title').textContent = app.world.title;
   $('levels').innerHTML = app.world.levels
-    .map((l, i) => `<li data-index="${i}" class="${i === app.levelIndex ? 'current' : ''} ${solved.has(l.name) ? 'solved' : ''}">${escapeHtml(l.title || l.name)}</li>`)
+    .map((l, i) => {
+      const classes = [i === app.levelIndex ? 'current' : '', solved.has(l.name) ? 'solved' : '', opens(i) ? '' : 'closed'].join(' ');
+      return `<li data-index="${i}" class="${classes}"${opens(i) ? '' : ' title="Opens once the levels before it are solved"'}>${escapeHtml(l.title || l.name)}</li>`;
+    })
     .join('');
-  $('levels').querySelectorAll('li').forEach((li) => {
+  $('levels').querySelectorAll('li:not(.closed)').forEach((li) => {
     li.onclick = () => (location.hash = `world=${app.world.id}&level=${Number(li.dataset.index) + 1}`);
   });
+  // Strict rules: on to the next level once this one is solved, and no
+  // reference solution to skip with.
+  const last = app.levelIndex + 1 >= app.world.levels.length;
+  $('next').disabled = !last && !opens(app.levelIndex + 1);
+  $('solution').hidden = rule === 'strict';
   renderInventory(app.world.levels[app.levelIndex].inventory);
 }
 
@@ -653,19 +667,29 @@ function showLevel(index) {
   $('hint').disabled = level.hints.length === 0;
   const last = index + 1 >= app.world.levels.length;
   $('next').textContent = last ? 'World map →' : 'Next level →';
-  $('notice').innerHTML = gateNotice(worldById(app.world.id));
+  $('notice').innerHTML = app.levelNotice ? escapeHtml(app.levelNotice) : gateNotice(worldById(app.world.id));
+  app.levelNotice = null;
   renderLevels();
   setEditorText(localStorage.getItem(bodyKey(app.world.id, level.name)) ?? level.starter);
   scheduler.now();
 }
 
 async function openWorld(id, levelNumber) {
+  const entry = worldById(id);
+  if (!entry) {
+    location.hash = 'map';
+    return;
+  }
+  // Strict rules: a world opens once what it builds on is finished. The
+  // address becomes the map's, without a new history entry.
+  if (!worldOpens(entry)) {
+    history.replaceState(null, '', '#map');
+    document.querySelectorAll('nav a').forEach((a) => a.classList.remove('active'));
+    $('nav-map').classList.add('active');
+    openMap(`${entry.title} opens once you finish ${titles(unfinished(entry))}.`);
+    return;
+  }
   if (app.world?.id !== id) {
-    const entry = worldById(id);
-    if (!entry) {
-      location.hash = 'map';
-      return;
-    }
     // The worlds this one builds on are modules of the session, so its
     // levels' `import`s find them.
     for (const dep of worldClosure(id)) {
@@ -683,7 +707,14 @@ async function openWorld(id, levelNumber) {
   }
   app.mode = 'world';
   document.querySelector('main').className = 'world';
-  const index = Math.max(0, Math.min(app.world.levels.length - 1, (levelNumber || 1) - 1));
+  const asked = Math.max(0, Math.min(app.world.levels.length - 1, (levelNumber || 1) - 1));
+  // Strict rules: a level opens once the levels before it are solved;
+  // otherwise the first unsolved one shows, and says why.
+  const index = rules.levelToShow(app.world, asked, solvedLevels(id), gating());
+  if (index !== asked) {
+    history.replaceState(null, '', `#world=${encodeURIComponent(id)}&level=${index + 1}`);
+    app.levelNotice = `Level ${asked + 1} opens once you have solved the levels before it.`;
+  }
   showLevel(index);
 }
 
@@ -694,21 +725,26 @@ async function openWorld(id, levelNumber) {
 // uses are the reference solutions', not the player's.
 const worldById = (id) => app.worlds.find((w) => w.id === id);
 
-function worldProgress(world) {
-  const solved = solvedLevels(world.id);
-  return { solved: world.levels.filter((l) => solved.has(l.name)).length, total: world.levels.length };
+const solvedOf = (id) => solvedLevels(id);
+const worldProgress = (world) => rules.progress(world, solvedLevels(world.id));
+const worldDone = (world) => rules.worldDone(world, solvedOf);
+const unfinished = (world) => rules.unfinished(world, app.worlds, solvedOf);
+const worldState = (world) => rules.worldState(world, app.worlds, solvedOf);
+const worldOpens = (world) => rules.worldOpens(world, app.worlds, solvedOf, gating());
+
+// The rules in force: the player's choice on the map, else the game's
+// (worlds/game.json, through the index).
+const gatingKey = 'heather:gating';
+function gating() {
+  const chosen = localStorage.getItem(gatingKey);
+  return rules.GATINGS.includes(chosen) ? chosen : app.gating;
 }
 
-function worldDone(world) {
-  const { solved, total } = worldProgress(world);
-  return solved === total;
-}
-
-// The prerequisites not finished yet.
-const unfinished = (world) => world.requires.map(worldById).filter((w) => w && !worldDone(w));
-
-function worldState(world) {
-  return worldDone(world) ? 'done' : unfinished(world).length ? 'locked' : 'open';
+function setGating(value) {
+  if (value === app.gating) localStorage.removeItem(gatingKey);
+  else localStorage.setItem(gatingKey, value);
+  renderNav();
+  renderMap();
 }
 
 // The worlds `id` builds on, directly or through others, each after the
@@ -722,14 +758,11 @@ function worldClosure(id, out = []) {
   return out;
 }
 
-function firstUnsolved(world) {
-  const solved = solvedLevels(world.id);
-  const at = world.levels.findIndex((l) => !solved.has(l.name));
-  return at < 0 ? 1 : at + 1;
-}
-
+const firstUnsolved = (world) => rules.firstUnsolved(world, solvedLevels(world.id)) + 1;
 const worldLink = (world) => `#world=${encodeURIComponent(world.id)}&level=${firstUnsolved(world)}`;
+const titles = (worlds) => worlds.map((w) => w.title).join(' and ');
 
+// Under relaxed rules, a world whose prerequisites are unfinished says so.
 function gateNotice(world) {
   const missing = world ? unfinished(world) : [];
   if (!missing.length) return '';
@@ -746,9 +779,11 @@ function renderNav() {
   $('nav-worlds').innerHTML = app.worlds
     .map((w) => {
       const state = worldState(w);
+      const opens = worldOpens(w);
       const { solved, total } = worldProgress(w);
-      const why = state === 'locked' ? `; builds on ${unfinished(w).map((d) => d.title).join(', ')}` : '';
-      return `<a href="#world=${encodeURIComponent(w.id)}" data-world="${escapeHtml(w.id)}" class="${state}" title="${solved} of ${total} solved${escapeHtml(why)}">${escapeHtml(w.title)}</a>`;
+      const why = state === 'waiting' ? `; ${opens ? 'builds on' : 'opens after'} ${titles(unfinished(w))}` : '';
+      const href = opens ? ` href="#world=${encodeURIComponent(w.id)}"` : ' aria-disabled="true"';
+      return `<a${href} data-world="${escapeHtml(w.id)}" class="${state} ${opens ? '' : 'closed'}" title="${solved} of ${total} solved${escapeHtml(why)}">${escapeHtml(w.title)}</a>`;
     })
     .join('');
   const current = new URLSearchParams(location.hash.slice(1)).get('world');
@@ -786,28 +821,44 @@ function renderMap() {
     const { x, y } = place.get(w.id);
     const { solved, total } = worldProgress(w);
     const state = worldState(w);
-    const note = state === 'locked' ? `after ${unfinished(w).map((d) => escapeHtml(d.title)).join(', ')}` : state === 'done' ? 'done' : '';
-    return `<a class="world ${state}" data-world="${escapeHtml(w.id)}" href="${worldLink(w)}" style="left:${x}px;top:${y}px;width:${NODE.width}px;height:${NODE.height}px">
+    const opens = worldOpens(w);
+    const note = state === 'waiting' ? `${opens ? 'after' : 'opens after'} ${escapeHtml(titles(unfinished(w)))}` : state === 'done' ? 'done' : '';
+    // A world that does not open is not a link.
+    const [tag, href] = opens ? ['a', ` href="${worldLink(w)}"`] : ['div', ' aria-disabled="true"'];
+    return `<${tag} class="world ${state} ${opens ? '' : 'closed'}" data-world="${escapeHtml(w.id)}"${href} style="left:${x}px;top:${y}px;width:${NODE.width}px;height:${NODE.height}px">
       <span class="title">${escapeHtml(w.title)}</span>
       <span class="bar"><span style="width:${(100 * solved) / total}%"></span></span>
       <span class="count">${solved} of ${total} levels${note ? ` · ${note}` : ''}</span>
-    </a>`;
+    </${tag}>`;
   });
+  const rule = gating();
+  const option = (value, label) =>
+    `<option value="${value}"${value === rule ? ' selected' : ''}>${label}${value === app.gating ? ' (this game’s default)' : ''}</option>`;
+  const explain =
+    rule === 'strict'
+      ? 'A world opens once the worlds it builds on are finished, and a level once the levels before it are solved.'
+      : 'Every world and level opens; one whose prerequisites you have not finished says so.';
   $('map').innerHTML = `<h1>Worlds</h1>
     <p class="prose">Each world teaches a piece of Heather in levels: a statement to prove, a little at a time. An arrow
     means the world it points to builds on the one it leaves: that world's lemmas are yours there. Start on the left.</p>
+    ${app.mapNotice ? `<p id="map-notice">${escapeHtml(app.mapNotice)}</p>` : ''}
     <div class="graph" style="width:${width}px;height:${height}px">
       <svg width="${width}" height="${height}" aria-hidden="true">
         <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
         ${edges.join('')}
       </svg>
       ${nodes.join('')}
-    </div>`;
+    </div>
+    <p class="rules"><label>Rules <select id="gating">${option('strict', 'Strict')}${option('relaxed', 'Relaxed')}</select></label>
+    <span>${explain}</span></p>`;
+  $('gating').onchange = (event) => setGating(event.target.value);
 }
 
-function openMap() {
+// `notice`: why the page came here instead of where it was asked to go.
+function openMap(notice = null) {
   app.mode = 'map';
   app.report = null;
+  app.mapNotice = notice;
   document.querySelector('main').className = 'map';
   renderMap();
 }
@@ -913,7 +964,9 @@ async function main() {
 
   app.checker = new Checker(setStatus);
   app.checker.remember('trust', 'setTrustImages', [true]);
-  app.worlds = await (await fetch('worlds/index.json')).json();
+  const index = await (await fetch('worlds/index.json')).json();
+  app.worlds = index.worlds;
+  app.gating = index.gating;
   renderNav();
 
   $('hint').onclick = () => {
