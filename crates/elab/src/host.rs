@@ -1948,13 +1948,14 @@ impl Host<'_> {
             return with(&mut kernel);
         }
         let prims = crate::function_ir_source::run_prims(self);
+        let csimp = crate::function_ir_source::run_csimp(self);
         let (to_machine, from_host) = std::sync::mpsc::channel();
         let (to_host, from_machine) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let failed = to_host.clone();
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    heather_run::with_machine(world, &prims, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
+                    heather_run::with_machine(world, &prims, &csimp, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
                 }));
                 let why = match ran {
                     Ok(Ok(())) => return,
@@ -7301,6 +7302,7 @@ impl HostMut<'_> {
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: m.value,
             elaborates: None,

@@ -282,6 +282,7 @@ pub(crate) fn meaning_decl(decl: &Decl, proof: Expr) -> Decl {
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
+        is_csimp: false,
         value: false,
         is_interface: false, is_spec: false, partial: None,
         elaborates: None,

@@ -11,7 +11,7 @@ use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::term::{CtxBase, GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, SubstTail, Term, Type};
 use heather_kernel::unseal;
-use heather_run::{with_machine, Prims, Stuck};
+use heather_run::{with_machine, Csimp, Prims, Stuck};
 
 const FUEL: u64 = 100_000;
 
@@ -75,7 +75,7 @@ fn world(sealed: bool) -> GlobalCtx {
 /// The number `t` computes to on the untrusted machine over `p`, and the
 /// sealed proofs the run reported opening on this thread.
 fn run(p: &GlobalCtx, t: Term) -> (Result<u64, Stuck>, Vec<usize>) {
-    let (out, opened) = unseal::record(|| with_machine(p, &Prims::new(), FUEL, move |m| {
+    let (out, opened) = unseal::record(|| with_machine(p, &Prims::new(), &Csimp::new(), FUEL, move |m| {
         let thunk = m.term(t);
         m.nat(&thunk)
     }));

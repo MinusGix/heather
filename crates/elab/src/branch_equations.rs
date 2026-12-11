@@ -804,7 +804,7 @@ pub(crate) fn recursive(decl: &Decl, self_name: &str) -> bool {
 /// Whether `decl` is one whose branches get equations at all: a `fn` with
 /// value parameters whose body is a test, not a recursion and not a tactic.
 pub(crate) fn candidate(decl: &Decl) -> bool {
-    if decl.kind != DeclKind::Fn || decl.is_meta || decl.value || decl.is_evidence || decl.is_interface {
+    if decl.kind != DeclKind::Fn || decl.is_meta || decl.value || decl.is_evidence || decl.is_csimp || decl.is_interface {
         return false;
     }
     let mut e = &*decl.body.result;
@@ -1056,6 +1056,7 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: false,
+                is_csimp: false,
                 is_interface: false, is_spec: false,
                 partial: None,
                 value: false,

@@ -281,6 +281,7 @@ impl Mover<'_> {
             | DeltaEvent::Designation { .. }
             | DeltaEvent::Evidence(_)
             | DeltaEvent::Registered { .. }
+            | DeltaEvent::Csimp(_)
             | DeltaEvent::Interface { .. }
             | DeltaEvent::Repr { .. }
             | DeltaEvent::Impl { .. }

@@ -249,6 +249,19 @@ pub(crate) struct Traits {
     /// their type `T`, each list in canonical (global-name) order: what
     /// `registered(T)` reads (docs/metaprogramming/registered-values-design.md).
     registered: HashMap<String, Vec<String>>,
+    /// Verified computational replacements (`csimp theorem`): maps a global's
+    /// qualified key (`src`) to its proved-equal replacement (`dst`). Acyclic
+    /// by construction.
+    csimp: HashMap<String, CsimpRule>,
+}
+
+/// One `csimp theorem`: replaces `src` with `dst` in the untrusted evaluator
+/// (`crates/run`), leaving kernel proofs and definitional unfolding untouched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CsimpRule {
+    pub(crate) src: String,
+    pub(crate) dst: String,
+    pub(crate) theorem: String,
 }
 
 /// One `evidence theorem`: what `:= infer` may apply at a proposition goal.
@@ -463,6 +476,48 @@ impl Traits {
     /// The values registered at the type `ty`, in canonical order.
     pub(crate) fn registered(&self, ty: &str) -> &[String] {
         self.registered.get(ty).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn commit_csimp(&mut self, rule: CsimpRule) {
+        debug_assert!(!self.csimp.contains_key(&rule.src));
+        debug_assert!(self.csimp_cycle(&rule.src, &rule.dst).is_none());
+        self.csimp.insert(rule.src.clone(), rule);
+    }
+
+    pub(crate) fn has_csimp(&self, src: &str) -> bool {
+        self.csimp.contains_key(src)
+    }
+
+    pub(crate) fn csimp_rule(&self, src: &str) -> Option<&CsimpRule> {
+        self.csimp.get(src)
+    }
+
+    pub(crate) fn csimp_rules(&self) -> &HashMap<String, CsimpRule> {
+        &self.csimp
+    }
+
+    /// If adding `src -> dst` would form a cycle (including `src == dst`),
+    /// return the cycle path starting and ending at `src`.
+    pub(crate) fn csimp_cycle(&self, src: &str, dst: &str) -> Option<Vec<String>> {
+        let mut chain = vec![src.to_string(), dst.to_string()];
+        if src == dst {
+            return Some(chain);
+        }
+        let mut cur = dst;
+        let mut seen = HashSet::new();
+        seen.insert(dst);
+        while let Some(rule) = self.csimp.get(cur) {
+            let next = rule.dst.as_str();
+            chain.push(next.to_string());
+            if next == src {
+                return Some(chain);
+            }
+            if !seen.insert(next) {
+                return Some(chain);
+            }
+            cur = next;
+        }
+        None
     }
 
     pub(crate) fn commit_designation(&mut self, key: DesigKey, info: DesignationInfo) {
@@ -3594,6 +3649,7 @@ pub(crate) fn expand_instance_member(
         kind: m.kind,
         is_meta: m.is_meta,
         is_evidence: m.is_evidence,
+        is_csimp: m.is_csimp,
         is_interface: m.is_interface,
         // A member filling a `spec` field is specification-only
         // whether or not it says so (docs/language/spec-functions-design.md §2).
@@ -4751,6 +4807,7 @@ impl ClassesMut<'_> {
             kind,
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,

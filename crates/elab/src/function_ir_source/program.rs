@@ -800,6 +800,33 @@ pub(crate) fn run_prims(elaborator: &Elaborator) -> heather_run::Prims {
     }).collect()
 }
 
+/// Whole-function computational replacements (`csimp theorem`), transitively
+/// closed over Ψ positions for the untrusted evaluator (`heather_run`).
+pub(crate) fn run_csimp(elaborator: &Elaborator) -> heather_run::Csimp {
+    let rules = elaborator.traits.csimp_rules();
+    if rules.is_empty() {
+        return heather_run::Csimp::new();
+    }
+    let mut out = heather_run::Csimp::with_capacity(rules.len());
+    for (src_key, rule) in rules {
+        let Some(src_info) = elaborator.names.global_unnoted(src_key) else { continue };
+        let mut cur = rule.dst.as_str();
+        let mut hops = 0usize;
+        while let Some(next_rule) = rules.get(cur) {
+            if next_rule.dst == cur || hops >= rules.len() {
+                break;
+            }
+            cur = next_rule.dst.as_str();
+            hops += 1;
+        }
+        let Some(dst_info) = elaborator.names.global_unnoted(cur) else { continue };
+        if src_info.abs != dst_info.abs {
+            out.insert(src_info.abs as usize, dst_info.abs as usize);
+        }
+    }
+    out
+}
+
 /// A read's step bound on the untrusted machine: its steps are a small
 /// fraction of a kernel step's cost, and this only stops a runaway.
 const RUN_FUEL: u64 = 1 << 36;
@@ -816,7 +843,7 @@ impl RunSession {
     /// A session for `elaborator`'s reads; without a machine, where none
     /// could start, and its reads are then the kernel's evaluator's.
     pub fn new(elaborator: &Elaborator) -> RunSession {
-        RunSession(heather_run::Session::new(run_prims(elaborator), RUN_FUEL).ok())
+        RunSession(heather_run::Session::new(run_prims(elaborator), run_csimp(elaborator), RUN_FUEL).ok())
     }
 }
 
@@ -859,7 +886,7 @@ fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str
     let (out, steps) = match session {
         Some(RunSession(Some(session))) => session.run(elaborator.psi().clone(), read)?,
         Some(RunSession(None)) => return Err(heather_run::Stuck("no machine could start".into())),
-        None => heather_run::with_machine(elaborator.psi(), &run_prims(elaborator), RUN_FUEL, read)?,
+        None => heather_run::with_machine(elaborator.psi(), &run_prims(elaborator), &run_csimp(elaborator), RUN_FUEL, read)?,
     };
     let out = out.map_err(|(why, last)| heather_run::Stuck(match last.and_then(|at| NameLookup(elaborator).global_qualified_name_at(at)) {
         Some(name) => format!("{why}, in or after `{name}`"),
@@ -960,5 +987,61 @@ impl<'a, 'v> Reader<'a, 'v> {
             };
             v = self.force(next)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod csimp_tests {
+    use super::{run_csimp, run_prims};
+    use crate::Elaborator;
+
+    #[test]
+    fn list_rev_2000_passes_tight_fuel_with_csimp_and_blows_up_without() {
+        let mut elab = Elaborator::with_prelude().expect("prelude");
+        elab.elab_module_source("logic", include_str!("../../../../lib/std/core/logic.hthr")).expect("logic");
+        elab.elab_module_source("bool", include_str!("../../../../lib/std/core/bool.hthr")).expect("bool");
+        elab.elab_module_source("nat", include_str!("../../../../lib/std/num/nat.hthr")).expect("nat");
+        elab.elab_module_source("option", include_str!("../../../../lib/std/core/option.hthr")).expect("option");
+        elab.elab_module_source("pair", include_str!("../../../../lib/std/core/pair.hthr")).expect("pair");
+        elab.elab_module_source("list", include_str!("../../../../lib/std/data/list.hthr")).expect("list");
+        elab.elab_module_source(
+            "probe",
+            "import nat; import list;
+fn mk_nats(n: Nat) → List<Nat> {
+    match n { Zero => Nil, Succ(k) => Cons(k, mk_nats(k)) }
+}
+def rev_2000_head: Nat = match mk_nats(2000).rev() {
+    Nil => 999999,
+    Cons(h, t) => h + t.len(),
+};",
+        )
+        .expect("probe");
+
+        let at = elab.global_abs("probe::rev_2000_head").expect("rev_2000_head");
+        let prims = run_prims(&elab);
+        let csimp = run_csimp(&elab);
+        assert!(!csimp.is_empty(), "list::List::rev should be registered in run_csimp");
+
+        // Tight fuel bound: O(N) `rev_fast` on 2,000 elements uses well under
+        // 500,000 steps; O(N^2) `rev` needs tens of millions of steps.
+        const TIGHT_FUEL: u64 = 500_000;
+
+        let with_csimp = heather_run::with_machine(elab.psi(), &prims, &csimp, TIGHT_FUEL, move |m| {
+            let v = m.global(at);
+            (m.nat(&v), m.steps())
+        })
+        .expect("machine ran");
+        assert_eq!(with_csimp.0, Ok(1999));
+        assert!(with_csimp.1 < TIGHT_FUEL, "steps with csimp: {}", with_csimp.1);
+
+        let without_csimp = heather_run::with_machine(elab.psi(), &prims, &heather_run::Csimp::new(), TIGHT_FUEL, move |m| {
+            let v = m.global(at);
+            m.nat(&v)
+        })
+        .expect("machine ran");
+        let Err(heather_run::Stuck(why)) = without_csimp else {
+            panic!("expected O(N^2) List::rev without csimp to exceed tight fuel bound");
+        };
+        assert!(why.contains("step bound"), "unexpected stuck reason: {why}");
     }
 }

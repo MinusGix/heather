@@ -39,3 +39,5 @@ mod check_diagnostics;
 mod check_reports_mismatch;
 #[path = "../display_surface.rs"]
 mod display_surface;
+#[path = "../csimp.rs"]
+mod csimp;
