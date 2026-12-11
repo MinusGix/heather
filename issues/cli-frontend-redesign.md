@@ -16,7 +16,7 @@ what a run means without showing up in its output. Agents learn it from
 Design proposal (direction accepted 2026-12-11): `docs/infrastructure/cli-design.md`.
 The five moves are: one declared grammar that the parser, help,
 `help --json`, the daemon's decision and a docs lint all read; one typed
-event stream rendered as human, short or JSONL, with stable slug codes and
+event stream rendered as human, short or JSONL, with readable dashed codes (`conv-mismatch`) and
 `heather explain`; the ok line's content as a typed assurance record, with
 anything that weakens a verdict required on the command line; a run record
 per run (`heather show run:last`) so output is bounded and nothing is lost;
