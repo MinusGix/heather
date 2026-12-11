@@ -583,6 +583,14 @@ theorem Nat::leb_complete(self n: Nat): (m: Nat) → n <= m → n.leb(m).IsTrue(
     }
 }
 
+// `n <= m` decided through `leb`. `le_dec` answers by walking both numbers
+// down to zero; this one compares them as numbers in every evaluator, so the
+// library's long division and integer square root, which choose each digit by
+// it, cost one comparison a digit wherever they are run.
+fn Nat::le_decb(self n, m: Nat) → n <= m ∨ ¬(n <= m) {
+    match n.leb(m).is_true_dec() { Inl(h) => Inl(n.leb_sound(m, h)), Inr(no) => Inr(λ le => no(n.leb_complete(m, le))) }
+}
+
 // The two together: `leb` reflects `<=`, the piece a guard assembled from
 // comparisons is reflected from (`bool`'s `reflects_and`, `reflects_iff`).
 theorem Nat::leb_reflects(self n, m: Nat): Reflects(n <= m, n.leb(m)) { reflects_of_is_true(n.leb_sound(m), n.leb_complete(m)) }
@@ -2201,7 +2209,7 @@ theorem Nat::low_bit_sub(self n: Nat): n.low_bit() = n - n.half() * 2 {
 // which ran a 1050-bit division out of fuel (issues/nat-wide-evaluation.md).
 fn Nat::ldiv_step(n, d: Nat, s: DivMod) → DivMod {
     match s {
-        MkDivMod(q, r) => Nat::ldiv_pick(d, q, r * 2 + n.low_bit(), d.le_dec(r * 2 + n.low_bit())),
+        MkDivMod(q, r) => Nat::ldiv_pick(d, q, r * 2 + n.low_bit(), d.le_decb(r * 2 + n.low_bit())),
     }
 }
 
@@ -2489,7 +2497,7 @@ theorem Nat::ldiv_step_spec(n, d: Nat, s: DivMod, h: DivMod::Spec(n.half(), d, s
             };
             let e: (r0 * 2 + n.low_bit() = (r0 + r0) + b) =
                 trans(Nat::cong(λ (x: Nat) => x + n.low_bit(), r0.mul_two()), Nat::cong(λ (x: Nat) => (r0 + r0) + x, n.low_bit_eq()));
-            Nat::ldiv_pick_spec(n, d, q, r0 * 2 + n.low_bit(), d.le_dec(r0 * 2 + n.low_bit()),
+            Nat::ldiv_pick_spec(n, d, q, r0 * 2 + n.low_bit(), d.le_decb(r0 * 2 + n.low_bit()),
                 j(sym(e), λ y _ => (q * d + q * d) + y = n, parts), j(sym(e), λ y _ => d <= 0 ∨ y < d + d, bound))
         },
     }(h)
@@ -2695,7 +2703,7 @@ fn Nat::isqrt_pick(n, r: Nat, c: (r * 2 + 1) * (r * 2 + 1) <= n ∨ ¬((r * 2 + 
     match c { Inl(_) => r * 2 + 1, Inr(_) => r * 2 }
 }
 
-fn Nat::isqrt_step(n, r: Nat) → Nat { Nat::isqrt_pick(n, r, ((r * 2 + 1) * (r * 2 + 1)).le_dec(n)) }
+fn Nat::isqrt_step(n, r: Nat) → Nat { Nat::isqrt_pick(n, r, ((r * 2 + 1) * (r * 2 + 1)).le_decb(n)) }
 
 fn Nat::isqrt_fuel(self n, fuel: Nat) → Nat {
     match fuel {
@@ -2785,7 +2793,7 @@ theorem Nat::isqrt_fuel_spec(self fuel: Nat): (n: Nat) → n <= fuel → Nat::Is
             Succ(k) => λ le => {
                 let toward: ((k + 1).quarter() <= k) = (k + 1).quarter().le_trans((k + 1).half(), k, (k + 1).half().half_le(), k.half_succ_le());
                 let below: ((k + 1).quarter() <= f) = (k + 1).quarter().le_trans(k, f, toward, le);
-                Nat::isqrt_pick_spec(k + 1, (k + 1).quarter().isqrt_fuel(f), (((k + 1).quarter().isqrt_fuel(f) * 2 + 1) * ((k + 1).quarter().isqrt_fuel(f) * 2 + 1)).le_dec(k + 1),
+                Nat::isqrt_pick_spec(k + 1, (k + 1).quarter().isqrt_fuel(f), (((k + 1).quarter().isqrt_fuel(f) * 2 + 1) * ((k + 1).quarter().isqrt_fuel(f) * 2 + 1)).le_decb(k + 1),
                     ih((k + 1).quarter(), below))
             },
         },
