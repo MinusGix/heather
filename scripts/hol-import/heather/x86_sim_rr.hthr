@@ -1,0 +1,426 @@
+// The register-register instructions Heather encodes (`RrOpcode`: ADD, SUB,
+// AND, OR, XOR, CMP, TEST and MOV, both directions where Heather has both),
+// simulated by the generated x86-64 model at every pair of registers
+// (issues/x86-execute-rule-against-generated-step.md). `rr_simulated` is the
+// statement; `add_rr_simulated` the issue's instance.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import relation;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_fetch;
+import x86_sim_flags;
+import x86_sim;
+
+// ---------------------------------------------------------------------------
+// The generated 64-bit ALU result before masking, and its flags for a given
+// result: `sq_binop_result` at `SqS64`, cut where the result is masked. The
+// mask is all ones there, so the result is the raw one (`sq_binop_unmask`).
+
+fn sq_raw_binop(c: Bool, op: SqBinop, a: BitVec(64), b: BitVec(64)) → BitVec(64) {
+    (match op { SqADD => (a).add(b), SqOR => (a).bor(b), SqADC => ((a).add(b)).add((if c { (1: BitVec(64)) } else { (0: BitVec(64)) }: BitVec(64))), SqSBB => ((a).sub(b)).sub((if c { (1: BitVec(64)) } else { (0: BitVec(64)) }: BitVec(64))), SqAND => (a).band(b), SqSUB => (a).sub(b), SqXOR => (a).bxor(b), SqCMP => (a).sub(b), SqTEST => (a).band(b) }: BitVec(64))
+}
+
+fn sq_binop64(u: SqEflags, c: Bool, op: SqBinop, a: BitVec(64), b: BitVec(64), r: BitVec(64)) → Pair<BitVec(64), SqEflags> {
+    { let logic: Bool = ((op).same((SqOR: SqBinop)) || ((op).same((SqAND: SqBinop)) || ((op).same((SqXOR: SqBinop)) || (op).same((SqTEST: SqBinop))))); { let sub: Bool = ((op).same((SqSUB: SqBinop)) || ((op).same((SqSBB: SqBinop)) || (op).same((SqCMP: SqBinop)))); { let sa: Bool = sq_sign_bit(SqS64, a); { let sb: Bool = sq_sign_bit(SqS64, b); { let sr: Bool = sq_sign_bit(SqS64, r); Pair(r, SqEflags((if logic { False } else { (if (op).same((SqADC: SqBinop)) { ((r).unsigned_lt_bit(a) || (c && (r).eq_bit(a))) } else { (if (op).same((SqSBB: SqBinop)) { ((a).unsigned_lt_bit(b) || (c && (a).eq_bit(b))) } else { (if sub { (a).unsigned_lt_bit(b) } else { (r).unsigned_lt_bit(a) }: Bool) }: Bool) }: Bool) }: Bool), sq_even_parity(r), (if logic { (u).af } else { ((a).bxor((b).bxor(r))).bit_at((4: Nat)) }: Bool), (r).eq_bit((0: BitVec(64))), sr, (if logic { False } else { (if sub { ((!(sa).same(sb)) && (!(sr).same(sa))) } else { ((sa).same(sb) && (!(sr).same(sa))) }: Bool) }: Bool))) } } } } }
+}
+
+theorem sq_binop_unmask(u: SqEflags, c: Bool, op: SqBinop, a, b: BitVec(64)):
+    sq_binop_result(u, c, SqS64, op, a, b) = sq_binop64(u, c, op, a, b, sq_raw_binop(c, op, a, b))
+{
+    cong_fn(λ (r: BitVec(64)) => sq_binop64(u, c, op, a, b, r), BitVec::band_all_ones_r(64, sq_raw_binop(c, op, a, b)))
+}
+
+// ---------------------------------------------------------------------------
+// The register-register ALU operations, on both sides.
+
+inductive RrAlu { RrAdd, RrSub, RrAnd, RrOr, RrXor, RrCmp, RrTest }
+
+fn RrAlu::instruction(self op: RrAlu, d, s: Gpr) → Instruction {
+    match op {
+        RrAdd => AddRR(d, s), RrSub => SubRR(d, s), RrAnd => AndRR(d, s), RrOr => OrRR(d, s),
+        RrXor => XorRR(d, s), RrCmp => CmpRR(d, s), RrTest => TestRR(d, s),
+    }
+}
+
+fn RrAlu::sq(self op: RrAlu) → SqBinop {
+    match op {
+        RrAdd => SqADD, RrSub => SqSUB, RrAnd => SqAND, RrOr => SqOR,
+        RrXor => SqXOR, RrCmp => SqCMP, RrTest => SqTEST,
+    }
+}
+
+// Whether the operation writes its result back: all but CMP and TEST.
+fn RrAlu::writes(self op: RrAlu) → Bool {
+    match op { RrCmp => False, RrTest => False, _ => True }
+}
+
+fn RrAlu::result(self op: RrAlu, a, b: BitVec(64)) → BitVec(64) {
+    match op {
+        RrAdd => a.add(b), RrSub => a.sub(b), RrAnd => a.band(b), RrOr => a.bor(b),
+        RrXor => a.bxor(b), RrCmp => a.sub(b), RrTest => a.band(b),
+    }
+}
+
+fn RrAlu::flags(self op: RrAlu, a, b: BitVec(64)) → Flags {
+    match op {
+        RrAdd => add_flags(a, b), RrSub => sub_flags(a, b), RrAnd => logic_flags(a.band(b)),
+        RrOr => logic_flags(a.bor(b)), RrXor => logic_flags(a.bxor(b)), RrCmp => sub_flags(a, b),
+        RrTest => test_flags(a, b, False),
+    }
+}
+
+theorem RrAlu::executes(self op: RrAlu, d, s: Gpr, g: Gprs, f: Flags):
+    execute_register(op.instruction(d, s), g, f)
+        = RegisterEffect(written_if(op.writes(), d, op.result(read_gpr(d, g), read_gpr(s, g)), g),
+            op.flags(read_gpr(d, g), read_gpr(s, g)))
+{
+    match op { _ => refl }
+}
+
+theorem RrAlu::reads(self op: RrAlu, d, s: Gpr, defined: DefinedFlags):
+    op.instruction(d, s).reads_defined(defined) = True { match op { _ => refl } }
+
+theorem RrAlu::safe(self op: RrAlu, d, s: Gpr, g: Gprs): op.instruction(d, s).faults(g) = False {
+    match op { _ => refl }
+}
+
+theorem RrAlu::sq_raw(self op: RrAlu, c: Bool, a, b: BitVec(64)): sq_raw_binop(c, op.sq(), a, b) = op.result(a, b) {
+    match op { _ => refl }
+}
+
+theorem RrAlu::sq_value(self op: RrAlu, u: SqEflags, c: Bool, a, b: BitVec(64)):
+    sq_binop_result(u, c, SqS64, op.sq(), a, b).fst = op.result(a, b)
+{
+    trans(cong_fn(λ (q: Pair<BitVec(64), SqEflags>) => q.fst, sq_binop_unmask(u, c, op.sq(), a, b)), op.sq_raw(c, a, b))
+}
+
+// Every flag Heather defines is the generated one (simbits).
+theorem RrAlu::sq_flags_raw(self op: RrAlu, u: SqEflags, c: Bool, a, b: BitVec(64)):
+    FlagsMatch(op.flags(a, b), sq_binop64(u, c, op.sq(), a, b, sq_raw_binop(c, op.sq(), a, b)).snd)
+{
+    match op {
+        RrAdd => Flags::fields_eq(DefinedFlags::all(), sym(sq_flag_cf_add(a, b)), sym(sq_flag_pf(a.add(b))),
+            sym(sq_flag_af_add(a, b)), sym(sq_flag_zf(a.add(b))), sym(sq_flag_sf(a.add(b))), sym(sq_flag_of_add(a, b))),
+        RrSub => Flags::fields_eq(DefinedFlags::all(), refl, sym(sq_flag_pf(a.sub(b))),
+            sym(sq_flag_af_sub(a, b)), sym(sq_flag_zf(a.sub(b))), sym(sq_flag_sf(a.sub(b))), sym(sq_flag_of_sub(a, b))),
+        RrAnd => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf(a.band(b))), refl,
+            sym(sq_flag_zf(a.band(b))), sym(sq_flag_sf(a.band(b))), refl),
+        RrOr => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf(a.bor(b))), refl,
+            sym(sq_flag_zf(a.bor(b))), sym(sq_flag_sf(a.bor(b))), refl),
+        RrXor => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf(a.bxor(b))), refl,
+            sym(sq_flag_zf(a.bxor(b))), sym(sq_flag_sf(a.bxor(b))), refl),
+        RrCmp => Flags::fields_eq(DefinedFlags::all(), refl, sym(sq_flag_pf(a.sub(b))),
+            sym(sq_flag_af_sub(a, b)), sym(sq_flag_zf(a.sub(b))), sym(sq_flag_sf(a.sub(b))), sym(sq_flag_of_sub(a, b))),
+        RrTest => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf(a.band(b))), refl,
+            sym(sq_flag_zf(a.band(b))), sym(sq_flag_sf(a.band(b))), refl),
+    }
+}
+
+theorem RrAlu::sq_flags(self op: RrAlu, u: SqEflags, c: Bool, a, b: BitVec(64)):
+    FlagsMatch(op.flags(a, b), sq_binop_result(u, c, SqS64, op.sq(), a, b).snd)
+{
+    rewrite(sq_binop_unmask(u, c, op.sq(), a, b), op.sq_flags_raw(u, c, a, b))
+}
+
+theorem RrAlu::sq_executes<G, M, P, X>(self op: RrAlu, ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    d, src: Gpr, len: Nat, s: SqX86Machine<G, M, P, X>):
+    sq_execute_with(ops, cpu, u, SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), len, s)
+        = SqNext(sq_register_next(ops, op.writes(), d, len, s,
+            sq_binop_result(u, s.flags.cf, SqS64, op.sq(),
+                ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS64)), ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS64)))))
+{
+    match op { _ => refl }
+}
+
+// A register read through the generated 64-bit operand mask.
+theorem sq_read64<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s), r: Gpr):
+    ops.get_reg(s.regs)(r.sq()).band(sq_size_mask(SqS64)) = read_gpr(r, h.gprs)
+{
+    trans(BitVec::band_all_ones_r(64, ops.get_reg(s.regs)(r.sq())), agree.regs(r))
+}
+
+// One ALU operation on two registers, from bytes both decoders read as it.
+theorem RrAlu::simulated<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
+    decodes: DecodedAt(InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded_rr(op.instruction(d, src))),
+    sq_decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail))
+        = SqDecodedC(SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3)):
+    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
+        decoded_rr(op.instruction(d, src)), h, s)
+{
+    let a = read_gpr(d, h.gprs);
+    let b = read_gpr(src, h.gprs);
+    let gb = ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS64));
+    let c = s.flags.cf;
+    let executes = trans(op.sq_executes(ops, cpu, u, d, src, 3, s),
+        trans(cong_fn(λ (x: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, 3, s,
+                sq_binop_result(u, c, SqS64, op.sq(), x, gb))), sq_read64(ops, access, h, s, agree, d)),
+            cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, 3, s,
+                sq_binop_result(u, c, SqS64, op.sq(), a, y))), sq_read64(ops, access, h, s, agree, src))));
+    register_step_simulated(ops, laws, access, cpu, u, h, s, agree, first, more, extra, fits,
+        decoded_rr(op.instruction(d, src)), fetched, decodes,
+        op.reads(d, src, h.flags.defined), op.safe(d, src, h.gprs),
+        op.writes(), d, op.result(a, b), op.flags(a, b), op.executes(d, src, h.gprs, h.flags),
+        SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), sq_decodes,
+        sq_binop_result(u, c, SqS64, op.sq(), a, b), executes,
+        op.sq_value(u, c, a, b), op.sq_flags(u, c, a, b))
+}
+
+// MOV between registers: the source written to the destination, flags kept.
+theorem mov_rr_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
+    decodes: DecodedAt(InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded_rr(MovRR(d, src))),
+    sq_decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail))
+        = SqDecodedC(SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3)):
+    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
+        decoded_rr(MovRR(d, src)), h, s)
+{
+    let b = read_gpr(src, h.gprs);
+    let executes: (sq_execute_with(ops, cpu, u, SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3, s)
+            = SqNext(sq_register_next(ops, True, d, 3, s, Pair(b, s.flags)))) =
+        cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, 3, s, Pair(y, s.flags))),
+            sq_read64(ops, access, h, s, agree, src));
+    register_step_simulated(ops, laws, access, cpu, u, h, s, agree, first, more, extra, fits,
+        decoded_rr(MovRR(d, src)), fetched, decodes, refl, refl,
+        True, d, b, h.flags, refl,
+        SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), sq_decodes,
+        Pair(b, s.flags), executes, refl, agree.flags)
+}
+
+// ---------------------------------------------------------------------------
+// The twelve register-register forms Heather encodes (`RrOpcode`).
+
+// What the generated decoder reads each form as.
+fn RrOpcode::sq(self form: RrOpcode, rm, reg: Gpr) → SqX86Instr {
+    match form {
+        AddRmReg => SqBinopC(SqADD, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        AddRegRm => SqBinopC(SqADD, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())),
+        SubRmReg => SqBinopC(SqSUB, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        SubRegRm => SqBinopC(SqSUB, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())),
+        AndRmReg => SqBinopC(SqAND, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        OrRmReg => SqBinopC(SqOR, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        XorRmReg => SqBinopC(SqXOR, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        CmpRmReg => SqBinopC(SqCMP, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        CmpRegRm => SqBinopC(SqCMP, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())),
+        TestRmReg => SqBinopC(SqTEST, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        MovRmReg => SqMov(SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())),
+        MovRegRm => SqMov(SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())),
+    }
+}
+
+// Each form decodes, at every pair of registers and whatever follows it, to
+// the same instruction in both decoders. One theorem per form keeps each
+// 256-case check separate.
+theorem sq_decodes_add_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(1, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqADD, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_add_reg_rm(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(3, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqADD, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_sub_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(41, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqSUB, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_sub_reg_rm(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(43, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqSUB, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_and_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(33, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqAND, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_or_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(9, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqOR, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_xor_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(49, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqXOR, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_cmp_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(57, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqCMP, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_cmp_reg_rm(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(59, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqCMP, SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_test_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(133, rm, reg).append(tail)) = SqDecodedC(SqBinopC(SqTEST, SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_mov_rm_reg(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(137, rm, reg).append(tail)) = SqDecodedC(SqMov(SqS64, SqRmReg(rm.sq()), SqRmReg(reg.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem sq_decodes_mov_reg_rm(rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(139, rm, reg).append(tail)) = SqDecodedC(SqMov(SqS64, SqRmReg(reg.sq()), SqRmReg(rm.sq())), 3)
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem RrOpcode::sq_decodes(self form: RrOpcode, rm, reg: Gpr, tail: List<BitVec(8)>):
+    sq_decode(rr_bytes(rr_opcode_nat(form), rm, reg).append(tail)) = SqDecodedC(form.sq(rm, reg), 3)
+{
+    match form {
+        AddRmReg => sq_decodes_add_rm_reg(rm, reg, tail),
+        AddRegRm => sq_decodes_add_reg_rm(rm, reg, tail),
+        SubRmReg => sq_decodes_sub_rm_reg(rm, reg, tail),
+        SubRegRm => sq_decodes_sub_reg_rm(rm, reg, tail),
+        AndRmReg => sq_decodes_and_rm_reg(rm, reg, tail),
+        OrRmReg => sq_decodes_or_rm_reg(rm, reg, tail),
+        XorRmReg => sq_decodes_xor_rm_reg(rm, reg, tail),
+        CmpRmReg => sq_decodes_cmp_rm_reg(rm, reg, tail),
+        CmpRegRm => sq_decodes_cmp_reg_rm(rm, reg, tail),
+        TestRmReg => sq_decodes_test_rm_reg(rm, reg, tail),
+        MovRmReg => sq_decodes_mov_rm_reg(rm, reg, tail),
+        MovRegRm => sq_decodes_mov_reg_rm(rm, reg, tail),
+    }
+}
+
+theorem RrOpcode::decoded_at(self form: RrOpcode, rm, reg: Gpr, start: BitVec(64)):
+    DecodedAt(InstructionBytes(start := start, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)),
+        decoded_rr(rr_opcode_instruction(form, rm, reg)))
+{
+    match form {
+        AddRmReg => And(Inl(And(refl, And(refl, refl))), refl),
+        AddRegRm => And(Inr(And(refl, And(refl, refl))), refl),
+        SubRmReg => And(Inl(And(refl, And(refl, refl))), refl),
+        SubRegRm => And(Inr(And(refl, And(refl, refl))), refl),
+        AndRmReg => And(And(refl, And(refl, refl)), refl),
+        OrRmReg => And(And(refl, And(refl, refl)), refl),
+        XorRmReg => And(And(refl, And(refl, refl)), refl),
+        CmpRmReg => And(Inl(And(refl, And(refl, refl))), refl),
+        CmpRegRm => And(Inr(And(refl, And(refl, refl))), refl),
+        TestRmReg => And(And(refl, And(refl, refl)), refl),
+        MovRmReg => And(Inl(And(refl, And(refl, refl))), refl),
+        MovRegRm => And(Inr(And(refl, And(refl, refl))), refl),
+    }
+}
+
+// The step simulation for every register-register form Heather encodes: from
+// agreeing states, where Heather can fetch the form's three bytes, Heather's
+// `ExecuteFetched` and the generated `sq_step_with` both take the step, to
+// states that agree again. Generic in the generated model's storage (given
+// its register laws), the CPU features, and the undefined-flag choice `u`.
+theorem rr_simulated<Mh, G, M, P, X>(form: RrOpcode, rm, reg: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
+    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u,
+        InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)),
+        decoded_rr(rr_opcode_instruction(form, rm, reg)), h, s)
+{
+    let first = rex_w_rr(rm, reg);
+    match form {
+        AddRmReg => RrAlu::simulated(RrAdd, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(1), modrm_rr(rm, reg)], 12, refl, fetched,
+            AddRmReg.decoded_at(rm, reg, h.rip), λ tail => AddRmReg.sq_decodes(rm, reg, tail)),
+        AddRegRm => RrAlu::simulated(RrAdd, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(3), modrm_rr(rm, reg)], 12, refl, fetched,
+            AddRegRm.decoded_at(rm, reg, h.rip), λ tail => AddRegRm.sq_decodes(rm, reg, tail)),
+        SubRmReg => RrAlu::simulated(RrSub, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x29), modrm_rr(rm, reg)], 12, refl, fetched,
+            SubRmReg.decoded_at(rm, reg, h.rip), λ tail => SubRmReg.sq_decodes(rm, reg, tail)),
+        SubRegRm => RrAlu::simulated(RrSub, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x2b), modrm_rr(rm, reg)], 12, refl, fetched,
+            SubRegRm.decoded_at(rm, reg, h.rip), λ tail => SubRegRm.sq_decodes(rm, reg, tail)),
+        AndRmReg => RrAlu::simulated(RrAnd, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x21), modrm_rr(rm, reg)], 12, refl, fetched,
+            AndRmReg.decoded_at(rm, reg, h.rip), λ tail => AndRmReg.sq_decodes(rm, reg, tail)),
+        OrRmReg => RrAlu::simulated(RrOr, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x9), modrm_rr(rm, reg)], 12, refl, fetched,
+            OrRmReg.decoded_at(rm, reg, h.rip), λ tail => OrRmReg.sq_decodes(rm, reg, tail)),
+        XorRmReg => RrAlu::simulated(RrXor, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x31), modrm_rr(rm, reg)], 12, refl, fetched,
+            XorRmReg.decoded_at(rm, reg, h.rip), λ tail => XorRmReg.sq_decodes(rm, reg, tail)),
+        CmpRmReg => RrAlu::simulated(RrCmp, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x39), modrm_rr(rm, reg)], 12, refl, fetched,
+            CmpRmReg.decoded_at(rm, reg, h.rip), λ tail => CmpRmReg.sq_decodes(rm, reg, tail)),
+        CmpRegRm => RrAlu::simulated(RrCmp, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x3b), modrm_rr(rm, reg)], 12, refl, fetched,
+            CmpRegRm.decoded_at(rm, reg, h.rip), λ tail => CmpRegRm.sq_decodes(rm, reg, tail)),
+        TestRmReg => RrAlu::simulated(RrTest, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x85), modrm_rr(rm, reg)], 12, refl, fetched,
+            TestRmReg.decoded_at(rm, reg, h.rip), λ tail => TestRmReg.sq_decodes(rm, reg, tail)),
+        MovRmReg => mov_rr_simulated(rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x89), modrm_rr(rm, reg)], 12, refl, fetched,
+            MovRmReg.decoded_at(rm, reg, h.rip), λ tail => MovRmReg.sq_decodes(rm, reg, tail)),
+        MovRegRm => mov_rr_simulated(reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+            [BitVec::ofNat(0x8b), modrm_rr(rm, reg)], 12, refl, fetched,
+            MovRegRm.decoded_at(rm, reg, h.rip), λ tail => MovRegRm.sq_decodes(rm, reg, tail)),
+    }
+}
+
+// The issue's statement: ADD r/m64, r64 (01 /r).
+theorem add_rr_simulated<Mh, G, M, P, X>(rm, reg: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(1, rm, reg)))):
+    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := rr_bytes(1, rm, reg)),
+        decoded_rr(AddRR(rm, reg)), h, s)
+{
+    rr_simulated(AddRmReg, rm, reg, ops, laws, access, cpu, u, h, s, agree, fetched)
+}
+
+// The same on the generated model's own step (`sq_step_`, its functional
+// storage), from the generated state `sq_of_heather` builds: no hypothesis
+// left about the generated side.
+theorem rr_simulated_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>,
+    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(),
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
+    SimulatedStep<Mh, BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>(
+        sq_functional_storage, access, cpu, u,
+        InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)),
+        decoded_rr(rr_opcode_instruction(form, rm, reg)), h, sq_of_heather(access, h, rest))
+{
+    rr_simulated(form, rm, reg, sq_functional_storage, sq_functional_register_laws(), access, cpu, u, h,
+        sq_of_heather(access, h, rest), sq_of_heather_agrees(access, h, rest), fetched)
+}
+
+theorem rr_step_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>,
+    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(),
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
+    sq_step_(cpu, u, sq_of_heather(access, h, rest))
+        = SqNext(rr_simulated_functional(form, rm, reg, access, cpu, u, h, rest, fetched).next)
+{
+    rr_simulated_functional(form, rm, reg, access, cpu, u, h, rest, fetched).generated
+}

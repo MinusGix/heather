@@ -52,6 +52,15 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   point: a starting MXCSR, the MXCSR afterwards, reciprocal tables), `avx_fp`
   (AVX, FMA and F16C floating point: one step) and `avx` (AVX integer and
   gathers: the upper YMM halves and the FS and GS bases).
+- `heather/x86_sim.hthr`, `x86_sim_flags.hthr` and `x86_sim_rr.hthr` prove
+  Heather's own x86-64 steps against the generated one: a state agreement
+  `SqAgree`, a generated step composed from a fetch Heather can make and a
+  decode both models agree on (`sq_step_decoded`), any instruction that
+  writes at most one register (`register_step_simulated`), and every
+  register-register form Heather encodes (`rr_simulated`)
+  (`issues/x86-execute-rule-against-generated-step.md`). They live here
+  because nothing in `lib/` imports the generated models; `run check x86`
+  checks them.
 
 ## Running it
 

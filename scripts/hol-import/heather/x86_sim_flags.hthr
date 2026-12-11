@@ -1,0 +1,201 @@
+// The flag identities behind the x86-64 simulation (x86_sim.hthr): each flag
+// the generated model computes for a 64-bit ADD, SUB/CMP and the logic
+// operations is the one Heather's `add_flags`, `sub_flags` and `logic_flags`
+// compute (issues/x86-execute-rule-against-generated-step.md). `bv_decide`
+// does not reach them (it cannot read the ripple's `carry_majority` match,
+// and runs out of memory on the 64-bit zero test), so they go through the
+// ripple structure: the carry into a column (`ripple_into`) is both what the
+// sum's bits XOR back to and what the low nibble's carry is.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import tactics;
+import hol_prelude;
+import x86isa;
+import x86_64;
+
+// ---------------------------------------------------------------------------
+// The carry (or borrow) a ripple passes into column `i`, for any column
+// function `step` (`carry_majority` for addition, `borrow_next` for
+// subtraction); past the width it is the last one passed on.
+
+fn BitVec::ripple_into({n: Nat}, step: Bool → Bool → Bool → Bool, self a, b: BitVec(n), c: Bool, i: Nat) → Bool {
+    (match i as λ _ => (m: Nat) → BitVec(m) → BitVec(m) → Bool → Bool {
+        Zero => λ m a b c => c,
+        Succ(_, ih) => λ m => match m as λ k => BitVec(k) → BitVec(k) → Bool → Bool {
+            Zero => λ a b c => c,
+            Succ(k) => λ a b c => ih(k, a.tail_bits(), b.tail_bits(), step(a.head_bit(), b.head_bit(), c)),
+        },
+    })(n, a, b, c)
+}
+
+theorem Bool::xor_sum_cancel(a, b, c: Bool): a.xor(b.xor(BitVec::sum_bit(a, b, c))) = c {
+    match a {
+        False => match b { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+        True => match b { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+    }
+}
+
+// Bit `i` of `a ^ b ^ (a + b + c)` is the carry into column `i`.
+theorem BitVec::xor_add_bits_bit(n: Nat): (a, b: BitVec(n)) → (c: Bool) → (i: Nat) → i < n →
+    a.bxor(b.bxor(a.add_bits(b, c))).bit_at(i) = a.ripple_into(BitVec::carry_majority, b, c, i)
+{
+    match n {
+        Zero => λ _ _ _ i below => { let no: False = omega; false_elim(no) },
+        Succ(m, ih) => λ a b c i below => match i {
+            Zero => Bool::xor_sum_cancel(a.head_bit(), b.head_bit(), c),
+            Succ(j) => {
+                let next = BitVec::carry_majority(a.head_bit(), b.head_bit(), c);
+                trans(cong_fn(λ (t: BitVec(m)) => a.tail_bits().bxor(b.tail_bits().bxor(t)).bit_at(j),
+                        BitVec::add_bits_next_eq(a.tail_bits(), b.tail_bits(), next, λ x y k => x.add_bits(y, k))),
+                    ih(a.tail_bits(), b.tail_bits(), next, j, omega))
+            },
+        },
+    }
+}
+
+// Bit `i` of `a ^ b ^ (a - b - c)` is the borrow into column `i`.
+theorem BitVec::xor_sub_bits_bit(n: Nat): (a, b: BitVec(n)) → (c: Bool) → (i: Nat) → i < n →
+    a.bxor(b.bxor(a.sub_bits(b, c))).bit_at(i) = a.ripple_into(BitVec::borrow_next, b, c, i)
+{
+    match n {
+        Zero => λ _ _ _ i below => { let no: False = omega; false_elim(no) },
+        Succ(m, ih) => λ a b c i below => match i {
+            Zero => Bool::xor_sum_cancel(a.head_bit(), b.head_bit(), c),
+            Succ(j) => {
+                let next = BitVec::borrow_next(a.head_bit(), b.head_bit(), c);
+                trans(cong_fn(λ (t: BitVec(m)) => a.tail_bits().bxor(b.tail_bits().bxor(t)).bit_at(j),
+                        BitVec::sub_bits_next_eq(a.tail_bits(), b.tail_bits(), next, λ x y k => x.sub_bits(y, k))),
+                    ih(a.tail_bits(), b.tail_bits(), next, j, omega))
+            },
+        },
+    }
+}
+
+theorem BitVec::carry_bits_next_eq({n: Nat}, a, b: BitVec(n), carry: Bool, rest: BitVec(n) → BitVec(n) → Bool → Bool):
+    BitVec::carry_bits_next(a, b, carry, rest) = rest(a, b, carry) {
+    match carry { False => refl, True => refl }
+}
+
+// The carry out of the low `k` bits is the carry into column `k`.
+theorem BitVec::carry_bits_take_low(k: Nat): (m: Nat) → (a, b: BitVec(m + k)) → (c: Bool) →
+    a.take_low(k, m).carry_bits(b.take_low(k, m), c) = a.ripple_into(BitVec::carry_majority, b, c, k)
+{
+    match k {
+        Zero => λ m a b c => refl,
+        Succ(j, ih) => λ m a b c => {
+            let next = BitVec::carry_majority(a.head_bit(), b.head_bit(), c);
+            trans(BitVec::carry_bits_next_eq(a.tail_bits().take_low(j, m), b.tail_bits().take_low(j, m), next,
+                    λ x y k => x.carry_bits(y, k)),
+                ih(m, a.tail_bits(), b.tail_bits(), next))
+        },
+    }
+}
+
+// The borrow out of the low `k` bits is the borrow into column `k`.
+theorem BitVec::borrow_bits_take_low(k: Nat): (m: Nat) → (a, b: BitVec(m + k)) → (c: Bool) →
+    a.take_low(k, m).borrow_bits(b.take_low(k, m), c) = a.ripple_into(BitVec::borrow_next, b, c, k)
+{
+    match k {
+        Zero => λ m a b c => refl,
+        Succ(j, ih) => λ m a b c => {
+            let next = BitVec::borrow_next(a.head_bit(), b.head_bit(), c);
+            trans(BitVec::borrow_bits_next_eq(a.tail_bits().take_low(j, m), b.tail_bits().take_low(j, m), next,
+                    λ x y k => x.borrow_bits(y, k)),
+                ih(m, a.tail_bits(), b.tail_bits(), next))
+        },
+    }
+}
+
+theorem BitVec::bool_eq_false(a: Bool): BitVec::bool_eq(a, False) = a.not() { match a { False => refl, True => refl } }
+
+// Equality with zero is Heather's zero test.
+theorem BitVec::eq_zero_is_zero_bits(n: Nat): (x: BitVec(n)) → x.eq_bit(BitVec::zero()) = is_zero_bits(n, x) {
+    match n {
+        Zero => λ x => refl,
+        Succ(_, ih) => λ x =>
+            trans(cong_fn(λ (h: Bool) => h && x.tail_bits().eq_bit(BitVec::zero()), BitVec::bool_eq_false(x.head_bit())),
+                cong_fn(λ (t: Bool) => x.head_bit().not() && t, ih(x.tail_bits()))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The generated model's flag computations against Heather's.
+
+theorem sq_flag_af_add(a, b: BitVec(64)):
+    a.bxor(b.bxor(a.add(b))).bit_at(4) = a.take_low(4, 60).carry_add_bit(b.take_low(4, 60)) {
+    trans(BitVec::xor_add_bits_bit(64, a, b, False, 4, omega), sym(BitVec::carry_bits_take_low(4, 60, a, b, False)))
+}
+
+theorem sq_flag_af_sub(a, b: BitVec(64)):
+    a.bxor(b.bxor(a.sub(b))).bit_at(4) = a.take_low(4, 60).borrow_sub_bit(b.take_low(4, 60)) {
+    trans(BitVec::xor_sub_bits_bit(64, a, b, False, 4, omega), sym(BitVec::borrow_bits_take_low(4, 60, a, b, False)))
+}
+
+theorem sq_flag_zf(r: BitVec(64)): r.eq_bit((0: BitVec(64))) = is_zero_bits(64, r) {
+    BitVec::eq_zero_is_zero_bits(64, r)
+}
+
+theorem sq_flag_sf(r: BitVec(64)): sq_sign_bit(SqS64, r) = r.sign_bit() { sym(BitVec::sign_bit_at(64, r)) }
+
+// The sum wraps below `a` exactly when the addition carries.
+theorem sq_flag_cf_add(a, b: BitVec(64)): a.add(b).unsigned_lt_bit(a) = a.carry_add_bit(b) {
+    let la = BitVec::toNat_lt_pow(64, a);
+    let lb = BitVec::toNat_lt_pow(64, b);
+    match c: a.carry_add_bit(b) {
+        True => {
+            let over: Nat::pow(2, 64) <= a.toNat() + b.toNat() = BitVec::carry_add_of_bit_true(64, a, b, c);
+            // `omega` reads `Nat::pow(2, 64)` as a number in a bound but not as a divisor.
+            let p64: (Nat::pow(2, 64) = 18446744073709551616) = refl;
+            let sum: (a.add(b).toNat() = (a.toNat() + b.toNat()).mod(18446744073709551616)) =
+                trans(BitVec::toNat_add_mod(64, a, b), cong_fn(λ (m: Nat) => (a.toNat() + b.toNat()).mod(m), p64));
+            let below: a.add(b).toNat() < a.toNat() = omega;
+            a.add(b).unsigned_lt_bit_true(a, below)
+        },
+        False => {
+            let fits: a.toNat() + b.toNat() < Nat::pow(2, 64) =
+                if h: Nat::pow(2, 64) <= a.toNat() + b.toNat() {
+                    absurd(trans(sym(c), BitVec::carry_add_bit_of_carry(64, a, b, h)))
+                } else { omega };
+            let sum = BitVec::toNat_add_of_lt(64, a, b, fits);
+            let above: a.toNat() <= a.add(b).toNat() = omega;
+            a.add(b).unsigned_lt_bit_false(a, above)
+        },
+    }
+}
+
+theorem Bool::overflow_shape(x, y, z: Bool):
+    (x.same(y) && !z.same(x)) = (BitVec::bool_eq(x, y) && !BitVec::bool_eq(z, x)) {
+    match x { _ => match y { _ => match z { _ => refl } } }
+}
+
+theorem Bool::overflow_sub_shape(x, y, z: Bool):
+    (!x.same(y) && !z.same(x)) = (!BitVec::bool_eq(x, y) && !BitVec::bool_eq(z, x)) {
+    match x { _ => match y { _ => match z { _ => refl } } }
+}
+
+theorem sq_flag_of_add(a, b: BitVec(64)):
+    (sq_sign_bit(SqS64, a).same(sq_sign_bit(SqS64, b)) && !sq_sign_bit(SqS64, a.add(b)).same(sq_sign_bit(SqS64, a)))
+        = a.signed_overflow_add(b) {
+    Bool::overflow_shape(a.bit_at(63), b.bit_at(63), a.add(b).bit_at(63))
+}
+
+theorem sq_flag_of_sub(a, b: BitVec(64)):
+    (!sq_sign_bit(SqS64, a).same(sq_sign_bit(SqS64, b)) && !sq_sign_bit(SqS64, a.sub(b)).same(sq_sign_bit(SqS64, a)))
+        = a.signed_overflow_sub(b) {
+    Bool::overflow_sub_shape(a.bit_at(63), b.bit_at(63), a.sub(b).bit_at(63))
+}
+
+theorem Bool::parity8(b0, b1, b2, b3, b4, b5, b6, b7: Bool):
+    h_even((if b7 { 1 } else { 0 }) + ((if b6 { 1 } else { 0 }) + ((if b5 { 1 } else { 0 }) + ((if b4 { 1 } else { 0 })
+        + ((if b3 { 1 } else { 0 }) + ((if b2 { 1 } else { 0 }) + ((if b1 { 1 } else { 0 }) + ((if b0 { 1 } else { 0 }) + 0))))))))
+    = b0.xor(b1.xor(b2.xor(b3.xor(b4.xor(b5.xor(b6.xor(b7.xor(False)))))))).not() {
+    match b0 { _ => match b1 { _ => match b2 { _ => match b3 { _ =>
+        match b4 { _ => match b5 { _ => match b6 { _ => match b7 { _ => refl } } } } } } } }
+}
+
+theorem sq_flag_pf(r: BitVec(64)): sq_even_parity(r) = xor_bits(8, r.take_low(8, 56)).not() {
+    Bool::parity8(r.bit_at(0), r.bit_at(1), r.bit_at(2), r.bit_at(3), r.bit_at(4), r.bit_at(5), r.bit_at(6), r.bit_at(7))
+}

@@ -12,7 +12,8 @@
 #   run translate [--check] [x86] [arm64]    Python. Turns the checked-in
 #       dumps into vendor/sequent-isa/*.hthr. --check writes nothing and fails
 #       if the checked-in modules are not what the dumps translate to.
-#   run check [x86] [arm64]             Heather. Kernel-checks the modules.
+#   run check [x86] [arm64]             Heather. Kernel-checks the modules,
+#       and for x86 the simulation proofs against it (heather/x86_sim*.hthr).
 #   run replay <workdir>                Heather and git. Fetches x86-hol at the
 #       commit the dump names and evaluates its hardware observations on the
 #       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
@@ -108,6 +109,9 @@ case $tier in
   check)
     for t in $(targets "$@"); do
       (cd "$repo" && "$HEATHER" check "$V/$(module "$t").hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
+      if [ "$t" = x86 ]; then
+        (cd "$repo" && "$HEATHER" check "$here/heather/x86_sim_rr.hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
+      fi
     done
     ;;
   replay)

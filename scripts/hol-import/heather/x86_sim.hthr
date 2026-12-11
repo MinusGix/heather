@@ -1,0 +1,343 @@
+// Heather's x86-64 steps simulated by the generated model
+// (vendor/sequent-isa/x86isa.hthr): the agreement relation between the two
+// states, the fetch, and the composition of a generated step from a fetch
+// Heather can make and a decode both models agree on
+// (issues/x86-execute-rule-against-generated-step.md). Instruction families
+// are in x86_sim_rr.hthr. Not in `lib/`: nothing there imports the
+// generated models (vendor/sequent-isa/README.md).
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_fetch;
+import relation;
+import x86_sim_flags;
+
+// ---------------------------------------------------------------------------
+// Registers: Heather's `Gpr` is the generated model's 4-bit register number.
+
+fn Gpr::sq(self r: Gpr) → BitVec(4) { BitVec::ofNat(r.index()) }
+
+theorem Gpr::sq_eq_bit(self a: Gpr, b: Gpr): a.sq().eq_bit(b.sq()) = a.same(b) {
+    match a { _ => match b { _ => refl } }
+}
+
+// What the simulation needs of a register store: a write is read back at its
+// register and changes no other. Everything else is generic in the store.
+record SqRegisterLaws<G, M, P, X>(ops: SqX86Storage<G, M, P, X>) {
+    get_put_same: (g: G) → (r: BitVec(4)) → (v: BitVec(64)) → ops.get_reg(ops.put_reg(r)(v)(g))(r) = v,
+    get_put_other: (g: G) → (r, q: BitVec(4)) → (v: BitVec(64)) →
+        q.eq_bit(r) = False → ops.get_reg(ops.put_reg(r)(v)(g))(q) = ops.get_reg(g)(q),
+}
+
+theorem sq_functional_register_laws(): SqRegisterLaws<BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>(sq_functional_storage) {
+    SqRegisterLaws(
+        get_put_same := λ g r v => j(sym(BitVec::eq_bit_self(4, r)),
+            λ x _ => (if x { v } else { g(r) }: BitVec(64)) = v, refl),
+        get_put_other := λ g r q v differ => j(sym(differ),
+            λ x _ => (if x { v } else { g(q) }: BitVec(64)) = g(q), refl))
+}
+
+// A register read after a generated write, in Heather's terms.
+theorem sq_read_after_write<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops),
+    g: G, d, r: Gpr, v: BitVec(64)):
+    ops.get_reg(ops.put_reg(d.sq())(v)(g))(r.sq()) = d.written(r, v, ops.get_reg(g)(r.sq()))
+{
+    match c: d.same(r) {
+        True => {
+            let e: (d = r) = d.same_sound(r, c);
+            j(e, λ x _ => ops.get_reg(ops.put_reg(d.sq())(v)(g))(x.sq()) = v, laws.get_put_same(g, d.sq(), v))
+        },
+        False => laws.get_put_other(g, d.sq(), r.sq(), v,
+            trans(r.sq_eq_bit(d), trans(r.same_comm(d), c))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fetch: bytes Heather can fetch, the generated model fetches too.
+
+fn sq_code_agrees<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    memory: Mh, s: SqX86Machine<G, M, P, X>) → Type
+{
+    ((a: BitVec(64)) → (b: BitVec(8)) → access.read_byte(memory, a) = Some(b) → ops.get_byte(s.mem)(a) = b)
+    ∧ ((a: BitVec(64)) → access.executable(memory, a) = True →
+        sq_allowed(SqExecute, ops.get_perm(s.perms)(a)) = True)
+}
+
+theorem next_rip_one(a: BitVec(64)): next_rip(a, 1) = a.add((1: BitVec(64))) {
+    sym(BitVec::add_nat_iterate(64, a, 1))
+}
+
+theorem sq_fetchable_succ<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, fuel: Nat,
+    s: SqX86Machine<G, M, P, X>, a: BitVec(64),
+    ok: sq_allowed(SqExecute, ops.get_perm(s.perms)(a)) = True):
+    sq_fetchable<G, M, P, X, G, M, X>(ops, Succ(fuel), s, a)
+        = Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, fuel, s, a.add((1: BitVec(64)))))
+{
+    j(sym(ok), λ x _ => (if x { Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, fuel, s, a.add((1: BitVec(64))))) }
+        else { (0: Nat) }: Nat) = Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, fuel, s, a.add((1: BitVec(64))))), refl)
+}
+
+// The bytes Heather reads from `a` are a prefix of what the generated model
+// fetches there, given at least as much fuel as there are bytes.
+theorem sq_fetch_prefix<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    memory: Mh, s: SqX86Machine<G, M, P, X>, agree: sq_code_agrees(ops, access, memory, s),
+    bytes: List<BitVec(8)>): (a: BitVec(64)) → (extra: Nat) → ReadableBytes(access, memory, bytes, a) →
+    ∃ rest: List<BitVec(8)>,
+        sq_read_bytes<G, M, P, X, G, P, X>(ops, sq_fetchable<G, M, P, X, G, M, X>(ops, extra + bytes.len(), s, a), s, a)
+            = bytes.append(rest)
+{
+    match bytes {
+        Nil => λ a extra _ => Exists(
+            sq_read_bytes<G, M, P, X, G, P, X>(ops, sq_fetchable<G, M, P, X, G, M, X>(ops, extra, s, a), s, a), refl),
+        Cons(b, bs) => λ a extra reads => {
+            let next = a.add((1: BitVec(64)));
+            let tail_reads: ReadableBytes(access, memory, bs, next) =
+                j(next_rip_one(a), λ x _ => ReadableBytes(access, memory, bs, x),
+                    readable_tail(access, memory, a, b, bs, reads));
+            let rest = sq_fetch_prefix(ops, access, memory, s, agree, bs, next, extra, tail_reads);
+            let fuel_step = sq_fetchable_succ(ops, extra + bs.len(), s, a, agree.right(a, reads.left));
+            Exists(rest.witness,
+                trans(cong_fn(λ (n: Nat) => sq_read_bytes<G, M, P, X, G, P, X>(ops, n, s, a), fuel_step),
+                    trans(cong_fn(λ (x: BitVec(8)) => Cons(x,
+                            sq_read_bytes<G, M, P, X, G, P, X>(ops,
+                                sq_fetchable<G, M, P, X, G, M, X>(ops, extra + bs.len(), s, next), s, next)),
+                            agree.left(a, b, reads.right.left)),
+                        cong_fn(λ (t: List<BitVec(8)>) => Cons(b, t), rest.proof))))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One generated step, split where the fetch count is chosen.
+
+fn sq_dispatch<A, B, C, D>(ops: SqX86Storage<A, B, C, D>, cpu: SqX86Cpu, u: SqEflags,
+    s: SqX86Machine<A, B, C, D>, n: Nat, decoded: SqDecoded<SqX86Instr>) → SqX86Result<SqX86Machine<A, B, C, D>>
+{
+    (match decoded { SqDecodedC(i, len) => sq_execute_with<A, B, C, D>(ops, cpu, u, i, len, s),
+        SqTruncated => (if h_lt(n, (15: Nat)) { SqFault((SqFetch: SqFaultKind)) } else { SqFault((SqUnsupported: SqFaultKind)) }: SqX86Result<SqX86Machine<A, B, C, D>>),
+        SqRejected => SqFault((SqUnsupported: SqFaultKind)) }: SqX86Result<SqX86Machine<A, B, C, D>>)
+}
+
+fn sq_after_fetch<A, B, C, D>(ops: SqX86Storage<A, B, C, D>, cpu: SqX86Cpu, u: SqEflags,
+    s: SqX86Machine<A, B, C, D>, n: Nat) → SqX86Result<SqX86Machine<A, B, C, D>>
+{
+    (if (n).same((0: Nat)) { SqFault((SqFetch: SqFaultKind)) } else {
+        sq_dispatch(ops, cpu, u, s, n, sq_decode(sq_read_bytes<A, B, C, D, A, C, D>(ops, n, s, (s).rip))) }
+        : SqX86Result<SqX86Machine<A, B, C, D>>)
+}
+
+theorem sq_step_after_fetch<A, B, C, D>(ops: SqX86Storage<A, B, C, D>, cpu: SqX86Cpu, u: SqEflags,
+    s: SqX86Machine<A, B, C, D>):
+    sq_step_with(ops, cpu, u, s) = sq_after_fetch(ops, cpu, u, s, sq_fetchable<A, B, C, D, A, B, D>(ops, (15: Nat), s, (s).rip))
+{ refl }
+
+// The generated step on an instruction whose bytes (at most fifteen) Heather
+// can fetch at `rip`, and that the generated decoder reads the same way
+// whatever follows it, is the generated execution of that instruction.
+theorem sq_step_decoded<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    memory: Mh, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<G, M, P, X>,
+    agree: sq_code_agrees(ops, access, memory, s),
+    first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
+    reads: ReadableBytes(access, memory, Cons(first, more), s.rip),
+    i: SqX86Instr, len: Nat,
+    decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail)) = SqDecodedC(i, len)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, i, len, s)
+{
+    let fetched = sq_fetch_prefix(ops, access, memory, s, agree, Cons(first, more), s.rip, extra, reads);
+    let n = sq_fetchable<G, M, P, X, G, M, X>(ops, extra + Succ(more.len()), s, s.rip);
+    let next = s.rip.add((1: BitVec(64)));
+    let ok = agree.right(s.rip, reads.left);
+    let count: (n = Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, extra + more.len(), s, next))) =
+        sq_fetchable_succ(ops, extra + more.len(), s, s.rip, ok);
+    trans(sq_step_after_fetch(ops, cpu, u, s),
+    trans(cong_fn(λ (k: Nat) => sq_after_fetch(ops, cpu, u, s, sq_fetchable<G, M, P, X, G, M, X>(ops, k, s, s.rip)), sym(fits)),
+    trans(cong_fn(λ (k: Nat) => sq_after_fetch(ops, cpu, u, s, k), count),
+    trans(cong_fn(λ (k: Nat) => sq_dispatch(ops, cpu, u, s,
+            Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, extra + more.len(), s, next)),
+            sq_decode(sq_read_bytes<G, M, P, X, G, P, X>(ops, k, s, s.rip))), sym(count)),
+    trans(cong_fn(λ (bytes: List<BitVec(8)>) => sq_dispatch(ops, cpu, u, s,
+            Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, extra + more.len(), s, next)), sq_decode(bytes)),
+            fetched.proof),
+        cong_fn(λ (d: SqDecoded<SqX86Instr>) => sq_dispatch(ops, cpu, u, s,
+            Succ(sq_fetchable<G, M, P, X, G, M, X>(ops, extra + more.len(), s, next)), d),
+            decodes(fetched.witness)))))))
+}
+
+// ---------------------------------------------------------------------------
+// Agreement between a Heather state and a generated one.
+
+fn SqEflags::with_defined(self f: SqEflags, defined: DefinedFlags) → Flags {
+    Flags(cf := f.cf, pf := f.pf, af := f.af, zf := f.zf, sf := f.sf, of := f.of_, defined := defined)
+}
+
+// The generated flags hold Heather's value at every flag Heather defines;
+// where Heather leaves a flag undefined, any value is the generated one.
+fn FlagsMatch(heather: Flags, generated: SqEflags) → Type {
+    heather.fill(generated.with_defined(heather.defined)) = generated.with_defined(heather.defined)
+}
+
+record SqAgree<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
+{
+    regs: (r: Gpr) → ops.get_reg(s.regs)(r.sq()) = read_gpr(r, h.gprs),
+    rip: s.rip = h.rip,
+    flags: FlagsMatch(h.flags, s.flags),
+    code: sq_code_agrees(ops, access, h.memory, s),
+}
+
+// One step, simulated: Heather fetches and executes `decoded` from `h` to
+// `after`, the generated model steps `s` to `next`, and they agree again.
+record SimulatedStep<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    cpu: SqX86Cpu, u: SqEflags, span: InstructionBytes, decoded: DecodedInstruction,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
+{
+    after: MachineState<Mh>,
+    next: SqX86Machine<G, M, P, X>,
+    heather: ExecuteFetched(access, span, decoded, h, Returned(after)),
+    generated: sq_step_with(ops, cpu, u, s) = SqNext(next),
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, after, next),
+}
+
+// ---------------------------------------------------------------------------
+// Instructions that write at most one register and set the flags.
+
+fn written_if(w: Bool, d: Gpr, v: BitVec(64), g: Gprs) → Gprs {
+    match w { True => write_gpr(d, v, g), False => g }
+}
+
+fn sq_put_if<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, w: Bool, d: Gpr, v: BitVec(64), g: G) → G {
+    match w { True => ops.put_reg(d.sq())(v)(g), False => g }
+}
+
+// The generated state after such an instruction of length `len`.
+fn sq_register_next<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, w: Bool, d: Gpr, len: Nat,
+    s: SqX86Machine<G, M, P, X>, p: Pair<BitVec(64), SqEflags>) → SqX86Machine<G, M, P, X>
+{
+    s with { regs = sq_put_if(ops, w, d, p.fst, s.regs), flags = p.snd, rip = s.rip.add(BitVec::ofNat(len)) }
+}
+
+theorem sq_regs_after<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops),
+    access: FetchAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s), w: Bool, d: Gpr, v: BitVec(64), r: Gpr):
+    ops.get_reg(sq_put_if(ops, w, d, v, s.regs))(r.sq()) = read_gpr(r, written_if(w, d, v, h.gprs))
+{
+    match w {
+        True => trans(sq_read_after_write(ops, laws, s.regs, d, r, v),
+            trans(cong_fn(λ (x: BitVec(64)) => d.written(r, v, x), agree.regs(r)),
+                sym(read_gpr_write(d, r, v, h.gprs)))),
+        False => agree.regs(r),
+    }
+}
+
+theorem sq_rip_after(a, b: BitVec(64), same: a = b, len: Nat):
+    a.add(BitVec::ofNat(len)) = next_rip(b, len)
+{
+    trans(cong_fn(λ (x: BitVec(64)) => x.add(BitVec::ofNat(len)), same), BitVec::add_nat_iterate(64, b, len))
+}
+
+// The simulation of one register instruction, from its parts: Heather's
+// effect is to write `v` to `d` (if `w`) and set `hflags`; the generated
+// model decodes the same bytes to `i`, whose execution writes `p.fst` and
+// sets `p.snd`; the values agree and the flags match.
+theorem register_step_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
+    decoded: DecodedInstruction,
+    fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
+    decodes: DecodedAt(InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded),
+    reads: decoded.instruction.reads_defined(h.flags.defined) = True,
+    safe: decoded.instruction.faults(h.gprs) = False,
+    w: Bool, d: Gpr, v: BitVec(64), hflags: Flags,
+    effect: execute_register(decoded.instruction, h.gprs, h.flags) = RegisterEffect(written_if(w, d, v, h.gprs), hflags),
+    i: SqX86Instr,
+    sq_decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail)) = SqDecodedC(i, decoded.length),
+    p: Pair<BitVec(64), SqEflags>,
+    sq_executes: sq_execute_with(ops, cpu, u, i, decoded.length, s) = SqNext(sq_register_next(ops, w, d, decoded.length, s, p)),
+    value: p.fst = v, flags: FlagsMatch(hflags, p.snd)):
+    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded, h, s)
+{
+    let other = p.snd.with_defined(hflags.defined);
+    let after = MachineState<Mh>(gprs := written_if(w, d, v, h.gprs), flags := other,
+        rip := next_rip(h.rip, decoded.length), memory := h.memory);
+    let next = sq_register_next(ops, w, d, decoded.length, s, p);
+    let normal = execute_normal(decoded, h);
+    let filled: (fill_undefined(normal, other) = after) =
+        trans(cong_fn(λ (e: RegisterEffect) => MachineState<Mh>(gprs := e.gprs, flags := e.flags.fill(other),
+                rip := next_rip(h.rip, decoded.length), memory := h.memory), effect),
+            cong_fn(λ (f: Flags) => MachineState<Mh>(gprs := written_if(w, d, v, h.gprs), flags := f,
+                rip := next_rip(h.rip, decoded.length), memory := h.memory), flags));
+    let outcome: ExecuteOutcome(decoded.instruction.faults(h.gprs), normal, Returned(after)) =
+        j(sym(safe), λ fault _ => ExecuteOutcome(fault, normal, Returned(after)),
+            Exists(other, cong_fn(λ (state: MachineState<Mh>) => Returned<MachineState<Mh>, Exception>(state), sym(filled))));
+    let readable: ReadableBytes(access, h.memory, Cons(first, more), s.rip) =
+        j(sym(agree.rip), λ x _ => ReadableBytes(access, h.memory, Cons(first, more), x), fetched.reads);
+    let stepped: (sq_step_with(ops, cpu, u, s) = SqNext(next)) =
+        trans(sq_step_decoded(ops, access, h.memory, cpu, u, s, agree.code, first, more, extra, fits, readable,
+            i, decoded.length, sq_decodes), sq_executes);
+    SimulatedStep(
+        after := after, next := next,
+        heather := ⟨fetched, ⟨refl, ⟨decodes, ⟨reads, outcome⟩⟩⟩⟩,
+        generated := stepped,
+        agree := SqAgree(
+            regs := λ r => trans(sq_regs_after(ops, laws, access, h, s, agree, w, d, p.fst, r),
+                cong_fn(λ (x: BitVec(64)) => read_gpr(r, written_if(w, d, x, h.gprs)), value)),
+            rip := sq_rip_after(s.rip, h.rip, agree.rip, decoded.length),
+            flags := other.fill_self(),
+            code := agree.code))
+}
+
+// ---------------------------------------------------------------------------
+// Every Heather state has a generated state that agrees with it: the
+// generated model's own functional storage, holding Heather's registers,
+// rip, flags and fetchable bytes, and taking what Heather's state lacks
+// (vector registers, MXCSR, DF, segment bases) from `rest`.
+
+fn Gpr::of_sq(b: BitVec(4)) → Gpr {
+    if b.eq_bit(Rax.sq()) { Rax } else { if b.eq_bit(Rcx.sq()) { Rcx } else { if b.eq_bit(Rdx.sq()) { Rdx } else {
+    if b.eq_bit(Rbx.sq()) { Rbx } else { if b.eq_bit(Rsp.sq()) { Rsp } else { if b.eq_bit(Rbp.sq()) { Rbp } else {
+    if b.eq_bit(Rsi.sq()) { Rsi } else { if b.eq_bit(Rdi.sq()) { Rdi } else { if b.eq_bit(R8.sq()) { R8 } else {
+    if b.eq_bit(R9.sq()) { R9 } else { if b.eq_bit(R10.sq()) { R10 } else { if b.eq_bit(R11.sq()) { R11 } else {
+    if b.eq_bit(R12.sq()) { R12 } else { if b.eq_bit(R13.sq()) { R13 } else { if b.eq_bit(R14.sq()) { R14 } else { R15 }
+    } } } } } } } } } } } } } }
+}
+
+theorem Gpr::of_sq_sq(self r: Gpr): Gpr::of_sq(r.sq()) = r { match r { _ => refl } }
+
+fn SqFunctionalMachine() → Type {
+    SqX86Machine<BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>
+}
+
+fn sq_byte_or_zero(read: Option<BitVec(8)>) → BitVec(8) { match read { Some(b) => b, None => BitVec::zero() } }
+
+fn sq_of_heather<Mh>(access: FetchAccess<Mh>, h: MachineState<Mh>, rest: SqFunctionalMachine()) → SqFunctionalMachine() {
+    rest with {
+        regs = λ (q: BitVec(4)) => read_gpr(Gpr::of_sq(q), h.gprs),
+        rip = h.rip,
+        flags = SqEflags(h.flags.cf, h.flags.pf, h.flags.af, h.flags.zf, h.flags.sf, h.flags.of),
+        mem = λ (a: BitVec(64)) => sq_byte_or_zero(access.read_byte(h.memory, a)),
+        perms = λ (a: BitVec(64)) => SqPerm(access.executable(h.memory, a), False, access.executable(h.memory, a)),
+    }
+}
+
+theorem sq_of_heather_agrees<Mh>(access: FetchAccess<Mh>, h: MachineState<Mh>, rest: SqFunctionalMachine()):
+    SqAgree<Mh, BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>(
+        sq_functional_storage, access, h, sq_of_heather(access, h, rest))
+{
+    let d = h.flags.defined;
+    SqAgree(
+        regs := λ r => cong_fn(λ (x: Gpr) => read_gpr(x, h.gprs), r.of_sq_sq()),
+        rip := refl,
+        flags := Flags::fields_eq(d,
+            keep_defined_self(d.cf, h.flags.cf), keep_defined_self(d.pf, h.flags.pf), keep_defined_self(d.af, h.flags.af),
+            keep_defined_self(d.zf, h.flags.zf), keep_defined_self(d.sf, h.flags.sf), keep_defined_self(d.of, h.flags.of)),
+        code := ⟨λ a b present => j(sym(present), λ o _ => sq_byte_or_zero(o) = b, refl),
+            λ a allowed => j(sym(allowed), λ x _ => sq_allowed(SqExecute, SqPerm(x, False, x)) = True, refl)⟩)
+}
