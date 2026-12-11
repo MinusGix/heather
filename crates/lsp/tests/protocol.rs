@@ -154,6 +154,12 @@ fn an_edit_is_checked_before_a_position_request_reads_it() {
     let goal = client.request(5, "heather/goal", at(&uri, 2, 4));
     assert_eq!(goal["goal"], "Succ(y) = Succ(y)");
     let diagnostics = client.diagnostics(&uri);
-    assert!(diagnostics.iter().any(|d| d["message"].as_str().unwrap().contains("nonsense")), "{diagnostics:?}");
+    let nonsense = diagnostics
+        .iter()
+        .find(|d| d["message"].as_str().unwrap().contains("nonsense"))
+        .unwrap_or_else(|| panic!("{diagnostics:?}"));
+    // The code `heather check` prints (`docs/diagnostics/`), for the editor
+    // to show and link.
+    assert_eq!(nonsense["code"], "resolve/unbound", "{nonsense}");
     let _ = std::fs::remove_dir_all(dir);
 }

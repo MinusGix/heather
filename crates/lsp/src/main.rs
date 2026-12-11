@@ -552,6 +552,7 @@ fn error_diagnostic(error: &ElabError, source: &str) -> Value {
     json!({
         "range": range(source, error_span(error)),
         "severity": 1,
+        "code": error.code(),
         "source": "heather",
         "message": error.to_string().trim_end()
     })
@@ -561,7 +562,7 @@ fn warning_diagnostic(warning: &Warning, source: &str) -> Value {
     json!({
         "range": range(source, warning.span),
         "severity": 2,
-        "code": warning.lint.name(),
+        "code": warning.code(),
         "source": "heather",
         "message": warning.msg
     })
