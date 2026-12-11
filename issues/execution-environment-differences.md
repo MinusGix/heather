@@ -154,3 +154,7 @@ does not give x86's ordering; Rosetta does), self-modifying code, signals.
 
 The table of item 4 exists for the instructions the compiler emits, with at
 least Intel, AMD, `qemu-user` and Rosetta as columns.
+
+## Log
+
+- 2026-12-11: Scope item 3, a first taste: `wc_l_tool`, `echo_tool` and `cat_files_tool` from `lib/native/native_tools.hthr`, built by `write-elf`, give the same output and exit status on an Intel Xeon and under `qemu-x86_64` 8.2.2 with its default, `max`, `Conroe` and `Opteron_G1` processor models (a few inputs each, including a missing file for `cat`). Not yet the tool tests themselves, and not Rosetta.
