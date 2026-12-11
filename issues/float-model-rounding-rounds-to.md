@@ -110,3 +110,7 @@ The generated definitions are single lines of nested `let`, written to
 evaluate. The proofs unfold them; if unfolding is the cost, state each
 generated function's equation once as a lemma in readable form and work from
 those.
+
+## Log
+
+- 2026-12-11: Minus: yes to the bridge, after [[float-ops-evaluate-at-binary64]]. That issue replaces the library's rounding function; the bridge's lemmas are stated against `RoundsTo`, `Finite::Below`, `Above` and `NearestEven`, which do not change, so nothing here moves except that the library side becomes computable for checking instances.

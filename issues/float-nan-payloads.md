@@ -85,3 +85,7 @@ asked; the sign and payload otherwise unconstrained.
 - Whether "result is a NaN whenever the library's is" should also promise a
   *quiet* NaN. Processors all give one; it costs nothing to state and lets a
   later operation's invalid flag be reasoned about.
+
+## Log
+
+- 2026-12-11: Minus: agreed. Direction for later: support for modelling the payload may be added, with the default abstracting over it, which is how details of this kind should generally work (modelled where they are real, hidden unless asked for). Not important now.

@@ -68,3 +68,7 @@ function may set them and promises nothing about them
 ## Done when
 
 Items 1 to 3, for the first SSE instruction the compiler emits.
+
+## Log
+
+- 2026-12-11: Minus: agreed. The measurement and the stance are written up in `docs/native/system-contract-design.md` §7, which also says where the contract gains a line for it.

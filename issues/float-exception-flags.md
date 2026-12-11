@@ -60,9 +60,17 @@ says what the flags are.
    value to the flags, with tininess-before or -after a parameter of the
    target. Most of it follows from facts the library already proves:
    inexact is `x ≠ r.val()`, overflow is `F.Over` or `F.Exceeds`.
-2. **Operations stay value-only.** A second family returns the pair
-   (`Float::add_flags`), defined as the value operation and the flag
-   function, so no existing proof moves.
+2. **No second family of operations.** (Minus is unsure about one, and it
+   is not needed.) Two things replace it. The flags of a rounding are a
+   function of the exact value and the rounded result, so the specification
+   is one function, `raised(F, tininess, x, r)`, and "the flags of
+   `a.add(b)`" is that function at `a.val() + b.val()` and `a.add(b)`,
+   joined with the operation's invalid and divide-by-zero conditions on its
+   operands' classes. And for computing them, the one rounding function of
+   [[float-ops-evaluate-at-binary64]] already knows whether it dropped a
+   nonzero bit and whether the result was tiny: it returns those beside the
+   value, the operations of today are its first projection, and a caller
+   that wants the status takes the pair from the same call.
 3. **The bridge extends.** [[float-model-rounding-rounds-to]] proves the
    value half against the model; the flag half is the model's
    `sq_f32_round_flags` against the flag function at
@@ -83,3 +91,7 @@ After [[float-ops-evaluate-at-binary64]] and
 [[float-ieee-interchange-encoding]]. Nothing is blocked on it: until a
 Heather program reads a flag, the default contract (item 4) is all that is
 needed, and it can be stated without the rest.
+
+## Log
+
+- 2026-12-11: Minus: sounds good, unsure about a separate family of flag-returning operations. Item 2 is rewritten without one: the flags are a function of the exact value and the rounded result, and the rounding function of [[float-ops-evaluate-at-binary64]] returns inexact and tiny beside the value for whoever wants them computed.

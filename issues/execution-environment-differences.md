@@ -158,3 +158,4 @@ least Intel, AMD, `qemu-user` and Rosetta as columns.
 ## Log
 
 - 2026-12-11: Scope item 3, a first taste: `wc_l_tool`, `echo_tool` and `cat_files_tool` from `lib/native/native_tools.hthr`, built by `write-elf`, give the same output and exit status on an Intel Xeon and under `qemu-x86_64` 8.2.2 with its default, `max`, `Conroe` and `Opteron_G1` processor models (a few inputs each, including a missing file for `cat`). Not yet the tool tests themselves, and not Rosetta.
+- 2026-12-11: The QEMU measurement and what Heather does about it are documented in `docs/native/system-contract-design.md` §7 (Minus: document it; no guarantee that QEMU behaves this way, but a good reason to beware), with a pointer from `docs/how-heather-earns-trust.md` §4. New rows of this issue's table go there as they are measured.
