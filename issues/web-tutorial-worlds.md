@@ -4,7 +4,7 @@ status: open
 labels: [wasm,web,tutorial,docs]
 area: language
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-11
 ---
 
 The first world format ([[wasm-build]]; `crates/web/src/world.rs`,
@@ -41,3 +41,42 @@ What a Natural-Number-Game-sized course needs beyond that:
   the loop for authors.
 - **More worlds**: logic (propositions as types, `And`/`Or`/`Exists`),
   lists, and a "proofs about programs" world that shows what Heather is for.
+
+## Log
+
+- 2026-12-11: Three more worlds, listed in the order `web/worlds/order.txt` gives
+  (the page used to list worlds alphabetically):
+
+  - **propositions** (13 levels), first: propositions as types, with the
+    connectives built from nothing. Implication is a function, and its
+    levels teach `λ`. And is the record `Both`, or is the inductive `Either`
+    with `match`, false is an empty `False` with `match h {}`, and not is
+    `Neg(P) = P → False`. It ends with the contrapositive, ruling a side
+    out, and distributivity.
+  - **natural_numbers** (addition, as before).
+  - **multiplication** (10): computation lemmas, then `zero_mul`, `mul_one`,
+    `one_mul`, `succ_mul` (the hard one), commutativity, both
+    distributivities and associativity. The addition lemmas are given,
+    proved.
+  - **lists** (9): generic `MyList<A>`, with `append`, `len` (to `Nat`, with
+    the world's own `plus`) and `reverse`. It ends with `reverse_append` and
+    `reverse_reverse`.
+
+  Every level was played in Chromium: the starter shows a goal and is not
+  solved, and the reference solution solves it. All 41 levels pass the
+  worlds test.
+
+  Format and session changes:
+
+  - A plain comment line right after `@hint` continues that hint. It used
+    to go into the level's introduction.
+  - A level imports what its world's `import` lines name and nothing else,
+    neither the implicit `common` nor a module a qualified path names.
+    So with a library bundled, a player cannot reach `omega` or `simp` from
+    a world that imports nothing. That is the coarse half of "restricting
+    what a level allows". Allowing a level some lemmas and tactics and not
+    others is still open.
+
+  Writing them turned up [[empty-inductive-displays-as-false]]: a world's
+  `inductive Never {}` printed as `False` in goals, so the world uses
+  `False`.

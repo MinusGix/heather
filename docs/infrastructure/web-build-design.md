@@ -136,9 +136,11 @@ module. A refused image falls back to source, and `Session::loads` says
 why, and how long each phase took. Buffers follow the loader's rules too,
 so with `common` in the bundle every playground buffer imports it
 implicitly, as on the command line. A tutorial level does not: it imports
-what its world writes and nothing else (`Session::check_level`). A world
-that builds its own numbers then teaches with the prelude's tactics alone,
-and none of `common`'s lemmas or automation solves a level early.
+what its world's `import` lines name and nothing else, neither `common` nor
+a module a qualified path names, which a player could otherwise write in a
+body (`Session::check_level`). A world that builds its own numbers then
+teaches with the prelude's tactics alone, and none of the library's lemmas
+or automation solves a level early.
 
 **Trusted first, verified after.** About nine tenths of a replay is the
 kernel's re-check (§5), so the page splits it into two steps.
@@ -182,12 +184,18 @@ inductive MyNat { Z, S(MyNat) }             ← given code: everything outside a
 
 // @level Computation                       ← a level, and its title
 // Its introduction (Markdown).
-// @hint One hint per line, shown one at a time.
+// @hint One hint per mark, shown one at a time; plain
+// lines right after it continue it.
 // @starter ?goal                           ← the body the editor opens with (default ?goal)
 theorem add_zero(a: MyNat): add(a, Z) = a { ← the statement: through the first line ending in {
     refl                                    ← the reference solution
 }                                           ← a line that is exactly } ends the level
 ```
+
+`web/worlds/order.txt` lists the worlds in the order the page shows them.
+Today that is propositions, natural numbers (addition), multiplication and
+lists, 41 levels in all. Each world builds what it uses from nothing and
+imports nothing, so a level checks over the prelude alone (§3.4).
 
 A level is checked as everything before its statement (the given code and
 every earlier level *with its reference solution*), the statement, the
