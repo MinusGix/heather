@@ -1,7 +1,7 @@
 # The `heather` command line: one grammar, one event stream, a visible verdict
 
 Status: **proposal, 2026-12-11; direction accepted and its open questions
-decided by Minus the same day (§13).** Nothing below is built yet. Tracker: [cli-frontend-redesign](../../issues/cli-frontend-redesign.md).
+decided by Minus the same day (§13).** Nothing below is built yet. Tracker: [cli/frontend-redesign](../../issues/cli-frontend-redesign.md).
 
 The `heather` binary grew one subcommand at a time, each with its own
 hand-written parser, and the repository grew a second front door beside it
@@ -102,7 +102,7 @@ transcripts can show the same command line and different behaviour.
 ### 1.3 Output
 
 - **Results are prose.** For example: `path: ok (cache) — N declarations
-  kernel-checked, M accepted from cache, K semantic modules replayed (J
+  kernel/checked, M accepted from cache, K semantic modules replayed (J
   moved onto a changed dependency world) (I vouched for whole), L
   declarations replayed after an edit`. That is the right content in a form
   that can only be parsed with a regex.
@@ -177,7 +177,7 @@ alias (§11.3).
 
 ```text
 EVERYDAY
-  heather check   [TARGET...]          elaborate and kernel-check            (today: check)
+  heather check   [TARGET...]          elaborate and kernel/check            (today: check)
   heather goals   [TARGET...]          open holes with their decoded contexts (new)
   heather eval    TERM [--in FILE]     evaluate a closed term                 (today: eval)
   heather fmt     [PATH...]            format Heather source                  (today: fmt)
@@ -291,7 +291,7 @@ line, principle 2 holds. The assurance record names the selection (§6.3).
 Resolution failures are diagnostics like any other:
 
 ```text
-error[cli-unknown-target]: no declaration `list::List::len_apend`
+error[cli/unknown-target]: no declaration `list::List::len_apend`
   help: did you mean `list::List::len_append` (lib/std/data/list.hthr:99)?
 ```
 
@@ -339,7 +339,7 @@ verdict can only be selected with `-P`, never by default.
 - **Usage errors are diagnostics**, not usage dumps:
 
   ```text
-  error[cli-unknown-flag]: `heather check` has no option `--acept-stale-images`
+  error[cli/unknown-flag]: `heather check` has no option `--acept-stale-images`
     help: did you mean `--accept-stale-images`?
     note: `heather check --help` lists its options
   ```
@@ -369,7 +369,7 @@ search = ["lib/std", "lib"]           # replaces the cwd-relative default
 
 [defaults]
 limits = "dev"                        # the CLAUDE.md rail, applied inside this workspace only
-kernel-workers = 8
+kernel/workers = 8
 
 [profile.agent]                       # presentation and resources only (principle 2)
 format = "short"
@@ -401,12 +401,12 @@ must remember.
 
 - **`-Z name=value`** covers the switches that select semantics:
   `-Z reads=kernel|check`, `-Z lexer=linked`, `-Z optimize=off`,
-  `-Z kernel-self-checks=sampled`, `-Z elf-allocator=both`, and so on.
+  `-Z kernel/self-checks=sampled`, `-Z elf-allocator=both`, and so on.
   `heather help -Z` lists them. They are unstable by contract, as in rustc,
   and **each one in effect appears in the assurance record**.
 - **`--trace a,b,…`** (or `HEATHER_TRACE=a,b`) replaces the separate
   `*_TRACE`, `*_PROFILE` and `*_REPORT` variables: `--trace read,optimize,
-  conv-miss,tactic-profile,lexer`. Tracing never changes a verdict, so it may
+  conv/miss,tactic/profile,lexer`. Tracing never changes a verdict, so it may
   come from the environment. It writes to stderr in human mode, or as
   `trace` events in JSON mode.
 - **The old variables remain for one release cycle.** Reading one sets the
@@ -421,7 +421,7 @@ $ heather env
 workspace       /home/user/heather                     .heather/config.toml
 search-path     lib/std, lib                           .heather/config.toml [paths]
 limits          memory=8G,cpu=120,core=0               .heather/config.toml [defaults]
-kernel-workers  8                                      default
+kernel/workers  8                                      default
 cache-dir       /home/user/.cache/heather              HEATHER_CACHE_DIR
 support-dir     /home/user/heather/lib                 <cwd>/lib (discovery rule 4)
 daemon          running, pid 41822, socket /run/...    discovered
@@ -483,7 +483,7 @@ for exactly this ("the two share the serialization").
 ### 6.2 Diagnostics
 
 ```json
-{"v":1,"event":"diagnostic","id":"d3","severity":"error","code":"conv-mismatch",
+{"v":1,"event":"diagnostic","id":"d3","severity":"error","code":"conv/mismatch",
  "message":"the two sides do not convert",
  "decl":"list::List::len_append","module":"list",
  "primary":{"file":"lib/std/data/list.hthr","line":103,"col":16,"end_line":103,"end_col":20,"byte":[3921,3925],
@@ -493,26 +493,25 @@ for exactly this ("the two share the serialization").
            "data":{"stuck":"0 + ys.len()","on":"ys.len()"}}],
  "suggestions":[{"applicability":"maybe","message":"close it with `add_left_zero`",
                  "edits":[{"file":"lib/std/data/list.hthr","byte":[3921,3925],"replace":"sym(ys.len().add_left_zero())"}]}],
- "next":[{"cmd":"heather explain conv-mismatch","why":"what this code means"}],
+ "next":[{"cmd":"heather explain conv/mismatch","why":"what this code means"}],
  "elided":null}
 ```
 
-**Codes are readable dashed names, not numbers.** Examples are `conv-mismatch`,
-`resolve-unbound`, `resolve-ambiguous`, `tactic-omega-stuck`,
-`kernel-refused`, `parse-unexpected`, `lint-<lint-name>`,
-`native-placement-refused`, `rail-cpu`, `cli-unknown-flag`. rustc's `E0308`
-has to be looked up. `conv-mismatch` tells a reader, human or model, roughly
-what happened, and is just as easy to search for. A code is lowercase words
-joined by dashes, and its first word is its family (`conv`, `resolve`,
-`tactic`, `kernel`, `parse`, `lint`, `native`, `rail`, `cli`, `elab`).
-There is no `/` or other punctuation, so a code is also a valid file name
-(`docs/diagnostics/conv-mismatch.md`), a URL fragment and a shell word that
-needs no quoting. Families make prefix patterns work, so
-`--deny 'lint-*'` and `--allow lint-unused-hypothesis` mean what they look
-like. A renamed code keeps its old name as a permanent alias.
+**Codes are readable names, not numbers.** Examples are `conv/mismatch`,
+`resolve/unbound`, `resolve/ambiguous`, `tactic/omega-stuck`,
+`kernel/refused`, `parse/unexpected`, `lint/<lint/name>`,
+`native/placement-refused`, `rail/cpu`, `cli/unknown-flag`. rustc's `E0308`
+has to be looked up. `conv/mismatch` tells a reader, human or model, roughly
+what happened, and is just as easy to search for. A code is a family and a
+name joined by `/`; each part is lowercase words joined by dashes. The family
+comes first (`conv`, `resolve`, `tactic`, `kernel`, `parse`, `lint`,
+`native`, `rail`, `cli`, `elab`), so `--deny 'lint/*'` and
+`--allow lint/unused-hypothesis` mean what they look like, and an
+explanation page lives at the same path (`docs/diagnostics/conv/mismatch.md`).
+A renamed code keeps its old name as a permanent alias.
 
 **Getting there incrementally.** `ElabError::Elab` gains a `code` field.
-Messages that are not yet classified get `elab-unclassified`, and
+Messages that are not yet classified get `elab/unclassified`, and
 `heather x census codes` counts them, so the migration can go by frequency.
 Classification never changes a message's text, so the elaborator's tests do
 not churn.
@@ -583,7 +582,7 @@ always|never|auto` overrides the choice.
 **human.** Today's rustc layout, with codes, labels and the assurance footer:
 
 ```text
-error[conv-mismatch]: the two sides do not convert
+error[conv/mismatch]: the two sides do not convert
    --> lib/std/data/list.hthr:103:16
     |
 103 |         Nil => refl,
@@ -591,10 +590,10 @@ error[conv-mismatch]: the two sides do not convert
     |
     = note: the right side does not reduce: `0 + ys.len()` is stuck on `ys.len()`
     = help: close it with `sym(ys.len().add_left_zero())`
-    = help: `heather explain conv-mismatch`
+    = help: `heather explain conv/mismatch`
    in list::List::len_append
 
-FAILED (cache, stale images)  list: 1 error · 40 kernel-checked · 171 from cache · 11 modules replayed
+FAILED (cache, stale images)  list: 1 error · 40 kernel/checked · 171 from cache · 11 modules replayed
   run r-7f3a — `heather show run:last` for everything above in full
 ```
 
@@ -602,8 +601,8 @@ FAILED (cache, stale images)  list: 1 error · 40 kernel-checked · 171 from cac
 and the cheapest rendering for an agent's context window:
 
 ```text
-lib/std/data/list.hthr:103:16: error[conv-mismatch] list::List::len_append: the two sides do not convert (d3; 1 note, 1 suggestion)
-FAILED (cache, stale images) 1 error, 0 warnings; 40 kernel-checked, 171 from cache, 11 modules replayed; run r-7f3a
+lib/std/data/list.hthr:103:16: error[conv/mismatch] list::List::len_append: the two sides do not convert (d3; 1 note, 1 suggestion)
+FAILED (cache, stale images) 1 error, 0 warnings; 40 kernel/checked, 171 from cache, 11 modules replayed; run r-7f3a
 ```
 
 **json.** The event stream of §6.1.
@@ -705,7 +704,7 @@ would make progress, each with a reason. Examples:
 - `heather show run:last#d3 --full`, when something was elided;
 - `--limits dev,cpu=600`, after a CPU rail stop on a declaration whose last
   recorded time was close to the rail;
-- `heather explain tactic-omega-stuck`.
+- `heather explain tactic/omega-stuck`.
 
 The human renderer prints these as `help:` lines. JSON carries them as data.
 Suggestions are advisory and come from the elaborator, which is untrusted,
@@ -715,7 +714,7 @@ so a wrong one costs a rerun and nothing more. This is ai-facing-tooling's
 ### 7.4 Documentation and skills are checked against the spec
 
 Docs, `CLAUDE.md` and skills are full of `heather …` command lines. A test
-(`heather x lint-docs`, run in the PR lane) extracts every fenced
+(`heather x lint/docs`, run in the PR lane) extracts every fenced
 `heather …` line from `docs/`, `*.md` at the root and `.claude/skills/`, and
 parses it with the real spec, without running it. A renamed flag then fails
 the build where it is still documented, instead of misleading an agent weeks
@@ -745,7 +744,7 @@ general dry run:
 $ heather check --plan -P exact lib/std
 plan: 312 modules — 0 replayed, 312 elaborated (exact image policy; this compiler build has no images)
       last recorded cost: ~41 CPU-min at 8 kernel workers; the CPU rail (120 s) would stop it
-help: `-P inner` replays 309 stale images (kernel-rechecked); est. ~3 CPU-min
+help: `-P inner` replays 309 stale images (kernel/rechecked); est. ~3 CPU-min
 ```
 
 The estimate comes from earlier run records. It is labelled as an estimate
@@ -765,7 +764,7 @@ The existing codes keep their meanings. Three are added:
 | 0 | ok (headline may still qualify it; read the assurance record) |
 | 1 | diagnostics: something was refused |
 | 2 | usage or I/O error, or the run could not start |
-| 3 | stopped at a resource rail (`rail-cpu`, `rail-memory`) |
+| 3 | stopped at a resource rail (`rail/cpu`, `rail/memory`) |
 | 4 | internal compiler error (a panic), with a request to file it |
 | 130 | interrupted (SIGINT), with partial events already emitted |
 
@@ -786,8 +785,8 @@ It:
    record, §6.5) and reports what was running:
 
 ```text
-error[rail-cpu]: stopped at the CPU rail (120 CPU-s, from .heather/config.toml [defaults])
-   --> while kernel-checking supremum::IsSup::unique (lib/std/analysis/supremum.hthr:81)
+error[rail/cpu]: stopped at the CPU rail (120 CPU-s, from .heather/config.toml [defaults])
+   --> while kernel/checking supremum::IsSup::unique (lib/std/analysis/supremum.hthr:81)
     = note: 211 declarations finished; their events are in run r-91c2
     = help: if this declaration is expected to be slow: --limits dev,cpu=600
 ```
@@ -812,7 +811,7 @@ timings   read a --timings table                (scripts/timings)
 perf      A/B performance measurement           (scripts/perf)
 linked    regenerate crates/linked              (scripts/linked)
 closures  check `// lib-closure:` lists         (scripts/lib-closures)
-lint-docs check command lines in docs (§7.4)    (built in)
+lint/docs check command lines in docs (§7.4)    (built in)
 ```
 
 - **The scripts stay where they are.** `heather x` only dispatches. Their
@@ -833,7 +832,7 @@ lint-docs check command lines in docs (§7.4)    (built in)
 reasons:
 
 1. **The spec itself is the product.** The table must be data that
-   `help --json`, the daemon's decision, `lint-docs` and the docs generator
+   `help --json`, the daemon's decision, `lint/docs` and the docs generator
    all read. clap's model can be walked but not serialized. Owning the table
    keeps the schema stable.
 2. **The dependency policy** keeps the workspace above the kernel
@@ -877,8 +876,8 @@ and is ordered by value per unit of risk.
 
 | phase | content | user-visible change |
 |---|---|---|
-| **P0 — spec engine** | `args/` engine. Port all 19 commands onto it with **identical flags** (pure refactor: today's `crates/cli/tests` must pass unchanged). The daemon fast path reads the spec. `--help` everywhere, did-you-mean, usage errors as one-diagnostic output. `help --json`. `x lint-docs`. | help works; typo errors are short |
-| **P1 — events and codes** | Event model; `--format json\|short\|human` for `check`, `goals`, `obligations`, `axioms`; `code` on `ElabError` with `elab-unclassified` fallback; `explain` with the first ~20 pages; the assurance record (content identical to today's ok line); LSP publishes codes. | **`check --json`** (ai-facing-tooling's loop primitive); codes in output |
+| **P0 — spec engine** | `args/` engine. Port all 19 commands onto it with **identical flags** (pure refactor: today's `crates/cli/tests` must pass unchanged). The daemon fast path reads the spec. `--help` everywhere, did-you-mean, usage errors as one-diagnostic output. `help --json`. `x lint/docs`. | help works; typo errors are short |
+| **P1 — events and codes** | Event model; `--format json\|short\|human` for `check`, `goals`, `obligations`, `axioms`; `code` on `ElabError` with `elab/unclassified` fallback; `explain` with the first ~20 pages; the assurance record (content identical to today's ok line); LSP publishes codes. | **`check --json`** (ai-facing-tooling's loop primitive); codes in output |
 | **P2 — configuration** | `.heather/config.toml` (paths, defaults, profiles, `[x]`); `heather env`; `-Z` and `--trace` with the old variables as aliases; the daemon receives `Effective` | rails by default in the repo; `-P inner`; `heather env` |
 | **P3 — records and rails** | run records; `show run:`; `--max-output`; `@failed`; the supervisor and rail diagnostics; exit codes 3, 4 and 130 | bounded output; nothing lost; rail stops explained |
 | **P4 — the tree** | noun-verb names with old names as aliases; `build`/`run`/`fix` verbs; target selectors; `-e`/stdin; `--plan`; `goals`; `help agents` | new names; old ones warn |
@@ -897,7 +896,7 @@ for.
   every test run is validated against it.
 - `explain` coverage: a test fails if a code is emitted with no page, and
   another if a page names a code that is never emitted.
-- `lint-docs` runs in the PR lane.
+- `lint/docs` runs in the PR lane.
 
 ### 11.3 Compatibility
 
@@ -929,7 +928,7 @@ for.
 
 ## 13. Decisions (Minus, 2026-12-11)
 
-1. **Codes are readable dashed names** (`conv-mismatch`), chosen for
+1. **Codes are readable `family/name` names** (`conv/mismatch`), chosen for
    intuition and grepping (§6.2). Old names stay as permanent aliases when a
    code is renamed.
 2. **Configuration lives in `.heather/config.toml`**, matching Cargo's

@@ -16,7 +16,7 @@ what a run means without showing up in its output. Agents learn it from
 Design proposal (direction accepted 2026-12-11): `docs/infrastructure/cli-design.md`.
 The five moves are: one declared grammar that the parser, help,
 `help --json`, the daemon's decision and a docs lint all read; one typed
-event stream rendered as human, short or JSONL, with readable dashed codes (`conv-mismatch`) and
+event stream rendered as human, short or JSONL, with readable `family/name` codes (`conv/mismatch`) and
 `heather explain`; the ok line's content as a typed assurance record, with
 anything that weakens a verdict required on the command line; a run record
 per run (`heather show run:last`) so output is bounded and nothing is lost;
@@ -43,3 +43,4 @@ unchanged) and P1 (events, codes and `check --json`) come first.
 ## Log
 
 - 2026-12-11: Decided by Minus: (1) diagnostic codes are readable dashed names (conv-mismatch), for intuition and grepping; (2) workspace configuration is .heather/config.toml, matching Cargo's .cargo/config.toml; (3) build/run go to owned fn; (4) a terminal never changes the format or content, only adds colour and prettier glyphs to the human rendering; (5) the supervisor process is accepted. Recorded in docs/infrastructure/cli-design.md §13.
+- 2026-12-11: Revised: codes are `family/name` (conv/mismatch, tactic/omega-stuck), each part lowercase and dashed; Minus preferred the slash form after all.
