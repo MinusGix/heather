@@ -74,7 +74,7 @@ fn calls_either(a, b: BitVec(64)) → BitVec(64) { either(b, a).add(a) }
 
 fn unequal_rt() → Fun {
     Fun([Word(64), Word(64)], Bit,
-        Let(Prim(Ult(64), [1, 0]), If(0, Prim(Ult(64), [2, 1]), Prim(Ult(64), [1, 2]))))
+        Let(Prim(Ult(64), [1, 0]), If(0, Var(0), Prim(Ult(64), [1, 2]))))
 }
 
 fn either_rt() → Fun {
@@ -173,12 +173,13 @@ fn wc_step_rt() → Fun {
         Let(Field(0, 0, 2),
         Let(If(2, Lit(Word(64), 1), Lit(Word(64), 0)),
         Let(Prim(Add(64), [1, 0]),
-        Let(Prim(Neg, [3]),
-        Let(Field(0, 2, 6),
+        Let(Field(0, 1, 5),
+        Let(Prim(Neg, [4]),
+        Let(Field(0, 2, 7),
         Let(Prim(Neg, [0]),
         Let(Prim(Conj, [2, 0]),
-        Let(If(0, Let(Field(0, 1, 9), Let(Lit(Word(64), 1), Prim(Add(64), [1, 0]))), Field(0, 1, 9)),
-            Make(0, [5, 0, 4]))))))))))
+        Let(If(0, Let(Lit(Word(64), 1), Prim(Add(64), [5, 0])), Var(4)),
+            Make(0, [6, 0, 4])))))))))))
 }
 
 fn wc_world() → World { World(wc_tys(), [wc_step_rt().sig()], Pair(wc_step, trivial)) }
