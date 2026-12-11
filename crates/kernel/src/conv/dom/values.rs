@@ -254,8 +254,15 @@ mod tests {
         assert!(!tm_identity(&arena, &a, &other_home, &mut memo));
         assert!(!tm_identity(&arena, &a, &other_sat, &mut memo));
 
+        // The carriers are terms at scope 3 (`sat`), so they are compared in
+        // a context of three entries: a shorter one trips `open_tm`'s scope
+        // assertion.
         let psi = crate::term::GlobalCtx::default();
-        let gamma = LocalCtx::nil();
+        let nat = || Rc::new(Type::Nat);
+        let gamma = LocalCtx::nil()
+            .extended(nat(), Level::Zero)
+            .extended(nat(), Level::Zero)
+            .extended(nat(), Level::Zero);
         let arena = value::ValueArena::new();
         let env = Env::new(&arena, &psi, &gamma, crate::layer::Layer::Prog);
         let ty = TyC::value(&env, arena.vty(VTy::Nat));
