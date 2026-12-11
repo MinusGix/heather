@@ -1,0 +1,1072 @@
+// Rounding by shifts (docs/library/floating-point-design.md §5).
+//
+// `Format::round_at(mode, neg, m, e, sticky)` rounds a magnitude given as a
+// mantissa, an exponent and a sticky bit: `m · 2^e` exactly, or a value
+// strictly between that and `(m + 1) · 2^e`. It is the rounding every
+// software float does. The result's last place is found from the bit length
+// of `m`; `m` is shifted to half of that place, so the shifted count `n` is
+// twice the significand plus the round bit; and the mode decides between
+// the float at the significand and the one after it.
+//
+// No number here is wider than `m` or the precision plus two bits. `round.hthr`
+// works in half-units of the least quantum `2^qmin` instead, which at
+// binary64 makes the value one a numeral of 1,076 bits. Its definitions are
+// the proof's vocabulary and nothing here evaluates them: a cell `(b, n)`
+// covers the half-unit counts from `n · 2^b` to `(n + 1) · 2^b`, the exact
+// count `h` of the value lies in one cell, `b` is the binade `round.hthr`
+// would have searched for (`Format::binade_unique`), and each case of the
+// decision is one of that file's lemmas about `h`.
+
+import logic;
+import bool;
+import nat;
+import int;
+import omega;
+import ring;
+import linarith;
+import option;
+import relation_props;
+import algebra;
+import algebra_rel;
+import order;
+import ordered_field;
+import semiring;
+import rat;
+import dyadic;
+import float;
+import round;
+import derive;
+
+// ---------------------------------------------------------------------------
+// Cells of half-units.
+
+// A quotient by a power of two is fixed by the cell it lies in.
+theorem Nat::shr_cell(self h: Nat, j, a: Nat, lo: a * Nat::pow(2, j) <= h, hi: h < (a + 1) * Nat::pow(2, j)): h.shr(j) = a {
+    let P = Nat::pow(2, j);
+    let q = h.shr(j);
+    let l2: (q * P <= h) = Nat::shr_mul_le(j, h);
+    let h2: (h < (q + 1) * P) = Nat::lt_succ_shr_mul(j, h);
+    let u1: (a < q + 1) = a.lt_of_mul_lt_mul_r(q + 1, P, omega);
+    let u2: (q < a + 1) = q.lt_of_mul_lt_mul_r(a + 1, P, omega);
+    omega
+}
+
+theorem Nat::half_cell(self n: Nat): n.half() + n.half() <= n ∧ n <= n.half() + n.half() + 1 {
+    let up: (n < (n.shr(1) + 1) * Nat::pow(2, 1)) = Nat::lt_succ_shr_mul(1, n);
+    let sh: (n.shr(1) = n.half()) = Nat::shr_succ_half(0, n);
+    let two: (Nat::pow(2, 1) = 2) = refl;
+    let up2: (n < (n.half() + 1) * 2) = rewrite(sh, two, in := up);
+    And(n.half_add_le(), omega)
+}
+
+// The binade `round.hthr` searches for is the one where the shifted count
+// has the significand's width.
+theorem Format::binade_unique(self F: Format, h, b: Nat, range: b <= F.span, normal: b = 0 ∨ F.top() <= h.shr(b),
+    fits: h.shr(b + 1) + 1 <= F.top()): F.e_of(h) = b
+{
+    let e = F.e_of(h);
+    let pk = F.e_of_spec(h);
+    match e.lt_trichotomy(b) {
+        Inl(lt) => {
+            let tb: (F.top() <= h.shr(b)) = match normal { Inl(z) => false_elim(omega(z, lt)), Inr(y) => y };
+            let fe: (h.shr(e + 1) + 1 <= F.top()) = match pk.right.right { Inl(y) => y, Inr(z) => false_elim(omega(z, lt, range)) };
+            let pb = Nat::pow(2, b);
+            let pe = Nat::pow(2, e + 1);
+            let l1: (h.shr(b) * pb <= h) = Nat::shr_mul_le(b, h);
+            let l2: (F.top() * pb <= h.shr(b) * pb) = Nat::mul_le_mono_r(pb, F.top(), h.shr(b), tb);
+            let u1: (h < (h.shr(e + 1) + 1) * pe) = Nat::lt_succ_shr_mul(e + 1, h);
+            let u2: ((h.shr(e + 1) + 1) * pe <= F.top() * pe) = Nat::mul_le_mono_r(pe, h.shr(e + 1) + 1, F.top(), fe);
+            let mono: (pe <= pb) = Nat::pow_le_pow_r(2, e + 1, b, trivial, lt);
+            let u3: (F.top() * pe <= F.top() * pb) = F.top().mul_le_mono_l(pe, pb, mono);
+            false_elim(omega)
+        },
+        Inr(rest) => match rest {
+            Inl(same) => same,
+            Inr(gt) => {
+                let te: (F.top() <= h.shr(e)) = match pk.right.left { Inl(z) => false_elim(omega(z, gt)), Inr(y) => y };
+                let pe = Nat::pow(2, e);
+                let pb = Nat::pow(2, b + 1);
+                let l1: (h.shr(e) * pe <= h) = Nat::shr_mul_le(e, h);
+                let l2: (F.top() * pe <= h.shr(e) * pe) = Nat::mul_le_mono_r(pe, F.top(), h.shr(e), te);
+                let u1: (h < (h.shr(b + 1) + 1) * pb) = Nat::lt_succ_shr_mul(b + 1, h);
+                let u2: ((h.shr(b + 1) + 1) * pb <= F.top() * pb) = Nat::mul_le_mono_r(pb, h.shr(b + 1) + 1, F.top(), fits);
+                let mono: (pb <= pe) = Nat::pow_le_pow_r(2, b + 1, e, trivial, gt);
+                let u3: (F.top() * pb <= F.top() * pe) = F.top().mul_le_mono_l(pb, pe, mono);
+                false_elim(omega)
+            },
+        },
+    }
+}
+
+// A count in the cell of a float is below the first count past the largest
+// float's cell.
+theorem Format::cell_below(self F: Format, h, k, b: Nat, ok: F.canonical(k, b).IsTrue(), hi: h < (k + 1) * Nat::pow(2, b + 1)): h < F.limit_h() {
+    let c = F.canonical_elim(k, b, ok);
+    let mb = F.max_mag_bounds();
+    let t: (F.top() = F.half() * 2) = F.top_double();
+    let L: (F.limit_h() = (F.max_mag() + 1) * Nat::pow(2, F.span + 1)) = refl;
+    match b.lt_trichotomy(F.span) {
+        Inl(lt) => {
+            let pb = Nat::pow(2, b + 1);
+            let ps = Nat::pow(2, F.span + 1);
+            let pbb = Nat::pow(2, b + 2);
+            let fit: ((k + 1) * pb <= F.top() * pb) = Nat::mul_le_mono_r(pb, k + 1, F.top(), c.left);
+            let pd: (pbb = pb * 2) = refl;
+            let dbl: (F.top() * pb = F.half() * pbb) = ring(t, pd);
+            let mono: (pbb <= ps) = Nat::pow_le_pow_r(2, b + 2, F.span + 1, trivial, omega(lt));
+            let m1: (F.half() * pbb <= F.half() * ps) = F.half().mul_le_mono_l(pbb, ps, mono);
+            let m2: (F.half() * ps <= (F.max_mag() + 1) * ps) = Nat::mul_le_mono_r(ps, F.half(), F.max_mag() + 1, omega(mb.left));
+            omega
+        },
+        Inr(rest) => {
+            let at: (b = F.span) = match rest { Inl(e) => e, Inr(over) => false_elim(omega(over, c.right.left)) };
+            let free = c.right.right.right(omega(at));
+            let eq = mb.right.right;
+            let ps = Nat::pow(2, F.span + 1);
+            let hs: (h < (k + 1) * ps) = rewrite(sym(at), hi);
+            let m: ((k + 1) * ps <= (F.max_mag() + 1) * ps) = Nat::mul_le_mono_r(ps, k + 1, F.max_mag() + 1, omega);
+            omega
+        },
+    }
+}
+
+// A cell whose significand is not a float's lies past them all.
+theorem Format::cell_past(self F: Format, h, n, b: Nat, lo: n * Nat::pow(2, b) <= h, normal: b = 0 ∨ F.top() <= n,
+    fits: n + 1 <= F.top() * 2, no: ¬F.canonical(n.half(), b).IsTrue()): F.limit_h() <= h
+{
+    let k = n.half();
+    let hc = n.half_cell();
+    let mb = F.max_mag_bounds();
+    let t: (F.top() = F.half() * 2) = F.top_double();
+    let L: (F.limit_h() = (F.max_mag() + 1) * Nat::pow(2, F.span + 1)) = refl;
+    let P = Nat::pow(2, b);
+    let ps = Nat::pow(2, F.span + 1);
+    let kn: (b = 0 ∨ F.half() <= k) = match normal { Inl(z) => Inl(z), Inr(le) => Inr(omega(le)) };
+    let kf: (k + 1 <= F.top()) = omega;
+    match b.le_dec(F.span) {
+        Inr(over) => {
+            let tn: (F.top() <= n) = match normal { Inl(z) => false_elim(omega(z, over)), Inr(le) => le };
+            let mono: (ps <= P) = Nat::pow_le_pow_r(2, F.span + 1, b, trivial, omega(over));
+            let m1: ((F.max_mag() + 1) * ps <= F.top() * ps) = Nat::mul_le_mono_r(ps, F.max_mag() + 1, F.top(), mb.right.left);
+            let m2: (F.top() * ps <= F.top() * P) = F.top().mul_le_mono_l(ps, P, mono);
+            let m3: (F.top() * P <= n * P) = Nat::mul_le_mono_r(P, F.top(), n, tn);
+            omega
+        },
+        Inl(range) => match (k + F.cut + 1).le_dec(F.top()) {
+            Inl(free) => false_elim(no(F.canonical_intro(k, b, kf, range, kn, λ _ => free))),
+            Inr(nf) => match F.span.le_dec(b) {
+                Inr(inner) => false_elim(no(F.canonical_intro(k, b, kf, range, kn, λ sp => false_elim(inner(sp))))),
+                Inl(sp) => {
+                    let at: (b = F.span) = omega;
+                    let eq = mb.right.right;
+                    let S = Nat::pow(2, F.span);
+                    let pd: (ps = S * 2) = refl;
+                    let ls: (n * S <= h) = rewrite(sym(at), lo);
+                    let m1: ((F.max_mag() + 1) * S <= k * S) = Nat::mul_le_mono_r(S, F.max_mag() + 1, k, omega(nf));
+                    let m2: ((k + k) * S <= n * S) = Nat::mul_le_mono_r(S, k + k, n, hc.left);
+                    let e1: ((F.max_mag() + 1) * ps = (F.max_mag() + 1) * S + (F.max_mag() + 1) * S) = ring(pd);
+                    let e2: ((k + k) * S = k * S + k * S) = ring;
+                    omega
+                },
+            },
+        },
+    }
+}
+
+// The overflow threshold is inside the cell past the largest float's.
+theorem Format::ovf_lt_limit(self F: Format): F.ovf_h() < F.limit_h() {
+    let S = Nat::pow(2, F.span);
+    let sp: (0 < S) = Nat::pow_pos(a := 2, n := F.span);
+    let pd: (Nat::pow(2, F.span + 1) = S * 2) = refl;
+    let o: (F.ovf_h() = (F.max_mag() + F.max_mag() + 1) * S) = refl;
+    let l: (F.limit_h() = (F.max_mag() + 1) * Nat::pow(2, F.span + 1)) = refl;
+    let e1: (F.ovf_h() = F.max_mag() * S + F.max_mag() * S + S) = ring(o);
+    let e2: (F.limit_h() = F.max_mag() * S + F.max_mag() * S + S + S) = ring(l, pd);
+    omega
+}
+
+// ---------------------------------------------------------------------------
+// A value in a cell: `n` half-units of `2^(qmin + b)`, and when `st` strictly
+// more but less than `n + 1`.
+
+fn Format::Cell(self F: Format, x: Rat, b, n: Nat, st: Bool) → Type {
+    match st {
+        False => x ≈ F.grid((n * Nat::pow(2, b)).int()),
+        True => F.grid((n * Nat::pow(2, b)).int()) < x ∧ x < F.grid(((n + 1) * Nat::pow(2, b)).int()),
+    }
+}
+
+// The exact half-unit count of a value in a cell, as `round.hthr` sees it.
+record CellAt(F: Format, x: Rat, b, n: Nat, st: Bool) {
+    h: Nat,
+    s: Bool,
+    a: F.Approx(x, h, s),
+    lo: n * Nat::pow(2, b) <= h,
+    hi: h < (n + 1) * Nat::pow(2, b),
+    exact: st = False → s = False ∧ h = n * Nat::pow(2, b),
+    inexact: st = True → n * Nat::pow(2, b) + 1 <= h + Nat::of_bit(s),
+}
+
+theorem Format::cell_nonneg(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st)): 0 <= x {
+    let N = n * Nat::pow(2, b);
+    let z: (0 <= F.grid(N.int())) = Rat::le_respects(F.grid_zero(), F.grid(N.int()).same_refl(), F.grid_le(0, N.int(), omega));
+    match st as λ v => F.Cell(x, b, n, v) → 0 <= x {
+        False => λ (e: x ≈ F.grid(N.int())) => Rat::le_respects((0: Rat).same_refl(), Rat::same_sym(e), z),
+        True => λ (w: F.grid(N.int()) < x ∧ x < F.grid(((n + 1) * Nat::pow(2, b)).int())) => Rat::le_trans(z, Rat::le_of_lt(w.left)),
+    }(c)
+}
+
+theorem Format::cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st)): CellAt(F, x, b, n, st) {
+    let N = n * Nat::pow(2, b);
+    let N1 = (n + 1) * Nat::pow(2, b);
+    let h = F.rat_h(x);
+    let s = F.rat_st(x);
+    let a: F.Approx(x, h, s) = F.approx_respects(x.abs(), x, h, s, x.abs_of_nonneg(F.cell_nonneg(x, b, n, st, c)), F.rat_approx(x));
+    let step: (N1 = Nat::pow(2, b) + N) = n.mul_succ_left(Nat::pow(2, b));
+    let pos: (0 < Nat::pow(2, b)) = Nat::pow_pos(a := 2, n := b);
+    match st as λ v => F.Cell(x, b, n, v) → CellAt(F, x, b, n, v) {
+        False => λ (e: x ≈ F.grid(N.int())) => {
+            let le = F.le_cut(x, h, s, a, N.int(), Rat::le_of_same(Rat::same_sym(e)));
+            let ge = F.ge_cut(x, h, s, a, N.int(), Rat::le_of_same(e));
+            let sf: (s = False) = match s as λ v => h.int() + Nat::of_bit(v).int() <= N.int() → v = False {
+                False => λ _ => refl,
+                True => λ bad => false_elim(omega(bad, le)),
+            }(ge);
+            let b0: (Nat::of_bit(s) <= 1) = bit_le_one(s);
+            CellAt(h, s, a, omega, omega, λ _ => And(sf, omega), λ (bad: False = True) => absurd(bad))
+        },
+        True => λ (w: F.grid(N.int()) < x ∧ x < F.grid(N1.int())) => {
+            let le = F.le_cut(x, h, s, a, N.int(), Rat::le_of_lt(w.left));
+            let hi: (h < N1) = match N1.le_dec(h) {
+                Inl(past) => false_elim(omega(F.lt_of_grid_lt(N1.int(), N1.int(), Rat::lt_of_le_of_lt(F.cut_le(x, h, s, a, N1.int(), omega(past)), w.right)))),
+                Inr(no) => omega(no),
+            };
+            let ix: (N + 1 <= h + Nat::of_bit(s)) = match (h + Nat::of_bit(s)).le_dec(N) {
+                Inl(at) => false_elim(omega(F.lt_of_grid_lt(N.int(), N.int(), Rat::lt_of_lt_of_le(w.left, F.cut_ge(x, h, s, a, N.int(), omega(at)))))),
+                Inr(no) => omega(no),
+            };
+            CellAt(h, s, a, omega, hi, λ (bad: True = False) => absurd(bad), λ _ => ix)
+        },
+    }(c)
+}
+
+// ---------------------------------------------------------------------------
+// The float at a significand and the one after it.
+
+// The next significand in the binade, or the first of the next binade;
+// none after the largest float.
+fn Format::float_at(self F: Format, k, b: Nat) → Option<Finite(F)> {
+    match F.canonical(k, b).is_true_dec() { Inl(ok) => Some(Finite(False, k, b, ok)), Inr(_) => None }
+}
+
+fn Format::float_after(self F: Format, k, b: Nat) → Option<Finite(F)> {
+    match F.canonical(k + 1, b).is_true_dec() {
+        Inl(ok) => Some(Finite(False, k + 1, b, ok)),
+        Inr(_) => match (k + 2).leb(F.top()).is_true_dec() { Inl(_) => None, Inr(_) => F.float_at(F.half(), b + 1) },
+    }
+}
+
+theorem Format::float_after_cases(self F: Format, h: Nat, below: h < F.limit_h()): F.UpCases(h, F.float_after(F.m_of(h), F.e_of(h))) {
+    let M = F.m_of(h);
+    let E = F.e_of(h);
+    let c = F.cell(h, below);
+    let mb = F.max_mag_bounds();
+    match F.canonical(M + 1, E).is_true_dec() {
+        Inl(ok) => {
+            let room: (M + 2 <= F.top()) = (F.canonical_elim(M + 1, E, ok)).left;
+            let p = Format::parity_step(F.lsb(M, E), F.lsb(M + 1, E), F.lsb_step(M, E, room, c.right.right.left));
+            Inl(UpIs(Finite(False, M + 1, E, ok), refl, refl, F.up_step_H(h), p.left, p.right))
+        },
+        Inr(no) => match (M + 2).leb(F.top()).is_true_dec() {
+            Inl(fit) => {
+                let room: (M + 2 <= F.top()) = Nat::leb_sound(M + 2, F.top(), fit);
+                let es: (E = F.span) = match (E + 1).le_dec(F.span) {
+                    Inl(inner) => false_elim(no(F.up_step_ok(h, below, room, inner))),
+                    Inr(top_b) => omega(c.right.left, top_b),
+                };
+                let le = c.right.right.right(es);
+                let mm: (M = F.max_mag()) = match (M + 1).le_dec(F.max_mag()) {
+                    Inl(more) => false_elim(no(F.up_last_ok(h, below, more))),
+                    Inr(full) => omega(full, le),
+                };
+                Inr(And(refl, And(es, mm)))
+            },
+            Inr(full) => {
+                let t: (F.top() = F.half() * 2) = F.top_double();
+                let mt: (M + 1 = F.top()) = omega(c.left, full);
+                match F.canonical(F.half(), E + 1).is_true_dec() {
+                    Inl(ok) => {
+                        let pe = Nat::pow(2, E + 1);
+                        let pd: (Nat::pow(2, E + 2) = pe * 2) = refl;
+                        let at: ((F.half() * Nat::pow(2, E + 1)) * 2 = (M + 1) * pe) = ring(mt, t);
+                        let p = F.lsb_carry(M, E, mt);
+                        Inl(UpIs(Finite(False, F.half(), E + 1, ok), refl, refl, Int::cong_ofnat(at), p.left, p.right))
+                    },
+                    Inr(no2) => {
+                        let es: (E = F.span) = match (E + 1).le_dec(F.span) {
+                            Inl(inner) => false_elim(no2(F.up_carry_ok(h, inner))),
+                            Inr(top_b) => omega(c.right.left, top_b),
+                        };
+                        let le = c.right.right.right(es);
+                        let eq = mb.right.right;
+                        Inr(And(refl, And(es, omega)))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The decision in a cell. `d` is the float at the cell's significand, `o`
+// the float after it if there is one, `round` the bit below the
+// significand's last (the parity of `n`), and `st` whether the value has
+// anything below that.
+
+// Halfway between two floats: the even one, or under ties-away the upper.
+// Evenness is read off the last bit, where `round.hthr`'s `tie_h` decides
+// `Nat::Even` with its proof; `Format::tie_h_eq` says they agree.
+fn Format::tie(self F: Format, d, u: Finite(F), even: Bool) → Float(F) {
+    match even {
+        True => match F.lsb(d.mag, d.bexp).low_bit() { Zero => Fin(d), Succ(_) => Fin(u) },
+        False => Fin(u),
+    }
+}
+
+theorem Nat::even_iff_low_bit(self n: Nat): (Nat::Even(n) → n.low_bit() = 0) ∧ (n.low_bit() = 0 → Nat::Even(n)) {
+    match n {
+        Zero => And(λ _ => refl, λ _ => trivial),
+        Succ(k) => match k {
+            Zero => And(λ (bad: Nat::Even(1)) => false_elim(bad), λ (bad: 1 = 0) => absurd(bad)),
+            Succ(l) => l.even_iff_low_bit(),
+        },
+    }
+}
+
+theorem Format::tie_h_eq(self F: Format, h: Nat, u: Finite(F), even: Bool): F.tie_h(h, u, even) = F.tie(F.down(h), u, even) {
+    let L = F.lsb((F.down(h)).mag, (F.down(h)).bexp);
+    let il = L.even_iff_low_bit();
+    match even {
+        True => match Nat::even_dec(L) {
+            Inl(ev) => match L.low_bit() as λ r => (L.low_bit() = 0 → r = 0) → Float::Fin(F.down(h)) = match r { Zero => Fin(F.down(h)), Succ(_) => Fin(u) } {
+                Zero => λ _ => refl,
+                Succ(_) => λ z => absurd(z(il.left(ev))),
+            }(λ e => e),
+            Inr(nev) => match L.low_bit() as λ r => (r = 0 → L.low_bit() = 0) → Float::Fin(u) = match r { Zero => Fin(F.down(h)), Succ(_) => Fin(u) } {
+                Zero => λ z => false_elim(nev(il.right(z(refl)))),
+                Succ(_) => λ _ => refl,
+            }(λ e => e),
+        },
+        False => refl,
+    }
+}
+
+// Halfway between the largest float and the overflow threshold's far side.
+fn Format::tie_top(self F: Format, d: Finite(F), even: Bool) → Float(F) {
+    match F.tie_stays_dec(even) { Inl(_) => Fin(d), Inr(_) => F.overflow_up(d) }
+}
+
+fn Format::tie_cell(self F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool) → Float(F) {
+    match o { Some(u) => F.tie(d, u, even), None => F.tie_top(d, even) }
+}
+
+fn Format::step_up(self F: Format, d: Finite(F), o: Option<Finite(F)>) → Float(F) {
+    match o { Some(u) => Fin(u), None => F.overflow_up(d) }
+}
+
+fn Format::near_cell(self F: Format, d: Finite(F), o: Option<Finite(F)>, round: Nat, st, even: Bool) → Float(F) {
+    match round {
+        Zero => Fin(d),
+        Succ(_) => match st { True => F.step_up(d, o), False => F.tie_cell(d, o, even) },
+    }
+}
+
+fn Format::up_cell(self F: Format, d: Finite(F), o: Option<Finite(F)>, round: Nat, st: Bool) → Float(F) {
+    match round {
+        Zero => match st { False => Fin(d), True => F.step_up(d, o) },
+        Succ(_) => F.step_up(d, o),
+    }
+}
+
+fn Format::in_cell(self F: Format, mode: Mode, d: Finite(F), o: Option<Finite(F)>, round: Nat, st: Bool) → Float(F) {
+    match mode {
+        NearestEven => F.near_cell(d, o, round, st, True),
+        NearestAway => F.near_cell(d, o, round, st, False),
+        TowardPos => F.up_cell(d, o, round, st),
+        TowardNeg => Fin(d),
+        TowardZero => Fin(d),
+    }
+}
+
+// Past every float.
+fn Format::past_cell(self F: Format, mode: Mode) → Float(F) {
+    match mode {
+        NearestEven => F.overflow_up(Finite::max_finite(F)),
+        NearestAway => F.overflow_up(Finite::max_finite(F)),
+        TowardPos => F.overflow_up(Finite::max_finite(F)),
+        TowardNeg => Fin(Finite::max_finite(F)),
+        TowardZero => Fin(Finite::max_finite(F)),
+    }
+}
+
+// A magnitude of `n` half-units of `2^(qmin + b)`, with a sticky bit.
+fn Format::round_cell(self F: Format, mode: Mode, b, n: Nat, st: Bool) → Float(F) {
+    match F.canonical(n.half(), b).is_true_dec() {
+        Inl(ok) => F.in_cell(mode, Finite(False, n.half(), b, ok), F.float_after(n.half(), b), n.low_bit(), st),
+        Inr(_) => F.past_cell(mode),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Correctness of the decision.
+
+// The cell in the spacing of its floats: the significand `n.half()` at
+// `2^(b + 1)` half-units, and the round bit worth `2^b`.
+theorem Nat::cell_split(self n: Nat, b: Nat):
+    n.half() * Nat::pow(2, b + 1) <= n * Nat::pow(2, b) ∧ n * Nat::pow(2, b) <= n.half() * Nat::pow(2, b + 1) + Nat::pow(2, b)
+        ∧ (n.low_bit() = 0 → n * Nat::pow(2, b) = n.half() * Nat::pow(2, b + 1))
+        ∧ (0 < n.low_bit() → n * Nat::pow(2, b) = n.half() * Nat::pow(2, b + 1) + Nat::pow(2, b))
+{
+    let k = n.half();
+    let P = Nat::pow(2, b);
+    let hc = n.half_cell();
+    let lb = n.low_bit_sub();
+    let pd: (Nat::pow(2, b + 1) = P * 2) = refl;
+    let e0: ((k + k) * P = k * Nat::pow(2, b + 1)) = ring(pd);
+    let e1: ((k + k + 1) * P = k * Nat::pow(2, b + 1) + P) = ring(pd);
+    let m0: ((k + k) * P <= n * P) = Nat::mul_le_mono_r(P, k + k, n, hc.left);
+    let m1: (n * P <= (k + k + 1) * P) = Nat::mul_le_mono_r(P, n, k + k + 1, hc.right);
+    And(omega, And(omega, And(
+        λ z => { let nk: (n = k + k) = omega(z, lb, hc.left, hc.right); trans(Nat::cong(λ (v: Nat) => v * P, nk), e0) },
+        λ p => { let nk: (n = k + k + 1) = omega(p, lb, hc.left, hc.right); trans(Nat::cong(λ (v: Nat) => v * P, nk), e1) })))
+}
+
+// What `round.hthr` knows of a value in the cell of the float `d`.
+record InCell(F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F)) {
+    h: Nat,
+    s: Bool,
+    a: F.Approx(x, h, s),
+    below: h < F.limit_h(),
+    dq: F.down(h) = d,
+    dH: (F.down(h)).H() = (n.half() * Nat::pow(2, b + 1)).int(),
+    em: F.e_of(h) = b,
+    mm: F.m_of(h) = n.half(),
+    up: F.UpCases(h, F.float_after(n.half(), b)),
+    lo: n * Nat::pow(2, b) <= h,
+    hi: h < n * Nat::pow(2, b) + Nat::pow(2, b),
+    exact: st = False → s = False ∧ h = n * Nat::pow(2, b),
+    inexact: st = True → n * Nat::pow(2, b) + 1 <= h + Nat::of_bit(s),
+}
+
+theorem Format::in_cell_at(self F: Format, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+    ok: F.canonical(n.half(), b).IsTrue()): InCell(F, x, b, n, st, Finite(False, n.half(), b, ok))
+{
+    let k = n.half();
+    let P = Nat::pow(2, b);
+    let P1 = Nat::pow(2, b + 1);
+    let at = F.cell_at(x, b, n, st, c);
+    let h = at.h;
+    let sp = n.cell_split(b);
+    let ce = F.canonical_elim(k, b, ok);
+    let step: ((n + 1) * P = P + n * P) = n.mul_succ_left(P);
+    let kstep: ((k + 1) * P1 = P1 + k * P1) = k.mul_succ_left(P1);
+    let pd: (P1 = P * 2) = refl;
+    let klo: (k * P1 <= h) = omega(sp.left, at.lo);
+    let khi: (h < (k + 1) * P1) = omega(sp.right.left, at.hi, step, kstep, pd);
+    let below = F.cell_below(h, k, b, ok, khi);
+    let sb: (h.shr(b) = n) = h.shr_cell(b, n, at.lo, at.hi);
+    let mk: (h.shr(b + 1) = k) = h.shr_cell(b + 1, k, klo, khi);
+    let nm: (b = 0 ∨ F.top() <= h.shr(b)) = match normal { Inl(z) => Inl(z), Inr(le) => Inr(omega(le, sb)) };
+    let em: (F.e_of(h) = b) = F.binade_unique(h, b, ce.right.left, nm, omega(mk, ce.left));
+    let mm: (F.m_of(h) = k) = trans(cong(em), mk);
+    let db = F.down_below(h, below);
+    let dq: (F.down(h) = Finite(False, k, b, ok)) = Finite::ext(F.down(h), Finite(False, k, b, ok), db.left, trans(db.right.left, mm), trans(db.right.right, em));
+    let dH: ((F.down(h)).H() = (k * Nat::pow(2, b + 1)).int()) =
+        rewrite(sym(mm), rewrite(em, in := F.down_H(h, below)));
+    let up: F.UpCases(h, F.float_after(k, b)) =
+        rewrite(sym(mm), rewrite(em, in := F.float_after_cases(h, below)));
+    InCell(h, at.s, at.a, below, dq, dH, em, mm, up, at.lo, omega(at.hi, step), at.exact, at.inexact)
+}
+
+// The step up of a value strictly above `d`.
+theorem Format::cell_up_ok(self F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F), c: InCell(F, x, b, n, st, d),
+    ix: (F.down(c.h)).H() < c.h.int() + Nat::of_bit(c.s).int()): RoundsTo(F, TowardPos, x, F.step_up(d, F.float_after(n.half(), b)))
+{
+    match c.up {
+        Inl(up) => rewrite(up.is, Inl(F.up_is_above(x, c.h, c.s, c.a, c.below, F.float_after(n.half(), b), up, ix))),
+        Inr(nn) => rewrite(nn.left, sym(c.dq), F.overflow_up_ok(x, c.h, c.s, c.a, F.exceeds_top(x, c.h, c.s, c.a, c.below, nn.right.left, nn.right.right, ix))),
+    }
+}
+
+theorem Format::cell_toward_pos_ok(self F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F), c: InCell(F, x, b, n, st, d)):
+    RoundsTo(F, TowardPos, x, F.up_cell(d, F.float_after(n.half(), b), n.low_bit(), st))
+{
+    let k = n.half();
+    let P = Nat::pow(2, b);
+    let P1 = Nat::pow(2, b + 1);
+    let o = F.float_after(k, b);
+    let sp = n.cell_split(b);
+    let pos: (0 < P) = Nat::pow_pos(a := 2, n := b);
+    let dH = c.dH;
+    let lo = c.lo;
+    match n.low_bit() as λ r => (r = 0 → n * P = k * P1) → (0 < r → n * P = k * P1 + P) → RoundsTo(F, TowardPos, x, F.up_cell(d, o, r, st)) {
+        Zero => λ ev _ => {
+            let np = ev(refl);
+            match st as λ v => (v = False → c.s = False ∧ c.h = n * P) → (v = True → n * P + 1 <= c.h + Nat::of_bit(c.s)) → RoundsTo(F, TowardPos, x, F.up_cell(d, o, 0, v)) {
+                False => λ ex _ => {
+                    let e = ex(refl);
+                    let hq = e.right;
+                    rewrite(sym(c.dq), Inl(Finite::above_of_exact(F.down(c.h), x, c.h, c.s, c.a, e.left, omega)))
+                },
+                True => λ _ ix => { let i = ix(refl); F.cell_up_ok(x, b, n, st, d, c, omega) },
+            }(c.exact, c.inexact)
+        },
+        Succ(q) => λ _ od => { let np = od(omega); F.cell_up_ok(x, b, n, st, d, c, omega) },
+    }(sp.right.right.left, sp.right.right.right)
+}
+
+// With every float at or below `x`: the largest one, or overflow.
+theorem Format::top_fin_ok(self F: Format, x: Rat, h: Nat, st: Bool, a: F.Approx(x, h, st), even: Bool,
+    all: (g: Finite(F)) → g.val() <= x, fits: F.Fits(even, x)): RoundsTo(F, Mode::nearest(even), x, Fin(F.down(h)))
+{
+    let d = F.down(h);
+    let below = F.down_is_below(x, h, st, a);
+    let near = Finite::nearest_of_top(x, d, d, below, all, d.val().same_refl());
+    let uniq = λ (g: Finite(F)) (n: Finite::Nearest(x, g)) => Finite::nearest_top_unique(x, d, g, below, all, n);
+    F.near_fin_ok(x, even, d, near, uniq, fits)
+}
+
+theorem Format::top_over_ok(self F: Format, x: Rat, h: Nat, st: Bool, a: F.Approx(x, h, st), even: Bool,
+    all: (g: Finite(F)) → g.val() <= x, ov: F.Over(even, x)): RoundsTo(F, Mode::nearest(even), x, F.overflow_up(F.down(h)))
+{
+    match F.specials.has_inf().is_true_dec() {
+        Inl(has) => F.near_inf_ok(x, even, has, ov),
+        Inr(no) => F.top_fin_ok(x, h, st, a, even, all, λ has => false_elim(no(has))),
+    }
+}
+
+// Between `d` and the float after it.
+theorem Format::cell_mid_ok(self F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F), even: Bool, c: InCell(F, x, b, n, st, d),
+    o: Option<Finite(F)>, up: UpIs(F, c.h, o)): RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, Some(up.u), n.low_bit(), st, even))
+{
+    let k = n.half();
+    let P = Nat::pow(2, b);
+    let P1 = Nat::pow(2, b + 1);
+    let h = c.h;
+    let u = up.u;
+    let sp = n.cell_split(b);
+    let pos: (0 < P) = Nat::pow_pos(a := 2, n := b);
+    let pd: (P1 = P * 2) = refl;
+    let kstep: ((k + 1) * P1 = P1 + k * P1) = k.mul_succ_left(P1);
+    let dH = c.dH;
+    let lo = c.lo;
+    let hi = c.hi;
+    let uH: (u.H() = ((k + 1) * P1).int()) =
+        rewrite(sym(c.mm), rewrite(c.em, in := up.at));
+    let M = (k * P1 + P).int();
+    let mid: (M + M = (F.down(h)).H() + u.H()) = omega;
+    let fits = F.fits_below(x, h, c.s, c.a, λ has => { let lt = F.max_H_lt_ovf(has); let gm = Finite::H_le_max(u); let ku = sp.right.left; omega })(even);
+    match n.low_bit() as λ r => (r = 0 → n * P = k * P1) → (0 < r → n * P = k * P1 + P) → RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, Some(u), r, st, even)) {
+        Zero => λ ev _ => {
+            let np = ev(refl);
+            rewrite(sym(c.dq), F.mid_low(x, h, c.s, c.a, even, c.below, o, up, M, mid, omega, fits))
+        },
+        Succ(q) => λ _ od => {
+            let np = od(omega);
+            match st as λ v => (v = False → c.s = False ∧ h = n * P) → (v = True → n * P + 1 <= h + Nat::of_bit(c.s)) → RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, Some(u), Succ(q), v, even)) {
+                True => λ _ ix => { let i = ix(refl); F.mid_high(x, h, c.s, c.a, even, c.below, o, up, M, mid, omega, omega, fits) },
+                False => λ ex _ => {
+                    let e = ex(refl);
+                    let hq = e.right;
+                    let a0: F.Approx(x, h, False) = rewrite(sym(e.left), c.a);
+                    let tied: RoundsTo(F, Mode::nearest(even), x, F.tie(F.down(h), u, even)) =
+                        rewrite(sym(F.tie_h_eq(h, u, even)), F.mid_tie(x, h, even, c.below, o, up, M, mid, omega, omega, a0, fits));
+                    rewrite(sym(c.dq), tied)
+                },
+            }(c.exact, c.inexact)
+        },
+    }(sp.right.right.left, sp.right.right.right)
+}
+
+// At the largest float.
+theorem Format::cell_top_ok(self F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F), even: Bool, c: InCell(F, x, b, n, st, d),
+    es: F.e_of(c.h) = F.span, ms: F.m_of(c.h) = F.max_mag()): RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, None, n.low_bit(), st, even))
+{
+    let k = n.half();
+    let P = Nat::pow(2, b);
+    let P1 = Nat::pow(2, b + 1);
+    let h = c.h;
+    let sp = n.cell_split(b);
+    let pos: (0 < P) = Nat::pow_pos(a := 2, n := b);
+    let pd: (P1 = P * 2) = refl;
+    let lo = c.lo;
+    let hi = c.hi;
+    let all = F.all_top(x, h, c.s, c.a, c.below, es, ms);
+    let bs: (F.span = b) = trans(sym(es), c.em);
+    let km: (F.max_mag() = k) = trans(sym(ms), c.mm);
+    let o1: (F.ovf_h() = (k + k + 1) * P) =
+        rewrite(sym(km), sym(bs), refl);
+    let o2: ((k + k + 1) * P = k * P1 + P) = ring(pd);
+    let b1 = bit_le_one(c.s);
+    match n.low_bit() as λ r => (r = 0 → n * P = k * P1) → (0 < r → n * P = k * P1 + P) → RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, None, r, st, even)) {
+        Zero => λ ev _ => {
+            let np = ev(refl);
+            rewrite(sym(c.dq), F.top_fin_ok(x, h, c.s, c.a, even, all, F.fits_below(x, h, c.s, c.a, λ _ => omega)(even)))
+        },
+        Succ(q) => λ _ od => {
+            let np = od(omega);
+            let le_ovf: (F.ovf() <= x) = F.cut_le(x, h, c.s, c.a, F.ovf_h().int(), omega);
+            match st as λ v => (v = False → c.s = False ∧ h = n * P) → (v = True → n * P + 1 <= h + Nat::of_bit(c.s)) → RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, None, Succ(q), v, even)) {
+                True => λ _ ix => {
+                    let i = ix(refl);
+                    rewrite(sym(c.dq), F.top_over_ok(x, h, c.s, c.a, even, all, And(le_ovf, λ _ => F.cut_lt(x, h, c.s, c.a, F.ovf_h().int(), omega))))
+                },
+                False => λ ex _ => {
+                    let e = ex(refl);
+                    let hq: (h = F.ovf_h()) = omega(e.right, np, o1, o2);
+                    let a0: F.Approx(x, h, False) = rewrite(sym(e.left), c.a);
+                    let xo: (x ≈ F.ovf()) = rewrite(sym(hq), a0);
+                    let tied: RoundsTo(F, Mode::nearest(even), x, F.tie_top(F.down(h), even)) = match F.tie_stays_dec(even) {
+                        Inl(t) => F.top_fin_ok(x, h, c.s, c.a, even, all, λ _ => Inr(And(t, Rat::same_trans(x.abs_of_nonneg(F.approx_nonneg(x, h, c.s, c.a)), xo)))),
+                        Inr(nt) => F.top_over_ok(x, h, c.s, c.a, even, all, And(le_ovf, λ t => false_elim(nt(t)))),
+                    };
+                    rewrite(sym(c.dq), tied)
+                },
+            }(c.exact, c.inexact)
+        },
+    }(sp.right.right.left, sp.right.right.right)
+}
+
+theorem Format::cell_near_ok(self F: Format, x: Rat, b, n: Nat, st: Bool, d: Finite(F), even: Bool, c: InCell(F, x, b, n, st, d)):
+    RoundsTo(F, Mode::nearest(even), x, F.near_cell(d, F.float_after(n.half(), b), n.low_bit(), st, even))
+{
+    match c.up {
+        Inl(up) => rewrite(up.is, F.cell_mid_ok(x, b, n, st, d, even, c, F.float_after(n.half(), b), up)),
+        Inr(nn) => rewrite(nn.left, F.cell_top_ok(x, b, n, st, d, even, c, nn.right.left, nn.right.right)),
+    }
+}
+
+theorem Format::in_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, d: Finite(F), c: InCell(F, x, b, n, st, d)):
+    RoundsTo(F, mode, x, F.in_cell(mode, d, F.float_after(n.half(), b), n.low_bit(), st))
+{
+    match mode {
+        NearestEven => F.cell_near_ok(x, b, n, st, d, True, c),
+        NearestAway => F.cell_near_ok(x, b, n, st, d, False, c),
+        TowardPos => F.cell_toward_pos_ok(x, b, n, st, d, c),
+        TowardNeg => rewrite(sym(c.dq), F.toward_neg_ok(x, c.h, c.s, c.a)),
+        TowardZero => rewrite(sym(c.dq), F.toward_zero_ok(x, c.h, c.s, c.a)),
+    }
+}
+
+theorem Format::past_cell_ok(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+    fits: n + 1 <= F.top() * 2, no: ¬F.canonical(n.half(), b).IsTrue()): RoundsTo(F, mode, x, F.past_cell(mode))
+{
+    let at = F.cell_at(x, b, n, st, c);
+    let h = at.h;
+    let lh = F.cell_past(h, n, b, at.lo, normal, fits, no);
+    let dq = F.down_over(h, lh);
+    let ol = F.ovf_lt_limit();
+    let all = F.all_over(x, h, at.s, at.a, lh);
+    let near = λ (even: Bool) => rewrite(dq, in := F.top_over_ok(x, h, at.s, at.a, even, all, And(F.cut_le(x, h, at.s, at.a, F.ovf_h().int(), omega), λ _ => F.cut_lt(x, h, at.s, at.a, F.ovf_h().int(), omega))));
+    match mode {
+        NearestEven => near(True),
+        NearestAway => near(False),
+        TowardPos => rewrite(sym(dq), F.overflow_up_ok(x, h, at.s, at.a, F.exceeds_over(x, h, at.s, at.a, lh))),
+        TowardNeg => rewrite(sym(dq), F.toward_neg_ok(x, h, at.s, at.a)),
+        TowardZero => rewrite(sym(dq), F.toward_zero_ok(x, h, at.s, at.a)),
+    }
+}
+
+// Every mode rounds a value in a cell correctly. The two side conditions
+// say the cell is in the binade of its count: `n` has the significand's
+// width and one bit more, or the binade is the least.
+theorem Format::round_cell_correct(self F: Format, mode: Mode, x: Rat, b, n: Nat, st: Bool, c: F.Cell(x, b, n, st), normal: b = 0 ∨ F.top() <= n,
+    fits: n + 1 <= F.top() * 2): RoundsTo(F, mode, x, F.round_cell(mode, b, n, st))
+{
+    match F.canonical(n.half(), b).is_true_dec() {
+        Inl(ok) => F.in_cell_ok(mode, x, b, n, st, Finite(False, n.half(), b, ok), F.in_cell_at(x, b, n, st, c, normal, ok)),
+        Inr(no) => F.past_cell_ok(mode, x, b, n, st, c, normal, fits, no),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shifting a mantissa to a cell.
+
+// `m · 2^up / 2^dn` rounded down, and whether the shift dropped a one. The
+// second never builds `2^dn` for a shift that leaves nothing.
+fn Nat::scale2(self m: Nat, up, dn: Nat) → Nat { (m * Nat::pow_sq(2, up)).shr(dn) }
+
+fn Nat::scale2_lost_at(self m: Nat, up, dn, n: Nat) → Bool {
+    match n {
+        Zero => match m { Zero => False, Succ(_) => True },
+        Succ(j) => match (m * Nat::pow_sq(2, up)).leb(Succ(j) * Nat::pow_sq(2, dn)).is_true_dec() { Inl(_) => False, Inr(_) => True },
+    }
+}
+
+fn Nat::scale2_lost(self m: Nat, up, dn: Nat) → Bool { m.scale2_lost_at(up, dn, m.scale2(up, dn)) }
+
+theorem Nat::scale2_lost_at_spec(self m: Nat, up, dn, n: Nat, lo: n * Nat::pow(2, dn) <= m * Nat::pow(2, up)):
+    (m.scale2_lost_at(up, dn, n) = False → n * Nat::pow(2, dn) = m * Nat::pow(2, up))
+        ∧ (m.scale2_lost_at(up, dn, n) = True → n * Nat::pow(2, dn) + 1 <= m * Nat::pow(2, up))
+{
+    let U = Nat::pow(2, up);
+    let D = Nat::pow(2, dn);
+    let su = Nat::pow_sq_eq(2, up);
+    let sd = Nat::pow_sq_eq(2, dn);
+    match n as λ r => r * D <= m * U → (m.scale2_lost_at(up, dn, r) = False → r * D = m * U) ∧ (m.scale2_lost_at(up, dn, r) = True → r * D + 1 <= m * U) {
+        Zero => λ _ => match m {
+            Zero => And(λ _ => trans(D.mul_left_zero(), sym(U.mul_left_zero())), λ (bad: False = True) => absurd(bad)),
+            Succ(p) => And(λ (bad: True = False) => absurd(bad), λ _ => {
+                let z = D.mul_left_zero();
+                let up0: (0 < U) = Nat::pow_pos(a := 2, n := up);
+                let ms: ((p + 1) * U = U + p * U) = p.mul_succ_left(U);
+                omega
+            }),
+        },
+        Succ(j) => λ l => match (m * Nat::pow_sq(2, up)).leb(Succ(j) * Nat::pow_sq(2, dn)).is_true_dec() {
+            Inl(t) => And(λ _ => { let le: (m * U <= Succ(j) * D) = rewrite(sd, su, in := Nat::leb_sound(m * Nat::pow_sq(2, up), Succ(j) * Nat::pow_sq(2, dn), t)); omega(l, le) },
+                λ (bad: False = True) => absurd(bad)),
+            Inr(nt) => And(λ (bad: True = False) => absurd(bad), λ _ => {
+                let nl: ¬(m * U <= Succ(j) * D) = λ le => nt(Nat::leb_complete(m * Nat::pow_sq(2, up), Succ(j) * Nat::pow_sq(2, dn), rewrite(sym(sd), sym(su), in := le)));
+                let lt: (Succ(j) * D + 1 <= m * U) = omega(nl);
+                lt
+            }),
+        },
+    }(lo)
+}
+
+theorem Nat::scale2_spec(self m: Nat, up, dn: Nat):
+    m.scale2(up, dn) * Nat::pow(2, dn) <= m * Nat::pow(2, up) ∧ m * Nat::pow(2, up) < (m.scale2(up, dn) + 1) * Nat::pow(2, dn)
+        ∧ (m.scale2_lost(up, dn) = False → m.scale2(up, dn) * Nat::pow(2, dn) = m * Nat::pow(2, up))
+        ∧ (m.scale2_lost(up, dn) = True → m.scale2(up, dn) * Nat::pow(2, dn) + 1 <= m * Nat::pow(2, up))
+{
+    let U = Nat::pow(2, up);
+    let D = Nat::pow(2, dn);
+    let nq: ((m * U).shr(dn) = m.scale2(up, dn)) = sym(Nat::cong(λ (v: Nat) => (m * v).shr(dn), Nat::pow_sq_eq(2, up)));
+    let lo: (m.scale2(up, dn) * D <= m * U) = rewrite(sym(nq), Nat::shr_mul_le(dn, m * U));
+    let hi: (m * U < (m.scale2(up, dn) + 1) * D) = rewrite(sym(nq), Nat::lt_succ_shr_mul(dn, m * U));
+    let ls = m.scale2_lost_at_spec(up, dn, m.scale2(up, dn), lo);
+    And(lo, And(hi, And(ls.left, ls.right)))
+}
+
+// A mantissa of `w` bits shifted by `up - dn` has at most `w + up - dn`
+// bits, and exactly that many when it is not zero.
+theorem Nat::scale2_fits(self m: Nat, up, dn, p: Nat, room: m.width() + up <= p + dn): m.scale2(up, dn) + 1 <= Nat::pow(2, p) {
+    let n = m.scale2(up, dn);
+    let U = Nat::pow(2, up);
+    let D = Nat::pow(2, dn);
+    let W = Nat::pow(2, m.width());
+    let sc = m.scale2_spec(up, dn);
+    let s1: ((m + 1) * U <= W * U) = Nat::mul_le_mono_r(U, m + 1, W, m.lt_pow_width());
+    let ms: ((m + 1) * U = U + m * U) = m.mul_succ_left(U);
+    let upos: (0 < U) = Nat::pow_pos(a := 2, n := up);
+    let pa: (Nat::pow(2, m.width() + up) = W * U) = Nat::pow_add(2, m.width(), up);
+    let pb: (Nat::pow(2, p + dn) = Nat::pow(2, p) * D) = Nat::pow_add(2, p, dn);
+    let mono: (Nat::pow(2, m.width() + up) <= Nat::pow(2, p + dn)) = Nat::pow_le_pow_r(2, m.width() + up, p + dn, trivial, room);
+    let lt: (n * D < Nat::pow(2, p) * D) = omega(sc.left, s1, ms, upos, pa, pb, mono);
+    n.lt_of_mul_lt_mul_r(Nat::pow(2, p), D, lt)
+}
+
+theorem Nat::scale2_normal(self m: Nat, up, dn, p: Nat, pos: 0 < m, at: m.width() + up = p + 1 + dn): Nat::pow(2, p) <= m.scale2(up, dn) {
+    let n = m.scale2(up, dn);
+    let U = Nat::pow(2, up);
+    let D = Nat::pow(2, dn);
+    let W = Nat::pow(2, m.width());
+    let Q = Nat::pow(2, p);
+    let sc = m.scale2_spec(up, dn);
+    let wl: (W <= m + m) = m.pow_width_le(pos);
+    let s1: (W * U <= (m + m) * U) = Nat::mul_le_mono_r(U, W, m + m, wl);
+    let s2: ((m + m) * U = m * U + m * U) = ring;
+    let pa: (Nat::pow(2, m.width() + up) = W * U) = Nat::pow_add(2, m.width(), up);
+    let pb: (Nat::pow(2, p + 1 + dn) = Nat::pow(2, p + 1) * D) = Nat::pow_add(2, p + 1, dn);
+    let pe: (Nat::pow(2, m.width() + up) = Nat::pow(2, p + 1 + dn)) = Nat::cong(λ (v: Nat) => Nat::pow(2, v), at);
+    let pd: (Nat::pow(2, p + 1) = Q * 2) = refl;
+    let s3: ((Q * 2) * D = Q * D + Q * D) = ring;
+    let lt: (Q * D < (n + 1) * D) = omega(sc.right.left, s1, s2, pa, pb, pe, pd, s3);
+    let q: (Q < n + 1) = Q.lt_of_mul_lt_mul_r(n + 1, D, lt);
+    omega
+}
+
+theorem Int::pos_part_spec(self a: Int): (a.pos_part().int() = a ∧ 0 <= a) ∨ (a.pos_part() = 0 ∧ a <= 0) {
+    match a { OfNat(_) => Inl(And(refl, trivial)), NegSucc(_) => Inr(And(refl, trivial)) }
+}
+
+// A mantissa at one exponent as a mantissa at a lower one.
+theorem Dyadic::rescale_to(a: Nat, e, c: Int, k: Nat, at: c + k.int() = e): Dyadic((a * Nat::pow(2, k)).int(), c) ≈ Dyadic(a.int(), e) {
+    rewrite(sym(at), Dyadic::align(a.int(), c, k))
+}
+
+// What a rounding is told of a value: `m · 2^e` exactly, or strictly
+// between that and `(m + 1) · 2^e`.
+fn Dyadic::Brackets(x: Rat, m: Nat, e: Int, sticky: Bool) → Type {
+    match sticky {
+        False => x ≈ Dyadic(m.int(), e).rat(),
+        True => Dyadic(m.int(), e).rat() < x ∧ x < Dyadic((m + 1).int(), e).rat(),
+    }
+}
+
+// A bracketed value is in the cell its mantissa shifts to. A sticky bracket
+// is one unit of `2^e` wide, so it has to be shifted down or not at all.
+theorem Format::cell_of_brackets(self F: Format, x: Rat, m: Nat, e: Int, sticky: Bool, b, up, dn: Nat,
+    parts: e - (F.qmin() - 1 + b.int()) = up.int() - dn.int(), br: Dyadic::Brackets(x, m, e, sticky), wide: sticky = True → up = 0):
+    F.Cell(x, b, m.scale2(up, dn), sticky || m.scale2_lost(up, dn))
+{
+    let g = F.qmin() - 1 + b.int();
+    let c0 = g - dn.int();
+    let n = m.scale2(up, dn);
+    let U = Nat::pow(2, up);
+    let D = Nat::pow(2, dn);
+    let P = Nat::pow(2, b);
+    let sc = m.scale2_spec(up, dn);
+    let rm = λ (a: Nat) => Dyadic::rescale_to(a, e, c0, up, omega(parts));
+    let ga = λ (a: Nat) => Dyadic::same_trans(Dyadic::rescale_to(a, g, c0, dn, omega), Dyadic::same_sym(Dyadic::align(a.int(), F.qmin() - 1, b)));
+    match sticky as λ v => Dyadic::Brackets(x, m, e, v) → (v = True → up = 0) → F.Cell(x, b, n, v || m.scale2_lost(up, dn)) {
+        False => λ (ex: x ≈ Dyadic(m.int(), e).rat()) _ =>
+            match m.scale2_lost(up, dn) as λ v => (v = False → n * D = m * U) → (v = True → n * D + 1 <= m * U) → F.Cell(x, b, n, v) {
+                False => λ eq _ => {
+                    let q = eq(refl);
+                    let same: (Dyadic((m * U).int(), c0) ≈ Dyadic((n * D).int(), c0)) =
+                        rewrite(sym(q), Dyadic(((n * D)).int(), c0).same_refl());
+                    Rat::same_trans(ex, Dyadic::same_trans(Dyadic::same_sym(rm(m)), Dyadic::same_trans(same, ga(n))))
+                },
+                True => λ _ lt => {
+                    let l = lt(refl);
+                    let below = Dyadic::lt_respects(ga(n), rm(m), Dyadic::lt_of_mant_lt((n * D).int(), (m * U).int(), c0, omega(l)));
+                    let above = Dyadic::lt_respects(rm(m), ga(n + 1), Dyadic::lt_of_mant_lt((m * U).int(), ((n + 1) * D).int(), c0, omega(sc.right.left)));
+                    And(Rat::lt_respects(F.grid((n * P).int()).same_refl(), Rat::same_sym(ex), below),
+                        Rat::lt_respects(Rat::same_sym(ex), F.grid(((n + 1) * P).int()).same_refl(), above))
+                },
+            }(sc.right.right.left, sc.right.right.right),
+        True => λ (w: Dyadic(m.int(), e).rat() < x ∧ x < Dyadic((m + 1).int(), e).rat()) wd => {
+            let u1: (U = 1) = Nat::cong(λ (v: Nat) => Nat::pow(2, v), wd(refl));
+            let ms: ((m + 1) * U = U + m * U) = m.mul_succ_left(U);
+            let below = Dyadic::le_respects(ga(n), rm(m), Dyadic::le_of_mant_le((n * D).int(), (m * U).int(), c0, omega(sc.left)));
+            let above = Dyadic::le_respects(rm(m + 1), ga(n + 1), Dyadic::le_of_mant_le(((m + 1) * U).int(), ((n + 1) * D).int(), c0, omega(sc.right.left, u1, ms)));
+            And(Rat::lt_of_le_of_lt(below, w.left), Rat::lt_of_lt_of_le(w.right, above))
+        },
+    }(br, wide)
+}
+
+// ---------------------------------------------------------------------------
+// The rounding.
+
+// The binade of `m · 2^e`: how far its leading bit is above the least
+// normal's, and zero at or below that.
+fn Format::binade_of(self F: Format, m: Nat, e: Int) → Nat {
+    match m { Zero => 0, Succ(_) => (e + m.width().int() - F.prec().int() - F.qmin()).pos_part() }
+}
+
+// The exponent of `m` over half of the binade's quantum.
+fn Format::shift_of(self F: Format, m: Nat, e: Int) → Int { e - (F.qmin() - 1 + F.binade_of(m, e).int()) }
+
+fn Format::count_of(self F: Format, m: Nat, e: Int) → Nat { m.scale2(F.shift_of(m, e).pos_part(), F.shift_of(m, e).neg_part()) }
+
+fn Format::lost_of(self F: Format, m: Nat, e: Int) → Bool { m.scale2_lost(F.shift_of(m, e).pos_part(), F.shift_of(m, e).neg_part()) }
+
+// A magnitude `m · 2^e`, with more below it when `sticky`.
+fn Format::round_mag(self F: Format, mode: Mode, m: Nat, e: Int, sticky: Bool) → Float(F) {
+    F.round_cell(mode, F.binade_of(m, e), F.count_of(m, e), sticky || F.lost_of(m, e))
+}
+
+// The same with a sign: a negative value rounds its magnitude under the
+// conjugate mode, so `neg` is also the sign of a zero or infinite result.
+fn Format::round_at(self F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool) → Float(F) {
+    match neg { False => F.round_mag(mode, m, e, sticky), True => -F.round_mag(mode.conj(), m, e, sticky) }
+}
+
+// The count has the significand's width and one bit more, or the binade is
+// the least.
+theorem Format::count_bounds(self F: Format, m: Nat, e: Int):
+    (F.binade_of(m, e) = 0 ∨ F.top() <= F.count_of(m, e)) ∧ F.count_of(m, e) + 1 <= F.top() * 2
+{
+    match m {
+        Zero => {
+            let sh = F.shift_of(0, e);
+            let n = F.count_of(0, e);
+            let U = Nat::pow(2, sh.pos_part());
+            let D = Nat::pow(2, sh.neg_part());
+            let sc = Nat::scale2_spec(0, sh.pos_part(), sh.neg_part());
+            let z = U.mul_left_zero();
+            let zd = D.mul_left_zero();
+            let dpos: (0 < D) = Nat::pow_pos(a := 2, n := sh.neg_part());
+            let one: ((0 + 1) * D = D + 0 * D) = Nat::mul_succ_left(0, D);
+            let lt: (n * D < (0 + 1) * D) = omega(sc.left, z, zd, dpos, one);
+            let n0: (n < 0 + 1) = n.lt_of_mul_lt_mul_r(0 + 1, D, lt);
+            let tp: (0 < F.top()) = Nat::pow_pos(a := 2, n := F.prec());
+            And(Inl(refl), omega)
+        },
+        Succ(k) => {
+            let mm = Succ(k);
+            let w = mm.width();
+            let t = e + w.int() - F.prec().int() - F.qmin();
+            let sh = F.shift_of(mm, e);
+            let shd: (sh = e - (F.qmin() - 1 + t.pos_part().int())) = refl;
+            let sp = sh.pos_sub_neg();
+            let td: (F.top() * 2 = Nat::pow(2, F.prec() + 1)) = refl;
+            match t.pos_part_spec() {
+                Inl(at) => {
+                    let lead = at.left;
+                    And(Inr(mm.scale2_normal(sh.pos_part(), sh.neg_part(), F.prec(), omega, omega)),
+                        rewrite(td, mm.scale2_fits(sh.pos_part(), sh.neg_part(), F.prec() + 1, omega)))
+                },
+                Inr(low) => {
+                    let b0 = low.left;
+                    let tl = low.right;
+                    And(Inl(b0), rewrite(td, mm.scale2_fits(sh.pos_part(), sh.neg_part(), F.prec() + 1, omega)))
+                },
+            }
+        },
+    }
+}
+
+// A sticky bracket with the precision and one bit more, or below the least
+// quantum, is never shifted up.
+theorem Format::wide_no_up(self F: Format, m: Nat, e: Int, wide: F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin()): F.shift_of(m, e).pos_part() = 0 {
+    let le: (F.shift_of(m, e) <= 0) = match m as λ v => (F.prec() + 1 <= v.width() ∨ e + 1 <= F.qmin()) → F.shift_of(v, e) <= 0 {
+        Zero => λ wd => {
+            let w0: (Nat::width(0) = 0) = refl;
+            let shd: (F.shift_of(0, e) = e - (F.qmin() - 1 + (0: Nat).int())) = refl;
+            match wd { Inl(bad) => false_elim(omega(bad, w0)), Inr(lowe) => omega(lowe, shd) }
+        },
+        Succ(k) => λ wd => {
+            let mm = Succ(k);
+            let t = e + mm.width().int() - F.prec().int() - F.qmin();
+            let shd: (F.shift_of(mm, e) = e - (F.qmin() - 1 + t.pos_part().int())) = refl;
+            match t.pos_part_spec() {
+                Inl(at) => { let lead = at.left; let tn = at.right; match wd { Inl(wb) => omega, Inr(lowe) => omega } },
+                Inr(low) => { let b0 = low.left; let tl = low.right; match wd { Inl(wb) => omega, Inr(lowe) => omega } },
+            }
+        },
+    }(wide);
+    match F.shift_of(m, e).pos_part_spec() {
+        Inl(at) => { let l = at.left; let r = at.right; omega },
+        Inr(low) => low.left,
+    }
+}
+
+// Every mode rounds a bracketed magnitude correctly.
+theorem Format::round_mag_correct(self F: Format, mode: Mode, x: Rat, m: Nat, e: Int, sticky: Bool, br: Dyadic::Brackets(x, m, e, sticky),
+    wide: sticky = True → F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin()): RoundsTo(F, mode, x, F.round_mag(mode, m, e, sticky))
+{
+    let sh = F.shift_of(m, e);
+    let cb = F.count_bounds(m, e);
+    let c = F.cell_of_brackets(x, m, e, sticky, F.binade_of(m, e), sh.pos_part(), sh.neg_part(), sh.pos_sub_neg(), br, λ st => F.wide_no_up(m, e, wide(st)));
+    F.round_cell_correct(mode, x, F.binade_of(m, e), F.count_of(m, e), sticky || F.lost_of(m, e), c, cb.left, cb.right)
+}
+
+fn Dyadic::SignedBrackets(x: Rat, neg: Bool, m: Nat, e: Int, sticky: Bool) → Type {
+    match neg { False => Dyadic::Brackets(x, m, e, sticky), True => Dyadic::Brackets(-x, m, e, sticky) }
+}
+
+theorem Format::round_at_correct(self F: Format, mode: Mode, x: Rat, neg: Bool, m: Nat, e: Int, sticky: Bool, br: Dyadic::SignedBrackets(x, neg, m, e, sticky),
+    wide: sticky = True → F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin()): RoundsTo(F, mode, x, F.round_at(mode, neg, m, e, sticky))
+{
+    match neg as λ s => Dyadic::SignedBrackets(x, s, m, e, sticky) → RoundsTo(F, mode, x, F.round_at(mode, s, m, e, sticky)) {
+        False => λ (bp: Dyadic::Brackets(x, m, e, sticky)) => F.round_mag_correct(mode, x, m, e, sticky, bp, wide),
+        True => λ (bn: Dyadic::Brackets(-x, m, e, sticky)) =>
+            F.rounds_neg(mode, x, F.round_mag(mode.conj(), m, e, sticky), F.round_mag_correct(mode.conj(), -x, m, e, sticky, bn, wide)),
+    }(br)
+}
+
+// An exact dyadic needs no side condition.
+theorem Format::round_at_exact(self F: Format, mode: Mode, m: Nat, e: Int): RoundsTo(F, mode, Dyadic(m.int(), e).rat(), F.round_at(mode, False, m, e, False)) {
+    F.round_at_correct(mode, Dyadic(m.int(), e).rat(), False, m, e, False, Dyadic(m.int(), e).rat().same_refl(), λ (bad: False = True) => absurd(bad))
+}
+
+// Any correct rounding of the bracketed value is the one `round_at` gives,
+// up to the sign of a zero.
+theorem Format::round_at_same(self F: Format, mode: Mode, x: Rat, neg: Bool, m: Nat, e: Int, sticky: Bool, br: Dyadic::SignedBrackets(x, neg, m, e, sticky),
+    wide: sticky = True → F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin(), r: Float(F), hr: RoundsTo(F, mode, x, r)): Float::Same(F.round_at(mode, neg, m, e, sticky), r)
+{
+    F.rounds_unique(mode, x, F.round_at(mode, neg, m, e, sticky), r, F.round_at_correct(mode, x, neg, m, e, sticky, br, wide), hr)
+}
+
+// ---------------------------------------------------------------------------
+// Signs. A rounded magnitude is never negative, so `round_at` carries the
+// sign it was given: `-0` from a negative value that rounds to zero, and the
+// sign of an infinity (IEEE 754 §6.3).
+
+theorem Format::float_at_pos(self F: Format, k, b: Nat): F.PosOpt(F.float_at(k, b)) {
+    match F.canonical(k, b).is_true_dec() { Inl(_) => refl, Inr(_) => trivial }
+}
+
+theorem Format::float_after_pos(self F: Format, k, b: Nat): F.PosOpt(F.float_after(k, b)) {
+    match F.canonical(k + 1, b).is_true_dec() {
+        Inl(_) => refl,
+        Inr(_) => match (k + 2).leb(F.top()).is_true_dec() { Inl(_) => trivial, Inr(_) => F.float_at_pos(F.half(), b + 1) },
+    }
+}
+
+theorem Format::step_up_sign(self F: Format, d: Finite(F), o: Option<Finite(F)>, dp: d.neg = False, po: F.PosOpt(o)): (F.step_up(d, o)).SignIs(False) {
+    match o as λ oo => F.PosOpt(oo) → (F.step_up(d, oo)).SignIs(False) {
+        Some(_) => λ p => p,
+        None => λ _ => F.overflow_up_sign(d, dp),
+    }(po)
+}
+
+theorem Format::tie_sign(self F: Format, d, u: Finite(F), even: Bool, dp: d.neg = False, up: u.neg = False): (F.tie(d, u, even)).SignIs(False) {
+    match even {
+        True => match F.lsb(d.mag, d.bexp).low_bit() { Zero => dp, Succ(_) => up },
+        False => up,
+    }
+}
+
+theorem Format::tie_top_sign(self F: Format, d: Finite(F), even: Bool, dp: d.neg = False): (F.tie_top(d, even)).SignIs(False) {
+    match F.tie_stays_dec(even) { Inl(_) => dp, Inr(_) => F.overflow_up_sign(d, dp) }
+}
+
+theorem Format::tie_cell_sign(self F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool, dp: d.neg = False, po: F.PosOpt(o)): (F.tie_cell(d, o, even)).SignIs(False) {
+    match o as λ oo => F.PosOpt(oo) → (F.tie_cell(d, oo, even)).SignIs(False) {
+        Some(u) => λ p => F.tie_sign(d, u, even, dp, p),
+        None => λ _ => F.tie_top_sign(d, even, dp),
+    }(po)
+}
+
+theorem Format::in_cell_sign(self F: Format, mode: Mode, d: Finite(F), o: Option<Finite(F)>, round: Nat, st: Bool, dp: d.neg = False, po: F.PosOpt(o)):
+    (F.in_cell(mode, d, o, round, st)).SignIs(False)
+{
+    let near = λ (even: Bool) => match round as λ r => (F.near_cell(d, o, r, st, even)).SignIs(False) {
+        Zero => dp,
+        Succ(_) => match st {
+            True => F.step_up_sign(d, o, dp, po),
+            False => F.tie_cell_sign(d, o, even, dp, po),
+        },
+    };
+    match mode {
+        NearestEven => near(True),
+        NearestAway => near(False),
+        TowardPos => match round {
+            Zero => match st { False => dp, True => F.step_up_sign(d, o, dp, po) },
+            Succ(_) => F.step_up_sign(d, o, dp, po),
+        },
+        TowardNeg => dp,
+        TowardZero => dp,
+    }
+}
+
+theorem Format::past_cell_sign(self F: Format, mode: Mode): (F.past_cell(mode)).SignIs(False) {
+    match mode {
+        NearestEven => F.overflow_up_sign(Finite::max_finite(F), refl),
+        NearestAway => F.overflow_up_sign(Finite::max_finite(F), refl),
+        TowardPos => F.overflow_up_sign(Finite::max_finite(F), refl),
+        TowardNeg => refl,
+        TowardZero => refl,
+    }
+}
+
+theorem Format::round_cell_sign(self F: Format, mode: Mode, b, n: Nat, st: Bool): (F.round_cell(mode, b, n, st)).SignIs(False) {
+    match F.canonical(n.half(), b).is_true_dec() {
+        Inl(ok) => F.in_cell_sign(mode, Finite(False, n.half(), b, ok), F.float_after(n.half(), b), n.low_bit(), st, refl, F.float_after_pos(n.half(), b)),
+        Inr(_) => F.past_cell_sign(mode),
+    }
+}
+
+// The sign theorem an operation cites: its result carries the sign the
+// operation computed.
+theorem Format::round_at_sign(self F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool): (F.round_at(mode, neg, m, e, sticky)).SignIs(neg) {
+    let mag = λ (md: Mode) => F.round_cell_sign(md, F.binade_of(m, e), F.count_of(m, e), sticky || F.lost_of(m, e));
+    match neg {
+        False => mag(mode),
+        True => Float::sign_is_neg(F.round_mag(mode.conj(), m, e, sticky), False, mag(mode.conj())),
+    }
+}

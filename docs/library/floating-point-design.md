@@ -1847,3 +1847,82 @@ Observations:
   `vk_bound` from twenty seconds to a third of one.
 - A self-call that varies a parameter inside `∃` is refused for a
   `Type`-valued `fn` (`RecSum`), so `List::RecSum_of` is curried by hand.
+
+## 20. Rounding by shifts ([float-ops-evaluate-at-binary64](../../issues/float-ops-evaluate-at-binary64.md))
+
+Module: `lib/std/num/float/round_at.hthr`. Probes are in
+`lib/_tests/std/num/float/round_at_tests.hthr`. This is the rounding §5.2
+describes, and the first step of moving the operations onto it; nothing
+calls it yet.
+
+```heather
+fn Format::round_at(self F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool) → Float(F)
+
+theorem Format::round_at_correct(…, br: Dyadic::SignedBrackets(x, neg, m, e, sticky),
+    wide: sticky = True → F.prec() + 1 <= m.width() ∨ e + 1 <= F.qmin()):
+    RoundsTo(F, mode, x, F.round_at(mode, neg, m, e, sticky))
+```
+
+**What it is told.** The magnitude of `x` is `m · 2^e` exactly, or
+strictly between that and `(m + 1) · 2^e` when `sticky`
+(`Dyadic::Brackets`). A sticky bracket is one unit of `2^e` wide, so it
+decides the rounding only if that unit is at or below the round bit: the
+mantissa has the precision and one bit more, or `e` is below the least
+quantum. That is the side condition `wide`. An exact triple needs none
+(`Format::round_at_exact`).
+
+**What it computes.** Three steps, each on numbers no wider than `m`:
+
+1. The binade `b` of the value is read off the bit length of `m`
+   (`Format::binade_of`): how far the leading bit is above the least
+   normal's, and zero at or below it.
+2. `m` is shifted to half of that binade's quantum (`Nat::scale2`), giving
+   a count `n`: twice the significand, plus the round bit. Whether the
+   shift dropped a one joins the sticky bit (`Nat::scale2_lost`).
+3. `Format::round_cell(mode, b, n, st)` decides. The float at significand
+   `n.half()` is the one below; the one after it is the next significand
+   or the first of the next binade (`Format::float_after`), and there is
+   none after the largest. The mode picks between them from the round bit
+   and the sticky bit, a tie by the last bit of the lower one's code, and
+   overflow by the mode and whether the format has an infinity. A count
+   whose significand is not a float's (`Format::canonical` says no) is
+   past every float.
+
+**Why it is separate from `round_h`.** `round_h` (§11) states the
+magnitude in half-units of the least quantum `2^qmin`, so the number it
+is handed grows with the distance from the least subnormal whatever the
+operands are, and it finds the binade by a search over all of the
+format's binades. `round_at` never forms that number. Its tests in the
+computed path are booleans (`Nat::leb`, `Format::canonical`, the last
+bit), not decisions that return proofs, so both evaluators run it on
+machine-sized numbers at binary64.
+
+**How it is proved.** `round.hthr` stays the vocabulary of the proof and
+nothing in `round_at` evaluates it:
+
+- A cell `(b, n)` covers the half-unit counts from `n · 2^b` up to
+  `(n + 1) · 2^b` (`Format::Cell`). The exact count `h` of the value, which
+  exists because the value is a rational (`Format::rat_approx`), lies in
+  it (`Format::cell_at`).
+- `b` is the binade `round_h` would have searched for
+  (`Format::binade_unique`: the search's result is the only binade whose
+  shifted count has the significand's width), so the float below is
+  `F.down(h)` and the float after is one `UpIs` describes
+  (`Format::in_cell_at`, `Format::float_after_cases`).
+- Each branch of the decision is then one of §11's lemmas about `h`:
+  `mid_low`, `mid_high`, `mid_tie`, `up_is_above`, `exceeds_top`,
+  `toward_zero_ok`. The round bit and the sticky bit are what those lemmas'
+  integer hypotheses say about `h` (`Nat::cell_split`).
+- The front end is arithmetic on shifts: the count has the significand's
+  width and one bit more (`Nat::scale2_normal`, `Nat::scale2_fits`), and a
+  bracketed value is in the cell its mantissa shifts to
+  (`Format::cell_of_brackets`).
+
+`Format::round_at_same` gives the bridge the operations need: any correct
+rounding of the bracketed value is `Float::Same` as `round_at`'s, so an
+operation can change its implementation and keep its theorems.
+`Format::round_at_sign` is the sign theorem (IEEE 754 §6.3).
+
+**What is left** is in the issue: the operations still call `round_exact`
+and `round_rat`; once they call `round_at`, `pick`, `round_h`'s computed
+half, and the window of §15 have no evaluating caller.
