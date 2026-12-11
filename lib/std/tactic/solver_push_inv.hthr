@@ -1,35 +1,348 @@
-// Isolated micro-solver 5 / top-level invariant driver: `push_inv` & `cs_grind`
-// (docs/tactics/blackboard-solvers-design.md §3).
+// Top-level invariant driver & `hgrind` facade: `push_inv`, `cs_grind`, `cs_grind_with`.
 //
 // Pushes multi-field invariant records (`InvAt`, `StageRel`, `Framed`, `And`,
-// user records) across a transition step:
-//   1. Introduces all leading `∀`/`→` binders.
-//   2. Unpacks record / conjunction hypotheses into `bb.hints` via `fields`
-//      (zero case-split overhead, works on dependent invariant records!).
-//   3. Splits `And` and 1-constructor invariant record goals field by field
-//      via `constructor`, solving each field independently with the blackboard
-//      and reporting *only* failing fields by field name!
+// user records) across a transition step and discharges leaves via `hgrind`
+// (certified native CC + CutSat/omega + E-matching + model-guided case splits)
+// and `solver_mem` (Span endpoint reasoning):
+//   1. Introduces leading `∀`/`→`/`¬` binders and unfolds transparent predicate aliases.
+//   2. Pre-inverts branching `Or` / step-match hypotheses once so witnesses exist
+//      before splitting a multi-field record or synthesizing `Exists` witnesses.
+//   3. Unpacks 1-constructor record / conjunction hypotheses into `hints` via `fields`.
+//   4. Splits `And` and 1-constructor invariant record goals field by field via
+//      `constructor` (or dependent witness holes via `synth_record`), reporting
+//      only failing fields by field name!
+//   5. Solves every leaf with `hgrind_with_impl` (zero tactic-only citations,
+//      safe under `import solver_push_inv for tactics;`) plus `solver_mem` and
+//      targeted `ring` / `bv_omega` / first-order chaining fallbacks.
 import logic;
 import bool;
 import nat;
 import list;
 import option;
+import pair;
 import char;
 import string;
 import tactic;
 import derive;
-import grind;
-import blackboard;
-import solver_bool;
-import solver_adt;
-import solver_inj;
-import solver_seq;
-import solver_mem;
-import solver_bv;
 import solver_laws;
-import solver_rules;
-import solver_coll;
-import solver_lens;
+import solver_mem;
+import hgrind_core;
+import hgrind_split;
+
+// Internal type aliases used ONLY for `as_type` + `whnf_or` or `defeq_clean`
+// probes — never emitted into returned proof terms (safe under `for tactics`).
+fn SpiImp(A, B: Type) → Type { A → B }
+def SpiEmpty: Type = False;
+
+// ---------------------------------------------------------------------------
+// Shared tactic utilities (also used by `solver_induct`)
+
+fn str_same(a, b: String) → Bool {
+    match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False }
+}
+
+fn str_in(xs: List<String>, x: String) → Bool {
+    match xs { Nil => False, Cons(h, rest) => str_same(h, x) || str_in(rest, x) }
+}
+
+fn str_dedup_go(xs, acc: List<String>) → List<String> {
+    match xs {
+        Nil => acc.rev(),
+        Cons(x, rest) => match str_in(acc, x) {
+            True => str_dedup_go(rest, acc),
+            False => str_dedup_go(rest, Cons(x, acc)),
+        },
+    }
+}
+
+fn str_dedup(xs: List<String>) → List<String> { str_dedup_go(xs, []) }
+
+fn bb_nat_in(xs: List<Nat>, x: Nat) → Bool {
+    match xs { Nil => False, Cons(h, rest) => h.same(x) || bb_nat_in(rest, x) }
+}
+
+fn nat_add_unique(xs: List<Nat>, x: Nat) → List<Nat> {
+    match bb_nat_in(xs, x) { True => xs, False => Cons(x, xs) }
+}
+
+// `Defeq` without leaking hole solutions.
+fn defeq_clean(a, b: Expr) → Tac<Bool> {
+    mark().bind(λ m => defeq(a, b).bind(λ same => restore(m).bind(λ _ => pure(same))))
+}
+
+fn expr_in(xs: List<Expr>, e: Expr) → Tac<Bool> {
+    match xs {
+        Nil => pure(False),
+        Cons(h, rest) => defeq_clean(h, e).bind(λ same => match same {
+            True => pure(True),
+            False => expr_in(rest, e),
+        }),
+    }
+}
+
+fn lookup_opt(name: String) → Tac<Option<GlobalRef>> {
+    lookup(name).bind(λ c => match c { Accepted(g) => pure(Some(g)), Refused(_) => pure(None) })
+}
+
+fn is_global(r: GlobalRef, name: String) → Tac<Bool> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(False),
+        Some(g) => pure(r.id.same(g.id)),
+    })
+}
+
+fn named_globals(names: List<String>) → Tac<List<Expr>> {
+    match names {
+        Nil => pure([]),
+        Cons(n, rest) => lookup(n).bind(λ c => named_globals(rest).bind(λ es => match c {
+            Refused(_) => pure(es),
+            Accepted(g) => pure(Cons(Global(g), es)),
+        })),
+    }
+}
+
+fn arith_with(facts: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => arith_at(g.target, facts).bind(λ c => match c {
+        Refused(why) => fail("omega: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+fn ring_with(facts: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => ring_at(g.target, facts).bind(λ c => match c {
+        Refused(why) => fail("ring: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+fn bv_arith_with(facts: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => bv_arith_at(g.target, facts).bind(λ c => match c {
+        Refused(why) => fail("bv_omega: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+fn is_bv_bound_hint(e: Expr) → Tac<Bool> {
+    match e {
+        App(App(Global(r), _), _) => is_global(r, "BitVec::toNat_lt_pow"),
+        _ => pure(False),
+    }
+}
+
+fn is_order_prop_handle(h: Handle) → Tac<Bool> {
+    view(h).bind(λ v => match v {
+        HGlobal(_, name, _) => pure(
+            str_same(name, "Nat::Lt") || str_same(name, "Nat::Le") ||
+            str_same(name, "Int::Lt") || str_same(name, "Int::Le") ||
+            str_same(name, "Lt") || str_same(name, "Le") ||
+            str_same(name, "Nat::fits") || str_same(name, "BitVec::fits") || str_same(name, "fits")
+        ),
+        _ => pure(False),
+    })
+}
+
+fn whnf_or_non_order(h: Handle) → Tac<Handle> {
+    is_order_prop_handle(h).bind(λ ord => match ord {
+        True => pure(h),
+        False => whnf_or(h),
+    })
+}
+
+fn try_hints_among(target: Handle, target_ord: Bool, hs: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("hints: no hint matches the goal", []),
+        Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
+            True => try_hints_among(target, target_ord, rest),
+            False => infer(e).bind(λ ic => match ic {
+                Refused(_) => try_hints_among(target, target_ord, rest),
+                Accepted(ty) => is_order_prop_handle(ty).bind(λ ty_ord => match ty_ord && !target_ord {
+                    True => try_hints_among(target, target_ord, rest),
+                    False => defeq_clean(Hd(ty), Hd(target)).bind(λ same => match same {
+                        True => pure(e),
+                        False => view(target).bind(λ tv => match tv {
+                            HEq(tl, tr) => view(ty).bind(λ ev => match ev {
+                                HEq(el, er) => defeq_clean(Hd(el), Hd(tr)).bind(λ s1 => match s1 {
+                                    False => try_hints_among(target, target_ord, rest),
+                                    True => defeq_clean(Hd(er), Hd(tl)).bind(λ s2 => match s2 {
+                                        False => try_hints_among(target, target_ord, rest),
+                                        True => lookup_opt("sym").bind(λ os => match os {
+                                            Some(sg) => pure(App(App(App(App(Global(sg), Blank), Hd(el)), Hd(er)), e)),
+                                            None => try_hints_among(target, target_ord, rest),
+                                        }),
+                                    }),
+                                }),
+                                _ => try_hints_among(target, target_ord, rest),
+                            }),
+                            _ => try_hints_among(target, target_ord, rest),
+                        }),
+                    }),
+                }),
+            }),
+        }),
+    }
+}
+
+fn try_hints(hs: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => is_order_prop_handle(g.target).bind(λ ord => try_hints_among(g.target, ord, hs)))
+}
+
+fn try_reflexivity_safe() → Tac<Expr> {
+    goal().bind(λ g => is_order_prop_handle(g.target).bind(λ ord => match ord {
+        True => fail("reflexivity: skipping order goal", []),
+        False => reflexivity(),
+    }))
+}
+
+fn is_false_goal(t: Handle) → Tac<Bool> {
+    view(t).bind(λ v => match v {
+        HGlobal(_, name, Nil) => pure(str_same(name, "False")),
+        HOther => lookup_opt("solver_push_inv::SpiEmpty").bind(λ eo => match eo {
+            Some(eg) => defeq_clean(Hd(t), Global(eg)),
+            None => pure(False),
+        }),
+        _ => pure(False),
+    })
+}
+
+fn try_false_hint(target: Handle, hs: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("no False hint", []),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => try_false_hint(target, rest),
+            Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => is_false_goal(wt).bind(λ isf => match isf {
+                False => try_false_hint(target, rest),
+                True => lookup_opt("logic::false_elim").bind(λ lo => match lo {
+                    None => try_false_hint(target, rest),
+                    Some(fe) => pure(App(App(Global(fe), Hd(target)), e)),
+                }),
+            })),
+        }),
+    }
+}
+
+fn try_apply_local_go(ls: List<LocalInfo>, premise: Tac<Expr>) → Tac<Expr> {
+    match ls {
+        Nil => fail("apply_local: no local implication matched the goal", []),
+        Cons(l, rest) => whnf_or_non_order(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HPi(_) => attempt(complete(apply(Local(l.ref), premise))).bind(λ o => match o {
+                Done(p) => pure(p),
+                Failed(_, _) => try_apply_local_go(rest, premise),
+            }),
+            _ => try_apply_local_go(rest, premise),
+        })),
+    }
+}
+
+fn try_apply_locals(hints: List<Expr>) → Tac<Expr> {
+    let prem = first_of<Expr>([complete(assumption()), complete(try_hints(hints)), complete(try_reflexivity_safe()), complete(arith_with(hints))]);
+    goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(_, _) => fail("apply_local: skipping equation goal", []),
+        _ => try_apply_local_go(g.locals, prem),
+    })))
+}
+
+fn try_apply_hints_go(hs: List<Expr>, facts: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("apply_hints: no hint implication matched the goal", []),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => try_apply_hints_go(rest, facts),
+            Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HPi(_) => attempt(complete(apply(e, first_of<Expr>([complete(assumption()), complete(try_hints(facts))])))).bind(λ o => match o {
+                    Done(p) => pure(p),
+                    Failed(_, _) => try_apply_hints_go(rest, facts),
+                }),
+                _ => try_apply_hints_go(rest, facts),
+            })),
+        }),
+    }
+}
+
+fn handles_mention_local(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => go(h).bind(λ hit => match hit { True => pure(True), False => handles_mention_local(rest, go) }),
+    }
+}
+
+fn handle_mentions_local(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => {
+            let sub = λ (hs: List<Handle>) => handles_mention_local(hs, λ y => handle_mentions_local(f, x, y));
+            view(h).bind(λ v => match v {
+                HLocal(r, args) => match r.id.same(x) { True => pure(True), False => sub(args) },
+                HGlobal(_, _, args) => sub(args),
+                HCtor(_, _, _, fs) => sub(fs),
+                HEq(l, r) => handle_mentions_local(f, x, l).bind(λ b => match b { True => pure(True), False => handle_mentions_local(f, x, r) }),
+                HField(of, _, args) => handle_mentions_local(f, x, of).bind(λ b => match b { True => pure(True), False => sub(args) }),
+                HMatch(s) => handle_mentions_local(f, x, s),
+                HPi(d) => handle_mentions_local(f, x, d),
+                HLam(d) => handle_mentions_local(f, x, d),
+                _ => pure(False),
+            })
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hypothesis reverting, reopening, and alias retyping
+
+record Reverted { target: Handle, refs: List<LocalRef> }
+
+fn revert_hyps_go(target: Handle, rs: List<LocalRef>, kept: List<LocalRef>) → Tac<Reverted> {
+    match rs {
+        Nil => pure(Reverted(target, kept)),
+        Cons(r, rest) => revert_into(target, Local(r)).bind(λ c => match c {
+            Refused(_) => revert_hyps_go(target, rest, kept),
+            Accepted(t2) => revert_hyps_go(t2, rest, Cons(r, kept)),
+        }),
+    }
+}
+
+fn reopen_n_u(n: Nat, target: Handle, locals: List<LocalInfo>, u: Option<LocalRef>, k: Handle → List<LocalInfo> → Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
+    match n {
+        Zero => k(target, locals, u),
+        Succ(m) => open(target, "h").bind(λ c => match c {
+            Refused(_) => k(target, locals, u),
+            Accepted(op) => reopen_n_u(m, op.body, Cons(op.local, locals), Some(op.local.ref), k).bind(λ p => pure(Lam(op.local.ref, p))),
+        }),
+    }
+}
+
+fn reopen_n(n: Nat, target: Handle, locals: List<LocalInfo>, k: Handle → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+    reopen_n_u(n, target, locals, None, λ tgt ls _ => k(tgt, ls))
+}
+
+fn app_locals(f: Expr, rs: List<LocalRef>) → Expr {
+    match rs { Nil => f, Cons(r, rest) => app_locals(App(f, Local(r)), rest) }
+}
+
+fn rev_refs(rs, acc: List<LocalRef>) → List<LocalRef> {
+    match rs { Nil => acc, Cons(r, rest) => rev_refs(rest, Cons(r, acc)) }
+}
+
+fn retype_alias_hyp(h: LocalInfo, k: LocalInfo → Tac<Expr>) → Tac<Expr> {
+    view(h.ty).bind(λ v => match v {
+        HGlobal(_, name, _) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ vw => match vw {
+            HGlobal(_, n2, _) => match str_same(name, n2) {
+                True => k(h),
+                False => lookup_opt("solver_push_inv::SpiImp").bind(λ lo => match lo {
+                    None => k(h),
+                    Some(imp) => goal().bind(λ g => as_type(App(App(Global(imp), Hd(wt)), Hd(g.target))).bind(λ pc => match pc {
+                        Refused(_) => k(h),
+                        Accepted(pi) => whnf_or(pi).bind(λ wpi => open(wpi, h.name).bind(λ oc => match oc {
+                            Refused(_) => k(h),
+                            Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), k(op.local))
+                                .bind(λ p => pure(App(Lam(op.local.ref, p), Local(h.ref)))),
+                        })),
+                    })),
+                }),
+            },
+            _ => k(h),
+        })),
+        _ => k(h),
+    })
+}
 
 // ---------------------------------------------------------------------------
 // Unpacking 1-constructor record / conjunction hypotheses via `fields`
@@ -48,7 +361,6 @@ fn is_primitive_carrier(name: String) → Bool {
         || str_same(name, "False")
 }
 
-// The logical connectives a transparent predicate alias is unfolded to.
 fn is_connective_name(name: String) → Bool {
     str_same(name, "And") || str_same(name, "Or") || str_same(name, "Exists") || str_same(name, "Iff")
         || str_same(name, "Not") || str_same(name, "True") || str_same(name, "False")
@@ -67,18 +379,15 @@ fn is_data_field_type(name: String) → Bool {
         || str_same(name, "True")
 }
 
-fn is_skippable_field(e: Expr, wty: Handle) → Tac<Bool> {
+fn is_skippable_field(wty: Handle) → Tac<Bool> {
     view(wty).bind(λ v => match v {
         HGlobal(_, name, _) => pure(is_data_field_type(name)),
-        HPi(_) => check_cancel_law(e, wty).bind(λ co => match co {
-            Some(_) => pure(True),
-            None => open(wty, "x").bind(λ oc => match oc {
-                Refused(_) => pure(False),
-                Accepted(op) => whnf_or(op.body).bind(λ wb => view(wb).bind(λ vb => match vb {
-                    HGlobal(_, name, _) => pure(is_data_field_type(name)),
-                    _ => pure(False),
-                })),
-            }),
+        HPi(_) => open(wty, "x").bind(λ oc => match oc {
+            Refused(_) => pure(False),
+            Accepted(op) => whnf_or(op.body).bind(λ wb => view(wb).bind(λ vb => match vb {
+                HGlobal(_, name, _) => pure(is_data_field_type(name)),
+                _ => pure(False),
+            })),
         }),
         _ => pure(False),
     })
@@ -89,7 +398,7 @@ fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle
         Nil => pure(acc),
         Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
             Refused(_) => project_field_list(rest, Cons(Hd(fp.term), acc), sub),
-            Accepted(fty) => whnf_or(fty).bind(λ wty => is_skippable_field(Hd(fp.term), wty).bind(λ skip => match skip {
+            Accepted(fty) => whnf_or(fty).bind(λ wty => is_skippable_field(wty).bind(λ skip => match skip {
                 True => project_field_list(rest, acc, sub),
                 False => sub(Hd(fp.term), wty, Cons(Hd(fp.term), acc)).bind(λ acc2 =>
                     project_field_list(rest, acc2, sub)),
@@ -98,8 +407,6 @@ fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle
     }
 }
 
-// Recursively project fields of a 1-constructor record / `And` / `Pair`
-// hypothesis (up to depth `fuel`), collecting all leaf field proof handles.
 fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     match fuel {
         Zero => pure(acc),
@@ -122,8 +429,6 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
     }
 }
 
-// Does `ty` end in an equation `a = b` (after opening `∀`/`→` binders, without
-// unfolding non-equation aliases like `ValidCtrlWord`)?
 fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
     match fuel {
         Zero => pure(False),
@@ -138,12 +443,6 @@ fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
     }
 }
 
-// A local `∀`-equation (`key_same: (idx: Nat) → slot_at(slots2, idx).key = …`,
-// an invariant's implication) handed to the native core as a lemma it
-// instantiates by E-matching (blackboard-solvers-design §6), beside the
-// record fields `project_expr_fields` reads. Non-equation `∀`s (like
-// `ValidCtrlWord` or `vc: ∀ g, g < len → ValidCtrlWord(…)`) and negations
-// stay locals only so `fo_close` / `rule_fire` don't process them twice.
 fn local_forall_hint(e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     view(ty).bind(λ v0 => match v0 {
         HPi(_) => pi_ends_in_eq_local(8, ty).bind(λ is_eq => match is_eq {
@@ -164,27 +463,26 @@ fn non_local_exprs(es: List<Expr>) → List<Expr> {
     }
 }
 
-fn unpack_record_hyps(bb: Blackboard, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+fn unpack_record_hyps_list(unpacked: List<Nat>, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
     match ls {
         Nil => pure(acc),
-        Cons(h, rest) => match bb_nat_in(bb.unpacked, h.ref.id) {
-            True => unpack_record_hyps(bb, rest, acc),
-            // Deep enough for a right-nested `A ∧ B ∧ C ∧ D` (`HasKeyAt`).
-            False => project_expr_fields(4, Local(h.ref), h.ty, acc).bind(λ acc1 =>
-                local_forall_hint(Local(h.ref), h.ty, acc1).bind(λ acc2 => unpack_record_hyps(bb, rest, acc2))),
+        Cons(h, rest) => match bb_nat_in(unpacked, h.ref.id) {
+            True => unpack_record_hyps_list(unpacked, rest, acc),
+            False => project_expr_fields(6, Local(h.ref), h.ty, acc).bind(λ acc1 =>
+                local_forall_hint(Local(h.ref), h.ty, acc1).bind(λ acc2 => unpack_record_hyps_list(unpacked, rest, acc2))),
         },
     }
 }
 
-fn mark_all_unpacked(bb: Blackboard, ls: List<LocalInfo>) → Blackboard {
+fn mark_all_ids(unpacked: List<Nat>, ls: List<LocalInfo>) → List<Nat> {
     match ls {
-        Nil => bb,
-        Cons(h, rest) => mark_all_unpacked(bb_mark_unpacked(bb, h.ref.id), rest),
+        Nil => unpacked,
+        Cons(h, rest) => mark_all_ids(nat_add_unique(unpacked, h.ref.id), rest),
     }
 }
 
 // ---------------------------------------------------------------------------
-// Splitting 1-constructor record / conjunction goals by field name
+// Splitting 1-constructor record / conjunction goals by field name & witnesses
 
 fn field_label(names: List<String>, k: Nat) → String {
     match names.nth(k) {
@@ -203,9 +501,6 @@ fn ctor_field_names(ty: Handle) → Tac<List<String>> {
     })
 }
 
-// Should we decompose a goal of type `w` into its constructor's fields?
-// Yes for `And`, `Pair`, `True`, and user invariant records (1 constructor,
-// not `Exists` and not a primitive/data carrier like `Span` or `BitVec` or `Eq`).
 fn splittable_record_goal(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, _) => match str_same(name, "Exists") || is_primitive_carrier(name) {
@@ -222,17 +517,13 @@ fn splittable_record_goal(w: Handle) → Tac<Bool> {
     })
 }
 
-// Collect candidate witness expressions for `Exists<A>(P)`:
-// 1. Constructor payload fields from `case : e = Ctor(w...)` equations (e.g. `r`
-//    in `v = VOk(r)`, `bytes` in `read_bytes(...) = Some(bytes)`), newest first.
-// 2. Plain named locals `Local(w.ref)`.
 fn ctor_field_exprs(fs: List<Handle>, acc: List<Expr>) → List<Expr> {
     match fs { Nil => acc, Cons(f, rest) => ctor_field_exprs(rest, Cons(Hd(f), acc)) }
 }
 
 fn collect_exists_cands(ls: List<LocalInfo>, ctor_acc: List<Expr>, loc_acc: List<Expr>) → Tac<List<Expr>> {
     match ls {
-        Nil => pure(ctor_acc ++ loc_acc),
+        Nil => pure(ctor_acc.rev() ++ loc_acc.rev()),
         Cons(l, rest) => {
             let loc2 = match unwritten(l.name) { True => loc_acc, False => Cons(Local(l.ref), loc_acc) };
             whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -279,20 +570,8 @@ fn join_names(xs: List<String>) → String {
 }
 
 // ---------------------------------------------------------------------------
-// Witnesses as holes (docs/tactics/blackboard-solvers-design.md §3.3)
-//
-// A goal that asks for witnesses before the proofs about them (`Exists<A>(P)`,
-// a record whose proof fields' types mention its data fields, like
-// `JoinVd(cy, cn, s1, c0, tok, …)`) gets a hole for each witness. Each
-// equation the proof fields' types reach through `∧`, still mentioning a
-// hole, is matched against the equations in context (`hy: yes.verdict(…) =
-// VOk(cy')` against `yes.verdict(…) = VOk(?cy)` solves `?cy := cy'`), so
-// the witnesses come from unification rather than from trying each local of
-// the right type. Once no witness is a hole, each proof field is an ordinary
-// goal for the solver.
+// Witnesses as holes (`Exists` and dependent records)
 
-// The equations `ty` reaches through `∧` and 1-constructor records, in order.
-// An `Exists` inside is left whole: its own witnesses are found when the solver reaches it.
 fn hole_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<List<Handle>>) → Tac<List<Handle>> {
     match fs {
         Nil => pure([]),
@@ -329,7 +608,6 @@ fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
     }
 }
 
-// The proofs of an equation in context: locals and hints whose type is one.
 fn equation_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
     match es {
         Nil => pure(acc.rev()),
@@ -353,11 +631,6 @@ fn match_leaf_cands(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True>
     }
 }
 
-// Solve the holes `leaf` mentions: by its own two sides where they unify
-// (`Some(v) = Some(?rs)`, once a rewrite has put the case's value in the
-// goal), else by the first equation in context it is definitionally
-// (keeping that `Defeq`'s solutions); a leaf with no hole left, or that
-// none fits, is left as it is.
 fn match_leaf(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     hole_free(Hd(leaf)).bind(λ closed => match closed {
         True => pure(trivial),
@@ -387,10 +660,6 @@ fn all_hole_free(hs: List<Handle>) → Tac<Bool> {
 
 fn locals_exprs(ls: List<LocalInfo>) → List<Expr> { ls.map(λ l => Local(l.ref)) }
 
-// The equations `ty` reaches through `∧` and through nested `∃`s, each
-// `∃`'s predicate opened under a fresh local (in order, outermost first).
-// Read under locals rather than holes, so `whnf` unfolds a transparent alias
-// (`HasKeyAt(…)`, `SwissHas(…)`) that it would leave alone over a hole.
 record BinderLeaves { leaves: List<Handle>, binders: List<LocalInfo> }
 
 fn binder_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<BinderLeaves>) → Tac<BinderLeaves> {
@@ -444,14 +713,10 @@ fn binder_leaves(fuel: Nat, ty: Handle) → Tac<BinderLeaves> {
     }
 }
 
-// `(x₁: A₁) → … → leaf` over the binders `xs` (outermost first).
 fn pi_over(xs: List<LocalRef>, leaf: Expr) → Expr {
     match xs { Nil => leaf, Cons(x, rest) => Pi(x, pi_over(rest, leaf)) }
 }
 
-// The first candidate equation `pat` (a `Π` over the binders, ending in a
-// leaf) matches that determines its first binder: the value, committed to
-// the hole `w` by `Defeq`.
 fn match_pat_cands(pat: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     match cands {
         Nil => pure(False),
@@ -509,12 +774,6 @@ fn anti_match_args(fuel: Nat, ps, ts: List<Handle>, bs: List<LocalRef>, acc: Lis
     }
 }
 
-// The binders `bs` a leaf `pat` (read under them) takes where it is laid
-// over `tgt` (a hypothesis's statement), head by head as `View` shows them,
-// a position whose heads differ skipped rather than failing the match:
-// `slot_at(slots2, 8 * g + l).key = k` over `slot_at(slots, 8 * g0 + l0).key = k`
-// binds `g := g0`, `l := l0`, the slot equation that differs being the
-// solver's to prove once the witnesses are in.
 fn anti_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match fuel {
         Zero => pure(acc),
@@ -525,33 +784,39 @@ fn anti_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<Lo
                     True => pure(Cons(Pair(x, tgt), acc)),
                     False => pure(acc),
                 },
-                _ => view(tgt).bind(λ vt => match vp {
-                    HEq(a, b) => match vt {
-                        HEq(c, d) => go(a, c, acc).bind(λ acc2 => go(b, d, acc2)),
-                        _ => pure(acc),
-                    },
-                    HGlobal(r, _, ps) => match vt {
-                        HGlobal(r2, _, ts) => match r.id.same(r2.id) && ps.len().same(ts.len()) {
-                            True => anti_match_args(f, ps, ts, bs, acc, go),
-                            False => pure(acc),
+                _ => view(tgt).bind(λ vt => {
+                    let retry_tgt = whnf_or_non_order(tgt).bind(λ wt => match wt.id.same(tgt.id) {
+                        True => pure(acc),
+                        False => go(pat, wt, acc),
+                    });
+                    match vp {
+                        HEq(a, b) => match vt {
+                            HEq(c, d) => go(a, c, acc).bind(λ acc2 => go(b, d, acc2)),
+                            _ => retry_tgt,
+                        },
+                        HGlobal(r, _, ps) => match vt {
+                            HGlobal(r2, _, ts) => match r.id.same(r2.id) && ps.len().same(ts.len()) {
+                                True => anti_match_args(f, ps, ts, bs, acc, go),
+                                False => retry_tgt,
+                            },
+                            _ => retry_tgt,
+                        },
+                        HField(o, nm, ps) => match vt {
+                            HField(o2, nm2, ts) => match str_same(nm, nm2) && ps.len().same(ts.len()) {
+                                True => go(o, o2, acc).bind(λ acc2 => anti_match_args(f, ps, ts, bs, acc2, go)),
+                                False => retry_tgt,
+                            },
+                            _ => retry_tgt,
+                        },
+                        HLocal(x, ps) => match vt {
+                            HLocal(x2, ts) => match x.id.same(x2.id) && ps.len().same(ts.len()) {
+                                True => anti_match_args(f, ps, ts, bs, acc, go),
+                                False => retry_tgt,
+                            },
+                            _ => retry_tgt,
                         },
                         _ => pure(acc),
-                    },
-                    HField(o, nm, ps) => match vt {
-                        HField(o2, nm2, ts) => match str_same(nm, nm2) && ps.len().same(ts.len()) {
-                            True => go(o, o2, acc).bind(λ acc2 => anti_match_args(f, ps, ts, bs, acc2, go)),
-                            False => pure(acc),
-                        },
-                        _ => pure(acc),
-                    },
-                    HLocal(x, ps) => match vt {
-                        HLocal(x2, ts) => match x.id.same(x2.id) && ps.len().same(ts.len()) {
-                            True => anti_match_args(f, ps, ts, bs, acc, go),
-                            False => pure(acc),
-                        },
-                        _ => pure(acc),
-                    },
-                    _ => pure(acc),
+                    }
                 }),
             })
         },
@@ -576,14 +841,6 @@ fn strict_args(ps, ts: List<Handle>, acc: List<Pair<LocalRef, Handle>>,
     }
 }
 
-// `anti_match` where every position must agree, head by head as `View`
-// shows them: a binder takes its first value (a later one must be the
-// same), any other position the same head over the same arguments, or two
-// terms `View` reads no further (literals) taken as agreeing. `None` at the
-// first that does not. Only views are compared: the pattern is read under
-// binders opened beside the goal's scope, so the two sides cannot meet in
-// one conversion. The exact matches go first so `g < ctrl.len()` binds `?g`
-// before a loose pass lays `?g < ctrl.len()` over `s < step`.
 fn strict_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<Option<List<Pair<LocalRef, Handle>>>> {
     match fuel {
         Zero => pure(None),
@@ -627,10 +884,6 @@ fn anti_score_args(ps, ts: List<Handle>, n: Nat, go: Handle → Handle → Tac<N
     }
 }
 
-// How far `pat` laid over `tgt` is from matching (`anti_match`'s skipped
-// positions): two different atoms (`k2` over `key`) count 2, any other
-// position whose heads differ (`slots.put(…)` over `slots`, which an
-// equation may relate) 1, a binder 0.
 fn anti_score(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>) → Tac<Nat> {
     match fuel {
         Zero => pure(0),
@@ -663,8 +916,6 @@ fn anti_score(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>) → Tac<Nat> {
     }
 }
 
-// The values `anti_match` of `leaf` over each candidate gives the outer
-// binder `x`, each with its `anti_score`.
 fn anti_match_vals(x: LocalRef, bs: List<LocalRef>, leaf: Handle, cands: List<Pair<Expr, Handle>>, acc: List<Pair<Nat, Handle>>) → Tac<List<Pair<Nat, Handle>>> {
     match cands {
         Nil => pure(acc.rev()),
@@ -692,11 +943,6 @@ fn commit_first(w: Handle, vals: List<Pair<Nat, Handle>>) → Tac<Bool> {
     }
 }
 
-// `anti_match` of a leaf over each candidate, the value the closest one
-// (least `anti_score`, the first among equals) gives the outer binder `x`
-// committed to the hole `w`: `slot_at(slots2, 8 * ?g + ?l).key = k2` takes
-// its `?g` from `slot_at(slots, 8 * g + l).key = k2` (a rewritten slot)
-// rather than from `slot_at(slots2, 8 * g0 + l0).key = key` (another key).
 fn anti_match_cands(x: LocalRef, bs: List<LocalRef>, leaf: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     anti_match_vals(x, bs, leaf, cands, []).bind(λ vals => commit_first(w, vals.foldl(λ acc v => insert_by_score(v, acc), [])))
 }
@@ -711,61 +957,131 @@ fn anti_match_leaves(x: LocalRef, bs: List<LocalRef>, leaves: List<Handle>, w: H
     }
 }
 
-// Solve the witness hole `w` of `Exists<A>(P)` from the context: `P` opened
-// under a local where it is a `λ`, its equations read there through `∧`,
-// a transparent alias and nested `∃`s (`binder_leaves`), and each matched
-// against the equations in context with the binders as unknowns, so
-// `∃ g, ∃ l, HasKeyAt(ctrl, slots, g, l, k)` meets
-// `slot_at(slots, 8 * g0 + l0).key = k` and takes `g0`; where none matches
-// outright, laid over them loosely (`anti_match`), so a witness carried
-// across a rewritten slot (`slots2` for `slots`) is still found. Else
-// (`P` not a `λ`), `P(?w)`'s own equations unified as they stand.
 fn solve_exists_hole(pred_h, pty, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     let direct = hole_leaves(16, pty).bind(λ leaves => match_leaves(leaves, cands));
     open(pred_h, "w").bind(λ oc => match oc {
         Refused(_) => direct,
         Accepted(op) => as_type(Hd(op.body)).bind(λ tc => match tc {
             Refused(_) => direct,
-            Accepted(body) => binder_leaves(16, body).bind(λ bl =>
-                {
-                    let bs = Cons(op.local.ref, bl.binders.map(λ b => b.ref));
-                    match_binder_leaves(bs, bl.leaves, w, cands).bind(λ hit => match hit {
+            Accepted(body) => binder_leaves(16, body).bind(λ bl => {
+                let bs = Cons(op.local.ref, bl.binders.map(λ b => b.ref));
+                match_binder_leaves(bs, bl.leaves, w, cands).bind(λ hit => match hit {
+                    True => pure(trivial),
+                    False => anti_match_leaves(op.local.ref, bs, bl.leaves, w, cands).bind(λ hit2 => match hit2 {
                         True => pure(trivial),
-                        False => anti_match_leaves(op.local.ref, bs, bl.leaves, w, cands).bind(λ hit2 => match hit2 {
-                            True => pure(trivial),
-                            False => direct,
-                        }),
-                    })
-                }),
+                        False => direct,
+                    }),
+                })
+            }),
         }),
     })
 }
 
-// `Exists<A>(P)` with its witness a hole, solved by matching `P(?w)`'s
-// equations (through `∧`, a transparent alias, and nested `∃`s, so
-// `∃ g, ∃ l, HasKeyAt(…, g, l, k)` meets `slot_at(slots, 8 * g0 + l0).key = k`
-// and takes the witnesses an unpacked hypothesis brought) against the
-// context; `fallback` where that leaves it a hole or the solver cannot
-// prove `P(w)`.
+inductive SpiZonk {
+    SZLocal(r: LocalRef),
+    SZLit(n: Nat),
+    SZGlobal(g: GlobalRef),
+    SZField(base: SpiZonk, fname: String),
+    SZApp(f: SpiZonk, a: SpiZonk),
+}
+
+fn spi_zonk_args_ast(f: Handle → Tac<Option<SpiZonk>>, acc: SpiZonk, xs: List<Handle>) → Tac<Option<SpiZonk>> {
+    match xs {
+        Nil => pure(Some(acc)),
+        Cons(x, rest) => f(x).bind(λ ox => match ox {
+            None => pure(None),
+            Some(zx) => spi_zonk_args_ast(f, SZApp(acc, zx), rest),
+        }),
+    }
+}
+
+fn spi_zonk_ast(fuel: Nat, h: Handle) → Tac<Option<SpiZonk>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => {
+            let rec = λ (a: Handle) => spi_zonk_ast(f, a);
+            view(h).bind(λ v => match v {
+                HLocal(loc, args) => spi_zonk_args_ast(rec, SZLocal(loc), args),
+                HLit(n) => pure(Some(SZLit(n))),
+                HGlobal(gf, _, args) => spi_zonk_args_ast(rec, SZGlobal(gf), args),
+                HCtor(gf, _, _, args) => spi_zonk_args_ast(rec, SZGlobal(gf), args),
+                HField(o, nm, args) => rec(o).bind(λ oo => match oo {
+                    None => pure(None),
+                    Some(zo) => spi_zonk_args_ast(rec, SZField(zo, nm), args),
+                }),
+                _ => pure(None),
+            })
+        },
+    }
+}
+
+fn spi_find_field_proj(fs: List<FieldProj>, want: String) → Option<Handle> {
+    match fs {
+        Nil => None,
+        Cons(fp, rest) => match str_same(fp.name, want) {
+            True => Some(fp.term),
+            False => spi_find_field_proj(rest, want),
+        },
+    }
+}
+
+fn spi_rebuild_ast(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => match z {
+            SZLocal(loc) => pure(Some(Local(loc))),
+            SZLit(n) => pure(Some(NatLit(n))),
+            SZGlobal(gf) => pure(Some(Global(gf))),
+            SZField(base, nm) => spi_rebuild_ast(f, base).bind(λ ob => match ob {
+                None => pure(None),
+                Some(be) => fields(be).bind(λ fc => match fc {
+                    Refused(_) => pure(None),
+                    Accepted(proj) => match spi_find_field_proj(proj.fields, nm) {
+                        None => pure(None),
+                        Some(fh) => pure(Some(Hd(fh))),
+                    },
+                }),
+            }),
+            SZApp(fnz, az) => spi_rebuild_ast(f, fnz).bind(λ of => match of {
+                None => pure(None),
+                Some(fe) => spi_rebuild_ast(f, az).bind(λ oa => match oa {
+                    None => pure(None),
+                    Some(ae) => pure(Some(App(fe, ae))),
+                }),
+            }),
+        },
+    }
+}
+
 fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     mark().bind(λ m => hole(ty_h).bind(λ hc => match hc {
         Refused(_) => fallback,
         Accepted(w) => as_type(App(Hd(pred_h), Hd(w))).bind(λ tc => match tc {
             Refused(_) => restore(m).bind(λ _ => fallback),
             Accepted(pty) => equation_cands(locals_exprs(locals) ++ hints, []).bind(λ cands =>
-                    solve_exists_hole(pred_h, pty, w, cands).bind(λ _ => hole_free(Hd(w)).bind(λ found => match found {
-                        False => restore(m).bind(λ _ => fallback),
-                        True => attempt(focus(GoalInfo(pty, locals), sub)).bind(λ o => match o {
+                solve_exists_hole(pred_h, pty, w, cands).bind(λ _ => hole_free(Hd(w)).bind(λ found => match found {
+                    False => restore(m).bind(λ _ => fallback),
+                    True => spi_zonk_ast(8, w).bind(λ oz => match oz {
+                        Some(za) => restore(m).bind(λ _ => spi_rebuild_ast(8, za).bind(λ owe => match owe {
+                            None => fallback,
+                            Some(we) => as_type(App(Hd(pred_h), we)).bind(λ tc2 => match tc2 {
+                                Refused(_) => fallback,
+                                Accepted(pty2) => attempt(focus(GoalInfo(pty2, locals), sub)).bind(λ o => match o {
+                                    Done(pf) => pure(mk_ex(we, pf)),
+                                    Failed(_, _) => fallback,
+                                }),
+                            }),
+                        })),
+                        None => attempt(focus(GoalInfo(pty, locals), sub)).bind(λ o => match o {
                             Done(pf) => pure(mk_ex(Hd(w), pf)),
                             Failed(_, _) => restore(m).bind(λ _ => fallback),
                         }),
-                    }))),
+                    }),
+                }))),
         }),
     }))
 }
 
-// Is a field of this type one the solver proves (an equation, a connective,
-// an implication), rather than a witness the proofs' types mention?
 fn is_proof_field(t: Handle) → Tac<Bool> {
     whnf_or(t).bind(λ w => view(w).bind(λ v => match v {
         HEq(_, _) => pure(True),
@@ -776,9 +1092,6 @@ fn is_proof_field(t: Handle) → Tac<Bool> {
     }))
 }
 
-// Which of a constructor's `n` fields a later field's type mentions: its
-// type `(f_0: T_0) → (f_1: T_1) → …` opened one binder at a time, each
-// binder's `dependent`. `None` where the type is not such a telescope.
 fn field_deps(n: Nat, t: Handle) → Tac<Option<List<Bool>>> {
     match n {
         Zero => pure(Some([])),
@@ -804,11 +1117,6 @@ fn ctor_field_deps(cf: Handle, n: Nat) → Tac<Option<List<Bool>>> {
 
 record RecField { hole: Handle, ty: Handle, proof: Bool }
 
-// A field is a witness, given a hole solved from the context, when a later
-// field's type mentions it (`deps`) and it is not itself a proposition the
-// solver proves; every other field (an equation, a connective, a domain
-// invariant record like `InvAt(h, w)`) is an obligation proved once the
-// witnesses are solved. Without `deps`, by the field type's head alone.
 fn rec_fields(hs: List<Handle>, deps: Option<List<Bool>>, acc: List<RecField>) → Tac<List<RecField>> {
     let dep_here: Option<Bool> = match deps { Some(Cons(d, _)) => Some(d), _ => None };
     let deps_rest: Option<List<Bool>> = match deps { Some(Cons(_, ds)) => Some(ds), _ => None };
@@ -836,8 +1144,6 @@ fn rec_leaves(fs: List<RecField>) → Tac<List<Handle>> {
 
 record RecArgs { args: List<Expr>, notes: List<Note>, failed: List<String> }
 
-// Each field's argument: a witness as its (solved) hole, a proof field
-// proved by `sub` at its type, now hole-free.
 fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<RecArgs> {
     match fs {
         Nil => pure(RecArgs([], [], [])),
@@ -854,9 +1160,6 @@ fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k
     }
 }
 
-// A one-constructor goal some of whose fields' types mention earlier
-// fields (which `Constructor` refuses): the constructor applied to a hole
-// per field, the witnesses solved from the context, the proofs by `sub`.
 fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     ctors(w).bind(λ c => match c {
         Accepted(Cons(ci, Nil)) => match ci.ctor {
@@ -879,13 +1182,10 @@ fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<
     })
 }
 
-fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub_fast, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Cons(ty_h, Cons(pred_h, Nil))) => match str_same(name, "Exists") {
             False => fallback,
-            // `Exists`'s own constructor at the goal's parameters, so the
-            // proof cites only `logic` (a client may import the tactic
-            // `for tactics`, issues/tactic-only-imports.md).
             True => ctors(w).bind(λ cc => match cc {
                 Accepted(Cons(ci, Nil)) => match ci.ctor {
                     None => fallback,
@@ -893,7 +1193,8 @@ fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: T
                         let mk_ex = λ (x: Expr) (pf: Expr) => App(App(Hd(cf), x), pf);
                         synth_exists(ty_h, pred_h, mk_ex, locals, hints, sub,
                             collect_exists_cands(locals, [], []).bind(λ cands =>
-                                try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub, fallback)))
+                                try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub_fast,
+                                    try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub, fallback))))
                     },
                 },
                 _ => fallback,
@@ -919,14 +1220,9 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
     }
 }
 
-// A goal that is a transparent predicate alias (`fn HasKeyAt(…) → Type { … ∧ … }`,
-// `fn SwissHas(…) → Type { ∃ g, … }`) restated as the connective or equation
-// it unfolds to, so the rest of the driver (pre-inversion included) reads the
-// goal's real shape. Data carriers, `Not` (handled by `intro_all`), `Π`-aliases
-// (like `Span::Disjoint` / `Span::Within` or registered `LensRule` relations,
-// which domain solvers handle intact and which fall back to unfolding if
-// `solve_leaf` fails), and definitions that unfold to anything else (`Nat::Lt`
-// to a `match`, a record to itself) are left as they are.
+// ---------------------------------------------------------------------------
+// Leading `∀`/`→`/`¬` introduction & transparent predicate alias unfolding
+
 fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<Expr>) → Tac<Expr> {
     match is_primitive_carrier(name) || is_connective_name(name) {
         True => body,
@@ -941,8 +1237,6 @@ fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<E
     }
 }
 
-// `t` at the current goal, a transparent predicate alias goal unfolded
-// first (a field or witness statement `sub` reaches without `intro_all`).
 fn unfold_alias_here(t: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HGlobal(_, name, _) => unfold_alias_goal(g, name, t, t),
@@ -950,91 +1244,69 @@ fn unfold_alias_here(t: Tac<Expr>) → Tac<Expr> {
     }))
 }
 
-// Introduce all leading `∀`/`→` binders (stopping at `HEq` or non-`HPi`,
-// beta-reducing `HOther` motives like `(λ n => (k: Nat) → ...)(Succ(n'))`),
-// and a `¬P` goal's `P`, so its hypothesis is split and inverted like any
-// other local. A transparent predicate alias goal is unfolded first
-// (`unfold_alias_goal`).
-fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
+fn spi_branch_under(fallback: Option<LocalRef>, ls: List<LocalInfo>) → Option<LocalRef> {
+    match ls { Cons(l, _) => Some(l.ref), Nil => fallback }
+}
+
+fn intro_all_u(fuel: Nat, u: Option<LocalRef>, body: Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
     match fuel {
-        Zero => body,
+        Zero => body(u),
         Succ(f) => goal().bind(λ g => view(g.target).bind(λ v0 => match v0 {
-            HEq(_, _) => body,
+            HEq(_, _) => body(u),
             HGlobal(r, gname, _) => is_global(r, "Not").bind(λ is_not => match is_not {
-                False => unfold_alias_goal(g, gname, intro_all(f, body), body),
+                False => unfold_alias_goal(g, gname, intro_all_u(f, u, body), body(u)),
                 True => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => match vw {
                     HPi(_) => open(wt, "h").bind(λ oc => match oc {
-                        Refused(_) => body,
-                        Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                        Refused(_) => body(u),
+                        Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all_u(f, Some(op.local.ref), body))
                             .bind(λ p => pure(Lam(op.local.ref, p))),
                     }),
-                    _ => body,
+                    _ => body(u),
                 })),
             }),
             HPi(_) => open(g.target, "h").bind(λ oc => match oc {
-                Refused(_) => body,
-                Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                Refused(_) => body(u),
+                Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all_u(f, Some(op.local.ref), body))
                     .bind(λ p => pure(Lam(op.local.ref, p))),
             }),
             HOther => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => match vw {
                 HPi(_) => open(wt, "h").bind(λ oc => match oc {
-                    Refused(_) => body,
-                    Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                    Refused(_) => body(u),
+                    Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all_u(f, Some(op.local.ref), body))
                         .bind(λ p => pure(Lam(op.local.ref, p))),
                 }),
-                _ => body,
+                _ => body(u),
             })),
-            _ => body,
+            _ => body(u),
         })),
     }
 }
 
-// The frame laws the native core (`congruence_with`) is handed beside the
-// caller's names: an update read at another index, past the end, and its
-// length. The core instantiates one only where the graph has a call of its
-// left side's head, so the rest cost one lookup.
-fn core_frame_lemmas() → List<String> {
-    ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
-}
-
-fn str_dedup_go(xs, acc: List<String>) → List<String> {
-    match xs {
-        Nil => acc.rev(),
-        Cons(x, rest) => match str_in(acc, x) {
-            True => str_dedup_go(rest, acc),
-            False => str_dedup_go(rest, Cons(x, acc)),
-        },
-    }
-}
-
-fn str_dedup(xs: List<String>) → List<String> { str_dedup_go(xs, []) }
-
-// `core_rule_names` once some rule is registered (or built-in sequence rules
-// match the goal, locals, or initial hints).
-fn core_rule_names_go(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<Expr>) → Tac<List<String>> {
-    goal().bind(λ g => context_global_ids_with_hints(g, hints).bind(λ present =>
-        collect_rule_lemmas(present, std_seq_rules() ++ frames, []).bind(λ fnames =>
-            rl_active(present, rules, []).bind(λ active =>
-                available_names(str_dedup(fnames ++ rl_names_of(EMatch, active) ++ rl_names_of(Rewrite, active)))))))
-}
-
-// The registered equations the native core is handed beside those: the
-// lemmas of each built-in/registered `FrameRule` and each `EMatch` / `Rewrite`
-// `GrindRule` whose trigger the goal, a local, or a hint mentions where the
-// run starts.
-fn core_rule_names(frames: List<FrameRule>, rules: List<GrindRule>, hints: List<Expr>) → Tac<List<String>> {
-    core_rule_names_go(frames, rules, hints)
+fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
+    intro_all_u(fuel, None, λ _ => body)
 }
 
 // ---------------------------------------------------------------------------
-// First-order chaining: hypotheses up to congruence, `∀`-implications used
-// backwards (docs/tactics/blackboard-solvers-design.md §3.5)
+// First-order chaining & congruence-modulo-`hgrind` transport
+
+record SpiCfg {
+    lemmas: List<Expr>,
+    split_depth: Nat,
+    frames: List<FrameRule>,
+    rules: List<GrindRule>,
+    lenses: List<LensRule>,
+    under: Option<LocalRef>,
+}
+
+fn SpiCfg::with_under(self cfg: SpiCfg, u: Option<LocalRef>) → SpiCfg {
+    SpiCfg(cfg.lemmas, cfg.split_depth, cfg.frames, cfg.rules, cfg.lenses, u)
+}
+
+fn SpiCfg::with_split_depth(self cfg: SpiCfg, sd: Nat) → SpiCfg {
+    SpiCfg(cfg.lemmas, sd, cfg.frames, cfg.rules, cfg.lenses, cfg.under)
+}
 
 record Diff { lhs: Handle, rhs: Handle, proof: Expr }
-
-// Collect direct local equations `(e, (lhs, rhs))` once per `transport_hyp`
-// call using `l.ty` directly (zero `infer` requests), then match `a = b` or
-// `b = a` against that small list without invoking the full E-graph solver.
 record EqFact { proof: Expr, lhs: Handle, rhs: Handle }
 
 fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact>> {
@@ -1069,11 +1341,13 @@ fn direct_eq_among(eqs: List<EqFact>, a, b: Handle, sym_ref: Option<GlobalRef>) 
     }
 }
 
-// The core's proof of `a = b`, at the current goal's context.
-fn core_equation(lemmas: List<Expr>, hints: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
+fn hgrind_equation(cfg: SpiCfg, hints: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
     goal().bind(λ g => as_type(Equation(Hd(a), Hd(b))).bind(λ ec => match ec {
         Refused(_) => pure(None),
-        Accepted(eqty) => attempt(focus(GoalInfo(eqty, g.locals), complete(congruence_with_exprs(lemmas, hints)))).bind(λ o => match o {
+        Accepted(eqty) => attempt(focus(GoalInfo(eqty, g.locals),
+            hgrind_with_impl(cfg.lemmas, extra_facts := hints, max_gen := 1, split_depth := 0, omega_cert := True,
+                under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses)
+        )).bind(λ o => match o {
             Done(p) => pure(Some(p)),
             Failed(_, _) => pure(None),
         }),
@@ -1099,43 +1373,39 @@ fn diff_args(ps, qs: List<Handle>, eq_fn: Handle → Handle → Tac<Option<Expr>
     }
 }
 
-// The outermost subterms where `p` and `q` (laid over each other head by
-// head) differ and `eq_fn` proves them equal: `probe_group(m,
-// swiss_h1(slot_at(slots, i).key), s)` against its `slots2` spelling, not the
-// `slots`/`slots2` that no equation relates.
 fn diff_at(fuel: Nat, p, q: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Option<Diff>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
-          let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, eq_fn);
-          view(p).bind(λ vp => view(q).bind(λ vq => match vp {
-            HGlobal(r, _, ps) => match vq {
-                HGlobal(r2, _, qs) => match r.id.same(r2.id) && ps.len().same(qs.len()) {
-                    True => diff_args(ps, qs, eq_fn, go),
-                    False => pure(None),
+            let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, eq_fn);
+            view(p).bind(λ vp => view(q).bind(λ vq => match vp {
+                HGlobal(r, _, ps) => match vq {
+                    HGlobal(r2, _, qs) => match r.id.same(r2.id) && ps.len().same(qs.len()) {
+                        True => diff_args(ps, qs, eq_fn, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HField(o, nm, ps) => match vq {
+                    HField(o2, nm2, qs) => match str_same(nm, nm2) && ps.len().same(qs.len()) {
+                        True => diff_args(Cons(o, ps), Cons(o2, qs), eq_fn, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HLocal(x, ps) => match vq {
+                    HLocal(x2, qs) => match x.id.same(x2.id) && ps.len().same(qs.len()) {
+                        True => diff_args(ps, qs, eq_fn, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HEq(a, b) => match vq {
+                    HEq(c, d) => diff_args([a, b], [c, d], eq_fn, go),
+                    _ => pure(None),
                 },
                 _ => pure(None),
-            },
-            HField(o, nm, ps) => match vq {
-                HField(o2, nm2, qs) => match str_same(nm, nm2) && ps.len().same(qs.len()) {
-                    True => diff_args(Cons(o, ps), Cons(o2, qs), eq_fn, go),
-                    False => pure(None),
-                },
-                _ => pure(None),
-            },
-            HLocal(x, ps) => match vq {
-                HLocal(x2, qs) => match x.id.same(x2.id) && ps.len().same(qs.len()) {
-                    True => diff_args(ps, qs, eq_fn, go),
-                    False => pure(None),
-                },
-                _ => pure(None),
-            },
-            HEq(a, b) => match vq {
-                HEq(c, d) => diff_args([a, b], [c, d], eq_fn, go),
-                _ => pure(None),
-            },
-            _ => pure(None),
-          }))
+            }))
         },
     }
 }
@@ -1154,9 +1424,6 @@ fn is_order_or_eq(h: Handle) → Tac<Bool> {
     })
 }
 
-// Unfold a `spec fn` predicate alias (`SlotFull`, `SlotEmpty`, …) one step at a
-// time until it reaches an order predicate (`Lt`/`Le`) or equation (`=`),
-// stopping before `whnf` can blow past `Nat::Le` into a stuck `match`.
 fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
     match fuel {
         Zero => pure(None),
@@ -1173,16 +1440,13 @@ fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
     }
 }
 
-// The goal from `e: src`, where the two statements differ only in subterms
-// `eq_fn` proves equal: each difference rewritten (`logic::eq_subst_l` at
-// the goal abstracted over it) until the goal is `src`.
 fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Expr> {
     goal().bind(λ g => defeq_clean(Hd(src), Hd(g.target)).bind(λ same => match same {
         True => pure(e),
         False => match fuel {
             Zero => fail("transport: the statements still differ", []),
             Succ(f) => diff_at(8, g.target, src, eq_fn).bind(λ dc => match dc {
-                None => fail("transport: no difference the core proves equal", []),
+                None => fail("transport: no difference proved equal", []),
                 Some(d) => abstract_over(g.target, Hd(d.lhs)).bind(λ mc => match mc {
                     Refused(why) => fail("transport: " ++ why, []),
                     Accepted(motive) => as_type(App(Hd(motive), Hd(d.rhs))).bind(λ tc => match tc {
@@ -1199,8 +1463,8 @@ fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle �
     }))
 }
 
-fn transport_into(fuel: Nat, e: Expr, src: Handle, lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
-    transport_into_eq(fuel, e, src, λ a b => core_equation(lemmas, hints, a, b))
+fn transport_into(fuel: Nat, e: Expr, src: Handle, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+    transport_into_eq(fuel, e, src, λ a b => hgrind_equation(cfg, hints, a, b))
 }
 
 fn same_head(a, b: Handle) → Tac<Bool> {
@@ -1212,54 +1476,50 @@ fn same_head(a, b: Handle) → Tac<Bool> {
     }))
 }
 
-fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>, lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
+fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     let has_eqs = match eqs { Nil => False, Cons(_, _) => True };
     match es {
         Nil => fail("transport: no hypothesis is the goal up to congruence", []),
         Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
-            True => transport_among(rest, eqs, sym_ref, lemmas, hints),
+            True => transport_among(rest, eqs, sym_ref, cfg, hints),
             False => goal().bind(λ g => infer(e).bind(λ ic => match ic {
-                Refused(_) => transport_among(rest, eqs, sym_ref, lemmas, hints),
-                // An alias hypothesis (`GroupHasEmpty(…)`) is laid over an
-                // unfolded goal (its `∃`) at its own unfolding. Never unfold
-                // `Nat::fits` / `BitVec::fits` (whose `BitVec::modulus(64)`
-                // forces unary `2^64` in `defeq`).
+                Refused(_) => transport_among(rest, eqs, sym_ref, cfg, hints),
                 Accepted(ty0) => is_fits_handle(ty0).bind(λ is_f => match is_f {
-                    True => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                    True => transport_among(rest, eqs, sym_ref, cfg, hints),
                     False => same_head(ty0, g.target).bind(λ sh0 => match sh0 {
                         True => pure(ty0),
                         False => whnf_or_non_order(ty0),
                     }).bind(λ ty => same_head(ty, g.target).bind(λ sh => match sh {
                         False => match has_eqs {
-                            False => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                            False => transport_among(rest, eqs, sym_ref, cfg, hints),
                             True => is_order_or_eq(g.target).bind(λ oeq => match oeq {
-                                False => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                False => transport_among(rest, eqs, sym_ref, cfg, hints),
                                 True => view(ty0).bind(λ v0 => match v0 {
                                     HGlobal(_, n0, _) => match is_primitive_carrier(n0) || is_connective_name(n0) {
-                                        True => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                        True => transport_among(rest, eqs, sym_ref, cfg, hints),
                                         False => unfold_to_order_or_eq(2, ty0).bind(λ ou => match ou {
-                                            None => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                            None => transport_among(rest, eqs, sym_ref, cfg, hints),
                                             Some(u) => same_head(u, g.target).bind(λ sh2 => match sh2 {
-                                                False => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                                False => transport_among(rest, eqs, sym_ref, cfg, hints),
                                                 True => {
                                                     let direct_eq = λ (a: Handle) (b: Handle) => direct_eq_among(eqs, a, b, sym_ref);
                                                     attempt(complete(transport_into_eq(4, e, u, direct_eq))).bind(λ od => match od {
                                                         Done(p) => pure(p),
-                                                        Failed(_, _) => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                                        Failed(_, _) => transport_among(rest, eqs, sym_ref, cfg, hints),
                                                     })
                                                 },
                                             }),
                                         }),
                                     },
-                                    _ => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                    _ => transport_among(rest, eqs, sym_ref, cfg, hints),
                                 }),
                             }),
                         },
                         True => {
                             let direct_eq = λ (a: Handle) (b: Handle) => direct_eq_among(eqs, a, b, sym_ref);
-                            let try_core = attempt(complete(transport_into(4, e, ty, lemmas, hints))).bind(λ o => match o {
+                            let try_core = attempt(complete(transport_into(4, e, ty, cfg, hints))).bind(λ o => match o {
                                 Done(p) => pure(p),
-                                Failed(_, _) => transport_among(rest, eqs, sym_ref, lemmas, hints),
+                                Failed(_, _) => transport_among(rest, eqs, sym_ref, cfg, hints),
                             });
                             match has_eqs {
                                 False => try_core,
@@ -1291,29 +1551,27 @@ fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>
     }
 }
 
-// A non-equation goal (`GroupHasEmpty(ctrl, probe_group(…slots…))`) from a
-// hypothesis or hint that states it up to equal subterms (`…slots2…`).
-fn transport_hyp(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
+fn transport_hyp(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
-        HEq(_, _) => fail("transport: an equation is the core's", []),
-        _ => collect_local_eqs(g.locals, []).bind(λ eqs => lookup_opt("solver_bool::br_sym").bind(λ sr =>
-            transport_among(locals_exprs(g.locals) ++ non_local_exprs(hints), eqs, sr, lemmas, hints))),
+        HEq(_, _) => fail("transport: equation", []),
+        _ => collect_local_eqs(g.locals, []).bind(λ eqs => lookup_opt("sym").bind(λ sr =>
+            transport_among(locals_exprs(g.locals) ++ non_local_exprs(hints), eqs, sr, cfg, hints))),
     }))
 }
 
-// A premise of a hypothesis used backwards: by a local or hint, `omega`,
-// `bv_omega`, the core, or a hypothesis up to congruence.
-fn chain_premise(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
+fn chain_premise(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
         complete(arith_with(hints)),
-        complete(congruence_with_exprs(lemmas, hints)),
-        complete(transport_hyp(lemmas, hints)),
+        complete(hgrind_with_impl(cfg.lemmas, extra_facts := [], max_gen := 1, split_depth := 0, omega_cert := True,
+            under := cfg.under, frames := [], rules := [], lenses := [])),
+        complete(hgrind_with_impl(cfg.lemmas, extra_facts := hints, max_gen := 1, split_depth := 0, omega_cert := True,
+            under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses)),
+        complete(transport_hyp(cfg, hints)),
     ])
 }
 
-// Is `ty` a `∀`/`→` (a `¬` included)?
 fn is_pi_type(ty: Handle) → Tac<Bool> {
     view(ty).bind(λ v => match v {
         HPi(_) => pure(True),
@@ -1354,8 +1612,6 @@ fn chain_among(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     }
 }
 
-// The binders of `ty`'s telescope, opened in order: each local, whether a
-// later type mentions it, and the final codomain.
 record Telescope { binders: List<Pair<LocalInfo, Bool>>, cod: Handle }
 
 fn telescope(fuel: Nat, ty: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
@@ -1408,15 +1664,10 @@ fn strict_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<Local
     }
 }
 
-// The binders each premise takes from the statements `srcs`: first from the
-// ones it matches exactly (`strict_match`), then, for those still open,
-// laid over them loosely (`anti_match`).
 fn anti_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     strict_match_prems(prems, srcs, bs, acc).bind(λ acc1 => anti_match_prems_go(prems, srcs, bs, acc1))
 }
 
-// The leading parameters' values, each bound by `binding_of`; `None` where
-// one is not.
 fn lead_values(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>, out: List<Expr>) → Option<List<Expr>> {
     match bs {
         Nil => Some(out.rev()),
@@ -1434,15 +1685,6 @@ fn app_all(f: Expr, xs: List<Expr>) → Expr {
     match xs { Nil => f, Cons(x, rest) => app_all(App(f, x), rest) }
 }
 
-fn is_false_goal(t: Handle) → Tac<Bool> {
-    lookup_opt("False").bind(λ fo => match fo { Some(f) => is_false(f, t), None => pure(False) })
-}
-
-// A `False` goal by a hypothesis `∀ x̄, P₁ → … → ¬Q` whose parameters the
-// match on `False` leaves open: they are read off the context instead,
-// each premise (`¬Q`'s `Q` included) laid over the locals' statements
-// (`anti_match`), then the instance used backwards, its premises
-// closed up to congruence (`probe_closed` at `GroupHasEmpty(ctrl, …slots2…)`).
 fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     match cs {
         Nil => fail("chain: no hypothesis refutes the context", []),
@@ -1466,10 +1708,6 @@ fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     }
 }
 
-// Walk a telescope's binders in order, instantiating each dependent binder
-// from `acc` and discharging each non-dependent premise with `prem`, so
-// interleaved telescopes like `(g: Nat) → g < n → (l: Nat) → l < 8 → P(g, l)`
-// are saturated completely.
 fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>,
                  f: Expr, ty: Handle, locals: List<LocalInfo>, prem: Tac<Expr>) → Tac<Option<Pair<Expr, Handle>>> {
     match bs {
@@ -1505,15 +1743,6 @@ fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handl
     }
 }
 
-// A non-equation goal by a hypothesis `∀ x̄, P₁ → … → Q(x̄)` whose conclusion
-// `Q(x̄)` matches the goal only up to congruence (e.g. `vc: ∀ g, g < ctrl.len()
-// → ValidCtrlWord(ctrl_at(ctrl, g))` against `ValidCtrlWord(ctrl_at(ctrl.put(…), g))`):
-// read the dependent parameters via `anti_match`, saturate the interleaved
-// telescope (discharging premises via `prem`), and transport the resulting
-// fact into the goal along congruent subterms.
-// Like `telescope`, but stops as soon as `ty` already shares a head with
-// `target` (e.g. stops at `ValidCtrlWord(ctrl_at(ctrl, g))` instead of
-// unfolding `ValidCtrlWord` through its `∀ lane` body into `ValidCtrlByte`).
 fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
     match fuel {
         Zero => pure(Telescope(acc.rev(), ty)),
@@ -1533,7 +1762,7 @@ fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, 
     }
 }
 
-fn chain_transport(cs: List<Pair<Expr, Handle>>, lemmas: List<Expr>, hints: List<Expr>, prem: Tac<Expr>) → Tac<Expr> {
+fn chain_transport(cs: List<Pair<Expr, Handle>>, cfg: SpiCfg, hints: List<Expr>, prem: Tac<Expr>) → Tac<Expr> {
     match cs {
         Nil => fail("chain: no hypothesis concludes the goal up to congruence", []),
         Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => telescope_to_target(24, c.snd, g.target, []).bind(λ tel =>
@@ -1541,7 +1770,7 @@ fn chain_transport(cs: List<Pair<Expr, Handle>>, lemmas: List<Expr>, hints: List
                 True => pure(Pair(True, tel.cod)),
                 False => whnf_or_non_order(tel.cod).bind(λ wc => same_head(wc, g.target).bind(λ sh1 => pure(Pair(sh1, wc)))),
             }).bind(λ matched => match matched.fst {
-                False => restore(m).bind(λ _ => chain_transport(rest, lemmas, hints, prem)),
+                False => restore(m).bind(λ _ => chain_transport(rest, cfg, hints, prem)),
                 True => match tel.binders {
                     Cons(_, _) => {
                         let bs = tel.binders.map(λ b => b.fst.ref);
@@ -1549,79 +1778,504 @@ fn chain_transport(cs: List<Pair<Expr, Handle>>, lemmas: List<Expr>, hints: List
                         anti_match(12, matched.snd, g.target, bs, []).bind(λ acc0 =>
                             anti_match_prems(prems, g.locals.map(λ l => l.ty), bs, acc0).bind(λ acc =>
                                 restore(m).bind(λ _ => sat_telescope(tel.binders, acc, c.fst, c.snd, g.locals, prem).bind(λ sat => match sat {
-                                    None => chain_transport(rest, lemmas, hints, prem),
+                                    None => chain_transport(rest, cfg, hints, prem),
                                     Some(res) => same_head(res.snd, g.target).bind(λ rsh => match rsh {
                                         True => pure(res.snd),
                                         False => whnf_or_non_order(res.snd),
-                                    }).bind(λ rty => attempt(complete(transport_into(4, res.fst, rty, lemmas, hints))).bind(λ o => match o {
+                                    }).bind(λ rty => attempt(complete(transport_into(4, res.fst, rty, cfg, hints))).bind(λ o => match o {
                                         Done(p) => pure(p),
-                                        Failed(_, _) => chain_transport(rest, lemmas, hints, prem),
+                                        Failed(_, _) => chain_transport(rest, cfg, hints, prem),
                                     })),
                                 }))))
                     },
-                    Nil => restore(m).bind(λ _ => chain_transport(rest, lemmas, hints, prem)),
+                    Nil => restore(m).bind(λ _ => chain_transport(rest, cfg, hints, prem)),
                 },
             })))),
     }
 }
 
-// A non-equation goal by the first-order steps the core leaves: a local
-// `∀` or an invariant's implication used backwards (`v.no_dup` at
-// `g1 = g2 ∧ l1 = l2`), a `False` goal refuted by one whose parameters the
-// context fixes, a local `∀` whose conclusion matches up to congruence, or a
-// hypothesis that states the goal up to congruence.
-fn fo_close_inner(lemmas: List<Expr>, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
+fn fo_close_mode(cfg: SpiCfg, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
-        HEq(_, _) => fail("first-order: an equation is the core's", []),
+        HEq(_, _) => fail("first-order: equation", []),
         _ => pi_cands(locals_exprs(g.locals) ++ non_local_exprs(hints), []).bind(λ cs => {
-            let prem = chain_premise(lemmas, hints);
-            attempt(chain_among(cs, prem)).bind(λ o => match o {
-                Done(p) => pure(p),
-                Failed(_, _) => is_false_goal(g.target).bind(λ isf => {
-                    let tr = transport_hyp(lemmas, hints);
-                    match isf {
-                        True => attempt(chain_loose(cs, prem)).bind(λ o2 => match o2 {
+            let prem = chain_premise(cfg, hints);
+            is_false_goal(g.target).bind(λ isf => {
+                let tr = transport_hyp(cfg, hints);
+                match isf {
+                    True => attempt(chain_loose(cs, prem)).bind(λ o1 => match o1 {
+                        Done(p) => pure(p),
+                        Failed(_, _) => attempt(chain_among(cs, prem)).bind(λ o2 => match o2 {
                             Done(p) => pure(p),
                             Failed(_, _) => tr,
                         }),
-                        False => match allow_transport_chain {
+                    }),
+                    False => attempt(chain_among(cs, prem)).bind(λ o => match o {
+                        Done(p) => pure(p),
+                        Failed(_, _) => match allow_transport_chain {
                             False => tr,
                             True => attempt(tr).bind(λ o2 => match o2 {
                                 Done(p) => pure(p),
-                                Failed(_, _) => chain_transport(cs, lemmas, hints, prem),
+                                Failed(_, _) => chain_transport(cs, cfg, hints, prem),
                             }),
                         },
-                    }
-                }),
+                    }),
+                }
             })
         }),
     }))
 }
 
-fn fo_close_mode(lemmas: List<Expr>, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
-    fo_close_inner(lemmas, hints, allow_transport_chain)
+fn chain_first(cfg: SpiCfg, hints: List<Expr>, by_fields: Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => pi_cands(locals_exprs(g.locals) ++ hints, []).bind(λ cs => match cs {
+        Nil => by_fields,
+        Cons(_, _) => attempt(chain_among(cs, chain_premise(cfg, hints))).bind(λ o => match o {
+            Done(p) => pure(p),
+            Failed(_, _) => by_fields,
+        }),
+    }))
 }
 
-fn fo_close(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
-    fo_close_mode(lemmas, hints, False)
+// ---------------------------------------------------------------------------
+// Minimal pre-inversion BEFORE record / `Exists` splitting
+//
+// Inverts step hypotheses (`f(s) = Some(s')`, `v.then(f) = VOk(cr)`,
+// `h : (A ∧ B) ∨ (C ∧ D)`, dependent 1-ctor records, and `Ctor(a) = Ctor(b)`)
+// ONCE before splitting a multi-field record or synthesizing `Exists` witnesses.
+
+fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
+    whnf_or_non_order(h).bind(λ w => view(w).bind(λ v => match v {
+        HCtor(_, _, _, _) => infer(Hd(w)).bind(λ ic => match ic {
+            Refused(_) => pure(False),
+            Accepted(ty) => ctors(ty).bind(λ cc => match cc {
+                Accepted(Cons(_, Cons(_, _))) => pure(True),
+                _ => pure(False),
+            }),
+        }),
+        _ => pure(False),
+    }))
 }
 
-// Is `target` an equation, `False`, or an order predicate (where native
-// `congruence_with` — which checks assumptions and runs `omega` — should run
-// before first-order chaining), vs a named predicate / `∀` goal (where
-// `fo_close_mode` closes directly without saturating an E-graph on an `Or` body)?
-fn goal_prefers_congruence(target: Handle) → Tac<Bool> {
-    view(target).bind(λ v => match v {
-        HEq(_, _) => pure(True),
-        HGlobal(_, name, _) => pure(
-            str_same(name, "False")
-            || str_same(name, "Nat::Lt") || str_same(name, "Nat::Le")
-            || str_same(name, "Int::Lt") || str_same(name, "Int::Le")
-            || str_same(name, "Lt") || str_same(name, "Le")
-        ),
+fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => view(h).bind(λ v => match v {
+            HCtor(_, _, _, _) => pure(True),
+            HLit(_) => pure(True),
+            _ => push_inv_any_ctor_arg(rest),
+        }),
+    }
+}
+
+fn spi_is_match_combinator(r: GlobalRef) → Tac<Bool> {
+    is_global(r, "Bool::not").bind(λ b0 => match b0 {
+        True => pure(True),
+        False => is_global(r, "Bool::then").bind(λ b1 => match b1 {
+            True => pure(True),
+            False => is_global(r, "Option::map").bind(λ b2 => match b2 {
+                True => pure(True),
+                False => is_global(r, "Option::and_then"),
+            }),
+        }),
+    })
+}
+
+fn spi_peek_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
+    match fuel {
+        Zero => pure(scrut),
+        Succ(f) => view(scrut).bind(λ sv => match sv {
+            HMatch(inner) => spi_peek_scrut(f, inner),
+            HGlobal(r, _, args) => is_global(r, "Bool::then").bind(λ is_bt => match is_bt {
+                True => match args {
+                    Cons(c, Cons(y, Nil)) => whnf_or(c).bind(λ wc => view(wc).bind(λ wcv => match wcv {
+                        HCtor(_, _, cname, Nil) => match str_same(cname, "True") {
+                            True => spi_peek_scrut(f, y),
+                            False => pure(wc),
+                        },
+                        _ => view(c).bind(λ cv => match cv {
+                            HGlobal(r2, _, _) => is_global(r2, "Bool::not").bind(λ is_not => match is_not {
+                                True => spi_peek_scrut(f, c),
+                                False => pure(c),
+                            }),
+                            _ => pure(c),
+                        }),
+                    })),
+                    _ => pure(scrut),
+                },
+                False => spi_is_match_combinator(r).bind(λ is_comb => match is_comb {
+                    False => pure(scrut),
+                    True => unfold(scrut).bind(λ uc => match uc {
+                        Refused(_) => pure(scrut),
+                        Accepted(u) => view(u).bind(λ uv => match uv {
+                            HMatch(inner) => spi_peek_scrut(f, inner),
+                            _ => pure(scrut),
+                        }),
+                    }),
+                }),
+            }),
+            _ => pure(scrut),
+        }),
+    }
+}
+
+fn spi_opaque_hyp_global(name: String) → Bool {
+    let s = hg_short_suffix(name);
+    str_same(s, "unsigned_lt_bit")
+        || str_same(s, "unsigned_le_bit")
+        || str_same(s, "eq_bit")
+        || str_same(s, "bit_at")
+        || str_same(s, "toNat")
+        || str_same(s, "ofNat")
+        || str_same(s, "add")
+        || str_same(s, "sub")
+        || str_same(s, "mul")
+        || str_same(s, "band")
+        || str_same(s, "bor")
+        || str_same(s, "bxor")
+        || str_same(s, "complement")
+        || str_same(s, "shift_left")
+        || str_same(s, "shift_right")
+        || str_same(s, "leb")
+        || str_same(s, "same")
+        || str_same(s, "nth")
+        || str_same(s, "put")
+        || str_same(s, "update")
+        || str_same(s, "any_bit")
+        || str_same(s, "all_bit")
+}
+
+fn spi_is_opaque_eq_side(h: Handle) → Tac<Bool> {
+    view(h).bind(λ v => match v {
+        HGlobal(_, gname, _) => pure(spi_opaque_hyp_global(gname)),
         _ => pure(False),
     })
 }
+
+fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => view(h).bind(λ v => match v {
+            HMatch(scrut) => spi_peek_scrut(6, scrut).bind(λ sc => view(sc).bind(λ sv => {
+                let reduce_match: Tac<Option<Handle>> = unfold(h).bind(λ uc => {
+                    let try_whnf: Tac<Option<Handle>> = whnf_or_non_order(h).bind(λ wh => match wh.id.same(h.id) {
+                        True => pure(None),
+                        False => spi_hyp_match_scrut(f, wh),
+                    });
+                    let try_spell: Tac<Option<Handle>> = next_spelling(Hd(h)).bind(λ nsc => match nsc {
+                        Accepted(u2) => match u2.id.same(h.id) {
+                            True => try_whnf,
+                            False => spi_hyp_match_scrut(f, u2),
+                        },
+                        Refused(_) => try_whnf,
+                    });
+                    match uc {
+                        Accepted(u) => match u.id.same(h.id) {
+                            True => try_spell,
+                            False => spi_hyp_match_scrut(f, u),
+                        },
+                        Refused(_) => try_spell,
+                    }
+                });
+                match sv {
+                    HCtor(_, _, _, _) => reduce_match,
+                    HLit(_) => reduce_match,
+                    _ => pure(Some(sc)),
+                }
+            })),
+            HGlobal(_, gname, _) => match spi_opaque_hyp_global(gname) {
+                True => pure(None),
+                False => unfold(h).bind(λ uc => match uc {
+                    Accepted(u) => spi_hyp_match_scrut(f, u),
+                    Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                        Accepted(u) => spi_hyp_match_scrut(f, u),
+                        Refused(_) => pure(None),
+                    }),
+                }),
+            },
+            HField(_, _, _) => unfold(h).bind(λ uc => match uc {
+                Accepted(u) => spi_hyp_match_scrut(f, u),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(u) => spi_hyp_match_scrut(f, u),
+                    Refused(_) => pure(None),
+                }),
+            }),
+            HOther => unfold(h).bind(λ uc => match uc {
+                Accepted(u) => spi_hyp_match_scrut(f, u),
+                Refused(_) => pure(None),
+            }),
+            _ => pure(None),
+        }),
+    }
+}
+
+fn spi_collect_inj(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List<Expr>> {
+    match left {
+        Zero => pure(acc),
+        Succ(m) => inj_field(Local(ref), k).bind(λ c => match c {
+            Refused(_) => spi_collect_inj(ref, k + 1, m, acc),
+            Accepted(h) => spi_collect_inj(ref, k + 1, m, Cons(Hd(h), acc)),
+        }),
+    }
+}
+
+fn spi_is_dep_record(h: LocalInfo, wt: Handle, name: String) → Tac<Bool> {
+    match is_primitive_carrier(name) || is_connective_name(name) {
+        True => pure(False),
+        False => ctors(wt).bind(λ cc => match cc {
+            Accepted(Cons(ci, Nil)) => match ci.fields {
+                Nil => pure(False),
+                Cons(_, _) => fields(Local(h.ref)).bind(λ fc => match fc {
+                    Refused(_) => pure(True),
+                    Accepted(_) => pure(False),
+                }),
+            },
+            _ => pure(False),
+        }),
+    }
+}
+
+inductive PreStep {
+    PSDone(pf: Expr),
+    PSHints(new_hints: List<Expr>, mark_inj: Nat),
+    PSUnpackOr(hyp: LocalInfo),
+    PSUnpackDep(hyp: LocalInfo),
+    PSSplitStep(scrut: Expr, hyp: LocalRef),
+    PSNone,
+}
+
+fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<Nat>, tried_splits: List<Expr>) → Tac<PreStep> {
+    match ls {
+        Nil => pure(PSNone),
+        Cons(h, rest) => view(h.ty).bind(λ v_orig => {
+            let orig_is_eq = match v_orig { HEq(_, _) => True, _ => False };
+            whnf_or_non_order(h.ty).bind(λ wt => is_false_goal(wt).bind(λ isf => match isf {
+            True => lookup_opt("logic::false_elim").bind(λ lo => match lo {
+                Some(fe) => pure(PSDone(App(App(Global(fe), Hd(target)), Local(h.ref)))),
+                None => find_pre_step(rest, target, unpacked, injected, tried_splits),
+            }),
+            False => view(wt).bind(λ v => match v {
+                HEq(l, r) => match orig_is_eq {
+                    False => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                    True => spi_is_opaque_eq_side(l).bind(λ opl => spi_is_opaque_eq_side(r).bind(λ opr =>
+                    match opl || opr {
+                        True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                        False => whnf_or_non_order(l).bind(λ wl => whnf_or_non_order(r).bind(λ wr =>
+                            view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
+                                HCtor(t1, c1, _, fs1) => match vr {
+                                    HCtor(t2, c2, _, _) => match t1.id.same(t2.id) && c1.same(c2) {
+                                        False => absurd_at(Local(h.ref), target).bind(λ ac => match ac {
+                                            Accepted(ph) => pure(PSDone(Hd(ph))),
+                                            Refused(_) => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                        }),
+                                        True => match bb_nat_in(injected, h.ref.id) {
+                                            True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                            False => spi_collect_inj(h.ref, 0, fs1.len(), []).bind(λ hs => match hs {
+                                                Nil => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                                Cons(_, _) => pure(PSHints(hs, h.ref.id)),
+                                            }),
+                                        },
+                                    },
+                                    _ => is_multi_ctor_val(wl).bind(λ mc => match mc {
+                                        False => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                        True => expr_in(tried_splits, Hd(r)).bind(λ r_seen => match r_seen {
+                                            True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                            False => spi_hyp_match_scrut(8, r).bind(λ os => match os {
+                                                None => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                                Some(sc) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
+                                                    True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                                    False => pure(PSSplitStep(Hd(sc), h.ref)),
+                                                }),
+                                            }),
+                                        }),
+                                    }),
+                                },
+                                _ => match vr {
+                                    HCtor(_, _, _, _) => is_multi_ctor_val(wr).bind(λ mc => match mc {
+                                        False => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                        True => expr_in(tried_splits, Hd(l)).bind(λ l_seen => match l_seen {
+                                            True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                            False => spi_hyp_match_scrut(8, l).bind(λ os => match os {
+                                                None => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                                Some(sc) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
+                                                    True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                                    False => pure(PSSplitStep(Hd(sc), h.ref)),
+                                                }),
+                                            }),
+                                        }),
+                                    }),
+                                    _ => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                },
+                            })))),
+                    })),
+                },
+                HGlobal(_, hname, _) => match bb_nat_in(unpacked, h.ref.id) {
+                    True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                    False => match str_same(hname, "Or") {
+                        True => view(h.ty).bind(λ v0 => match v0 {
+                            HGlobal(_, n0, args0) => match str_same(n0, "Or") {
+                                True => pure(PSUnpackOr(h)),
+                                False => push_inv_any_ctor_arg(args0).bind(λ has_c => match has_c {
+                                    True => pure(PSUnpackOr(h)),
+                                    False => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                                }),
+                            },
+                            _ => pure(PSUnpackOr(h)),
+                        }),
+                        False => spi_is_dep_record(h, wt, hname).bind(λ is_dep => match is_dep {
+                            True => pure(PSUnpackDep(h)),
+                            False => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                        }),
+                    },
+                },
+                HMatch(scrut) => spi_peek_scrut(6, scrut).bind(λ sc =>
+                    expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
+                        True => find_pre_step(rest, target, unpacked, injected, tried_splits),
+                        False => pure(PSSplitStep(Hd(sc), h.ref)),
+                    })),
+                _ => find_pre_step(rest, target, unpacked, injected, tried_splits),
+            }),
+        }))
+        }),
+    }
+}
+
+fn spi_ref_in(rs: List<LocalRef>, id: Nat) → Bool {
+    match rs {
+        Nil => False,
+        Cons(r, rest) => match r.id.same(id) { True => True, False => spi_ref_in(rest, id) },
+    }
+}
+
+fn spi_drop_refs(ls: List<LocalInfo>, rs: List<LocalRef>) → List<LocalInfo> {
+    match ls {
+        Nil => [],
+        Cons(l, rest) => match spi_ref_in(rs, l.ref.id) {
+            True => spi_drop_refs(rest, rs),
+            False => Cons(l, spi_drop_refs(rest, rs)),
+        },
+    }
+}
+
+fn spi_refs_before(ls: List<LocalInfo>, stop_id: Nat) → List<LocalRef> {
+    match ls {
+        Nil => [],
+        Cons(l, rest) => match l.ref.id.same(stop_id) {
+            True => [],
+            False => Cons(l.ref, spi_refs_before(rest, stop_id)),
+        },
+    }
+}
+
+record SpiBranchOut { proofs: List<Expr>, notes: List<Note>, all: Bool }
+
+fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, base_u: Option<LocalRef>, t: Option<LocalRef> → List<Expr> → Tac<Expr>, k: Nat) → Tac<SpiBranchOut> {
+    match bs {
+        Nil => pure(SpiBranchOut([], [], True)),
+        Cons(b, rest) => {
+            let flds = b.fields.map(λ h => Hd(h));
+            let bu = spi_branch_under(base_u, b.locals);
+            let sub = reopen_n_u(reopen, b.goal, b.locals ++ locals, bu, λ tgt ls u2 => focus(GoalInfo(tgt, ls), t(u2, flds)));
+            attempt(sub).bind(λ o => match o {
+                Failed(msg, notes) => pure(SpiBranchOut([], Cons(At(Hd(b.goal), Tried("branch " ++ decimal_name(k + 2, k + 1), msg)), under_all(notes)), False)),
+                Done(p) => prove_spi_branches(rest, locals, reopen, base_u, t, k + 1).bind(λ more =>
+                    pure(SpiBranchOut(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried("branch " ++ decimal_name(k + 2, k + 1), "closed")), more.notes), more.all))),
+            })
+        },
+    }
+}
+
+fn pre_invert_and_push(
+    inv_fuel: Nat,
+    cfg: SpiCfg,
+    hints: List<Expr>,
+    unpacked: List<Nat>,
+    injected: List<Nat>,
+    tried_splits: List<Expr>,
+    cont: SpiCfg → List<Expr> → List<Nat> → Tac<Expr>,
+) → Tac<Expr> {
+    match inv_fuel {
+        Zero => cont(cfg, hints, unpacked),
+        Succ(f) => attempt(first_of<Expr>([complete(assumption()), complete(try_hints(hints)), complete(try_reflexivity_safe())])).bind(λ done => match done {
+            Done(p) => pure(p),
+            Failed(_, _) => goal().bind(λ g => find_pre_step(g.locals, g.target, unpacked, injected, tried_splits).bind(λ ps => match ps {
+                PSNone => cont(cfg, hints, unpacked),
+                PSDone(p) => pure(p),
+                PSHints(hs, inj_id) => pre_invert_and_push(f, cfg, hs ++ hints, unpacked, nat_add_unique(injected, inj_id), tried_splits, cont),
+                PSUnpackOr(hyp) => retype_alias_hyp(hyp, λ hyp2 => goal().bind(λ g2 => {
+                    let unp2 = nat_add_unique(nat_add_unique(unpacked, hyp.ref.id), hyp2.ref.id);
+                    let u_h2: Option<LocalRef> = match hyp2.ref.id.same(hyp.ref.id) { True => cfg.under, False => Some(hyp2.ref) };
+                    cases(Local(hyp2.ref), g2.target).bind(λ c => match c {
+                        Refused(_) => cont(cfg.with_under(u_h2), hints, unp2),
+                        Accepted(sp) => prove_spi_branches(sp.branches, g2.locals, 0, u_h2, λ u2 flds =>
+                            goal().bind(λ gb => attempt(try_false_hint(gb.target, flds)).bind(λ fo => match fo {
+                                Done(p) => pure(p),
+                                Failed(_, _) => pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unp2, injected, tried_splits, cont),
+                            })), 0).bind(λ bo => match bo.all {
+                            True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                Refused(w) => fail("push_inv: close after Or split: " ++ w, bo.notes),
+                                Accepted(h) => pure(Hd(h)),
+                            }),
+                            False => fail("push_inv: Or split did not close every branch", bo.notes),
+                        }),
+                    })
+                })),
+                PSUnpackDep(hyp) => {
+                    let unp2 = nat_add_unique(unpacked, hyp.ref.id);
+                    cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                        Refused(_) => pre_invert_and_push(f, cfg, hints, unp2, injected, tried_splits, cont),
+                        Accepted(sp) => match sp.branches {
+                            Cons(b, Nil) => {
+                                let flds = b.fields.map(λ fh => Hd(fh));
+                                let u2 = spi_branch_under(cfg.under, b.locals);
+                                focus(GoalInfo(b.goal, b.locals ++ g.locals),
+                                    pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unp2, injected, tried_splits, cont)
+                                ).bind(λ p => close(sp.id, [p]).bind(λ cl => match cl {
+                                    Refused(w) => fail("push_inv: close after record unpack: " ++ w, []),
+                                    Accepted(h) => pure(Hd(h)),
+                                }))
+                            },
+                            _ => pre_invert_and_push(f, cfg, hints, unp2, injected, tried_splits, cont),
+                        },
+                    })
+                },
+                PSSplitStep(scrut, hyp_ref) => {
+                    let do_split: Tac<Expr> = revert_hyps_go(g.target, [hyp_ref], []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
+                        Refused(_) => cont(cfg, hints, unpacked),
+                        Accepted(sp) => {
+                            let nrev = rv.refs.len();
+                            let kept = spi_drop_refs(g.locals, rv.refs);
+                            prove_spi_branches(sp.branches, kept, nrev, cfg.under, λ u2 flds =>
+                                pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unpacked, injected, Cons(scrut, tried_splits), cont), 0).bind(λ bo => match bo.all {
+                                True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                    Refused(w) => fail("push_inv: close after step split: " ++ w, bo.notes),
+                                    Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
+                                }),
+                                False => fail("push_inv: step split did not close every branch", Cons(At(scrut, Tried("push_inv", "invert step match")), bo.notes)),
+                            })
+                        },
+                    }));
+                    // Before splitting a step hypothesis on an equation goal, check
+                    // if `hgrind` (with 0 splits!) already closes the goal intact
+                    // (e.g. `laid_out() = True` used whole).
+                    match tried_splits {
+                        Nil => view(g.target).bind(λ vt => match vt {
+                            HEq(_, _) => unpack_record_hyps_list(unpacked, g.locals, []).bind(λ hfields =>
+                                attempt(hgrind_with_impl(cfg.lemmas, extra_facts := hints ++ hfields, max_gen := 2, split_depth := 0,
+                                    omega_cert := True, under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses)).bind(λ o => match o {
+                                    Done(p) => pure(p),
+                                    Failed(_, _) => do_split,
+                                })),
+                            _ => do_split,
+                        }),
+                        Cons(_, _) => do_split,
+                    }
+                },
+            })),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Leaf closer backed by `hgrind` + `solver_mem`
 
 fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
     is_false_goal(target).bind(λ isf => match isf {
@@ -1639,346 +2293,322 @@ fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
     })
 }
 
-fn all_lemma_exprs(core_exprs: List<Expr>, bb: Blackboard) → Tac<List<Expr>> {
-    bb_name_exprs(bb).bind(λ ne => pure(core_exprs ++ ne))
+fn try_false_hint_cur(hints: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => try_false_hint(g.target, hints))
 }
 
-// Fast closer tried right before spending a case split (`ASplit`): includes
-// `congruence_with_exprs` (with pre-resolved `core_exprs`, skipped when
-// `bb.congruence_tried` is already set) and `fo_close` (without expensive
-// `chain_transport`, which runs at stuck leaves in `close_leaf_with_fo`).
-fn close_pre_split_with_fo(core_exprs: List<Expr>, bb: Blackboard) → Tac<Expr> {
-    all_lemma_exprs(core_exprs, bb).bind(λ lemmas =>
-    goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false => {
-        let cong_step = match bb.congruence_tried {
-            True => fail("congruence: already tried with unchanged facts", []),
-            False => complete(congruence_with_exprs(lemmas, bb.hints)),
-        };
-        match eq_or_false {
-            True => first_of<Expr>([
-                cong_step,
-                complete(try_apply_locals(bb.hints)),
-                complete(ring_with(bb.hints)),
-                complete(fo_close(lemmas, bb.hints)),
-            ]),
-            False => first_of<Expr>([
-                complete(try_apply_locals(bb.hints)),
-                complete(fo_close(lemmas, bb.hints)),
-                cong_step,
-            ]),
-        }
-    })))
-}
-
-// `fo_close` (including `chain_transport`) at a stuck leaf (after `seq_frame`
-// / `adt_invert` / `bool_reflect` have split and added their facts).
-fn close_leaf_with_fo(core_exprs: List<Expr>, bb: Blackboard) → Tac<Expr> {
-    all_lemma_exprs(core_exprs, bb).bind(λ lemmas =>
-    goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false =>
-        goal_may_use_bv_omega(g.target).bind(λ try_bv =>
-        view(g.target).bind(λ tv => {
-            let is_eq = match tv { HEq(_, _) => True, _ => False };
-            let bv_step = match try_bv {
-                True => complete(bv_arith_with(bb.hints)),
-                False => fail("bv_omega: skipped on non-arith goal", []),
-            };
-            let cong_step = match bb.congruence_tried {
-                True => fail("congruence: already tried with unchanged facts", []),
-                False => complete(congruence_with_exprs(lemmas, bb.hints)),
-            };
-            // Only fall back to interpreted `grind_using` with `[]` named lemmas
-            // (native `Congruence` already E-matched `lemmas`) on equation goals,
-            // where `grind_using`'s spelling/refolding closes inductive-rec goals.
-            let grind_step = match is_eq {
-                True => complete(grind_using([], bb.hints)),
-                False => fail("grind: skipped on non-equation goal", []),
-            };
-            match eq_or_false {
-                True => first_of<Expr>([
-                    cong_step,
-                    complete(try_apply_locals(bb.hints)),
-                    complete(ring_with(bb.hints)),
-                    bv_step,
-                    complete(fo_close_mode(lemmas, bb.hints, True)),
-                    grind_step,
-                ]),
-                False => first_of<Expr>([
-                    complete(try_apply_locals(bb.hints)),
-                    bv_step,
-                    complete(fo_close_mode(lemmas, bb.hints, True)),
-                    cong_step,
-                ]),
-            }
-        })))))
-}
-
-// A conjunction or record goal some hypothesis concludes whole (`v.no_dup`
-// at `g1 = g2 ∧ l1 = l2`) by it used backwards; else `by_fields`.
-fn chain_first(lemmas: List<Expr>, hints: List<Expr>, by_fields: Tac<Expr>) → Tac<Expr> {
-    goal().bind(λ g => pi_cands(locals_exprs(g.locals) ++ hints, []).bind(λ cs => match cs {
-        Nil => by_fields,
-        Cons(_, _) => attempt(chain_among(cs, chain_premise(lemmas, hints))).bind(λ o => match o {
-            Done(p) => pure(p),
-            Failed(_, _) => by_fields,
-        }),
-    }))
-}
-
-// Before pre-inversion makes its first hypothesis case split, try closing the
-// goal from the intact hypotheses: an equation by the native blackboard core
-// (as when a hypothesis like `laid_out() = True` is used whole), anything else
-// by the first-order steps (`fo_close`: `v.no_dup` used backwards). Splitting
-// the hypothesis would both destroy it and burn the budget. Both read the
-// locals' record fields and `∀`-equations as the leaves would
-// (`unpack_record_hyps`), so a hypothesis about `xs.put(i, v)` closes through
-// a local `∀ i, … xs.put(…) … = …` before its `match` is split.
-fn try_core_first(core_exprs: List<Expr>, bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
-    goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
-        all_lemma_exprs(core_exprs, bb).bind(λ lemmas => {
-            let hints = bb.hints ++ hfields;
-            view(g.target).bind(λ v => attempt(complete(match v {
-                HEq(_, _) => congruence_with_exprs(lemmas, hints),
-                _ => fo_close(lemmas, hints),
-            })).bind(λ o => match o {
-                Done(p) => pure(p),
-                Failed(_, _) => fallback,
-            }))
-        })))
-}
-
-fn all_inert(hs: List<Handle>, inert: Handle → Tac<Bool>) → Tac<Bool> {
-    match hs {
-        Nil => pure(True),
-        Cons(h, rest) => inert(h).bind(λ ok => match ok {
-            True => all_inert(rest, inert),
-            False => pure(False),
-        }),
-    }
-}
-
-// A value that names rather than computes: a bare local, a literal, or a
-// record of such (`SwissEntry(key, val)`).
-fn is_inert(fuel: Nat, h: Handle) → Tac<Bool> {
-    match fuel {
-        Zero => pure(False),
-        Succ(f) => whnf_or(h).bind(λ w => view(w).bind(λ v => match v {
-            HLocal(_, Nil) => pure(True),
-            HLit(_) => pure(True),
-            // A record's constructor only: which constructor a step
-            // returned (`read_bytes(…) = Some(x)`) is what inverting decides.
-            HCtor(_, _, _, fs) => infer(Hd(w)).bind(λ ic => match ic {
-                Refused(_) => pure(False),
-                Accepted(ty) => ctors(ty).bind(λ cc => match cc {
-                    Accepted(Cons(_, Nil)) => all_inert(fs, λ x => is_inert(f, x)),
-                    _ => pure(False),
+fn try_bv_toNat_inj_goal(hints: List<Expr>, target: Handle) → Tac<Expr> {
+    view(target).bind(λ v => match v {
+        HEq(l, _) => infer(Hd(l)).bind(λ ic => match ic {
+            Refused(_) => fail("bv_toNat_inj: skip", []),
+            Accepted(lty) => whnf_or(lty).bind(λ wlty => view(wlty).bind(λ lv => match lv {
+                HGlobal(r, _, _) => is_global(r, "BitVec").bind(λ is_bv => match is_bv {
+                    False => fail("bv_toNat_inj: not BitVec", []),
+                    True => lookup_opt("BitVec::toNat_inj").bind(λ o => match o {
+                        None => fail("bv_toNat_inj: missing", []),
+                        Some(inj) => complete(apply(Global(inj), first_of<Expr>([
+                            complete(assumption()),
+                            complete(try_hints(hints)),
+                            complete(arith_with(hints)),
+                            complete(bv_arith_with(hints)),
+                        ]))),
+                    }),
                 }),
-            }),
-            _ => pure(False),
-        })),
-    }
-}
-
-// Is `h` a constructor of a multi-constructor datatype (`Some(x)`, `True`,
-// `VOk(r)`, `Cons(a, b)`, …) — the shape of a step-inversion hypothesis
-// `f(s) = Some(s')` that pre-inversion should split once before splitting a
-// multi-field record goal?
-fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
-    whnf_or_non_order(h).bind(λ w => view(w).bind(λ v => match v {
-        HCtor(_, _, _, _) => infer(Hd(w)).bind(λ ic => match ic {
-            Refused(_) => pure(False),
-            Accepted(ty) => ctors(ty).bind(λ cc => match cc {
-                Accepted(Cons(_, Cons(_, _))) => pure(True),
-                _ => pure(False),
-            }),
-        }),
-        _ => pure(False),
-    }))
-}
-
-// A hypothesis split pre-inversion should leave to the leaves: the
-// reverted hypothesis is an equation neither side of which is a
-// multi-constructor ADT value (`ent_at(xs, i).key = k`, `slot_at(slots2, i) =
-// SwissEntry(key, val)`, `slot_at(slots2, i) = slot_at(slots, i)`,
-// `ctrl_byte_at(ctrl2, g, l) = ctrl_byte_at(ctrl, g, l)`). It equates values
-// rather than inverting a step `f(s) = Some(s')`, so splitting what it is
-// stuck on (`xs`, `ctrl`) would only destroy the equation that congruence /
-// transport uses directly in the leaves.
-fn naming_equation_split(revs: List<LocalRef>, ls: List<LocalInfo>) → Tac<Bool> {
-    match revs {
-        Cons(r, Nil) => match ls.filter(λ l => l.ref.id.same(r.id)) {
-            Cons(h, _) => whnf_or_non_order(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
-                HEq(a, b) => is_multi_ctor_val(a).bind(λ ma => match ma {
-                    True => pure(False),
-                    False => is_multi_ctor_val(b).bind(λ mb => pure(!mb)),
-                }),
-                _ => pure(False),
+                _ => fail("bv_toNat_inj: skip", []),
             })),
-            Nil => pure(False),
-        },
-        _ => pure(False),
-    }
-}
-
-fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
-    match hs {
-        Nil => pure(False),
-        Cons(h, rest) => view(h).bind(λ v => match v {
-            HCtor(_, _, _, _) => pure(True),
-            HLit(_) => pure(True),
-            _ => push_inv_any_ctor_arg(rest),
         }),
-    }
-}
-
-// Invert hypothesis matches / contradictions (`adt_invert`) once BEFORE
-// splitting a multi-field target record, so a step `f(s) = Some(s')` is
-// inverted once instead of N times across N invariant fields!
-fn pre_invert_and_push(inv_fuel: Nat, core_exprs: List<Expr>, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
-    match inv_fuel {
-        Zero => cont(bb),
-        Succ(f) => {
-            let unpack_split = λ (hyp: LocalInfo) (why: String) => retype_alias_hyp(hyp, λ hyp2 => goal().bind(λ g => {
-                    let bb2 = bb_invalidate(bb_mark_unpacked(bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id), hyp2.ref.id));
-                    cases(Local(hyp2.ref), g.target).bind(λ c => match c {
-                        Refused(_) => cont(bb2),
-                        Accepted(sp) => prove_bb_branches_with(sp.branches, g.locals, 0, λ flds =>
-                            goal().bind(λ gb => attempt(try_false_hint(gb.target, flds)).bind(λ fo => match fo {
-                                Done(p) => pure(p),
-                                Failed(_, _) => bb_add_hints(bb2, flds).bind(λ added => pre_invert_and_push(f, core_exprs, added.bb, cont)),
-                            })), 0).bind(λ bo => match bo.all {
-                            True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                                Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
-                                Accepted(h) => pure(Hd(h)),
-                            }),
-                            False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", bo.notes),
-                        }),
-                    })
-                }));
-            attempt(first_of<Expr>([complete(assumption()), complete(try_hints(bb.hints)), complete(reflexivity())])).bind(λ done => match done {
-            Done(p) => pure(p),
-            Failed(_, _) => bool_hyp_step(bb).bind(λ bst => match bst {
-            SAdded(bb_b) => pre_invert_and_push(f, core_exprs, bb_b, cont),
-            _ => adt_step(bb).bind(λ st => match st {
-                SClosed(p) => pure(p),
-                SAdded(bb2) => pre_invert_and_push(f, core_exprs, bb2, cont),
-                SUnchanged => cont(bb),
-                SSubst(var, rhs, eq_p, lhs_var, why) => {
-                    let bb2 = bb_invalidate(bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id));
-                    apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, core_exprs, bb2, cont), cont(bb2))
-                },
-                SSubstExpr(from, to, eq_p, lhs_from, revs, why) => {
-                    let bb2 = bb_mark_subst_expr(bb, from, At(from, Tried("adt_invert", why)));
-                    apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, pre_invert_and_push(f, core_exprs, bb2, cont), cont(bb2))
-                },
-                SUnpack(hyp, why) => whnf_or_non_order(hyp.ty).bind(λ wht => view(wht).bind(λ vh => match vh {
-                    // `∧`, `∃` or a record: its fields read into the hints
-                    // (`cases` would only restate it; an `∃`'s witness is
-                    // `h.witness`, which `omega` and the core read), deep
-                    // enough for `∃ g, ∃ l, A ∧ B ∧ C`; explicit `∨` is split
-                    // below, while opaque/named aliases whose WHNF is `Or`
-                    // (e.g. `ValidCtrlByte(b)`) are left to the leaf so
-                    // `seq_frame` / `fo_close` can close without splitting them.
-                    HGlobal(_, hname, _) => match str_same(hname, "Or") {
-                        False => project_expr_fields(6, Local(hyp.ref), hyp.ty, []).bind(λ fs => bb_add_hints(bb, fs).bind(λ added =>
-                            pre_invert_and_push(f, core_exprs, bb_invalidate(bb_mark_unpacked(added.bb, hyp.ref.id)), cont))),
-                        True => view(hyp.ty).bind(λ vh0 => match vh0 {
-                            HGlobal(_, n0, args0) => match str_same(n0, "Or") {
-                                True => unpack_split(hyp, why),
-                                // Also split constructor-applied disjunction
-                                // predicates (e.g. `Mem(z, Cons(x, xs))`,
-                                // `HNode(…).Mem(x)`), while leaving variable-
-                                // applied aliases like `ValidCtrlByte(b)` intact.
-                                False => push_inv_any_ctor_arg(args0).bind(λ has_c => match has_c {
-                                    True => unpack_split(hyp, why),
-                                    False => cont(bb),
-                                }),
-                            },
-                            _ => unpack_split(hyp, why),
-                        }),
-                    },
-                    _ => unpack_split(hyp, why),
-                })),
-                SSplit(scrut, revs, why) => match revs {
-                    // Only pre-split hypothesis matches (non-empty `revs`); leave
-                    // goal blockers for each field's solver.
-                    Nil => cont(bb),
-                    Cons(_, _) => {
-                        let do_split: Tac<Expr> = goal().bind(λ g => {
-                            let bb2 = bb_note_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
-                            revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                                Refused(_) => cont(bb2),
-                                Accepted(sp) => {
-                                    let nrev = rv.refs.len();
-                                    prove_bb_branches_with(sp.branches, g.locals, nrev, λ flds =>
-                                        bb_add_hints(bb2, flds).bind(λ added => pre_invert_and_push(f, core_exprs, added.bb, cont)), 0).bind(λ bo => match bo.all {
-                                        True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                                            Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
-                                            Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
-                                        }),
-                                        False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", Cons(At(scrut, Tried("adt_invert", why)), bo.notes)),
-                                    })
-                                },
-                            }))
-                        });
-                        goal().bind(λ g0 => naming_equation_split(revs, g0.locals).bind(λ naming => match naming {
-                            True => cont(bb),
-                            False => match bb.tried_splits {
-                                Nil => try_core_first(core_exprs, bb, do_split),
-                                Cons(_, _) => do_split,
-                            },
-                        }))
-                    },
-                },
-            }),
-        }),
-        })
-        },
-    }
-}
-
-// A leaf: cheap direct close first (`assumption`, `try_hints`, `reflexivity`,
-// `omega`), then the host's blackboard core (congruence closure, the goal's
-// blockers split or rewritten, lemma instances; one request), then the
-// micro-solver loop where it does not close.
-fn solve_leaf(solvers: List<Solver>, core_exprs: List<Expr>, bb: Blackboard) → Tac<Expr> {
-    attempt(try_fast_close(bb)).bind(λ fast => match fast {
-        Done(p) => pure(p),
-        Failed(_, _) => all_lemma_exprs(core_exprs, bb).bind(λ lemmas =>
-            goal().bind(λ g => goal_prefers_congruence(g.target).bind(λ eq_or_false => {
-                let first_try = match eq_or_false {
-                    True => first_of<Expr>([complete(congruence_with_exprs(lemmas, bb.hints)), complete(fo_close(lemmas, bb.hints))]),
-                    False => first_of<Expr>([complete(fo_close(lemmas, bb.hints)), complete(congruence_with_exprs(lemmas, bb.hints))]),
-                };
-                attempt(first_try).bind(λ o => match o {
-                    Done(p) => pure(p),
-                    Failed(_, _) => solve_with_closers(solvers, λ bb2 => close_pre_split_with_fo(core_exprs, bb2), λ bb2 => close_leaf_with_fo(core_exprs, bb2), bb_mark_congruence_tried(bb)),
-                })
-            }))),
+        _ => fail("bv_toNat_inj: skip", []),
     })
 }
 
-// Close a disjunction goal `A ∨ B` (including transparent aliases like
-// `Mem(z, Cons(y, rest))` or `HNode(…).Mem(x)` that WHNF to `Or`) by trying
-// `Inl` then `Inr` with a fast, split-free closer (`or_close_leaf`), recursing
-// into right-nested `Or`s up to `fuel` levels. Uses `ctors(w)` directly so the
-// proof cites only `logic::Or::Inl`/`Inr` (safe under `import … for tactics;`).
-// Apply an implication hint (`ih.mp`, `ih.mpr`, etc. in `bb.hints`) whose
-// premise closes immediately from `assumption` or `try_hints(facts)`.
-fn try_apply_hints_go(hs: List<Expr>, facts: List<Expr>) → Tac<Expr> {
-    match hs {
-        Nil => fail("apply_hints: no hint implication matched the goal", []),
-        Cons(e, rest) => infer(e).bind(λ ic => match ic {
-            Refused(_) => try_apply_hints_go(rest, facts),
-            Accepted(ty) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
-                HPi(_) => attempt(complete(apply(e, first_of<Expr>([complete(assumption()), complete(try_hints(facts))])))).bind(λ o => match o {
-                    Done(p) => pure(p),
-                    Failed(_, _) => try_apply_hints_go(rest, facts),
-                }),
-                _ => try_apply_hints_go(rest, facts),
-            })),
+fn spi_name_is(name, bare_nm, short_nm, qual_nm: String) → Bool {
+    str_same(name, bare_nm) || str_same(name, short_nm) || str_same(name, qual_nm)
+}
+
+fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => view(h.ty).bind(λ v => match v {
+            HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
+                False => extract_coll_facts(rest, acc),
+                True => match args {
+                    Cons(a_h, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
+                        HGlobal(_, xname, xargs) => match spi_name_is(xname, "filter", "List::filter", "list::List::filter") {
+                            True => match xargs {
+                                Cons(ys_h, Cons(q_h, Nil)) => lookup_opt("List::mem_filter").bind(λ om =>
+                                    lookup_opt("List::mem_filter_holds").bind(λ oh => {
+                                        let acc1 = match om {
+                                            Some(gm) => Cons(App(App(App(App(App(Global(gm), Blank), Hd(ys_h)), Hd(a_h)), Hd(q_h)), Local(h.ref)), acc),
+                                            None => acc,
+                                        };
+                                        let acc2 = match oh {
+                                            Some(gh) => Cons(App(App(App(App(App(Global(gh), Blank), Hd(ys_h)), Hd(a_h)), Hd(q_h)), Local(h.ref)), acc1),
+                                            None => acc1,
+                                        };
+                                        extract_coll_facts(rest, acc2)
+                                    })),
+                                _ => extract_coll_facts(rest, acc),
+                            },
+                            False => match spi_name_is(xname, "take", "List::take", "list::List::take") {
+                                True => match xargs {
+                                    Cons(ys_h, Cons(n_h, Nil)) => lookup_opt("List::mem_take").bind(λ om => match om {
+                                        Some(gm) => extract_coll_facts(rest, Cons(App(App(App(App(App(Global(gm), Blank), Hd(ys_h)), Hd(a_h)), Hd(n_h)), Local(h.ref)), acc)),
+                                        None => extract_coll_facts(rest, acc),
+                                    }),
+                                    _ => extract_coll_facts(rest, acc),
+                                },
+                                False => match spi_name_is(xname, "drop", "List::drop", "list::List::drop") {
+                                    True => match xargs {
+                                        Cons(ys_h, Cons(n_h, Nil)) => lookup_opt("List::mem_drop").bind(λ om => match om {
+                                            Some(gm) => extract_coll_facts(rest, Cons(App(App(App(App(App(Global(gm), Blank), Hd(ys_h)), Hd(a_h)), Hd(n_h)), Local(h.ref)), acc)),
+                                            None => extract_coll_facts(rest, acc),
+                                        }),
+                                        _ => extract_coll_facts(rest, acc),
+                                    },
+                                    False => extract_coll_facts(rest, acc),
+                                },
+                            },
+                        },
+                        _ => extract_coll_facts(rest, acc),
+                    }),
+                    _ => extract_coll_facts(rest, acc),
+                },
+            },
+            HEq(lhs, rhs) => view(lhs).bind(λ lv => match lv {
+                HGlobal(_, lname, largs) => match spi_name_is(lname, "all_bit", "List::all_bit", "list::List::all_bit") {
+                    True => match largs {
+                        Cons(xs_h, Cons(p_h, Nil)) => view(rhs).bind(λ rv => match rv {
+                            HCtor(_, _, rname, Nil) => match str_same(rname, "True") {
+                                False => extract_coll_facts(rest, acc),
+                                True => lookup_opt("List::all_bit_sound").bind(λ og => match og {
+                                    Some(g) => extract_coll_facts(rest, Cons(App(App(App(App(Global(g), Blank), Hd(xs_h)), Hd(p_h)), Local(h.ref)), acc)),
+                                    None => extract_coll_facts(rest, acc),
+                                }),
+                            },
+                            _ => extract_coll_facts(rest, acc),
+                        }),
+                        _ => extract_coll_facts(rest, acc),
+                    },
+                    False => match spi_name_is(lname, "any_bit", "List::any_bit", "list::List::any_bit") {
+                        True => match largs {
+                            Cons(xs_h, Cons(p_h, Nil)) => view(rhs).bind(λ rv => match rv {
+                                HCtor(_, _, rname, Nil) => match str_same(rname, "False") {
+                                    False => extract_coll_facts(rest, acc),
+                                    True => lookup_opt("List::any_bit_refute").bind(λ og => match og {
+                                        Some(g) => extract_coll_facts(rest, Cons(App(App(App(App(Global(g), Blank), Hd(xs_h)), Hd(p_h)), Local(h.ref)), acc)),
+                                        None => extract_coll_facts(rest, acc),
+                                    }),
+                                },
+                                _ => extract_coll_facts(rest, acc),
+                            }),
+                            _ => extract_coll_facts(rest, acc),
+                        },
+                        False => extract_coll_facts(rest, acc),
+                    },
+                },
+                _ => extract_coll_facts(rest, acc),
+            }),
+            _ => extract_coll_facts(rest, acc),
         }),
     }
 }
+
+fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Expr>> {
+    view(target).bind(λ v => match v {
+        HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
+            False => pure(None),
+            True => match args {
+                Cons(_, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
+                    HGlobal(_, xname, _) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
+                        False => pure(None),
+                        True => {
+                            let sub_mem = first_of<Expr>([complete(assumption()), complete(try_hints(hints))]);
+                            lookup_opt("List::mem_append_l").bind(λ ol => lookup_opt("List::mem_append_r").bind(λ or_ =>
+                                attempt(first_of<Expr>([
+                                    match ol { Some(gl) => complete(apply(Global(gl), sub_mem)), None => fail("no", []) },
+                                    match or_ { Some(gr) => complete(apply(Global(gr), sub_mem)), None => fail("no", []) },
+                                ])).bind(λ res => match res {
+                                    Done(p) => pure(Some(p)),
+                                    Failed(_, _) => pure(None),
+                                })))
+                        },
+                    },
+                    _ => pure(None),
+                }),
+                _ => pure(None),
+            },
+        },
+        _ => pure(None),
+    })
+}
+
+fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
+    match ls {
+        Nil => pure(None),
+        Cons(h, rest) => view(h.ty).bind(λ v => match v {
+            HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
+                False => find_mem_append_local(rest),
+                True => match args {
+                    Cons(a_h, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
+                        HGlobal(_, xname, Cons(l_h, Cons(r_h, Nil))) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
+                            False => find_mem_append_local(rest),
+                            True => lookup_opt("List::mem_append").bind(λ og => match og {
+                                Some(g) => pure(Some(Pair(h.ref, App(App(App(App(App(Global(g), Blank), Hd(l_h)), Hd(r_h)), Hd(a_h)), Local(h.ref))))),
+                                None => find_mem_append_local(rest),
+                            }),
+                        },
+                        _ => find_mem_append_local(rest),
+                    }),
+                    _ => find_mem_append_local(rest),
+                },
+            },
+            _ => find_mem_append_local(rest),
+        }),
+    }
+}
+
+fn apply_iff_mpr_of(iff_e: Expr, sub_intro: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    fields(iff_e).bind(λ fc => match fc {
+        Accepted(proj) => match proj.fields {
+            Cons(_, Cons(fp_mpr, _)) => attempt(complete(apply(Hd(fp_mpr.term), sub_intro))).bind(λ res => match res {
+                Done(p) => pure(p),
+                Failed(_, _) => fallback,
+            }),
+            _ => fallback,
+        },
+        Refused(_) => fallback,
+    })
+}
+
+fn try_coll_post_step(g: GoalInfo, under: Option<LocalRef>, sub_intro: Option<LocalRef> → Tac<Expr>, sub_leaf: Option<LocalRef> → Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    let try_split_mem: Tac<Expr> = find_mem_append_local(g.locals).bind(λ om => match om {
+        None => fallback,
+        Some(Pair(_, or_pf)) => lookup_opt("or_elim").bind(λ oe => match oe {
+            None => fallback,
+            Some(og) => attempt(complete(apply(
+                Global(og),
+                first_of<Expr>([
+                    complete(try_hints([or_pf])),
+                    complete(intro_all_u(4, under, λ u2 => sub_leaf(u2))),
+                ]),
+            ))).bind(λ res => match res {
+                Done(p) => pure(p),
+                Failed(_, _) => fallback,
+            }),
+        }),
+    });
+    view(g.target).bind(λ v => match v {
+        HEq(lhs, rhs) => view(lhs).bind(λ lv => match lv {
+            HGlobal(_, lname, Cons(xs_h, Cons(p_h, Nil))) => view(rhs).bind(λ rv => match rv {
+                HCtor(_, _, rname, Nil) => match spi_name_is(lname, "all_bit", "List::all_bit", "list::List::all_bit") && str_same(rname, "True") {
+                    True => lookup_opt("List::all_bit_true_iff").bind(λ og => match og {
+                        None => try_split_mem,
+                        Some(gi) => apply_iff_mpr_of(App(App(App(Global(gi), Blank), Hd(xs_h)), Hd(p_h)), sub_intro(under), try_split_mem),
+                    }),
+                    False => match spi_name_is(lname, "any_bit", "List::any_bit", "list::List::any_bit") && str_same(rname, "False") {
+                        True => lookup_opt("List::any_bit_false_iff").bind(λ og => match og {
+                            None => try_split_mem,
+                            Some(gi) => apply_iff_mpr_of(App(App(App(Global(gi), Blank), Hd(xs_h)), Hd(p_h)), sub_intro(under), try_split_mem),
+                        }),
+                        False => try_split_mem,
+                    },
+                },
+                _ => try_split_mem,
+            }),
+            _ => try_split_mem,
+        }),
+        _ => try_split_mem,
+    })
+}
+
+fn solve_leaf_hgrind(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+    attempt(first_of<Expr>([
+        complete(assumption()),
+        complete(try_hints(hints)),
+        complete(try_false_hint_cur(hints)),
+        complete(try_reflexivity_safe()),
+    ])).bind(λ fast => match fast {
+        Done(p) => pure(p),
+        Failed(_, _) => goal().bind(λ g => extract_span_facts(g.locals, []).bind(λ sf =>
+            extract_coll_facts(g.locals, []).bind(λ cf => {
+            let all_hints = cf ++ sf ++ hints;
+            try_close_span_goal(all_hints, g.target, g.locals).bind(λ mso => match mso {
+                Some(p) => pure(p),
+                None => try_close_coll_mem_goal(all_hints, g.target).bind(λ mco => match mco {
+                Some(p) => pure(p),
+                None => {
+                    let span_lems_tac: Tac<List<Expr>> = match sf {
+                        Nil => pure([]),
+                        Cons(_, _) => named_globals(span_lemma_names()),
+                    };
+                    span_lems_tac.bind(λ span_lems => view(g.target).bind(λ tv =>
+                        goal_may_use_bv_omega(g.target).bind(λ try_bv => {
+                            let is_eq = match tv { HEq(_, _) => True, _ => False };
+                            let run_hg = λ (mg: Nat) (sd: Nat) => hgrind_with_impl(
+                                cfg.lemmas ++ span_lems,
+                                extra_facts := all_hints,
+                                max_gen := mg,
+                                split_depth := sd,
+                                omega_cert := True,
+                                under := cfg.under,
+                                frames := cfg.frames,
+                                rules := cfg.rules,
+                                lenses := cfg.lenses,
+                            );
+                            let ring_step = match is_eq {
+                                True => complete(ring_with(all_hints)),
+                                False => fail("ring: skipped", []),
+                            };
+                            let bv_step = match try_bv {
+                                True => complete(bv_arith_with(all_hints)),
+                                False => fail("bv_omega: skipped", []),
+                            };
+                            let fo_step = match is_eq {
+                                True => fail("fo: skipped on eq", []),
+                                False => complete(fo_close_mode(cfg, all_hints, True)),
+                            };
+                            match is_eq {
+                                True => attempt(run_hg(3, cfg.split_depth)).bind(λ hg => match hg {
+                                    Done(p) => pure(p),
+                                    Failed(hg_msg, hg_notes) => attempt(first_of<Expr>([
+                                        complete(try_apply_locals(all_hints)),
+                                        complete(try_apply_hints_go(all_hints, all_hints)),
+                                        bv_step,
+                                        try_bv_toNat_inj_goal(all_hints, g.target),
+                                        ring_step,
+                                    ])).bind(λ fb => match fb {
+                                        Done(p) => pure(p),
+                                        Failed(_, _) => fail(hg_msg, hg_notes),
+                                    }),
+                                }),
+                                False => attempt(run_hg(1, 0)).bind(λ hg0 => match hg0 {
+                                    Done(p) => pure(p),
+                                    Failed(_, _) => attempt(first_of<Expr>([
+                                        complete(try_apply_locals(all_hints)),
+                                        complete(try_apply_hints_go(all_hints, all_hints)),
+                                        fo_step,
+                                    ])).bind(λ fb0 => match fb0 {
+                                        Done(p) => pure(p),
+                                        Failed(_, _) => attempt(run_hg(3, cfg.split_depth)).bind(λ hg => match hg {
+                                            Done(p) => pure(p),
+                                            Failed(hg_msg, hg_notes) => attempt(bv_step).bind(λ fb1 => match fb1 {
+                                                Done(p) => pure(p),
+                                                Failed(_, _) => fail(hg_msg, hg_notes),
+                                            }),
+                                        }),
+                                    }),
+                                }),
+                            }
+                        })))
+                },
+                }),
+            })
+        }))),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Disjunction (`Or`) goal closing
 
 fn is_or_handle(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
@@ -1987,29 +2617,25 @@ fn is_or_handle(w: Handle) → Tac<Bool> {
     })
 }
 
-// Ultra-fast split-free closer for Pass 1 of `Or` goals (no `all_lemma_exprs`,
-// no `fo_close`, no `Congruence` — costs ~5 requests so trying `Inl` before
-// `Inr` never wastes hundreds of requests on the wrong disjunct).
-fn or_close_fast(bb: Blackboard) → Tac<Expr> {
+fn or_close_fast(hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
-        complete(try_hints(bb.hints)),
+        complete(try_hints(hints)),
         complete(try_reflexivity_safe()),
-        complete(try_apply_hints_go(bb.hints, bb.hints)),
-        complete(try_apply_locals(bb.hints)),
+        complete(try_apply_hints_go(hints, hints)),
+        complete(try_apply_locals(hints)),
     ])
 }
 
-fn or_close_leaf(core_exprs: List<Expr>, bb: Blackboard) → Tac<Expr> {
-    attempt(or_close_fast(bb)).bind(λ f => match f {
+fn or_close_leaf(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+    attempt(or_close_fast(hints)).bind(λ f => match f {
         Done(p) => pure(p),
-        Failed(_, _) => attempt(complete(congruence_with_exprs([], bb.hints))).bind(λ c0 => match c0 {
+        Failed(_, _) => attempt(hgrind_with_impl(
+            cfg.lemmas, extra_facts := hints, max_gen := 2, split_depth := 0, omega_cert := True,
+            under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses,
+        )).bind(λ o => match o {
             Done(p) => pure(p),
-            Failed(_, _) => all_lemma_exprs(core_exprs, bb).bind(λ lemmas =>
-                first_of<Expr>([
-                    complete(fo_close(lemmas, bb.hints)),
-                    complete(congruence_with_exprs(lemmas, bb.hints)),
-                ])),
+            Failed(_, _) => fo_close_mode(cfg, hints, False),
         }),
     })
 }
@@ -2054,133 +2680,165 @@ fn try_or_goal_with(fuel: Nat, w: Handle, locals: List<LocalInfo>, closer: Tac<E
     }
 }
 
-fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, core_exprs: List<Expr>, bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
-    try_or_goal_with(fuel, w, locals, or_close_fast(bb),
-        try_or_goal_with(fuel, w, locals, or_close_leaf(core_exprs, bb), fallback))
+fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, cfg: SpiCfg, hints: List<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    try_or_goal_with(fuel, w, locals, or_close_fast(hints),
+        try_or_goal_with(fuel, w, locals, or_close_leaf(cfg, hints), fallback))
 }
 
-// Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
-// unpack invariant record hypotheses once, decompose record/conjunction goals
-// field-by-field, synthesize `Exists` witnesses, and solve leaves with
-// `solve_leaf(solvers, bb)`.
-fn push_inv_go(depth: Nat, solvers: List<Solver>, core_exprs: List<Expr>, bb: Blackboard, fresh: Bool) → Tac<Expr> {
+// ---------------------------------------------------------------------------
+// Core `push_inv` loop
+
+fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, fresh: Bool) → Tac<Expr> {
     match depth {
-        Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
-            bb_add_hints(bb, hfields).bind(λ hadd => solve_leaf(solvers, core_exprs, mark_all_unpacked(hadd.bb, g.locals)))))),
+        Zero => intro_all_u(32, cfg.under, λ u => goal().bind(λ g => unpack_record_hyps_list(unpacked, g.locals, []).bind(λ hfields =>
+            solve_leaf_hgrind(cfg.with_under(u), hfields ++ hints)))),
         Succ(d) => {
-            // A field, a witness's statement: the same context its parent
-            // inverted, so only its own goal is read again.
-            let sub = λ (bb2: Blackboard) => push_inv_go(d, solvers, core_exprs, bb2, False);
-            let after = λ (bb_inv: Blackboard) => unfold_alias_here(goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
-                bb_add_hints(bb_inv, hfields).bind(λ hadd => {
-                    let bb2 = mark_all_unpacked(hadd.bb, g.locals);
-                    try_exists_goal(g.target, g.locals, bb2.hints, sub(bb2),
-                        whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, bb2.hints, sub(bb2),
+            let after = λ (cfg_inv: SpiCfg) (hs_inv: List<Expr>) (unp_inv: List<Nat>) => unfold_alias_here(goal().bind(λ g =>
+                unpack_record_hyps_list(unp_inv, g.locals, []).bind(λ hfields => {
+                    let hs2 = hfields ++ hs_inv;
+                    let unp2 = mark_all_ids(unp_inv, g.locals);
+                    let sub = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv, hs3, unp3, False);
+                    let sub_fast = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv.with_split_depth(0), hs3, unp3, False);
+                    try_exists_goal(g.target, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
+                        whnf_or_non_order(g.target).bind(λ w => try_exists_goal(w, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
                                 False => {
-                                    let run_leaf: Tac<Expr> = attempt(solve_leaf(solvers, core_exprs, bb2)).bind(λ lo => match lo {
+                                    let run_leaf: Tac<Expr> = attempt(solve_leaf_hgrind(cfg_inv, hs2)).bind(λ lo => match lo {
                                         Done(p) => pure(p),
-                                        Failed(msg, notes) => try_or_goal(4, w, g.locals, core_exprs, bb2,
-                                            view(g.target).bind(λ vt => match vt {
-                                                HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
-                                                    True => fail(msg, notes),
-                                                    False => view(w).bind(λ vw => match vw {
-                                                        HPi(_) => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, solvers, core_exprs, bb2, True))).bind(λ uo => match uo {
-                                                            Done(p) => pure(p),
-                                                            Failed(_, _) => fail(msg, notes),
+                                        Failed(msg, notes) => try_coll_post_step(
+                                            g,
+                                            cfg_inv.under,
+                                            λ u2 => push_inv_go(d, cfg_inv.with_under(u2), hs2, unp2, True),
+                                            λ u2 => solve_leaf_hgrind(cfg_inv.with_under(u2), hs2),
+                                            try_or_goal(4, w, g.locals, cfg_inv, hs2,
+                                                view(w).bind(λ vw => {
+                                                    let try_fo: Tac<Expr> = attempt(fo_close_mode(cfg_inv, hs2, True)).bind(λ foo => match foo {
+                                                        Done(p) => pure(p),
+                                                        Failed(_, _) => fail(msg, notes),
+                                                    });
+                                                    match vw {
+                                                        HMatch(_) => try_fo,
+                                                        HPi(_) => view(g.target).bind(λ vt => match vt {
+                                                            HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
+                                                                True => try_fo,
+                                                                False => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, cfg_inv, hs2, unp2, True))).bind(λ uo => match uo {
+                                                                    Done(p) => pure(p),
+                                                                    Failed(_, _) => try_fo,
+                                                                }),
+                                                            },
+                                                            _ => try_fo,
                                                         }),
-                                                        _ => fail(msg, notes),
-                                                    }),
-                                                },
-                                                _ => fail(msg, notes),
-                                            })),
+                                                        _ => try_fo,
+                                                    }
+                                                }))),
                                     });
-                                    // For disjunction goals (`A ∨ B`, e.g. `Mem(z, Cons(…))`),
-                                    // try fast close and `try_or_goal` BEFORE the full 10-solver
-                                    // blackboard loop so `Inl`/`Inr` + `ih.mp`/`ih.mpr` close in ~10 reqs.
+                                    let try_match_first: Tac<Expr> = view(w).bind(λ vw => match vw {
+                                        HMatch(scrut) => attempt(or_close_fast(hs2)).bind(λ f0 => match f0 {
+                                            Done(p) => pure(p),
+                                            Failed(_, _) => spi_peek_scrut(6, scrut).bind(λ sc =>
+                                                view(sc).bind(λ vsc => match vsc {
+                                                    HLocal(lref, Nil) => {
+                                                        let rev_rs = spi_refs_before(g.locals, lref.id);
+                                                        revert_hyps_go(g.target, rev_rs, []).bind(λ rv => branches(Local(lref), rv.target).bind(λ c => match c {
+                                                            Refused(_) => run_leaf,
+                                                            Accepted(sp) => {
+                                                                let kept = spi_drop_refs(g.locals, Cons(lref, rv.refs));
+                                                                prove_spi_branches(sp.branches, kept, rv.refs.len(), cfg_inv.under, λ u2 flds =>
+                                                                    push_inv_go(d, cfg_inv.with_under(u2), flds ++ hs_inv, unp_inv, True), 0).bind(λ bo => match bo.all {
+                                                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                                                        Refused(_) => run_leaf,
+                                                                        Accepted(h) => pure(app_locals(Hd(h), rv.refs)),
+                                                                    }),
+                                                                    False => run_leaf,
+                                                                })
+                                                            },
+                                                        }))
+                                                    },
+                                                    _ => run_leaf,
+                                                })),
+                                        }),
+                                        _ => run_leaf,
+                                    });
                                     is_or_handle(w).bind(λ is_or => match is_or {
-                                        False => run_leaf,
+                                        False => try_match_first,
                                         True => attempt(first_of<Expr>([
-                                            complete(try_fast_close(bb2)),
-                                            complete(congruence_with_exprs([], bb2.hints)),
+                                            complete(assumption()),
+                                            complete(try_hints(hs2)),
+                                            complete(try_reflexivity_safe()),
                                         ])).bind(λ fast => match fast {
                                             Done(p) => pure(p),
-                                            Failed(_, _) => try_or_goal(4, w, g.locals, core_exprs, bb2, run_leaf),
+                                            Failed(_, _) => try_or_goal(4, w, g.locals, cfg_inv, hs2, run_leaf),
                                         }),
                                     })
                                 },
-                                True => all_lemma_exprs(core_exprs, bb2).bind(λ lemmas =>
-                                    chain_first(lemmas, bb2.hints, constructor(w).bind(λ sc => match sc {
-                                        Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, core_exprs, bb2)),
-                                        Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
-                                            prove_fields(sp.branches, g.locals, fnames, 0, sub(bb2)).bind(λ fo => match fo.all {
-                                                True => close(sp.id, fo.proofs).bind(λ cl => match cl {
-                                                    Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
-                                                    Accepted(h) => pure(Hd(h)),
-                                                }),
-                                                False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
-                                            })),
-                                    }))),
+                                True => chain_first(cfg_inv, hs2, constructor(w).bind(λ sc => match sc {
+                                    Refused(_) => synth_record(w, g.locals, hs2, sub(hs2, unp2), solve_leaf_hgrind(cfg_inv, hs2)),
+                                    Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
+                                        prove_fields(sp.branches, g.locals, fnames, 0, sub(hs2, unp2)).bind(λ fo => match fo.all {
+                                            True => close(sp.id, fo.proofs).bind(λ cl => match cl {
+                                                Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
+                                                Accepted(h) => pure(Hd(h)),
+                                            }),
+                                            False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
+                                        })),
+                                })),
                             }))))
-                }))));
-            let invert = intro_all(32, pre_invert_and_push(16, core_exprs, bb, after));
+                })));
+            let invert = intro_all_u(32, cfg.under, λ u => pre_invert_and_push(16, cfg.with_under(u), hints, unpacked, [], [], after));
             match fresh {
                 True => invert,
                 False => goal().bind(λ g => whnf_or(g.target).bind(λ w => view(w).bind(λ v => match v {
                     HPi(_) => invert,
-                    _ => after(bb),
+                    _ => after(cfg, hints, unpacked),
                 }))),
             }
         },
     }
 }
 
-// `push_inv_with(solvers, bb)`: run the invariant-pushing driver with a custom
-// solver list and initial blackboard; `core` names equations the native core
-// is handed at every leaf beside the blackboard's.
-fn push_inv_with(solvers: List<Solver>, bb: Blackboard, core: List<String> := []) → Tac<Expr> {
-    named_globals(str_dedup(core_frame_lemmas() ++ core)).bind(λ core_exprs =>
-        push_inv_go(16, solvers, core_exprs, bb, True))
+// Internal entry point with explicit split depth and enclosing binder scope.
+fn cs_grind_with_depth_under(
+    names: List<String>,
+    hints: List<Expr>,
+    split_depth: Nat,
+    under: Option<LocalRef>,
+    frames: List<FrameRule>,
+    rules: List<GrindRule>,
+    lenses: List<LensRule>,
+) → Tac<Expr> {
+    named_globals(str_dedup(names)).bind(λ lems =>
+        push_inv_go(16, SpiCfg(lems, split_depth, frames, rules, lenses, under), hints, [], True))
 }
 
-// The default CS micro-solver suite, with the domain rules registered where
-// the call is (`registered(T)` as a parameter default is read at the `by`,
-// docs/metaprogramming/registered-values-design.md §2): `FrameRule`s join
-// `seq_frame`, `LensRule`s `lens_frame`, and `GrindRule`s `rule_fire`. Each
-// rule fires only when its trigger appears in the goal or a local.
-fn default_solvers(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-                   lenses: List<LensRule> := registered(LensRule)) → List<Solver> {
-    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame_with(frames), mem_frame(), bv_mod(), coll_quant(), lens_frame_with(lenses), rule_fire(rules)]
+// Internal entry point with explicit split depth (used by `solver_induct`).
+fn cs_grind_with_depth(
+    names: List<String>,
+    hints: List<Expr>,
+    split_depth: Nat,
+    frames: List<FrameRule>,
+    rules: List<GrindRule>,
+    lenses: List<LensRule>,
+) → Tac<Expr> {
+    cs_grind_with_depth_under(names, hints, split_depth, None, frames, rules, lenses)
 }
 
-// `push_inv_with` with the default solvers over `frames`, `rules` and
-// `lenses`, the triggered rules' equations seeded into the blackboard so
-// solver-internal closers (like `seq_frame`'s eager split) see them too.
-fn push_inv_rules(frames: List<FrameRule>, rules: List<GrindRule>, lenses: List<LensRule>, bb: Blackboard) → Tac<Expr> {
-    core_rule_names(frames, rules, bb.hints).bind(λ core =>
-        bb_add_available_names(bb, core.rev()).bind(λ add =>
-            push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), add.bb)))
-}
-
-// `push_inv()`: push an invariant record/conjunction across a step using the
-// default CS micro-solver suite and the rules registered where it is called.
+// `push_inv()`: push an invariant record/conjunction across a step using
+// `hgrind` + `solver_mem` and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
             lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    push_inv_rules(frames, rules, lenses, bb_empty(5))
+    cs_grind_with_depth([], [], 3, frames, rules, lenses)
 }
 
-// `cs_grind_with(names, hints)`: run the full blackboard + the CS micro-solvers
-// with extra domain lemma names and proof hints, and the rules registered
-// where it is called.
+// `cs_grind_with(names, hints)`: run `push_inv` + `hgrind` + `solver_mem` with
+// extra domain lemma names and proof hints, and the rules registered where called.
 fn cs_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
                  rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    push_inv_rules(frames, rules, lenses, bb_with(names, hints, 5))
+    cs_grind_with_depth(names, hints, 3, frames, rules, lenses)
 }
 
-// `cs_grind()`: zero-argument entry point combining `push_inv`, `bool_reflect`,
-// `adt_invert`, `inj_cancel`, `seq_frame`, `mem_frame`, `bv_mod`, `coll_quant`,
-// `lens_frame`, `rule_fire`, `grind`, `omega`, and `ring`, with the
-// `FrameRule`s, `GrindRule`s and `LensRule`s registered in the caller's world.
+// `cs_grind()`: zero-argument entry point combining `push_inv`, `hgrind`,
+// `solver_mem`, `omega`, `bv_omega`, and `ring`, with the `FrameRule`s,
+// `GrindRule`s and `LensRule`s registered in the caller's world.
 fn cs_grind(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
             lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
     cs_grind_with([], [], frames := frames, rules := rules, lenses := lenses)

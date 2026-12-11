@@ -18,20 +18,10 @@ import span_set;
 import omega;
 import ring;
 import tactic;
-import grind;
-import blackboard;
-import solver_bool;
-import solver_adt;
-import solver_inj;
-import solver_seq;
+import solver_laws;
 import solver_mem;
-import solver_bv;
 import solver_push_inv;
 import solver_induct;
-import solver_laws;
-import solver_rules;
-import solver_coll;
-import solver_lens;
 
 // ===========================================================================
 // 1. `adt_invert`: hypothesis match inversion, constructor injection, absurd
@@ -147,18 +137,9 @@ theorem slot_get_set_other(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, ne: 
     }
 }
 
-fn slot_solvers() → List<Solver> {
-    [
-        adt_invert(),
-        seq_frame_with([FrameRule("slot_set", ["slot_get_set_same", "slot_get_set_other"])]),
-        mem_frame(),
-        bv_mod(),
-    ]
-}
-
 theorem custom_frame_rule_two_writes(m: List<Option<Nat>>, k, j: Nat, v1, v2: Option<Nat>, lt: k < j):
     slot_get(slot_set(slot_set(m, k, v1), j, v2), k) = v1 {
-    by push_inv_with(slot_solvers(), bb_empty(4))
+    by cs_grind(frames := [FrameRule("slot_set", ["slot_get_set_same", "slot_get_set_other"])])
 }
 
 // ===========================================================================
@@ -239,30 +220,14 @@ theorem machine_write_preserves_inv(m, m2: Machine, idx, watch_idx, val, expecte
 }
 
 // ===========================================================================
-// 6. Custom pluggable `Solver` plugged into `push_inv_with`
+// 6. Extra domain lemmas plugged into `cs_grind_with`
 
 fn magic_tag(n: Nat) → Nat { n + 42 }
 
 theorem magic_tag_ge(n: Nat): 42 <= magic_tag(n) { omega }
 
-// A tiny isolated domain solver that proves `42 <= magic_tag(n)` whenever
-// `magic_tag` appears in the goal.
-fn magic_solver() → Solver {
-    Solver("magic", λ bb => goal().bind(λ g => context_global_ids(g).bind(λ present =>
-        has_global(present, "magic_tag").bind(λ hit => match hit {
-            False => pure(SUnchanged),
-            True => lookup_opt("magic_tag_ge").bind(λ o => match o {
-                None => pure(SUnchanged),
-                Some(lem) => attempt(complete(apply(Global(lem), fail("no premise", [])))).bind(λ res => match res {
-                    Done(p) => pure(SClosed(p)),
-                    Failed(_, _) => pure(SUnchanged),
-                }),
-            }),
-        }))))
-}
-
 theorem custom_solver_plugin(n: Nat): 42 <= magic_tag(n) ∧ (n + 1 = 1 + n) {
-    by push_inv_with(Cons(magic_solver(), default_solvers()), bb_empty(4))
+    by cs_grind_with(["magic_tag_ge"], [])
 }
 
 // ===========================================================================
@@ -569,7 +534,7 @@ theorem registered_lens_relation_goal(k, j: Nat, a: SlotApart(j, k)): SlotApart(
 
 // Negative control: without the `≠` premise no rule fires, and `cs_grind()`
 // refuses rather than rewriting unsoundly.
-// expect-error: blackboard
+// expect-error: hgrind:
 theorem registered_rewrite_needs_premise(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>):
     slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
     by cs_grind()

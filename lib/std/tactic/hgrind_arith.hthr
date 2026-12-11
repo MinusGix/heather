@@ -159,7 +159,31 @@ fn collect_arith_from_snap_nodes(k: CutRefs, s: SnapInfo, fuel: Nat, nodes: List
                             Some(w) => add_arith_args(g, sn.args, AKBv(w), acc1),
                             None => acc1,
                         },
-                        False => acc1,
+                        False => match sn.head {
+                            SEq => match two_args(sn.args) {
+                                Some(Pair(a, b)) => match is_nat_head(k, s.head_of(a)) || is_nat_head(k, s.head_of(b)) {
+                                    True => add_arith_args(g, sn.args, AKNat, acc1),
+                                    False => match is_int_head(k, s.head_of(a)) || is_int_head(k, s.head_of(b)) {
+                                        True => add_arith_args(g, sn.args, AKInt, acc1),
+                                        False => match is_bv_op_head(k, s.head_of(a)) {
+                                            True => match bv_width_from_hidden(k, s, fuel, a) {
+                                                Some(w) => add_arith_args(g, sn.args, AKBv(w), acc1),
+                                                None => acc1,
+                                            },
+                                            False => match is_bv_op_head(k, s.head_of(b)) {
+                                                True => match bv_width_from_hidden(k, s, fuel, b) {
+                                                    Some(w) => add_arith_args(g, sn.args, AKBv(w), acc1),
+                                                    None => acc1,
+                                                },
+                                                False => acc1,
+                                            },
+                                        },
+                                    },
+                                },
+                                None => acc1,
+                            },
+                            _ => acc1,
+                        },
                     },
                 },
             };
@@ -274,18 +298,19 @@ fn export_cc_eqs_for_step(
     rep_a: Nat,
     bp: Pair<ArithNode, Nat>,
     st: ReifyState,
-    rec: ReifyState → Tac<ReifyState>,
-) → Tac<ReifyState> {
+    pfs: List<Expr>,
+    rec: ReifyState → List<Expr> → Tac<Pair<ReifyState, List<Expr>>>,
+) → Tac<Pair<ReifyState, List<Expr>>> {
     let b = bp.fst;
     match rep_a.same(bp.snd) && (!a.cc.same(b.cc)) && arith_kind_eq(a.kind, b.kind) {
-        False => rec(st),
+        False => rec(st, pfs),
         True => cc_solve_native(serialize_cc(g, Some(Pair(a.cc, b.cc)))).bind(λ vc => match vc {
             Accepted(CCProved(ew)) => hg_shared(parse_edges(ew, []), λ edges =>
                 replay_eq(r, s, g, edges, a.cc, b.cc, edges.len() + 4).bind(λ op => match op {
-                    Some(pf) => rec(add_cc_eq_to_cutsat(k, s, fuel, a, b, pf, st)),
-                    None => rec(st),
+                    Some(pf) => rec(add_cc_eq_to_cutsat(k, s, fuel, a, b, pf, st), Cons(pf, pfs)),
+                    None => rec(st, pfs),
                 })),
-            _ => rec(st),
+            _ => rec(st, pfs),
         }),
     }
 }
@@ -300,11 +325,12 @@ fn export_cc_eqs_for(
     rep_a: Nat,
     rest: List<Pair<ArithNode, Nat>>,
     st: ReifyState,
-) → Tac<ReifyState> {
+    pfs: List<Expr>,
+) → Tac<Pair<ReifyState, List<Expr>>> {
     match rest {
-        Nil => pure(st),
-        Cons(bp, more) => export_cc_eqs_for_step(r, k, s, fuel, g, a, rep_a, bp, st,
-            λ st1 => export_cc_eqs_for(r, k, s, fuel, g, a, rep_a, more, st1)),
+        Nil => pure(Pair(st, pfs)),
+        Cons(bp, more) => export_cc_eqs_for_step(r, k, s, fuel, g, a, rep_a, bp, st, pfs,
+            λ st1 pfs1 => export_cc_eqs_for(r, k, s, fuel, g, a, rep_a, more, st1, pfs1)),
     }
 }
 
@@ -317,14 +343,15 @@ fn export_cc_eqs_seen(
     ans_reps: List<Pair<ArithNode, Nat>>,
     seen_reps: List<Nat>,
     st: ReifyState,
-) → Tac<ReifyState> {
+    pfs: List<Expr>,
+) → Tac<Pair<ReifyState, List<Expr>>> {
     match ans_reps {
-        Nil => pure(st),
+        Nil => pure(Pair(st, pfs)),
         Cons(ap, rest) => hg_shared(ap.snd * 128 + arith_kind_tag(ap.fst.kind), λ rkey =>
             match hg_nat_in(seen_reps, rkey) {
-                True => export_cc_eqs_seen(r, k, s, fuel, g, rest, seen_reps, st),
-                False => export_cc_eqs_for(r, k, s, fuel, g, ap.fst, ap.snd, rest, st).bind(λ st1 =>
-                    export_cc_eqs_seen(r, k, s, fuel, g, rest, Cons(rkey, seen_reps), st1)),
+                True => export_cc_eqs_seen(r, k, s, fuel, g, rest, seen_reps, st, pfs),
+                False => export_cc_eqs_for(r, k, s, fuel, g, ap.fst, ap.snd, rest, st, pfs).bind(λ res1 =>
+                    export_cc_eqs_seen(r, k, s, fuel, g, rest, Cons(rkey, seen_reps), res1.fst, res1.snd)),
             }),
     }
 }
@@ -338,9 +365,9 @@ fn export_cc_eqs(
     reps: List<Nat>,
     ans: List<ArithNode>,
     st: ReifyState,
-) → Tac<ReifyState> {
+) → Tac<Pair<ReifyState, List<Expr>>> {
     hg_shared(ans.map(λ a => Pair(a, match reps.nth(a.cc) { Some(x) => x, None => a.cc })), λ ans_reps =>
-        export_cc_eqs_seen(r, k, s, fuel, g, ans_reps, [], st))
+        export_cc_eqs_seen(r, k, s, fuel, g, ans_reps, [], st, []))
 }
 
 // Outcome of a CutSat check: either a reflected UNSAT proof, or a concrete model for MBTC!
@@ -486,7 +513,7 @@ fn try_cutsat_refute_wrapped_opt(
     extra_refs: List<Nat>,
     wrap_pf: (Nat → Expr) → Expr → Expr,
 ) → Tac<Option<Expr>> {
-    match ctx.has_arith {
+    match ctx.has_arith && (!ctx.omega_cert) {
         False => pure(None),
         True => hg_shared(expand_theory_worklist_a(ctx.k, s, [], fuel, 3, 0, [], st0), λ st1 =>
             hg_shared(hg_rev(st1.atoms), λ atoms_fwd =>
@@ -523,14 +550,80 @@ fn try_cutsat_refute_wrapped(
     try_cutsat_refute_wrapped_opt(ctx, s, fuel, st0, split_d, !split_d.leb(2), extra_refs, wrap_pf)
 }
 
-fn try_cutsat_refute_fast(ctx: CutCtx, s: SnapInfo, fuel: Nat, st0: ReifyState, split_d: Nat) → Tac<Option<Expr>> {
-    try_cutsat_refute_wrapped(ctx, s, fuel, st0, split_d, [], λ _ pf => pf)
+// When `ctx.omega_cert` is `True` (e.g. inside `cs_grind`, where the caller may
+// `import solver_push_inv for tactics;` without `import cutsat_cert;`), certify
+// arithmetic obligations via `omega` (`arith_at`, whose `omega::*` lemmas live
+// in the common prelude) or `bv_omega` (`bv_arith_at`) before falling back to
+// `cutsat_cert`.
+fn hg_try_omega_handle(ctx: CutCtx, h: Handle) → Tac<Option<Expr>> {
+    match ctx.omega_cert {
+        False => pure(None),
+        True => arith_at(h, ctx.omega_facts).bind(λ oc => match oc {
+            Accepted(pf) => pure(Some(Hd(pf))),
+            Refused(_) => bv_arith_at(h, ctx.omega_facts).bind(λ bc => match bc {
+                Accepted(pf) => pure(Some(Hd(pf))),
+                Refused(_) => pure(None),
+            }),
+        }),
+    }
+}
+
+fn hg_try_omega_expr(r: HGRefs, ctx: CutCtx, ty_e: Expr) → Tac<Option<Expr>> {
+    match ctx.omega_cert {
+        False => pure(None),
+        True => as_type(ty_e).bind(λ ac => match ac {
+            Accepted(h) => hg_try_omega_handle(ctx, h).bind(λ oo => match oo {
+                Some(pf) => pure(Some(pf)),
+                None => match r.under {
+                    None => pure(None),
+                    Some(_) => hg_assume(r, ty_e, "_hg_o").bind(λ ac2 => match ac2 {
+                        Refused(_) => pure(None),
+                        Accepted(loc) => hg_try_omega_handle(ctx, loc.ty),
+                    }),
+                },
+            }),
+            Refused(_) => match r.under {
+                None => pure(None),
+                Some(_) => hg_assume(r, ty_e, "_hg_o").bind(λ ac2 => match ac2 {
+                    Refused(_) => pure(None),
+                    Accepted(loc) => hg_try_omega_handle(ctx, loc.ty),
+                }),
+            },
+        }),
+    }
+}
+
+fn hg_false_type_expr(r: HGRefs) → Tac<Option<Expr>> {
+    infer(href(r.ba.hg_false_ty)).bind(λ fc => match fc {
+        Refused(_) => pure(None),
+        Accepted(f_fn_ty) => view(f_fn_ty).bind(λ fv => match fv {
+            HPi(false_h) => pure(Some(Hd(false_h))),
+            _ => pure(None),
+        }),
+    })
+}
+
+fn hg_try_omega_false(r: HGRefs, ctx: CutCtx) → Tac<Option<Expr>> {
+    match ctx.omega_cert {
+        False => pure(None),
+        True => hg_false_type_expr(r).bind(λ of => match of {
+            None => pure(None),
+            Some(f_e) => hg_try_omega_expr(r, ctx, f_e),
+        }),
+    }
+}
+
+fn try_cutsat_refute_fast(r: HGRefs, ctx: CutCtx, s: SnapInfo, fuel: Nat, st0: ReifyState, split_d: Nat) → Tac<Option<Expr>> {
+    match ctx.omega_cert {
+        False => try_cutsat_refute_wrapped(ctx, s, fuel, st0, split_d, [], λ _ pf => pf),
+        True => hg_try_omega_false(r, ctx),
+    }
 }
 
 // Try to refute `st` (native x86-64 first; only run tiny Stage-0 model
 // extraction when vars <= 3 and linear rows <= 8 so Fourier–Motzkin never blows up on SAT!).
-fn try_cutsat_refute_mbtc(ctx: CutCtx, s: SnapInfo, fuel: Nat, st0: ReifyState) → Tac<CutSatTry> {
-    match ctx.has_arith {
+fn try_cutsat_refute_mbtc(r: HGRefs, ctx: CutCtx, s: SnapInfo, fuel: Nat, st0: ReifyState) → Tac<CutSatTry> {
+    match ctx.has_arith && (!ctx.omega_cert) {
         False => pure(CSTUnknown),
         True => hg_shared(expand_theory_worklist_a(ctx.k, s, [], fuel, 3, 0, [], st0), λ st1 =>
             hg_shared(hg_rev(st1.atoms), λ atoms_fwd =>
@@ -539,7 +632,10 @@ fn try_cutsat_refute_mbtc(ctx: CutCtx, s: SnapInfo, fuel: Nat, st0: ReifyState) 
                 Nil => pure(CSTUnknown),
                 Cons(_, _) => hg_shared(number_rows(hyps_fwd, 0), λ rows =>
                     hg_try_native_cutsat(atoms_fwd.len(), rows, rows.len(), 2).bind(λ o => match o {
-                        Some(prf) => emit_pruned_refute(ctx.cache, atoms_fwd, hyps_fwd, prf, [], λ _ pf => pf).bind(λ pf => pure(CSTUnsat(pf))),
+                        Some(prf) => hg_try_omega_false(r, ctx).bind(λ oo => match oo {
+                            Some(pf) => pure(CSTUnsat(pf)),
+                            None => emit_pruned_refute(ctx.cache, atoms_fwd, hyps_fwd, prf, [], λ _ pf => pf).bind(λ pf => pure(CSTUnsat(pf))),
+                        }),
                         None => pure(CSTUnknown),
                     })),
             })))),
@@ -550,34 +646,46 @@ fn try_cutsat_prove_nat_le_e(
     r: HGRefs, ctx: CutCtx, s: SnapInfo, fuel: Nat,
     a_e, b_e: Expr, ea, eb: IExpr, st_base: ReifyState, split_d: Nat,
 ) → Tac<Option<Expr>> {
-    let neg_ty = App(App(rref(ctx.k.int_lt), App(rref(ctx.k.mk_ofnat), b_e)), App(rref(ctx.k.mk_ofnat), a_e));
-    assume(neg_ty, "_hg_neg", r.under).bind(λ ac => match ac {
-        Refused(_) => pure(None),
-        Accepted(loc) => {
-            let atom = CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly());
-            let st_g = add_hyp_2(st_base, atom, eb, ea, [59], λ _ get eb_e ea_e ae =>
-                App(App(App(App(get(59), ae), eb_e), ea_e), Local(loc.ref)));
-            try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [72],
-                λ get pf => App(App(App(get(72), a_e), b_e), Lam(loc.ref, pf)))
-        },
-    })
+    let run_cs: Tac<Option<Expr>> = {
+        let neg_ty = App(App(rref(ctx.k.int_lt), App(rref(ctx.k.mk_ofnat), b_e)), App(rref(ctx.k.mk_ofnat), a_e));
+        hg_assume(r, neg_ty, "_hg_neg").bind(λ ac => match ac {
+            Refused(_) => pure(None),
+            Accepted(loc) => {
+                let atom = CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly());
+                let st_g = add_hyp_2(st_base, atom, eb, ea, [59], λ _ get eb_e ea_e ae =>
+                    App(App(App(App(get(59), ae), eb_e), ea_e), Local(loc.ref)));
+                try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [72],
+                    λ get pf => App(App(App(get(72), a_e), b_e), Lam(loc.ref, pf)))
+            },
+        })
+    };
+    match ctx.omega_cert {
+        False => run_cs,
+        True => hg_try_omega_expr(r, ctx, App(App(rref(ctx.k.nat_le), a_e), b_e)),
+    }
 }
 
 fn try_cutsat_prove_nat_lt_e(
     r: HGRefs, ctx: CutCtx, s: SnapInfo, fuel: Nat,
     a_e, b_e: Expr, ea, eb: IExpr, st_base: ReifyState, split_d: Nat,
 ) → Tac<Option<Expr>> {
-    let neg_ty = App(App(rref(ctx.k.int_le), App(rref(ctx.k.mk_ofnat), b_e)), App(rref(ctx.k.mk_ofnat), a_e));
-    assume(neg_ty, "_hg_neg", r.under).bind(λ ac => match ac {
-        Refused(_) => pure(None),
-        Accepted(loc) => {
-            let atom = CLe(ISub(eb, ea).to_poly());
-            let st_g = add_hyp_2(st_base, atom, eb, ea, [58], λ _ get eb_e ea_e ae =>
-                App(App(App(App(get(58), ae), eb_e), ea_e), Local(loc.ref)));
-            try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [73],
-                λ get pf => App(App(App(get(73), a_e), b_e), Lam(loc.ref, pf)))
-        },
-    })
+    let run_cs: Tac<Option<Expr>> = {
+        let neg_ty = App(App(rref(ctx.k.int_le), App(rref(ctx.k.mk_ofnat), b_e)), App(rref(ctx.k.mk_ofnat), a_e));
+        hg_assume(r, neg_ty, "_hg_neg").bind(λ ac => match ac {
+            Refused(_) => pure(None),
+            Accepted(loc) => {
+                let atom = CLe(ISub(eb, ea).to_poly());
+                let st_g = add_hyp_2(st_base, atom, eb, ea, [58], λ _ get eb_e ea_e ae =>
+                    App(App(App(App(get(58), ae), eb_e), ea_e), Local(loc.ref)));
+                try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [73],
+                    λ get pf => App(App(App(get(73), a_e), b_e), Lam(loc.ref, pf)))
+            },
+        })
+    };
+    match ctx.omega_cert {
+        False => run_cs,
+        True => hg_try_omega_expr(r, ctx, App(App(rref(ctx.k.nat_lt), a_e), b_e)),
+    }
 }
 
 fn try_cutsat_prove_nat_le(r: HGRefs, ctx: CutCtx, s: SnapInfo, fuel: Nat, a, b: Nat, st_base: ReifyState, split_d: Nat) → Tac<Option<Expr>> {
@@ -604,42 +712,48 @@ fn try_cutsat_prove_eq(
 ) → Tac<Option<Expr>> {
     let ha = Hd(s.handle_of(a.snap));
     let hb = Hd(s.handle_of(b.snap));
-    let neg_ty = App(App(App(rref(ctx.k.cneq_fn), Blank), ha), hb);
-    assume(neg_ty, "_hg_ne", r.under).bind(λ ac => match ac {
-        Refused(_) => pure(None),
-        Accepted(loc) => match a.kind {
-            AKInt => hg_shared(reify_int(ctx.k, s, fuel, a.snap, st_base), λ ra =>
-                hg_shared(reify_int(ctx.k, s, fuel, b.snap, ra.st), λ rb => {
-                    let atom = CNe(ISub(ra.e, rb.e).to_poly());
-                    let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [61], λ _ get ea_e eb_e ae =>
-                        App(App(App(App(get(61), ae), ea_e), eb_e), Local(loc.ref)));
-                    try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [71],
-                        λ get pf => App(App(App(get(71), ha), hb), Lam(loc.ref, pf)))
-                })),
-            AKNat => hg_shared(reify_nat(ctx.k, s, fuel, a.snap, st_base), λ ra =>
-                hg_shared(reify_nat(ctx.k, s, fuel, b.snap, ra.st), λ rb => {
-                    let atom = CNe(ISub(ra.e, rb.e).to_poly());
-                    let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [66], λ kit get ea_e eb_e ae => {
-                        let rfl = rfl_expr(kit);
-                        App(App(App(App(App(App(App(App(get(66), ae), ha), hb), ea_e), eb_e), rfl), rfl), Local(loc.ref))
-                    });
-                    try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [74],
-                        λ get pf => App(App(App(get(74), ha), hb), Lam(loc.ref, pf)))
-                })),
-            AKBv(w) => hg_shared(intern_bv_atom(ctx.k, s, st_base, w, a.snap, None), λ ra =>
-                hg_shared(intern_bv_atom(ctx.k, s, ra.snd, w, b.snap, None), λ rb => {
-                    let ea = IAtom(ra.fst);
-                    let eb = IAtom(rb.fst);
-                    let atom = CNe(ISub(ea, eb).to_poly());
-                    let st_g = add_hyp_2(rb.snd, atom, ea, eb, [157], λ kit get ea_e eb_e ae => {
-                        let rfl = rfl_expr(kit);
-                        App(App(App(App(App(App(App(App(App(get(157), ae), NatLit(w)), ha), hb), ea_e), eb_e), rfl), rfl), Local(loc.ref))
-                    });
-                    try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [140],
-                        λ get pf => App(App(App(App(get(140), NatLit(w)), ha), hb), Lam(loc.ref, pf)))
-                })),
-        },
-    })
+    let run_cs: Tac<Option<Expr>> = {
+        let neg_ty = App(App(App(rref(ctx.k.cneq_fn), Blank), ha), hb);
+        hg_assume(r, neg_ty, "_hg_ne").bind(λ ac => match ac {
+            Refused(_) => pure(None),
+            Accepted(loc) => match a.kind {
+                AKInt => hg_shared(reify_int(ctx.k, s, fuel, a.snap, st_base), λ ra =>
+                    hg_shared(reify_int(ctx.k, s, fuel, b.snap, ra.st), λ rb => {
+                        let atom = CNe(ISub(ra.e, rb.e).to_poly());
+                        let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [61], λ _ get ea_e eb_e ae =>
+                            App(App(App(App(get(61), ae), ea_e), eb_e), Local(loc.ref)));
+                        try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [71],
+                            λ get pf => App(App(App(get(71), ha), hb), Lam(loc.ref, pf)))
+                    })),
+                AKNat => hg_shared(reify_nat(ctx.k, s, fuel, a.snap, st_base), λ ra =>
+                    hg_shared(reify_nat(ctx.k, s, fuel, b.snap, ra.st), λ rb => {
+                        let atom = CNe(ISub(ra.e, rb.e).to_poly());
+                        let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [66], λ kit get ea_e eb_e ae => {
+                            let rfl = rfl_expr(kit);
+                            App(App(App(App(App(App(App(App(get(66), ae), ha), hb), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+                        });
+                        try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [74],
+                            λ get pf => App(App(App(get(74), ha), hb), Lam(loc.ref, pf)))
+                    })),
+                AKBv(w) => hg_shared(intern_bv_atom(ctx.k, s, st_base, w, a.snap, None), λ ra =>
+                    hg_shared(intern_bv_atom(ctx.k, s, ra.snd, w, b.snap, None), λ rb => {
+                        let ea = IAtom(ra.fst);
+                        let eb = IAtom(rb.fst);
+                        let atom = CNe(ISub(ea, eb).to_poly());
+                        let st_g = add_hyp_2(rb.snd, atom, ea, eb, [157], λ kit get ea_e eb_e ae => {
+                            let rfl = rfl_expr(kit);
+                            App(App(App(App(App(App(App(App(App(get(157), ae), NatLit(w)), ha), hb), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+                        });
+                        try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [140],
+                            λ get pf => App(App(App(App(get(140), NatLit(w)), ha), hb), Lam(loc.ref, pf)))
+                    })),
+            },
+        })
+    };
+    match ctx.omega_cert {
+        False => run_cs,
+        True => hg_try_omega_expr(r, ctx, Equation(ha, hb)),
+    }
 }
 
 // Try to prove `a ≠ b` via CutSat (`CEq(reify(a) - reify(b))` -> UNSAT).
@@ -655,11 +769,23 @@ fn try_cutsat_prove_ne(
     let ha = Hd(s.handle_of(a.snap));
     let hb = Hd(s.handle_of(b.snap));
     let eq_ty = Equation(ha, hb);
-    assume(eq_ty, "_hg_eq", r.under).bind(λ ac => match ac {
+    hg_assume(r, eq_ty, "_hg_eq").bind(λ ac => match ac {
         Refused(_) => pure(None),
-        Accepted(loc) => {
-            let st_g = add_cc_eq_to_cutsat(ctx.k, s, fuel, a, b, Local(loc.ref), st_base);
-            try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [], λ _ pf => Lam(loc.ref, pf))
+        Accepted(loc) => match ctx.omega_cert {
+            False => {
+                let st_g = add_cc_eq_to_cutsat(ctx.k, s, fuel, a, b, Local(loc.ref), st_base);
+                try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [], λ _ pf => Lam(loc.ref, pf))
+            },
+            True => hg_false_type_expr(r).bind(λ of => match of {
+                None => pure(None),
+                Some(f_e) => assume(f_e, "_hg_f", Some(loc.ref)).bind(λ fc => match fc {
+                    Refused(_) => pure(None),
+                    Accepted(floc) => hg_try_omega_handle(ctx, floc.ty).bind(λ oo => match oo {
+                        Some(pf) => pure(Some(Lam(loc.ref, pf))),
+                        None => pure(None),
+                    }),
+                }),
+            }),
         },
     })
 }
@@ -694,7 +820,7 @@ fn try_cutsat_prove_bv_bool_cmp(
                         }),
                     }
                 })),
-            False => match h.is(k.bv.bv_unsigned_le_bit) {
+            False => match h.is(k.bv.bv_unsigned_le_bit) && (!ctx.omega_cert) {
                 True => hg_shared(intern_bv_atom(k, s, st_base, w, a, None), λ ra =>
                     hg_shared(intern_bv_atom(k, s, ra.snd, w, b, None), λ rb => {
                         let a_nat = bv_tonat_expr(k, s, w, a);
@@ -745,11 +871,11 @@ fn try_cutsat_prove_bool_cmp(
         Some(Pair(a, b)) => match h.is(r.bn.nat_same) {
             True => match bval {
                 True => try_cutsat_prove_eq(r, ctx, s, fuel, ArithNode(a, 0, AKNat), ArithNode(b, 0, AKNat), st_base, split_d).bind(λ op => match op {
-                    Some(pf) => pure(Some(App(App(App(href(r.ba.hg_same_true), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf))),
+                    Some(pf) => mk_hg_same_true_tac(r, Hd(s.handle_of(a)), Hd(s.handle_of(b)), pf),
                     None => pure(None),
                 }),
                 False => try_cutsat_prove_ne(r, ctx, s, fuel, ArithNode(a, 0, AKNat), ArithNode(b, 0, AKNat), st_base, split_d).bind(λ op => match op {
-                    Some(pf) => pure(Some(App(App(App(href(r.ba.hg_same_false), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf))),
+                    Some(pf) => mk_hg_same_false_tac(r, Hd(s.handle_of(a)), Hd(s.handle_of(b)), pf),
                     None => pure(None),
                 }),
             },
@@ -960,7 +1086,7 @@ fn try_close_bv_or_eq_node(
     let targs = s.args_of(tgt_sn);
     let fallback: True → Tac<Option<Expr>> = λ _ => match allow_contra {
         False => pure(None),
-        True => try_cutsat_refute_fast(ctx, s, fuel, st_base, split_d).bind(λ op => match op {
+        True => try_cutsat_refute_fast(r, ctx, s, fuel, st_base, split_d).bind(λ op => match op {
             Some(pf) => pure(Some(mk_hg_false_elim(r, Hd(s.handle_of(tgt_sn)), pf))),
             None => pure(None),
         }),
@@ -1059,23 +1185,27 @@ fn try_close_arith_node(
     allow_contra: Bool,
     split_d: Nat,
 ) → Tac<Option<Expr>> {
-    match ctx.has_arith {
+    hg_try_omega_handle(ctx, s.handle_of(tgt_sn)).bind(λ oo => match oo {
+        Some(pf) => pure(Some(pf)),
+        None => match ctx.has_arith {
         False => pure(None),
         True => {
             let k = ctx.k;
             let th = s.head_of(tgt_sn);
             let targs = s.args_of(tgt_sn);
             match th.is(k.false_ty) {
-                True => try_cutsat_refute_fast(ctx, s, fuel, st_base, split_d),
+                True => try_cutsat_refute_fast(r, ctx, s, fuel, st_base, split_d),
                 False => match th.is(k.int_le) {
-                    True => match two_args(targs) {
+                    True => match ctx.omega_cert {
+                        True => pure(None),
+                        False => match two_args(targs) {
                         None => pure(None),
                         Some(Pair(a, b)) => hg_shared(reify_int(k, s, fuel, a, st_base), λ ra =>
                             hg_shared(reify_int(k, s, fuel, b, ra.st), λ rb => {
                                 let ha = Hd(s.handle_of(a));
                                 let hb = Hd(s.handle_of(b));
                                 let neg_ty = App(App(rref(k.int_lt), hb), ha);
-                                assume(neg_ty, "_hg_neg", r.under).bind(λ ac => match ac {
+                                hg_assume(r, neg_ty, "_hg_neg").bind(λ ac => match ac {
                                     Refused(_) => pure(None),
                                     Accepted(loc) => {
                                         let atom = CLe(ISub(IAdd(rb.e, IConst(OfNat(1))), ra.e).to_poly());
@@ -1086,16 +1216,19 @@ fn try_close_arith_node(
                                     },
                                 })
                             })),
+                        },
                     },
                     False => match th.is(k.int_lt) {
-                        True => match two_args(targs) {
+                        True => match ctx.omega_cert {
+                            True => pure(None),
+                            False => match two_args(targs) {
                             None => pure(None),
                             Some(Pair(a, b)) => hg_shared(reify_int(k, s, fuel, a, st_base), λ ra =>
                                 hg_shared(reify_int(k, s, fuel, b, ra.st), λ rb => {
                                     let ha = Hd(s.handle_of(a));
                                     let hb = Hd(s.handle_of(b));
                                     let neg_ty = App(App(rref(k.int_le), hb), ha);
-                                    assume(neg_ty, "_hg_neg", r.under).bind(λ ac => match ac {
+                                    hg_assume(r, neg_ty, "_hg_neg").bind(λ ac => match ac {
                                         Refused(_) => pure(None),
                                         Accepted(loc) => {
                                             let atom = CLe(ISub(rb.e, ra.e).to_poly());
@@ -1106,6 +1239,7 @@ fn try_close_arith_node(
                                         },
                                     })
                                 })),
+                            },
                         },
                         False => match th.is(k.nat_le) {
                             True => match two_args(targs) {
@@ -1125,6 +1259,7 @@ fn try_close_arith_node(
             }
         },
     }
+    })
 }
 
 fn try_close_arith_goal(
@@ -1144,6 +1279,27 @@ record ExtraFacts {
     eqs: List<HGEq>,
     neqs: List<HGNeq>,
     st: ReifyState,
+    omega_pfs: List<Expr>,
+}
+
+fn find_bool_lit_cc(k: CutRefs, s: SnapInfo, g: CCGraph, nodes: List<SNode>, idx: Nat, want: Bool) → Option<Nat> {
+    match nodes {
+        Nil => None,
+        Cons(_, rest) => match read_bool_lit(k, s, idx) {
+            Some(bv) => match (match bv { True => want, False => !want }) {
+                True => Some(g.cc_of_snap(idx)),
+                False => find_bool_lit_cc(k, s, g, rest, idx + 1, want),
+            },
+            None => find_bool_lit_cc(k, s, g, rest, idx + 1, want),
+        },
+    }
+}
+
+fn add_bool_lit_eq(k: CutRefs, s: SnapInfo, g: CCGraph, sn: Nat, want: Bool, pf: Expr, acc: ExtraFacts) → ExtraFacts {
+    match find_bool_lit_cc(k, s, g, s.nodes, 0, want) {
+        Some(bc) => ExtraFacts(Cons(HGEq(g.cc_of_snap(sn), bc, pf), acc.eqs), acc.neqs, acc.st, acc.omega_pfs),
+        None => acc,
+    }
 }
 
 fn reflect_bool_fact_go(
@@ -1157,10 +1313,10 @@ fn reflect_bool_fact_go(
     eq_pf: Expr,
     depth: Nat,
     acc: ExtraFacts,
-) → ExtraFacts {
+) → Tac<ExtraFacts> {
     let k = ctx.k;
     match depth {
-        Zero => acc,
+        Zero => pure(acc),
         Succ(d) => {
             let h = s.head_of(lhs_sn);
             let args = s.args_of(lhs_sn);
@@ -1169,34 +1325,39 @@ fn reflect_bool_fact_go(
                     Some(x) => {
                         let lem = match bval { True => href(r.ba.hg_not_true), False => href(r.ba.hg_not_false) };
                         let pf2 = App(App(lem, Hd(s.handle_of(x))), eq_pf);
-                        reflect_bool_fact_go(r, ctx, s, fuel, g, x, !bval, pf2, d, acc)
+                        let acc0 = add_bool_lit_eq(k, s, g, x, !bval, pf2, acc);
+                        reflect_bool_fact_go(r, ctx, s, fuel, g, x, !bval, pf2, d, acc0)
                     },
-                    None => acc,
+                    None => pure(acc),
                 },
                 False => match h.is(r.bn.bool_and) {
                     True => match bval {
-                        False => acc,
+                        False => pure(acc),
                         True => match two_args(args) {
-                            Some(Pair(a, b)) => {
-                                let pfa = App(App(App(href(r.ba.hg_and_left), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
-                                let pfb = App(App(App(href(r.ba.hg_and_right), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
-                                hg_shared(reflect_bool_fact_go(r, ctx, s, fuel, g, a, True, pfa, d, acc), λ acc1 =>
-                                    reflect_bool_fact_go(r, ctx, s, fuel, g, b, True, pfb, d, acc1))
-                            },
-                            None => acc,
+                            Some(Pair(a, b)) => mk_hg_and_parts_tac(r, Hd(s.handle_of(a)), Hd(s.handle_of(b)), eq_pf).bind(λ op => match op {
+                                None => pure(acc),
+                                Some(Pair(pfa, pfb)) => {
+                                    let acc0 = add_bool_lit_eq(k, s, g, a, True, pfa, add_bool_lit_eq(k, s, g, b, True, pfb, acc));
+                                    reflect_bool_fact_go(r, ctx, s, fuel, g, a, True, pfa, d, acc0).bind(λ acc1 =>
+                                        reflect_bool_fact_go(r, ctx, s, fuel, g, b, True, pfb, d, acc1))
+                                },
+                            }),
+                            None => pure(acc),
                         },
                     },
                     False => match h.is(r.bn.bool_or) {
                         True => match bval {
-                            True => acc,
+                            True => pure(acc),
                             False => match two_args(args) {
-                                Some(Pair(a, b)) => {
-                                    let pfa = App(App(App(href(r.ba.hg_or_left), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
-                                    let pfb = App(App(App(href(r.ba.hg_or_right), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
-                                    hg_shared(reflect_bool_fact_go(r, ctx, s, fuel, g, a, False, pfa, d, acc), λ acc1 =>
-                                        reflect_bool_fact_go(r, ctx, s, fuel, g, b, False, pfb, d, acc1))
-                                },
-                                None => acc,
+                                Some(Pair(a, b)) => mk_hg_or_parts_tac(r, Hd(s.handle_of(a)), Hd(s.handle_of(b)), eq_pf).bind(λ op => match op {
+                                    None => pure(acc),
+                                    Some(Pair(pfa, pfb)) => {
+                                        let acc0 = add_bool_lit_eq(k, s, g, a, False, pfa, add_bool_lit_eq(k, s, g, b, False, pfb, acc));
+                                        reflect_bool_fact_go(r, ctx, s, fuel, g, a, False, pfa, d, acc0).bind(λ acc1 =>
+                                            reflect_bool_fact_go(r, ctx, s, fuel, g, b, False, pfb, d, acc1))
+                                    },
+                                }),
+                                None => pure(acc),
                             },
                         },
                         False => match h.is(r.bn.nat_same) {
@@ -1207,13 +1368,13 @@ fn reflect_bool_fact_go(
                                         let ca = g.cc_of_snap(a);
                                         let cb = g.cc_of_snap(b);
                                         let st2 = add_cc_eq_to_cutsat(k, s, fuel, ArithNode(a, ca, AKNat), ArithNode(b, cb, AKNat), pf_eq, acc.st);
-                                        ExtraFacts(Cons(HGEq(ca, cb, pf_eq), acc.eqs), acc.neqs, st2)
+                                        pure(ExtraFacts(Cons(HGEq(ca, cb, pf_eq), acc.eqs), acc.neqs, st2, Cons(pf_eq, acc.omega_pfs)))
                                     },
                                     False => {
                                         let pf_ne = App(App(App(href(r.bn.nat_ne_of_same), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
                                         let ca = g.cc_of_snap(a);
                                         let cb = g.cc_of_snap(b);
-                                        hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
+                                        pure(hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
                                         hg_shared(reify_nat(k, s, fuel, b, ra.st), λ rb => {
                                             let atom = CNe(ISub(ra.e, rb.e).to_poly());
                                             let ha = Hd(s.handle_of(a));
@@ -1222,38 +1383,38 @@ fn reflect_bool_fact_go(
                                                 let rfl = rfl_expr(kit);
                                                 App(App(App(App(App(App(App(App(get(66), ae), ha), hb), ea_e), eb_e), rfl), rfl), pf_ne)
                                             });
-                                            ExtraFacts(acc.eqs, Cons(HGNeq(ca, cb, pf_ne), acc.neqs), st2)
-                                        }))
+                                            ExtraFacts(acc.eqs, Cons(HGNeq(ca, cb, pf_ne), acc.neqs), st2, Cons(pf_ne, acc.omega_pfs))
+                                        })))
                                     },
                                 },
-                                None => acc,
+                                None => pure(acc),
                             },
                             False => match h.is(r.bn.nat_leb) {
                                 True => match two_args(args) {
                                     Some(Pair(a, b)) => match bval {
                                         True => {
                                             let pf_le = App(App(App(href(r.bn.nat_le_of_leb), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
-                                            hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
+                                            pure(hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
                                             hg_shared(reify_nat(k, s, fuel, b, ra.st), λ rb => {
                                                 let atom = CLe(ISub(ra.e, rb.e).to_poly());
                                                 let st2 = add_hyp_2(rb.st, atom, ra.e, rb.e, [58], λ _ get ea_e eb_e ae =>
                                                     App(App(App(App(get(58), ae), ea_e), eb_e), pf_le));
-                                                ExtraFacts(acc.eqs, acc.neqs, st2)
-                                            }))
+                                                ExtraFacts(acc.eqs, acc.neqs, st2, Cons(pf_le, acc.omega_pfs))
+                                            })))
                                         },
                                         False => {
                                             let pf_nle = App(App(App(href(r.bn.nat_not_le_of_leb), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
                                             let pf_lt = App(App(App(href(r.ba.nat_lt_of_not_le), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf_nle);
-                                            hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
+                                            pure(hg_shared(reify_nat(k, s, fuel, a, acc.st), λ ra =>
                                             hg_shared(reify_nat(k, s, fuel, b, ra.st), λ rb => {
                                                 let atom = CLe(ISub(IAdd(rb.e, IConst(OfNat(1))), ra.e).to_poly());
                                                 let st2 = add_hyp_2(rb.st, atom, rb.e, ra.e, [59], λ _ get eb_e ea_e ae =>
                                                     App(App(App(App(get(59), ae), eb_e), ea_e), pf_lt));
-                                                ExtraFacts(acc.eqs, acc.neqs, st2)
-                                            }))
+                                                ExtraFacts(acc.eqs, acc.neqs, st2, Cons(pf_lt, acc.omega_pfs))
+                                            })))
                                         },
                                     },
-                                    None => acc,
+                                    None => pure(acc),
                                 },
                                 False => match h.is(k.bv.bv_eq_bit) {
                                     True => match two_args(args) {
@@ -1263,20 +1424,20 @@ fn reflect_bool_fact_go(
                                                     let pf_eq = App(App(App(App(ref_cache_expr(ctx.cache, 176), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
                                                     let ca = g.cc_of_snap(a);
                                                     let cb = g.cc_of_snap(b);
-                                                    ExtraFacts(Cons(HGEq(ca, cb, pf_eq), acc.eqs), acc.neqs, acc.st)
+                                                    pure(ExtraFacts(Cons(HGEq(ca, cb, pf_eq), acc.eqs), acc.neqs, acc.st, Cons(pf_eq, acc.omega_pfs)))
                                                 },
                                                 False => {
                                                     let pf_ne = App(App(App(App(ref_cache_expr(ctx.cache, 177), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), eq_pf);
                                                     let ca = g.cc_of_snap(a);
                                                     let cb = g.cc_of_snap(b);
-                                                    ExtraFacts(acc.eqs, Cons(HGNeq(ca, cb, pf_ne), acc.neqs), acc.st)
+                                                    pure(ExtraFacts(acc.eqs, Cons(HGNeq(ca, cb, pf_ne), acc.neqs), acc.st, Cons(pf_ne, acc.omega_pfs)))
                                                 },
                                             },
-                                            None => acc,
+                                            None => pure(acc),
                                         },
-                                        None => acc,
+                                        None => pure(acc),
                                     },
-                                    False => acc,
+                                    False => pure(acc),
                                 },
                             },
                         },
@@ -1295,17 +1456,17 @@ fn reflect_bool_locals(
     g: CCGraph,
     ls: List<SnapLocal>,
     acc: ExtraFacts,
-) → ExtraFacts {
+) → Tac<ExtraFacts> {
     match ls {
-        Nil => acc,
+        Nil => pure(acc),
         Cons(sl, rest) => match s.head_of(sl.ty) {
             SEq => match two_args(s.args_of(sl.ty)) {
                 Some(Pair(a, b)) => match read_bool_lit(ctx.k, s, b) {
-                    Some(bv) => reflect_bool_locals(r, ctx, s, fuel, g, rest,
-                        reflect_bool_fact_go(r, ctx, s, fuel, g, a, bv, Local(sl.local.ref), 4, acc)),
+                    Some(bv) => reflect_bool_fact_go(r, ctx, s, fuel, g, a, bv, Local(sl.local.ref), 4, acc).bind(λ acc1 =>
+                        reflect_bool_locals(r, ctx, s, fuel, g, rest, acc1)),
                     None => match read_bool_lit(ctx.k, s, a) {
-                        Some(bv) => reflect_bool_locals(r, ctx, s, fuel, g, rest,
-                            reflect_bool_fact_go(r, ctx, s, fuel, g, b, bv, mk_hg_sym(r, Local(sl.local.ref)), 4, acc)),
+                        Some(bv) => reflect_bool_fact_go(r, ctx, s, fuel, g, b, bv, mk_hg_sym(r, Local(sl.local.ref)), 4, acc).bind(λ acc1 =>
+                            reflect_bool_locals(r, ctx, s, fuel, g, rest, acc1)),
                         None => reflect_bool_locals(r, ctx, s, fuel, g, rest, acc),
                     },
                 },

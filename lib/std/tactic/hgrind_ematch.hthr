@@ -25,11 +25,13 @@ import hgrind_arith;
 inductive PatNode {
     PNVar(bidx: Nat),
     PNWild,
-    PNGlobal(gid: Nat, args: List<Nat>),
+    PNGlobal(gid: Nat, short_name: String, args: List<Nat>),
     PNLocal(lid: Nat, args: List<Nat>),
-    PNField(fname: String, rec_idx: Nat),
+    PNField(fname: String, arg_idxs: List<Nat>),
     PNCtor(ty_gid: Nat, tag: Nat, args: List<Nat>),
+    PNOpaqueApp(head_h: Handle, args: List<Nat>),
     PNLit(n: Nat),
+    PNReject,
 }
 
 record PatDag {
@@ -43,6 +45,7 @@ record EMRule {
     arity: Nat,
     pat: PatDag,
     is_eq: Bool,
+    cancel_inner: Option<PatDag>,
 }
 
 record ENode {
@@ -229,7 +232,7 @@ fn compile_pat_list(
     }
 }
 
-fn compile_pat_go(fuel: Nat, bvars: List<Pair<Nat, Nat>>, h: Handle, pb: PatBuild) → Tac<Pair<Nat, PatBuild>> {
+fn compile_pat_go(r: HGRefs, fuel: Nat, allow_op: Bool, bvars: List<Pair<Nat, Nat>>, h: Handle, pb: PatBuild) → Tac<Pair<Nat, PatBuild>> {
     match fuel {
         Zero => pure(pb_push(pb, PNWild)),
         Succ(f) => view(h).bind(λ v => match v {
@@ -238,26 +241,39 @@ fn compile_pat_go(fuel: Nat, bvars: List<Pair<Nat, Nat>>, h: Handle, pb: PatBuil
                     Nil => pure(pb_push(pb, PNVar(bi))),
                     Cons(_, _) => pure(pb_push(pb, PNWild)),
                 },
-                None => compile_pat_list(args, pb, [], λ a pb1 => compile_pat_go(f, bvars, a, pb1)).bind(λ res =>
+                None => compile_pat_list(args, pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
                     pure(pb_push(res.snd, PNLocal(x.id, res.fst)))),
             },
-            HGlobal(g, _, args) => compile_pat_list(args, pb, [], λ a pb1 => compile_pat_go(f, bvars, a, pb1)).bind(λ res =>
-                pure(pb_push(res.snd, PNGlobal(g.id, res.fst)))),
-            HField(of, fname, args) => match args {
-                Nil => compile_pat_go(f, bvars, of, pb).bind(λ res =>
-                    pure(pb_push(res.snd, PNField(fname, res.fst)))),
-                Cons(_, _) => pure(pb_push(pb, PNWild)),
-            },
-            HCtor(ty, tag, _, fs) => compile_pat_list(fs, pb, [], λ a pb1 => compile_pat_go(f, bvars, a, pb1)).bind(λ res =>
+            HGlobal(g, gname, args) => compile_pat_list(args, pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
+                pure(pb_push(res.snd, PNGlobal(g.id, hg_short_suffix(gname), res.fst)))),
+            HField(of, fname, args) => compile_pat_list(Cons(of, args), pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
+                pure(pb_push(res.snd, PNField(fname, res.fst)))),
+            HCtor(ty, tag, _, fs) => compile_pat_list(fs, pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
                 pure(pb_push(res.snd, PNCtor(ty.id, tag, res.fst)))),
             HLit(n) => pure(pb_push(pb, PNLit(n))),
+            HLam(_) => pure(pb_push(pb, PNReject)),
+            HOther => spine(h).bind(λ sc => match sc {
+                Refused(_) => pure(pb_push(pb, PNWild)),
+                Accepted(sp) => match sp.args {
+                    Nil => pure(pb_push(pb, PNWild)),
+                    Cons(_, _) => identify_applied_field(sp).bind(λ ofnm => match ofnm {
+                        Some(fname) => compile_pat_list(sp.args.map(λ sa => sa.arg), pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
+                            pure(pb_push(res.snd, PNField(fname, res.fst)))),
+                        None => match allow_op {
+                            False => pure(pb_push(pb, PNWild)),
+                            True => compile_pat_list(sp.args.map(λ sa => sa.arg), pb, [], λ a pb1 => compile_pat_go(r, f, allow_op, bvars, a, pb1)).bind(λ res =>
+                                pure(pb_push(res.snd, PNOpaqueApp(sp.head, res.fst)))),
+                        },
+                    }),
+                },
+            }),
             _ => pure(pb_push(pb, PNWild)),
         }),
     }
 }
 
-fn compile_pat(fuel: Nat, bvars: List<Pair<Nat, Nat>>, h: Handle) → Tac<PatDag> {
-    compile_pat_go(fuel, bvars, h, PatBuild([], 0)).bind(λ res =>
+fn compile_pat(r: HGRefs, fuel: Nat, allow_op: Bool, bvars: List<Pair<Nat, Nat>>, h: Handle) → Tac<PatDag> {
+    compile_pat_go(r, fuel, allow_op, bvars, h, PatBuild([], 0)).bind(λ res =>
         pure(PatDag(hg_rev(res.snd.nodes_rev), res.fst)))
 }
 
@@ -271,21 +287,24 @@ fn pat_has_var(fuel: Nat, pd: PatDag, idx: Nat) → Bool {
         Succ(f) => match pat_node_at(pd, idx) {
             PNVar(_) => True,
             PNWild => False,
+            PNReject => False,
             PNLit(_) => False,
-            PNField(_, ri) => pat_has_var(f, pd, ri),
-            PNGlobal(_, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
+            PNField(_, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
+            PNGlobal(_, _, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
             PNLocal(_, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
             PNCtor(_, _, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
+            PNOpaqueApp(_, args) => hg_list_any(args, λ a => pat_has_var(f, pd, a)),
         },
     }
 }
 
 fn pat_node_is_usable(pn: PatNode) → Bool {
     match pn {
-        PNGlobal(_, _) => True,
+        PNGlobal(_, _, _) => True,
         PNLocal(_, Cons(_, _)) => True,
         PNField(_, _) => True,
         PNCtor(_, _, Cons(_, _)) => True,
+        PNOpaqueApp(_, Cons(_, _)) => True,
         _ => False,
     }
 }
@@ -300,11 +319,13 @@ fn pat_size(fuel: Nat, pd: PatDag, idx: Nat) → Nat {
         Succ(f) => match pat_node_at(pd, idx) {
             PNVar(_) => 1,
             PNWild => 0,
+            PNReject => 0,
             PNLit(_) => 1,
-            PNField(_, ri) => 1 + pat_size(f, pd, ri),
-            PNGlobal(_, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
+            PNField(_, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
+            PNGlobal(_, _, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
             PNLocal(_, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
             PNCtor(_, _, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
+            PNOpaqueApp(_, args) => 1 + hg_list_sum(args, λ a => pat_size(f, pd, a)),
         },
     }
 }
@@ -330,7 +351,7 @@ fn pick_best_arg_pat(pd: PatDag, idxs: List<Nat>, best: Option<Nat>) → Option<
 fn extract_prop_trigger(r: HGRefs, k: CutRefs, pd: PatDag) → Option<PatDag> {
     let root_pn = pat_node_at(pd, pd.root);
     match root_pn {
-        PNGlobal(gid, args) => {
+        PNGlobal(gid, _, args) => {
             let is_cmp_or_not = match r.not_fn { Some(g) => gid.same(g.id), None => False }
                 || match k.nat_lt { Some(g) => gid.same(g.id), None => False }
                 || match k.nat_le { Some(g) => gid.same(g.id), None => False }
@@ -372,17 +393,97 @@ fn open_em_tele(fuel: Nat, ty: Handle, idx: Nat, bvars: List<Pair<Nat, Nat>>) �
     }
 }
 
-fn compile_one_em_rule(r: HGRefs, k: CutRefs, rid: Nat, lem_e: Expr, ty: Handle) → Tac<Option<EMRule>> {
-    open_em_tele(16, ty, 0, []).bind(λ tele => match tele.arity {
+fn pat_sub_idxs(pn: PatNode) → List<Nat> {
+    match pn {
+        PNGlobal(_, _, args) => args,
+        PNLocal(_, args) => args,
+        PNField(_, args) => args,
+        PNCtor(_, _, args) => args,
+        PNOpaqueApp(_, args) => args,
+        _ => [],
+    }
+}
+
+fn pat_is_var0(pd: PatDag) → Bool {
+    match pat_node_at(pd, pd.root) {
+        PNVar(i) => i.same(0),
+        _ => False,
+    }
+}
+
+fn pat_last_arg(args: List<Nat>) → Option<Nat> {
+    match args {
+        Nil => None,
+        Cons(a, rest) => match rest {
+            Nil => Some(a),
+            Cons(_, _) => pat_last_arg(rest),
+        },
+    }
+}
+
+// Detect 1-binder left-inverse cancellation laws `(x: A) → g(..., f(..., x)) = x`
+// (or `x = g(..., f(..., x))`), returning the inner pattern `f(..., ?0)`.
+fn extract_cancel_inner(arity: Nat, lhs, rhs: PatDag) → Option<PatDag> {
+    match arity.same(1) {
+        False => None,
+        True => {
+            let check_side: PatDag → Option<PatDag> = λ pd => match pat_last_arg(pat_sub_idxs(pat_node_at(pd, pd.root))) {
+                None => None,
+                Some(inner_i) => match pat_node_is_usable(pat_node_at(pd, inner_i)) && pat_has_var(8, pd, inner_i) {
+                    True => Some(PatDag(pd.nodes, inner_i)),
+                    False => None,
+                },
+            };
+            match pat_is_var0(rhs) {
+                True => check_side(lhs),
+                False => match pat_is_var0(lhs) {
+                    True => check_side(rhs),
+                    False => None,
+                },
+            }
+        },
+    }
+}
+
+fn compile_one_em_rule(r: HGRefs, k: CutRefs, allow_op: Bool, rid: Nat, lem_e: Expr, ty: Handle) → Tac<Option<EMRule>> {
+    let ty_scoped_tac: Tac<Handle> = match allow_op {
+        False => pure(ty),
+        True => match r.under {
+            None => pure(ty),
+            Some(_) => hg_assume(r, Hd(ty), "_hg_em_ty").bind(λ ac => match ac {
+                Accepted(loc) => pure(loc.ty),
+                Refused(_) => pure(ty),
+            }),
+        },
+    };
+    ty_scoped_tac.bind(λ ty_s =>
+    open_em_tele(16, ty_s, 0, []).bind(λ tele => match tele.arity {
         Zero => pure(None),
         Succ(_) => view(tele.concl).bind(λ cv => match cv {
-            HEq(lh, rh) => compile_pat(6, tele.bvars, lh).bind(λ pl => match pat_is_usable(pl) {
-                True => pure(Some(EMRule(rid, lem_e, tele.arity, pl, True))),
-                False => compile_pat(6, tele.bvars, rh).bind(λ pr => match pat_is_usable(pr) {
-                    True => pure(Some(EMRule(rid, lem_e, tele.arity, pr, True))),
-                    False => pure(None),
-                }),
-            }),
+            HEq(lh, rh) => compile_pat(r, 6, allow_op, tele.bvars, lh).bind(λ pl =>
+                compile_pat(r, 6, allow_op, tele.bvars, rh).bind(λ pr => {
+                    let cancel = extract_cancel_inner(tele.arity, pl, pr);
+                    // For sum-delta equations like `sum_map(put(xs, i, v), f) + f(at(xs, i)) = ...`,
+                    // trigger on the largest compound summand (`sum_map(put(xs, i, v), f)`) rather
+                    // than `Nat::add`, so the law fires even when the goal mentions `sum_map(put(...))` alone!
+                    let pl_eff: PatDag = match pat_node_at(pl, pl.root) {
+                        PNGlobal(gid, _, args) => match (match k.nat_add { Some(g) => gid.same(g.id), None => False }) {
+                            True => match pick_best_arg_pat(pl, args, None) {
+                                Some(sub_i) => PatDag(pl.nodes, sub_i),
+                                None => pl,
+                            },
+                            False => pl,
+                        },
+                        _ => pl,
+                    };
+                    match pat_is_usable(pl_eff) {
+                        True => pure(Some(EMRule(rid, lem_e, tele.arity, pl_eff, True, cancel))),
+                        False => match pat_is_usable(pr) {
+                            True => pure(Some(EMRule(rid, lem_e, tele.arity, pr, True, cancel))),
+                            False => pure(None),
+                        },
+                    }
+                })),
             _ => {
                 // Skip negations `(P) → False` (handled as `HGNeq` or local implications).
                 let is_false_concl: Bool = match cv {
@@ -391,14 +492,14 @@ fn compile_one_em_rule(r: HGRefs, k: CutRefs, rid: Nat, lem_e: Expr, ty: Handle)
                 };
                 match is_false_concl {
                     True => pure(None),
-                    False => compile_pat(6, tele.bvars, tele.concl).bind(λ pc => match extract_prop_trigger(r, k, pc) {
-                        Some(trig) => pure(Some(EMRule(rid, lem_e, tele.arity, trig, False))),
+                    False => compile_pat(r, 6, allow_op, tele.bvars, tele.concl).bind(λ pc => match extract_prop_trigger(r, k, pc) {
+                        Some(trig) => pure(Some(EMRule(rid, lem_e, tele.arity, trig, False, None))),
                         None => pure(None),
                     }),
                 }
             },
         }),
-    })
+    }))
 }
 
 fn compile_expr_rules(r: HGRefs, k: CutRefs, es: List<Expr>, next_id: Nat, acc: List<EMRule>) → Tac<Pair<Nat, List<EMRule>>> {
@@ -406,7 +507,7 @@ fn compile_expr_rules(r: HGRefs, k: CutRefs, es: List<Expr>, next_id: Nat, acc: 
         Nil => pure(Pair(next_id, hg_rev(acc))),
         Cons(e, rest) => infer(e).bind(λ ic => match ic {
             Refused(_) => compile_expr_rules(r, k, rest, next_id, acc),
-            Accepted(ty) => compile_one_em_rule(r, k, next_id, e, ty).bind(λ o => match o {
+            Accepted(ty) => compile_one_em_rule(r, k, True, next_id, e, ty).bind(λ o => match o {
                 None => compile_expr_rules(r, k, rest, next_id, acc),
                 Some(emr) => compile_expr_rules(r, k, rest, next_id + 1, Cons(emr, acc)),
             }),
@@ -457,6 +558,7 @@ fn std_seq_frames() → List<FrameRule> {
         ]),
         FrameRule(name_of(List::update), [
             name_of(List::len_update),
+            name_of(List::nth_update_here),
             name_of(List::nth_update_other),
             name_of(List::nth_update_none),
             name_of(List::update_past),
@@ -483,7 +585,6 @@ fn std_seq_frames() → List<FrameRule> {
             name_of(List::len_map),
             name_of(List::nth_map),
             name_of(List::nth_map_some),
-            name_of(List::map_id),
             name_of(List::map_append),
         ]),
         FrameRule(name_of(List::take), [
@@ -501,6 +602,22 @@ fn std_seq_frames() → List<FrameRule> {
             name_of(List::nth_drop),
         ]),
         FrameRule(name_of(List::replicate), [name_of(List::nth_replicate)]),
+        FrameRule("BitVec::toNat", [
+            "BitVec::toNat_add_of_lt",
+            "BitVec::ofNat_toNat",
+            "BitVec::toNat_ofNat",
+            "BitVec::zero_toNat",
+        ]),
+        FrameRule("BitVec::resize", [
+            "BitVec::resize_self",
+            "BitVec::resize_add",
+            "BitVec::resize_sub",
+            "BitVec::resize_mul",
+            "BitVec::resize_band",
+            "BitVec::resize_bor",
+            "BitVec::resize_bxor",
+            "BitVec::resize_shift_right",
+        ]),
     ]
 }
 
@@ -608,7 +725,7 @@ fn filter_frame_rules_c(present: List<Nat>, trigs: List<Pair<String, Option<Glob
         Cons(fr, rest) => match rcache_trig_active(present, trigs, fr.trigger) {
             False => filter_frame_rules_c(present, trigs, rest, acc),
             True => filter_frame_rules_c(present, trigs, rest,
-                ActiveNames(add_unique_strs(fr.lemmas, acc.em_names), acc.lens_back_names, acc.back_names, fr.reads ++ acc.frame_reads)),
+                ActiveNames(add_unique_strs(fr.lemmas ++ fr.sums, acc.em_names), acc.lens_back_names, acc.back_names, fr.reads ++ acc.frame_reads)),
         },
     }
 }
@@ -656,13 +773,41 @@ fn rcache_compile_named(
             None => match rcache_find_ref(lems, n) {
                 Some(Some(g)) => infer(Global(g)).bind(λ ic => match ic {
                     Refused(_) => rcache_compile_named(r, k, rest, lems, Cons(Pair(n, None), compiled), next_id, acc_rules),
-                    Accepted(ty) => compile_one_em_rule(r, k, next_id, Global(g), ty).bind(λ o => match o {
+                    Accepted(ty) => compile_one_em_rule(r, k, False, next_id, Global(g), ty).bind(λ o => match o {
                         None => rcache_compile_named(r, k, rest, lems, Cons(Pair(n, None), compiled), next_id, acc_rules),
                         Some(emr) => rcache_compile_named(r, k, rest, lems, Cons(Pair(n, Some(emr)), compiled), next_id + 1, Cons(emr, acc_rules)),
                     }),
                 }),
                 _ => rcache_compile_named(r, k, rest, lems, Cons(Pair(n, None), compiled), next_id, acc_rules),
             },
+        },
+    }
+}
+
+fn rcache_uncompiled_exprs(
+    names: List<String>,
+    compiled: List<Pair<String, Option<EMRule>>>,
+    lems: List<Pair<String, Option<GlobalRef>>>,
+) → List<Expr> {
+    match names {
+        Nil => [],
+        Cons(n, rest) => match rcache_find_rule(compiled, n) {
+            Some(None) => match rcache_find_ref(lems, n) {
+                Some(Some(g)) => Cons(Global(g), rcache_uncompiled_exprs(rest, compiled, lems)),
+                _ => rcache_uncompiled_exprs(rest, compiled, lems),
+            },
+            _ => rcache_uncompiled_exprs(rest, compiled, lems),
+        },
+    }
+}
+
+fn pat_has_wild(nodes: List<PatNode>) → Bool {
+    match nodes {
+        Nil => False,
+        Cons(pn, rest) => match pn {
+            PNWild => True,
+            PNReject => True,
+            _ => pat_has_wild(rest),
         },
     }
 }
@@ -696,7 +841,8 @@ fn build_rule_bundle_cached(
                             let dyn_exprs = extra_lemmas ++ collect_local_forall_exprs(r, s, s.locals, []);
                             compile_expr_rules(r, k, dyn_exprs, nid2, []).bind(λ dr => {
                                 let lens_back = rcache_resolve_exprs(act.lens_back_names, lems2);
-                                let back_lems = rcache_resolve_exprs(act.back_names, lems2);
+                                let wild_back = named_em.filter(λ emr => pat_has_wild(emr.pat.nodes)).map(λ emr => emr.expr);
+                                let back_lems = rcache_resolve_exprs(act.back_names, lems2) ++ rcache_uncompiled_exprs(act.em_names, comp2, lems2) ++ wild_back;
                                 let bundle = RuleBundle(named_em ++ dr.snd, lens_back, back_lems, act.frame_reads);
                                 pure(Pair(bundle, RuleCache(trigs2, lems2, comp2, dr.fst)))
                             })
@@ -742,16 +888,17 @@ fn find_min_gen_node_in_class(enodes: List<ENode>, target_rep: Nat, best: Option
 
 fn enode_matches_pat_head(en: ENode, pn: PatNode) → Bool {
     match pn {
-        PNGlobal(gid, pargs) => match en.head {
+        PNGlobal(gid, sname, pargs) => match en.head {
             SGlobal(g, _) => g.id.same(gid) && en.arg_ccs.len().same(pargs.len()),
+            SField(fn2) => str_eq(sname, fn2) && en.arg_ccs.len().same(pargs.len()),
             _ => False,
         },
         PNLocal(lid, pargs) => match en.head {
             SLocal(x) => x.id.same(lid) && en.arg_ccs.len().same(pargs.len()),
             _ => False,
         },
-        PNField(fname, _) => match en.head {
-            SField(fn2) => str_eq(fname, fn2) && en.arg_ccs.len().same(1),
+        PNField(fname, pargs) => match en.head {
+            SField(fn2) => str_eq(fname, fn2) && en.arg_ccs.len().same(pargs.len()),
             _ => False,
         },
         PNCtor(ty_gid, tag, pargs) => match en.head {
@@ -763,16 +910,6 @@ fn enode_matches_pat_head(en: ENode, pn: PatNode) → Bool {
             _ => False,
         },
         _ => False,
-    }
-}
-
-fn pat_sub_idxs(pn: PatNode) → List<Nat> {
-    match pn {
-        PNGlobal(_, args) => args,
-        PNLocal(_, args) => args,
-        PNField(_, ri) => [ri],
-        PNCtor(_, _, args) => args,
-        _ => [],
     }
 }
 
@@ -859,6 +996,7 @@ fn ematch_pat_many(
             let pn = pat_node_at(pd, pidx);
             ematch_pat_many_go(pms, cap, λ pm => match pn {
                 PNWild => [pm],
+                PNReject => [],
                 PNVar(bi) => match subst_lookup(pm.subst, bi) {
                     Some(prev_cc) => match rep_of(reps, prev_cc).same(target_rep) {
                         True => [pm],
@@ -951,6 +1089,113 @@ fn ematch_rule_top(
     }
 }
 
+record CancelMatch { en_rep: Nat, var_cc: Nat, var_rep: Nat, gen: Nat }
+
+fn cancel_match_collect(
+    enodes: List<ENode>,
+    scan: List<ENode>,
+    reps: List<Nat>,
+    max_gen: Nat,
+    pd: PatDag,
+    acc: List<CancelMatch>,
+) → List<CancelMatch> {
+    let root_pn = pat_node_at(pd, pd.root);
+    match scan {
+        Nil => acc,
+        Cons(en, rest) => match nat_lt_bool(en.gen, max_gen) && enode_matches_pat_head(en, root_pn) {
+            False => cancel_match_collect(enodes, rest, reps, max_gen, pd, acc),
+            True => {
+                let pm0 = PartialMatch([], en.gen);
+                let res = ematch_args_over(reps, pat_sub_idxs(root_pn), en.arg_ccs, [pm0],
+                    λ p2 tr2 pms2 => ematch_pat_many(8, enodes, reps, max_gen, pd, p2, tr2, pms2, 4));
+                let add_one: List<PartialMatch> → List<CancelMatch> → List<CancelMatch> = λ pms a0 => match pms {
+                    Nil => a0,
+                    Cons(pm, _) => match subst_lookup(pm.subst, 0) {
+                        Some(vc) => Cons(CancelMatch(en.rep, vc, rep_of(reps, vc), pm.gen), a0),
+                        None => a0,
+                    },
+                };
+                cancel_match_collect(enodes, rest, reps, max_gen, pd, add_one(res, acc))
+            },
+        },
+    }
+}
+
+fn cancel_pair_with(m0: CancelMatch, ms: List<CancelMatch>, acc: List<PartialMatch>) → List<PartialMatch> {
+    match ms {
+        Nil => acc,
+        Cons(m1, rest) => match m0.en_rep.same(m1.en_rep) && (!m0.var_rep.same(m1.var_rep)) {
+            True => {
+                let p0 = PartialMatch([Pair(0, m0.var_cc)], m0.gen);
+                let p1 = PartialMatch([Pair(0, m1.var_cc)], m1.gen);
+                cancel_pair_with(m0, rest, Cons(p0, Cons(p1, acc)))
+            },
+            False => cancel_pair_with(m0, rest, acc),
+        },
+    }
+}
+
+fn cancel_pairs_all(ms: List<CancelMatch>, acc: List<PartialMatch>) → List<PartialMatch> {
+    match ms {
+        Nil => acc,
+        Cons(m0, rest) => cancel_pairs_all(rest, cancel_pair_with(m0, rest, acc)),
+    }
+}
+
+fn ematch_cancel_rule(
+    enodes: List<ENode>,
+    reps: List<Nat>,
+    max_gen: Nat,
+    rule: EMRule,
+    seen: List<List<Nat>>,
+    cap: Nat,
+    acc: List<EMHit>,
+) → List<EMHit> {
+    match rule.cancel_inner {
+        None => acc,
+        Some(inner_pd) => {
+            let ms = cancel_match_collect(enodes, enodes, reps, max_gen, inner_pd, []);
+            let pms = cancel_pairs_all(ms, []);
+            collect_unique_hits(rule, reps, pms, seen, cap, acc)
+        },
+    }
+}
+
+fn resolve_pat_nodes_opaque(op_heads: List<Pair<String, Handle>>, pns: List<PatNode>) → Tac<List<PatNode>> {
+    match pns {
+        Nil => pure([]),
+        Cons(pn, rest) => match pn {
+            PNOpaqueApp(hh, args) => find_op_head_name(op_heads, hh).bind(λ onm =>
+                resolve_pat_nodes_opaque(op_heads, rest).bind(λ rest2 => match onm {
+                    Some(nm) => pure(Cons(PNField(nm, args), rest2)),
+                    None => pure(Cons(pn, rest2)),
+                })),
+            _ => resolve_pat_nodes_opaque(op_heads, rest).bind(λ rest2 => pure(Cons(pn, rest2))),
+        },
+    }
+}
+
+fn resolve_pat_dag_opaque(op_heads: List<Pair<String, Handle>>, pd: PatDag) → Tac<PatDag> {
+    resolve_pat_nodes_opaque(op_heads, pd.nodes).bind(λ ns2 => pure(PatDag(ns2, pd.root)))
+}
+
+fn resolve_rules_opaque(op_heads: List<Pair<String, Handle>>, rules: List<EMRule>) → Tac<List<EMRule>> {
+    match op_heads {
+        Nil => pure(rules),
+        Cons(_, _) => match rules {
+            Nil => pure([]),
+            Cons(emr, rest) => resolve_pat_dag_opaque(op_heads, emr.pat).bind(λ pat2 => {
+                let ci_tac: Tac<Option<PatDag>> = match emr.cancel_inner {
+                    None => pure(None),
+                    Some(cpd) => resolve_pat_dag_opaque(op_heads, cpd).bind(λ cpd2 => pure(Some(cpd2))),
+                };
+                ci_tac.bind(λ ci2 => resolve_rules_opaque(op_heads, rest).bind(λ rest2 =>
+                    pure(Cons(EMRule(emr.id, emr.expr, emr.arity, pat2, emr.is_eq, ci2), rest2))))
+            }),
+        },
+    }
+}
+
 fn ematch_all_rules(
     enodes: List<ENode>,
     reps: List<Nat>,
@@ -965,7 +1210,8 @@ fn ematch_all_rules(
         False => match rules {
             Nil => acc,
             Cons(rule, rest) => {
-                let hits = ematch_rule_top(enodes, enodes, reps, max_gen, rule, seen, 8, []);
+                let hits0 = ematch_rule_top(enodes, enodes, reps, max_gen, rule, seen, 8, []);
+                let hits = ematch_cancel_rule(enodes, reps, max_gen, rule, seen, 8, hits0);
                 ematch_all_rules(enodes, reps, max_gen, rest, seen, budget, hits ++ acc)
             },
         },
@@ -1005,6 +1251,28 @@ fn find_cc_neq_proof(
                             _ => pure(None),
                         }),
                     };
+                    let mk_ne_symm: Nat → Nat → Expr → Tac<Option<Expr>> = λ u v pf =>
+                        match g.node_at(u) {
+                            None => pure(None),
+                            Some(nu) => match g.node_at(v) {
+                                None => pure(None),
+                                Some(nv) => hg_assume(r, Equation(nv.expr, nu.expr), "_hg_ne").bind(λ ac => match ac {
+                                    Refused(_) => pure(None),
+                                    Accepted(el) => pure(Some(Lam(el.ref, App(pf, mk_hg_sym(r, Local(el.ref)))))),
+                                }),
+                            },
+                        };
+                    let mk_ne_trans: Nat → Nat → Expr → Expr → Expr → Tac<Option<Expr>> = λ u v pf p1 p2 =>
+                        match g.node_at(u) {
+                            None => pure(None),
+                            Some(nu) => match g.node_at(v) {
+                                None => pure(None),
+                                Some(nv) => hg_assume(r, Equation(nu.expr, nv.expr), "_hg_ne").bind(λ ac => match ac {
+                                    Refused(_) => pure(None),
+                                    Accepted(el) => pure(Some(Lam(el.ref, App(pf, mk_hg_trans(r, p1, mk_hg_trans(r, Local(el.ref), p2)))))),
+                                }),
+                            },
+                        };
                     match direct {
                         True => match nq.lhs.same(ca) && nq.rhs.same(cb) {
                             True => pure(Some(nq.proof)),
@@ -1012,20 +1280,20 @@ fn find_cc_neq_proof(
                                 None => find_cc_neq_proof(r, s, g, reps, ca, cb, rest),
                                 Some(p1) => prove_pair(cb, nq.rhs).bind(λ o2 => match o2 {
                                     None => find_cc_neq_proof(r, s, g, reps, ca, cb, rest),
-                                    Some(p2) => pure(Some(App(App(App(App(App(App(App(App(href(r.ba.hg_ne_transport), Blank), Blank), Blank), Blank), Blank), nq.proof), p1), p2))),
+                                    Some(p2) => mk_ne_trans(ca, cb, nq.proof, p1, p2),
                                 }),
                             }),
                         },
                         False => match nq.lhs.same(cb) && nq.rhs.same(ca) {
-                            True => pure(Some(App(App(App(App(href(r.lg.hg_ne_symm), Blank), Blank), Blank), nq.proof))),
+                            True => mk_ne_symm(cb, ca, nq.proof),
                             False => prove_pair(nq.lhs, cb).bind(λ o1 => match o1 {
                                 None => find_cc_neq_proof(r, s, g, reps, ca, cb, rest),
                                 Some(p1) => prove_pair(ca, nq.rhs).bind(λ o2 => match o2 {
                                     None => find_cc_neq_proof(r, s, g, reps, ca, cb, rest),
-                                    Some(p2) => {
-                                        let ne_ba = App(App(App(App(App(App(App(App(href(r.ba.hg_ne_transport), Blank), Blank), Blank), Blank), Blank), nq.proof), p1), p2);
-                                        pure(Some(App(App(App(App(href(r.lg.hg_ne_symm), Blank), Blank), Blank), ne_ba)))
-                                    },
+                                    Some(p2) => mk_ne_trans(cb, ca, nq.proof, p1, p2).bind(λ one => match one {
+                                        None => find_cc_neq_proof(r, s, g, reps, ca, cb, rest),
+                                        Some(ne_ba) => mk_ne_symm(cb, ca, ne_ba),
+                                    }),
                                 }),
                             }),
                         },
@@ -1111,14 +1379,23 @@ fn blocker_of_guard(r: HGRefs, k: CutRefs, fuel: Nat, pty_h: Handle) → Tac<Opt
                 Some(ae) => hg_zonk_handle_expr(8, b).bind(λ ob => match ob {
                     None => pure(None),
                     Some(be) => {
-                        let nat_e = App(App(href(r.ba.hg_nat_eq_dec), ae), be);
-                        infer(nat_e).bind(λ ic => match ic {
-                            Accepted(_) => pure(Some(SplitBlocker(nat_e, 2))),
-                            Refused(_) => hg_classify_arith_handle(k, a).bind(λ o => match o {
-                                Some(AKBv(w)) => pure(Some(SplitBlocker(App(href(r.ba.hg_bool_dec), App(App(App(rref(k.bv.bv_eq_bit), NatLit(w)), ae), be)), 2))),
+                        let try_bv_eq: Tac<Option<SplitBlocker>> = match k.bv.bv_eq_bit {
+                            None => pure(None),
+                            Some(bvg) => hg_classify_arith_handle(k, a).bind(λ o => match o {
+                                Some(AKBv(w)) => pure(Some(SplitBlocker(App(App(App(Global(bvg), NatLit(w)), ae), be), 2))),
                                 _ => pure(None),
                             }),
-                        })
+                        };
+                        match r.ba.hg_nat_eq_dec {
+                            None => try_bv_eq,
+                            Some(ng) => {
+                                let nat_e = App(App(Global(ng), ae), be);
+                                infer(nat_e).bind(λ ic => match ic {
+                                    Accepted(_) => pure(Some(SplitBlocker(nat_e, 2))),
+                                    Refused(_) => try_bv_eq,
+                                })
+                            },
+                        }
                     },
                 }),
             }),
@@ -1132,26 +1409,32 @@ fn blocker_of_guard(r: HGRefs, k: CutRefs, fuel: Nat, pty_h: Handle) → Tac<Opt
                         _ => pure(None),
                     },
                     False => match is_nle {
-                        True => match args {
-                            Cons(a, Cons(b, Nil)) => hg_zonk_handle_expr(8, a).bind(λ oa => match oa {
-                                None => pure(None),
-                                Some(ae) => hg_zonk_handle_expr(8, b).bind(λ ob => match ob {
-                                    None => pure(None),
-                                    Some(be) => pure(Some(SplitBlocker(App(App(href(r.bn.nat_le_dec), ae), be), 2))),
-                                }),
-                            }),
-                            _ => pure(None),
-                        },
-                        False => match is_nlt {
-                            True => match args {
+                        True => match r.bn.nat_le_dec {
+                            None => pure(None),
+                            Some(lg) => match args {
                                 Cons(a, Cons(b, Nil)) => hg_zonk_handle_expr(8, a).bind(λ oa => match oa {
                                     None => pure(None),
                                     Some(ae) => hg_zonk_handle_expr(8, b).bind(λ ob => match ob {
                                         None => pure(None),
-                                        Some(be) => pure(Some(SplitBlocker(App(App(href(r.bn.nat_le_dec), be), ae), 2))),
+                                        Some(be) => pure(Some(SplitBlocker(App(App(Global(lg), ae), be), 2))),
                                     }),
                                 }),
                                 _ => pure(None),
+                            },
+                        },
+                        False => match is_nlt {
+                            True => match r.bn.nat_le_dec {
+                                None => pure(None),
+                                Some(lg) => match args {
+                                    Cons(a, Cons(b, Nil)) => hg_zonk_handle_expr(8, a).bind(λ oa => match oa {
+                                        None => pure(None),
+                                        Some(ae) => hg_zonk_handle_expr(8, b).bind(λ ob => match ob {
+                                            None => pure(None),
+                                            Some(be) => pure(Some(SplitBlocker(App(App(Global(lg), be), ae), 2))),
+                                        }),
+                                    }),
+                                    _ => pure(None),
+                                },
                             },
                             False => pure(None),
                         },
@@ -1184,22 +1467,82 @@ fn try_lens_back_go(
     }
 }
 
+fn find_snap_node_of_type(nodes: List<SNode>, pty_h: Handle) → Tac<Option<Expr>> {
+    match nodes {
+        Nil => pure(None),
+        Cons(sn, rest) => {
+            let may_squash: Bool = match sn.head {
+                SOpaque => True,
+                SGlobal(_, nm) => str_eq(hg_short_suffix(nm), "squash_map") || str_eq(hg_short_suffix(nm), "squash_bind"),
+                _ => False,
+            };
+            match may_squash {
+                True => infer(Hd(sn.handle)).bind(λ ic => match ic {
+                    Refused(_) => find_snap_node_of_type(rest, pty_h),
+                    Accepted(ty) => hg_defeq_clean(Hd(ty), Hd(pty_h)).bind(λ ok => match ok {
+                        True => pure(Some(Hd(sn.handle))),
+                        False => find_snap_node_of_type(rest, pty_h),
+                    }),
+                }),
+                False => find_snap_node_of_type(rest, pty_h),
+            }
+        },
+    }
+}
+
+fn find_any_squash_snap(r: HGRefs, nodes: List<SNode>) → Tac<Option<Pair<Handle, Handle>>> {
+    match nodes {
+        Nil => pure(None),
+        Cons(sn, rest) => {
+            let may_squash: Bool = match sn.head {
+                SOpaque => True,
+                SGlobal(_, nm) => str_eq(hg_short_suffix(nm), "squash_map") || str_eq(hg_short_suffix(nm), "squash_bind"),
+                _ => False,
+            };
+            match may_squash {
+                True => infer(Hd(sn.handle)).bind(λ ic => match ic {
+                    Refused(_) => find_any_squash_snap(r, rest),
+                    Accepted(ty) => match_squash_ty(r, ty).bind(λ osq => match osq {
+                        Some(Pair(inner_h, _)) => pure(Some(Pair(sn.handle, inner_h))),
+                        None => find_any_squash_snap(r, rest),
+                    }),
+                }),
+                False => find_any_squash_snap(r, rest),
+            }
+        },
+    }
+}
+
 fn try_discharge_tail(
     r: HGRefs,
+    s: SnapInfo,
     lens_back: List<Expr>,
     pty_h: Handle,
-    rec: Handle → Tac<Option<Expr>>,
+    rec: HGRefs → Handle → Tac<Option<Expr>>,
 ) → Tac<Option<Expr>> {
     match_squash_ty(r, pty_h).bind(λ osq => match osq {
-        Some(inner_h) => rec(inner_h).bind(λ oin => match oin {
-            Some(pf) => pure(Some(App(App(href(r.lg.hg_squash_intro), Hd(inner_h)), pf))),
-            None => synth(pty_h).bind(λ sc => match sc { Accepted(h) => pure(Some(Hd(h))), Refused(_) => pure(None) }),
+        Some(Pair(inner_h, p_ref)) => find_snap_node_of_type(s.nodes, pty_h).bind(λ osn => match osn {
+            Some(pf_direct) => pure(Some(pf_direct)),
+            None => ensure_hg_squash_refs(r).bind(λ r_sq =>
+                rec(r_sq.with_under(Some(p_ref)), inner_h).bind(λ oin => match oin {
+                    Some(pf) => match r_sq.lg.world_squash_exit {
+                        Some(_) => pure(Some(mk_hg_squash_intro_expr(r_sq, Hd(inner_h), pf))),
+                        None => find_any_squash_snap(r_sq, s.nodes).bind(λ oq => match oq {
+                            Some(Pair(qh, q_inner)) => hg_assume(r_sq, Hd(q_inner), "_hg_sq_k").bind(λ ac => match ac {
+                                Accepted(kl) => pure(Some(App(App(App(App(href(r_sq.lg.squash_map), Blank), Blank), Hd(qh)), Lam(kl.ref, pf)))),
+                                Refused(_) => pure(Some(mk_hg_squash_intro_expr(r_sq, Hd(inner_h), pf))),
+                            }),
+                            None => pure(Some(mk_hg_squash_intro_expr(r_sq, Hd(inner_h), pf))),
+                        }),
+                    },
+                    None => synth(pty_h).bind(λ sc => match sc { Accepted(h) => pure(Some(Hd(h))), Refused(_) => pure(None) }),
+                })),
         }),
         None => synth(pty_h).bind(λ sc => match sc {
             Accepted(h) => pure(Some(Hd(h))),
             Refused(_) => match lens_back {
                 Nil => pure(None),
-                Cons(_, _) => try_lens_back_go(lens_back, pty_h, rec),
+                Cons(_, _) => try_lens_back_go(lens_back, pty_h, λ h => rec(r, h)),
             },
         }),
     })
@@ -1228,6 +1571,184 @@ fn check_spi_neg_dom(r: HGRefs, s: SnapInfo, ty_sn: Nat) → Tac<Option<Nat>> {
         },
         _ => pure(None),
     }
+}
+
+fn hg_find_handle_sn(nodes: List<SNode>, want: Handle, idx: Nat) → Option<Nat> {
+    match nodes {
+        Nil => None,
+        Cons(sn, rest) => match sn.handle.id.same(want.id) {
+            True => Some(idx),
+            False => hg_find_handle_sn(rest, want, idx + 1),
+        },
+    }
+}
+
+fn hg_find_handle_sn_defeq(nodes: List<SNode>, want: Handle, idx: Nat) → Tac<Option<Nat>> {
+    match nodes {
+        Nil => pure(None),
+        Cons(sn, rest) => hg_defeq_clean(Hd(sn.handle), Hd(want)).bind(λ ok => match ok {
+            True => pure(Some(idx)),
+            False => hg_find_handle_sn_defeq(rest, want, idx + 1),
+        }),
+    }
+}
+
+fn hg_find_handle_sn_tac(nodes: List<SNode>, want: Handle) → Tac<Option<Nat>> {
+    match hg_find_handle_sn(nodes, want, 0) {
+        Some(i) => pure(Some(i)),
+        None => hg_find_handle_sn_defeq(nodes, want, 0),
+    }
+}
+
+fn prove_and_eqs_in_cc(
+    fuel: Nat,
+    r: HGRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    reps: List<Nat>,
+    ty_h: Handle,
+) → Tac<Option<Expr>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => view(ty_h).bind(λ v => match v {
+            HEq(lh, rh) => hg_find_handle_sn_tac(s.nodes, lh).bind(λ ol => match ol {
+                None => pure(None),
+                Some(lsn) => hg_find_handle_sn_tac(s.nodes, rh).bind(λ or_ => match or_ {
+                    None => pure(None),
+                    Some(rsn) => {
+                        let c1 = g.cc_of_snap(lsn);
+                        let c2 = g.cc_of_snap(rsn);
+                        match rep_of(reps, c1).same(rep_of(reps, c2)) {
+                            False => pure(None),
+                            True => match c1.same(c2) {
+                                True => pure(Some(mk_hg_refl(r, Hd(lh)))),
+                                False => cc_solve_native(serialize_cc(g, Some(Pair(c1, c2)))).bind(λ vc => match vc {
+                                    Accepted(CCProved(ew)) => {
+                                        let edges = parse_edges(ew, []);
+                                        replay_eq(r, s, g, edges, c1, c2, edges.len() + 4)
+                                    },
+                                    _ => pure(None),
+                                }),
+                            },
+                        }
+                    },
+                }),
+            }),
+            HGlobal(gf, _, args) => match (match r.lg.and_ty { Some(ag) => gf.id.same(ag.id), None => False }) {
+                False => pure(None),
+                True => match args {
+                    Cons(ah, Cons(bh, Nil)) => prove_and_eqs_in_cc(f, r, s, g, reps, ah).bind(λ oa => match oa {
+                        None => pure(None),
+                        Some(pa) => prove_and_eqs_in_cc(f, r, s, g, reps, bh).bind(λ ob => match ob {
+                            None => pure(None),
+                            Some(pb) => ctors(ty_h).bind(λ cc => match cc {
+                                Accepted(Cons(ci, Nil)) => match ci.ctor {
+                                    Some(cf) => pure(Some(App(App(Hd(cf), pa), pb))),
+                                    None => pure(None),
+                                },
+                                _ => pure(None),
+                            }),
+                        }),
+                    }),
+                    _ => pure(None),
+                },
+            },
+            _ => pure(None),
+        }),
+    }
+}
+
+fn try_neg_and_contra_locals(
+    r: HGRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    reps: List<Nat>,
+    ls: List<LocalInfo>,
+) → Tac<Option<Expr>> {
+    match ls {
+        Nil => pure(None),
+        Cons(l, rest) => view(l.ty).bind(λ v => match v {
+            HPi(dom) => view(dom).bind(λ dv => match dv {
+                HGlobal(gf, _, _) => match (match r.lg.and_ty { Some(ag) => gf.id.same(ag.id), None => False }) {
+                    False => try_neg_and_contra_locals(r, s, g, reps, rest),
+                    True => open(l.ty, "_hg_na").bind(λ oc => match oc {
+                        Refused(_) => try_neg_and_contra_locals(r, s, g, reps, rest),
+                        Accepted(op) => is_false_handle(r, op.body).bind(λ is_f => match is_f {
+                            False => try_neg_and_contra_locals(r, s, g, reps, rest),
+                            True => prove_and_eqs_in_cc(4, r, s, g, reps, dom).bind(λ opf => match opf {
+                                Some(pf_and) => pure(Some(App(Local(l.ref), pf_and))),
+                                None => try_neg_and_contra_locals(r, s, g, reps, rest),
+                            }),
+                        }),
+                    }),
+                },
+                _ => try_neg_and_contra_locals(r, s, g, reps, rest),
+            }),
+            _ => try_neg_and_contra_locals(r, s, g, reps, rest),
+        }),
+    }
+}
+
+fn try_cc_contra_neq(
+    r: HGRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    l_sn, r_sn: Nat,
+) → Tac<Option<Expr>> {
+    let c1 = g.cc_of_snap(l_sn);
+    let c2 = g.cc_of_snap(r_sn);
+    let ha = Hd(s.handle_of(l_sn));
+    let hb = Hd(s.handle_of(r_sn));
+    hg_assume(r, Equation(ha, hb), "_hg_cne").bind(λ ac => match ac {
+        Refused(_) => pure(None),
+        Accepted(loc) => {
+            let g2 = CCGraph(g.nodes, g.snap_to_cc, Cons(HGEq(c1, c2, Local(loc.ref)), g.eqs), g.neqs, g.heads, g.apps, g.ctor_tys);
+            cc_solve_native(serialize_cc(g2, None)).bind(λ vc => match vc {
+                Accepted(CCConflict(ckind, ca, cb, ew)) => hg_shared(parse_edges(ew, []), λ edges =>
+                    match ckind.same(1) {
+                        True => match g2.neqs.nth(ca) {
+                            None => pure(None),
+                            Some(nq) => replay_eq(r, s, g2, edges, nq.lhs, nq.rhs, edges.len() + 4).bind(λ op => match op {
+                                Some(pf_eq) => pure(Some(Lam(loc.ref, App(nq.proof, pf_eq)))),
+                                None => pure(None),
+                            }),
+                        },
+                        False => replay_eq(r, s, g2, edges, ca, cb, edges.len() + 4).bind(λ op => match op {
+                            None => pure(None),
+                            Some(pf_eq) => hg_false_type_expr(r).bind(λ of => match of {
+                                None => pure(None),
+                                Some(f_e) => assume(f_e, "_hg_cf", Some(loc.ref)).bind(λ fc => match fc {
+                                    Refused(_) => pure(None),
+                                    Accepted(floc) => absurd_at(pf_eq, floc.ty).bind(λ abc => match abc {
+                                        Accepted(h) => pure(Some(Lam(loc.ref, Hd(h)))),
+                                        Refused(_) => pure(None),
+                                    }),
+                                }),
+                            }),
+                        }),
+                    }),
+                Accepted(CCSat(reps2)) => goal().bind(λ cur_g =>
+                    try_neg_and_contra_locals(r, s, g2, reps2, cur_g.locals).bind(λ ona => match ona {
+                        Some(pf_f) => pure(Some(Lam(loc.ref, pf_f))),
+                        None => pure(None),
+                    })),
+                _ => pure(None),
+            })
+        },
+    })
+}
+
+fn try_cc_neq_pair(
+    r: HGRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    reps: List<Nat>,
+    l_sn, r_sn: Nat,
+) → Tac<Option<Expr>> {
+    find_cc_neq_proof(r, s, g, reps, g.cc_of_snap(l_sn), g.cc_of_snap(r_sn), g.neqs).bind(λ o => match o {
+        Some(pf) => pure(Some(pf)),
+        None => try_cc_contra_neq(r, s, g, l_sn, r_sn),
+    })
 }
 
 fn try_cc_discharge_sn(
@@ -1259,12 +1780,12 @@ fn try_cc_discharge_sn(
             None => pure(None),
         },
         _ => match match_neq_node(r, s, p_sn) {
-            Some(Pair(l_sn, r_sn)) => find_cc_neq_proof(r, s, g, reps, g.cc_of_snap(l_sn), g.cc_of_snap(r_sn), g.neqs),
+            Some(Pair(l_sn, r_sn)) => try_cc_neq_pair(r, s, g, reps, l_sn, r_sn),
             None => check_spi_neg_dom(r, s, p_sn).bind(λ odom => match odom {
                 None => pure(None),
                 Some(dom) => match s.head_of(dom) {
                     SEq => match two_args(s.args_of(dom)) {
-                        Some(Pair(l_sn, r_sn)) => find_cc_neq_proof(r, s, g, reps, g.cc_of_snap(l_sn), g.cc_of_snap(r_sn), g.neqs),
+                        Some(Pair(l_sn, r_sn)) => try_cc_neq_pair(r, s, g, reps, l_sn, r_sn),
                         None => pure(None),
                     },
                     _ => pure(None),
@@ -1274,13 +1795,24 @@ fn try_cc_discharge_sn(
     }
 }
 
-// Discharge a ground premise `pty_h` using: local assumption, refl, CC eq/neq,
+fn find_exact_ef_match(s: SnapInfo, efs: List<Pair<Expr, Nat>>, pty_h: Handle) → Tac<Option<Expr>> {
+    match efs {
+        Nil => pure(None),
+        Cons(ef, rest) => hg_defeq_clean(Hd(s.handle_of(ef.snd)), Hd(pty_h)).bind(λ ok => match ok {
+            True => pure(Some(ef.fst)),
+            False => find_exact_ef_match(s, rest, pty_h),
+        }),
+    }
+}
+
+// Discharge a ground premise `pty_h` using: local assumption, extra fact, refl, CC eq/neq,
 // CutSat, Squash wrapping, Synth, or LensRule symmetry/monotonicity.
 fn discharge_premise(
     r: HGRefs,
     ctx: CutCtx,
     s: SnapInfo,
     fuel: Nat,
+    efs: List<Pair<Expr, Nat>>,
     g: CCGraph,
     reps: List<Nat>,
     st_plus: ReifyState,
@@ -1293,12 +1825,14 @@ fn discharge_premise(
         Succ(d) => goal().bind(λ cur_g =>
             find_exact_local_match(cur_g.locals, pty_h).bind(λ oloc => match oloc {
                 Some(p) => pure(Some(p)),
-                None => view(pty_h).bind(λ pv => {
-                    let rec_sub: Handle → Tac<Option<Expr>> = λ sub_h =>
-                        discharge_premise(r, ctx, s, fuel, g, reps, st_plus, lens_back, sub_h, d);
+                None => find_exact_ef_match(s, efs, pty_h).bind(λ oef => match oef {
+                    Some(p) => pure(Some(p)),
+                    None => view(pty_h).bind(λ pv => {
+                    let rec_sub: HGRefs → Handle → Tac<Option<Expr>> = λ r_sub sub_h =>
+                        discharge_premise(r_sub, ctx, s, fuel, efs, g, reps, st_plus, lens_back, sub_h, d);
                     let try_rest: True → Tac<Option<Expr>> = λ _ =>
                         snapshot([pty_h], 24, 256).bind(λ sc => match sc {
-                            Refused(_) => try_discharge_tail(r, lens_back, pty_h, rec_sub),
+                            Refused(_) => try_discharge_tail(r, s, lens_back, pty_h, rec_sub),
                             Accepted(s_p) => match s_p.roots {
                                 Cons(p_root, _) => hg_shared(merge_snapshot_into(s, g, s_p, 0), λ mr => {
                                     let p_sn = match mr.idx_map.nth(p_root) { Some(x) => x, None => 0 };
@@ -1306,11 +1840,11 @@ fn discharge_premise(
                                         Some(pf) => pure(Some(pf)),
                                         None => try_close_arith_node(r, ctx, mr.s, mr.s.nodes.len() + 1, p_sn, st_plus, False, 2).bind(λ ocs => match ocs {
                                             Some(pf) => pure(Some(pf)),
-                                            None => try_discharge_tail(r, lens_back, pty_h, rec_sub),
+                                            None => try_discharge_tail(r, s, lens_back, pty_h, rec_sub),
                                         }),
                                     })
                                 }),
-                                Nil => try_discharge_tail(r, lens_back, pty_h, rec_sub),
+                                Nil => try_discharge_tail(r, s, lens_back, pty_h, rec_sub),
                             },
                         });
                     match pv {
@@ -1320,6 +1854,7 @@ fn discharge_premise(
                         }),
                         _ => try_rest(trivial),
                     }
+                    }),
                 }),
             })),
     }
@@ -1341,18 +1876,33 @@ fn bind_subst_holes(
             None => pure(False),
             Some(hh) => match g.node_at(entry.snd) {
                 None => pure(False),
-                Some(n) => defeq(Hd(hh), n.expr).bind(λ ok => match ok {
-                    True => bind_subst_holes(r, g, hs, rest),
-                    False => infer(Hd(hh)).bind(λ ic => match ic {
-                        // If a squashed precondition hole failed defeq only because its
-                        // type mentions a CC-equal term, leave it open for discharge_premise!
-                        Accepted(hty) => match_squash_ty(r, hty).bind(λ osq => match osq {
-                            Some(_) => bind_subst_holes(r, g, hs, rest),
-                            None => pure(False),
+                Some(n) => {
+                    // If the hole's type still mentions an unsolved dependent index
+                    // hole (e.g. `BitVec(?n)` when binding `x : u64`), unify the
+                    // hole's type with `n.expr`'s type before binding `hh := n.expr`!
+                    let unify_ty: Tac<True> = infer(Hd(hh)).bind(λ ic1 => match ic1 {
+                        Refused(_) => pure(trivial),
+                        Accepted(hty) => hole_free(Hd(hty)).bind(λ hf => match hf {
+                            True => pure(trivial),
+                            False => infer(n.expr).bind(λ ic2 => match ic2 {
+                                Refused(_) => pure(trivial),
+                                Accepted(nty) => defeq(Hd(hty), Hd(nty)).bind(λ _ => pure(trivial)),
+                            }),
                         }),
-                        Refused(_) => pure(False),
-                    }),
-                }),
+                    });
+                    unify_ty.bind(λ _ => defeq(Hd(hh), n.expr).bind(λ ok => match ok {
+                        True => bind_subst_holes(r, g, hs, rest),
+                        False => infer(Hd(hh)).bind(λ ic => match ic {
+                            // If a squashed precondition hole failed defeq only because its
+                            // type mentions a CC-equal term, leave it open for discharge_premise!
+                            Accepted(hty) => match_squash_ty(r, hty).bind(λ osq => match osq {
+                                Some(_) => bind_subst_holes(r, g, hs, rest),
+                                None => pure(False),
+                            }),
+                            Refused(_) => pure(False),
+                        }),
+                    }))
+                },
             },
         },
     }
@@ -1382,6 +1932,7 @@ fn fill_remaining_holes(
     ctx: CutCtx,
     s: SnapInfo,
     fuel: Nat,
+    efs: List<Pair<Expr, Nat>>,
     g: CCGraph,
     reps: List<Nat>,
     st_plus: ReifyState,
@@ -1396,23 +1947,23 @@ fn fill_remaining_holes(
                 Refused(_) => pure(FillFail(None)),
                 Accepted(pty_h) => hole_free(Hd(pty_h)).bind(λ ground => match ground {
                     False => goal().bind(λ cur_g => unify_open_hole_with_locals(hh, pty_h, cur_g.locals).bind(λ ok => match ok {
-                        True => fill_remaining_holes(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
+                        True => fill_remaining_holes(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
                         False => pure(FillFail(None)),
                     })),
-                    True => discharge_premise(r, ctx, s, fuel, g, reps, st_plus, lens_back, pty_h, 2).bind(λ op => match op {
+                    True => discharge_premise(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, pty_h, 2).bind(λ op => match op {
                         Some(pf) => defeq(Hd(hh), pf).bind(λ ok => match ok {
-                            True => fill_remaining_holes(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
+                            True => fill_remaining_holes(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
                             // `holes(Global(gr), n)` allocates holes at scope 0, so a proof `pf`
                             // mentioning a `cases`-branch local refuses `defeq(Hd(hh), pf)` even
                             // though `pf` typechecks at the branch scope; pass `pf` directly and
                             // let `infer(inst_e)` verify the whole application at branch scope!
-                            False => fill_remaining_holes(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, Cons(pf, acc_rev)),
+                            False => fill_remaining_holes(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, Cons(pf, acc_rev)),
                         }),
                         None => blocker_of_guard(r, ctx.k, 4, pty_h).bind(λ ob => pure(FillFail(ob))),
                     }),
                 }),
             }),
-            _ => fill_remaining_holes(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
+            _ => fill_remaining_holes(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, Cons(Hd(hh), acc_rev)),
         }),
     }
 }
@@ -1423,11 +1974,49 @@ record InstOut {
     new_keys: List<List<Nat>>,
 }
 
+fn unify_dependent_holes_go(hs: List<Handle>, ls: List<LocalInfo>) → Tac<True> {
+    match hs {
+        Nil => pure(trivial),
+        Cons(hh, rest) => view(hh).bind(λ v => match v {
+            HHole => infer(Hd(hh)).bind(λ ic => match ic {
+                Refused(_) => unify_dependent_holes_go(rest, ls),
+                Accepted(pty_h) => hole_free(Hd(pty_h)).bind(λ ground => match ground {
+                    True => unify_dependent_holes_go(rest, ls),
+                    False => unify_open_hole_with_locals(hh, pty_h, ls).bind(λ _ =>
+                        unify_dependent_holes_go(rest, ls)),
+                }),
+            }),
+            _ => unify_dependent_holes_go(rest, ls),
+        }),
+    }
+}
+
+fn hg_holes_under(r: HGRefs, e: Expr, arity: Nat) → Tac<Option<List<Handle>>> {
+    let raw: Tac<Option<List<Handle>>> = holes(e, arity).bind(λ hc => match hc {
+        Accepted(hs) => pure(Some(hs)),
+        Refused(_) => pure(None),
+    });
+    match r.under {
+        None => raw,
+        Some(u) => infer(Local(u)).bind(λ ic => match ic {
+            Refused(_) => raw,
+            Accepted(u_ty) => hg_assume(r, Hd(u_ty), "_hg_hu").bind(λ ac => match ac {
+                Refused(_) => raw,
+                Accepted(z) => holes(App(Lam(z.ref, e), Local(u)), arity).bind(λ hc => match hc {
+                    Accepted(hs) => pure(Some(hs)),
+                    Refused(_) => raw,
+                }),
+            }),
+        }),
+    }
+}
+
 fn instantiate_hits_go(
     r: HGRefs,
     ctx: CutCtx,
     s: SnapInfo,
     fuel: Nat,
+    efs: List<Pair<Expr, Nat>>,
     g: CCGraph,
     reps: List<Nat>,
     st_plus: ReifyState,
@@ -1438,28 +2027,29 @@ fn instantiate_hits_go(
     match hits {
         Nil => pure(acc),
         Cons(hit, rest) => mark().bind(λ m =>
-            holes(hit.rule.expr, hit.rule.arity).bind(λ hc => match hc {
-                Refused(_) => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, acc)),
-                Accepted(hs) => bind_subst_holes(r, g, hs, hit.subst).bind(λ ok1 => match ok1 {
-                    False => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, acc)),
-                    True => fill_remaining_holes(r, ctx, s, fuel, g, reps, st_plus, lens_back, hs, []).bind(λ fr => match fr {
+            hg_holes_under(r, hit.rule.expr, hit.rule.arity).bind(λ hc => match hc {
+                None => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, acc)),
+                Some(hs) => bind_subst_holes(r, g, hs, hit.subst).bind(λ ok1 => match ok1 {
+                    False => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, acc)),
+                    True => goal().bind(λ cur_g => unify_dependent_holes_go(hs, cur_g.locals).bind(λ _ =>
+                        fill_remaining_holes(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, hs, []).bind(λ fr => match fr {
                         FillFail(ob) => {
                             let bs2: List<SplitBlocker> = match ob { Some(b) => Cons(b, acc.blockers), None => acc.blockers };
-                            restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest,
+                            restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest,
                                 InstOut(acc.insts, bs2, acc.new_keys)))
                         },
                         FillOk(arg_es) => {
                             let inst_e = app_exprs(hit.rule.expr, arg_es);
                             hole_free(inst_e).bind(λ cl => match cl {
-                                False => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, acc)),
+                                False => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, acc)),
                                 True => infer(inst_e).bind(λ ic => match ic {
-                                    Refused(_) => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest, acc)),
-                                    Accepted(ity) => instantiate_hits_go(r, ctx, s, fuel, g, reps, st_plus, lens_back, rest,
+                                    Refused(_) => restore(m).bind(λ _ => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest, acc)),
+                                    Accepted(ity) => instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, lens_back, rest,
                                         InstOut(Cons(EMInst(inst_e, ity, hit.max_gen + 1, None), acc.insts), acc.blockers, Cons(hit.key, acc.new_keys))),
                                 }),
                             })
                         },
-                    }),
+                    }))),
                 }),
             })),
     }
@@ -1492,6 +2082,7 @@ record IngestInstRes {
     g: CCGraph,
     st: ReifyState,
     dup_ccs: List<Nat>,
+    omega_pfs: List<Expr>,
 }
 
 fn ingest_em_insts_go(
@@ -1506,11 +2097,12 @@ fn ingest_em_insts_go(
     g: CCGraph,
     st: ReifyState,
     dup_ccs: List<Nat>,
+    omega_pfs: List<Expr>,
 ) → Tac<IngestInstRes> {
     match insts {
-        Nil => pure(IngestInstRes(g, st, dup_ccs)),
+        Nil => pure(IngestInstRes(g, st, dup_ccs, omega_pfs)),
         Cons(inst, ir) => match roots {
-            Nil => pure(IngestInstRes(g, st, dup_ccs)),
+            Nil => pure(IngestInstRes(g, st, dup_ccs, omega_pfs)),
             Cons(r_idx, rr) => hg_shared(match idx_map.nth(r_idx) { Some(x) => x, None => 0 }, λ ty_sn => {
                 let g1_p0: Pair<CCGraph, List<Nat>> = match s.head_of(ty_sn) {
                     SEq => match two_args(s.args_of(ty_sn)) {
@@ -1543,26 +2135,26 @@ fn ingest_em_insts_go(
                     let g1 = g1_p.fst;
                     let dup2 = g1_p.snd;
                     // Also reflect Bool comparisons and ingest arithmetic into CutSat!
-                    let ef0 = ExtraFacts(g1.eqs, g1.neqs, st);
-                    let ef1_0: ExtraFacts = match s.head_of(ty_sn) {
+                    let ef0 = ExtraFacts(g1.eqs, g1.neqs, st, omega_pfs);
+                    let ef1_tac: Tac<ExtraFacts> = match s.head_of(ty_sn) {
                         SEq => match two_args(s.args_of(ty_sn)) {
                             Some(Pair(a, b)) => match read_bool_lit(ctx.k, s, b) {
                                 Some(bv) => reflect_bool_fact_go(r, ctx, s, fuel, g1, a, bv, inst.expr, 4, ef0),
                                 None => match read_bool_lit(ctx.k, s, a) {
                                     Some(bv) => reflect_bool_fact_go(r, ctx, s, fuel, g1, b, bv, mk_hg_sym(r, inst.expr), 4, ef0),
-                                    None => ef0,
+                                    None => pure(ef0),
                                 },
                             },
-                            None => ef0,
+                            None => pure(ef0),
                         },
-                        _ => ef0,
+                        _ => pure(ef0),
                     };
-                    hg_shared(ef1_0, λ ef1 => {
+                    ef1_tac.bind(λ ef1 => {
                         let g2 = CCGraph(g1.nodes, g1.snap_to_cc, ef1.eqs, ef1.neqs, g1.heads, g1.apps, g1.ctor_tys);
                         match ctx.has_arith {
                             True => ingest_hyp(kit, ctx.k, s, fuel, ty_sn, inst.expr, ef1.st).bind(λ st2 =>
-                                ingest_em_insts_go(r, kit, ctx, s, fuel, ir, rr, idx_map, g2, st2, dup2)),
-                            False => ingest_em_insts_go(r, kit, ctx, s, fuel, ir, rr, idx_map, g2, ef1.st, dup2),
+                                ingest_em_insts_go(r, kit, ctx, s, fuel, ir, rr, idx_map, g2, st2, dup2, ef1.omega_pfs)),
+                            False => ingest_em_insts_go(r, kit, ctx, s, fuel, ir, rr, idx_map, g2, ef1.st, dup2, ef1.omega_pfs),
                         }
                     })
                 })

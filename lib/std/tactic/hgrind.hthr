@@ -14,6 +14,7 @@ import hgrind_split;
 
 fn hgrind_with(
     extra_lemmas: List<Expr>,
+    extra_facts: List<Expr> := [],
     max_gen: Nat := 3,
     split_depth: Nat := 2,
     frames: List<FrameRule> := registered(FrameRule),
@@ -22,6 +23,7 @@ fn hgrind_with(
 ) → Tac<Expr> {
     hgrind_with_impl(
         extra_lemmas,
+        extra_facts := extra_facts,
         max_gen := max_gen,
         split_depth := split_depth,
         frames := frames,
