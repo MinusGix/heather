@@ -13,47 +13,18 @@
 // is installed there, else from the global install (the cloud image has one).
 
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
-import { dirname, extname, join, normalize } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { playwright, serve } from './serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, '../dist');
 const shots = process.argv[2];
 
-function playwright() {
-  for (const root of [join(here, '../node_modules/'), `${execSync('npm root -g').toString().trim()}/`]) {
-    try {
-      return createRequire(root)('playwright');
-    } catch {}
-  }
-  throw new Error('playwright is not installed (npm i -D playwright, or a global install)');
-}
-
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.map': 'application/json' };
 const served = [];
-const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-  served.push(path);
-  const file = join(dist, path === '/' ? 'index.html' : path);
-  if (!file.startsWith(dist) || !existsSync(file)) {
-    res.writeHead(404).end();
-    return;
-  }
-  // Cross-origin isolated, as the page should be hosted: the checker then
-  // has its interrupt flag (docs/infrastructure/web-build-design.md §6).
-  res.writeHead(200, {
-    'content-type': types[extname(file)] ?? 'application/octet-stream',
-    'cross-origin-opener-policy': 'same-origin',
-    'cross-origin-embedder-policy': 'require-corp',
-  });
-  createReadStream(file).pipe(res);
-});
-await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-const base = `http://127.0.0.1:${server.address().port}/`;
+const { server, base } = await serve(dist, served);
 
 const { chromium } = playwright();
 const browser = await chromium.launch();
@@ -85,10 +56,14 @@ try {
     const files = () => served.filter((path) => /^\/library\/(sources|images)\//.test(path));
     const modules = new Set(files().map((path) => path.split('/')[3].split('.')[0]));
     assert.ok(modules.size > 0 && modules.size < count, `fetched ${modules.size} of ${count} modules`);
+    // Its images were trusted for the first answer and verified after it,
+    // in a second worker.
+    await until(() => /library verified/.test(document.querySelector('#status').textContent));
     const first = await text('#status');
     served.length = 0;
     await page.reload();
     await checked();
+    await until(() => /library verified/.test(document.querySelector('#status').textContent));
     const again = await text('#status');
     assert.deepEqual(files(), [], 'the library files come from Cache Storage');
     assert.ok(served.includes('/library/library.json'));

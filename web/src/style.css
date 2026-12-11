@@ -103,6 +103,7 @@ body:has(main.world) #share { display: none; }
 #banner { padding: 0.5rem 0.75rem; border-radius: 4px; font-weight: 600; }
 #banner.solved { background: #e3f3e8; color: var(--ok); }
 #banner.crashed { background: #fbe9e7; color: var(--err); }
+#banner.verifying { background: #eef1f5; color: var(--muted); }
 
 .goal { font: 13px/1.5 var(--code); border: 1px solid var(--line); border-radius: 4px; padding: 0.4rem 0.6rem; margin-bottom: 0.5rem; }
 .goal.focused { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

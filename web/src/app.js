@@ -133,6 +133,51 @@ class Checker {
   }
 }
 
+// The library's images, verified. The checker replays them without the
+// kernel's re-check, so a check that imports the library answers in about a
+// tenth of the time (crates/web/src/images.rs); a second worker, made the
+// first time a report trusted an image, replays the same modules with the
+// re-check. A report is final only once it agrees: until then the page says
+// so, and marks no level solved. If an image ever fails the re-check, the
+// checker stops trusting images and checks again.
+const library = {
+  verifier: null,
+  verified: new Set(), // closures (a report's imports, one a line) that passed
+  running: new Map(), // closure → Promise<boolean>
+};
+
+const closureOf = (report) => report.modules.slice(0, -1);
+
+function isVerified(report) {
+  return !report.trusted?.length || library.verified.has(closureOf(report).join('\n'));
+}
+
+function verify(report) {
+  const modules = closureOf(report);
+  const key = modules.join('\n');
+  if (!library.running.has(key)) {
+    library.verifier ??= new Checker(() => {});
+    const started = performance.now();
+    const done = library.verifier
+      .post('verify', [modules], null)
+      .then(({ result }) => {
+        if (!result?.verified) console.error('heather: the library failed its kernel re-check', result);
+        else console.debug(`heather: library verified in ${Math.round(performance.now() - started)} ms`);
+        return result?.verified === true;
+      })
+      .catch((error) => {
+        console.error('heather: the library could not be verified', error);
+        return false;
+      });
+    library.running.set(key, done);
+    done.then((ok) => {
+      library.running.delete(key);
+      if (ok) library.verified.add(key);
+    });
+  }
+  return library.running.get(key);
+}
+
 // A check of the latest text only: edits while a check runs coalesce into
 // one more check after it.
 class Scheduler {
@@ -273,6 +318,7 @@ const app = {
   checkedText: null, // the editor's text the report is about
   cursorGoal: null, // the goal at the cursor, from the report's info tree
   cursorAsked: 0, // the latest goal question, so a late answer is dropped
+  verifying: false, // the report trusted library images not yet verified
   hintsShown: 0,
 };
 
@@ -327,15 +373,44 @@ async function runCheck() {
   // The text changed while checking: a newer check is coming. (A check the
   // edit interrupted answers early with `interrupted` set.)
   if (editorText() !== text || reply.result.interrupted) return;
-  app.report = reply.result;
+  const report = reply.result;
+  app.report = report;
+  app.verifying = !isVerified(report);
   app.checkedText = text;
-  app.offset = app.mode === 'world' ? reply.result.body_at?.utf16 ?? 0 : 0;
+  app.offset = app.mode === 'world' ? report.body_at?.utf16 ?? 0 : 0;
   showDiagnostics();
   renderInfo();
   askCursorGoal();
   const total = performance.now() - started;
-  setStatus(`checked in ${Math.round(reply.ms)} ms${total - reply.ms > 50 ? ` (${Math.round(total)} ms round trip)` : ''}`);
-  if (app.mode === 'world' && reply.result.solved) {
+  const checked = `checked in ${Math.round(reply.ms)} ms${total - reply.ms > 50 ? ` (${Math.round(total)} ms round trip)` : ''}`;
+  if (!app.verifying) {
+    setStatus(checked);
+    settled(report);
+    return;
+  }
+  // Not awaited: the next check need not wait for the verifier.
+  setStatus(`${checked} · verifying the library…`);
+  const asked = performance.now();
+  verify(report).then((ok) => {
+    if (app.report !== report) return; // a newer check answers now
+    app.verifying = false;
+    if (ok) {
+      setStatus(`${checked} · library verified ${Math.round(performance.now() - asked)} ms later`);
+      renderInfo();
+      settled(report);
+    } else {
+      app.checker.remember('trust', 'setTrustImages', [false]);
+      app.report = null;
+      renderInfo();
+      setStatus('a library image failed its kernel re-check: checking again without trusting it…');
+      scheduler.now();
+    }
+  });
+}
+
+// A report the kernel stands behind, the library included.
+function settled(report) {
+  if (app.mode === 'world' && report.solved) {
     markSolved(app.world.id, app.world.levels[app.levelIndex].name);
     renderLevels();
   }
@@ -428,6 +503,9 @@ function renderInfo(extra = {}) {
   if (report.crashed) {
     banner.className = 'crashed';
     banner.textContent = 'Heather crashed on this input; the checker was restarted.';
+  } else if (app.verifying && (report.solved || (app.mode === 'playground' && report.ok))) {
+    banner.className = 'verifying';
+    banner.textContent = 'This checks, once the library it imports passes the kernel: verifying…';
   } else if (app.mode === 'world' && report.solved) {
     banner.className = 'solved';
     banner.textContent = app.levelIndex + 1 < app.world.levels.length ? 'Level solved! On to the next one.' : 'World complete!';
@@ -630,6 +708,7 @@ async function main() {
   });
 
   app.checker = new Checker(setStatus);
+  app.checker.remember('trust', 'setTrustImages', [true]);
   app.worlds = await (await fetch('worlds/index.json')).json();
   $('nav-worlds').innerHTML = app.worlds
     .map((w) => `<a href="#world=${encodeURIComponent(w.id)}" data-world="${escapeHtml(w.id)}">${escapeHtml(w.title)}</a>`)

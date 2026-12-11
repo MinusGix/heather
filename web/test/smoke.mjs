@@ -153,13 +153,44 @@ const readLocal = async (path, binary) => {
     const report = await library.checkText('main', buffer);
     const firstMs = ms(t);
     assert.equal(report.ok, true, JSON.stringify(report.diagnostics.slice(0, 3), null, 1));
-    assert.equal(library.fetches, count, 'the root\'s closure is the whole bundle');
+    // The root's closure, by the manifest's imports, is what was fetched.
+    const closure = new Set();
+    const visit = (name) => {
+      if (closure.has(name)) return;
+      closure.add(name);
+      for (const i of manifest.find((m) => m.name === name).imports) visit(i);
+    };
+    visit(root);
+    visit('common');
+    assert.equal(library.fetches, closure.size, 'the fetched modules are the closure');
     const loads = library.loads();
     const refused = loads.filter((l) => !l.replayed);
     assert.deepEqual(refused, [], 'every import replayed from its image');
     t = performance.now();
     assert.equal((await library.checkText('main', buffer + '\ntheorem u(): Zero = Zero { refl }\n')).ok, true);
-    console.log(`library: \`import ${root};\` fetches the other ${count - prelude} and replays all ${loads.length} images in ${firstMs}, then checks in ${ms(t)}`);
+    console.log(`library: \`import ${root};\` fetches ${closure.size - prelude} more and replays all ${loads.length} images in ${firstMs}, then checks in ${ms(t)}`);
+    // Where a replay's time goes: decoding the images, moving them into
+    // this world, and replaying them (the kernel's re-check).
+    const phase = (key) => `${Math.round(loads.reduce((n, l) => n + l.micros[key], 0) / 1000)} ms`;
+    console.log(`library: of which decoding ${phase('decode')}, moving ${phase('move')}, replaying (kernel re-check) ${phase('replay')}`);
+
+    // The page's fast answer: images replayed without the kernel's
+    // re-check, then verified by a second instance.
+    const fast = await HeatherHost.create(module);
+    await fast.loadLibrary(readLocal);
+    fast.setTrustImages(true);
+    t = performance.now();
+    const trusted = await fast.checkText('main', buffer);
+    const trustedMs = ms(t);
+    assert.equal(trusted.ok, true);
+    assert.deepEqual(trusted.trusted, trusted.modules.slice(0, -1), 'every import trusted');
+    const verifier = await HeatherHost.create(module);
+    await verifier.loadLibrary(readLocal);
+    t = performance.now();
+    const verification = await verifier.verify(trusted.modules.slice(0, -1));
+    assert.equal(verification.verified, true, JSON.stringify(verification.loads.filter((l) => !l.replayed)));
+    console.log(`library: trusting its images, \`import ${root};\` answers in ${trustedMs}; a second instance verifies them in ${ms(t)}`);
+
     if (process.env.HEATHER_SMOKE_SOURCE) {
       const plain = await HeatherHost.create(module);
       for (const m of manifest) {

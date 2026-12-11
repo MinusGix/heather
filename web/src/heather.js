@@ -92,9 +92,24 @@ export class Heather {
     this.exports.heather_set_imports(this.#write(name, imports.join('\n')));
   }
 
-  // How the last check loaded each import: `[{ module, replayed, refused }]`.
+  // How the last check loaded each import:
+  // `[{ module, replayed, refused, trusted, micros: { decode, move, replay } }]`.
   loads() {
     return this.#read(this.exports.heather_loads());
+  }
+
+  // Replay images without the kernel's re-check: the fast answer, which a
+  // report then qualifies with the modules it `trusted`. `verify` them in
+  // another instance before calling the answer final.
+  setTrustImages(on) {
+    this.exports.heather_set_trust_images(on ? 1 : 0);
+  }
+
+  // Load `modules` (a report's `modules` without its root) with every
+  // image re-checked in the kernel: `{ verified, missing, loads }`.
+  verify(modules) {
+    this.#write(modules.join('\n'));
+    return this.#read(this.exports.heather_verify());
   }
 
   clear() {
@@ -153,6 +168,7 @@ export class HeatherHost {
     this.images = new Map();
     this.imports = new Map();
     this.world = null;
+    this.trust = false;
     this.stderr = '';
     // The bundled library (`loadLibrary`): how to read it and its
     // manifest's entries by module name.
@@ -171,6 +187,7 @@ export class HeatherHost {
     for (const [name, src] of this.files) this.heather.setFile(name, src);
     for (const [name, imports] of this.imports) this.heather.setImports(name, imports);
     for (const [name, bytes] of this.images) this.heather.setImage(name, bytes);
+    if (this.trust) this.heather.setTrustImages(true);
     if (this.world !== null) this.heather.loadWorld(this.world);
   }
 
@@ -213,6 +230,15 @@ export class HeatherHost {
 
   loads() {
     return this.heather.loads();
+  }
+
+  setTrustImages(on) {
+    this.trust = on;
+    this.heather.setTrustImages(on);
+  }
+
+  verify(modules) {
+    return this.#fetching((h) => h.verify(modules));
   }
 
   // The library `heather web-bundle` wrote under `base` (a URL or path
