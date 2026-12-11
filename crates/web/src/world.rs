@@ -17,6 +17,8 @@
 //! // @hint One hint per mark, shown one at a time; plain comment lines
 //! // right after it continue it.
 //! // @starter ?goal                     ← the body the editor starts from (default `?goal`)
+//! // @introduces match, add_comm        ← new here: no earlier level may write them
+//! // @forbid rewrite                    ← not in this level
 //! theorem zero_add(n: MyNat): add(Z, n) = n {
 //!     …the reference solution…
 //! }                                     ← a line that is exactly `}` ends the level
@@ -27,7 +29,17 @@
 //! only, and a level is checked as everything before its header (the given
 //! code and every earlier level, with the reference solutions), the header,
 //! the player's body, and `}`.
+//!
+//! **Restrictions** are on the words a body writes, as the lexer reads them
+//! (comments and strings are not words): a form (`match`, `rewrite`,
+//! `calc`, `by`, `λ`, which `fun` and `⊢` also spell) or a name (a lemma, a
+//! constructor, a field). A word some level `@introduces` is unavailable
+//! before it, and a level's own `@forbid` holds for it alone, as a level
+//! titled "No induction needed" forbids `match`. A body that writes one is
+//! not a solution, and the report says where and which level introduces it.
 
+use heather_syntax::ast::Span;
+use heather_syntax::lexer::{TokKind, lex_while};
 use heather_syntax::{Item, parse_file};
 
 use crate::json::Json;
@@ -55,6 +67,12 @@ pub struct Level {
     pub header: String,
     /// The reference solution: the lines between the header and the `}`.
     pub solution: String,
+    /// The words this level introduces: no earlier level may write them.
+    pub introduces: Vec<String>,
+    /// The words a body may not write here, each with the title of the
+    /// later level that introduces it, or `None` where this level forbids
+    /// it itself.
+    pub forbidden: Vec<(String, Option<String>)>,
 }
 
 /// A world file that does not follow the format, at a 1-based line.
@@ -116,6 +134,8 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
             prefix: String::new(),
             header: String::new(),
             solution: String::new(),
+            introduces: Vec::new(),
+            forbidden: Vec::new(),
         };
         let mut level_intro = Vec::new();
         // Whether the line before was a hint's, which a plain line continues.
@@ -131,6 +151,12 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
                 in_hint = true;
             } else if let Some(starter) = comment.strip_prefix("@starter") {
                 level.starter = starter.trim().to_string();
+                in_hint = false;
+            } else if let Some(list) = comment.strip_prefix("@introduces") {
+                level.introduces.extend(words(list, i + 1)?);
+                in_hint = false;
+            } else if let Some(list) = comment.strip_prefix("@forbid") {
+                level.forbidden.extend(words(list, i + 1)?.into_iter().map(|w| (w, None)));
                 in_hint = false;
             } else if comment.starts_with('@') {
                 return Err(WorldError { line: i + 1, msg: format!("unknown mark `{}`", comment.split_whitespace().next().unwrap_or(comment)) });
@@ -182,9 +208,70 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
             body.push(line);
         }
         level.solution = dedent(&body);
-        levels.push(level);
+        levels.push((opened, level));
+    }
+    // What a level may not write: its own `@forbid`, and every word a later
+    // level introduces.
+    let mut introduced_at: Vec<(String, usize)> = Vec::new();
+    for (k, (line, level)) in levels.iter().enumerate() {
+        for word in &level.introduces {
+            if introduced_at.iter().any(|(w, _)| w == word) {
+                return Err(WorldError { line: *line, msg: format!("`{word}` is introduced by two levels") });
+            }
+            if level.forbidden.iter().any(|(w, _)| w == word) {
+                return Err(WorldError { line: *line, msg: format!("the level both introduces and forbids `{word}`") });
+            }
+            introduced_at.push((word.clone(), k));
+        }
+    }
+    let titles: Vec<String> = levels.iter().map(|(_, level)| level.title.clone()).collect();
+    let mut levels: Vec<Level> = levels.into_iter().map(|(_, level)| level).collect();
+    for (k, level) in levels.iter_mut().enumerate() {
+        for (word, at) in &introduced_at {
+            if *at > k && !level.forbidden.iter().any(|(w, _)| w == word) {
+                level.forbidden.push((word.clone(), Some(titles[*at].clone())));
+            }
+        }
     }
     Ok(World { title, intro: join_paragraph(&intro), levels })
+}
+
+/// The words of an `@introduces` or `@forbid` mark: comma-separated, each
+/// a name or a keyword, backquotes allowed; `fun` and `⊢` are `λ`.
+fn words(list: &str, line: usize) -> Result<Vec<String>, WorldError> {
+    let mut out = Vec::new();
+    for word in list.split(',') {
+        let word = word.trim().trim_matches('`');
+        let word = match word {
+            "fun" | "⊢" | "|-" => "λ",
+            w => w,
+        };
+        let plain = word.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+            && word.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '\'');
+        if !(plain || word == "λ") {
+            return Err(WorldError { line, msg: format!("`{word}` is not a word a body can write (a name, a keyword, or `λ`)") });
+        }
+        out.push(word.to_string());
+    }
+    Ok(out)
+}
+
+/// The words `src` writes, as restrictions read them, with their spans. A
+/// text that does not lex is the checker's to report: its words up to the
+/// error are still read.
+pub fn words_of(src: &str) -> Vec<(Span, String)> {
+    lex_while(src, |_| true).into_iter().filter_map(|token| Some((token.span, word_of(&token.kind)?.to_string()))).collect()
+}
+
+/// The word a token is, for restrictions: an identifier (keywords are
+/// identifiers to the lexer) or the lambda, in each of its spellings.
+fn word_of(token: &TokKind) -> Option<&str> {
+    match token {
+        TokKind::Ident(name) if name == "fun" => Some("λ"),
+        TokKind::Ident(name) => Some(name),
+        TokKind::Lambda | TokKind::Turnstile => Some("λ"),
+        _ => None,
+    }
 }
 
 /// The name a `theorem`/`fn`/`def` line declares.
@@ -243,6 +330,25 @@ impl Level {
         (!ok || imports_moved).then(|| format!("a solution is the body of `{}` only: it may not close the statement or add declarations", self.name))
     }
 
+    /// Where `body` writes a word this level does not allow, each with why:
+    /// byte spans within `body`.
+    pub fn restriction_errors(&self, body: &str) -> Vec<(Span, String)> {
+        if self.forbidden.is_empty() {
+            return Vec::new();
+        }
+        words_of(body)
+            .into_iter()
+            .filter_map(|(span, word)| {
+                let (_, by) = self.forbidden.iter().find(|(w, _)| *w == word)?;
+                let why = match by {
+                    Some(level) => format!("`{word}` is not available yet: the level \"{level}\" introduces it"),
+                    None => format!("`{word}` is not allowed in this level"),
+                };
+                Some((span, why))
+            })
+            .collect()
+    }
+
     pub fn to_json(&self) -> Json {
         Json::Obj(vec![
             ("name", Json::str(&self.name)),
@@ -253,6 +359,16 @@ impl Level {
             ("prefix", Json::str(&self.prefix)),
             ("header", Json::str(&self.header)),
             ("solution", Json::str(&self.solution)),
+            ("introduces", Json::Arr(self.introduces.iter().map(Json::str).collect())),
+            (
+                "forbidden",
+                Json::Arr(
+                    self.forbidden
+                        .iter()
+                        .map(|(word, by)| Json::Obj(vec![("word", Json::str(word)), ("introduced_by", Json::opt_str(by.as_deref()))]))
+                        .collect(),
+                ),
+            ),
         ])
     }
 }
@@ -319,5 +435,55 @@ mod tests {
         assert!(err.msg.contains("never closes"), "{err}");
         let err = parse_world("// @level X\n// @bogus\ntheorem a(): T = T {\n}\n").unwrap_err();
         assert!(err.msg.contains("unknown mark"), "{err}");
+    }
+
+    const RESTRICTED: &str = "inductive B { T, F }\n\n// @level One\n// @forbid refl\ntheorem a(): T = T {\n    refl\n}\n\n// @level Two\n// @introduces `match`, fun\ntheorem b(): T = T {\n    refl\n}\n\n// @level Three\ntheorem c(): T = T {\n    refl\n}\n";
+
+    #[test]
+    fn a_word_is_forbidden_before_the_level_that_introduces_it() {
+        let w = parse_world(RESTRICTED).unwrap();
+        let [one, two, three] = &w.levels[..] else { panic!("three levels") };
+        assert_eq!(two.introduces, ["match", "λ"]);
+        let by_two = Some("Two".to_string());
+        assert_eq!(
+            one.forbidden,
+            [("refl".to_string(), None), ("match".to_string(), by_two.clone()), ("λ".to_string(), by_two)]
+        );
+        assert!(two.forbidden.is_empty() && three.forbidden.is_empty());
+    }
+
+    #[test]
+    fn restrictions_read_words_not_text() {
+        let w = parse_world(RESTRICTED).unwrap();
+        let one = &w.levels[0];
+        // In a comment, a string, or inside a longer name, it is not the word.
+        assert!(one.restriction_errors("// refl\nrefl_like(\"refl\")").is_empty());
+        let errors = one.restriction_errors("x => match x {}\nrefl");
+        let words: Vec<_> = errors.iter().map(|(span, why)| (span.start, why.as_str())).collect();
+        assert_eq!(
+            words,
+            [
+                (5, "`match` is not available yet: the level \"Two\" introduces it"),
+                (16, "`refl` is not allowed in this level")
+            ]
+        );
+        // Every spelling of the lambda is the lambda.
+        for body in ["λ x => x", "fun x => x", "x ⊢ x"] {
+            let errors = one.restriction_errors(body);
+            assert_eq!(errors.len(), 1, "{body}");
+            assert!(errors[0].1.starts_with("`λ` is not available yet"), "{body}");
+        }
+        // A body that stops lexing is still read up to there.
+        assert_eq!(one.restriction_errors("refl \"unclosed").len(), 1);
+    }
+
+    #[test]
+    fn restriction_marks_are_checked() {
+        let twice = "// @level A\n// @introduces rewrite\ntheorem a(): T = T {\n}\n// @level B\n// @introduces rewrite\ntheorem b(): T = T {\n}\n";
+        assert!(parse_world(twice).unwrap_err().msg.contains("introduced by two levels"));
+        let both = "// @level A\n// @introduces rewrite\n// @forbid rewrite\ntheorem a(): T = T {\n}\n";
+        assert!(parse_world(both).unwrap_err().msg.contains("both introduces and forbids"));
+        let junk = "// @level A\n// @forbid a b\ntheorem a(): T = T {\n}\n";
+        assert!(parse_world(junk).unwrap_err().msg.contains("not a word"));
     }
 }

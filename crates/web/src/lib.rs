@@ -30,7 +30,7 @@ pub mod world;
 mod exports;
 
 use json::Json;
-pub use world::{Level, World, WorldError, parse_world};
+pub use world::{Level, World, WorldError, parse_world, words_of};
 pub use heather_elab::Interrupt;
 
 /// The name a check gives a buffer that has none of its own (a level, a
@@ -427,7 +427,12 @@ impl Session {
         if let Some(msg) = &shape {
             report.diagnostics.push(plain(SCRATCH_MODULE, &text, msg.clone()));
         }
-        let solved = report.ok() && shape.is_none();
+        let restricted = level.restriction_errors(body);
+        for (span, why) in &restricted {
+            let span = Span { start: at + span.start, end: at + span.end };
+            report.diagnostics.push(spanned(SCRATCH_MODULE, &text, span, why.clone()));
+        }
+        let solved = report.ok() && shape.is_none() && restricted.is_empty();
         LevelReport { report, body_at: position(&text, at), solved }
     }
 
