@@ -95,9 +95,10 @@ fn is_int_head(k: CutRefs, h: SHead) → Bool {
 fn is_nat_head(k: CutRefs, h: SHead) → Bool {
     match h {
         SLit(_) => True,
-        _ => h.is(k.nat_add) || h.is(k.nat_mul) || h.is(k.bv.nat_sub)
-            || h.is(k.nat_div) || h.is(k.nat_mod) || h.is(k.bv_to_nat)
-            || h.is_ctor(k.nat_ty, 0) || h.is_ctor(k.nat_ty, 1),
+        SGlobal(_, nm) => str_eq(nm, "Succ")
+            || h.is(k.nat_add) || h.is(k.nat_mul) || h.is(k.bv.nat_sub)
+            || h.is(k.nat_div) || h.is(k.nat_mod) || h.is(k.bv_to_nat),
+        _ => h.is_ctor(k.nat_ty, 0) || h.is_ctor(k.nat_ty, 1),
     }
 }
 
@@ -1721,5 +1722,174 @@ fn hg_cutsat_diag_notes(
                             })),
                 },
             }))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6b. Ring Theory Exchange (`Req::RingEq` for nonlinear `Nat`/`Int` identities)
+
+fn snap_has_mul(k: CutRefs, s: SnapInfo, fuel: Nat, sn: Nat) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => {
+            let h = s.head_of(sn);
+            match h.is(k.nat_mul) || h.is(k.int_mul) {
+                True => True,
+                False => hg_list_any(s.args_of(sn), λ x => snap_has_mul(k, s, f, x)),
+            }
+        },
+    }
+}
+
+fn hg_ring_pair_in(ps: List<Pair<Nat, Nat>>, a, b: Nat) → Bool {
+    match ps {
+        Nil => False,
+        Cons(p, rest) => match (p.fst.same(a) && p.snd.same(b)) || (p.fst.same(b) && p.snd.same(a)) {
+            True => True,
+            False => hg_ring_pair_in(rest, a, b),
+        },
+    }
+}
+
+fn hg_ring_eq_facts(eqs: List<HGEq>, acc: List<Expr>) → List<Expr> {
+    match eqs {
+        Nil => acc,
+        Cons(e, rest) => hg_ring_eq_facts(rest, Cons(e.proof, acc)),
+    }
+}
+
+fn hg_is_nat_or_int_kind(ak: ArithKind) → Bool {
+    match ak { AKNat => True, AKInt => True, _ => False }
+}
+
+record RingOut {
+    eqs: List<HGEq>,
+    tried: List<Pair<Nat, Nat>>,
+    asked: Nat,
+}
+
+fn try_ring_pair(
+    r: HGRefs,
+    s: SnapInfo,
+    facts: List<Expr>,
+    a, b: ArithNode,
+) → Tac<Option<HGEq>> {
+    hg_as_type(r, Equation(Hd(s.handle_of(a.snap)), Hd(s.handle_of(b.snap)))).bind(λ oe => match oe {
+        None => pure(None),
+        Some(eq_ty) => ring_at(eq_ty, facts).bind(λ rc => match rc {
+            Accepted(pf_h) => pure(Some(HGEq(a.cc, b.cc, Hd(pf_h)))),
+            Refused(_) => pure(None),
+        }),
+    })
+}
+
+fn import_ring_with(
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    fuel: Nat,
+    reps: List<Nat>,
+    facts: List<Expr>,
+    a: ArithNode,
+    ra: Nat,
+    a_mul: Bool,
+    rest: List<ArithNode>,
+    budget: Nat,
+    acc: RingOut,
+) → Tac<RingOut> {
+    match rest {
+        Nil => pure(acc),
+        Cons(b, bs) => match budget {
+            Zero => pure(acc),
+            Succ(b1) => {
+                let rb = rep_of(reps, b.cc);
+                let ok_kind = arith_kind_eq(a.kind, b.kind) && (!ra.same(rb));
+                let seen = hg_ring_pair_in(acc.tried, ra, rb);
+                let has_m = a_mul || snap_has_mul(k, s, fuel, b.snap);
+                match ok_kind && (!seen) && has_m {
+                    False => import_ring_with(r, k, s, fuel, reps, facts, a, ra, a_mul, bs, budget, acc),
+                    True => {
+                        let tried2 = Cons(Pair(ra, rb), acc.tried);
+                        try_ring_pair(r, s, facts, a, b).bind(λ oeq => match oeq {
+                            Some(eq) => import_ring_with(r, k, s, fuel, reps, facts, a, ra, a_mul, bs, b1,
+                                RingOut(Cons(eq, acc.eqs), tried2, acc.asked + 1)),
+                            None => import_ring_with(r, k, s, fuel, reps, facts, a, ra, a_mul, bs, b1,
+                                RingOut(acc.eqs, tried2, acc.asked + 1)),
+                        })
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn import_ring_eqs_go(
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    fuel: Nat,
+    reps: List<Nat>,
+    facts: List<Expr>,
+    ans: List<ArithNode>,
+    budget: Nat,
+    acc: RingOut,
+) → Tac<RingOut> {
+    match ans {
+        Nil => pure(acc),
+        Cons(a, rest) => match budget {
+            Zero => pure(acc),
+            Succ(_) => match hg_is_nat_or_int_kind(a.kind) {
+                False => import_ring_eqs_go(r, k, s, fuel, reps, facts, rest, budget, acc),
+                True => {
+                    let ra = rep_of(reps, a.cc);
+                    let a_mul = snap_has_mul(k, s, fuel, a.snap);
+                    import_ring_with(r, k, s, fuel, reps, facts, a, ra, a_mul, rest, budget, acc).bind(λ acc2 => {
+                        let used = acc2.asked - acc.asked;
+                        let rem = budget - used;
+                        import_ring_eqs_go(r, k, s, fuel, reps, facts, rest, rem, acc2)
+                    })
+                },
+            },
+        },
+    }
+}
+
+fn import_ring_eqs(
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    fuel: Nat,
+    g: CCGraph,
+    reps: List<Nat>,
+    ans: List<ArithNode>,
+    tried: List<Pair<Nat, Nat>>,
+    asked: Nat,
+    budget: Nat,
+) → Tac<RingOut> {
+    let facts = hg_ring_eq_facts(g.eqs, []);
+    import_ring_eqs_go(r, k, s, fuel, reps, facts, ans, budget, RingOut([], tried, asked))
+}
+
+fn try_close_ring_goal(
+    k: CutRefs,
+    s: SnapInfo,
+    fuel: Nat,
+    g: CCGraph,
+    goal_h: Handle,
+    sn1, sn2: Nat,
+) → Tac<Option<Expr>> {
+    match snap_has_mul(k, s, fuel, sn1) || snap_has_mul(k, s, fuel, sn2) {
+        False => pure(None),
+        True => classify_arith_handle(k, s.handle_of(sn1)).bind(λ o => match o {
+            Some(AKNat) => ring_at(goal_h, hg_ring_eq_facts(g.eqs, [])).bind(λ rc => match rc {
+                Accepted(pf_h) => pure(Some(Hd(pf_h))),
+                Refused(_) => pure(None),
+            }),
+            Some(AKInt) => ring_at(goal_h, hg_ring_eq_facts(g.eqs, [])).bind(λ rc => match rc {
+                Accepted(pf_h) => pure(Some(Hd(pf_h))),
+                Refused(_) => pure(None),
+            }),
+            _ => pure(None),
+        }),
     }
 }

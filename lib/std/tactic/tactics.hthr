@@ -1,8 +1,8 @@
 // Every tactic by one import: `import tactics;` and `omega`, `grind`,
 // `ring`, `bv_decide`, `simp`, … are bare, with the lemmas each reads
 // (docs/language/modules-design.md §3.9). A glob: names two of these modules
-// both declare (`node_of`, `PTerm`, …) are left out here and reached as
-// `grind::node_of`. New tactic modules join the list.
+// both declare (`apps`, `BVExpr`, …) are left out here and reached qualified.
+// New tactic modules join the list.
 export import bitblast;
 export import bitvec_omega;
 export import bool_taut;

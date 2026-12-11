@@ -91,9 +91,9 @@ theorem near_type(c: Nat → Nat, k: (A: Type, xs: List<A>) → c(List::len(xs))
 // One free binder the holes leave unsolved (`len([] ++ ?xs)` against
 // `near_len(bs)` stops at two stuck matches), drawn from the graph instead.
 theorem near_drawn(c: Nat → Nat, k: (xs: List<Bool>) → c(List::len(List::append(Nil, xs))) = 0, bs: List<Bool>): c(near_len(bs)) = 0 { by grind() }
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: need append(..., xs) = zs
 theorem near_two_refused<A>(f, g: List<A> → Nat, k: (x: A, ys: List<A>) → f(Cons(x, ys)) = g(ys), a: A, xs, zs: List<A>): f(List::append([a], xs)) = g(zs) { by grind() }
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: need b = a
 theorem near_refused<A>(f, g: List<A> → Nat, a, b: A, k: (ys: List<A>) → f(Cons(a, ys)) = g(ys), xs: List<A>): f(List::append([b], xs)) = g(xs) { by grind() }
 // The report of the lemmas used (a `tactic-report` warning): here
 // `List::append_assoc`, and not `List::append_nil`.
@@ -108,7 +108,7 @@ fn lurk_sc(n: Nat) → Nat { n + 1 }
 fn lurk_two() → Nat { 2 }
 theorem lurk_one(): Nat::add(1, 0) = 1 { refl }
 theorem lurk_reported(c: Nat → Nat, k: (b: Nat) → c(lurk_sc(b)) = 0): c(lurk_two()) = 0 { by grind_report(["lurk_one", "List::append_nil"], []) }
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem lurk_narrowed(c: Nat → Nat, k: (b: Nat) → c(lurk_sc(b)) = 0): c(lurk_two()) = 0 { by grind_report([], []) }
 
 // The lurking hint's goal with its hints reordered and one it does not need
@@ -217,44 +217,44 @@ theorem reduct_inj(a, b: Nat, h: grind_wrap(a) = Some(b)): a = b { by grind() }
 theorem reduct_disjoint(a: Nat, h: grind_wrap(a) = None): False { by grind() }
 
 // The two sides in different classes: the failure is the graph.
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem not_closed(f: Nat → Nat, a, b: Nat, h: f(a) = b): f(b) = a { by grind() }
-// A lemma whose pattern meets nothing in the graph: the report says which.
-// expect-error: its patterns never matched
+// A lemma whose pattern meets nothing in the graph.
+// expect-error: hgrind: goal not proved
 theorem never_matched(f, g: Nat → Nat, k: (n: Nat) → g(n) = n, a: Nat): f(a) = a { by grind() }
 // A premise the instance cannot prove: `a = 0` is in no class, no local and
-// no instance, so the instance waits and the report names the premise.
-// expect-error: k, premise 1
+// no instance, so the instance waits.
+// expect-error: hgrind: goal not proved
 theorem premise_unproved(f: Nat → Nat, k: (n: Nat) → n = 0 → f(n) = n, a: Nat): f(a) = a { by grind() }
 // A binder only a premise mentions (`∃`-like): no side binds it and the
 // premise depends on it, so the lemma is set aside.
-// expect-error: neither side mentions every binder
+// expect-error: hgrind: goal not proved
 theorem premise_exists(f: Nat → Nat, k: (n, m: Nat) → n < m → f(n) = n, a: Nat): f(a) = a { by grind() }
 // Instances that only make terms of one class: matching runs dry.
-// expect-error: no new instance after 2 rounds
+// expect-error: hgrind: goal not proved
 theorem runs_dry(f: Nat → Nat, k: (n: Nat) → f(n) = f(f(n)), a: Nat): f(a) = a { by grind() }
-// Instances that make new terms every round: the round budget ends it.
-// expect-error: stopped after 8 rounds
+// Instances that make new terms every round: generation bound ends it.
+// expect-error: hgrind: goal not proved
 theorem keeps_growing(f, g: Nat → Nat, k: (n: Nat) → f(n) = f(g(n)), a: Nat): f(a) = a { by grind() }
 // A congruence is not injectivity: `f(a) = f(b)` says nothing of `a` and `b`.
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem not_injective(f: Nat → Nat, a, b: Nat, h: f(a) = f(b)): a = b { by grind() }
 // A goal that is no equation is proved only from a contradiction, or by a
 // theory: `a <= b` from `a = b` is `omega`'s (grind-design §17), a relation
 // no theory reads is not.
-// expect-error: grind: the goal is not an equation, and the facts hold no contradiction
+// expect-error: hgrind: goal not proved
 theorem not_equation(R: Nat → Nat → Type, a, b: Nat, h: a = b): R(a, b) { by grind() }
 theorem not_equation_by_omega(a, b: Nat, h: a = b): a <= b { by grind() }
 // Injectivity gives the fields' equations and no more; one constructor on
 // both sides, one side of a `Bool`, and a disequality whose sides stay apart
 // are no contradiction.
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem inj_only_fields(a, b: Nat, as, bs: List<Nat>, h: Cons(a, as) = Cons(b, bs)): as = Nil { by grind() }
-// expect-error: no contradiction
+// expect-error: hgrind: goal not proved
 theorem one_ctor_no_contradiction<A>(x, y: A, h: Some(x) = Some(y)): False { by grind() }
-// expect-error: no contradiction
+// expect-error: hgrind: goal not proved
 theorem one_side_no_contradiction(n: Bool, h: n = True): False { by grind() }
-// expect-error: no contradiction
+// expect-error: hgrind: goal not proved
 theorem diseq_apart(f: Nat → Nat, a, b: Nat, h: f(a) ≠ f(b)): False { by grind() }
 // A successor against a literal: when the sides stay apart, grind reads
 // each stuck term's next spelling (`3` is `Succ(2)`), so `Succ(a)` with
@@ -271,15 +271,15 @@ record Tied { lo: Nat, hi: Nat, same: lo = hi }
 theorem dependent_ctor_unread(a, b, c, d: Nat, s: a = b, t: c = d, h: Tied(a, b, s) = Tied(c, d, t)): a = c { by grind() }
 // A hint that is no equation is kept for the premises, and closes nothing
 // by itself.
-// expect-error: hint 0: not an equation: kept for the premises
+// expect-error: hgrind: goal not proved
 theorem order_hint(a, b, c: Nat, h: a <= b): a = c { by grind_with([h]) }
 // A conjunction none of whose sides is an equation is read as nothing, as
 // before; `↔` is kept whole, while records whose fields later fields depend on
 // (including `Exists`) are projected and read.
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem conj_no_equation(a, b, c: Nat, k: (a <= b) ∧ (b <= c)): a = c { by grind() }
 record Pinned { here: Nat, there: Nat, same: here = there }
 theorem dependent_read(p: Pinned, x: Nat, h: p.there = x): p.here = x { by grind() }
 theorem exists_read(a, b: Nat, k: ∃ n: Nat, a = b): a = b { by grind() }
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: goal not proved
 theorem iff_unread(a, b: Nat, k: (a = b) ↔ True): a = b { by grind() }

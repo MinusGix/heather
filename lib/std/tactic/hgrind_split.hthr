@@ -1306,28 +1306,47 @@ fn reduce_ctor_match_node(r: HGRefs, s: SnapInfo, idx, m_cid: Nat, sc_sn: Nat) �
     })
 }
 
+// 1-step spelling/unfolding that strictly respects `interface fn` barriers:
+// try `next_spelling` first so constructor/codata/recursive definitions step
+// straight to their reduced head (`OTau(spin)`, `negOfNat(k)`, `Valuation::set`).
+// Only when `next_spelling` stops at a stuck `HMatch` (e.g. having over-reduced
+// `le_dec` inside `match (a + 1).le_dec(cap)` into a nested `Nat` match) do we
+// prefer 1-step `unfold(h)` if it exposes a clean `HMatch` without reducing its
+// decidable scrutinee.
 fn hg_step_unfold_or_spell(h: Handle) → Tac<Option<Handle>> {
-    let try_spell: Tac<Option<Handle>> = next_spelling(Hd(h)).bind(λ sc => match sc {
-        Accepted(sh) => match sh.id.same(h.id) { False => pure(Some(sh)), True => pure(None) },
-        Refused(_) => pure(None),
-    });
-    unfold(h).bind(λ uc => match uc {
-        Accepted(uh) => match uh.id.same(h.id) {
-            True => try_spell,
-            False => view(uh).bind(λ uv => match uv {
-                HOther => try_spell,
-                HMatch(_) => try_spell.bind(λ osh => match osh {
-                    None => pure(Some(uh)),
-                    Some(sh) => view(sh).bind(λ sv => match sv {
-                        HCtor(_, _, _, _) => pure(Some(sh)),
-                        HLit(_) => pure(Some(sh)),
-                        _ => pure(Some(uh)),
+    view(h).bind(λ v => match v {
+        HGlobal(_, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+            Refused(_) => pure(None),
+            Accepted(sh) => match sh.id.same(h.id) {
+                True => pure(None),
+                False => view(sh).bind(λ sv => match sv {
+                    HMatch(_) => unfold(h).bind(λ uc => match uc {
+                        Accepted(uh) => match uh.id.same(h.id) {
+                            True => pure(Some(sh)),
+                            False => view(uh).bind(λ uv => match uv {
+                                HMatch(_) => pure(Some(uh)),
+                                _ => pure(Some(sh)),
+                            }),
+                        },
+                        Refused(_) => pure(Some(sh)),
                     }),
+                    _ => pure(Some(sh)),
                 }),
-                _ => pure(Some(uh)),
+            },
+        }),
+        _ => unfold(h).bind(λ uc => match uc {
+            Accepted(uh) => match uh.id.same(h.id) {
+                False => pure(Some(uh)),
+                True => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(sh) => match sh.id.same(h.id) { False => pure(Some(sh)), True => pure(None) },
+                    Refused(_) => pure(None),
+                }),
+            },
+            Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                Accepted(sh) => match sh.id.same(h.id) { False => pure(Some(sh)), True => pure(None) },
+                Refused(_) => pure(None),
             }),
-        },
-        Refused(_) => try_spell,
+        }),
     })
 }
 
@@ -1716,13 +1735,23 @@ fn hg_local_app_in_snap(nodes: List<SNode>, lid: Nat) → Bool {
     }
 }
 
+fn collect_pat_all_gids(ns: List<PatNode>, acc: List<Nat>) → List<Nat> {
+    match ns {
+        Nil => acc,
+        Cons(pn, rest) => match pn {
+            PNGlobal(gid, _, _) => match hg_nat_in(acc, gid) {
+                True => collect_pat_all_gids(rest, acc),
+                False => collect_pat_all_gids(rest, Cons(gid, acc)),
+            },
+            _ => collect_pat_all_gids(rest, acc),
+        },
+    }
+}
+
 fn collect_em_root_gids(rules: List<EMRule>, acc: List<Nat>) → List<Nat> {
     match rules {
         Nil => acc,
-        Cons(emr, rest) => match pat_node_at(emr.pat, emr.pat.root) {
-            PNGlobal(gid, _, _) => collect_em_root_gids(rest, Cons(gid, acc)),
-            _ => collect_em_root_gids(rest, acc),
-        },
+        Cons(emr, rest) => collect_em_root_gids(rest, collect_pat_all_gids(emr.pat.nodes, acc)),
     }
 }
 
@@ -1730,6 +1759,59 @@ fn collect_active_rule_trigs(trigs: List<Pair<String, Option<GlobalRef>>>, rules
     let _ = trigs;
     let _ = rules;
     collect_em_root_gids(em_rules, acc)
+}
+
+fn hg_is_prop_rel_head(r: HGRefs, k: CutRefs, h: SHead) → Bool {
+    h.is(k.nat_le) || h.is(k.nat_lt) || h.is(k.int_le) || h.is(k.int_lt) || h.is(r.not_fn)
+}
+
+// Collapse a chain of pure transparent `next_spelling` wrappers (e.g.
+// `eval_over` → `Region::eval` → `eval_nodes_over` → `Node::step` → `Valuation::set`)
+// in a single saturation round, stopping immediately at any rule trigger,
+// existing snapshot symbol, arithmetic/opaque head, constructor, local, or `match`.
+fn hg_spell_to_stop(
+    fuel: Nat,
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    rule_trigs: List<Nat>,
+    h: Handle,
+) → Tac<Handle> {
+    match fuel {
+        Zero => pure(h),
+        Succ(f) => view(h).bind(λ v => match v {
+            HGlobal(gf, nm, args) => {
+                let sh = SGlobal(gf, nm);
+                let stop = hg_nat_in(rule_trigs, gf.id)
+                    || hg_gid_in_snap(s.nodes, gf.id)
+                    || hg_unfold_opaque_full(nm)
+                    || is_int_head(k, sh)
+                    || is_nat_head(k, sh)
+                    || is_bv_op_head(k, sh)
+                    || is_bool_cmp_head(r, k, sh)
+                    || hg_is_prop_rel_head(r, k, sh)
+                    || sh.is(r.bn.nat_le_dec)
+                    || match args { Nil => True, Cons(_, _) => False };
+                match stop {
+                    True => pure(h),
+                    False => hg_step_unfold_or_spell(h).bind(λ onext => match onext {
+                        None => pure(h),
+                        Some(nh) => view(nh).bind(λ nv => match nv {
+                            HMatch(_) => pure(h),
+                            HOther => pure(h),
+                            HGlobal(_, _, _) => hg_spell_to_stop(f, r, k, s, rule_trigs, nh),
+                            HCtor(_, _, _, _) => pure(nh),
+                            HLit(_) => pure(nh),
+                            HLocal(_, _) => pure(nh),
+                            HField(_, _, _) => pure(nh),
+                            _ => pure(h),
+                        }),
+                    }),
+                }
+            },
+            _ => pure(h),
+        }),
+    }
 }
 
 fn unfold_match_wrappers_step(
@@ -1847,10 +1929,14 @@ fn unfold_match_wrappers_step(
                                 None => False,
                             };
                             let is_rule_trig = hg_nat_in(rule_trigs, gf.id);
-                            let plain_tgt_wrapper = is_tgt_side && (!hg_list_any(sn.args, λ a => match s.head_of(a) { SGlobal(_, _) => True, _ => False }));
-                            let skip = (is_rule_trig && (!plain_tgt_wrapper)) || hg_unfold_opaque_full(name) || is_int_head(k, sn.head)
+                            let has_ctor_arg_0 = hg_list_any(sn.args, λ a => match s.head_of(a) { SCtor(_, _, _) => True, SLit(_) => True, _ => False });
+                            let is_int_neg_ctor = sn.head.is(k.int_neg)
+                                && hg_list_any(sn.args, λ a => match s.head_of(a) { SCtor(_, _, _) => True, _ => False });
+                            let allow_trig_tgt = is_rule_trig && is_tgt_side && has_ctor_arg_0;
+                            let skip = (is_rule_trig && (!allow_trig_tgt) && (!is_int_neg_ctor)) || hg_unfold_opaque_full(name)
+                                || (is_int_head(k, sn.head) && (!is_int_neg_ctor))
                                 || is_nat_head(k, sn.head) || is_bv_op_head(k, sn.head)
-                                || is_bool_cmp_head(r, k, sn.head) || sn.head.is(r.bn.nat_le_dec);
+                                || is_bool_cmp_head(r, k, sn.head) || hg_is_prop_rel_head(r, k, sn.head) || sn.head.is(r.bn.nat_le_dec);
                             match skip {
                                 True => rec(seen_unf, budget, acc),
                                 False => match sn.args {
@@ -1866,12 +1952,15 @@ fn unfold_match_wrappers_step(
                                         },
                                     }),
                                     Cons(_, _) => {
-                                        let has_ctor_arg = hg_list_any(sn.args, λ a => match s.head_of(a) { SCtor(_, _, _) => True, _ => False });
+                                        let has_ctor_arg = has_ctor_arg_0;
                                         let step_t: Tac<Option<Handle>> = hg_step_unfold_or_spell(sn.handle);
                                         step_t.bind(λ ouh => match ouh {
                                             None => skip_mark(trivial),
                                             Some(uh) => view(uh).bind(λ uv => match uv {
-                                                HMatch(_) => accept_h(uh),
+                                                HMatch(_) => match is_rule_trig {
+                                                    True => skip_mark(trivial),
+                                                    False => accept_h(uh),
+                                                },
                                                 HLit(_) => accept_h(uh),
                                                 HField(_, _, _) => accept_h(uh),
                                                 HCtor(_, _, _, _) => accept_h(uh),
@@ -1880,40 +1969,62 @@ fn unfold_match_wrappers_step(
                                                     False => skip_mark(trivial),
                                                 },
                                                 HGlobal(ugf, unm, uargs) => match ugf.id.same(gf.id) {
-                                                    True => hg_step_unfold_or_spell(uh).bind(λ ouh2 => match ouh2 {
-                                                        None => skip_mark(trivial),
-                                                        Some(uh2) => view(uh2).bind(λ uv2 => match uv2 {
-                                                            HMatch(_) => accept_h(uh2),
-                                                            HLit(_) => accept_h(uh2),
-                                                            HField(_, _, _) => accept_h(uh2),
-                                                            HCtor(_, _, _, _) => accept_h(uh2),
-                                                            _ => skip_mark(trivial),
+                                                    True => match is_rule_trig {
+                                                        True => skip_mark(trivial),
+                                                        False => hg_step_unfold_or_spell(uh).bind(λ ouh2 => match ouh2 {
+                                                            None => skip_mark(trivial),
+                                                            Some(uh2) => view(uh2).bind(λ uv2 => match uv2 {
+                                                                HMatch(_) => accept_h(uh2),
+                                                                HLit(_) => accept_h(uh2),
+                                                                HField(_, _, _) => accept_h(uh2),
+                                                                HCtor(_, _, _, _) => accept_h(uh2),
+                                                                HLocal(_, _) => accept_h(uh2),
+                                                                HGlobal(ugf2, _, _) => match ugf2.id.same(gf.id) {
+                                                                    True => skip_mark(trivial),
+                                                                    False => accept_h(uh2),
+                                                                },
+                                                                HOther => match has_ctor_arg { True => accept_h(uh2), False => skip_mark(trivial) },
+                                                                _ => skip_mark(trivial),
+                                                            }),
                                                         }),
-                                                    }),
-                                                    False => {
-                                                        let s_unm = hg_short_suffix(unm);
-                                                        let is_op_unm = hg_unfold_opaque_full(unm);
-                                                        let bridges_existing = (!is_op_unm) && hg_gid_in_snap(s.nodes, ugf.id);
-                                                        let defer_or_skip: True → Tac<Pair<List<EMInst>, List<Nat>>> = λ _ => match is_op_unm {
-                                                            True => skip_mark(trivial),
-                                                            False => rec(seen_unf, budget, acc),
-                                                        };
-                                                        match has_ctor_arg || is_tgt_side || hg_unfold_value_op_name(s_unm) || bridges_existing {
+                                                    },
+                                                    False => match is_rule_trig {
+                                                        True => match hg_nat_in(rule_trigs, ugf.id) {
                                                             True => accept_h(uh),
-                                                            False => match uargs {
-                                                                Cons(a0, Nil) => reduce_record_field(s_unm, a0).bind(λ ofh => match ofh {
-                                                                    Some(fh) => accept_h(fh),
-                                                                    None => fields(Hd(a0)).bind(λ fc => match fc {
-                                                                        Accepted(proj) => match find_field_proj_idx(proj.fields, s_unm, 0) {
-                                                                            Some(_) => accept_h(uh),
-                                                                            None => defer_or_skip(trivial),
-                                                                        },
-                                                                        Refused(_) => defer_or_skip(trivial),
-                                                                    }),
+                                                            False => hg_step_unfold_or_spell(uh).bind(λ ouh2 => match ouh2 {
+                                                                None => accept_h(uh),
+                                                                Some(uh2) => view(uh2).bind(λ uv2 => match uv2 {
+                                                                    HMatch(_) => skip_mark(trivial),
+                                                                    HOther => skip_mark(trivial),
+                                                                    _ => hg_spell_to_stop(6, r, k, s, rule_trigs, uh2).bind(accept_h),
                                                                 }),
-                                                                _ => defer_or_skip(trivial),
-                                                            },
-                                                        }
+                                                            }),
+                                                        },
+                                                        False => {
+                                                            let s_unm = hg_short_suffix(unm);
+                                                            let is_op_unm = hg_unfold_opaque_full(unm);
+                                                            let bridges_existing = ((!is_op_unm) && hg_gid_in_snap(s.nodes, ugf.id)) || hg_nat_in(rule_trigs, ugf.id);
+                                                            let defer_or_skip: True → Tac<Pair<List<EMInst>, List<Nat>>> = λ _ => match is_op_unm {
+                                                                True => skip_mark(trivial),
+                                                                False => rec(seen_unf, budget, acc),
+                                                            };
+                                                            match has_ctor_arg || is_tgt_side || hg_unfold_value_op_name(s_unm) || bridges_existing || is_int_neg_ctor {
+                                                                True => hg_spell_to_stop(6, r, k, s, rule_trigs, uh).bind(accept_h),
+                                                                False => match uargs {
+                                                                    Cons(a0, Nil) => reduce_record_field(s_unm, a0).bind(λ ofh => match ofh {
+                                                                        Some(fh) => accept_h(fh),
+                                                                        None => fields(Hd(a0)).bind(λ fc => match fc {
+                                                                            Accepted(proj) => match find_field_proj_idx(proj.fields, s_unm, 0) {
+                                                                                Some(_) => accept_h(uh),
+                                                                                None => defer_or_skip(trivial),
+                                                                            },
+                                                                            Refused(_) => defer_or_skip(trivial),
+                                                                        }),
+                                                                    }),
+                                                                    _ => defer_or_skip(trivial),
+                                                                },
+                                                            }
+                                                        },
                                                     },
                                                 },
                                                 _ => skip_mark(trivial),
@@ -1924,6 +2035,17 @@ fn unfold_match_wrappers_step(
                             }
                         },
                     },
+                    SOpaque => whnf(sn.handle).bind(λ wc => match wc {
+                        Refused(_) => skip_mark(trivial),
+                        Accepted(wh) => match wh.id.same(sn.handle.id) {
+                            True => skip_mark(trivial),
+                            False => view(wh).bind(λ wv => match wv {
+                                HOther => skip_mark(trivial),
+                                HMatch(_) => skip_mark(trivial),
+                                _ => accept_h(wh),
+                            }),
+                        },
+                    }),
                     _ => rec(seen_unf, budget, acc),
                 }
             },
@@ -2496,6 +2618,7 @@ record HGConfig {
     lenses: List<LensRule>,
     max_gen: Nat,
     inst_budget: Nat,
+    premise_tac: Option<Tac<Expr>>,
 }
 
 record LoopMem {
@@ -2513,6 +2636,8 @@ record LoopMem {
     op_heads: List<Pair<String, Handle>>,
     seen_op_hids: List<Nat>,
     omega_pfs: List<Expr>,
+    tried_ring: List<Pair<Nat, Nat>>,
+    ring_asked: Nat,
 }
 
 inductive LoopOut {
@@ -2527,6 +2652,214 @@ inductive LoopOut {
         ctx: CutCtx,
         rcache: RuleCache,
     ),
+}
+
+fn hg_merge_defeq_succ_add1_find(s: SnapInfo, g: CCGraph, x_cc: Nat, nodes: List<SNode>, idx: Nat) → Option<Nat> {
+    match nodes {
+        Nil => None,
+        Cons(sn, rest) => match sn.head {
+            SGlobal(_, nm) => match str_eq(nm, "Succ") {
+                True => match sn.args {
+                    Cons(a, Nil) => match g.cc_of_snap(a).same(x_cc) {
+                        True => Some(idx),
+                        False => hg_merge_defeq_succ_add1_find(s, g, x_cc, rest, idx + 1),
+                    },
+                    _ => hg_merge_defeq_succ_add1_find(s, g, x_cc, rest, idx + 1),
+                },
+                False => hg_merge_defeq_succ_add1_find(s, g, x_cc, rest, idx + 1),
+            },
+            _ => hg_merge_defeq_succ_add1_find(s, g, x_cc, rest, idx + 1),
+        },
+    }
+}
+
+fn hg_merge_defeq_succ_add1_go(
+    r: HGRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    nodes: List<SNode>,
+    idx: Nat,
+    acc: List<HGEq>,
+) → Tac<List<HGEq>> {
+    match nodes {
+        Nil => pure(acc),
+        Cons(sn, rest) => match sn.head {
+            SGlobal(_, nm) => match str_eq(hg_short_suffix(nm), "add") {
+                True => match two_args(sn.args) {
+                    Some(Pair(a, b)) => match s.head_of(b) {
+                        SLit(one_n) => match one_n.same(1) {
+                            False => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+                            True => match hg_merge_defeq_succ_add1_find(s, g, g.cc_of_snap(a), s.nodes, 0) {
+                                Some(succ_idx) => hg_defeq_clean(Hd(sn.handle), Hd(s.handle_of(succ_idx))).bind(λ ok => match ok {
+                                    True => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1,
+                                        Cons(HGEq(g.cc_of_snap(idx), g.cc_of_snap(succ_idx), mk_hg_refl(r, Hd(sn.handle))), acc)),
+                                    False => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+                                }),
+                                None => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+                            },
+                        },
+                        _ => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+                    },
+                    None => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+                },
+                False => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+            },
+            _ => hg_merge_defeq_succ_add1_go(r, s, g, rest, idx + 1, acc),
+        },
+    }
+}
+
+fn hg_merge_defeq_succ_add1(r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<CCGraph> {
+    hg_merge_defeq_succ_add1_go(r, s, g, s.nodes, 0, []).bind(λ eqs => match eqs {
+        Nil => pure(g),
+        Cons(_, _) => pure(CCGraph(g.nodes, g.snap_to_cc, eqs ++ g.eqs, g.neqs, g.heads, g.apps, g.ctor_tys)),
+    })
+}
+
+fn hg_find_ofnat_handle(s: SnapInfo, nodes: List<SNode>, idx: Nat, k_sn: Nat) → Option<Handle> {
+    match nodes {
+        Nil => None,
+        Cons(sn, rest) => match sn.head {
+            SCtor(_, tag, cname) => match tag.same(0) && str_eq(cname, "OfNat") {
+                True => match sn.args {
+                    Cons(a, Nil) => match a.same(k_sn) {
+                        True => Some(sn.handle),
+                        False => hg_find_ofnat_handle(s, rest, idx + 1, k_sn),
+                    },
+                    _ => hg_find_ofnat_handle(s, rest, idx + 1, k_sn),
+                },
+                False => hg_find_ofnat_handle(s, rest, idx + 1, k_sn),
+            },
+            _ => hg_find_ofnat_handle(s, rest, idx + 1, k_sn),
+        },
+    }
+}
+
+fn hg_bridge_ofnat_isucc_go(
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    isucc_g: GlobalRef,
+    nodes: List<SNode>,
+    idx: Nat,
+    seen_unf: List<Nat>,
+    acc: Pair<List<EMInst>, List<Nat>>,
+) → Tac<Pair<List<EMInst>, List<Nat>>> {
+    match nodes {
+        Nil => pure(acc),
+        Cons(sn, rest) => match sn.head {
+            SCtor(_, tag, cname) => match tag.same(0) && str_eq(cname, "OfNat") {
+                True => match sn.args {
+                    Cons(a, Nil) => {
+                        let cid = g.cc_of_snap(idx);
+                        match hg_nat_in(seen_unf, cid) {
+                            True => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, seen_unf, acc),
+                            False => {
+                                let inner_opt: Option<Nat> = match s.head_of(a) {
+                                    SGlobal(_, anm) => match str_eq(anm, "Succ") {
+                                        True => match s.args_of(a) { Cons(k_sn, Nil) => Some(k_sn), _ => None },
+                                        False => match str_eq(hg_short_suffix(anm), "add") {
+                                            True => match two_args(s.args_of(a)) {
+                                                Some(Pair(k_sn, one_sn)) => match s.head_of(one_sn) { SLit(one_n) => match one_n.same(1) { True => Some(k_sn), False => None }, _ => None },
+                                                None => None,
+                                            },
+                                            False => None,
+                                        },
+                                    },
+                                    _ => None,
+                                };
+                                match inner_opt {
+                                    None => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, seen_unf, acc),
+                                    Some(k_sn) => {
+                                        let get_ofnat_e: Tac<Option<Expr>> = match hg_find_ofnat_handle(s, s.nodes, 0, k_sn) {
+                                            Some(oh) => pure(Some(Hd(oh))),
+                                            None => infer(Hd(sn.handle)).bind(λ ic => match ic {
+                                                Refused(_) => pure(None),
+                                                Accepted(ity) => ctors(ity).bind(λ cc => match cc {
+                                                    Accepted(Cons(ci0, _)) => match ci0.ctor {
+                                                        Some(ch) => pure(Some(App(Hd(ch), Hd(s.handle_of(k_sn))))),
+                                                        None => pure(None),
+                                                    },
+                                                    _ => pure(None),
+                                                }),
+                                            }),
+                                        };
+                                        get_ofnat_e.bind(λ o_e => match o_e {
+                                            None => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, Cons(cid, seen_unf), Pair(acc.fst, Cons(cid, acc.snd))),
+                                            Some(ofnat_k_e) => {
+                                                let rhs_e = App(Global(isucc_g), ofnat_k_e);
+                                                hg_defeq_clean(Hd(sn.handle), rhs_e).bind(λ ok => match ok {
+                                                    False => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, Cons(cid, seen_unf), Pair(acc.fst, Cons(cid, acc.snd))),
+                                                    True => hg_as_type(r, Equation(Hd(sn.handle), rhs_e)).bind(λ oe => match oe {
+                                                        None => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, Cons(cid, seen_unf), Pair(acc.fst, Cons(cid, acc.snd))),
+                                                        Some(eq_ty) => {
+                                                            let pf = App(App(App(App(href(r.ba.hg_defeq_eq), Blank), Hd(sn.handle)), rhs_e), mk_hg_refl(r, Hd(sn.handle)));
+                                                            hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, Cons(cid, seen_unf), Pair(Cons(EMInst(pf, eq_ty, 0, Some(cid)), acc.fst), Cons(cid, acc.snd)))
+                                                        },
+                                                    }),
+                                                })
+                                            },
+                                        })
+                                    },
+                                }
+                            },
+                        }
+                    },
+                    _ => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, seen_unf, acc),
+                },
+                False => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, seen_unf, acc),
+            },
+            _ => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, rest, idx + 1, seen_unf, acc),
+        },
+    }
+}
+
+fn hg_pat_mentions_gid(ns: List<PatNode>, gid: Nat) → Bool {
+    match ns {
+        Nil => False,
+        Cons(n, rest) => match n {
+            PNGlobal(g, _, _) => match g.same(gid) { True => True, False => hg_pat_mentions_gid(rest, gid) },
+            _ => hg_pat_mentions_gid(rest, gid),
+        },
+    }
+}
+
+fn hg_rules_mention_gid(rs: List<EMRule>, gid: Nat) → Bool {
+    match rs {
+        Nil => False,
+        Cons(r, rest) => match hg_pat_mentions_gid(r.pat.nodes, gid) {
+            True => True,
+            False => hg_rules_mention_gid(rest, gid),
+        },
+    }
+}
+
+fn hg_try_bridge_ofnat_isucc(
+    r: HGRefs,
+    k: CutRefs,
+    s: SnapInfo,
+    g: CCGraph,
+    em_rules: List<EMRule>,
+    seen_unf: List<Nat>,
+) → Tac<Pair<List<EMInst>, List<Nat>>> {
+    lookup("Int::isucc").bind(λ lc => match lc {
+        Refused(_) => pure(Pair([], seen_unf)),
+        Accepted(isucc_g) => match hg_rules_mention_gid(em_rules, isucc_g.id) {
+            False => pure(Pair([], seen_unf)),
+            True => hg_bridge_ofnat_isucc_go(r, k, s, g, isucc_g, s.nodes, 0, seen_unf, Pair([], seen_unf)),
+        },
+    })
+}
+
+fn hg_collect_ef_foralls(s: SnapInfo, efs: List<Pair<Expr, Nat>>, acc: List<Expr>) → List<Expr> {
+    match efs {
+        Nil => hg_rev(acc),
+        Cons(ef, rest) => match s.head_of(ef.snd) {
+            SPi => hg_collect_ef_foralls(s, rest, Cons(ef.fst, acc)),
+            _ => hg_collect_ef_foralls(s, rest, acc),
+        },
+    }
 }
 
 fn hg_collect_em_efs(
@@ -2736,7 +3069,7 @@ fn hgrind_loop_round(
                             ingest_batch_and_continue(r, kit, ctx, rcache, s, g, goal_h, is_false_goal, target_cc, st_cutsat, mem.op_heads, mem.seen_op_hids, dr.fst.fst,
                                 λ r2 ctx2 s2 g2 st2 an2 dups oh2 soh2 opfs2 new_efs => {
                                     let ac2 = an2.len().leb(arith_nodes.len());
-                                    let mem2 = LoopMem(mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, mem.seen_unf, mem.blockers, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs);
+                                    let mem2 = LoopMem(mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, mem.seen_unf, mem.blockers, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                     rec_loop(r2, ctx2, rcache, s2, new_efs ++ efs, g2, st2, an2, bundle, mem2)
                                 }),
                         Nil => {
@@ -2755,19 +3088,22 @@ fn hgrind_loop_round(
                                     ingest_batch_and_continue(r, kit, ctx, rcache, s, g, goal_h, is_false_goal, target_cc, st_cutsat, mem.op_heads, mem.seen_op_hids, duf.fst,
                                         λ r2 ctx2 s2 g2 st2 an2 dups oh2 soh2 opfs2 new_efs => build_rule_bundle_cached(r2, ctx2.k, s2, cfg.extra_lemmas, cfg.frames, cfg.rules, cfg.lenses, rcache).bind(λ br => {
                                             let ac2 = an2.len().leb(arith_nodes.len());
-                                            let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, dups ++ duf.snd, mem.blockers, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs);
+                                            let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, dups ++ duf.snd, mem.blockers, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                             rec_loop(r2, ctx2, br.snd, s2, new_efs ++ efs, g2, st2, an2, br.fst, mem2)
                                         })),
                                 Nil => {
                             // Phase 2: Generation-bounded Modulo-CC E-matching!
                             let run_ematch: Tac<InstOut> = match mem.inst_budget {
-                                Zero => pure(InstOut([], [], [])),
+                                Zero => pure(InstOut([], [], [], [])),
                                 Succ(_) => match bundle.em_rules {
-                                    Nil => pure(InstOut([], [], [])),
+                                    Nil => pure(InstOut([], [], [], [])),
                                     Cons(_, _) => resolve_rules_opaque(mem.op_heads, bundle.em_rules).bind(λ rules_r =>
                                         hg_shared(build_enodes_go(s.nodes, g, reps, 0, []), λ enodes =>
                                         hg_shared(ematch_all_rules(enodes, reps, mem.max_gen, rules_r, mem.seen_keys, mem.inst_budget, []), λ hits =>
-                                            instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, bundle.lens_back, hits, InstOut([], [], []))))),
+                                            instantiate_hits_go(r, ctx, s, fuel, efs, g, reps, st_plus, bundle.lens_back, cfg.premise_tac, hits, InstOut([], [], [], [])).bind(λ iout0 => match iout0.insts {
+                                                Cons(_, _) => pure(iout0),
+                                                Nil => hg_try_near_match_rules(r, s, g, rules_r, enodes, mem.seen_keys, iout0),
+                                            })))),
                                 },
                             };
                             run_ematch.bind(λ iout => match iout.insts {
@@ -2776,7 +3112,7 @@ fn hgrind_loop_round(
                                     ingest_batch_and_continue(r, kit, ctx, rcache, s, g, goal_h, is_false_goal, target_cc, st_cutsat, mem.op_heads, mem.seen_op_hids, iout.insts,
                                         λ r2 ctx2 s2 g2 st2 an2 dups oh2 soh2 opfs2 new_efs => {
                                             let ac2 = an2.len().leb(arith_nodes.len());
-                                            let mem2 = LoopMem(iout.new_keys ++ mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, duf.snd, iout.blockers ++ mem.blockers, rem_b, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs);
+                                            let mem2 = LoopMem(iout.new_keys ++ mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, duf.snd, iout.blockers ++ mem.blockers, rem_b, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                             rec_loop(r2, ctx2, rcache, s2, new_efs ++ efs, g2, st2, an2, bundle, mem2)
                                         })
                                 },
@@ -2792,7 +3128,7 @@ fn hgrind_loop_round(
                                             ingest_batch_and_continue(r, kit, ctx, rcache, s, g, goal_h, is_false_goal, target_cc, st_cutsat, mem.op_heads, mem.seen_op_hids, sq_insts,
                                                 λ r2 ctx2 s2 g2 st2 an2 dups oh2 soh2 opfs2 new_efs => {
                                                     let ac2 = an2.len().leb(arith_nodes.len());
-                                                    let mem2 = LoopMem(mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, duf.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs);
+                                                    let mem2 = LoopMem(mem.seen_keys, dups ++ dr.fst.snd, dups ++ dr.snd, duf.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                                     rec_loop(r2, ctx2, rcache, s2, new_efs ++ efs, g2, st2, an2, bundle, mem2)
                                                 }),
                                         Nil => {
@@ -2800,14 +3136,17 @@ fn hgrind_loop_round(
                                     unfold_match_wrappers_go(r, ctx.k, s, g, reps, target_reps, rule_trigs, False, s.nodes, 0, duf.snd, 8, Pair([], duf.snd)).bind(λ du0 => {
                                         let run_nth: Tac<Pair<List<EMInst>, List<Nat>>> = match du0.fst {
                                             Cons(_, _) => pure(du0),
-                                            Nil => reduce_nth_cons_go(r, ctx, s, g, reps, s.nodes, 0, du0.snd, 4, Pair([], du0.snd)),
+                                            Nil => reduce_nth_cons_go(r, ctx, s, g, reps, s.nodes, 0, du0.snd, 4, Pair([], du0.snd)).bind(λ du1 => match du1.fst {
+                                                Cons(_, _) => pure(du1),
+                                                Nil => hg_try_bridge_ofnat_isucc(r, ctx.k, s, g, bundle.em_rules, du1.snd),
+                                            }),
                                         };
                                         run_nth.bind(λ du => match du.fst {
                                             Cons(_, _) =>
                                                 ingest_batch_and_continue(r, kit, ctx, rcache, s, g, goal_h, is_false_goal, target_cc, st_cutsat, mem.op_heads, mem.seen_op_hids, du.fst,
                                                     λ r2 ctx2 s2 g2 st2 an2 dups oh2 soh2 opfs2 new_efs => build_rule_bundle_cached(r2, ctx2.k, s2, cfg.extra_lemmas, cfg.frames, cfg.rules, cfg.lenses, rcache).bind(λ br => {
                                                         let ac2 = an2.len().leb(arith_nodes.len());
-                                                        let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, dups ++ du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs);
+                                                        let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, dups ++ du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, ac2, [], [], oh2, soh2, opfs2 ++ mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                                         rec_loop(r2, ctx2, br.snd, s2, new_efs ++ efs, g2, st2, an2, br.fst, mem2)
                                                     })),
                                             Nil => {
@@ -2820,10 +3159,44 @@ fn hgrind_loop_round(
                                                 run_mbtc.bind(λ new_eqs => match new_eqs {
                                                     Cons(_, _) => {
                                                         let g2 = CCGraph(g.nodes, g.snap_to_cc, g.eqs ++ new_eqs, g.neqs, g.heads, g.apps, g.ctor_tys);
-                                                        let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, True, all_dec_ccs, [], mem.op_heads, mem.seen_op_hids, mem.omega_pfs);
+                                                        let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, True, all_dec_ccs, [], mem.op_heads, mem.seen_op_hids, mem.omega_pfs, mem.tried_ring, mem.ring_asked);
                                                         rec_loop(r, ctx, rcache, s, efs, g2, st_cutsat, arith_nodes, bundle, mem2)
                                                     },
-                                                    Nil => pure(LoopSat(s, g, reps, blockers2, st_plus, r, ctx, rcache)),
+                                                    Nil => {
+                                                        // Phase 4b: Ring theory exchange (`Req::RingEq`) on nonlinear `Nat`/`Int` pairs
+                                                        let run_ring: Tac<RingOut> = match ctx.has_arith && iface_ans.len().leb(10) {
+                                                            False => pure(RingOut([], mem.tried_ring, mem.ring_asked)),
+                                                            True => import_ring_eqs(r, ctx.k, s, fuel, g, reps, iface_ans, mem.tried_ring, mem.ring_asked, 8),
+                                                        };
+                                                        run_ring.bind(λ rout => match rout.eqs {
+                                                            Cons(_, _) => {
+                                                                let g2 = CCGraph(g.nodes, g.snap_to_cc, g.eqs ++ rout.eqs, g.neqs, g.heads, g.apps, g.ctor_tys);
+                                                                let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, True, all_dec_ccs, [], mem.op_heads, mem.seen_op_hids, mem.omega_pfs, rout.tried, rout.asked);
+                                                                rec_loop(r, ctx, rcache, s, efs, g2, st_cutsat, arith_nodes, bundle, mem2)
+                                                            },
+                                                            Nil => match iout.failed_prems {
+                                                                Cons(_, _) => snapshot(iout.failed_prems, 16, 256).bind(λ sc_fp => match sc_fp {
+                                                                    Refused(_) => pure(LoopSat(s, g, reps, blockers2, st_plus, r, ctx, rcache)),
+                                                                    Accepted(s_fp) => hg_shared(merge_snapshot_into(s, g, s_fp, 0), λ mr_fp =>
+                                                                        match nat_lt_bool(g.nodes.len(), mr_fp.g.nodes.len()) {
+                                                                            False => pure(LoopSat(s, g, reps, blockers2, st_plus, r, ctx, rcache)),
+                                                                            True => ensure_hg_for_snap(r, mr_fp.s).bind(λ r2 =>
+                                                                                ensure_cut_ctx(ctx, mr_fp.s).bind(λ ctx2 =>
+                                                                                build_rule_bundle_cached(r2, ctx2.k, mr_fp.s, cfg.extra_lemmas ++ hg_collect_ef_foralls(mr_fp.s, efs, []), cfg.frames, cfg.rules, cfg.lenses, rcache).bind(λ br => {
+                                                                                    let fuel2 = hg_reify_fuel(mr_fp.s);
+                                                                                    let ans2: List<ArithNode> = match ctx2.has_arith {
+                                                                                        True => collect_all_arith_nodes(ctx2.k, mr_fp.s, fuel2, mr_fp.g, st_cutsat),
+                                                                                        False => [],
+                                                                                    };
+                                                                                    let mem2 = LoopMem(mem.seen_keys, dr.fst.snd, dr.snd, du.snd, blockers2, mem.inst_budget, mem.max_gen, st_hyps_n, False, all_dec_ccs, [], mem.op_heads, mem.seen_op_hids, mem.omega_pfs, rout.tried, rout.asked);
+                                                                                    rec_loop(r2, ctx2, br.snd, mr_fp.s, efs, mr_fp.g, st_cutsat, ans2, br.fst, mem2)
+                                                                                }))),
+                                                                        }),
+                                                                }),
+                                                                Nil => pure(LoopSat(s, g, reps, blockers2, st_plus, r, ctx, rcache)),
+                                                            },
+                                                        })
+                                                    },
                                                 })
                                             },
                                         })
@@ -3081,7 +3454,14 @@ fn hgrind_loop(
                                         True => ctx_w0.with_omega_facts(er.snd ++ ctx_w0.omega_facts),
                                     };
                                     match (!mem.arith_checked) || nat_lt_bool(mem.last_hyps, st_plus.hyps.len()) {
-                                        True => try_close_arith_goal(r, ctx_w, s, fuel, st_plus).bind(λ ocs => pure(Pair(Pair(st_plus, ctx_w), ocs))),
+                                        True => try_close_arith_goal(r, ctx_w, s, fuel, st_plus).bind(λ ocs => match ocs {
+                                            Some(pf) => pure(Pair(Pair(st_plus, ctx_w), Some(pf))),
+                                            None => match target_sn {
+                                                Some(Pair(sn1, sn2)) => try_close_ring_goal(ctx_w.k, s, fuel, g, goal_h, sn1, sn2).bind(λ org =>
+                                                    pure(Pair(Pair(st_plus, ctx_w), org))),
+                                                None => pure(Pair(Pair(st_plus, ctx_w), None)),
+                                            },
+                                        }),
                                         False => pure(Pair(Pair(st_plus, ctx_w), None)),
                                     }
                                 }),
@@ -4181,6 +4561,72 @@ fn infer_branch_fields(r: HGRefs, fs: List<Handle>, acc: List<Pair<Expr, Handle>
 
 // Single-step local unpacker (extracted so `unpack_and_locals_go` has ONE
 // recursive call site on `Succ(f)`, eliminating `Nat::rec` blowup!).
+// Recursively project conjunction / record-of-facts fields (`fields(e)`) into `extra_facts`,
+// used for `let`-bound conjunctions (where `cases` refuses) and custom proof-carrying records
+// (`Hops`, `Pinned`, `Env::Same`) while deliberately leaving `↔` (`Iff`) whole.
+fn hg_is_iff_ty(r: HGRefs, ty: Handle) → Tac<Bool> {
+    view(ty).bind(λ v => match v {
+        HGlobal(gf, gname, _) => pure(str_eq(hg_short_suffix(gname), "Iff")
+            || (match r.lg.iff_ty { Some(it) => gf.id.same(it.id), None => False })),
+        _ => pure(False),
+    })
+}
+
+fn hg_is_fact_field_ty(r: HGRefs, ty: Handle) → Tac<Bool> {
+    view(ty).bind(λ v => match v {
+        HEq(_, _) => pure(True),
+        HPi(_) => pure(True),
+        HGlobal(gf, gname, _) => {
+            let sn = hg_short_suffix(gname);
+            let is_and = str_eq(sn, "And") || match r.lg.and_ty { Some(at) => gf.id.same(at.id), None => False };
+            let is_not = str_eq(sn, "Not") || match r.not_fn { Some(nf) => gf.id.same(nf.id), None => False };
+            let is_ord = str_eq(sn, "Le") || str_eq(sn, "Lt") || str_eq(sn, "UnsignedLe") || str_eq(sn, "UnsignedLt") || str_eq(sn, "IsTrue");
+            pure(is_and || is_not || is_ord)
+        },
+        _ => pure(False),
+    })
+}
+
+fn hg_project_record_fields_list(
+    r: HGRefs,
+    fuel: Nat,
+    fs: List<FieldProj>,
+    acc: List<Pair<Expr, Handle>>,
+) → Tac<List<Pair<Expr, Handle>>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f1) => match fs {
+            Nil => pure(acc),
+            Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
+                Refused(_) => hg_project_record_fields_list(r, f1, rest, acc),
+                Accepted(fty) => hg_is_iff_ty(r, fty).bind(λ is_iff => match is_iff {
+                    True => hg_project_record_fields_list(r, f1, rest, acc),
+                    False => hg_is_fact_field_ty(r, fty).bind(λ is_f => match is_f {
+                        False => hg_project_record_fields_list(r, f1, rest, acc),
+                        True => {
+                            let acc1 = Cons(Pair(Hd(fp.term), fty), acc);
+                            fields(Hd(fp.term)).bind(λ fc => match fc {
+                                Accepted(sub) => hg_project_record_fields_list(r, f1, sub.fields ++ rest, acc1),
+                                Refused(_) => hg_project_record_fields_list(r, f1, rest, acc1),
+                            })
+                        },
+                    }),
+                }),
+            }),
+        },
+    }
+}
+
+fn hg_project_record_facts(r: HGRefs, e: Expr, ty: Handle, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+    hg_is_iff_ty(r, ty).bind(λ is_iff => match is_iff {
+        True => pure(acc),
+        False => fields(e).bind(λ fc => match fc {
+            Refused(_) => pure(acc),
+            Accepted(proj) => hg_project_record_fields_list(r, 16, proj.fields, acc),
+        }),
+    })
+}
+
 fn unpack_and_locals_step(
     r: HGRefs,
     l: LocalInfo,
@@ -4194,8 +4640,11 @@ fn unpack_and_locals_step(
     match hg_nat_in(seen, l.ref.id) {
         True => rec_unp(r, rest, seen, goal_h, all_locals, extra_facts),
         False => {
+            let proj_fallback: Tac<Expr> =
+                hg_project_record_facts(r, Local(l.ref), l.ty, extra_facts).bind(λ ef2 =>
+                    rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, ef2));
             let do_cases: Tac<Expr> = cases(Local(l.ref), goal_h).bind(λ sc => match sc {
-                Refused(_) => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
+                Refused(_) => proj_fallback,
                 Accepted(sp) => match sp.branches {
                     Cons(b, Nil) => {
                         let new_locals = b.locals ++ all_locals;
@@ -4205,43 +4654,51 @@ fn unpack_and_locals_step(
                                 rec_unp(r2, b.locals ++ rest, Cons(l.ref.id, seen), b.goal, new_locals, ef2))
                         ).bind(λ pf => close(sp.id, [pf]).or_fail("hgrind: unpack close: ").bind(λ h => pure(Hd(h))))
                     },
-                    _ => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
+                    _ => proj_fallback,
                 },
             });
             view(l.ty).bind(λ v => match v {
                 HGlobal(g, gname, _) => {
-                    let is_and = match r.lg.and_ty { Some(at) => g.id.same(at.id), None => False };
-                    let is_ex = match r.lg.exists_ty { Some(et) => g.id.same(et.id), None => False };
-                    match is_and || is_ex {
+                    let snm = hg_short_suffix(gname);
+                    let is_and = str_eq(snm, "And") || match r.lg.and_ty { Some(at) => g.id.same(at.id), None => False };
+                    let is_ex = str_eq(snm, "Exists") || match r.lg.exists_ty { Some(et) => g.id.same(et.id), None => False };
+                    match is_ex {
                         True => do_cases,
-                        False => match is_known_non_pred_name(hg_short_suffix(gname)) {
-                            True => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
-                            False => hg_step_unfold_or_spell(l.ty).bind(λ owh0 => match owh0 {
-                                None => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
-                                Some(wh0) => hg_as_type(r, Hd(wh0)).bind(λ ac => match ac {
-                                    None => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
-                                    Some(wh) => match wh.id.same(l.ty.id) {
-                                        True => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
-                                        False => view(wh).bind(λ wv => match wv {
-                                            HGlobal(wg, wname, _) => hg_shared(hg_short_suffix(wname), λ wsn => {
-                                                let w_and = str_eq(wsn, "And") || match r.lg.and_ty { Some(at) => wg.id.same(at.id), None => False };
-                                                let w_ex = str_eq(wsn, "Exists") || match r.lg.exists_ty { Some(et) => wg.id.same(et.id), None => False };
-                                                match w_and || w_ex {
-                                                    True => do_cases,
-                                                    False => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
-                                                }
+                        False => match is_and {
+                            True => proj_fallback,
+                            False => match is_known_non_pred_name(snm) {
+                                True => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
+                                False => hg_step_unfold_or_spell(l.ty).bind(λ owh0 => match owh0 {
+                                    None => proj_fallback,
+                                    Some(wh0) => hg_as_type(r, Hd(wh0)).bind(λ ac => match ac {
+                                        None => proj_fallback,
+                                        Some(wh) => match wh.id.same(l.ty.id) {
+                                            True => proj_fallback,
+                                            False => view(wh).bind(λ wv => match wv {
+                                                HGlobal(wg, wname, _) => hg_shared(hg_short_suffix(wname), λ wsn => {
+                                                    let w_and = str_eq(wsn, "And") || match r.lg.and_ty { Some(at) => wg.id.same(at.id), None => False };
+                                                    let w_ex = str_eq(wsn, "Exists") || match r.lg.exists_ty { Some(et) => wg.id.same(et.id), None => False };
+                                                    match w_ex {
+                                                        True => do_cases,
+                                                        False => match w_and {
+                                                            True => proj_fallback,
+                                                            False => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
+                                                        },
+                                                    }
+                                                }),
+                                                HEq(_, _) => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
+                                                HPi(_) => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
+                                                HOther => rec_unp(r, rest, seen, goal_h, all_locals, extra_facts),
+                                                _ => proj_fallback,
                                             }),
-                                            HEq(_, _) => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
-                                            HPi(_) => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, Cons(Pair(Local(l.ref), wh), extra_facts)),
-                                            HOther => rec_unp(r, rest, seen, goal_h, all_locals, extra_facts),
-                                            _ => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
-                                        }),
-                                    },
+                                        },
+                                    }),
                                 }),
-                            }),
+                            },
                         },
                     }
                 },
+                HField(_, _, _) => proj_fallback,
                 HOther => rec_unp(r, rest, seen, goal_h, all_locals, extra_facts),
                 _ => rec_unp(r, rest, Cons(l.ref.id, seen), goal_h, all_locals, extra_facts),
             })
@@ -4330,6 +4787,7 @@ fn try_backward_rules(
     reps: List<Nat>,
     st_plus: ReifyState,
     bundle: RuleBundle,
+    premise_tac: Option<Tac<Expr>>,
     goal_h: Handle,
     lems: List<Expr>,
 ) → Tac<Option<Expr>> {
@@ -4337,13 +4795,13 @@ fn try_backward_rules(
         Nil => pure(None),
         Cons(le, rest) => goal().bind(λ cur_g => {
             let prem_tac: Tac<Expr> = goal().bind(λ sg =>
-                discharge_premise(r, ctx, s, s.nodes.len() + 1, efs, g, reps, st_plus, bundle.lens_back, sg.target, 2).bind(λ op => match op {
+                discharge_premise(r, ctx, s, s.nodes.len() + 1, efs, g, reps, st_plus, bundle.lens_back, premise_tac, sg.target, 2).bind(λ op => match op {
                     Some(p) => pure(p),
                     None => fail("hgrind: backward premise failed", []),
                 }));
             attempt(focus(GoalInfo(goal_h, cur_g.locals), complete(apply(le, prem_tac)))).bind(λ o => match o {
                 Done(p) => pure(Some(p)),
-                Failed(_, _) => try_backward_rules(r, ctx, s, efs, g, reps, st_plus, bundle, goal_h, rest),
+                Failed(_, _) => try_backward_rules(r, ctx, s, efs, g, reps, st_plus, bundle, premise_tac, goal_h, rest),
             })
         }),
     }
@@ -4534,7 +4992,7 @@ fn hgrind_on_snapshot(
                                                         False => mk_hg_false_elim(r1, Hd(goal_h), pf_false),
                                                     })),
                                                     None => expand_opaque_spines(r1, 3, s, ef_res.snd.g, 0, [], []).bind(λ oex =>
-                                                        merge_defeq_lams(r1, oex.s, oex.g).bind(λ g2 => {
+                                                        merge_defeq_lams(r1, oex.s, oex.g).bind(λ g2_0 => hg_merge_defeq_succ_add1(r1, oex.s, g2_0)).bind(λ g2 => {
                                                             let s2 = oex.s;
                                                             let fuel2 = hg_reify_fuel(s2);
                                                             let st_cs = ef_res.snd.st;
@@ -4543,14 +5001,15 @@ fn hgrind_on_snapshot(
                                                                 False => [],
                                                             };
                                                             hg_shared(an_ord0, λ an_ord => {
+                                                            let all_extra_lems = cfg.extra_lemmas ++ hg_collect_ef_foralls(s2, efs, []);
                                                             let bundle_tac: Tac<Pair<RuleBundle, RuleCache>> = match cfg.max_gen {
                                                                 Zero => pure(Pair(RuleBundle([], [], [], []), rcache)),
-                                                                Succ(_) => build_rule_bundle_cached(r1, ctx1.k, s2, cfg.extra_lemmas, cfg.frames, cfg.rules, cfg.lenses, rcache),
+                                                                Succ(_) => build_rule_bundle_cached(r1, ctx1.k, s2, all_extra_lems, cfg.frames, cfg.rules, cfg.lenses, rcache),
                                                             };
                                                             bundle_tac.bind(λ br => {
                                                                 let bundle = br.fst;
                                                                 let rcache1 = br.snd;
-                                                                let mem0 = LoopMem([], [], [], [], [], cfg.inst_budget, cfg.max_gen, 0, False, [], [], oex.op_heads, oex.seen_op_hids, ef_res.snd.omega_pfs);
+                                                                let mem0 = LoopMem([], [], [], [], [], cfg.inst_budget, cfg.max_gen, 0, False, [], [], oex.op_heads, oex.seen_op_hids, ef_res.snd.omega_pfs, [], 0);
                                                                 let max_rounds: Nat = match cfg.max_gen.leb(1) {
                                                                     True => 6,
                                                                     False => match s2.nodes.len().leb(250) { True => 16, False => 12 },
@@ -4559,7 +5018,7 @@ fn hgrind_on_snapshot(
                                                                     LoopClosed(pf) => pure(LoopClosed(pf)),
                                                                     LoopSat(s_sat, g_sat, reps, blockers, st_sat, r_sat, ctx_sat, rcache_sat) => match bundle.back_lemmas {
                                                                         Nil => pure(LoopSat(s_sat, g_sat, reps, blockers, st_sat, r_sat, ctx_sat, rcache_sat)),
-                                                                        Cons(_, _) => try_backward_rules(r_sat, ctx_sat, s_sat, efs, g_sat, reps, st_sat, bundle, goal_h, bundle.back_lemmas).bind(λ ob => match ob {
+                                                                        Cons(_, _) => try_backward_rules(r_sat, ctx_sat, s_sat, efs, g_sat, reps, st_sat, bundle, cfg.premise_tac, goal_h, bundle.back_lemmas).bind(λ ob => match ob {
                                                                             Some(pf) => pure(LoopClosed(pf)),
                                                                             None => pure(LoopSat(s_sat, g_sat, reps, blockers, st_sat, r_sat, ctx_sat, rcache_sat)),
                                                                         }),
@@ -4802,7 +5261,7 @@ fn hgrind_decomp_core(
     leaf_solver: HGRefs → List<Nat> → List<Pair<Expr, Handle>> → Tac<Expr>,
 ) → Tac<Expr> {
     goal().bind(λ g =>
-        unpack_and_locals_go(r, 24, g.locals, unpacked, g.target, g.locals, extra_facts, λ r2 seen2 ef2 =>
+        unpack_and_locals_go(r, 64, g.locals, unpacked, g.target, g.locals, extra_facts, λ r2 seen2 ef2 =>
             goal().bind(λ g2 => {
                 is_false_handle(r2, g2.target).bind(λ isf => match isf {
                     True => unpack_squash_locals_go(r2, g2.locals, seen2, g2.target, g2.locals, True, None, λ r3 seen3 => leaf_solver(r3, seen3, ef2)),
@@ -5569,6 +6028,7 @@ fn hgrind_with_impl(
     split_depth: Nat := 2,
     omega_cert: Bool := False,
     under: Option<LocalRef> := None,
+    premise_tac: Option<Tac<Expr>> := None,
     frames: List<FrameRule> := registered(FrameRule),
     rules: List<GrindRule> := registered(GrindRule),
     lenses: List<LensRule> := registered(LensRule),
@@ -5584,7 +6044,7 @@ fn hgrind_with_impl(
                         kit,
                         CutCtx::empty_mode(omega_cert),
                         RuleCache::empty(),
-                        HGConfig(extra_lemmas ++ cf.fst, std_seq_frames() ++ frames, rules, lenses, max_gen, match max_gen.leb(1) { True => 16, False => 48 }),
+                        HGConfig(extra_lemmas ++ cf.fst, std_seq_frames() ++ frames, rules, lenses, max_gen, match max_gen.leb(1) { True => 16, False => 96 }, premise_tac),
                         split_depth,
                         [],
                         [],
@@ -5592,5 +6052,146 @@ fn hgrind_with_impl(
                         cf.snd,
                     )))
         }),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 11. Unified `grind` / `grind_using` / `grind_by` / `grind_report` / `grind_split`
+
+record UsedRefs {
+    globals: List<Nat>,
+    locals: List<Nat>,
+    handles: List<Nat>,
+}
+
+fn hg_collect_expr_refs(e: Expr, acc: UsedRefs) → UsedRefs {
+    match e {
+        Global(g) => match hg_nat_in(acc.globals, g.id) {
+            True => acc,
+            False => UsedRefs(Cons(g.id, acc.globals), acc.locals, acc.handles),
+        },
+        Local(l) => match hg_nat_in(acc.locals, l.id) {
+            True => acc,
+            False => UsedRefs(acc.globals, Cons(l.id, acc.locals), acc.handles),
+        },
+        Hd(h) => match hg_nat_in(acc.handles, h.id) {
+            True => acc,
+            False => UsedRefs(acc.globals, acc.locals, Cons(h.id, acc.handles)),
+        },
+        App(f, a) => hg_collect_expr_refs(a, hg_collect_expr_refs(f, acc)),
+        Lam(_, b) => hg_collect_expr_refs(b, acc),
+        Pi(_, b) => hg_collect_expr_refs(b, acc),
+        Equation(l, r) => hg_collect_expr_refs(r, hg_collect_expr_refs(l, acc)),
+        NatLit(_) => acc,
+        Blank => acc,
+    }
+}
+
+fn hg_expr_used_in(e: Expr, refs: UsedRefs) → Bool {
+    match e {
+        Global(g) => hg_nat_in(refs.globals, g.id),
+        Local(l) => hg_nat_in(refs.locals, l.id),
+        Hd(h) => hg_nat_in(refs.handles, h.id),
+        App(f, _) => hg_expr_used_in(f, refs),
+        _ => False,
+    }
+}
+
+fn hg_resolve_lemma_names_go(
+    names: List<String>,
+    acc_rev: List<Pair<String, Expr>>,
+) → Tac<List<Pair<String, Expr>>> {
+    match names {
+        Nil => pure(hg_rev(acc_rev)),
+        Cons(nm, rest) => lookup(nm).bind(λ lc => match lc {
+            Accepted(g) => hg_resolve_lemma_names_go(rest, Cons(Pair(nm, Global(g)), acc_rev)),
+            Refused(_) => resolve(nm).bind(λ rc => match rc {
+                Accepted(h) => hg_resolve_lemma_names_go(rest, Cons(Pair(nm, Hd(h)), acc_rev)),
+                Refused(why) => fail("grind: `" ++ nm ++ "`: " ++ why, []),
+            }),
+        }),
+    }
+}
+
+fn hg_classify_named_used(
+    offered: List<Pair<String, Expr>>,
+    refs: UsedRefs,
+    used_rev: List<String>,
+    unused_rev: List<String>,
+) → Pair<List<String>, List<String>> {
+    match offered {
+        Nil => Pair(hg_rev(used_rev), hg_rev(unused_rev)),
+        Cons(item, rest) => match hg_expr_used_in(item.snd, refs) {
+            True => hg_classify_named_used(rest, refs, Cons(item.fst, used_rev), unused_rev),
+            False => hg_classify_named_used(rest, refs, used_rev, Cons(item.fst, unused_rev)),
+        },
+    }
+}
+
+fn hg_classify_hints_used(
+    hints: List<Expr>,
+    idx: Nat,
+    refs: UsedRefs,
+    used_rev: List<String>,
+    unused_rev: List<String>,
+) → Pair<List<String>, List<String>> {
+    match hints {
+        Nil => Pair(hg_rev(used_rev), hg_rev(unused_rev)),
+        Cons(h, rest) => {
+            let lbl = "hint #" ++ cutsat_diag::cs_nat_dec_str(idx + 1);
+            match hg_expr_used_in(h, refs) {
+                True => hg_classify_hints_used(rest, idx + 1, refs, Cons(lbl, used_rev), unused_rev),
+                False => hg_classify_hints_used(rest, idx + 1, refs, used_rev, Cons(lbl, unused_rev)),
+            }
+        },
+    }
+}
+
+fn hg_emit_report(
+    offered: List<Pair<String, Expr>>,
+    hints: List<Expr>,
+    pf: Expr,
+) → Tac<Expr> {
+    let refs = hg_collect_expr_refs(pf, UsedRefs([], [], []));
+    let named_u = hg_classify_named_used(offered, refs, [], []);
+    let hints_u = hg_classify_hints_used(hints, 0, refs, [], []);
+    let used = named_u.fst ++ hints_u.fst;
+    let unused = named_u.snd ++ hints_u.snd;
+    let used_note: Note = match used {
+        Nil => Tried("used", "none of the offered lemmas/hints"),
+        Cons(_, _) => Tried("used", hg_join_strs(", ", used)),
+    };
+    let notes: List<Note> = match unused {
+        Nil => [used_note],
+        Cons(_, _) => [used_note, Tried("unused", hg_join_strs(", ", unused))],
+    };
+    say("grind: proof report", notes).bind(λ _ => pure(pf))
+}
+
+fn grind_run_impl(
+    names: List<String>,
+    hints: List<Expr>,
+    report: Bool,
+    premise_tac: Option<Tac<Expr>>,
+    split_depth: Nat,
+    frames: List<FrameRule> := registered(FrameRule),
+    rules: List<GrindRule> := registered(GrindRule),
+    lenses: List<LensRule> := registered(LensRule),
+) → Tac<Expr> {
+    hg_resolve_lemma_names_go(names, []).bind(λ offered => {
+        let lem_es = offered.map(λ p => p.snd);
+        hgrind_with_impl(
+            [],
+            extra_facts := lem_es ++ hints,
+            max_gen := 3,
+            split_depth := split_depth,
+            premise_tac := premise_tac,
+            frames := frames,
+            rules := rules,
+            lenses := lenses,
+        ).bind(λ pf => match report {
+            False => pure(pf),
+            True => hg_emit_report(offered, hints, pf),
+        })
     })
 }

@@ -40,7 +40,7 @@ theorem post_left_by_grind(x, rr, o0: Nat, os: List<Nat>, exhausted: StructuredR
 // head folded as conversion does, and a client cites its `_unfold_`
 // equations.
 theorem plain_head_spelled(f: Interval → Nat, d: Dyadic): f(Interval::point(d)) = f(Bnd(d, d)) { by grind() }
-// expect-error: grind: the two sides are not in one class
+// expect-error: hgrind: need neg(Bnd(a, b)) = Bnd(neg(b), neg(a))
 theorem interface_head_folded(f: Interval → Nat, a, b: Dyadic): f(Interval::neg(Bnd(a, b))) = f(Bnd(-b, -a)) { by grind() }
 // `omega` compares atoms in the gate's world too: the two sides are two
 // atoms, not one by unfolding `Interval::neg`, which the gate would refuse.

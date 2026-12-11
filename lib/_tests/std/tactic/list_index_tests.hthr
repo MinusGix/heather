@@ -49,7 +49,7 @@ theorem update_then_append_named(xs, ys: List<Nat>, i, j: Nat, f: Nat → Nat, b
 
 // The control: no bound in scope, so the side condition is not proved and
 // the lemma's instance is not added.
-// expect-error: premise 1: not proved
+// expect-error: hgrind: need append(xs, ys) = xs
 theorem append_unbounded(xs, ys: List<Nat>, i: Nat): (xs ++ ys).nth(i) = xs.nth(i) {
     by grind_by(["List::nth_append_lt"], [], arith())
 }

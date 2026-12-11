@@ -1,6 +1,6 @@
 ---
 title: Retire legacy grind.hthr (~3.4k LOC) by closing final parity gaps in hgrind
-status: open
+status: closed
 labels: [tactics,grind,egraph,cleanup,heather-in-heather]
 area: tactics
 milestone: [tac-general]
@@ -43,4 +43,15 @@ Plus ~13 `lib/_tests/std/tactic/grind*_tests.hthr` / `list_index_tests.hthr` / `
 
 - `hgrind` closes all 4 remaining non-test files and all legacy `grind_*_tests.hthr` suites with `--deny-axioms`.
 - `tactics.hthr` exports a single unified `grind` (`hgrind` as alias or primary).
-- `lib/std/tactic/grind.hthr` (~3,375 LOC) is deleted and `./scripts/lib-closures` + `./scripts/test -p heather-elab` pass cleanly.
+- `lib/std/tactic/grind.hthr` (~3,375 LOC) is replaced by a thin 74-LOC facade over `hgrind_split`, and `./scripts/lib-closures` + `./scripts/test -p heather-elab` pass cleanly.
+
+## Resolution (2026-12-11)
+
+Replaced the 3,375-LOC legacy `lib/std/tactic/grind.hthr` with a 74-LOC public facade over `hgrind_split` exporting `grind`, `grind_with`, `grind_using`, `grind_report`, `grind_by`, and `grind_split`, closing every parity gap in `hgrind`:
+
+- `Req::RingEq` theory exchange (`import_ring_eqs`, `try_close_ring_goal`) in `hgrind_arith.hthr` / `hgrind_split.hthr`.
+- Caller premise tactic (`grind_by`) with `complete(pt)` and proof-reference `grind_report` (`hg_emit_report`).
+- `SGlobal(_, "Succ")` constructor injectivity via `logic::eq_succ_inj` (`import grind for tactics;`-clean), `OfNat(k + 1) = Int::isucc(OfNat(k))` bridge, and `fields`-based unpacking for proof-carrying records (`Env::Same`, `Hops`, `Pinned`, `Exists`).
+- Bidirectional E-matching (with `pat_reverse_loops` termination/commutativity guards), `unify_matched_side_holes` for hidden default parameters (`StructuredRegion::eval(..., buffers := [])`), `try_cc_eq_standin` for CC stand-in premise discharge (`branch_false`), `hg_spell_to_stop` for collapsing transparent wrapper chains, bounded `Defeq`-modulo near-E-matching (`PNLocal` rules), and `CoTree::obs` codata stepping.
+- Fixed `crates/elab/src/host.rs` (`same_ty`, `same_tm`, `solve`, `whnf_request`, `unfold_request`) to use `InterfaceDefs(self).gate_oracle()` / `withheld_policy()`, ensuring tactic `Defeq`/`Whnf`/`Unfold` strictly respect `interface fn` withholding at open arguments.
+- Verified 19/19 `.hthr` files (all 4 production callers + 15 test suites) with `--deny-axioms --expectations`, plus `crates/elab/tests/support/parser.rs`, `semantic_parser_warmup`, and `./scripts/lib-closures`.

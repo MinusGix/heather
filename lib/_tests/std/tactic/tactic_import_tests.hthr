@@ -17,18 +17,21 @@ theorem congr_both(f, g: Nat → Nat, a, b: Nat, hf: f = g, ha: a = b): f(a) = g
 theorem succ_cancel(a, b: Nat, h: Succ(a) = Succ(b), k: Nat → Nat): k(a) = k(b) { by grind() }
 
 // A tactic-only name is unbound outside a `by`, qualified or not.
-// expect-error: unbound name `grind_defeq_budget`
-fn budget_outside() → Nat { grind_defeq_budget() }
+// expect-error: unbound name `grind_with`
+fn budget_outside() → Tac<Expr> { grind_with([]) }
 
 // expect-error: neither an imported module nor a type or function in scope
-theorem budget_qualified(): grind::grind_defeq_budget() = 256 { refl }
+fn budget_qualified() → Tac<Expr> { grind::grind_with([]) }
 
 // A proof that cites a declaration only the tactic-only import reaches is
 // refused at its `by`, naming the declaration: it would not check in this
 // module's world.
 fn cite_budget() → Tac<Expr> {
-    lookup("grind::grind_defeq_budget").bind(λ c => match c { Accepted(r) => pure(Global(r)), Refused(w) => fail(w, []) })
+    lookup("hgrind_core::nat_lt_bool").bind(λ c => match c {
+        Accepted(r) => pure(App(App(Global(r), NatLit(0)), NatLit(1))),
+        Refused(w) => fail(w, []),
+    })
 }
 
-// expect-error: cites `grind::grind_defeq_budget`, which only a tactic-only import reaches
-fn budget_by_tactic() → Nat { by cite_budget() }
+// expect-error: cites `hgrind_core::nat_lt_bool`, which only a tactic-only import reaches
+fn budget_by_tactic() → Bool { by cite_budget() }
