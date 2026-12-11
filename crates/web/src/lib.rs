@@ -313,8 +313,8 @@ impl Session {
 
     /// [`Self::check_text`], giving `src` the loader's implicit imports
     /// (the modules its qualified paths name, and the common prelude) only
-    /// when `implicit` says so. Its imports get them by the loader's rules
-    /// all the same.
+    /// when `implicit` says so, and the session modules it imports with it.
+    /// (A library module's imports are its manifest's either way.)
     fn check_source(&mut self, name: &str, src: &str, implicit: bool) -> Report {
         let (imports, missing) = match self.closure(name, src, implicit) {
             Ok(closure) => closure,
@@ -417,9 +417,11 @@ impl Session {
     /// could otherwise write in a body (`omega::…`). A world that builds
     /// its own numbers from nothing teaches with the prelude's tactics
     /// alone, and none of the library's lemmas or automation solves a level
-    /// the world has not taught yet. (A world that imports a library module
-    /// gets that module's own closure, `common` included, as on the command
-    /// line.)
+    /// the world has not taught yet. The same holds for a world it imports
+    /// (the session file of that name): a world builds on another by
+    /// importing it, and gets its lemmas and nothing besides. (A world that
+    /// imports a library module gets that module's own closure, `common`
+    /// included, as on the command line.)
     pub fn check_level(&mut self, level: &Level, body: &str) -> LevelReport {
         let (text, at) = level.assemble(body);
         let mut report = self.check_source(SCRATCH_MODULE, &text, false);
@@ -443,7 +445,7 @@ impl Session {
     fn closure(&self, root: &str, src: &str, implicit: bool) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
         let mut walk = Walk {
             stack: vec![root.to_string()],
-            root_implicit: implicit,
+            implicit,
             done: BTreeSet::new(),
             order: Vec::new(),
             missing: Vec::new(),
@@ -458,8 +460,7 @@ impl Session {
     }
 
     fn visit(&self, name: &str, src: &str, walk: &mut Walk) -> Result<(), Diagnostic> {
-        let implicit = walk.root_implicit || walk.stack.len() > 1;
-        for (module, span) in self.imports_of(name, src, implicit) {
+        for (module, span) in self.imports_of(name, src, walk.implicit) {
             if walk.done.contains(&module) {
                 continue;
             }
@@ -618,9 +619,11 @@ impl Session {
 struct Walk {
     /// The modules being visited, the root first: an import of one is a cycle.
     stack: Vec<String>,
-    /// Whether the root gets the loader's implicit imports (every other
-    /// module of the walk does).
-    root_implicit: bool,
+    /// Whether the walk's modules get the loader's implicit imports. A
+    /// level's walk does not: neither the level nor a world it imports
+    /// gets the common prelude. A module the session knows by its manifest
+    /// entry (a library module) has its imports from there either way.
+    implicit: bool,
     done: BTreeSet<String>,
     order: Vec<(String, String)>,
     missing: Vec<String>,

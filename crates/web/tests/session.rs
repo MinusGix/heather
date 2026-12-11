@@ -152,3 +152,22 @@ fn a_level_does_not_import_the_common_prelude() {
     assert!(level.report.missing.is_empty() && !level.solved, "{level:?}");
     assert_eq!(level.report.modules, vec![heather_web::SCRATCH_MODULE]);
 }
+
+#[test]
+fn a_level_builds_on_the_worlds_its_world_imports_and_nothing_else() {
+    let first = "//! # First\n\ninductive N { Z, S(N) }\n\n// @level One\ntheorem z(): Z = Z {\n    refl\n}\n";
+    let second = heather_web::parse_world(
+        "//! # Second\nimport first;\n\n// @level Two\ntheorem zz(): Z = Z {\n    z()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(second.imports, ["first"]);
+    let mut s = Session::new();
+    // The library's prelude is known, so a playground buffer would fetch it.
+    s.set_imports(heather_elab::COMMON_MODULE, Vec::new());
+    s.set_file("first", first);
+    let level = s.check_level(&second.levels[0], "z()");
+    assert!(level.solved, "{level:?}");
+    // The imported world gets no prelude either: nothing to fetch.
+    assert!(level.report.missing.is_empty(), "{level:?}");
+    assert_eq!(level.report.modules, vec!["first".to_string(), heather_web::SCRATCH_MODULE.to_string()]);
+}

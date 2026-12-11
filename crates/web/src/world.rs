@@ -49,6 +49,11 @@ use crate::json::Json;
 pub struct World {
     pub title: String,
     pub intro: String,
+    /// The modules its leading `import` lines name. An import of another
+    /// world is what makes this world build on it: the page draws the
+    /// worlds as a graph by these edges, and a level here can use every
+    /// lemma of a world it imports.
+    pub imports: Vec<String>,
     pub levels: Vec<Level>,
 }
 
@@ -233,7 +238,12 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
             }
         }
     }
-    Ok(World { title, intro: join_paragraph(&intro), levels })
+    let imports = heather_syntax::leading_imports(src)
+        .into_iter()
+        .map(|i| i.module)
+        .filter(|m| m != heather_elab::PRELUDE_MODULE)
+        .collect();
+    Ok(World { title, intro: join_paragraph(&intro), imports, levels })
 }
 
 /// The words of an `@introduces` or `@forbid` mark: comma-separated, each
@@ -378,6 +388,7 @@ impl World {
         Json::Obj(vec![
             ("title", Json::str(&self.title)),
             ("intro", Json::str(&self.intro)),
+            ("imports", Json::Arr(self.imports.iter().map(Json::str).collect())),
             ("levels", Json::Arr(self.levels.iter().map(Level::to_json).collect())),
         ])
     }
