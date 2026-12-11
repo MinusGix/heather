@@ -783,7 +783,7 @@ theorem P3109Layout::decode_encode({F: Format}, self L: P3109Layout(F), r: Float
                     false_elim(j(u, λ b _ => b.IsTrue(), trivial))
                 },
                 Signed => λ e => {
-                    let back: (L.B() + (L.N + 1) - L.B() = L.N + 1) = omega;
+                    let back: (L.B() + (L.N + 1) - L.B() = L.N + 1) = j((L.N + 1).add_comm(L.B()), λ v _ => v - L.B() = L.N + 1, (L.N + 1).add_sub_cancel(L.B()));
                     let nd: (L.decode(L.B() + (L.N + 1)) = Float::Inf(True, h)) =
                         trans(L.decode_hi(e, L.B() + (L.N + 1), omega), trans(j(back, λ v _ => L.neg_dec(L.B() + (L.N + 1) - L.B()) = L.neg_dec(v), refl), L.neg_dec_inf(h)));
                     j(sym(nd), λ v _ => Float::SameDatum(v, Float::Inf(True, h)), refl)

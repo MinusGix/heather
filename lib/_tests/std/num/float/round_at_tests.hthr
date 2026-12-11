@@ -1,0 +1,167 @@
+// Probes of `Format::round_at` (lib/std/num/float/round_at.hthr): that it
+// evaluates, at binary64 as well as the small formats, and that what it
+// evaluates to is the rounding. Tests, not library: nothing outside
+// lib/_tests imports this module.
+//
+// The expected values were computed by exact rational arithmetic outside
+// the library (the float below the value by comparing against powers of
+// two, then the mode's rule), so nothing here leans on the library's own
+// reasoning. A sticky case stands for the mantissa plus a third of a unit.
+// The cases sit on the edges: ties, the least subnormal, the step from the
+// subnormals into the normals, the overflow threshold, mantissas much wider
+// than the precision, and shifts of over a thousand places.
+import logic; import bool; import nat; import option; import int; import omega; import rat;
+import dyadic; import float; import round; import round_at;
+fn hf(neg: Bool, m, b: Nat, ok: binary16().canonical(m, b).IsTrue()) → Float(binary16()) { Fin(Finite(neg, m, b, ok)) }
+fn hi(neg: Bool) → Float(binary16()) { Inf(neg, trivial) }
+fn sf(neg: Bool, m, b: Nat, ok: binary32().canonical(m, b).IsTrue()) → Float(binary32()) { Fin(Finite(neg, m, b, ok)) }
+fn si(neg: Bool) → Float(binary32()) { Inf(neg, trivial) }
+fn df(neg: Bool, m, b: Nat, ok: binary64().canonical(m, b).IsTrue()) → Float(binary64()) { Fin(Finite(neg, m, b, ok)) }
+fn di(neg: Bool) → Float(binary64()) { Inf(neg, trivial) }
+
+theorem at0(): binary64().round_at(NearestEven, False, 1, 0, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at1(): binary64().round_at(NearestAway, False, 1, 0, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at2(): binary64().round_at(TowardPos, False, 1, 0, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at3(): binary64().round_at(TowardNeg, False, 1, 0, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at4(): binary64().round_at(TowardZero, False, 1, 0, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at5(): binary64().round_at(NearestEven, False, 0, 0, False) = df(False, 0, 0, trivial) { refl }
+theorem at6(): binary64().round_at(TowardNeg, True, 0, 5000, False) = df(True, 0, 0, trivial) { refl }
+theorem at7(): binary64().round_at(NearestEven, False, 9007199254740993, -53, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at8(): binary64().round_at(NearestAway, False, 9007199254740993, -53, False) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at9(): binary64().round_at(TowardPos, False, 9007199254740993, -53, False) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at10(): binary64().round_at(TowardNeg, False, 9007199254740993, -53, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at11(): binary64().round_at(TowardZero, False, 9007199254740993, -53, False) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at12(): binary64().round_at(NearestEven, True, 9007199254740993, -53, False) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem at13(): binary64().round_at(NearestAway, True, 9007199254740993, -53, False) = df(True, 4503599627370497, 1022, trivial) { refl }
+theorem at14(): binary64().round_at(TowardPos, True, 9007199254740993, -53, False) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem at15(): binary64().round_at(TowardNeg, True, 9007199254740993, -53, False) = df(True, 4503599627370497, 1022, trivial) { refl }
+theorem at16(): binary64().round_at(TowardZero, True, 9007199254740993, -53, False) = df(True, 4503599627370496, 1022, trivial) { refl }
+theorem at17(): binary64().round_at(NearestEven, False, 9007199254740993, -53, True) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at18(): binary64().round_at(NearestAway, False, 9007199254740993, -53, True) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at19(): binary64().round_at(TowardPos, False, 9007199254740993, -53, True) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at20(): binary64().round_at(TowardNeg, False, 9007199254740993, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at21(): binary64().round_at(TowardZero, False, 9007199254740993, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at22(): binary64().round_at(NearestEven, False, 9007199254740992, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at23(): binary64().round_at(NearestAway, False, 9007199254740992, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at24(): binary64().round_at(TowardPos, False, 9007199254740992, -53, True) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at25(): binary64().round_at(TowardNeg, False, 9007199254740992, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at26(): binary64().round_at(TowardZero, False, 9007199254740992, -53, True) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem at27(): binary64().round_at(NearestEven, False, 9007199254740995, -53, False) = df(False, 4503599627370498, 1022, trivial) { refl }
+theorem at28(): binary64().round_at(NearestAway, False, 9007199254740995, -53, False) = df(False, 4503599627370498, 1022, trivial) { refl }
+theorem at29(): binary64().round_at(TowardPos, False, 9007199254740995, -53, False) = df(False, 4503599627370498, 1022, trivial) { refl }
+theorem at30(): binary64().round_at(TowardNeg, False, 9007199254740995, -53, False) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at31(): binary64().round_at(TowardZero, False, 9007199254740995, -53, False) = df(False, 4503599627370497, 1022, trivial) { refl }
+theorem at32(): binary64().round_at(NearestEven, False, 1, -1075, False) = df(False, 0, 0, trivial) { refl }
+theorem at33(): binary64().round_at(NearestAway, False, 1, -1075, False) = df(False, 1, 0, trivial) { refl }
+theorem at34(): binary64().round_at(TowardPos, False, 1, -1075, False) = df(False, 1, 0, trivial) { refl }
+theorem at35(): binary64().round_at(TowardNeg, False, 1, -1075, False) = df(False, 0, 0, trivial) { refl }
+theorem at36(): binary64().round_at(TowardZero, False, 1, -1075, False) = df(False, 0, 0, trivial) { refl }
+theorem at37(): binary64().round_at(NearestEven, False, 1, -1075, True) = df(False, 1, 0, trivial) { refl }
+theorem at38(): binary64().round_at(NearestAway, False, 1, -1075, True) = df(False, 1, 0, trivial) { refl }
+theorem at39(): binary64().round_at(TowardPos, False, 1, -1075, True) = df(False, 1, 0, trivial) { refl }
+theorem at40(): binary64().round_at(TowardNeg, False, 1, -1075, True) = df(False, 0, 0, trivial) { refl }
+theorem at41(): binary64().round_at(TowardZero, False, 1, -1075, True) = df(False, 0, 0, trivial) { refl }
+theorem at42(): binary64().round_at(NearestEven, False, 3, -1076, False) = df(False, 1, 0, trivial) { refl }
+theorem at43(): binary64().round_at(NearestAway, False, 3, -1076, False) = df(False, 1, 0, trivial) { refl }
+theorem at44(): binary64().round_at(TowardPos, False, 3, -1076, False) = df(False, 1, 0, trivial) { refl }
+theorem at45(): binary64().round_at(TowardNeg, False, 3, -1076, False) = df(False, 0, 0, trivial) { refl }
+theorem at46(): binary64().round_at(TowardZero, False, 3, -1076, False) = df(False, 0, 0, trivial) { refl }
+theorem at47(): binary64().round_at(NearestEven, False, 4503599627370495, -1074, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at48(): binary64().round_at(NearestAway, False, 4503599627370495, -1074, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at49(): binary64().round_at(TowardPos, False, 4503599627370495, -1074, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at50(): binary64().round_at(TowardNeg, False, 4503599627370495, -1074, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at51(): binary64().round_at(TowardZero, False, 4503599627370495, -1074, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at52(): binary64().round_at(NearestEven, False, 9007199254740991, -1075, False) = df(False, 4503599627370496, 0, trivial) { refl }
+theorem at53(): binary64().round_at(NearestAway, False, 9007199254740991, -1075, False) = df(False, 4503599627370496, 0, trivial) { refl }
+theorem at54(): binary64().round_at(TowardPos, False, 9007199254740991, -1075, False) = df(False, 4503599627370496, 0, trivial) { refl }
+theorem at55(): binary64().round_at(TowardNeg, False, 9007199254740991, -1075, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at56(): binary64().round_at(TowardZero, False, 9007199254740991, -1075, False) = df(False, 4503599627370495, 0, trivial) { refl }
+theorem at57(): binary64().round_at(NearestEven, False, 1, 1024, False) = di(False) { refl }
+theorem at58(): binary64().round_at(NearestAway, False, 1, 1024, False) = di(False) { refl }
+theorem at59(): binary64().round_at(TowardPos, False, 1, 1024, False) = di(False) { refl }
+theorem at60(): binary64().round_at(TowardNeg, False, 1, 1024, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at61(): binary64().round_at(TowardZero, False, 1, 1024, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at62(): binary64().round_at(NearestEven, True, 1, 1024, False) = di(True) { refl }
+theorem at63(): binary64().round_at(NearestAway, True, 1, 1024, False) = di(True) { refl }
+theorem at64(): binary64().round_at(TowardPos, True, 1, 1024, False) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem at65(): binary64().round_at(TowardNeg, True, 1, 1024, False) = di(True) { refl }
+theorem at66(): binary64().round_at(TowardZero, True, 1, 1024, False) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem at67(): binary64().round_at(NearestEven, False, 18014398509481983, 970, False) = di(False) { refl }
+theorem at68(): binary64().round_at(NearestAway, False, 18014398509481983, 970, False) = di(False) { refl }
+theorem at69(): binary64().round_at(TowardPos, False, 18014398509481983, 970, False) = di(False) { refl }
+theorem at70(): binary64().round_at(TowardNeg, False, 18014398509481983, 970, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at71(): binary64().round_at(TowardZero, False, 18014398509481983, 970, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at72(): binary64().round_at(NearestEven, False, 18014398509481982, 970, True) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at73(): binary64().round_at(NearestAway, False, 18014398509481982, 970, True) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at74(): binary64().round_at(TowardPos, False, 18014398509481982, 970, True) = di(False) { refl }
+theorem at75(): binary64().round_at(TowardNeg, False, 18014398509481982, 970, True) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at76(): binary64().round_at(TowardZero, False, 18014398509481982, 970, True) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at77(): binary64().round_at(NearestEven, False, 36028797018963965, 969, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at78(): binary64().round_at(NearestAway, False, 36028797018963965, 969, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at79(): binary64().round_at(TowardPos, False, 36028797018963965, 969, False) = di(False) { refl }
+theorem at80(): binary64().round_at(TowardNeg, False, 36028797018963965, 969, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at81(): binary64().round_at(TowardZero, False, 36028797018963965, 969, False) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem at82(): binary64().round_at(NearestEven, False, 147808829414345923316083210206383297601, -200, False) = df(False, 7824934275565097, 948, trivial) { refl }
+theorem at83(): binary64().round_at(NearestAway, False, 147808829414345923316083210206383297601, -200, False) = df(False, 7824934275565097, 948, trivial) { refl }
+theorem at84(): binary64().round_at(TowardPos, False, 147808829414345923316083210206383297601, -200, False) = df(False, 7824934275565097, 948, trivial) { refl }
+theorem at85(): binary64().round_at(TowardNeg, False, 147808829414345923316083210206383297601, -200, False) = df(False, 7824934275565096, 948, trivial) { refl }
+theorem at86(): binary64().round_at(TowardZero, False, 147808829414345923316083210206383297601, -200, False) = df(False, 7824934275565096, 948, trivial) { refl }
+theorem at87(): binary64().round_at(NearestEven, True, 147808829414345923316083210206383297601, 900, False) = di(True) { refl }
+theorem at88(): binary64().round_at(NearestAway, True, 147808829414345923316083210206383297601, 900, False) = di(True) { refl }
+theorem at89(): binary64().round_at(TowardPos, True, 147808829414345923316083210206383297601, 900, False) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem at90(): binary64().round_at(TowardNeg, True, 147808829414345923316083210206383297601, 900, False) = di(True) { refl }
+theorem at91(): binary64().round_at(TowardZero, True, 147808829414345923316083210206383297601, 900, False) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem at92(): binary64().round_at(NearestEven, False, 81129638414606681695789005144063, -2200, False) = df(False, 0, 0, trivial) { refl }
+theorem at93(): binary64().round_at(NearestAway, False, 81129638414606681695789005144063, -2200, False) = df(False, 0, 0, trivial) { refl }
+theorem at94(): binary64().round_at(TowardPos, False, 81129638414606681695789005144063, -2200, False) = df(False, 1, 0, trivial) { refl }
+theorem at95(): binary64().round_at(TowardNeg, False, 81129638414606681695789005144063, -2200, False) = df(False, 0, 0, trivial) { refl }
+theorem at96(): binary64().round_at(TowardZero, False, 81129638414606681695789005144063, -2200, False) = df(False, 0, 0, trivial) { refl }
+theorem at97(): binary64().round_at(NearestEven, False, 81129638414606681695789005144063, -1160, False) = df(False, 1048576, 0, trivial) { refl }
+theorem at98(): binary64().round_at(NearestAway, False, 81129638414606681695789005144063, -1160, False) = df(False, 1048576, 0, trivial) { refl }
+theorem at99(): binary64().round_at(TowardPos, False, 81129638414606681695789005144063, -1160, False) = df(False, 1048576, 0, trivial) { refl }
+theorem at100(): binary64().round_at(TowardNeg, False, 81129638414606681695789005144063, -1160, False) = df(False, 1048575, 0, trivial) { refl }
+theorem at101(): binary64().round_at(TowardZero, False, 81129638414606681695789005144063, -1160, False) = df(False, 1048575, 0, trivial) { refl }
+theorem at102(): binary32().round_at(NearestEven, False, 16777217, -24, False) = sf(False, 8388608, 126, trivial) { refl }
+theorem at103(): binary32().round_at(NearestAway, False, 16777217, -24, False) = sf(False, 8388609, 126, trivial) { refl }
+theorem at104(): binary32().round_at(TowardPos, False, 16777217, -24, False) = sf(False, 8388609, 126, trivial) { refl }
+theorem at105(): binary32().round_at(TowardNeg, False, 16777217, -24, False) = sf(False, 8388608, 126, trivial) { refl }
+theorem at106(): binary32().round_at(TowardZero, False, 16777217, -24, False) = sf(False, 8388608, 126, trivial) { refl }
+theorem at107(): binary32().round_at(NearestEven, False, 1, -150, False) = sf(False, 0, 0, trivial) { refl }
+theorem at108(): binary32().round_at(NearestAway, False, 1, -150, False) = sf(False, 1, 0, trivial) { refl }
+theorem at109(): binary32().round_at(TowardPos, False, 1, -150, False) = sf(False, 1, 0, trivial) { refl }
+theorem at110(): binary32().round_at(TowardNeg, False, 1, -150, False) = sf(False, 0, 0, trivial) { refl }
+theorem at111(): binary32().round_at(TowardZero, False, 1, -150, False) = sf(False, 0, 0, trivial) { refl }
+theorem at112(): binary32().round_at(NearestEven, False, 33554431, 103, False) = si(False) { refl }
+theorem at113(): binary32().round_at(NearestAway, False, 33554431, 103, False) = si(False) { refl }
+theorem at114(): binary32().round_at(TowardPos, False, 33554431, 103, False) = si(False) { refl }
+theorem at115(): binary32().round_at(TowardNeg, False, 33554431, 103, False) = sf(False, 16777215, 253, trivial) { refl }
+theorem at116(): binary32().round_at(TowardZero, False, 33554431, 103, False) = sf(False, 16777215, 253, trivial) { refl }
+theorem at117(): binary32().round_at(NearestEven, True, 33554431, 103, True) = si(True) { refl }
+theorem at118(): binary32().round_at(NearestAway, True, 33554431, 103, True) = si(True) { refl }
+theorem at119(): binary32().round_at(TowardPos, True, 33554431, 103, True) = sf(True, 16777215, 253, trivial) { refl }
+theorem at120(): binary32().round_at(TowardNeg, True, 33554431, 103, True) = si(True) { refl }
+theorem at121(): binary32().round_at(TowardZero, True, 33554431, 103, True) = sf(True, 16777215, 253, trivial) { refl }
+theorem at122(): binary16().round_at(NearestEven, False, 2049, -11, False) = hf(False, 1024, 14, trivial) { refl }
+theorem at123(): binary16().round_at(NearestAway, False, 2049, -11, False) = hf(False, 1025, 14, trivial) { refl }
+theorem at124(): binary16().round_at(TowardPos, False, 2049, -11, False) = hf(False, 1025, 14, trivial) { refl }
+theorem at125(): binary16().round_at(TowardNeg, False, 2049, -11, False) = hf(False, 1024, 14, trivial) { refl }
+theorem at126(): binary16().round_at(TowardZero, False, 2049, -11, False) = hf(False, 1024, 14, trivial) { refl }
+theorem at127(): binary16().round_at(NearestEven, False, 1, -25, False) = hf(False, 0, 0, trivial) { refl }
+theorem at128(): binary16().round_at(NearestAway, False, 1, -25, False) = hf(False, 1, 0, trivial) { refl }
+theorem at129(): binary16().round_at(TowardPos, False, 1, -25, False) = hf(False, 1, 0, trivial) { refl }
+theorem at130(): binary16().round_at(TowardNeg, False, 1, -25, False) = hf(False, 0, 0, trivial) { refl }
+theorem at131(): binary16().round_at(TowardZero, False, 1, -25, False) = hf(False, 0, 0, trivial) { refl }
+theorem at132(): binary16().round_at(NearestEven, False, 4095, 4, False) = hi(False) { refl }
+theorem at133(): binary16().round_at(NearestAway, False, 4095, 4, False) = hi(False) { refl }
+theorem at134(): binary16().round_at(TowardPos, False, 4095, 4, False) = hi(False) { refl }
+theorem at135(): binary16().round_at(TowardNeg, False, 4095, 4, False) = hf(False, 2047, 29, trivial) { refl }
+theorem at136(): binary16().round_at(TowardZero, False, 4095, 4, False) = hf(False, 2047, 29, trivial) { refl }
+theorem at137(): binary16().round_at(NearestEven, False, 4095, 5, False) = hi(False) { refl }
+theorem at138(): binary16().round_at(NearestAway, False, 4095, 5, False) = hi(False) { refl }
+theorem at139(): binary16().round_at(TowardPos, False, 4095, 5, False) = hi(False) { refl }
+theorem at140(): binary16().round_at(TowardNeg, False, 4095, 5, False) = hf(False, 2047, 29, trivial) { refl }
+theorem at141(): binary16().round_at(TowardZero, False, 4095, 5, False) = hf(False, 2047, 29, trivial) { refl }
+
+// A result one unit in the last place off is refused.
+// expect-error(kernel): the kernel rejected `at_off_by_one`: NotConvertible
+theorem at_off_by_one(): binary64().round_at(NearestEven, False, 1, 0, False) = df(False, 4503599627370497, 1022, trivial) { refl }

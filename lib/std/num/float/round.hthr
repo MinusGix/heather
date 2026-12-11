@@ -1652,42 +1652,6 @@ theorem Format::round_dyadic_correct(self F: Format, mode: Mode, d: Dyadic): Rou
     }
 }
 
-// An exact dyadic with a sign for zero: the magnitude rounds as at
-// `round_dyadic`, and the result carries the dyadic's sign, or `z` when the
-// dyadic is zero. Each operation passes the zero sign IEEE 754 §6.3 gives an
-// exact zero result; an inexact result that rounds to zero keeps the exact
-// value's sign through `round_signed`.
-fn Format::round_exact(self F: Format, mode: Mode, d: Dyadic, z: Bool) → Float(F) {
-    F.round_signed(mode, d.sign_or(z), F.dy_h(d.mant.natAbs(), d.exp), F.dy_st(d.mant.natAbs(), d.exp))
-}
-
-theorem Format::round_exact_correct(self F: Format, mode: Mode, d: Dyadic, z: Bool): RoundsTo(F, mode, d.rat(), F.round_exact(mode, d, z)) {
-    match d.mant {
-        OfNat(n) => match n {
-            Zero => match z {
-                False => F.round_signed_correct(mode, Dyadic(OfNat(0), d.exp).rat(), False, F.dy_h(0, d.exp), F.dy_st(0, d.exp), F.dy_approx(0, d.exp)),
-                True => {
-                    let zd: (Dyadic(OfNat(0), d.exp) ≈ 0) = Dyadic::zero_mant(d.exp);
-                    let zr: (Dyadic(OfNat(0), d.exp).rat() ≈ 0) = Rat::same_trans(x := Dyadic(OfNat(0), d.exp).rat(), y := Dyadic::rat(0), z := 0, hxy := zd, hyz := Dyadic::rat_zero());
-                    let nz: Rat::Same(Rat::neg(0), 0) = omega;
-                    let flip: (Dyadic(OfNat(0), d.exp).rat() ≈ -Dyadic(OfNat(0), d.exp).rat()) =
-                        Rat::same_trans(zr, Rat::same_sym(Rat::same_trans(Rat::neg_respects(x := Dyadic(OfNat(0), d.exp).rat(), x2 := 0, hx := zr), nz)));
-                    F.round_signed_correct(mode, Dyadic(OfNat(0), d.exp).rat(), True, F.dy_h(0, d.exp), F.dy_st(0, d.exp),
-                        F.approx_respects(Dyadic(OfNat(0), d.exp).rat(), -Dyadic(OfNat(0), d.exp).rat(), F.dy_h(0, d.exp), F.dy_st(0, d.exp), flip, F.dy_approx(0, d.exp)))
-                },
-            },
-            Succ(k) => F.round_signed_correct(mode, Dyadic(OfNat(Succ(k)), d.exp).rat(), False, F.dy_h(Succ(k), d.exp), F.dy_st(Succ(k), d.exp), F.dy_approx(Succ(k), d.exp)),
-        },
-        NegSucc(k) => F.round_signed_correct(mode, Dyadic(NegSucc(k), d.exp).rat(), True, F.dy_h(Succ(k), d.exp), F.dy_st(Succ(k), d.exp),
-            F.approx_respects(Dyadic((Succ(k)).int(), d.exp).rat(), -Dyadic(NegSucc(k), d.exp).rat(), F.dy_h(Succ(k), d.exp), F.dy_st(Succ(k), d.exp),
-                Dyadic(NegSucc(k), d.exp).rat_neg(), F.dy_approx(Succ(k), d.exp))),
-    }
-}
-
-theorem Format::round_exact_sign(self F: Format, mode: Mode, d: Dyadic, z: Bool): (F.round_exact(mode, d, z)).SignIs(d.sign_or(z)) {
-    F.round_signed_sign(mode, d.sign_or(z), F.dy_h(d.mant.natAbs(), d.exp), F.dy_st(d.mant.natAbs(), d.exp))
-}
-
 // A rational against the grid: with `qmin - 1 = p - q`, the magnitude
 // `|num| / den` is `|num| · 2^q / (den · 2^p)` half-units; the quotient is
 // `h` and a nonzero remainder is sticky. The division is binary long
@@ -1732,19 +1696,6 @@ theorem Format::rat_approx(self F: Format, x: Rat): F.Approx(x.abs(), F.rat_h(x)
     let pp: (0 < F.rat_p()) = Nat::pow_pos(a := 2, n := (F.qmin() - 1).pos_part());
     let bp: (0 < B) = Nat::mul_pos(a := x.den, b := F.rat_p(), pa := dp, pb := pp);
     F.approx_div(x.abs(), x.num.natAbs(), refl, A.ldiv(B).quot())(A.ldiv(B).rem(), A.ldiv_parts(B), A.ldiv_rem_lt(B))
-}
-
-fn Format::round_rat(self F: Format, mode: Mode, x: Rat) → Float(F) {
-    match Rat::le_dec(0, x) { Inl(_) => F.round_signed(mode, False, F.rat_h(x), F.rat_st(x)), Inr(_) => F.round_signed(mode, True, F.rat_h(x), F.rat_st(x)) }
-}
-
-theorem Format::round_rat_correct(self F: Format, mode: Mode, x: Rat): RoundsTo(F, mode, x, F.round_rat(mode, x)) {
-    let a = F.rat_approx(x);
-    match Rat::le_dec(0, x) {
-        Inl(nn) => F.round_signed_correct(mode, x, False, F.rat_h(x), F.rat_st(x), F.approx_respects(x.abs(), x, F.rat_h(x), F.rat_st(x), x.abs_of_nonneg(nn), a)),
-        Inr(ng) => F.round_signed_correct(mode, x, True, F.rat_h(x), F.rat_st(x), F.approx_respects(x.abs(), -x, F.rat_h(x), F.rat_st(x),
-            x.abs_of_nonpos(Rat::le_of_lt(x := x, y := 0, h := Rat::lt_of_not_le(x := x, y := 0, h := ng))), a)),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2154,11 +2105,6 @@ theorem Format::rounds_unique(self F: Format, mode: Mode, x: Rat, r, s: Float(F)
     }(hr)
 }
 
-// So every correct rounding agrees with the computed one.
-theorem Format::rounds_is_round_rat(self F: Format, mode: Mode, x: Rat, r: Float(F), hr: RoundsTo(F, mode, x, r)): Float::Same(r, F.round_rat(mode, x)) {
-    F.rounds_unique(mode, x, r, F.round_rat(mode, x), hr, F.round_rat_correct(mode, x))
-}
-
 // ---------------------------------------------------------------------------
 // A representable value rounds to itself in every mode.
 
@@ -2193,11 +2139,6 @@ theorem Format::rounds_exact(self F: Format, mode: Mode, f: Finite(F)): RoundsTo
         TowardNeg => Inl(b),
         TowardZero => And(λ _ => b, λ _ => a),
     }
-}
-
-// So rounding a representable value returns it.
-theorem Format::round_rat_exact(self F: Format, mode: Mode, f: Finite(F)): Float::Same(F.round_rat(mode, f.val()), Fin(f)) {
-    F.rounds_unique(mode, f.val(), F.round_rat(mode, f.val()), Fin(f), F.round_rat_correct(mode, f.val()), F.rounds_exact(mode, f))
 }
 
 // ---------------------------------------------------------------------------
@@ -2779,11 +2720,6 @@ theorem Format::rounds_mono(self F: Format, mode: Mode, x, y: Rat, xy: x <= y, r
     }(hr)
 }
 
-// The executable rounding, as a function of the value, is monotone.
-theorem Format::round_rat_mono(self F: Format, mode: Mode, x, y: Rat, xy: x <= y): Float::Le(F.round_rat(mode, x), F.round_rat(mode, y)) {
-    F.rounds_mono(mode, x, y, xy, F.round_rat(mode, x), F.round_rat(mode, y), F.round_rat_correct(mode, x), F.round_rat_correct(mode, y))
-}
-
 // ---------------------------------------------------------------------------
 // Exact zeros.
 
@@ -2809,15 +2745,6 @@ theorem Float::eq_zero_of({F: Format}, x: Float(F), s: Bool, same: Float::Same(x
         Inf(_, _) => λ bad _ => false_elim(bad),
         NaN(_) => λ bad _ => false_elim(bad),
     }(same, sg)
-}
-
-// An exact zero rounds to the zero of sign `z`, in every mode.
-theorem Format::round_exact_zero(self F: Format, mode: Mode, d: Dyadic, z: Bool, zero: d ≈ 0): F.round_exact(mode, d, z) = Fin(Finite::zero(F, z)) {
-    let e: (d.rat() ≈ (Finite::zero(F, False)).val()) = Rat::same_trans(Rat::same_trans(x := d.rat(), y := Dyadic::rat(0), z := 0, hxy := zero, hyz := Dyadic::rat_zero()), Rat::same_sym(Finite::zero_val(F)));
-    let at_zero = F.rounds_respects(mode, d.rat(), (Finite::zero(F, False)).val(), e, Fin(Finite::zero(F, False)), F.rounds_exact(mode, Finite::zero(F, False)));
-    let same = F.rounds_unique(mode, d.rat(), F.round_exact(mode, d, z), Fin(Finite::zero(F, False)), F.round_exact_correct(mode, d, z), at_zero);
-    let sg: (F.round_exact(mode, d, z)).SignIs(z) = j(d.sign_or_zero(z, zero), λ b _ => (F.round_exact(mode, d, z)).SignIs(b), F.round_exact_sign(mode, d, z));
-    Float::eq_zero_of(F.round_exact(mode, d, z), z, same, sg)
 }
 
 // ---------------------------------------------------------------------------

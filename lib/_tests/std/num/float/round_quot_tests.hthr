@@ -1,0 +1,113 @@
+// Probes of the quotient rounding in `lib/std/num/float/round_at.hthr` and of
+// what rides on it: division, square root, a rational and a literal at
+// binary64. Tests, not library: nothing outside lib/_tests imports this
+// module (docs/test-value-audit.md §4.5).
+//
+// The expected values come from exact rational arithmetic outside Heather.
+// The routes divide at a guessed shift and fall back to the format's
+// half-unit grid when the guess is poor; the fallback is exercised here by
+// handing the functions shifts and logarithms that are wrong on purpose.
+import logic; import bool; import nat; import option; import int; import omega; import rat;
+import dyadic; import float; import round; import round_at; import arith; import literal;
+fn mag_of({F: Format}, r: Float(F)) → Nat { match r { Fin(f) => f.mag, Inf(_, _) => 0, NaN(_) => 0 } }
+fn bexp_of({F: Format}, r: Float(F)) → Nat { match r { Fin(f) => f.bexp, Inf(_, _) => 0, NaN(_) => 0 } }
+fn neg_of({F: Format}, r: Float(F)) → Bool { match r { Fin(f) => f.neg, Inf(n, _) => n, NaN(_) => False } }
+fn d64(neg: Bool, m, b: Nat, ok: binary64().canonical(m, b).IsTrue()) → Finite(binary64()) { Finite(neg, m, b, ok) }
+fn s32(neg: Bool, m, b: Nat, ok: binary32().canonical(m, b).IsTrue()) → Finite(binary32()) { Finite(neg, m, b, ok) }
+fn one64() → Finite(binary64()) { d64(False, 4503599627370496, 1022, trivial) }
+fn two64() → Finite(binary64()) { d64(False, 4503599627370496, 1023, trivial) }
+fn three64() → Finite(binary64()) { d64(False, 6755399441055744, 1023, trivial) }
+fn two32() → Finite(binary32()) { s32(False, 8388608, 127, trivial) }
+
+// A rational at binary64.
+theorem third(): mag_of(binary64().round_rat(NearestEven, Rat(1, 3))) = 6004799503160661 { refl }
+theorem third_exp(): bexp_of(binary64().round_rat(NearestEven, Rat(1, 3))) = 1020 { refl }
+theorem third_up(): mag_of(binary64().round_rat(TowardPos, Rat(1, 3))) = 6004799503160662 { refl }
+theorem third_neg(): mag_of(binary64().round_rat(TowardNeg, Rat(-1, 3))) = 6004799503160662 { refl }
+theorem third_neg_sign(): neg_of(binary64().round_rat(TowardNeg, Rat(-1, 3))) = True { refl }
+theorem third_neg_zero(): mag_of(binary64().round_rat(TowardZero, Rat(-1, 3))) = 6004799503160661 { refl }
+theorem pi_ish(): mag_of(binary64().round_rat(NearestEven, Rat(22, 7))) = 7077085128725065 { refl }
+theorem pi_ish_exp(): bexp_of(binary64().round_rat(NearestEven, Rat(22, 7))) = 1023 { refl }
+theorem third_not_up(): (6004799503160662).leb(mag_of(binary64().round_rat(NearestEven, Rat(1, 3)))) = False { refl }
+
+// Ties: `2^53 + 1` and `2^53 + 3` lie halfway between two doubles.
+theorem tie_even(): mag_of(binary64().round_rat(NearestEven, 9007199254740993)) = 4503599627370496 { refl }
+theorem tie_up(): mag_of(binary64().round_rat(TowardPos, 9007199254740993)) = 4503599627370497 { refl }
+theorem tie_odd(): mag_of(binary64().round_rat(NearestEven, 9007199254740995)) = 4503599627370498 { refl }
+theorem tie_exp(): bexp_of(binary64().round_rat(NearestEven, 9007199254740993)) = 1075 { refl }
+
+// Below the least quantum `2^-1074`: a third of it, and its ties.
+theorem sub_third(): mag_of(binary64().round_quot(NearestEven, False, 1, 3, -1074)) = 0 { refl }
+theorem sub_third_up(): mag_of(binary64().round_quot(TowardPos, False, 1, 3, -1074)) = 1 { refl }
+theorem sub_tie(): mag_of(binary64().round_quot(NearestEven, False, 3, 2, -1074)) = 2 { refl }
+theorem sub_tie_even(): mag_of(binary64().round_quot(NearestEven, False, 5, 2, -1074)) = 2 { refl }
+theorem sub_tie_exp(): bexp_of(binary64().round_quot(NearestEven, False, 5, 2, -1074)) = 0 { refl }
+
+// Past the largest double.
+theorem over(): (binary64().round_quot(NearestEven, False, 1, 3, 1100)).is_inf() = True { refl }
+theorem over_zero(): mag_of(binary64().round_quot(TowardZero, False, 1, 3, 1100)) = 9007199254740991 { refl }
+theorem over_neg(): neg_of(binary64().round_quot(NearestEven, True, 1, 3, 1100)) = True { refl }
+
+// Any shift gives the rounding. A quotient too narrow to round (shift 0, or
+// negative) and one far too wide (shift 4000) both go to the grid. These are
+// at binary32: the grid is a long division as wide as the format's exponent
+// range, which at binary64 is past what a `refl` is given to spend.
+theorem narrow_shift(): mag_of(binary32().round_quot_at(NearestEven, False, 1, 3, 0, 0)) = 11184811 { refl }
+theorem narrow_shift_exp(): bexp_of(binary32().round_quot_at(NearestEven, False, 1, 3, 0, 0)) = 124 { refl }
+theorem negative_shift(): mag_of(binary32().round_quot_at(NearestEven, False, 22, 7, 0, -50)) = 13182098 { refl }
+theorem wide_shift(): mag_of(binary32().round_quot_at(NearestEven, False, 22, 7, 0, 4000)) = 13182098 { refl }
+theorem guessed_shift(): mag_of(binary32().round_quot(NearestEven, False, 22, 7, 0)) = 13182098 { refl }
+theorem grid(): mag_of(binary32().round_quot_grid(NearestEven, False, 22, 7, 0)) = 13182098 { refl }
+theorem shift_free(F: Format, mode: Mode, x: Rat, neg: Bool, n, d: Nat, e, s, t, g: Int, dpos: 0 < d, hx: Dyadic::SignedQuot(x, neg, n, d, e, g)):
+    Float::Same(F.round_quot_at(mode, neg, n, d, e, s), F.round_quot_at(mode, neg, n, d, e, t))
+{
+    F.rounds_unique(mode, x, F.round_quot_at(mode, neg, n, d, e, s), F.round_quot_at(mode, neg, n, d, e, t),
+        F.round_quot_at_correct(mode, x, neg, n, d, e, s, g, dpos, hx), F.round_quot_at_correct(mode, x, neg, n, d, e, t, g, dpos, hx))
+}
+
+// The shift read from the two widths lands: the quotient is neither past the
+// fast path's bits nor short of the precision, at the extremes of both
+// operands' leading bits.
+fn lands(n, d: Nat) → Bool {
+    let s = binary64().quot_shift(n, d);
+    !binary64().quot_over(n, d, s) && binary64().quot_wide(Nat::quot_num(n, s).ldiv_fuel(Nat::quot_den(d, s), binary64().quot_bits()))
+}
+theorem lands_ones(): lands(1, 1) = True { refl }
+theorem lands_least(): lands(4503599627370496, 9007199254740991) = True { refl }
+theorem lands_most(): lands(9007199254740991, 4503599627370496) = True { refl }
+theorem lands_small_over_large(): lands(1, 9007199254740991) = True { refl }
+theorem lands_large_over_small(): lands(9007199254740991, 1) = True { refl }
+theorem lands_inexact(): lands(1, 3) = True { refl }
+
+// Division at binary64.
+theorem div_third(): mag_of(one64().div(three64())) = 6004799503160661 { refl }
+theorem div_third_exp(): bexp_of(one64().div(three64())) = 1020 { refl }
+theorem div_third_up(): mag_of(one64().div(three64(), mode := TowardPos)) = 6004799503160662 { refl }
+theorem div_exact(): mag_of(three64().div(two64())) = 6755399441055744 { refl }
+theorem div_exact_exp(): bexp_of(three64().div(two64())) = 1022 { refl }
+theorem div_sign(): neg_of((-one64()).div(three64())) = True { refl }
+theorem div_tiny(): mag_of(Finite::min_subnormal(binary64()).div(three64())) = 0 { refl }
+theorem div_tiny_up(): mag_of(Finite::min_subnormal(binary64()).div(three64(), mode := TowardPos)) = 1 { refl }
+theorem div_over(): (Finite::max_finite(binary64()).div(Finite::min_subnormal(binary64()))).is_inf() = True { refl }
+
+// Square root at binary64, and at an exponent the function would not have
+// chosen: too coarse to round (the root has too few bits) and below the
+// grid both fall back.
+theorem root_two(): mag_of(two64().sqrt()) = 6369051672525773 { refl }
+theorem root_two_exp(): bexp_of(two64().sqrt()) = 1022 { refl }
+theorem root_two_up(): mag_of(two64().sqrt(mode := TowardPos)) = 6369051672525773 { refl }
+theorem root_two_down(): mag_of(two64().sqrt(mode := TowardZero)) = 6369051672525772 { refl }
+theorem root_four(): mag_of(two64().mul(two64()).finite().unwrap_or(one64()).sqrt()) = 4503599627370496 { refl }
+theorem root_two32(): mag_of(two32().sqrt_abs()) = 11863283 { refl }
+theorem root_coarse(): mag_of(two32().sqrt_from(NearestEven, -3)) = 11863283 { refl }
+theorem root_below_grid(): mag_of(two32().sqrt_from(NearestEven, -400)) = 11863283 { refl }
+theorem root_overfine(): mag_of(two32().sqrt_from(NearestEven, -100)) = 11863283 { refl }
+
+// A literal whose logarithm estimate is wrong still rounds: `0.1` with the
+// base's logarithm given as zero and as a hundred times too large.
+theorem tenth(): mag_of(binary64().round_decimal(NearestEven, Decimal(1, -1))) = 7205759403792794 { refl }
+theorem tenth32(): mag_of(binary32().round_decimal(NearestEven, Decimal(1, -1))) = 13421773 { refl }
+theorem tenth_no_log(): mag_of(binary32().round_scaled(NearestEven, 10, trivial, 0, 1, -1)) = 13421773 { refl }
+theorem tenth_wild_log(): mag_of(binary32().round_scaled(NearestEven, 10, trivial, 21770600, 1, -1)) = 13421773 { refl }
+theorem long_mantissa(): mag_of(binary64().round_decimal(NearestEven, Decimal(123456789012345678901234567890, 0))) = 7017705969039166 { refl }
+theorem long_mantissa_exp(): bexp_of(binary64().round_decimal(NearestEven, Decimal(123456789012345678901234567890, 0))) = 1118 { refl }

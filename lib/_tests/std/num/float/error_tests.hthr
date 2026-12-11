@@ -5,7 +5,7 @@
 // Moved from crates/elab/tests/lib_std_float_error.rs; the refusals that need
 // the checker stay in lib_std_float.rs.
 import logic; import bool; import nat; import option; import list; import int; import omega; import rat;
-import dyadic; import float; import round; import error; import relation_props; import algebra_rel; import ordered_field;
+import dyadic; import float; import round; import round_at; import error; import relation_props; import algebra_rel; import ordered_field;
 
 theorem u_near(): Rat::Same(e2m1().u(NearestEven), Rat(1, 4)) { refl }
 theorem u_dir(): Rat::Same(e2m1().u(TowardZero), Rat(1, 2)) { refl }

@@ -3,7 +3,7 @@
 // through enclosures that narrow, rounds with no `Option`. Tests, not
 // library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
-import logic; import bool; import nat; import int; import option; import omega; import rat; import creal; import dyadic; import float; import round; import window; import literal; import interval; import creal_interval; import round_real;
+import logic; import bool; import nat; import int; import option; import omega; import rat; import creal; import dyadic; import float; import round; import round_at; import window; import literal; import interval; import creal_interval; import round_real;
 
 fn third() → CReal { CReal::ofRat(Rat(1, 3)) }
 

@@ -1,0 +1,106 @@
+---
+title: Prove one Execute rule against the generated x86-64 step: ADD r64, r64
+status: open
+labels: [native,x86,semantics]
+area: heather-in-heather
+milestone: [hih-program-logic]
+created: 2026-12-11
+updated: 2026-12-11
+---
+
+[[isa-model-platform-assumption]] item 3 and [[hol-generated-isa-models]]
+item 4 both say Heather's own x86-64 rules should become lemmas about the
+generated model. This issue is the first one: `ADD r64, r64`, chosen because
+nothing about it is undefined, so everything hard that shows up is about the
+two models' shapes and not about the instruction.
+
+## The two sides
+
+Heather (`lib/std/arch/x86_64/x86_64.hthr`):
+
+- `MachineState<M> { gprs, flags, rip, memory: M }`; `Flags` are six
+  booleans and a `DefinedFlags` mask.
+- `Execute(decoded, before, outcome)` holds when the instruction reads only
+  defined flags and `outcome` is a fault or `execute_normal(decoded, before)`
+  with its undefined flags filled by any values.
+- `AddRR(destination, source)` runs `execute_add`: write the sum, set all six
+  flags, all defined.
+
+Generated (`vendor/sequent-isa/x86isa.hthr`):
+
+- `SqX86Machine<A, B, C, D>` over a storage record `SqX86Storage`; it also
+  has the vector registers, MXCSR, the direction flag and the FS and GS
+  bases, which Heather's state lacks.
+- `sq_step_with(ops, cpu, u, s) → SqX86Result<…>`: fetch up to fifteen
+  bytes at `rip`, `sq_decode`, execute. A function, made total by two
+  parameters: `u: SqEflags` supplies every flag an instruction leaves
+  undefined, `cpu: SqX86Cpu` every vendor-specific result.
+
+## The statement
+
+A relation `Agree(h, s)`: the general registers and `rip` are equal, memory
+agrees through the storage record, and each of the six flags agrees *where
+Heather's mask says it is defined*. Then, for the bytes Heather's encoder
+emits for `AddRR(d, r)`:
+
+```
+theorem add_rr_simulated(…, agree: Agree(before, s), fetched: <the bytes are at before.rip>):
+    (cpu: SqX86Cpu) → (u: SqEflags) →
+    Exists(λ after => Exists(λ next =>
+        Execute(decoded(AddRR(d, r)), before, Returned(after))
+        ∧ sq_step_with(ops, cpu, u, s) = SqNext(next)
+        ∧ Agree(after, next)))
+```
+
+The direction matters. Compiler theorems quantify over everything `Execute`
+allows, so they transfer to the generated model when every generated step
+(for every `u` and `cpu`) is one `Execute` allows. That is the direction
+above, and it is the one that moves trust. The converse (everything
+`Execute` allows is reached by some `u`) says Heather's relation is not
+looser than it need be; it is worth having and nothing rests on it. The
+wording in the two parent issues ("a step the generated model allows") is
+the converse and should be read as this.
+
+The hypothesis that the instruction reads only defined flags stays on
+Heather's side: where a flag is undefined the two states may differ in it,
+the generated step would read the generated state's value, and Heather's
+relation has no step at all. The simulation is of programs that do not get
+stuck, which is what the compiler proves of its output.
+
+## What it will show
+
+- **Decode.** `sq_decode` on `REX.W 01 /r` and `REX.W 03 /r` followed by
+  arbitrary bytes gives the generated `ADD` with length 3, for all 256
+  register pairs. Whether the kernel can run the generated decoder on a
+  list with an abstract tail, or needs a lemma per prefix shape, decides the
+  form of every later decode lemma.
+- **Storage.** An instance of `SqX86Storage` from Heather's memory
+  interface, and `sq_fetchable` against Heather's fetch
+  (`x86_64_fetch.hthr`).
+- **State.** `Agree` has to say what happens to the parts Heather lacks:
+  unchanged by this instruction, unconstrained in general.
+- **Flags.** `add_flags` against the generated flag computation: six
+  bit-vector identities, `bv_decide` material.
+- **Cost.** Ten whole-case theorems through Sequent's own harness ran the
+  kernel out of fuel (`docs/surveys/sequent-hol-isa-survey.md` §10.3). This
+  measures one instruction proved the intended way.
+
+## Then
+
+- A shift by an immediate greater than one: the first instruction where `u`
+  matters, proving that Heather's mask clears exactly the flags the
+  generated step takes from `u`. Any flag the generated model defines and
+  Heather's mask clears is a candidate for [[x86-flags-vendor-defined]]; any
+  the other way round is a bug in one of them.
+- A faulting instruction (`IDIV`): `SqFault` against Heather's `Exception`.
+- A memory operand.
+
+After those four the per-instruction lemma has a fixed shape and the rest of
+the table is volume, which is where the step-lemma layer of
+[[isa-model-platform-assumption]] item 4 starts.
+
+## Done when
+
+`add_rr_simulated` is proved in the library with the kernel cost of the
+proof recorded here, and the shape of `Agree` is settled with
+[[x86-64-machine-model]].
