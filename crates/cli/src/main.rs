@@ -156,6 +156,22 @@ fn one_malloc_arena() {}
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    // The front door (`heather_cli::args`, docs/infrastructure/cli-design.md
+    // §4): the command line is checked against its command's declaration
+    // and handed on in one spelling, or refused here with a coded
+    // diagnostic, or answered (help, version). Everything after this reads
+    // the canonical line.
+    let raw_args = match heather_cli::args::front_door(&raw_args) {
+        Ok(heather_cli::args::Outcome::Run(line)) => line,
+        Ok(heather_cli::args::Outcome::Print { text, stdout, code }) => {
+            if stdout { print!("{text}") } else { eprint!("{text}") }
+            return ExitCode::from(code);
+        }
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
+    };
     if let Some(code) = daemon::try_client_fast_path(&raw_args) {
         return code;
     }
@@ -184,7 +200,7 @@ fn run(args: Vec<String>) -> ExitCode {
             Ok(_) => usage(),
             Err(msg) => {
                 eprintln!("{}: {msg}", color::error_label(stderr_color));
-                eprintln!("{USAGE}");
+                eprint!("{}", usage_text());
                 ExitCode::from(2)
             }
         },
@@ -193,7 +209,7 @@ fn run(args: Vec<String>) -> ExitCode {
             Ok(_) => usage(),
             Err(msg) => {
                 eprintln!("{}: {msg}", color::error_label(stderr_color));
-                eprintln!("{USAGE}");
+                eprint!("{}", usage_text());
                 ExitCode::from(2)
             }
         },
@@ -203,7 +219,7 @@ fn run(args: Vec<String>) -> ExitCode {
                 Ok(_) => usage(),
                 Err(msg) => {
                     eprintln!("{}: {msg}", color::error_label(stderr_color));
-                    eprintln!("{USAGE}");
+                    eprint!("{}", usage_text());
                     ExitCode::from(2)
                 }
             },
@@ -229,31 +245,14 @@ fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
-pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--fix] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
-                     \x20      heather daemon [--socket <path>] [--idle-secs <n>] | status [--socket <path>] | stop [--socket <path>]\n\
-                     \x20      heather watch [-L <dir>]... [--cache] [--cache-dir <dir>] [--review] [--meaning-check] [--expectations] [--deny-axioms] [--interval-ms <n>] <file-or-dir>...\n\
-                     \x20      heather obligations [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file.hthr>...\n\
-                     \x20      heather axioms <target> [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file-or-dir>...\n\
-                     \x20      heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]\n\
-                     \x20      heather fmt [--check] <file-or-dir>...\n\
-                     \x20      heather sat <file.cnf>\n\
-                     \x20      heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]\n\
-                     \x20      heather reflect <file.hthr> <function> -o <output.hthr> [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--kernel-workers <n>]\n\
-                     \x20      heather warm-native <file.hthr>... (--cache-dir <dir> [--through <module> | --unbuilt] | --list) [--support-dir <dir>] [-L <dir>]... [--kernel-workers <n>]\n\
-                     \x20      heather write-elf <file.hthr> [<program>] -o <output> [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--world <dir>]\n\
-                     \x20      heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]\n\
-                     \x20      heather linked-exports <generated dir> [--check | --rows | --owned-rows]\n\
-                     \x20      heather lift-obj <file.o> <symbol> [-o <output.hthr>] [--name <prefix>]\n\
-                     \x20      heather audit-obj <file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check] [--work <dir>] [--cache-dir <dir>] [--accept-stale-images]\n\
-                     \x20      heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [-o <file.k0>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...\n\
-                     \x20      heather probe [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--min-lines <n>] [--max-depth <n>] [--timeout-ms <ms>] [--max-requests <n>] [--ladder <t1,t2,...>] [--only <decl>[,<decl>...]] [--json <file>] [--apply] <file-or-dir>...\n\
-                     \x20      heather web-bundle [-L <dir>]... [--cache-dir <dir>] -o <out-dir> <file-or-dir>...\n\
-                     \n\
-                     \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\
-                     \x20      resource limits for development runs, off unless asked for (`dev` is memory=8G,cpu=120,core=0).";
+/// The usage lines, written from the declarations (`heather_cli::args`):
+/// the hand-kept list this replaced had drifted from the parsers.
+pub(crate) fn usage_text() -> String {
+    heather_cli::args::help::overview()
+}
 
 fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+    eprint!("{}", usage_text());
     ExitCode::from(2)
 }
 
@@ -373,165 +372,75 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         unbuilt: false,
         build_worker: false,
     };
+    // The words are read by the spec (`heather_cli::args`): `check`'s
+    // declaration says which flags exist and which take a value, in every
+    // spelling (`--x v`, `--x=v`, `-L<dir>`, an alias). What each one means
+    // is this loop's. The front door has already refused a bad line; this
+    // reading also serves lines that reach it another way (the daemon's
+    // forwarded requests, `watch`, `web-bundle`).
+    let matches = heather_cli::args::read(vec![&heather_cli::args::spec::CHECK], args).map_err(|e| e.message)?;
     let mut files = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if let Some(dir) = a.strip_prefix("-L") {
-            let dir = if dir.is_empty() {
-                it.next().ok_or("`-L` needs a directory")?.clone()
-            } else {
-                dir.to_string()
-            };
-            let p = PathBuf::from(&dir);
-            let p = if p.is_absolute() || cwd == Path::new(".") { p } else { cwd.join(p) };
-            opts.search.push(p);
-            continue;
-        }
-        if a == "--daemon" || a == "--no-daemon" {
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--socket") {
-            if rest.is_empty() {
-                let _ = it.next().ok_or("`--socket` needs a path")?;
-            } else if !rest.starts_with('=') {
-                return Err(format!("unknown option `{a}`"));
+    for item in &matches.items {
+        let (name, value) = match item {
+            heather_cli::args::Item::Positional(p) => {
+                files.push(p.clone());
+                continue;
             }
-            continue;
-        }
-        if a == "--cache" {
-            opts.cache = true;
-            continue;
-        }
-        if a == "--json" {
-            opts.json = true;
-            continue;
-        }
-        if a == "--accept-stale-images" {
-            opts.cache = true;
-            opts.images = ImageFreshness::AcceptStale;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--kernel-workers") {
-            let spec = match rest.strip_prefix('=') {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ if rest.is_empty() => {
-                    it.next().ok_or("`--kernel-workers` needs a count")?.clone()
-                }
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            let n: usize = spec
-                .parse()
-                .map_err(|_| "`--kernel-workers` needs a positive integer".to_string())?;
-            if n == 0 {
-                return Err("`--kernel-workers` needs a positive integer".into());
+            heather_cli::args::Item::DoubleDash => continue,
+            heather_cli::args::Item::Flag { flag, value } => (flag.name, value.as_deref().unwrap_or("")),
+        };
+        match name {
+            "-L" => {
+                let p = PathBuf::from(value);
+                let p = if p.is_absolute() || cwd == Path::new(".") { p } else { cwd.join(p) };
+                opts.search.push(p);
             }
-            opts.kernel_workers = Some(n);
-            continue;
-        }
-        if a == "--deny-axioms" {
-            opts.deny_axioms = true;
-            continue;
-        }
-        if a == "--review" {
-            opts.review = true;
-            continue;
-        }
-        if a == "--fix" {
-            opts.fix = true;
-            continue;
-        }
-        if a == "--meaning-check" {
-            opts.meaning_check = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--world") {
-            let dir = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--world` needs a directory")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.world = Some(PathBuf::from(dir));
-            continue;
-        }
-        if a == "--expectations" {
-            opts.expectations = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--build-jobs") {
-            let spec = match rest.strip_prefix('=') {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--build-jobs` needs a count")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            match spec.parse::<usize>() {
+            // The daemon's client reads these; the resource rail is the
+            // process's own (`limits.rs`).
+            "--daemon" | "--no-daemon" | "--socket" | "--limits" => {}
+            "--cache" => opts.cache = true,
+            "--json" => opts.json = true,
+            "--accept-stale-images" => {
+                opts.cache = true;
+                opts.images = ImageFreshness::AcceptStale;
+            }
+            "--kernel-workers" => match value.parse::<usize>() {
+                Ok(n) if n > 0 => opts.kernel_workers = Some(n),
+                _ => return Err("`--kernel-workers` needs a positive integer".into()),
+            },
+            "--deny-axioms" => opts.deny_axioms = true,
+            "--review" => opts.review = true,
+            "--fix" => opts.fix = true,
+            "--meaning-check" => opts.meaning_check = true,
+            "--world" => opts.world = Some(PathBuf::from(value)),
+            "--expectations" => opts.expectations = true,
+            "--build-jobs" => match value.parse::<usize>() {
                 Ok(n) if n > 0 => opts.build_jobs = Some(n),
                 _ => return Err("`--build-jobs` needs a positive integer".into()),
-            }
-            continue;
-        }
-        if a == "--build-only" {
-            opts.build_only = true;
-            continue;
-        }
-        if a == "--build-first" {
-            opts.build_first.push(PathBuf::from(it.next().ok_or("`--build-first` needs a directory")?));
-            continue;
-        }
-        if a == "--build-times" {
-            opts.build_times = Some(PathBuf::from(it.next().ok_or("`--build-times` needs a file")?));
-            continue;
-        }
-        if a == "--unbuilt" {
-            opts.unbuilt = true;
-            continue;
-        }
-        if a == "--build-worker" {
-            opts.build_worker = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--only") {
-            let spec = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--only` needs a declaration name")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            let names: Vec<String> = spec.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
-            if names.is_empty() {
-                return Err("`--only` needs a declaration name".into());
-            }
-            opts.only.get_or_insert_with(Vec::new).extend(names);
-            continue;
-        }
-        // `--item-timings` is the spelling the native commands grew
-        // first; it is the same flag and writes the same table.
-        if let Some(rest) = a.strip_prefix("--timings").or_else(|| a.strip_prefix("--item-timings"))
-        {
-            let spec = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--timings` needs a file")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.timings = Some(stats::Dest::parse(&spec));
-            continue;
-        }
-        // `--cache-dir` implies `--cache`: naming a cache and not using it is
-        // never what anyone meant.
-        if let Some(rest) = a.strip_prefix("--cache-dir") {
-            let dir = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => {
-                    it.next().ok_or("`--cache-dir` needs a directory")?.clone()
+            },
+            "--build-only" => opts.build_only = true,
+            "--build-first" => opts.build_first.push(PathBuf::from(value)),
+            "--build-times" => opts.build_times = Some(PathBuf::from(value)),
+            "--unbuilt" => opts.unbuilt = true,
+            "--build-worker" => opts.build_worker = true,
+            "--only" => {
+                let names: Vec<String> = value.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+                if names.is_empty() {
+                    return Err("`--only` needs a declaration name".into());
                 }
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.cache_dir = PathBuf::from(dir);
-            opts.cache = true;
-            continue;
+                opts.only.get_or_insert_with(Vec::new).extend(names);
+            }
+            // `--item-timings`, the spelling the native commands grew
+            // first, reaches here as `--timings`: the spec names it an alias.
+            "--timings" => opts.timings = Some(stats::Dest::parse(value)),
+            // `--cache-dir` implies `--cache`: naming a cache and not using it
+            // is never what anyone meant.
+            "--cache-dir" => {
+                opts.cache_dir = PathBuf::from(value);
+                opts.cache = true;
+            }
+            other => return Err(format!("unknown option `{other}`")),
         }
-        if a.starts_with('-') {
-            return Err(format!("unknown option `{a}`"));
-        }
-        files.push(a.clone());
     }
     // The standard library, then the rest of `lib/` (the native compiler,
     // certgen), as the native builder and the editor search: modules there

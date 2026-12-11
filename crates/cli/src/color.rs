@@ -73,6 +73,31 @@ pub(crate) fn diagnostic(text: &str, severity: Severity, enabled: bool) -> Strin
     out
 }
 
+/// A refusal of the front door (`heather_cli::args::CliError::render`):
+/// the coded `error[…]` heading in the error colour, each `= label:` bold.
+pub(crate) fn cli_error(text: &str, enabled: bool) -> String {
+    if !enabled {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    for line in text.split_inclusive('\n') {
+        if let Some(end) = line.starts_with("error[").then(|| line.find(']')).flatten() {
+            out.push_str(&paint(&line[..=end], "1;31"));
+            out.push_str(&line[end + 1..]);
+        } else if let Some(rest) = line.strip_prefix("  = ")
+            && let Some(colon) = rest.find(':')
+            && !rest[..colon].contains(' ')
+        {
+            out.push_str("  ");
+            out.push_str(&paint(&format!("= {}", &rest[..colon + 1]), "1;34"));
+            out.push_str(&rest[colon + 1..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 pub(crate) fn error_label(enabled: bool) -> String {
     styled("error", "1;31", enabled)
 }

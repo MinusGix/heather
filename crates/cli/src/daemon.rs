@@ -177,25 +177,9 @@ fn env_disables_daemon() -> bool {
 /// when any of these are set, `heather check` runs locally so the exact
 /// process environment takes effect.
 fn has_process_scoped_env() -> bool {
-    const VARS: &[&str] = &[
-        "HEATHER_LIMITS",
-        "HEATHER_LEXER",
-        "HEATHER_LEXER_REPORT",
-        "HEATHER_KERNEL_SELF_CHECKS",
-        "HEATHER_VALUE_METRICS",
-        "HEATHER_RELOCATION_AUDIT",
-        "HEATHER_RELOCATION_DEBUG",
-        "HEATHER_MERKLE_SHARE",
-        "HEATHER_MODULE_WORKERS",
-        "HEATHER_TIMINGS",
-        "HEATHER_TIMINGS_DIR",
-        "HEATHER_ELF_ALLOCATOR",
-        "HEATHER_OPTIMIZE",
-        "HEATHER_OPTIMIZE_TRACE",
-        "HEATHER_READS",
-        "HEATHER_READ_TRACE",
-    ];
-    VARS.iter().any(|k| std::env::var_os(k).is_some())
+    // The list is the spec's: each variable declared `Daemon::Local` in
+    // `args/spec.rs` (`heather help env` shows them).
+    heather_cli::args::spec::process_scoped_env().any(|k| std::env::var_os(k).is_some())
 }
 
 /// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so
@@ -221,7 +205,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             "eval" => REQ_EVAL,
             _ => REQ_REFLECT,
         };
-        return try_native_client_fast_path(req, rest);
+        return try_native_client_fast_path(cmd, req, rest);
     }
     if cmd != "check" {
         return None;
@@ -266,18 +250,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
         }
-        // Process-scoped flags (resource limits, batch build planner) run locally.
-        if a == "--limits"
-            || a.starts_with("--limits=")
-            || a == "--build-jobs"
-            || a.starts_with("--build-jobs=")
-            || a == "--build-only"
-            || a == "--build-first"
-            || a == "--build-times"
-            || a == "--unbuilt"
-            || a == "--build-worker"
-            || a == "--fix"
-        {
+        // Process-scoped flags (resource limits, the batch build planner,
+        // `--fix`'s writes) run locally: each is declared `Daemon::Local` in
+        // `args/spec.rs`.
+        if heather_cli::args::forces_local("check", a) {
             return None;
         }
         if a == "--cache" || a == "--accept-stale-images" {
@@ -296,10 +272,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         }
         // Track whether any positional file/dir argument was given; options with
         // a separate value argument skip their value from positional detection.
-        let takes_next = matches!(
-            a.as_str(),
-            "-L" | "--cache-dir" | "--kernel-workers" | "--world" | "--only" | "--timings" | "--item-timings"
-        );
+        let takes_next = heather_cli::args::takes_value("check", a);
         if takes_next {
             forwarded.push(a.clone());
             if let Some(next) = rest.get(i + 1) {
@@ -351,7 +324,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
     client_request(&sock, REQ_CHECK, &forwarded, explicit_daemon, allow_railed_spawn)
 }
 
-fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
+fn try_native_client_fast_path(command: &str, req: u8, rest: &[String]) -> Option<ExitCode> {
     let mut explicit_daemon = false;
     let mut no_daemon = env_disables_daemon();
     let mut socket: Option<PathBuf> = None;
@@ -378,7 +351,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         // The resource rail is the process's own, as for `check`: a run
         // that asks for one runs locally under it (the daemon would refuse
         // the flag, and could not apply it to itself).
-        if a == "-h" || a == "--help" || a == "--limits" || a.starts_with("--limits=") {
+        if a == "-h" || a == "--help" || heather_cli::args::forces_local(command, a) {
             return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {
@@ -394,12 +367,6 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             }
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
-        }
-        // Resource limits are the process's own, as for `check`: a run that
-        // asks for them runs locally, never forwarded to a daemon that would
-        // refuse the flag (and could not apply it to itself).
-        if a == "--limits" || a.starts_with("--limits=") {
-            return None;
         }
         if a == "--cache" {
             has_cache = true;
@@ -421,12 +388,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             forwarded.extend(rest[i..].iter().cloned());
             break;
         }
-        let takes_next = matches!(
-            a.as_str(),
-            "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
-                | "--symbol" | "--entry" | "--stack" | "--world" | "--support-dir"
-                | "--elf" | "--asm" | "--arg" | "--type" | "--limit"
-        );
+        let takes_next = heather_cli::args::takes_value(command, a);
         if takes_next {
             forwarded.push(a.clone());
             if let Some(next) = rest.get(i + 1) {
@@ -863,12 +825,12 @@ impl ResidentState {
         let (opts, files) = match parse_check_args_in(args, cwd) {
             Ok((opts, files)) if !files.is_empty() => (opts, files),
             Ok(_) => {
-                let _ = writeln!(err, "{}", crate::USAGE);
+                let _ = write!(err, "{}", crate::usage_text());
                 return (2, out, err, watched);
             }
             Err(msg) => {
                 let _ = writeln!(err, "{}: {msg}", color::error_label(stderr_color));
-                let _ = writeln!(err, "{}", crate::USAGE);
+                let _ = write!(err, "{}", crate::usage_text());
                 return (2, out, err, watched);
             }
         };
@@ -2767,9 +2729,9 @@ mod tests {
     #[test]
     fn a_native_command_with_limits_runs_locally() {
         for limits in [&["--limits", "dev"][..], &["--limits=dev,cpu=60"]] {
-            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT, super::REQ_COMPILE_OWNED, super::REQ_EVAL] {
+            for (command, req) in [("compile-x86", super::REQ_COMPILE_X86), ("write-elf", super::REQ_WRITE_ELF), ("reflect", super::REQ_REFLECT), ("compile-owned", super::REQ_COMPILE_OWNED), ("eval", super::REQ_EVAL)] {
                 let args: Vec<String> = ["m.hthr", "f", "--daemon"].iter().chain(limits).map(|a| a.to_string()).collect();
-                assert!(super::try_native_client_fast_path(req, &args).is_none(), "{args:?}");
+                assert!(super::try_native_client_fast_path(command, req, &args).is_none(), "{args:?}");
             }
         }
     }
