@@ -59,3 +59,9 @@ people will run it.
   - **Measuring:** `web/test/measure.mjs` prints the table, and CI puts it
     in each run's summary. DevTools' CPU throttling does not reach the
     worker, so a phone needs a phone.
+
+- 2026-12-11: After merging master, the same six roots close over 50
+  modules (was 41): 27 MB of images, about 3.4 MB gzipped (was 16 MB and
+  2.3 MB). A buffer with no imports still fetches 20 of them. `rat` and
+  `tactics` stay out: [[library-fails-from-source-bitvec-signed-omega]] is
+  still open.
