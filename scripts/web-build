@@ -2,7 +2,7 @@
 # Build Heather for the browser: the WebAssembly module (crates/web for
 # `wasm32-wasip1`) and the page that runs it (web/), into web/dist.
 #
-# Usage: scripts/web-build [--dev] [--wasm-only] [--library <file-or-dir>]...
+# Usage: scripts/web-build [--dev] [--wasm-only] [--site] [--library <file-or-dir>]...
 #
 #   --dev        the dev profile (its optimized elaborator crates, line tables;
 #                faster to build, larger module) instead of release
@@ -14,6 +14,8 @@
 #                are built by the native `heather check --cache` into
 #                target/web-library-images, so a rebuild only redoes what
 #                changed. Repeatable; e.g. --library lib/std/data/sorting.hthr
+#   --site       the published page: the library roots web/library-roots.txt
+#                lists (as many --library flags)
 #
 # Then serve web/dist with any static server, e.g.
 #   python3 -m http.server -d web/dist 8000
@@ -37,6 +39,11 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "scripts/web-build: --library needs a file or directory" >&2; exit 2; }
       LIBRARY+=("$2")
       shift
+      ;;
+    --site)
+      while read -r root; do
+        [[ -z $root || $root == \#* ]] || LIBRARY+=("$root")
+      done < web/library-roots.txt
       ;;
     *) echo "scripts/web-build: unknown argument $1" >&2; exit 2 ;;
   esac

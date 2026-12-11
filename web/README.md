@@ -7,9 +7,11 @@ Lean's Natural Number Game. Nothing runs on a server.
 ```bash
 scripts/web-build                         # module + page into web/dist
 scripts/web-build --library lib/std/data/sorting.hthr   # ... with that closure's images
+scripts/web-build --site                  # ... with the published page's library (library-roots.txt)
 python3 -m http.server -d web/dist 8000   # then open http://localhost:8000
 node web/test/smoke.mjs                   # the module, as the page drives it
 node web/test/browser.mjs                 # the page, in headless Chromium
+node web/test/measure.mjs                 # first checks in Chromium, by buffer
 ```
 
 - `src/`: the page (`app.js`), the checker's worker (`worker.js`), the
