@@ -279,7 +279,9 @@ when the tie stays), and `none_h(h, st, even)` with the tie branch.
   `1 < u_den(mode)`, which every caller already had (`n < u_den`).
 - *`rounds_beyond` needs a strict threshold.* At `ovf` itself a staying tie
   rounds finite while a larger value overflows, so the hypothesis is now
-  `ovf < y`; its one caller's `y` was strictly past anyway.
+  `ovf < y`; its one caller's `y` was strictly past anyway. (The lemma and
+  its caller, the literal's window route, are gone since literals round by
+  shifts: `floating-point-design.md` §15, §20.2.)
 - *Value-same floats have one code parity* (`Finite::even_of_same_val`,
   from `parts_of_same_val`, which now gives the exponent as well as the
   significand).

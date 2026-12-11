@@ -68,3 +68,7 @@ more reason the operations built on them do not evaluate.
 
 - `q2` and `c2` evaluate in the fast evaluator in about the time `q3` takes;
 - `tie()` prints.
+
+## Log
+
+- 2026-12-11: Item 1 had a larger consequence than the float rounding: `Nat::ldiv_step` and `Nat::isqrt_step` branched on `Nat::le_dec`, so `heather eval` finished no long division or integer root of machine-sized numbers. Both now branch on `Nat::leb` through `Nat::le_decb` ([[nat-wide-evaluation]], [[float-ops-evaluate-at-binary64]] step 3). `le_dec` itself is unchanged. Item 3 (printing a `Float`) still holds at this commit: the conformance sweep compares fields to a `Bool` for that reason.
