@@ -10,12 +10,11 @@
 // own reasoning (issues/float-conformance-vectors.md). This is a fixed sample
 // of the vectors; `scripts/float-conformance/run sweep` evaluates all of them.
 //
-// A binary64 result is stated through `Format::round_dyadic_win` on the exact
-// sum, product or fused result of the operands, since the operations do not
-// evaluate at binary64 (issues/nat-wide-evaluation.md): those theorems check
-// the rounding, not the operations' special cases.
+// Division and square root at binary64 are not here: they do not evaluate
+// there yet (issues/float-ops-evaluate-at-binary64.md). Every other operation
+// is stated through the operation itself at every format.
 import logic; import bool; import nat; import option; import int; import omega; import rat;
-import dyadic; import float; import round; import error; import arith; import round_real;
+import dyadic; import float; import round; import error; import arith;
 fn hf(neg: Bool, m, b: Nat, ok: binary16().canonical(m, b).IsTrue()) → Float(binary16()) { Fin(Finite(neg, m, b, ok)) }
 fn hq(neg: Bool, m, b: Nat, ok: binary16().canonical(m, b).IsTrue()) → Finite(binary16()) { Finite(neg, m, b, ok) }
 fn hi(neg: Bool) → Float(binary16()) { Inf(neg, trivial) }
@@ -33,343 +32,411 @@ theorem v0(): Float::sqrt(sf(False, 0, 0, trivial), mode := NearestEven) = sf(Fa
 theorem v1(): Float::sqrt(sf(False, 0, 0, trivial), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
 theorem v2(): Float::sqrt(sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
 theorem v3(): Float::sqrt(sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v4(): Float::convert(sf(False, 0, 0, trivial), binary16(), mode := NearestEven) = hf(False, 0, 0, trivial) { refl }
-theorem v5(): Float::convert(sf(True, 1, 0, trivial), binary16(), mode := NearestEven) = hf(True, 0, 0, trivial) { refl }
-theorem v6(): Float::convert(sf(False, 8388608, 101, trivial), binary16(), mode := TowardNeg) = hf(False, 0, 0, trivial) { refl }
-theorem v7(): Float::convert(sf(False, 4194304, 0, trivial), binary16(), mode := TowardZero) = hf(False, 0, 0, trivial) { refl }
-theorem v8(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v9(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
-theorem v10(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
-theorem v11(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v12(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v13(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = sf(True, 0, 0, trivial) { refl }
-theorem v14(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
-theorem v15(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v16(): Float::mul(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v17(): Float::mul(sf(True, 8388608, 0, trivial), sf(True, 8388608, 102, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v18(): Float::mul(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
-theorem v19(): Float::mul(sf(False, 2, 0, trivial), sf(False, 4194304, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v20(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
-theorem v21(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
-theorem v22(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
-theorem v23(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
-theorem v24(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
-theorem v25(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 1, 0, trivial) { refl }
-theorem v26(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
-theorem v27(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 1, 0, trivial) { refl }
-theorem v28(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(True, 1, 0, trivial) { refl }
-theorem v29(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
-theorem v30(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(True, 1, 0, trivial) { refl }
-theorem v31(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(True, 1, 0, trivial) { refl }
-theorem v32(): Float::div(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v33(): Float::div(sf(True, 8388608, 102, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = sf(True, 0, 0, trivial) { refl }
-theorem v34(): Float::div(sf(True, 13981013, 124, trivial), si(True), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
-theorem v35(): Float::div(sf(False, 0, 0, trivial), sf(True, 8388608, 126, trivial), mode := TowardZero) = sf(True, 0, 0, trivial) { refl }
-theorem v36(): Float::add(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), mode := NearestEven) = sf(False, 8388608, 0, trivial) { refl }
-theorem v37(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 12582912, 126, trivial), mode := NearestEven) = sf(False, 8388608, 253, trivial) { refl }
-theorem v38(): Float::add(sf(True, 13981013, 124, trivial), sf(True, 1, 0, trivial), mode := NearestEven) = sf(True, 13981013, 124, trivial) { refl }
-theorem v39(): Float::add(sf(False, 8388608, 101, trivial), sf(True, 13981013, 124, trivial), mode := TowardNeg) = sf(True, 13981012, 124, trivial) { refl }
-theorem v40(): Float::add(sf(True, 13981013, 124, trivial), sf(True, 8388608, 0, trivial), mode := TowardNeg) = sf(True, 13981014, 124, trivial) { refl }
-theorem v41(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 8388608, 190, trivial), mode := TowardPos) = sf(False, 8388609, 253, trivial) { refl }
-theorem v42(): Float::add(sf(False, 0, 0, trivial), sf(True, 8388608, 0, trivial), mode := TowardZero) = sf(True, 8388608, 0, trivial) { refl }
-theorem v43(): Float::add(sf(False, 8388608, 253, trivial), sf(True, 12582912, 126, trivial), mode := TowardZero) = sf(False, 16777215, 252, trivial) { refl }
-theorem v44(): Float::sub(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), mode := NearestEven) = sf(True, 8388608, 0, trivial) { refl }
-theorem v45(): Float::sub(sf(False, 8388608, 253, trivial), sf(False, 8388608, 190, trivial), mode := NearestEven) = sf(False, 8388608, 253, trivial) { refl }
-theorem v46(): Float::sub(sf(True, 13981013, 124, trivial), sf(False, 14680069, 127, trivial), mode := NearestEven) = sf(True, 16427696, 127, trivial) { refl }
-theorem v47(): Float::sub(sf(False, 8388608, 253, trivial), sf(False, 8388609, 126, trivial), mode := TowardNeg) = sf(False, 16777215, 252, trivial) { refl }
-theorem v48(): Float::sub(sf(False, 0, 0, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = sf(True, 8388609, 126, trivial) { refl }
-theorem v49(): Float::sub(sf(False, 16777215, 253, trivial), sf(False, 8388608, 0, trivial), mode := TowardPos) = sf(False, 16777215, 253, trivial) { refl }
-theorem v50(): Float::sub(sf(False, 0, 0, trivial), sf(False, 14680069, 127, trivial), mode := TowardZero) = sf(True, 14680069, 127, trivial) { refl }
-theorem v51(): Float::sub(sf(False, 16777215, 253, trivial), sf(False, 4194304, 0, trivial), mode := TowardZero) = sf(False, 16777214, 253, trivial) { refl }
-theorem v52(): Float::add(sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
-theorem v53(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
-theorem v54(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
-theorem v55(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
-theorem v56(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(True) { refl }
-theorem v57(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(True) { refl }
-theorem v58(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(True) { refl }
-theorem v59(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(True) { refl }
-theorem v60(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := NearestEven)).is_nan() = True { refl }
-theorem v61(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardNeg)).is_nan() = True { refl }
-theorem v62(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardPos)).is_nan() = True { refl }
-theorem v63(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardZero)).is_nan() = True { refl }
-theorem v64(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
-theorem v65(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v66(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
-theorem v67(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
-theorem v68(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
-theorem v69(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v70(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
-theorem v71(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
-theorem v72(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
-theorem v73(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v74(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
-theorem v75(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
-theorem v76(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
-theorem v77(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v78(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
-theorem v79(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
-theorem v80(): Float::sqrt(sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 11863283, 51, trivial) { refl }
-theorem v81(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := NearestEven) = sf(False, 11863283, 125, trivial) { refl }
-theorem v82(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 11863283, 51, trivial) { refl }
-theorem v83(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardNeg) = sf(False, 11863283, 125, trivial) { refl }
-theorem v84(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 11863284, 51, trivial) { refl }
-theorem v85(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardPos) = sf(False, 11863284, 125, trivial) { refl }
-theorem v86(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 11863283, 51, trivial) { refl }
-theorem v87(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardZero) = sf(False, 11863283, 125, trivial) { refl }
-theorem v88(): binary64().round_dyadic_win(NearestEven, sq(False, 1, 0, trivial).dyadic()) = df(False, 4503599627370496, 873, trivial) { refl }
-theorem v89(): binary64().round_dyadic_win(NearestEven, sq(False, 8388608, 253, trivial).dyadic()) = df(False, 4503599627370496, 1149, trivial) { refl }
-theorem v90(): binary64().round_dyadic_win(TowardNeg, sq(False, 1, 0, trivial).dyadic()) = df(False, 4503599627370496, 873, trivial) { refl }
-theorem v91(): binary64().round_dyadic_win(TowardNeg, sq(False, 8388608, 253, trivial).dyadic()) = df(False, 4503599627370496, 1149, trivial) { refl }
-theorem v92(): binary64().round_dyadic_win(TowardPos, sq(False, 1, 0, trivial).dyadic()) = df(False, 4503599627370496, 873, trivial) { refl }
-theorem v93(): binary64().round_dyadic_win(TowardPos, sq(False, 8388608, 253, trivial).dyadic()) = df(False, 4503599627370496, 1149, trivial) { refl }
-theorem v94(): binary64().round_dyadic_win(TowardZero, sq(False, 1, 0, trivial).dyadic()) = df(False, 4503599627370496, 873, trivial) { refl }
-theorem v95(): binary64().round_dyadic_win(TowardZero, sq(False, 8388608, 253, trivial).dyadic()) = df(False, 4503599627370496, 1149, trivial) { refl }
-theorem v96(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = si(False) { refl }
-theorem v97(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = si(False) { refl }
-theorem v98(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = si(False) { refl }
-theorem v99(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = si(False) { refl }
-theorem v100(): Float::div(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
-theorem v101(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 8388609, 126, trivial), mode := NearestEven) = sf(False, 16777212, 253, trivial) { refl }
-theorem v102(): Float::div(sf(False, 8388608, 0, trivial), sf(False, 8388609, 0, trivial), mode := TowardNeg) = sf(False, 16777214, 125, trivial) { refl }
-theorem v103(): Float::div(sf(False, 16777214, 253, trivial), sf(True, 8388608, 190, trivial), mode := TowardNeg) = sf(True, 16777214, 189, trivial) { refl }
-theorem v104(): Float::div(sf(False, 8388607, 0, trivial), sf(False, 8388608, 62, trivial), mode := TowardPos) = sf(False, 16777214, 63, trivial) { refl }
-theorem v105(): Float::div(sf(False, 8388608, 190, trivial), sf(True, 8388607, 0, trivial), mode := TowardPos) = sf(True, 16777215, 253, trivial) { refl }
-theorem v106(): Float::div(sf(False, 8388608, 0, trivial), sf(False, 2, 0, trivial), mode := TowardZero) = sf(False, 8388608, 148, trivial) { refl }
-theorem v107(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 16777215, 125, trivial), mode := TowardZero) = sf(False, 16777214, 253, trivial) { refl }
-theorem v108(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
-theorem v109(): Float::mul(sf(False, 4194304, 0, trivial), sf(False, 13981013, 124, trivial), mode := TowardNeg) = sf(False, 1747626, 0, trivial) { refl }
-theorem v110(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = sf(False, 2, 0, trivial) { refl }
-theorem v111(): Float::mul(sf(True, 1, 0, trivial), sf(True, 13981013, 124, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
-theorem v112(): Float::div(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
-theorem v113(): Float::div(sf(False, 2, 0, trivial), sf(False, 8388610, 126, trivial), mode := TowardNeg) = sf(False, 1, 0, trivial) { refl }
-theorem v114(): Float::div(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
-theorem v115(): Float::div(sf(True, 8388608, 0, trivial), sf(True, 12582912, 127, trivial), mode := TowardPos) = sf(False, 2796203, 0, trivial) { refl }
-theorem v116(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388608, 253, trivial), mode := NearestEven) = sf(False, 8388608, 104, trivial) { refl }
-theorem v117(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 4194304, 0, trivial), mode := NearestEven) = sf(False, 16777214, 126, trivial) { refl }
-theorem v118(): Float::mul(sf(False, 8388608, 0, trivial), sf(False, 12582912, 127, trivial), mode := TowardNeg) = sf(False, 12582912, 1, trivial) { refl }
-theorem v119(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 8388608, 101, trivial), mode := TowardNeg) = sf(False, 16777214, 228, trivial) { refl }
-theorem v120(): Float::mul(sf(False, 8388607, 0, trivial), sf(True, 16777215, 253, trivial), mode := TowardPos) = sf(True, 16777213, 127, trivial) { refl }
-theorem v121(): Float::mul(sf(False, 16777214, 253, trivial), sf(True, 8388608, 190, trivial), mode := TowardPos) = sf(True, 16777215, 253, trivial) { refl }
-theorem v122(): Float::mul(sf(False, 8388608, 0, trivial), sf(False, 8388608, 253, trivial), mode := TowardZero) = sf(False, 8388608, 127, trivial) { refl }
-theorem v123(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 16777215, 125, trivial), mode := TowardZero) = sf(False, 16777213, 253, trivial) { refl }
-theorem v124(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
-theorem v125(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
-theorem v126(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
-theorem v127(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
-theorem v128(): Float::convert(sf(False, 8388608, 126, trivial), binary16(), mode := NearestEven) = hf(False, 1024, 14, trivial) { refl }
-theorem v129(): Float::convert(sf(False, 13981013, 124, trivial), binary16(), mode := NearestEven) = hf(False, 1707, 12, trivial) { refl }
-theorem v130(): Float::convert(sf(False, 16777215, 125, trivial), binary16(), mode := TowardNeg) = hf(False, 2047, 13, trivial) { refl }
-theorem v131(): Float::convert(sf(False, 14680069, 127, trivial), binary16(), mode := TowardNeg) = hf(False, 1792, 15, trivial) { refl }
-theorem v132(): Float::convert(sf(False, 8388610, 126, trivial), binary16(), mode := TowardPos) = hf(False, 1025, 14, trivial) { refl }
-theorem v133(): Float::convert(sf(True, 8388609, 126, trivial), binary16(), mode := TowardPos) = hf(True, 1024, 14, trivial) { refl }
-theorem v134(): Float::convert(sf(False, 16777215, 125, trivial), binary16(), mode := TowardZero) = hf(False, 2047, 13, trivial) { refl }
-theorem v135(): Float::convert(sf(False, 14680069, 127, trivial), binary16(), mode := TowardZero) = hf(False, 1792, 15, trivial) { refl }
-theorem v136(): Float::div(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = si(False) { refl }
-theorem v137(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 12582912, 101, trivial), mode := NearestEven) = si(False) { refl }
-theorem v138(): Float::div(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = si(True) { refl }
-theorem v139(): Float::div(sf(False, 8388608, 127, trivial), sf(False, 2, 0, trivial), mode := TowardPos) = si(False) { refl }
-theorem v140(): Float::mul(sf(False, 8388609, 126, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
-theorem v141(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 16777214, 253, trivial), mode := NearestEven) = si(False) { refl }
-theorem v142(): Float::mul(sf(False, 8388609, 126, trivial), sf(True, 16777215, 253, trivial), mode := TowardNeg) = si(True) { refl }
-theorem v143(): Float::mul(sf(False, 8388608, 127, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
-theorem v144(): Float::convert(sf(False, 8388608, 103, trivial), binary16(), mode := NearestEven) = hf(False, 2, 0, trivial) { refl }
-theorem v145(): Float::convert(sf(False, 8388609, 102, trivial), binary16(), mode := TowardNeg) = hf(False, 1, 0, trivial) { refl }
-theorem v146(): Float::convert(sf(False, 4194304, 0, trivial), binary16(), mode := TowardPos) = hf(False, 1, 0, trivial) { refl }
-theorem v147(): Float::convert(sf(False, 8388608, 101, trivial), binary16(), mode := TowardPos) = hf(False, 1, 0, trivial) { refl }
-theorem v148(): Float::convert(sf(False, 8388608, 253, trivial), binary16(), mode := NearestEven) = hi(False) { refl }
-theorem v149(): Float::convert(sf(False, 8388608, 190, trivial), binary16(), mode := NearestEven) = hi(False) { refl }
-theorem v150(): Float::convert(sf(True, 16777215, 253, trivial), binary16(), mode := TowardNeg) = hi(True) { refl }
-theorem v151(): Float::convert(sf(False, 16777215, 253, trivial), binary16(), mode := TowardPos) = hi(False) { refl }
-theorem v152(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 8388608, 253, trivial), mode := NearestEven) = si(False) { refl }
-theorem v153(): Float::add(sf(True, 16777215, 253, trivial), sf(True, 8388608, 0, trivial), mode := TowardNeg) = si(True) { refl }
-theorem v154(): Float::add(sf(False, 12582912, 126, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
-theorem v155(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 12582912, 126, trivial), mode := TowardPos) = si(False) { refl }
-theorem v156(): Float::sub(sf(False, 8388608, 253, trivial), sf(True, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
-theorem v157(): Float::sub(sf(True, 16777215, 253, trivial), sf(False, 8388608, 0, trivial), mode := TowardNeg) = si(True) { refl }
-theorem v158(): Float::sub(sf(True, 16777215, 253, trivial), sf(False, 13981013, 124, trivial), mode := TowardNeg) = si(True) { refl }
-theorem v159(): Float::sub(sf(False, 12582912, 101, trivial), sf(True, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
-theorem v160(): Float::sqrt(si(False), mode := NearestEven) = si(False) { refl }
-theorem v161(): Float::sqrt(si(False), mode := TowardNeg) = si(False) { refl }
-theorem v162(): Float::sqrt(si(False), mode := TowardPos) = si(False) { refl }
-theorem v163(): Float::sqrt(si(False), mode := TowardZero) = si(False) { refl }
-theorem v164(): Float::convert(si(False), binary16(), mode := NearestEven) = hi(False) { refl }
-theorem v165(): Float::convert(si(False), binary16(), mode := TowardNeg) = hi(False) { refl }
-theorem v166(): Float::convert(si(False), binary16(), mode := TowardPos) = hi(False) { refl }
-theorem v167(): Float::convert(si(False), binary16(), mode := TowardZero) = hi(False) { refl }
-theorem v168(): Float::div(si(False), sf(False, 0, 0, trivial), mode := NearestEven) = si(False) { refl }
-theorem v169(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardNeg) = si(False) { refl }
-theorem v170(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardPos) = si(False) { refl }
-theorem v171(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardZero) = si(False) { refl }
-theorem v172(): (Float::sub(si(False), si(False), mode := NearestEven)).is_nan() = True { refl }
-theorem v173(): (Float::sub(si(False), si(False), mode := TowardNeg)).is_nan() = True { refl }
-theorem v174(): (Float::sub(si(False), si(False), mode := TowardPos)).is_nan() = True { refl }
-theorem v175(): (Float::sub(si(False), si(False), mode := TowardZero)).is_nan() = True { refl }
-theorem v176(): (Float::add(si(False), si(True), mode := NearestEven)).is_nan() = True { refl }
-theorem v177(): (Float::add(si(False), si(True), mode := TowardNeg)).is_nan() = True { refl }
-theorem v178(): (Float::add(si(False), si(True), mode := TowardPos)).is_nan() = True { refl }
-theorem v179(): (Float::add(si(False), si(True), mode := TowardZero)).is_nan() = True { refl }
-theorem v180(): (Float::sqrt(sn(), mode := NearestEven)).is_nan() = True { refl }
-theorem v181(): (Float::sqrt(sn(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v182(): (Float::sqrt(sn(), mode := TowardPos)).is_nan() = True { refl }
-theorem v183(): (Float::sqrt(sn(), mode := TowardZero)).is_nan() = True { refl }
-theorem v184(): (Float::convert(sn(), binary16(), mode := NearestEven)).is_nan() = True { refl }
-theorem v185(): (Float::convert(sn(), binary16(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v186(): (Float::convert(sn(), binary16(), mode := TowardPos)).is_nan() = True { refl }
-theorem v187(): (Float::convert(sn(), binary16(), mode := TowardZero)).is_nan() = True { refl }
-theorem v188(): (Float::sqrt(sf(True, 1, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
-theorem v189(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
-theorem v190(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
-theorem v191(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
-theorem v192(): Float::convert(df(False, 0, 0, trivial), binary32(), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v193(): Float::convert(df(True, 1, 0, trivial), binary32(), mode := NearestEven) = sf(True, 0, 0, trivial) { refl }
-theorem v194(): Float::convert(df(False, 4503599627370496, 510, trivial), binary32(), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
-theorem v195(): Float::convert(df(False, 2, 0, trivial), binary32(), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v196(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() + dq(False, 1, 0, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v197(): binary64().round_dyadic_win(TowardNeg, dq(False, 0, 0, trivial).dyadic() + dq(False, 1, 0, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v198(): binary64().round_dyadic_win(TowardPos, dq(False, 0, 0, trivial).dyadic() + dq(False, 1, 0, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v199(): binary64().round_dyadic_win(TowardZero, dq(False, 0, 0, trivial).dyadic() + dq(False, 1, 0, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v200(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v201(): binary64().round_dyadic_win(TowardNeg, dq(False, 0, 0, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v202(): binary64().round_dyadic_win(TowardPos, dq(False, 0, 0, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v203(): binary64().round_dyadic_win(TowardZero, dq(False, 0, 0, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v204(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() + dq(False, 4503599627370496, 0, trivial).dyadic()) = df(False, 4503599627370496, 0, trivial) { refl }
-theorem v205(): binary64().round_dyadic_win(NearestEven, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 4503599627370496, 1023, trivial).dyadic()) = df(False, 4503599627370496, 1023, trivial) { refl }
-theorem v206(): binary64().round_dyadic_win(TowardNeg, dq(False, 1, 0, trivial).dyadic() + dq(False, 4503599627370497, 0, trivial).dyadic()) = df(False, 4503599627370498, 0, trivial) { refl }
-theorem v207(): binary64().round_dyadic_win(TowardNeg, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 4503599627370497, 969, trivial).dyadic()) = df(False, 7881299347898369, 969, trivial) { refl }
-theorem v208(): binary64().round_dyadic_win(TowardPos, dq(False, 0, 0, trivial).dyadic() + dq(False, 4503599627370497, 0, trivial).dyadic()) = df(False, 4503599627370497, 0, trivial) { refl }
-theorem v209(): binary64().round_dyadic_win(TowardPos, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 6755399441055744, 1023, trivial).dyadic()) = df(False, 6755399441055745, 1023, trivial) { refl }
-theorem v210(): binary64().round_dyadic_win(TowardZero, dq(False, 1, 0, trivial).dyadic() + dq(False, 4503599627370497, 0, trivial).dyadic()) = df(False, 4503599627370498, 0, trivial) { refl }
-theorem v211(): binary64().round_dyadic_win(TowardZero, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 4503599627370497, 969, trivial).dyadic()) = df(False, 7881299347898369, 969, trivial) { refl }
-theorem v212(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() + dq(True, 4503599627370496, 0, trivial).dyadic()) = df(True, 4503599627370496, 0, trivial) { refl }
-theorem v213(): binary64().round_dyadic_win(NearestEven, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 4503599627370496, 1022, trivial).dyadic()) = df(False, 4503599627370496, 1022, trivial) { refl }
-theorem v214(): binary64().round_dyadic_win(TowardNeg, dq(False, 1, 0, trivial).dyadic() + dq(True, 4503599627370497, 0, trivial).dyadic()) = df(True, 4503599627370496, 0, trivial) { refl }
-theorem v215(): binary64().round_dyadic_win(TowardNeg, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 6755399441055744, 1022, trivial).dyadic()) = df(False, 6755399441055744, 1022, trivial) { refl }
-theorem v216(): binary64().round_dyadic_win(TowardPos, dq(False, 1, 0, trivial).dyadic() + dq(True, 4503599627370497, 0, trivial).dyadic()) = df(True, 4503599627370496, 0, trivial) { refl }
-theorem v217(): binary64().round_dyadic_win(TowardPos, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 6755399441055744, 1022, trivial).dyadic()) = df(False, 6755399441055745, 1022, trivial) { refl }
-theorem v218(): binary64().round_dyadic_win(TowardZero, dq(False, 1, 0, trivial).dyadic() + dq(True, 4503599627370497, 0, trivial).dyadic()) = df(True, 4503599627370496, 0, trivial) { refl }
-theorem v219(): binary64().round_dyadic_win(TowardZero, dq(False, 6755399441055744, 968, trivial).dyadic() + dq(False, 6755399441055744, 1022, trivial).dyadic()) = df(False, 6755399441055744, 1022, trivial) { refl }
-theorem v220(): binary64().round_dyadic_win(NearestEven, dq(False, 1, 0, trivial).dyadic() * dq(False, 1, 0, trivial).dyadic()) = df(False, 0, 0, trivial) { refl }
-theorem v221(): binary64().round_dyadic_win(NearestEven, dq(True, 4503599627370495, 0, trivial).dyadic() * dq(False, 4503599627370496, 968, trivial).dyadic()) = df(True, 0, 0, trivial) { refl }
-theorem v222(): binary64().round_dyadic_win(TowardPos, dq(False, 1, 0, trivial).dyadic() * dq(True, 1, 0, trivial).dyadic()) = df(True, 0, 0, trivial) { refl }
-theorem v223(): binary64().round_dyadic_win(TowardZero, dq(False, 4503599627370495, 0, trivial).dyadic() * dq(False, 4503599627370496, 968, trivial).dyadic()) = df(False, 0, 0, trivial) { refl }
-theorem v224(): binary64().round_dyadic_win(NearestEven, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370496, 1022, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v225(): binary64().round_dyadic_win(TowardNeg, dq(False, 2251799813685248, 0, trivial).dyadic() * dq(False, 6004799503160661, 1020, trivial).dyadic()) = df(False, 750599937895082, 0, trivial) { refl }
-theorem v226(): binary64().round_dyadic_win(TowardPos, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370497, 1022, trivial).dyadic()) = df(False, 2, 0, trivial) { refl }
-theorem v227(): binary64().round_dyadic_win(TowardPos, dq(True, 1, 0, trivial).dyadic() * dq(True, 6004799503160661, 1020, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v228(): binary64().round_dyadic_win(NearestEven, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370496, 2045, trivial).dyadic()) = df(False, 4503599627370496, 971, trivial) { refl }
-theorem v229(): binary64().round_dyadic_win(NearestEven, dq(False, 9007199254740990, 2045, trivial).dyadic() * dq(False, 2251799813685248, 0, trivial).dyadic()) = df(False, 9007199254740990, 1022, trivial) { refl }
-theorem v230(): binary64().round_dyadic_win(TowardNeg, dq(False, 4503599627370496, 0, trivial).dyadic() * dq(False, 6755399441055744, 1023, trivial).dyadic()) = df(False, 6755399441055744, 1, trivial) { refl }
-theorem v231(): binary64().round_dyadic_win(TowardNeg, dq(False, 9007199254740990, 2045, trivial).dyadic() * dq(False, 4503599627370496, 968, trivial).dyadic()) = df(False, 9007199254740990, 1991, trivial) { refl }
-theorem v232(): binary64().round_dyadic_win(TowardPos, dq(False, 4503599627370495, 0, trivial).dyadic() * dq(True, 9007199254740991, 2045, trivial).dyadic()) = df(True, 9007199254740989, 1023, trivial) { refl }
-theorem v233(): binary64().round_dyadic_win(TowardPos, dq(False, 9007199254740990, 2045, trivial).dyadic() * dq(True, 4503599627370496, 1534, trivial).dyadic()) = df(True, 9007199254740991, 2045, trivial) { refl }
-theorem v234(): binary64().round_dyadic_win(TowardZero, dq(False, 4503599627370496, 0, trivial).dyadic() * dq(False, 4503599627370496, 2045, trivial).dyadic()) = df(False, 4503599627370496, 1023, trivial) { refl }
-theorem v235(): binary64().round_dyadic_win(TowardZero, dq(False, 9007199254740990, 2045, trivial).dyadic() * dq(False, 9007199254740991, 1021, trivial).dyadic()) = df(False, 9007199254740989, 2045, trivial) { refl }
-theorem v236(): Float::convert(df(False, 4503599627370496, 1022, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
-theorem v237(): Float::convert(df(False, 7881299347898373, 1023, trivial), binary32(), mode := NearestEven) = sf(False, 14680064, 127, trivial) { refl }
-theorem v238(): Float::convert(df(False, 9007199254740991, 1021, trivial), binary32(), mode := TowardNeg) = sf(False, 16777215, 125, trivial) { refl }
-theorem v239(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := TowardNeg) = sf(False, 16777215, 253, trivial) { refl }
-theorem v240(): Float::convert(df(False, 4503599627370498, 1022, trivial), binary32(), mode := TowardPos) = sf(False, 8388609, 126, trivial) { refl }
-theorem v241(): Float::convert(df(True, 4503599627370496, 1022, trivial), binary32(), mode := TowardPos) = sf(True, 8388608, 126, trivial) { refl }
-theorem v242(): Float::convert(df(False, 9007199254740991, 1021, trivial), binary32(), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
-theorem v243(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := TowardZero) = sf(False, 16777215, 253, trivial) { refl }
-theorem v244(): binary64().round_dyadic_win(NearestEven, dq(False, 4503599627370497, 1022, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v245(): binary64().round_dyadic_win(NearestEven, dq(False, 9007199254740990, 2045, trivial).dyadic() * dq(False, 9007199254740990, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v246(): binary64().round_dyadic_win(TowardNeg, dq(False, 4503599627370497, 1022, trivial).dyadic() * dq(True, 9007199254740991, 2045, trivial).dyadic()) = di(True) { refl }
-theorem v247(): binary64().round_dyadic_win(TowardPos, dq(False, 4503599627370496, 1023, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v248(): Float::convert(df(False, 4503599627370496, 2045, trivial), binary32(), mode := NearestEven) = si(False) { refl }
-theorem v249(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := NearestEven) = si(False) { refl }
-theorem v250(): Float::convert(df(True, 9007199254740991, 2045, trivial), binary32(), mode := TowardNeg) = si(True) { refl }
-theorem v251(): Float::convert(df(False, 9007199254740991, 2045, trivial), binary32(), mode := TowardPos) = si(False) { refl }
-theorem v252(): binary64().round_dyadic_win(NearestEven, dq(False, 4503599627370496, 2045, trivial).dyadic() + dq(False, 4503599627370496, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v253(): binary64().round_dyadic_win(NearestEven, dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 9007199254740990, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v254(): binary64().round_dyadic_win(TowardNeg, dq(True, 9007199254740991, 2045, trivial).dyadic() + dq(True, 9007199254740991, 2045, trivial).dyadic()) = di(True) { refl }
-theorem v255(): binary64().round_dyadic_win(TowardPos, dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v256(): binary64().round_dyadic_win(NearestEven, dq(False, 4503599627370496, 2045, trivial).dyadic() + dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v257(): binary64().round_dyadic_win(NearestEven, dq(True, 9007199254740991, 2045, trivial).dyadic() + dq(True, 4503599627370496, 2045, trivial).dyadic()) = di(True) { refl }
-theorem v258(): binary64().round_dyadic_win(TowardNeg, dq(True, 9007199254740991, 2045, trivial).dyadic() + dq(True, 4503599627370496, 2045, trivial).dyadic()) = di(True) { refl }
-theorem v259(): binary64().round_dyadic_win(TowardPos, dq(False, 4503599627370496, 2045, trivial).dyadic() + dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v260(): Float::convert(di(False), binary32(), mode := NearestEven) = si(False) { refl }
-theorem v261(): Float::convert(di(False), binary32(), mode := TowardNeg) = si(False) { refl }
-theorem v262(): Float::convert(di(False), binary32(), mode := TowardPos) = si(False) { refl }
-theorem v263(): Float::convert(di(False), binary32(), mode := TowardZero) = si(False) { refl }
-theorem v264(): (Float::convert(dn(), binary32(), mode := NearestEven)).is_nan() = True { refl }
-theorem v265(): (Float::convert(dn(), binary32(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v266(): (Float::convert(dn(), binary32(), mode := TowardPos)).is_nan() = True { refl }
-theorem v267(): (Float::convert(dn(), binary32(), mode := TowardZero)).is_nan() = True { refl }
-theorem v268(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v269(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
-theorem v270(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
-theorem v271(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v272(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 102, trivial) { refl }
-theorem v273(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 141, trivial) { refl }
-theorem v274(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardNeg) = sf(False, 8388608, 102, trivial) { refl }
-theorem v275(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardNeg) = sf(False, 8388608, 141, trivial) { refl }
-theorem v276(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardPos) = sf(False, 8388608, 102, trivial) { refl }
-theorem v277(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardPos) = sf(False, 8388608, 141, trivial) { refl }
-theorem v278(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardZero) = sf(False, 8388608, 102, trivial) { refl }
-theorem v279(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardZero) = sf(False, 8388608, 141, trivial) { refl }
-theorem v280(): Float::convert(hi(False), binary32(), mode := NearestEven) = si(False) { refl }
-theorem v281(): Float::convert(hi(False), binary32(), mode := TowardNeg) = si(False) { refl }
-theorem v282(): Float::convert(hi(False), binary32(), mode := TowardPos) = si(False) { refl }
-theorem v283(): Float::convert(hi(False), binary32(), mode := TowardZero) = si(False) { refl }
-theorem v284(): (Float::convert(hn(), binary32(), mode := NearestEven)).is_nan() = True { refl }
-theorem v285(): (Float::convert(hn(), binary32(), mode := TowardNeg)).is_nan() = True { refl }
-theorem v286(): (Float::convert(hn(), binary32(), mode := TowardPos)).is_nan() = True { refl }
-theorem v287(): (Float::convert(hn(), binary32(), mode := TowardZero)).is_nan() = True { refl }
-theorem v288(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
-theorem v289(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 0, 0, trivial), mode := TowardNeg) = sf(True, 0, 0, trivial) { refl }
-theorem v290(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
-theorem v291(): Float::fma(sf(False, 0, 0, trivial), sf(False, 16777215, 125, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
-theorem v292(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
-theorem v293(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
-theorem v294(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 1, 0, trivial), mode := TowardPos) = sf(True, 1, 0, trivial) { refl }
-theorem v295(): Float::fma(sf(False, 16777215, 253, trivial), sf(True, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
-theorem v296(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
-theorem v297(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = sf(False, 16777215, 253, trivial) { refl }
-theorem v298(): Float::fma(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), sf(False, 8388608, 102, trivial), mode := TowardNeg) = sf(False, 8388608, 102, trivial) { refl }
-theorem v299(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388609, 102, trivial), sf(False, 8388608, 102, trivial), mode := TowardNeg) = sf(False, 8388609, 103, trivial) { refl }
-theorem v300(): Float::fma(sf(True, 0, 0, trivial), sf(True, 0, 0, trivial), sf(True, 8388608, 103, trivial), mode := TowardNeg) = sf(True, 8388608, 103, trivial) { refl }
-theorem v301(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388608, 102, trivial), sf(False, 8388608, 102, trivial), mode := TowardPos) = sf(False, 8388609, 103, trivial) { refl }
-theorem v302(): Float::fma(sf(False, 0, 0, trivial), sf(False, 16777215, 125, trivial), sf(True, 16777215, 253, trivial), mode := TowardZero) = sf(True, 16777215, 253, trivial) { refl }
-theorem v303(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388608, 190, trivial), sf(True, 8388608, 102, trivial), mode := TowardZero) = sf(False, 8388608, 190, trivial) { refl }
-theorem v304(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
-theorem v305(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
-theorem v306(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
-theorem v307(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
-theorem v308(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() * dq(False, 4503599627370496, 1022, trivial).dyadic() + dq(False, 1, 0, trivial).dyadic()) = df(False, 1, 0, trivial) { refl }
-theorem v309(): binary64().round_dyadic_win(TowardNeg, dq(False, 0, 0, trivial).dyadic() * dq(False, 4503599627370496, 1022, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v310(): binary64().round_dyadic_win(TowardPos, dq(False, 0, 0, trivial).dyadic() * dq(False, 4503599627370496, 1022, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v311(): binary64().round_dyadic_win(TowardPos, dq(False, 4503599627370496, 969, trivial).dyadic() * dq(True, 0, 0, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 1, 0, trivial) { refl }
-theorem v312(): binary64().round_dyadic_win(NearestEven, dq(False, 0, 0, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 4503599627370496, 1022, trivial).dyadic()) = df(False, 4503599627370496, 1022, trivial) { refl }
-theorem v313(): binary64().round_dyadic_win(NearestEven, dq(False, 9007199254740991, 1021, trivial).dyadic() * dq(False, 9007199254740991, 1021, trivial).dyadic() + dq(True, 4503599627370497, 1022, trivial).dyadic()) = df(True, 4503599627370496, 971, trivial) { refl }
-theorem v314(): binary64().round_dyadic_win(TowardNeg, dq(False, 0, 0, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 4503599627370496, 969, trivial).dyadic()) = df(False, 4503599627370496, 969, trivial) { refl }
-theorem v315(): binary64().round_dyadic_win(TowardNeg, dq(False, 9007199254740991, 1021, trivial).dyadic() * dq(False, 6755399441055744, 1022, trivial).dyadic() + dq(False, 4503599627370496, 1022, trivial).dyadic()) = df(False, 5629499534213119, 1023, trivial) { refl }
-theorem v316(): binary64().round_dyadic_win(TowardNeg, dq(True, 9007199254740991, 1021, trivial).dyadic() * dq(True, 9007199254740991, 1021, trivial).dyadic() + dq(True, 4503599627370496, 969, trivial).dyadic()) = df(False, 9007199254740989, 1021, trivial) { refl }
-theorem v317(): binary64().round_dyadic_win(TowardPos, dq(False, 9007199254740991, 1021, trivial).dyadic() * dq(False, 9007199254740991, 1021, trivial).dyadic() + dq(True, 4503599627370496, 970, trivial).dyadic()) = df(False, 9007199254740989, 1021, trivial) { refl }
-theorem v318(): binary64().round_dyadic_win(TowardZero, dq(False, 0, 0, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 4503599627370496, 969, trivial).dyadic()) = df(False, 4503599627370496, 969, trivial) { refl }
-theorem v319(): binary64().round_dyadic_win(TowardZero, dq(False, 9007199254740991, 1021, trivial).dyadic() * dq(False, 6755399441055744, 1022, trivial).dyadic() + dq(False, 4503599627370496, 970, trivial).dyadic()) = df(False, 6755399441055744, 1022, trivial) { refl }
-theorem v320(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
-theorem v321(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
-theorem v322(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
-theorem v323(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
-theorem v324(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
-theorem v325(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
-theorem v326(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
-theorem v327(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
-theorem v328(): binary64().round_dyadic_win(NearestEven, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370497, 1022, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(False, 0, 0, trivial) { refl }
-theorem v329(): binary64().round_dyadic_win(TowardNeg, dq(False, 1, 0, trivial).dyadic() * dq(False, 9007199254740991, 1021, trivial).dyadic() + dq(False, 0, 0, trivial).dyadic()) = df(False, 0, 0, trivial) { refl }
-theorem v330(): binary64().round_dyadic_win(TowardPos, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370496, 969, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 0, 0, trivial) { refl }
-theorem v331(): binary64().round_dyadic_win(TowardZero, dq(False, 1, 0, trivial).dyadic() * dq(False, 4503599627370496, 969, trivial).dyadic() + dq(True, 1, 0, trivial).dyadic()) = df(True, 0, 0, trivial) { refl }
-theorem v332(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
-theorem v333(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 8388608, 190, trivial), sf(False, 8388609, 126, trivial), mode := NearestEven) = si(False) { refl }
-theorem v334(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
-theorem v335(): Float::fma(sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = si(False) { refl }
-theorem v336(): binary64().round_dyadic_win(NearestEven, dq(False, 4503599627370496, 1022, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v337(): binary64().round_dyadic_win(NearestEven, dq(False, 6755399441055744, 1023, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(True, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v338(): binary64().round_dyadic_win(TowardNeg, dq(False, 9007199254740991, 2045, trivial).dyadic() * dq(True, 9007199254740991, 1021, trivial).dyadic() + dq(True, 9007199254740991, 2045, trivial).dyadic()) = di(True) { refl }
-theorem v339(): binary64().round_dyadic_win(TowardPos, dq(False, 6755399441055744, 1023, trivial).dyadic() * dq(False, 9007199254740991, 2045, trivial).dyadic() + dq(False, 9007199254740991, 2045, trivial).dyadic()) = di(False) { refl }
-theorem v340(): Float::convert(df(True, 1, 0, trivial), binary32(), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
-theorem v341(): Float::convert(df(True, 4503599627370496, 0, trivial), binary32(), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
-theorem v342(): Float::convert(df(False, 2251799813685248, 0, trivial), binary32(), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
-theorem v343(): Float::convert(df(False, 4503599627370496, 0, trivial), binary32(), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v4(): Float::convert(sf(False, 0, 0, trivial), binary64(), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v5(): Float::convert(sf(False, 0, 0, trivial), binary64(), mode := TowardNeg) = df(False, 0, 0, trivial) { refl }
+theorem v6(): Float::convert(sf(False, 0, 0, trivial), binary64(), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem v7(): Float::convert(sf(False, 0, 0, trivial), binary64(), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem v8(): Float::convert(sf(False, 0, 0, trivial), binary16(), mode := NearestEven) = hf(False, 0, 0, trivial) { refl }
+theorem v9(): Float::convert(sf(True, 1, 0, trivial), binary16(), mode := NearestEven) = hf(True, 0, 0, trivial) { refl }
+theorem v10(): Float::convert(sf(False, 8388608, 101, trivial), binary16(), mode := TowardNeg) = hf(False, 0, 0, trivial) { refl }
+theorem v11(): Float::convert(sf(False, 4194304, 0, trivial), binary16(), mode := TowardZero) = hf(False, 0, 0, trivial) { refl }
+theorem v12(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v13(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
+theorem v14(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
+theorem v15(): Float::add(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v16(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v17(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = sf(True, 0, 0, trivial) { refl }
+theorem v18(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
+theorem v19(): Float::sub(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v20(): Float::mul(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v21(): Float::mul(sf(True, 8388608, 0, trivial), sf(True, 8388608, 102, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v22(): Float::mul(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
+theorem v23(): Float::mul(sf(False, 2, 0, trivial), sf(False, 4194304, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v24(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v25(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v26(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v27(): (Float::div(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v28(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
+theorem v29(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 1, 0, trivial) { refl }
+theorem v30(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v31(): Float::add(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 1, 0, trivial) { refl }
+theorem v32(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(True, 1, 0, trivial) { refl }
+theorem v33(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
+theorem v34(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(True, 1, 0, trivial) { refl }
+theorem v35(): Float::sub(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardZero) = sf(True, 1, 0, trivial) { refl }
+theorem v36(): Float::div(sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v37(): Float::div(sf(True, 8388608, 102, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = sf(True, 0, 0, trivial) { refl }
+theorem v38(): Float::div(sf(True, 13981013, 124, trivial), si(True), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
+theorem v39(): Float::div(sf(False, 0, 0, trivial), sf(True, 8388608, 126, trivial), mode := TowardZero) = sf(True, 0, 0, trivial) { refl }
+theorem v40(): Float::add(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), mode := NearestEven) = sf(False, 8388608, 0, trivial) { refl }
+theorem v41(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 12582912, 126, trivial), mode := NearestEven) = sf(False, 8388608, 253, trivial) { refl }
+theorem v42(): Float::add(sf(True, 13981013, 124, trivial), sf(True, 1, 0, trivial), mode := NearestEven) = sf(True, 13981013, 124, trivial) { refl }
+theorem v43(): Float::add(sf(False, 8388608, 101, trivial), sf(True, 13981013, 124, trivial), mode := TowardNeg) = sf(True, 13981012, 124, trivial) { refl }
+theorem v44(): Float::add(sf(True, 13981013, 124, trivial), sf(True, 8388608, 0, trivial), mode := TowardNeg) = sf(True, 13981014, 124, trivial) { refl }
+theorem v45(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 8388608, 190, trivial), mode := TowardPos) = sf(False, 8388609, 253, trivial) { refl }
+theorem v46(): Float::add(sf(False, 0, 0, trivial), sf(True, 8388608, 0, trivial), mode := TowardZero) = sf(True, 8388608, 0, trivial) { refl }
+theorem v47(): Float::add(sf(False, 8388608, 253, trivial), sf(True, 12582912, 126, trivial), mode := TowardZero) = sf(False, 16777215, 252, trivial) { refl }
+theorem v48(): Float::sub(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), mode := NearestEven) = sf(True, 8388608, 0, trivial) { refl }
+theorem v49(): Float::sub(sf(False, 8388608, 253, trivial), sf(False, 8388608, 190, trivial), mode := NearestEven) = sf(False, 8388608, 253, trivial) { refl }
+theorem v50(): Float::sub(sf(True, 13981013, 124, trivial), sf(False, 14680069, 127, trivial), mode := NearestEven) = sf(True, 16427696, 127, trivial) { refl }
+theorem v51(): Float::sub(sf(False, 8388608, 253, trivial), sf(False, 8388609, 126, trivial), mode := TowardNeg) = sf(False, 16777215, 252, trivial) { refl }
+theorem v52(): Float::sub(sf(False, 0, 0, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = sf(True, 8388609, 126, trivial) { refl }
+theorem v53(): Float::sub(sf(False, 16777215, 253, trivial), sf(False, 8388608, 0, trivial), mode := TowardPos) = sf(False, 16777215, 253, trivial) { refl }
+theorem v54(): Float::sub(sf(False, 0, 0, trivial), sf(False, 14680069, 127, trivial), mode := TowardZero) = sf(True, 14680069, 127, trivial) { refl }
+theorem v55(): Float::sub(sf(False, 16777215, 253, trivial), sf(False, 4194304, 0, trivial), mode := TowardZero) = sf(False, 16777214, 253, trivial) { refl }
+theorem v56(): Float::add(sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
+theorem v57(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
+theorem v58(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
+theorem v59(): Float::add(sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
+theorem v60(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(True) { refl }
+theorem v61(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(True) { refl }
+theorem v62(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(True) { refl }
+theorem v63(): Float::sub(sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(True) { refl }
+theorem v64(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := NearestEven)).is_nan() = True { refl }
+theorem v65(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardNeg)).is_nan() = True { refl }
+theorem v66(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardPos)).is_nan() = True { refl }
+theorem v67(): (Float::mul(sf(False, 0, 0, trivial), si(False), mode := TowardZero)).is_nan() = True { refl }
+theorem v68(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v69(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v70(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v71(): (Float::add(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v72(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v73(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v74(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v75(): (Float::sub(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v76(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v77(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v78(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v79(): (Float::mul(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v80(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v81(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v82(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v83(): (Float::div(sf(False, 0, 0, trivial), sn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v84(): Float::sqrt(sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 11863283, 51, trivial) { refl }
+theorem v85(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := NearestEven) = sf(False, 11863283, 125, trivial) { refl }
+theorem v86(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardNeg) = sf(False, 11863283, 51, trivial) { refl }
+theorem v87(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardNeg) = sf(False, 11863283, 125, trivial) { refl }
+theorem v88(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 11863284, 51, trivial) { refl }
+theorem v89(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardPos) = sf(False, 11863284, 125, trivial) { refl }
+theorem v90(): Float::sqrt(sf(False, 1, 0, trivial), mode := TowardZero) = sf(False, 11863283, 51, trivial) { refl }
+theorem v91(): Float::sqrt(sf(False, 8388608, 125, trivial), mode := TowardZero) = sf(False, 11863283, 125, trivial) { refl }
+theorem v92(): Float::convert(sf(False, 1, 0, trivial), binary64(), mode := NearestEven) = df(False, 4503599627370496, 873, trivial) { refl }
+theorem v93(): Float::convert(sf(False, 8388608, 253, trivial), binary64(), mode := NearestEven) = df(False, 4503599627370496, 1149, trivial) { refl }
+theorem v94(): Float::convert(sf(False, 1, 0, trivial), binary64(), mode := TowardNeg) = df(False, 4503599627370496, 873, trivial) { refl }
+theorem v95(): Float::convert(sf(False, 8388608, 253, trivial), binary64(), mode := TowardNeg) = df(False, 4503599627370496, 1149, trivial) { refl }
+theorem v96(): Float::convert(sf(False, 1, 0, trivial), binary64(), mode := TowardPos) = df(False, 4503599627370496, 873, trivial) { refl }
+theorem v97(): Float::convert(sf(False, 8388608, 253, trivial), binary64(), mode := TowardPos) = df(False, 4503599627370496, 1149, trivial) { refl }
+theorem v98(): Float::convert(sf(False, 1, 0, trivial), binary64(), mode := TowardZero) = df(False, 4503599627370496, 873, trivial) { refl }
+theorem v99(): Float::convert(sf(False, 8388608, 253, trivial), binary64(), mode := TowardZero) = df(False, 4503599627370496, 1149, trivial) { refl }
+theorem v100(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = si(False) { refl }
+theorem v101(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardNeg) = si(False) { refl }
+theorem v102(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardPos) = si(False) { refl }
+theorem v103(): Float::div(sf(False, 1, 0, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = si(False) { refl }
+theorem v104(): Float::div(sf(False, 1, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem v105(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 8388609, 126, trivial), mode := NearestEven) = sf(False, 16777212, 253, trivial) { refl }
+theorem v106(): Float::div(sf(False, 8388608, 0, trivial), sf(False, 8388609, 0, trivial), mode := TowardNeg) = sf(False, 16777214, 125, trivial) { refl }
+theorem v107(): Float::div(sf(False, 16777214, 253, trivial), sf(True, 8388608, 190, trivial), mode := TowardNeg) = sf(True, 16777214, 189, trivial) { refl }
+theorem v108(): Float::div(sf(False, 8388607, 0, trivial), sf(False, 8388608, 62, trivial), mode := TowardPos) = sf(False, 16777214, 63, trivial) { refl }
+theorem v109(): Float::div(sf(False, 8388608, 190, trivial), sf(True, 8388607, 0, trivial), mode := TowardPos) = sf(True, 16777215, 253, trivial) { refl }
+theorem v110(): Float::div(sf(False, 8388608, 0, trivial), sf(False, 2, 0, trivial), mode := TowardZero) = sf(False, 8388608, 148, trivial) { refl }
+theorem v111(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 16777215, 125, trivial), mode := TowardZero) = sf(False, 16777214, 253, trivial) { refl }
+theorem v112(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
+theorem v113(): Float::mul(sf(False, 4194304, 0, trivial), sf(False, 13981013, 124, trivial), mode := TowardNeg) = sf(False, 1747626, 0, trivial) { refl }
+theorem v114(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = sf(False, 2, 0, trivial) { refl }
+theorem v115(): Float::mul(sf(True, 1, 0, trivial), sf(True, 13981013, 124, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v116(): Float::div(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
+theorem v117(): Float::div(sf(False, 2, 0, trivial), sf(False, 8388610, 126, trivial), mode := TowardNeg) = sf(False, 1, 0, trivial) { refl }
+theorem v118(): Float::div(sf(False, 1, 0, trivial), sf(False, 8388608, 126, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v119(): Float::div(sf(True, 8388608, 0, trivial), sf(True, 12582912, 127, trivial), mode := TowardPos) = sf(False, 2796203, 0, trivial) { refl }
+theorem v120(): Float::mul(sf(False, 1, 0, trivial), sf(False, 8388608, 253, trivial), mode := NearestEven) = sf(False, 8388608, 104, trivial) { refl }
+theorem v121(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 4194304, 0, trivial), mode := NearestEven) = sf(False, 16777214, 126, trivial) { refl }
+theorem v122(): Float::mul(sf(False, 8388608, 0, trivial), sf(False, 12582912, 127, trivial), mode := TowardNeg) = sf(False, 12582912, 1, trivial) { refl }
+theorem v123(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 8388608, 101, trivial), mode := TowardNeg) = sf(False, 16777214, 228, trivial) { refl }
+theorem v124(): Float::mul(sf(False, 8388607, 0, trivial), sf(True, 16777215, 253, trivial), mode := TowardPos) = sf(True, 16777213, 127, trivial) { refl }
+theorem v125(): Float::mul(sf(False, 16777214, 253, trivial), sf(True, 8388608, 190, trivial), mode := TowardPos) = sf(True, 16777215, 253, trivial) { refl }
+theorem v126(): Float::mul(sf(False, 8388608, 0, trivial), sf(False, 8388608, 253, trivial), mode := TowardZero) = sf(False, 8388608, 127, trivial) { refl }
+theorem v127(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 16777215, 125, trivial), mode := TowardZero) = sf(False, 16777213, 253, trivial) { refl }
+theorem v128(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
+theorem v129(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
+theorem v130(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
+theorem v131(): Float::mul(sf(False, 1, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
+theorem v132(): Float::convert(sf(False, 8388608, 126, trivial), binary16(), mode := NearestEven) = hf(False, 1024, 14, trivial) { refl }
+theorem v133(): Float::convert(sf(False, 13981013, 124, trivial), binary16(), mode := NearestEven) = hf(False, 1707, 12, trivial) { refl }
+theorem v134(): Float::convert(sf(False, 16777215, 125, trivial), binary16(), mode := TowardNeg) = hf(False, 2047, 13, trivial) { refl }
+theorem v135(): Float::convert(sf(False, 14680069, 127, trivial), binary16(), mode := TowardNeg) = hf(False, 1792, 15, trivial) { refl }
+theorem v136(): Float::convert(sf(False, 8388610, 126, trivial), binary16(), mode := TowardPos) = hf(False, 1025, 14, trivial) { refl }
+theorem v137(): Float::convert(sf(True, 8388609, 126, trivial), binary16(), mode := TowardPos) = hf(True, 1024, 14, trivial) { refl }
+theorem v138(): Float::convert(sf(False, 16777215, 125, trivial), binary16(), mode := TowardZero) = hf(False, 2047, 13, trivial) { refl }
+theorem v139(): Float::convert(sf(False, 14680069, 127, trivial), binary16(), mode := TowardZero) = hf(False, 1792, 15, trivial) { refl }
+theorem v140(): Float::div(sf(False, 8388608, 126, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = si(False) { refl }
+theorem v141(): Float::div(sf(False, 16777214, 253, trivial), sf(False, 12582912, 101, trivial), mode := NearestEven) = si(False) { refl }
+theorem v142(): Float::div(sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = si(True) { refl }
+theorem v143(): Float::div(sf(False, 8388608, 127, trivial), sf(False, 2, 0, trivial), mode := TowardPos) = si(False) { refl }
+theorem v144(): Float::mul(sf(False, 8388609, 126, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
+theorem v145(): Float::mul(sf(False, 16777214, 253, trivial), sf(False, 16777214, 253, trivial), mode := NearestEven) = si(False) { refl }
+theorem v146(): Float::mul(sf(False, 8388609, 126, trivial), sf(True, 16777215, 253, trivial), mode := TowardNeg) = si(True) { refl }
+theorem v147(): Float::mul(sf(False, 8388608, 127, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
+theorem v148(): Float::convert(sf(False, 8388608, 103, trivial), binary16(), mode := NearestEven) = hf(False, 2, 0, trivial) { refl }
+theorem v149(): Float::convert(sf(False, 8388609, 102, trivial), binary16(), mode := TowardNeg) = hf(False, 1, 0, trivial) { refl }
+theorem v150(): Float::convert(sf(False, 4194304, 0, trivial), binary16(), mode := TowardPos) = hf(False, 1, 0, trivial) { refl }
+theorem v151(): Float::convert(sf(False, 8388608, 101, trivial), binary16(), mode := TowardPos) = hf(False, 1, 0, trivial) { refl }
+theorem v152(): Float::convert(sf(False, 8388608, 253, trivial), binary16(), mode := NearestEven) = hi(False) { refl }
+theorem v153(): Float::convert(sf(False, 8388608, 190, trivial), binary16(), mode := NearestEven) = hi(False) { refl }
+theorem v154(): Float::convert(sf(True, 16777215, 253, trivial), binary16(), mode := TowardNeg) = hi(True) { refl }
+theorem v155(): Float::convert(sf(False, 16777215, 253, trivial), binary16(), mode := TowardPos) = hi(False) { refl }
+theorem v156(): Float::add(sf(False, 8388608, 253, trivial), sf(False, 8388608, 253, trivial), mode := NearestEven) = si(False) { refl }
+theorem v157(): Float::add(sf(True, 16777215, 253, trivial), sf(True, 8388608, 0, trivial), mode := TowardNeg) = si(True) { refl }
+theorem v158(): Float::add(sf(False, 12582912, 126, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
+theorem v159(): Float::add(sf(False, 16777215, 253, trivial), sf(False, 12582912, 126, trivial), mode := TowardPos) = si(False) { refl }
+theorem v160(): Float::sub(sf(False, 8388608, 253, trivial), sf(True, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
+theorem v161(): Float::sub(sf(True, 16777215, 253, trivial), sf(False, 8388608, 0, trivial), mode := TowardNeg) = si(True) { refl }
+theorem v162(): Float::sub(sf(True, 16777215, 253, trivial), sf(False, 13981013, 124, trivial), mode := TowardNeg) = si(True) { refl }
+theorem v163(): Float::sub(sf(False, 12582912, 101, trivial), sf(True, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
+theorem v164(): Float::sqrt(si(False), mode := NearestEven) = si(False) { refl }
+theorem v165(): Float::sqrt(si(False), mode := TowardNeg) = si(False) { refl }
+theorem v166(): Float::sqrt(si(False), mode := TowardPos) = si(False) { refl }
+theorem v167(): Float::sqrt(si(False), mode := TowardZero) = si(False) { refl }
+theorem v168(): Float::convert(si(False), binary64(), mode := NearestEven) = di(False) { refl }
+theorem v169(): Float::convert(si(False), binary64(), mode := TowardNeg) = di(False) { refl }
+theorem v170(): Float::convert(si(False), binary64(), mode := TowardPos) = di(False) { refl }
+theorem v171(): Float::convert(si(False), binary64(), mode := TowardZero) = di(False) { refl }
+theorem v172(): Float::convert(si(False), binary16(), mode := NearestEven) = hi(False) { refl }
+theorem v173(): Float::convert(si(False), binary16(), mode := TowardNeg) = hi(False) { refl }
+theorem v174(): Float::convert(si(False), binary16(), mode := TowardPos) = hi(False) { refl }
+theorem v175(): Float::convert(si(False), binary16(), mode := TowardZero) = hi(False) { refl }
+theorem v176(): Float::div(si(False), sf(False, 0, 0, trivial), mode := NearestEven) = si(False) { refl }
+theorem v177(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardNeg) = si(False) { refl }
+theorem v178(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardPos) = si(False) { refl }
+theorem v179(): Float::div(si(False), sf(False, 0, 0, trivial), mode := TowardZero) = si(False) { refl }
+theorem v180(): (Float::sub(si(False), si(False), mode := NearestEven)).is_nan() = True { refl }
+theorem v181(): (Float::sub(si(False), si(False), mode := TowardNeg)).is_nan() = True { refl }
+theorem v182(): (Float::sub(si(False), si(False), mode := TowardPos)).is_nan() = True { refl }
+theorem v183(): (Float::sub(si(False), si(False), mode := TowardZero)).is_nan() = True { refl }
+theorem v184(): (Float::add(si(False), si(True), mode := NearestEven)).is_nan() = True { refl }
+theorem v185(): (Float::add(si(False), si(True), mode := TowardNeg)).is_nan() = True { refl }
+theorem v186(): (Float::add(si(False), si(True), mode := TowardPos)).is_nan() = True { refl }
+theorem v187(): (Float::add(si(False), si(True), mode := TowardZero)).is_nan() = True { refl }
+theorem v188(): (Float::sqrt(sn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v189(): (Float::sqrt(sn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v190(): (Float::sqrt(sn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v191(): (Float::sqrt(sn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v192(): (Float::convert(sn(), binary64(), mode := NearestEven)).is_nan() = True { refl }
+theorem v193(): (Float::convert(sn(), binary64(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v194(): (Float::convert(sn(), binary64(), mode := TowardPos)).is_nan() = True { refl }
+theorem v195(): (Float::convert(sn(), binary64(), mode := TowardZero)).is_nan() = True { refl }
+theorem v196(): (Float::convert(sn(), binary16(), mode := NearestEven)).is_nan() = True { refl }
+theorem v197(): (Float::convert(sn(), binary16(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v198(): (Float::convert(sn(), binary16(), mode := TowardPos)).is_nan() = True { refl }
+theorem v199(): (Float::convert(sn(), binary16(), mode := TowardZero)).is_nan() = True { refl }
+theorem v200(): (Float::sqrt(sf(True, 1, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v201(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v202(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v203(): (Float::sqrt(sf(True, 1, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v204(): Float::convert(df(False, 0, 0, trivial), binary32(), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v205(): Float::convert(df(True, 1, 0, trivial), binary32(), mode := NearestEven) = sf(True, 0, 0, trivial) { refl }
+theorem v206(): Float::convert(df(False, 4503599627370496, 510, trivial), binary32(), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
+theorem v207(): Float::convert(df(False, 2, 0, trivial), binary32(), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v208(): Float::add(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v209(): Float::add(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardNeg) = df(False, 0, 0, trivial) { refl }
+theorem v210(): Float::add(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem v211(): Float::add(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem v212(): Float::sub(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v213(): Float::sub(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem v214(): Float::sub(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem v215(): Float::sub(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem v216(): Float::mul(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v217(): Float::mul(df(True, 4503599627370496, 0, trivial), df(True, 4503599627370496, 969, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v218(): Float::mul(df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem v219(): Float::mul(df(False, 2, 0, trivial), df(False, 2251799813685248, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem v220(): Float::add(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 1, 0, trivial) { refl }
+theorem v221(): Float::add(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(False, 1, 0, trivial) { refl }
+theorem v222(): Float::add(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 1, 0, trivial) { refl }
+theorem v223(): Float::add(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(False, 1, 0, trivial) { refl }
+theorem v224(): Float::sub(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(True, 1, 0, trivial) { refl }
+theorem v225(): Float::sub(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardNeg) = df(True, 1, 0, trivial) { refl }
+theorem v226(): Float::sub(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(True, 1, 0, trivial) { refl }
+theorem v227(): Float::sub(df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardZero) = df(True, 1, 0, trivial) { refl }
+theorem v228(): Float::add(df(False, 0, 0, trivial), df(False, 4503599627370496, 0, trivial), mode := NearestEven) = df(False, 4503599627370496, 0, trivial) { refl }
+theorem v229(): Float::add(df(False, 4503599627370496, 2045, trivial), df(False, 6755399441055744, 1022, trivial), mode := NearestEven) = df(False, 4503599627370496, 2045, trivial) { refl }
+theorem v230(): Float::add(df(True, 6004799503160661, 1020, trivial), df(True, 1, 0, trivial), mode := NearestEven) = df(True, 6004799503160661, 1020, trivial) { refl }
+theorem v231(): Float::add(df(False, 4503599627370496, 968, trivial), df(True, 6004799503160661, 1020, trivial), mode := TowardNeg) = df(True, 6004799503160660, 1020, trivial) { refl }
+theorem v232(): Float::add(df(True, 6004799503160661, 1020, trivial), df(True, 4503599627370496, 0, trivial), mode := TowardNeg) = df(True, 6004799503160662, 1020, trivial) { refl }
+theorem v233(): Float::add(df(False, 4503599627370496, 2045, trivial), df(False, 4503599627370496, 1534, trivial), mode := TowardPos) = df(False, 4503599627370497, 2045, trivial) { refl }
+theorem v234(): Float::add(df(False, 0, 0, trivial), df(True, 4503599627370496, 0, trivial), mode := TowardZero) = df(True, 4503599627370496, 0, trivial) { refl }
+theorem v235(): Float::add(df(False, 4503599627370496, 2045, trivial), df(True, 6755399441055744, 1022, trivial), mode := TowardZero) = df(False, 9007199254740991, 2044, trivial) { refl }
+theorem v236(): Float::sub(df(False, 0, 0, trivial), df(False, 4503599627370496, 0, trivial), mode := NearestEven) = df(True, 4503599627370496, 0, trivial) { refl }
+theorem v237(): Float::sub(df(False, 4503599627370496, 2045, trivial), df(False, 4503599627370496, 1534, trivial), mode := NearestEven) = df(False, 4503599627370496, 2045, trivial) { refl }
+theorem v238(): Float::sub(df(True, 6004799503160661, 1020, trivial), df(False, 7881299347898373, 1023, trivial), mode := NearestEven) = df(True, 8631899285793456, 1023, trivial) { refl }
+theorem v239(): Float::sub(df(False, 4503599627370496, 2045, trivial), df(False, 4503599627370497, 1022, trivial), mode := TowardNeg) = df(False, 9007199254740991, 2044, trivial) { refl }
+theorem v240(): Float::sub(df(False, 0, 0, trivial), df(False, 4503599627370497, 1022, trivial), mode := TowardPos) = df(True, 4503599627370497, 1022, trivial) { refl }
+theorem v241(): Float::sub(df(False, 9007199254740991, 2045, trivial), df(False, 4503599627370496, 0, trivial), mode := TowardPos) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem v242(): Float::sub(df(False, 0, 0, trivial), df(False, 7881299347898373, 1023, trivial), mode := TowardZero) = df(True, 7881299347898373, 1023, trivial) { refl }
+theorem v243(): Float::sub(df(False, 9007199254740991, 2045, trivial), df(False, 2251799813685248, 0, trivial), mode := TowardZero) = df(False, 9007199254740990, 2045, trivial) { refl }
+theorem v244(): Float::add(df(False, 0, 0, trivial), di(False), mode := NearestEven) = di(False) { refl }
+theorem v245(): Float::add(df(False, 0, 0, trivial), di(False), mode := TowardNeg) = di(False) { refl }
+theorem v246(): Float::add(df(False, 0, 0, trivial), di(False), mode := TowardPos) = di(False) { refl }
+theorem v247(): Float::add(df(False, 0, 0, trivial), di(False), mode := TowardZero) = di(False) { refl }
+theorem v248(): Float::sub(df(False, 0, 0, trivial), di(False), mode := NearestEven) = di(True) { refl }
+theorem v249(): Float::sub(df(False, 0, 0, trivial), di(False), mode := TowardNeg) = di(True) { refl }
+theorem v250(): Float::sub(df(False, 0, 0, trivial), di(False), mode := TowardPos) = di(True) { refl }
+theorem v251(): Float::sub(df(False, 0, 0, trivial), di(False), mode := TowardZero) = di(True) { refl }
+theorem v252(): (Float::mul(df(False, 0, 0, trivial), di(False), mode := NearestEven)).is_nan() = True { refl }
+theorem v253(): (Float::mul(df(False, 0, 0, trivial), di(False), mode := TowardNeg)).is_nan() = True { refl }
+theorem v254(): (Float::mul(df(False, 0, 0, trivial), di(False), mode := TowardPos)).is_nan() = True { refl }
+theorem v255(): (Float::mul(df(False, 0, 0, trivial), di(False), mode := TowardZero)).is_nan() = True { refl }
+theorem v256(): (Float::add(df(False, 0, 0, trivial), dn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v257(): (Float::add(df(False, 0, 0, trivial), dn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v258(): (Float::add(df(False, 0, 0, trivial), dn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v259(): (Float::add(df(False, 0, 0, trivial), dn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v260(): (Float::sub(df(False, 0, 0, trivial), dn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v261(): (Float::sub(df(False, 0, 0, trivial), dn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v262(): (Float::sub(df(False, 0, 0, trivial), dn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v263(): (Float::sub(df(False, 0, 0, trivial), dn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v264(): (Float::mul(df(False, 0, 0, trivial), dn(), mode := NearestEven)).is_nan() = True { refl }
+theorem v265(): (Float::mul(df(False, 0, 0, trivial), dn(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v266(): (Float::mul(df(False, 0, 0, trivial), dn(), mode := TowardPos)).is_nan() = True { refl }
+theorem v267(): (Float::mul(df(False, 0, 0, trivial), dn(), mode := TowardZero)).is_nan() = True { refl }
+theorem v268(): Float::mul(df(False, 1, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 1, 0, trivial) { refl }
+theorem v269(): Float::mul(df(False, 2251799813685248, 0, trivial), df(False, 6004799503160661, 1020, trivial), mode := TowardNeg) = df(False, 750599937895082, 0, trivial) { refl }
+theorem v270(): Float::mul(df(False, 1, 0, trivial), df(False, 4503599627370497, 1022, trivial), mode := TowardPos) = df(False, 2, 0, trivial) { refl }
+theorem v271(): Float::mul(df(True, 1, 0, trivial), df(True, 6004799503160661, 1020, trivial), mode := TowardPos) = df(False, 1, 0, trivial) { refl }
+theorem v272(): Float::mul(df(False, 1, 0, trivial), df(False, 4503599627370496, 2045, trivial), mode := NearestEven) = df(False, 4503599627370496, 971, trivial) { refl }
+theorem v273(): Float::mul(df(False, 9007199254740990, 2045, trivial), df(False, 2251799813685248, 0, trivial), mode := NearestEven) = df(False, 9007199254740990, 1022, trivial) { refl }
+theorem v274(): Float::mul(df(False, 4503599627370496, 0, trivial), df(False, 6755399441055744, 1023, trivial), mode := TowardNeg) = df(False, 6755399441055744, 1, trivial) { refl }
+theorem v275(): Float::mul(df(False, 9007199254740990, 2045, trivial), df(False, 4503599627370496, 968, trivial), mode := TowardNeg) = df(False, 9007199254740990, 1991, trivial) { refl }
+theorem v276(): Float::mul(df(False, 4503599627370495, 0, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardPos) = df(True, 9007199254740989, 1023, trivial) { refl }
+theorem v277(): Float::mul(df(False, 9007199254740990, 2045, trivial), df(True, 4503599627370496, 1534, trivial), mode := TowardPos) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem v278(): Float::mul(df(False, 4503599627370496, 0, trivial), df(False, 4503599627370496, 2045, trivial), mode := TowardZero) = df(False, 4503599627370496, 1023, trivial) { refl }
+theorem v279(): Float::mul(df(False, 9007199254740990, 2045, trivial), df(False, 9007199254740991, 1021, trivial), mode := TowardZero) = df(False, 9007199254740989, 2045, trivial) { refl }
+theorem v280(): Float::mul(df(False, 1, 0, trivial), di(False), mode := NearestEven) = di(False) { refl }
+theorem v281(): Float::mul(df(False, 1, 0, trivial), di(False), mode := TowardNeg) = di(False) { refl }
+theorem v282(): Float::mul(df(False, 1, 0, trivial), di(False), mode := TowardPos) = di(False) { refl }
+theorem v283(): Float::mul(df(False, 1, 0, trivial), di(False), mode := TowardZero) = di(False) { refl }
+theorem v284(): Float::convert(df(False, 4503599627370496, 1022, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem v285(): Float::convert(df(False, 7881299347898373, 1023, trivial), binary32(), mode := NearestEven) = sf(False, 14680064, 127, trivial) { refl }
+theorem v286(): Float::convert(df(False, 9007199254740991, 1021, trivial), binary32(), mode := TowardNeg) = sf(False, 16777215, 125, trivial) { refl }
+theorem v287(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := TowardNeg) = sf(False, 16777215, 253, trivial) { refl }
+theorem v288(): Float::convert(df(False, 4503599627370498, 1022, trivial), binary32(), mode := TowardPos) = sf(False, 8388609, 126, trivial) { refl }
+theorem v289(): Float::convert(df(True, 4503599627370496, 1022, trivial), binary32(), mode := TowardPos) = sf(True, 8388608, 126, trivial) { refl }
+theorem v290(): Float::convert(df(False, 9007199254740991, 1021, trivial), binary32(), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
+theorem v291(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := TowardZero) = sf(False, 16777215, 253, trivial) { refl }
+theorem v292(): Float::mul(df(False, 4503599627370497, 1022, trivial), df(False, 9007199254740991, 2045, trivial), mode := NearestEven) = di(False) { refl }
+theorem v293(): Float::mul(df(False, 9007199254740990, 2045, trivial), df(False, 9007199254740990, 2045, trivial), mode := NearestEven) = di(False) { refl }
+theorem v294(): Float::mul(df(False, 4503599627370497, 1022, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardNeg) = di(True) { refl }
+theorem v295(): Float::mul(df(False, 4503599627370496, 1023, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardPos) = di(False) { refl }
+theorem v296(): Float::convert(df(False, 4503599627370496, 2045, trivial), binary32(), mode := NearestEven) = si(False) { refl }
+theorem v297(): Float::convert(df(False, 4503599627370496, 1534, trivial), binary32(), mode := NearestEven) = si(False) { refl }
+theorem v298(): Float::convert(df(True, 9007199254740991, 2045, trivial), binary32(), mode := TowardNeg) = si(True) { refl }
+theorem v299(): Float::convert(df(False, 9007199254740991, 2045, trivial), binary32(), mode := TowardPos) = si(False) { refl }
+theorem v300(): Float::add(df(False, 4503599627370496, 2045, trivial), df(False, 4503599627370496, 2045, trivial), mode := NearestEven) = di(False) { refl }
+theorem v301(): Float::add(df(True, 9007199254740991, 2045, trivial), df(True, 4503599627370496, 0, trivial), mode := TowardNeg) = di(True) { refl }
+theorem v302(): Float::add(df(False, 6755399441055744, 1022, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardPos) = di(False) { refl }
+theorem v303(): Float::add(df(False, 9007199254740991, 2045, trivial), df(False, 6755399441055744, 1022, trivial), mode := TowardPos) = di(False) { refl }
+theorem v304(): Float::sub(df(False, 4503599627370496, 2045, trivial), df(True, 9007199254740991, 2045, trivial), mode := NearestEven) = di(False) { refl }
+theorem v305(): Float::sub(df(True, 9007199254740991, 2045, trivial), df(False, 4503599627370496, 0, trivial), mode := TowardNeg) = di(True) { refl }
+theorem v306(): Float::sub(df(True, 9007199254740991, 2045, trivial), df(False, 6004799503160661, 1020, trivial), mode := TowardNeg) = di(True) { refl }
+theorem v307(): Float::sub(df(False, 6755399441055744, 968, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardPos) = di(False) { refl }
+theorem v308(): Float::convert(di(False), binary32(), mode := NearestEven) = si(False) { refl }
+theorem v309(): Float::convert(di(False), binary32(), mode := TowardNeg) = si(False) { refl }
+theorem v310(): Float::convert(di(False), binary32(), mode := TowardPos) = si(False) { refl }
+theorem v311(): Float::convert(di(False), binary32(), mode := TowardZero) = si(False) { refl }
+theorem v312(): (Float::sub(di(False), di(False), mode := NearestEven)).is_nan() = True { refl }
+theorem v313(): (Float::sub(di(False), di(False), mode := TowardNeg)).is_nan() = True { refl }
+theorem v314(): (Float::sub(di(False), di(False), mode := TowardPos)).is_nan() = True { refl }
+theorem v315(): (Float::sub(di(False), di(False), mode := TowardZero)).is_nan() = True { refl }
+theorem v316(): (Float::add(di(False), di(True), mode := NearestEven)).is_nan() = True { refl }
+theorem v317(): (Float::add(di(False), di(True), mode := TowardNeg)).is_nan() = True { refl }
+theorem v318(): (Float::add(di(False), di(True), mode := TowardPos)).is_nan() = True { refl }
+theorem v319(): (Float::add(di(False), di(True), mode := TowardZero)).is_nan() = True { refl }
+theorem v320(): (Float::convert(dn(), binary32(), mode := NearestEven)).is_nan() = True { refl }
+theorem v321(): (Float::convert(dn(), binary32(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v322(): (Float::convert(dn(), binary32(), mode := TowardPos)).is_nan() = True { refl }
+theorem v323(): (Float::convert(dn(), binary32(), mode := TowardZero)).is_nan() = True { refl }
+theorem v324(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v325(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardNeg) = sf(False, 0, 0, trivial) { refl }
+theorem v326(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
+theorem v327(): Float::convert(hf(False, 0, 0, trivial), binary32(), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v328(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 102, trivial) { refl }
+theorem v329(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := NearestEven) = sf(False, 8388608, 141, trivial) { refl }
+theorem v330(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardNeg) = sf(False, 8388608, 102, trivial) { refl }
+theorem v331(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardNeg) = sf(False, 8388608, 141, trivial) { refl }
+theorem v332(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardPos) = sf(False, 8388608, 102, trivial) { refl }
+theorem v333(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardPos) = sf(False, 8388608, 141, trivial) { refl }
+theorem v334(): Float::convert(hf(False, 1, 0, trivial), binary32(), mode := TowardZero) = sf(False, 8388608, 102, trivial) { refl }
+theorem v335(): Float::convert(hf(False, 1024, 29, trivial), binary32(), mode := TowardZero) = sf(False, 8388608, 141, trivial) { refl }
+theorem v336(): Float::convert(hi(False), binary32(), mode := NearestEven) = si(False) { refl }
+theorem v337(): Float::convert(hi(False), binary32(), mode := TowardNeg) = si(False) { refl }
+theorem v338(): Float::convert(hi(False), binary32(), mode := TowardPos) = si(False) { refl }
+theorem v339(): Float::convert(hi(False), binary32(), mode := TowardZero) = si(False) { refl }
+theorem v340(): (Float::convert(hn(), binary32(), mode := NearestEven)).is_nan() = True { refl }
+theorem v341(): (Float::convert(hn(), binary32(), mode := TowardNeg)).is_nan() = True { refl }
+theorem v342(): (Float::convert(hn(), binary32(), mode := TowardPos)).is_nan() = True { refl }
+theorem v343(): (Float::convert(hn(), binary32(), mode := TowardZero)).is_nan() = True { refl }
+theorem v344(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), mode := NearestEven) = sf(False, 0, 0, trivial) { refl }
+theorem v345(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 0, 0, trivial), mode := TowardNeg) = sf(True, 0, 0, trivial) { refl }
+theorem v346(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 0, 0, trivial), mode := TowardPos) = sf(False, 0, 0, trivial) { refl }
+theorem v347(): Float::fma(sf(False, 0, 0, trivial), sf(False, 16777215, 125, trivial), sf(False, 0, 0, trivial), mode := TowardZero) = sf(False, 0, 0, trivial) { refl }
+theorem v348(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(False, 0, 0, trivial), mode := NearestEven) = df(False, 0, 0, trivial) { refl }
+theorem v349(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardNeg) = df(True, 0, 0, trivial) { refl }
+theorem v350(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(True, 0, 0, trivial), mode := TowardPos) = df(False, 0, 0, trivial) { refl }
+theorem v351(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 1021, trivial), df(False, 0, 0, trivial), mode := TowardZero) = df(False, 0, 0, trivial) { refl }
+theorem v352(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 1, 0, trivial), mode := NearestEven) = sf(False, 1, 0, trivial) { refl }
+theorem v353(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 1, 0, trivial), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
+theorem v354(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(True, 1, 0, trivial), mode := TowardPos) = sf(True, 1, 0, trivial) { refl }
+theorem v355(): Float::fma(sf(False, 16777215, 253, trivial), sf(True, 0, 0, trivial), sf(False, 1, 0, trivial), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v356(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(False, 1, 0, trivial), mode := NearestEven) = df(False, 1, 0, trivial) { refl }
+theorem v357(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(True, 1, 0, trivial), mode := TowardNeg) = df(True, 1, 0, trivial) { refl }
+theorem v358(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(True, 1, 0, trivial), mode := TowardPos) = df(True, 1, 0, trivial) { refl }
+theorem v359(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(True, 0, 0, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 1, 0, trivial) { refl }
+theorem v360(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), sf(False, 8388608, 126, trivial), mode := NearestEven) = sf(False, 8388608, 126, trivial) { refl }
+theorem v361(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = sf(False, 16777215, 253, trivial) { refl }
+theorem v362(): Float::fma(sf(False, 0, 0, trivial), sf(False, 8388608, 0, trivial), sf(False, 8388608, 102, trivial), mode := TowardNeg) = sf(False, 8388608, 102, trivial) { refl }
+theorem v363(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388609, 102, trivial), sf(False, 8388608, 102, trivial), mode := TowardNeg) = sf(False, 8388609, 103, trivial) { refl }
+theorem v364(): Float::fma(sf(True, 0, 0, trivial), sf(True, 0, 0, trivial), sf(True, 8388608, 103, trivial), mode := TowardNeg) = sf(True, 8388608, 103, trivial) { refl }
+theorem v365(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388608, 102, trivial), sf(False, 8388608, 102, trivial), mode := TowardPos) = sf(False, 8388609, 103, trivial) { refl }
+theorem v366(): Float::fma(sf(False, 0, 0, trivial), sf(False, 16777215, 125, trivial), sf(True, 16777215, 253, trivial), mode := TowardZero) = sf(True, 16777215, 253, trivial) { refl }
+theorem v367(): Float::fma(sf(False, 8388609, 126, trivial), sf(False, 8388608, 190, trivial), sf(True, 8388608, 102, trivial), mode := TowardZero) = sf(False, 8388608, 190, trivial) { refl }
+theorem v368(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), df(False, 4503599627370496, 1022, trivial), mode := NearestEven) = df(False, 4503599627370496, 1022, trivial) { refl }
+theorem v369(): Float::fma(df(False, 4503599627370497, 1022, trivial), df(False, 6755399441055744, 1023, trivial), df(False, 9007199254740991, 2045, trivial), mode := NearestEven) = df(False, 9007199254740991, 2045, trivial) { refl }
+theorem v370(): Float::fma(df(False, 0, 0, trivial), df(False, 4503599627370496, 0, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardNeg) = df(False, 4503599627370496, 969, trivial) { refl }
+theorem v371(): Float::fma(df(False, 4503599627370497, 1022, trivial), df(False, 4503599627370497, 969, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardNeg) = df(False, 4503599627370497, 970, trivial) { refl }
+theorem v372(): Float::fma(df(True, 0, 0, trivial), df(True, 0, 0, trivial), df(True, 4503599627370496, 970, trivial), mode := TowardNeg) = df(True, 4503599627370496, 970, trivial) { refl }
+theorem v373(): Float::fma(df(False, 4503599627370497, 1022, trivial), df(False, 4503599627370496, 969, trivial), df(False, 4503599627370496, 969, trivial), mode := TowardPos) = df(False, 4503599627370497, 970, trivial) { refl }
+theorem v374(): Float::fma(df(False, 0, 0, trivial), df(False, 9007199254740991, 1021, trivial), df(True, 9007199254740991, 2045, trivial), mode := TowardZero) = df(True, 9007199254740991, 2045, trivial) { refl }
+theorem v375(): Float::fma(df(False, 4503599627370497, 1022, trivial), df(False, 4503599627370496, 1534, trivial), df(True, 4503599627370496, 969, trivial), mode := TowardZero) = df(False, 4503599627370496, 1534, trivial) { refl }
+theorem v376(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := NearestEven) = si(False) { refl }
+theorem v377(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardNeg) = si(False) { refl }
+theorem v378(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardPos) = si(False) { refl }
+theorem v379(): Float::fma(sf(False, 0, 0, trivial), sf(False, 0, 0, trivial), si(False), mode := TowardZero) = si(False) { refl }
+theorem v380(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), di(False), mode := NearestEven) = di(False) { refl }
+theorem v381(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), di(False), mode := TowardNeg) = di(False) { refl }
+theorem v382(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), di(False), mode := TowardPos) = di(False) { refl }
+theorem v383(): Float::fma(df(False, 0, 0, trivial), df(False, 0, 0, trivial), di(False), mode := TowardZero) = di(False) { refl }
+theorem v384(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v385(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v386(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v387(): (Float::fma(sf(False, 0, 0, trivial), si(False), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v388(): (Float::fma(df(False, 0, 0, trivial), di(False), df(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v389(): (Float::fma(df(False, 0, 0, trivial), di(False), df(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v390(): (Float::fma(df(False, 0, 0, trivial), di(False), df(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v391(): (Float::fma(df(False, 0, 0, trivial), di(False), df(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v392(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v393(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v394(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v395(): (Float::fma(sf(False, 0, 0, trivial), sn(), sf(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v396(): (Float::fma(df(False, 0, 0, trivial), dn(), df(False, 0, 0, trivial), mode := NearestEven)).is_nan() = True { refl }
+theorem v397(): (Float::fma(df(False, 0, 0, trivial), dn(), df(False, 0, 0, trivial), mode := TowardNeg)).is_nan() = True { refl }
+theorem v398(): (Float::fma(df(False, 0, 0, trivial), dn(), df(False, 0, 0, trivial), mode := TowardPos)).is_nan() = True { refl }
+theorem v399(): (Float::fma(df(False, 0, 0, trivial), dn(), df(False, 0, 0, trivial), mode := TowardZero)).is_nan() = True { refl }
+theorem v400(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 16777215, 253, trivial), sf(False, 16777215, 253, trivial), mode := NearestEven) = si(False) { refl }
+theorem v401(): Float::fma(sf(False, 16777215, 253, trivial), sf(False, 8388608, 190, trivial), sf(False, 8388609, 126, trivial), mode := NearestEven) = si(False) { refl }
+theorem v402(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), mode := TowardPos) = si(False) { refl }
+theorem v403(): Float::fma(sf(False, 12582912, 127, trivial), sf(False, 16777215, 253, trivial), sf(False, 8388609, 126, trivial), mode := TowardPos) = si(False) { refl }
+theorem v404(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 9007199254740991, 2045, trivial), mode := NearestEven) = di(False) { refl }
+theorem v405(): Float::fma(df(False, 9007199254740991, 2045, trivial), df(False, 4503599627370496, 1534, trivial), df(False, 4503599627370497, 1022, trivial), mode := NearestEven) = di(False) { refl }
+theorem v406(): Float::fma(df(False, 4503599627370496, 1022, trivial), df(False, 6755399441055744, 1023, trivial), df(False, 9007199254740991, 2045, trivial), mode := TowardPos) = di(False) { refl }
+theorem v407(): Float::fma(df(False, 6755399441055744, 1023, trivial), df(False, 9007199254740991, 2045, trivial), df(False, 4503599627370497, 1022, trivial), mode := TowardPos) = di(False) { refl }
+theorem v408(): Float::convert(df(True, 1, 0, trivial), binary32(), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
+theorem v409(): Float::convert(df(True, 4503599627370496, 0, trivial), binary32(), mode := TowardNeg) = sf(True, 1, 0, trivial) { refl }
+theorem v410(): Float::convert(df(False, 2251799813685248, 0, trivial), binary32(), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }
+theorem v411(): Float::convert(df(False, 4503599627370496, 0, trivial), binary32(), mode := TowardPos) = sf(False, 1, 0, trivial) { refl }

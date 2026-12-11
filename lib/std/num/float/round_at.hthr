@@ -1070,3 +1070,350 @@ theorem Format::round_at_sign(self F: Format, mode: Mode, neg: Bool, m: Nat, e: 
         True => Float::sign_is_neg(F.round_mag(mode.conj(), m, e, sticky), False, mag(mode.conj())),
     }
 }
+
+// ---------------------------------------------------------------------------
+// An exact dyadic with a sign for zero. Addition, multiplication, fused
+// multiply-add and conversion round with this: the result carries the
+// dyadic's sign, or `z` when the dyadic is zero, and each operation passes the
+// zero sign IEEE 754 §6.3 gives an exact zero result. The mantissa goes to
+// `round_at` as it is, so the cost follows the mantissa's width and not the
+// format's exponent range.
+
+fn Format::round_exact(self F: Format, mode: Mode, d: Dyadic, z: Bool) → Float(F) {
+    F.round_at(mode, d.sign_or(z), d.mant.natAbs(), d.exp, False)
+}
+
+theorem Dyadic::exact_brackets_at(m, e: Int, z: Bool): Dyadic::SignedBrackets(Dyadic(m, e).rat(), Dyadic(m, e).sign_or(z), m.natAbs(), e, False) {
+    match m {
+        OfNat(n) => match n {
+            Zero => match z {
+                False => Dyadic(OfNat(0), e).rat().same_refl(),
+                True => {
+                    let zd: (Dyadic(OfNat(0), e) ≈ 0) = Dyadic::zero_mant(e);
+                    let zr: (Dyadic(OfNat(0), e).rat() ≈ 0) = Rat::same_trans(x := Dyadic(OfNat(0), e).rat(), y := Dyadic::rat(0), z := 0, hxy := zd, hyz := Dyadic::rat_zero());
+                    let nz: Rat::Same(Rat::neg(0), 0) = omega;
+                    Rat::same_trans(Rat::same_trans(Rat::neg_respects(x := Dyadic(OfNat(0), e).rat(), x2 := 0, hx := zr), nz), Rat::same_sym(zr))
+                },
+            },
+            Succ(k) => Dyadic(OfNat(Succ(k)), e).rat().same_refl(),
+        },
+        NegSucc(k) => Rat::same_sym(Dyadic(NegSucc(k), e).rat_neg()),
+    }
+}
+
+theorem Dyadic::exact_brackets(self d: Dyadic, z: Bool): Dyadic::SignedBrackets(d.rat(), d.sign_or(z), d.mant.natAbs(), d.exp, False) {
+    match d { Dyadic(m, e) => Dyadic::exact_brackets_at(m, e, z) }
+}
+
+theorem Format::round_exact_correct(self F: Format, mode: Mode, d: Dyadic, z: Bool): RoundsTo(F, mode, d.rat(), F.round_exact(mode, d, z)) {
+    F.round_at_correct(mode, d.rat(), d.sign_or(z), d.mant.natAbs(), d.exp, False, d.exact_brackets(z), λ (bad: False = True) => absurd(bad))
+}
+
+theorem Format::round_exact_sign(self F: Format, mode: Mode, d: Dyadic, z: Bool): (F.round_exact(mode, d, z)).SignIs(d.sign_or(z)) {
+    F.round_at_sign(mode, d.sign_or(z), d.mant.natAbs(), d.exp, False)
+}
+
+// A rounding of zero that carries the sign `z` is the zero of that sign.
+theorem Format::rounds_zero_eq(self F: Format, mode: Mode, v: Rat, r: Float(F), hr: RoundsTo(F, mode, v, r), zero: v ≈ 0, z: Bool, sg: r.SignIs(z)): r = Fin(Finite::zero(F, z)) {
+    let e: (v ≈ (Finite::zero(F, False)).val()) = Rat::same_trans(zero, Rat::same_sym(Finite::zero_val(F)));
+    let at_zero = F.rounds_respects(mode, v, (Finite::zero(F, False)).val(), e, Fin(Finite::zero(F, False)), F.rounds_exact(mode, Finite::zero(F, False)));
+    Float::eq_zero_of(r, z, F.rounds_unique(mode, v, r, Fin(Finite::zero(F, False)), hr, at_zero), sg)
+}
+
+// An exact zero rounds to the zero of sign `z`, in every mode.
+theorem Format::round_exact_zero(self F: Format, mode: Mode, d: Dyadic, z: Bool, zero: d ≈ 0): F.round_exact(mode, d, z) = Fin(Finite::zero(F, z)) {
+    let zr: (d.rat() ≈ 0) = Rat::same_trans(x := d.rat(), y := Dyadic::rat(0), z := 0, hxy := zero, hyz := Dyadic::rat_zero());
+    F.rounds_zero_eq(mode, d.rat(), F.round_exact(mode, d, z), F.round_exact_correct(mode, d, z), zr, z, rewrite(d.sign_or_zero(z, zero), in := F.round_exact_sign(mode, d, z)))
+}
+
+// ---------------------------------------------------------------------------
+// A sum of two dyadics. `Dyadic::add` writes a sum at the lesser exponent, so
+// its mantissa is as wide as the terms are far apart: about 2100 bits for the
+// largest and the least binary64 values. A term that lies wholly below the
+// last place the other is extended to cannot change the rounding except as a
+// sticky bit, so it is dropped to one: the mantissa handed to `round_at` is
+// then the upper term's, extended to `prec + 2` bits if it is shorter,
+// whatever the gap.
+
+fn Dyadic::is_zero(self d: Dyadic) → Bool {
+    match d.mant { OfNat(n) => match n { Zero => True, Succ(_) => False }, NegSucc(_) => False }
+}
+
+theorem Dyadic::is_zero_same(self d: Dyadic, h: d.is_zero().IsTrue()): d.rat() ≈ 0 {
+    match d as λ v => v.is_zero().IsTrue() → v.rat() ≈ 0 {
+        Dyadic(m, e) => match m {
+            OfNat(n) => match n {
+                Zero => λ _ => Rat::same_trans(x := Dyadic(OfNat(0), e).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(e), hyz := Dyadic::rat_zero()),
+                Succ(_) => λ bad => false_elim(bad),
+            },
+            NegSucc(_) => λ bad => false_elim(bad),
+        },
+    }(h)
+}
+
+theorem Dyadic::nonzero_mag(self d: Dyadic, h: ¬d.is_zero().IsTrue()): 0 < d.mant.natAbs() {
+    match d as λ v => ¬v.is_zero().IsTrue() → 0 < v.mant.natAbs() {
+        Dyadic(m, _) => match m {
+            OfNat(n) => match n {
+                Zero => λ no => false_elim(no(trivial)),
+                Succ(_) => λ _ => trivial,
+            },
+            NegSucc(_) => λ _ => trivial,
+        },
+    }(h)
+}
+
+// A mantissa under `2^w` at an exponent `w` below `e` is under one unit of `2^e`.
+theorem Dyadic::small_below(Y: Nat, ye, e: Int, w: Nat, yw: Y + 1 <= Nat::pow(2, w), gap: ye + w.int() <= e): Dyadic(Y.int(), ye).rat() < Dyadic(1, e).rat() {
+    let g = (e - ye).pos_part();
+    let ge: (ye + g.int() = e) = match (e - ye).pos_part_spec() { Inl(p) => omega(p.left), Inr(p) => omega(p.left, p.right, gap) };
+    let wg: (w <= g) = omega(ge, gap);
+    let mono: (Nat::pow(2, w) <= Nat::pow(2, g)) = Nat::pow_le_pow_r(2, w, g, trivial, wg);
+    let one: (Dyadic((1 * Nat::pow(2, g)).int(), ye) ≈ Dyadic((1: Nat).int(), e)) = Dyadic::rescale_to(1, e, ye, g, ge);
+    let o: (1 * Nat::pow(2, g) = Nat::pow(2, g)) = Nat::pow(2, g).mul_left_one();
+    let lt = Dyadic::lt_of_mant_lt(Y.int(), (1 * Nat::pow(2, g)).int(), ye, omega(yw, mono, o));
+    Dyadic::lt_respects(Dyadic(Y.int(), ye).same_refl(), one, lt)
+}
+
+// `u = M · 2^e` moved by less than one unit of `2^e`, up or down.
+theorem Dyadic::above_brackets(v, u, t: Rat, M: Nat, e: Int, hv: v ≈ u + t, hu: u ≈ Dyadic(M.int(), e).rat(), t0: 0 < t, t1: t < Dyadic(1, e).rat()):
+    Dyadic::Brackets(v, M, e, True)
+{
+    let s: (Dyadic(M.int(), e).rat() + Dyadic(1, e).rat() ≈ Dyadic((M + 1).int(), e).rat()) = Dyadic::rat_add_exp(M.int(), 1, e);
+    And(linarith(hv, hu, t0), linarith(hv, hu, t1, s))
+}
+
+theorem Dyadic::below_brackets(v, u, t: Rat, N: Nat, e: Int, hv: v ≈ u + t, hu: u ≈ Dyadic((N + 1).int(), e).rat(), t0: t < 0, t1: -Dyadic(1, e).rat() < t):
+    Dyadic::Brackets(v, N, e, True)
+{
+    let s: (Dyadic(N.int(), e).rat() + Dyadic(1, e).rat() ≈ Dyadic((N + 1).int(), e).rat()) = Dyadic::rat_add_exp(N.int(), 1, e);
+    And(linarith(hv, hu, t1, s), linarith(hv, hu, t0))
+}
+
+// The mantissa of `X · 2^xe` extended by `k` places, and one less when the
+// term below it has the other sign.
+fn Nat::far_mant(X, k: Nat, opp: Bool) → Nat { match opp { False => X * Nat::pow(2, k), True => X * Nat::pow(2, k) - 1 } }
+
+theorem Nat::width_of_pow_le(self m, j: Nat, h: Nat::pow(2, j) <= m): j + 1 <= m.width() {
+    let hi: (m < Nat::pow(2, m.width())) = m.lt_pow_width();
+    match (j + 1).le_dec(m.width()) {
+        Inl(ok) => ok,
+        Inr(no) => false_elim(omega(h, hi, Nat::pow_le_pow_r(2, m.width(), j, trivial, omega(no)))),
+    }
+}
+
+// Extended until it is `p + 2` bits wide, the mantissa keeps more than `p`
+// bits with one taken off.
+theorem Nat::far_mant_wide(X, k, p: Nat, opp: Bool, xpos: 0 < X, room: p + 2 <= X.width() + k): p + 1 <= Nat::far_mant(X, k, opp).width() {
+    let W = Nat::pow(2, X.width());
+    let K = Nat::pow(2, k);
+    let P = Nat::pow(2, p);
+    let pp: (1 <= P) = Nat::one_le_pow(2, p, trivial);
+    let pd: (Nat::pow(2, p + 2) = P * 2 * 2) = refl;
+    let mono: (Nat::pow(2, p + 2) <= Nat::pow(2, X.width() + k)) = Nat::pow_le_pow_r(2, p + 2, X.width() + k, trivial, room);
+    let pa: (Nat::pow(2, X.width() + k) = W * K) = Nat::pow_add(2, X.width(), k);
+    let ml: (W * K <= (X + X) * K) = Nat::mul_le_mono_r(K, W, X + X, X.pow_width_le(xpos));
+    let ds: ((X + X) * K = X * K + X * K) = ring;
+    let lo: (P <= Nat::far_mant(X, k, opp)) = match opp {
+        False => { let fm: (Nat::far_mant(X, k, False) = X * K) = refl; omega(pp, pd, mono, pa, ml, ds, fm) },
+        True => { let fm: (Nat::far_mant(X, k, True) = X * K - 1) = refl; omega(pp, pd, mono, pa, ml, ds, fm) },
+    };
+    Nat::far_mant(X, k, opp).width_of_pow_le(p, lo)
+}
+
+theorem Dyadic::far_brackets(p, q: Rat, sx, sy: Bool, X: Nat, xe: Int, Y: Nat, ye: Int, k, w: Nat,
+    bx: Dyadic::SignedBrackets(p, sx, X, xe, False), by: Dyadic::SignedBrackets(q, sy, Y, ye, False),
+    xpos: 0 < X, ypos: 0 < Y, yw: Y + 1 <= Nat::pow(2, w), gap: ye + (w + k).int() <= xe):
+    Dyadic::SignedBrackets(p + q, sx, Nat::far_mant(X, k, sx.xor(sy)), xe - k.int(), True)
+{
+    let e = xe - k.int();
+    let M = X * Nat::pow(2, k);
+    let T = Dyadic(Y.int(), ye).rat();
+    let U = Dyadic(X.int(), xe).rat();
+    let one = Dyadic(1, e).rat();
+    let tpos: (0 < T) = Dyadic::rat_pos(Dyadic::pos_of_mant(ye, ypos));
+    let tlt: (T < one) = Dyadic::small_below(Y, ye, e, w, yw, omega(gap));
+    let re: (Dyadic(M.int(), e).rat() ≈ U) = Dyadic::rescale_to(X, xe, e, k, omega);
+    let mpos: (1 <= M) = rewrite((1: Nat).mul_left_one(), in := Nat::mul_le_mono(1, X, 1, Nat::pow(2, k), xpos, Nat::one_le_pow(2, k, trivial)));
+    let pm: (M - 1 + 1 = M) = omega(mpos);
+    let re1: (Dyadic((M - 1 + 1).int(), e).rat() ≈ U) = rewrite(pm, re);
+    match sx as λ s => Dyadic::SignedBrackets(p, s, X, xe, False) → Dyadic::SignedBrackets(p + q, s, Nat::far_mant(X, k, s.xor(sy)), e, True) {
+        False => λ (hp: p ≈ U) => match sy as λ t => Dyadic::SignedBrackets(q, t, Y, ye, False) → Dyadic::Brackets(p + q, Nat::far_mant(X, k, t), e, True) {
+            False => λ (hq: q ≈ T) => Dyadic::above_brackets(p + q, p, q, M, e, (p + q).same_refl(), Rat::same_trans(hp, Rat::same_sym(re)), linarith(hq, tpos), linarith(hq, tlt)),
+            True => λ (hq: -q ≈ T) => Dyadic::below_brackets(p + q, p, q, M - 1, e, (p + q).same_refl(), Rat::same_trans(hp, Rat::same_sym(re1)), linarith(hq, tpos), linarith(hq, tlt)),
+        }(by),
+        True => λ (hp: -p ≈ U) => match sy as λ t => Dyadic::SignedBrackets(q, t, Y, ye, False) → Dyadic::Brackets(-(p + q), Nat::far_mant(X, k, !t), e, True) {
+            False => λ (hq: q ≈ T) => Dyadic::below_brackets(-(p + q), -p, -q, M - 1, e, ring, Rat::same_trans(hp, Rat::same_sym(re1)), linarith(hq, tpos), linarith(hq, tlt)),
+            True => λ (hq: -q ≈ T) => Dyadic::above_brackets(-(p + q), -p, -q, M, e, ring, Rat::same_trans(hp, Rat::same_sym(re)), linarith(hq, tpos), linarith(hq, tlt)),
+        }(by),
+    }(bx)
+}
+
+// The sign of a dyadic from the sign of its value.
+theorem Dyadic::negsucc_neg(k: Nat, e: Int): Dyadic(NegSucc(k), e).rat() < 0 {
+    let pos: (0 < Dyadic((Succ(k)).int(), e).rat()) = Dyadic::rat_pos(Dyadic::pos_of_mant(e, (trivial: 0 < Succ(k))));
+    let ng: (Dyadic((Succ(k)).int(), e).rat() ≈ -Dyadic(NegSucc(k), e).rat()) = Dyadic(NegSucc(k), e).rat_neg();
+    linarith(pos, ng)
+}
+
+theorem Dyadic::zero_mant_rat(e: Int): Dyadic(OfNat(0), e).rat() ≈ 0 {
+    Rat::same_trans(x := Dyadic(OfNat(0), e).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(e), hyz := Dyadic::rat_zero())
+}
+
+theorem Dyadic::sign_or_pos(self d: Dyadic, z: Bool, h: 0 < d.rat()): d.sign_or(z) = False {
+    match d as λ v => 0 < v.rat() → v.sign_or(z) = False {
+        Dyadic(m, e) => match m {
+            OfNat(n) => match n {
+                Zero => λ p => false_elim(linarith(p, Dyadic::zero_mant_rat(e))),
+                Succ(_) => λ _ => refl,
+            },
+            NegSucc(k) => λ p => false_elim(linarith(p, Dyadic::negsucc_neg(k, e))),
+        },
+    }(h)
+}
+
+theorem Dyadic::sign_or_neg(self d: Dyadic, z: Bool, h: d.rat() < 0): d.sign_or(z) = True {
+    match d as λ v => v.rat() < 0 → v.sign_or(z) = True {
+        Dyadic(m, e) => match m {
+            OfNat(n) => match n {
+                Zero => λ p => false_elim(linarith(p, Dyadic::zero_mant_rat(e))),
+                Succ(i) => λ p => false_elim(linarith(p, Dyadic::rat_pos(Dyadic::pos_of_mant(e, (trivial: 0 < Succ(i)))))),
+            },
+            NegSucc(_) => λ _ => refl,
+        },
+    }(h)
+}
+
+// Dyadics of one value have one sign.
+theorem Dyadic::sign_or_respects(self a, b: Dyadic, z: Bool, h: a ≈ b): a.sign_or(z) = b.sign_or(z) {
+    match b as λ v => a.rat() ≈ v.rat() → a.sign_or(z) = v.sign_or(z) {
+        Dyadic(m, e) => match m {
+            OfNat(n) => match n {
+                Zero => λ q => a.sign_or_zero(z, Rat::same_trans(q, Rat::same_trans(Dyadic::zero_mant_rat(e), Rat::same_sym(Dyadic::rat_zero())))),
+                Succ(i) => λ q => a.sign_or_pos(z, linarith(q, Dyadic::rat_pos(Dyadic::pos_of_mant(e, (trivial: 0 < Succ(i)))))),
+            },
+            NegSucc(k) => λ q => a.sign_or_neg(z, linarith(q, Dyadic::negsucc_neg(k, e))),
+        },
+    }(h)
+}
+
+// A dyadic strictly inside a signed bracket has the bracket's sign.
+theorem Dyadic::brackets_sign(self d: Dyadic, v: Rat, hd: d.rat() ≈ v, s: Bool, m: Nat, e: Int, br: Dyadic::SignedBrackets(v, s, m, e, True), z: Bool): d.sign_or(z) = s {
+    let z0: (Dyadic(OfNat(0), e).rat() <= Dyadic(m.int(), e).rat()) = Dyadic::le_of_mant_le(OfNat(0), m.int(), e, trivial);
+    let nn: (0 <= Dyadic(m.int(), e).rat()) = linarith(z0, Dyadic::zero_mant_rat(e));
+    match s as λ t => Dyadic::SignedBrackets(v, t, m, e, True) → d.sign_or(z) = t {
+        False => λ (w: Dyadic(m.int(), e).rat() < v ∧ v < Dyadic((m + 1).int(), e).rat()) => d.sign_or_pos(z, linarith(hd, nn, w.left)),
+        True => λ (w: Dyadic(m.int(), e).rat() < -v ∧ -v < Dyadic((m + 1).int(), e).rat()) => d.sign_or_neg(z, linarith(hd, nn, w.left)),
+    }(br)
+}
+
+// How far a mantissa is extended to be two bits wider than the precision: a
+// guard bit and a round bit below a full significand, nothing below a product.
+fn Format::far_shift(self F: Format, X: Nat) → Nat { F.prec() + 2 - X.width() }
+
+// `y` lies wholly below the last place `x` is extended to.
+fn Format::far(self F: Format, x, y: Dyadic) → Bool {
+    (y.exp + (y.mant.natAbs().width() + F.far_shift(x.mant.natAbs())).int()).leb(x.exp)
+}
+
+// `x + y` for a nonzero `x` and a nonzero `y` far below it: `x` so extended,
+// one less in its last place when `y` pulls the other way, and sticky.
+fn Format::round_far(self F: Format, mode: Mode, x, y: Dyadic) → Float(F) {
+    F.round_at(mode, x.sign_or(False), Nat::far_mant(x.mant.natAbs(), F.far_shift(x.mant.natAbs()), x.sign_or(False).xor(y.sign_or(False))),
+        x.exp - F.far_shift(x.mant.natAbs()).int(), True)
+}
+
+theorem Format::far_brackets(self F: Format, x, y: Dyadic, xn: ¬x.is_zero().IsTrue(), yn: ¬y.is_zero().IsTrue(), far: F.far(x, y).IsTrue()):
+    Dyadic::SignedBrackets(x.rat() + y.rat(), x.sign_or(False), Nat::far_mant(x.mant.natAbs(), F.far_shift(x.mant.natAbs()), x.sign_or(False).xor(y.sign_or(False))),
+        x.exp - F.far_shift(x.mant.natAbs()).int(), True)
+{
+    let Y = y.mant.natAbs();
+    let k = F.far_shift(x.mant.natAbs());
+    let gap = Int::le_of_leb(y.exp + (Y.width() + k).int(), x.exp, eq_true_of_is_true(F.far(x, y), far));
+    Dyadic::far_brackets(x.rat(), y.rat(), x.sign_or(False), y.sign_or(False), x.mant.natAbs(), x.exp, Y, y.exp, k, Y.width(),
+        x.exact_brackets(False), y.exact_brackets(False), x.nonzero_mag(xn), y.nonzero_mag(yn), omega(Y.lt_pow_width()), gap)
+}
+
+theorem Format::round_far_correct(self F: Format, mode: Mode, x, y: Dyadic, xn: ¬x.is_zero().IsTrue(), yn: ¬y.is_zero().IsTrue(), far: F.far(x, y).IsTrue()):
+    RoundsTo(F, mode, x.rat() + y.rat(), F.round_far(mode, x, y))
+{
+    let X = x.mant.natAbs();
+    let k = F.far_shift(X);
+    let opp = x.sign_or(False).xor(y.sign_or(False));
+    let ks: (k = F.prec() + 2 - X.width()) = refl;
+    F.round_at_correct(mode, x.rat() + y.rat(), x.sign_or(False), Nat::far_mant(X, k, opp), x.exp - k.int(), True,
+        F.far_brackets(x, y, xn, yn, far), λ _ => Inl(Nat::far_mant_wide(X, k, F.prec(), opp, x.nonzero_mag(xn), omega(ks))))
+}
+
+// The sum of two dyadics, rounded once: a zero term leaves the other, a term
+// far below the other becomes a sticky bit, and otherwise the exact sum is
+// formed, its mantissa at most three bits wider than the two terms' together
+// (two full significands: `2 · prec + 3`).
+fn Format::round_sum(self F: Format, mode: Mode, x, y: Dyadic, z: Bool) → Float(F) {
+    match y.is_zero().is_true_dec() {
+        Inl(_) => F.round_exact(mode, x, z),
+        Inr(_) => match x.is_zero().is_true_dec() {
+            Inl(_) => F.round_exact(mode, y, z),
+            Inr(_) => match F.far(x, y).is_true_dec() {
+                Inl(_) => F.round_far(mode, x, y),
+                Inr(_) => match F.far(y, x).is_true_dec() { Inl(_) => F.round_far(mode, y, x), Inr(_) => F.round_exact(mode, x + y, z) },
+            },
+        },
+    }
+}
+
+theorem Format::round_sum_correct(self F: Format, mode: Mode, x, y: Dyadic, z: Bool): RoundsTo(F, mode, x.rat() + y.rat(), F.round_sum(mode, x, y, z)) {
+    match y.is_zero().is_true_dec() {
+        Inl(yz) => F.rounds_respects(mode, x.rat() + y.rat(), x.rat(), linarith(y.is_zero_same(yz)), F.round_exact(mode, x, z), F.round_exact_correct(mode, x, z)),
+        Inr(yn) => match x.is_zero().is_true_dec() {
+            Inl(xz) => F.rounds_respects(mode, x.rat() + y.rat(), y.rat(), linarith(x.is_zero_same(xz)), F.round_exact(mode, y, z), F.round_exact_correct(mode, y, z)),
+            Inr(xn) => match F.far(x, y).is_true_dec() {
+                Inl(f) => F.round_far_correct(mode, x, y, xn, yn, f),
+                Inr(_) => match F.far(y, x).is_true_dec() {
+                    Inl(f) => F.rounds_respects(mode, x.rat() + y.rat(), y.rat() + x.rat(), ring, F.round_far(mode, y, x), F.round_far_correct(mode, y, x, yn, xn, f)),
+                    Inr(_) => F.rounds_respects(mode, x.rat() + y.rat(), (x + y).rat(), Rat::same_sym(x.rat_add(y)), F.round_exact(mode, x + y, z), F.round_exact_correct(mode, x + y, z)),
+                },
+            },
+        },
+    }
+}
+
+// The result carries the exact sum's sign, or `z` when the sum is zero.
+theorem Format::round_sum_sign(self F: Format, mode: Mode, x, y: Dyadic, z: Bool): (F.round_sum(mode, x, y, z)).SignIs((x + y).sign_or(z)) {
+    match y.is_zero().is_true_dec() {
+        Inl(yz) => {
+            let e1: ((x + y).rat() ≈ x.rat()) = linarith(x.rat_add(y), y.is_zero_same(yz));
+            rewrite((x + y).sign_or_respects(x, z, e1), F.round_exact_sign(mode, x, z))
+        },
+        Inr(yn) => match x.is_zero().is_true_dec() {
+            Inl(xz) => {
+                let e1: ((x + y).rat() ≈ y.rat()) = linarith(x.rat_add(y), x.is_zero_same(xz));
+                rewrite((x + y).sign_or_respects(y, z, e1), F.round_exact_sign(mode, y, z))
+            },
+            Inr(xn) => match F.far(x, y).is_true_dec() {
+                Inl(f) => {
+                    let k = F.far_shift(x.mant.natAbs());
+                    let m = Nat::far_mant(x.mant.natAbs(), k, x.sign_or(False).xor(y.sign_or(False)));
+                    rewrite((x + y).brackets_sign(x.rat() + y.rat(), x.rat_add(y), x.sign_or(False), m, x.exp - k.int(), F.far_brackets(x, y, xn, yn, f), z),
+                        F.round_at_sign(mode, x.sign_or(False), m, x.exp - k.int(), True))
+                },
+                Inr(_) => match F.far(y, x).is_true_dec() {
+                    Inl(f) => {
+                        let k = F.far_shift(y.mant.natAbs());
+                        let m = Nat::far_mant(y.mant.natAbs(), k, y.sign_or(False).xor(x.sign_or(False)));
+                        rewrite((x + y).brackets_sign(y.rat() + x.rat(), linarith(x.rat_add(y)), y.sign_or(False), m, y.exp - k.int(), F.far_brackets(y, x, yn, xn, f), z),
+                            F.round_at_sign(mode, y.sign_or(False), m, y.exp - k.int(), True))
+                    },
+                    Inr(_) => F.round_exact_sign(mode, x + y, z),
+                },
+            },
+        },
+    }
+}
+
+// An exact zero sum is the zero of sign `z`, in every mode.
+theorem Format::round_sum_zero(self F: Format, mode: Mode, x, y: Dyadic, z: Bool, zero: x.rat() + y.rat() ≈ 0): F.round_sum(mode, x, y, z) = Fin(Finite::zero(F, z)) {
+    let sz: (x + y ≈ 0) = Rat::same_trans(Rat::same_trans(x.rat_add(y), zero), Rat::same_sym(Dyadic::rat_zero()));
+    F.rounds_zero_eq(mode, x.rat() + y.rat(), F.round_sum(mode, x, y, z), F.round_sum_correct(mode, x, y, z), zero, z,
+        rewrite((x + y).sign_or_zero(z, sz), in := F.round_sum_sign(mode, x, y, z)))
+}

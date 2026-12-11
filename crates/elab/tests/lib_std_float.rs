@@ -51,6 +51,7 @@ const MODULES: &[(&str, &str)] = &[
     ("float", include_str!("../../../lib/std/num/float/float.hthr")),
     ("round", include_str!("../../../lib/std/num/float/round.hthr")),
     ("error", include_str!("../../../lib/std/num/float/error.hthr")),
+    ("round_at", include_str!("../../../lib/std/num/float/round_at.hthr")),
     ("arith", include_str!("../../../lib/std/num/float/arith.hthr")),
     ("window", include_str!("../../../lib/std/num/float/window.hthr")),
     ("literal", include_str!("../../../lib/std/num/float/literal.hthr")),

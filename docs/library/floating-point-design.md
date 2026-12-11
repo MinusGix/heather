@@ -1852,8 +1852,9 @@ Observations:
 
 Module: `lib/std/num/float/round_at.hthr`. Probes are in
 `lib/_tests/std/num/float/round_at_tests.hthr`. This is the rounding §5.2
-describes, and the first step of moving the operations onto it; nothing
-calls it yet.
+describes. Addition, subtraction, multiplication, fused multiply-add and
+conversion round with it (below); division, square root and literals do not
+yet.
 
 ```heather
 fn Format::round_at(self F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool) → Float(F)
@@ -1923,6 +1924,63 @@ rounding of the bracketed value is `Float::Same` as `round_at`'s, so an
 operation can change its implementation and keep its theorems.
 `Format::round_at_sign` is the sign theorem (IEEE 754 §6.3).
 
-**What is left** is in the issue: the operations still call `round_exact`
-and `round_rat`; once they call `round_at`, `pick`, `round_h`'s computed
-half, and the window of §15 have no evaluating caller.
+### 20.1 The operations on it
+
+`Format::round_exact`, the rounding of an exact dyadic with a sign for zero
+that §14 describes, is now `round_at` of the dyadic's sign, mantissa and
+exponent. Its three theorems (`round_exact_correct`, `round_exact_sign`,
+`round_exact_zero`) keep their statements, so `Finite::mul` and
+`Finite::convert` changed route without changing a line.
+
+A sum needs one more idea. `Dyadic::add` writes a sum at the lesser
+exponent, so its mantissa is as wide as the terms are far apart: about 2100
+bits for the largest binary64 value plus the least, whatever the answer.
+`Finite::add` and `Finite::fma` therefore round with
+
+```heather
+fn Format::round_sum(self F: Format, mode: Mode, x, y: Dyadic, z: Bool) → Float(F)
+
+theorem Format::round_sum_correct(…): RoundsTo(F, mode, x.rat() + y.rat(), F.round_sum(mode, x, y, z))
+theorem Format::round_sum_sign(…): (F.round_sum(mode, x, y, z)).SignIs((x + y).sign_or(z))
+theorem Format::round_sum_zero(…, zero: x.rat() + y.rat() ≈ 0): F.round_sum(mode, x, y, z) = Fin(Finite::zero(F, z))
+```
+
+which has four cases:
+
+- A zero term leaves the other term, rounded exactly. (A zero float sits at
+  the least exponent, so the exact sum `0 + x` would be as wide as `x` is
+  high.)
+- A term **far below** the other (`Format::far`) becomes a sticky bit. The
+  upper term's mantissa is extended to `prec + 2` bits if it is shorter
+  (`Format::far_shift`: a guard bit and a round bit under a full
+  significand, nothing under a product), and the lower term is far when all
+  of it lies under the last of those places. The value is then strictly
+  between two neighbouring mantissas at that place, the upper one's own and
+  the next when the signs agree, the one before and the upper one's own when
+  they differ (`Nat::far_mant`, `Dyadic::far_brackets`), which is exactly a
+  sticky bracket wide enough for `round_at` (`Nat::far_mant_wide`).
+- The same with the terms exchanged.
+- Otherwise the exact sum is formed. Its mantissa is at most three bits
+  wider than the two terms' together, whatever their exponents.
+
+The sign theorem is stated against the exact sum's sign as before. In the
+far cases it comes from the bracket: a dyadic strictly inside a signed
+bracket has that sign (`Dyadic::brackets_sign`), and dyadics of one value
+have one sign (`Dyadic::sign_or_respects`).
+
+**What this buys.** A binary64 sum, product or fused multiply-add checks by
+`refl` in tens of milliseconds at any operands, the largest value plus the
+least subnormal included; before, none did. `hardware_tests.hthr` states its
+binary64 vectors through `Float::add`, `sub`, `mul`, `fma` and `convert`
+themselves, special values and signed zeros included, and
+`round_sum_tests.hthr` covers each case above against exact rational
+arithmetic. All 32,288 binary64 vectors of the host grid for those
+operations go through `heather eval` in about two minutes on three cores,
+and every one agrees with the processor
+(`scripts/float-conformance/README.md`).
+
+**What is left** is in the issue: division, square root and literals still
+round through `round_rat` or the window of §15, which is why they are slow
+at binary32 and absent at binary64. Once they call `round_at` with a sticky
+quotient, `pick`, `round_h`'s computed half and the window have no
+evaluating caller.

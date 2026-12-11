@@ -48,9 +48,11 @@ scripts/float-conformance/run probes /path/outside/the/repo
 - `sweep <vectors.tsv> <outdir> [stride]` evaluates the library on the
   vectors, or on every `stride`-th one, and reports per operation how many
   agree, which differ, and which got no answer. It is an untrusted
-  evaluation and resumes where it stopped. A whole sweep of `host.tsv` is
-  hours of CPU: an operation on operands hundreds of binary places apart
-  costs seconds and hundreds of megabytes (`issues/nat-wide-evaluation.md`).
+  evaluation and resumes where it stopped. Addition, subtraction,
+  multiplication, fused multiply-add and conversion cost milliseconds a
+  vector at any operands (`PER=64` keeps process starts from dominating).
+  Division and square root at binary32 are the slow part, seconds for some
+  vectors (`issues/float-ops-evaluate-at-binary64.md`).
 - `probes` rewrites `lib/_tests/std/num/float/hardware_tests.hthr`, the
   sample the kernel checks on every library sweep: for each operation and
   format, a few host vectors of each kind of outcome (an invalid operation,
@@ -97,16 +99,14 @@ What it found on first use, an Intel Xeon against `qemu-x86_64` 8.2.2
 
 ## What is and is not checked
 
-- Results at binary16 and binary32 go through the operations themselves
-  (`Float::add`, `sub`, `mul`, `div`, `sqrt`, `fma`, `convert`), special
-  values and signed zeros included. A NaN result is matched by `is_nan`: the
-  library has one NaN and no payloads.
-- Results at binary64 go through `Format::round_dyadic_win` applied to the
-  exact sum, product or fused result, because the operations do not evaluate
-  at binary64. That checks binary64 rounding in all four modes, overflow and
-  gradual underflow included, for add, sub, mul, fma and the widening
-  conversion. It does not check binary64 division or square root, nor the
-  operations' special cases at binary64.
+- Addition, subtraction, multiplication, fused multiply-add and the
+  conversions go through the operations themselves (`Float::add`, `sub`,
+  `mul`, `fma`, `convert`) at binary16, binary32 and binary64, special
+  values and signed zeros included. A NaN result is matched by `is_nan`:
+  the library has one NaN and no payloads.
+- Division and square root go through `Float::div` and `Float::sqrt` at
+  binary32. At binary64 they are left out: they do not evaluate there yet
+  (`issues/float-ops-evaluate-at-binary64.md`).
 - Exception flags are not compared: the library's operations return a value,
   not a status word.
 - DAZ and FTZ are outside IEEE 754; corpus observations that set them are

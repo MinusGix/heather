@@ -1,12 +1,16 @@
 // Arithmetic on floats (docs/library/floating-point-design.md §7.1, §14; roadmap
 // submilestone `float-arith`).
 //
-// Every operation computes its exact result and rounds it once. Addition,
-// subtraction, multiplication and fused multiply-add have an exact `Dyadic`
-// result and round it with `Format::round_exact`; division's exact result is
-// the rational `a / b`, whose magnitude meets the half-unit grid through the
-// binary long division `round_rat` uses. Each operation then has three kinds
-// of theorem:
+// Every operation computes its exact result and rounds it once. A product
+// and a conversion have an exact `Dyadic` result and round it with
+// `Format::round_exact`; a sum and a fused multiply-add round with
+// `Format::round_sum`, which forms the exact sum unless one term lies wholly
+// below the other's last place and is then a sticky bit. Both go through
+// `Format::round_at` (round_at.hthr), whose cost follows the mantissa's width
+// and not the format's exponent range, so these operations evaluate at
+// binary64. Division's exact result is the rational `a / b`, whose magnitude
+// meets the half-unit grid through the binary long division `round_rat` uses.
+// Each operation then has three kinds of theorem:
 //
 // - a value theorem: the result is a correct rounding of the exact value, in
 //   every mode, with no side condition (`Finite::add_correct` …), and the
@@ -44,6 +48,7 @@ import rat;
 import dyadic;
 import float;
 import round;
+import round_at;
 import error;
 
 // ---------------------------------------------------------------------------
@@ -66,7 +71,7 @@ fn Mode::sum_zero_neg(self m: Mode, a, b: Bool) → Bool {
 // Finite operands.
 
 fn Finite::add({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) {
-    F.round_exact(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
+    F.round_sum(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
 
 // `a - b` is `a + (-b)`, as IEEE defines it, so `x - x` is `+0`.
@@ -79,7 +84,7 @@ fn Finite::mul({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEve
 // `a · b + c` with one rounding. An exact zero takes the sum's rule with the
 // product signed as a product.
 fn Finite::fma({F: Format}, self a, b, c: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) {
-    F.round_exact(mode, a.dyadic() * b.dyadic() + c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
+    F.round_sum(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
 }
 
 // The exact quotient. `Rat::recip` is total, so at a zero divisor this is
@@ -96,8 +101,7 @@ fn Finite::div({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEve
 // Value theorems: each result is a correct rounding of the exact value.
 
 theorem Finite::add_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() + b.val(), a.add(b, mode := mode)) {
-    F.rounds_respects(mode, a.val() + b.val(), (a.dyadic() + b.dyadic()).rat(), ring, a.add(b, mode := mode),
-        F.round_exact_correct(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg)))
+    F.round_sum_correct(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
 
 theorem Finite::sub_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() - b.val(), a.sub(b, mode := mode)) {
@@ -111,10 +115,9 @@ theorem Finite::mul_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(
 }
 
 theorem Finite::fma_correct({F: Format}, a, b, c: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() * b.val() + c.val(), a.fma(b, c, mode := mode)) {
-    let d = a.dyadic() * b.dyadic() + c.dyadic();
-    let e: (d.rat() ≈ a.val() * b.val() + c.val()) = ring;
-    F.rounds_respects(mode, a.val() * b.val() + c.val(), d.rat(), Rat::same_sym(e), a.fma(b, c, mode := mode),
-        F.round_exact_correct(mode, d, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
+    let e: (a.val() * b.val() + c.val() ≈ (a.dyadic() * b.dyadic()).rat() + c.dyadic().rat()) = ring;
+    F.rounds_respects(mode, a.val() * b.val() + c.val(), (a.dyadic() * b.dyadic()).rat() + c.dyadic().rat(), e, a.fma(b, c, mode := mode),
+        F.round_sum_correct(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 }
 
 // The quotient's sign is the exclusive or of the operands' signs, so its
@@ -148,16 +151,13 @@ theorem Finite::div_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(
 // A sum's result carries the exact sum's sign, and an exact zero sum is the
 // zero `sum_zero_neg` names.
 theorem Finite::add_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.add(b, mode := mode)).SignIs((a.dyadic() + b.dyadic()).sign_or(mode.sum_zero_neg(a.neg, b.neg))) {
-    F.round_exact_sign(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
+    F.round_sum_sign(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
-
-theorem Dyadic::zero_of_rat({d: Dyadic}, h: d.rat() ≈ 0): d ≈ 0 { Rat::same_trans(x := d.rat(), y := 0, z := Dyadic::rat(0), hxy := h, hyz := Rat::same_sym(Dyadic::rat_zero())) }
 
 theorem Finite::add_zero({F: Format}, a, b: Finite(F), mode: Mode, zero: a.val() + b.val() ≈ 0):
     a.add(b, mode := mode) = Fin(Finite::zero(F, mode.sum_zero_neg(a.neg, b.neg)))
 {
-    F.round_exact_zero(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg),
-        Dyadic::zero_of_rat(ring(zero)))
+    F.round_sum_zero(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg), zero)
 }
 
 // `x - x` is `+0`, except `-0` toward `-∞`, whatever the sign of `x`.
@@ -196,7 +196,7 @@ theorem Finite::sign_or_mul_parts(s, t: Bool, m, n: Nat, e: Int):
                 False => right_zero(match s { False => OfNat(Succ(i)), True => -OfNat(Succ(i)) }, s.xor(False)),
                 True => right_zero(match s { False => OfNat(Succ(i)), True => -OfNat(Succ(i)) }, s.xor(True)),
             },
-            Succ(l) => match s {
+            Succ(_) => match s {
                 False => match t { False => refl, True => refl },
                 True => match t { False => refl, True => refl },
             },
@@ -212,15 +212,14 @@ theorem Finite::mul_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.mul(b, mo
 theorem Finite::fma_sign({F: Format}, a, b, c: Finite(F), mode: Mode):
     (a.fma(b, c, mode := mode)).SignIs((a.dyadic() * b.dyadic() + c.dyadic()).sign_or(mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 {
-    F.round_exact_sign(mode, a.dyadic() * b.dyadic() + c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
+    F.round_sum_sign(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
 }
 
 theorem Finite::fma_zero({F: Format}, a, b, c: Finite(F), mode: Mode, zero: a.val() * b.val() + c.val() ≈ 0):
     a.fma(b, c, mode := mode) = Fin(Finite::zero(F, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 {
-    let d = a.dyadic() * b.dyadic() + c.dyadic();
-    let e: (d.rat() ≈ a.val() * b.val() + c.val()) = ring;
-    F.round_exact_zero(mode, d, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg), Dyadic::zero_of_rat(Rat::same_trans(e, zero)))
+    let e: ((a.dyadic() * b.dyadic()).rat() + c.dyadic().rat() ≈ a.val() * b.val() + c.val()) = ring;
+    F.round_sum_zero(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg), Rat::same_trans(e, zero))
 }
 
 theorem Finite::div_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.div(b, mode := mode)).SignIs(a.neg.xor(b.neg)) {

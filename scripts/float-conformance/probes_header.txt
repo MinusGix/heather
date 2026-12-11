@@ -10,7 +10,6 @@
 // own reasoning (issues/float-conformance-vectors.md). This is a fixed sample
 // of the vectors; `scripts/float-conformance/run sweep` evaluates all of them.
 //
-// A binary64 result is stated through `Format::round_dyadic_win` on the exact
-// sum, product or fused result of the operands, since the operations do not
-// evaluate at binary64 (issues/nat-wide-evaluation.md): those theorems check
-// the rounding, not the operations' special cases.
+// Division and square root at binary64 are not here: they do not evaluate
+// there yet (issues/float-ops-evaluate-at-binary64.md). Every other operation
+// is stated through the operation itself at every format.
