@@ -196,11 +196,50 @@ theorem add_zero(a: MyNat): add(a, Z) = a { ← the statement: through the first
 
 `web/worlds/order.txt` lists the worlds in the order the page shows them.
 Today that is propositions, natural numbers (addition), multiplication and
-lists, 41 levels in all. Each world builds what it uses from nothing and
-imports nothing, so a level checks over the prelude alone (§3.4).
+lists, 41 levels in all. Each world builds what it uses from nothing or
+imports it from another world, and imports no library module, so a level
+checks over the prelude alone (§3.4).
 
-A level is checked as everything before its statement (the given code and
-every earlier level *with its reference solution*), the statement, the
+**The world graph.** A world builds on another by importing it:
+multiplication and lists both start with `import natural_numbers;`. The
+import does two jobs. It brings that world's numbers, functions and every
+level's lemma into scope, proved by the reference solutions, and it is the
+edge the page draws. The page's session holds each world as a module named
+by its file's stem. Before a world opens, the page gives the session every
+world that world imports, directly or through others. A level's import walk
+gives none of them the common prelude either (`Walk::implicit`), so
+building on a world fetches nothing from the library. Heather's imports
+are not transitive, so a world sees the lemmas of the worlds it imports
+itself.
+
+`web/build.mjs` reads the worlds through the built module (so it runs after
+`scripts/web-build` has put `heather.wasm` in place). It writes
+`worlds/index.json`: for each world its id, title, `requires` (its imports
+that are worlds) and its levels' names, titles and statements. The page
+reads the index before any world is opened, for these things:
+
+- **The map**, the front page (`#map`, and a URL with no fragment): one
+  node per world, in a column one past the deepest world it builds on,
+  with an arrow from each world it imports. Each node shows the player's
+  progress (levels solved, kept in `localStorage`).
+- **Gating, soft.** A world whose prerequisites are not all finished is
+  marked (a lock on the map, muted in the navigation). It still opens, with
+  a notice naming what it builds on and how far the player got there. The
+  lemmas it uses are the reference solutions', so playing out of order
+  loses nothing but the teaching order. A hard gate would also lock out a
+  returning player on a new browser.
+- **The inventory**: a level lists its world's earlier lemmas, then every
+  lemma of each world its world imports, ticked where the player proved it.
+
+The worlds test holds the graph to its rules. `order.txt` lists every world
+once, each after the worlds it imports, which also rules out cycles. A world
+introduces no word (see Restrictions below) that a world it builds on, however
+far back, already introduced. No world has a library module's name, which
+would shadow the module in the session.
+
+A level is checked as the worlds its world imports, then everything before
+its statement (the given code and every earlier level *with its reference
+solution*), the statement, the
 player's body and `}`. So a level may use every earlier level's lemma, and
 the player's own earlier proofs do not matter. A body is a solution when it
 checks and the parsed file still has exactly one item from the statement on,
@@ -248,6 +287,8 @@ same through the built module.
   or a `calc` step `:= refl` first. Teach `rewrite` before `cong`.
 - A world that imports library modules needs the page built with them
   (`scripts/web-build --library <roots>`, §3.4).
+- To reuse another world's lemmas, import the world rather than restating
+  them. Then add the world to `order.txt` after it.
 
 ## 5. Measured shape (2026-12-09, release module, Node 22)
 

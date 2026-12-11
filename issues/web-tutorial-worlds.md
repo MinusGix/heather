@@ -22,10 +22,10 @@ What a Natural-Number-Game-sized course needs beyond that:
   second entry). What remains is restricting by name resolution rather
   than text, for a world that imports automation which could reach a
   forbidden lemma by itself.
-- **A world graph.** Worlds that depend on worlds (addition before
-  multiplication), with progress gating, and levels that unlock lemmas into
-  an inventory shown with their statements (the page shows earlier levels'
-  statements today).
+- **A world graph.** Done: worlds import worlds, the page shows a map,
+  gates softly, and the inventory lists imported worlds' lemmas (log
+  2026-12-11, third entry). Still open: levels that unlock lemmas one at a
+  time (today a level has every earlier lemma), and a hard-gating option.
 - **The player's own proofs.** Levels are checked after the *reference*
   solutions of earlier levels. Using the player's own instead is possible
   but makes a later level depend on an earlier proof's elaboration cost;
@@ -98,3 +98,31 @@ What a Natural-Number-Game-sized course needs beyond that:
   The worlds test checks each mark against the words the world writes,
   which catches typos. The node smoke checks that a held-back word is
   refused at the word.
+
+- 2026-12-11: The world graph (`docs/infrastructure/web-build-design.md`
+  §4). A world builds on another by importing it. Multiplication and lists
+  now `import natural_numbers;` instead of restating addition. Lists'
+  lengths became `MyNat`, so `len_append` uses `zero_add` and `succ_add`
+  from there, and lists no longer introduces `match`, which the natural
+  numbers world already did.
+
+  A level's import walk gives an imported world no prelude either, so
+  building on a world fetches nothing. `web/build.mjs` reads the worlds
+  through the module into `worlds/index.json` (title, `requires`, levels).
+  The page's front page is now a map: a column per depth, arrows for
+  imports, progress per world.
+
+  Gating is soft: an unfinished prerequisite marks a world and puts a
+  notice on it, but the world opens. The inventory adds every lemma of the
+  imported worlds, ticked where the player proved it. Once a world is
+  loaded, the playground can import it too.
+
+  Tests:
+
+  - The worlds test checks every world in a session that holds them all.
+  - `order.txt` must be topological: every world, each after what it
+    imports.
+  - A word may not be introduced twice along the graph.
+  - No world may take a library module's name.
+  - The browser e2e covers the map, the notice, the ticked inventory, and a
+    multiplication level solved with addition lemmas.

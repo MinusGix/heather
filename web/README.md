@@ -18,7 +18,10 @@ node web/test/measure.mjs                 # first checks in Chromium, by buffer
   module's JavaScript API (`heather.js`) and its WASI shim (`wasi.js`).
 - `worlds/`: tutorial worlds, each one `.hthr` file whose comments mark the
   levels. `cargo test -p heather-web --test worlds` (through `scripts/test`)
-  checks every level is solved by its reference solution.
+  checks every level is solved by its reference solution. A world builds
+  on another by importing it (`import natural_numbers;`), and the page's
+  front page maps the worlds by those imports. `worlds/order.txt` orders
+  them, each after what it imports.
 - The Rust side is `crates/web`.
 
 Design, decisions and the world format: `docs/infrastructure/web-build-design.md`.
