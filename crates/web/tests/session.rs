@@ -129,3 +129,20 @@ fn an_unfetched_common_prelude_is_still_imported_implicitly() {
     let report = s.check("numbers");
     assert!(report.ok(), "{report:?}");
 }
+
+/// A level imports what its world writes and nothing else: with the common
+/// prelude in the session, a playground buffer gets it implicitly and a
+/// level does not.
+#[test]
+fn a_level_does_not_import_the_common_prelude() {
+    let world = heather_web::parse_world(
+        "//! # W\n\ninductive N { Z, S(N) }\n\n// @level One\ntheorem z(): Z = Z {\n    refl\n}\n",
+    )
+    .unwrap();
+    let mut s = Session::new();
+    s.set_imports(heather_elab::COMMON_MODULE, Vec::new());
+    let level = s.check_level(&world.levels[0], "refl");
+    assert!(level.solved, "{level:?}");
+    assert_eq!(level.report.modules, vec![heather_web::SCRATCH_MODULE]);
+    assert_eq!(s.check_text("main", "theorem t(): Zero = Zero { refl }\n").missing, vec![heather_elab::COMMON_MODULE]);
+}

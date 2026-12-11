@@ -20,11 +20,20 @@
 //!
 //! A refusal leaves the elaborator as it was, and the caller checks the
 //! module from source instead.
+//!
+//! The one exception is a session told to trust its images
+//! ([`crate::Session::set_trust_images`]), which skips the third point, the
+//! kernel's re-check, for about a tenth of the time. That is the page's
+//! fast answer, and only that: another session, in another worker, replays
+//! the same modules with the re-check ([`crate::Session::verify`]). The
+//! page calls nothing verified or solved until it agrees
+//! (docs/infrastructure/web-build-design.md §3.4).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use heather_cache::module_image::{ImageFreshness, ModuleCacheKey, ModuleImageCache};
+use heather_elab::gate::{GateItem, KernelGate};
 use heather_elab::{Elaborator, LintProfile, ModuleDependencyIdentity, ModuleImageLimits, RelocationTarget};
 use heather_kernel::term::{GlobalBinding, GlobalCtx};
 
@@ -42,7 +51,9 @@ pub(crate) struct Placed {
 /// Replay `bytes`, an image of module `name` whose source is `src`, into
 /// `elab`, whose world is the prelude (`prelude` bindings) and then the
 /// modules `placed` describes. The image's interface hash, or why it was
-/// refused.
+/// refused; `micros` gets how long each phase took (decode, move, replay),
+/// as far as it went. With `trust`, the kernel does not re-check it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn replay(
     elab: &mut Elaborator,
     name: &str,
@@ -50,7 +61,14 @@ pub(crate) fn replay(
     bytes: &[u8],
     prelude: usize,
     placed: &HashMap<String, Placed>,
+    micros: &mut [u64; 3],
+    trust: bool,
 ) -> Result<[u8; 32], String> {
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phase: usize| {
+        micros[phase] = u64::try_from(clock.elapsed().as_micros()).unwrap_or(u64::MAX);
+        clock = std::time::Instant::now();
+    };
     let key = ModuleImageCache::key_of(bytes).ok_or("it is not a module image")?;
     let base = ModuleImageCache::world_base_of(bytes).ok_or("it records no world to move it from")?;
     // A stand-in prefix as long as the world it was built over: decoding
@@ -105,6 +123,7 @@ pub(crate) fn replay(
     if !of_source {
         return Err("it is not an image of this source".into());
     }
+    lap(0);
 
     let ranges = Arc::new(ranges);
     let map = {
@@ -127,6 +146,39 @@ pub(crate) fn replay(
             lazy,
         )
         .map_err(|e| format!("it cannot be moved here: {e}"))?;
-    elab.replay_module_delta(&moved, &dependencies).map_err(|e| format!("its replay was refused: {e}"))?;
+    lap(1);
+    let replayed = if trust {
+        // Vouched for, around this replay only: the gate is consulted by
+        // image replay alone (`admits_replay`, `admits_statement`) and
+        // never vouches for a declaration a check elaborates.
+        elab.set_gate(Arc::new(Trusted));
+        let replayed = elab.replay_module_delta_keyed(&moved, &dependencies, Some(&key.bytes()));
+        elab.clear_gate();
+        replayed
+    } else {
+        elab.replay_module_delta(&moved, &dependencies)
+    };
+    lap(2);
+    replayed.map_err(|e| format!("its replay was refused: {e}"))?;
     Ok(loaded.interface_hash)
+}
+
+/// The gate a trusting replay runs under: it vouches for the image's replay
+/// and its statements, and for nothing else.
+struct Trusted;
+
+impl KernelGate for Trusted {
+    fn admits(&self, _psi: &GlobalCtx, _item: &GateItem<'_>) -> bool {
+        false
+    }
+
+    fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize]) {}
+
+    fn admits_replay(&self, _key: &[u8; 32]) -> bool {
+        true
+    }
+
+    fn admits_statement(&self, _psi: &GlobalCtx, _binding: &GlobalBinding) -> bool {
+        true
+    }
 }

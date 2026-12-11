@@ -72,21 +72,33 @@ impl Host {
         self.session.set_imports(&name, imports.lines().filter(|m| !m.is_empty()).map(str::to_string).collect());
     }
 
+    /// Replay images without the kernel's re-check (`on` nonzero), or with
+    /// it ([`Session::set_trust_images`]).
+    pub fn set_trust_images(&mut self, on: u32) {
+        self.session.set_trust_images(on != 0);
+    }
+
+    /// Input: modules, one a line, in dependency order. Output:
+    /// `{verified, missing, loads}` ([`Session::verify`]; `loads` as
+    /// [`Self::loads`] answers them).
+    pub fn verify(&mut self) -> usize {
+        let input = String::from_utf8_lossy(&self.input).into_owned();
+        let modules: Vec<String> = input.lines().filter(|m| !m.is_empty()).map(str::to_string).collect();
+        let verification = self.session.verify(&modules);
+        let answer = Json::Obj(vec![
+            ("verified", Json::Bool(verification.verified)),
+            ("missing", Json::Arr(verification.missing.iter().map(Json::str).collect())),
+            ("loads", Json::Arr(verification.loads.iter().map(load_json).collect())),
+        ]);
+        self.answer(answer)
+    }
+
     /// Output: how the last check's imports were loaded, in order:
-    /// `[{module, replayed, refused}]` ([`Session::loads`]).
+    /// `[{module, replayed, refused, trusted, micros: {decode, move, replay}}]`
+    /// ([`Session::loads`]; a module checked from source has its time in
+    /// `replay`).
     pub fn loads(&mut self) -> usize {
-        let loads = self
-            .session
-            .loads()
-            .iter()
-            .map(|load| {
-                Json::Obj(vec![
-                    ("module", Json::str(&load.module)),
-                    ("replayed", Json::Bool(load.replayed)),
-                    ("refused", Json::opt_str(load.refused.as_deref())),
-                ])
-            })
-            .collect();
+        let loads = self.session.loads().iter().map(load_json).collect();
         self.answer(Json::Arr(loads))
     }
 
@@ -166,6 +178,23 @@ impl Host {
             ("sat", Json::Bool(!cfg!(target_family = "wasm"))),
         ]))
     }
+}
+
+fn load_json(load: &crate::ModuleLoad) -> Json {
+    Json::Obj(vec![
+        ("module", Json::str(&load.module)),
+        ("replayed", Json::Bool(load.replayed)),
+        ("refused", Json::opt_str(load.refused.as_deref())),
+        ("trusted", Json::Bool(load.trusted)),
+        (
+            "micros",
+            Json::Obj(vec![
+                ("decode", Json::Num(load.micros[0])),
+                ("move", Json::Num(load.micros[1])),
+                ("replay", Json::Num(load.micros[2])),
+            ]),
+        ),
+    ])
 }
 
 #[cfg(test)]

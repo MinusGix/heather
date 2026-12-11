@@ -258,3 +258,41 @@ fn bundled_files_are_named_by_their_bytes() {
     assert!(changed.len() == 2 && changed.iter().all(|file| file.contains("/d.")), "{changed:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The page's fast answer and its check: a session that trusts its images
+/// replays them without the kernel and says which it trusted; another
+/// session verifies those modules with the re-check. A refused image is
+/// never verified.
+#[test]
+fn trusted_images_are_listed_and_verified_elsewhere() {
+    let (dir, modules) = library("trust");
+    let mut fast = session(&modules, true);
+    fast.set_trust_images(true);
+    let report = fast.check_text("main", ROOT);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.trusted, ["a", "b", "c", "d"]);
+    assert!(fast.loads().iter().all(|load| load.trusted));
+    // What the buffer sees does not depend on trust.
+    assert_eq!(fast.check_text("main", "import a;\ntheorem nope(): One = Other { refl }\n").ok(), false);
+
+    let closure: Vec<String> = report.modules[..report.modules.len() - 1].to_vec();
+    let mut verifier = session(&modules, true);
+    let verification = verifier.verify(&closure);
+    assert!(verification.verified, "{verification:?}");
+    assert!(verification.loads.iter().all(|load| load.replayed && !load.trusted));
+
+    // Trust switched off: the trusted prefix is not reused.
+    fast.set_trust_images(false);
+    assert!(fast.check_text("main", ROOT).trusted.is_empty());
+
+    // An image of another source is refused, so its modules are not verified.
+    let mut stale = modules.clone();
+    stale[2].1.push_str("\n// edited\n");
+    let verification = session(&stale, true).verify(&closure);
+    assert!(!verification.verified, "{verification:?}");
+    // And a module the session knows only by its manifest entry is missing.
+    let mut empty = heather_web::Session::new();
+    empty.set_imports("a", Vec::new());
+    assert_eq!(empty.verify(&["a".to_string()]).missing, ["a"]);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -82,6 +82,16 @@ pub extern "C" fn heather_loads() -> usize {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn heather_set_trust_images(on: u32) {
+    with(|host| host.set_trust_images(on));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heather_verify() -> usize {
+    with(Host::verify)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn heather_remove_file() {
     with(Host::remove_file);
 }

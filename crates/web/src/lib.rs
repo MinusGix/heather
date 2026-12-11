@@ -42,7 +42,7 @@ pub struct Session {
     files: BTreeMap<String, String>,
     /// The elaborator after a closure's imports, and those imports' names
     /// and sources: reused while they are unchanged.
-    prefix: Option<(Vec<(String, String)>, Elaborator, Vec<Diagnostic>, Vec<ModuleLoad>)>,
+    prefix: Option<Prefix>,
     /// Semantic images of modules, by name ([`Self::set_image`]).
     images: BTreeMap<String, Vec<u8>>,
     /// Modules' imports as the CLI's loader resolved them
@@ -57,6 +57,32 @@ pub struct Session {
     no_info: bool,
     /// Asked during every check ([`Self::set_interrupt`]).
     interrupt: Option<Interrupt>,
+    /// Replay images without the kernel's re-check ([`Self::set_trust_images`]).
+    trust_images: bool,
+}
+
+/// The elaborator after a closure's imports ([`Session::prefix_for`]),
+/// kept for the next check of the same imports.
+struct Prefix {
+    /// The imports' names and sources.
+    imports: Vec<(String, String)>,
+    /// Whether it trusted its images.
+    trusted: bool,
+    elab: Elaborator,
+    diagnostics: Vec<Diagnostic>,
+    loads: Vec<ModuleLoad>,
+}
+
+/// [`Session::verify`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Verification {
+    /// Every image of the modules replayed, the kernel re-checking it.
+    pub verified: bool,
+    /// Modules known only by their manifest entry, to fetch first (as
+    /// [`Report::missing`]); nothing was replayed.
+    pub missing: Vec<String>,
+    /// How each module was loaded; an image refused here has its reason.
+    pub loads: Vec<ModuleLoad>,
 }
 
 /// A checked buffer's text and what the elaborator knew at each span of it.
@@ -126,6 +152,13 @@ pub struct ModuleLoad {
     pub replayed: bool,
     /// Why its image was not used, when it had one.
     pub refused: Option<String>,
+    /// Replayed without the kernel's re-check ([`Session::set_trust_images`]).
+    pub trusted: bool,
+    /// How long it took, in microseconds: for an image, decoding it, moving
+    /// it into this world, and replaying it (which re-checks it in the
+    /// kernel); for a module checked from source, `[0, 0, elaborating]`
+    /// (after any refused image's phases, which are lost).
+    pub micros: [u64; 3],
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -141,6 +174,10 @@ pub struct Report {
     /// order: nothing was checked. The page fetches them and checks again
     /// (`web/src/heather.js`, `HeatherHost`).
     pub missing: Vec<String>,
+    /// The imports replayed from images the kernel did not re-check
+    /// ([`Session::set_trust_images`]): this report stands only once
+    /// [`Session::verify`] in another session vouches for them.
+    pub trusted: Vec<String>,
 }
 
 impl Report {
@@ -199,6 +236,47 @@ impl Session {
         &self.loads
     }
 
+    /// Replay images without the kernel's re-check, so the first check of
+    /// a library-heavy buffer answers in about a tenth of the time: about
+    /// nine tenths of a replay is the re-check
+    /// (docs/infrastructure/web-build-design.md §5). Off by default. A
+    /// report then lists what it [`Report::trusted`], and it is the
+    /// caller's to have [`Self::verify`], in another session, re-check
+    /// those modules before it calls the report's verdict final. Checks of
+    /// the buffer itself go through the kernel either way.
+    pub fn set_trust_images(&mut self, on: bool) {
+        if self.trust_images != on {
+            self.trust_images = on;
+            self.prefix = None;
+        }
+    }
+
+    /// Load `modules`, a closure in dependency order (a report's
+    /// [`Report::modules`] without its root), with every image re-checked
+    /// in the kernel, as a check that imports them would, and say whether
+    /// every image passed. The session keeps the result as a check's import
+    /// prefix, so verifying the same modules again, or checking a buffer
+    /// over them, costs nothing more.
+    pub fn verify(&mut self, modules: &[String]) -> Verification {
+        let mut imports = Vec::new();
+        let mut missing = Vec::new();
+        for module in modules {
+            match self.files.get(module) {
+                Some(src) => imports.push((module.clone(), src.clone())),
+                None => missing.push(module.clone()),
+            }
+        }
+        if !missing.is_empty() {
+            return Verification { verified: false, missing, loads: Vec::new() };
+        }
+        if self.prefix_for(&imports, false).is_err() {
+            return Verification::default();
+        }
+        let verified = self.loads.len() == modules.len()
+            && self.loads.iter().all(|load| load.replayed || !self.images.contains_key(&load.module));
+        Verification { verified, missing, loads: self.loads.clone() }
+    }
+
     pub fn clear(&mut self) {
         self.files.clear();
         self.images.clear();
@@ -230,7 +308,14 @@ impl Session {
     /// Check `src` as the module `name`, its imports taken from the session.
     /// A session module of the same name is shadowed by `src`, not changed.
     pub fn check_text(&mut self, name: &str, src: &str) -> Report {
-        let (imports, missing) = match self.closure(name, src) {
+        self.check_source(name, src, true)
+    }
+
+    /// [`Self::check_text`], giving `src` the common prelude as an implicit
+    /// import only when `implicit_common` says so. Its imports get it by
+    /// the loader's rules all the same.
+    fn check_source(&mut self, name: &str, src: &str, implicit_common: bool) -> Report {
+        let (imports, missing) = match self.closure(name, src, implicit_common) {
             Ok(closure) => closure,
             Err(diagnostic) => return Report { diagnostics: vec![diagnostic], ..Report::default() },
         };
@@ -240,7 +325,7 @@ impl Session {
             return Report { diagnostics: vec![plain(name, src, message)], missing, ..Report::default() };
         }
         let mut diagnostics = Vec::new();
-        let elab = match self.prefix_for(&imports) {
+        let elab = match self.prefix_for(&imports, self.trust_images) {
             Ok((elab, prefix_diagnostics)) => {
                 diagnostics.extend(prefix_diagnostics);
                 elab
@@ -250,8 +335,9 @@ impl Session {
         let mut elab = elab;
         let mut modules: Vec<String> = imports.into_iter().map(|(n, _)| n).collect();
         modules.push(name.to_string());
+        let trusted: Vec<String> = self.loads.iter().filter(|load| load.trusted).map(|load| load.module.clone()).collect();
         if elab.interrupted() {
-            return Report { diagnostics, modules, interrupted: true, missing: Vec::new() };
+            return Report { diagnostics, modules, interrupted: true, missing: Vec::new(), trusted };
         }
         elab.set_lint_profile(LintProfile::Default);
         elab.set_info_tree(!self.no_info);
@@ -259,13 +345,13 @@ impl Session {
         if elab.interrupted() {
             // Partial, and about text a newer check replaces: the last
             // complete check's info tree stays what queries read.
-            return Report { diagnostics, modules, interrupted: true, missing: Vec::new() };
+            return Report { diagnostics, modules, interrupted: true, missing: Vec::new(), trusted };
         }
         let warnings = elab.take_warnings();
         self.last = Some(Checked { src: src.to_string(), info: elab.take_info() });
         diagnostics.extend(errors.iter().map(|e| error_diagnostic(name, src, e)));
         diagnostics.extend(warnings.iter().map(|w| warning_diagnostic(name, src, w)));
-        Report { diagnostics, modules, interrupted: false, missing: Vec::new() }
+        Report { diagnostics, modules, interrupted: false, missing: Vec::new(), trusted }
     }
 
     /// Ask `interrupted` during every check whether to stop
@@ -323,9 +409,17 @@ impl Session {
     /// `body`, and `}`, as the module [`SCRATCH_MODULE`]. Positions in the
     /// report are the assembled text's; [`LevelReport::body_at`] says where
     /// the body starts in it.
+    ///
+    /// A level imports what its world writes and nothing else: not the
+    /// common prelude a library bundle would give every other buffer. A
+    /// world that builds its own numbers from nothing teaches with the
+    /// prelude's tactics alone, and none of `common`'s lemmas or automation
+    /// solves a level the world has not taught yet. (A world that imports a
+    /// library module gets that module's own closure, `common` included,
+    /// as on the command line.)
     pub fn check_level(&mut self, level: &Level, body: &str) -> LevelReport {
         let (text, at) = level.assemble(body);
-        let mut report = self.check_text(SCRATCH_MODULE, &text);
+        let mut report = self.check_source(SCRATCH_MODULE, &text, false);
         let shape = level.shape_error(&text);
         if let Some(msg) = &shape {
             report.diagnostics.push(plain(SCRATCH_MODULE, &text, msg.clone()));
@@ -338,8 +432,14 @@ impl Session {
     /// session's modules, in dependency order, without `root` itself; and
     /// the modules of it the session has no source for yet
     /// ([`Report::missing`]), also in dependency order.
-    fn closure(&self, root: &str, src: &str) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
-        let mut walk = Walk { stack: vec![root.to_string()], done: BTreeSet::new(), order: Vec::new(), missing: Vec::new() };
+    fn closure(&self, root: &str, src: &str, implicit_common: bool) -> Result<(Vec<(String, String)>, Vec<String>), Diagnostic> {
+        let mut walk = Walk {
+            stack: vec![root.to_string()],
+            root_common: implicit_common,
+            done: BTreeSet::new(),
+            order: Vec::new(),
+            missing: Vec::new(),
+        };
         self.visit(root, src, &mut walk)?;
         Ok((walk.order, walk.missing))
     }
@@ -350,7 +450,8 @@ impl Session {
     }
 
     fn visit(&self, name: &str, src: &str, walk: &mut Walk) -> Result<(), Diagnostic> {
-        for (module, span) in self.imports_of(name, src) {
+        let common = walk.root_common || walk.stack.len() > 1;
+        for (module, span) in self.imports_of(name, src, common) {
             if walk.done.contains(&module) {
                 continue;
             }
@@ -390,8 +491,9 @@ impl Session {
     /// (`crates/cli/src/loader.rs`): the leading imports, then each module
     /// of the session a qualified path names (visible qualified only,
     /// docs/language/modules-design.md §3.8), and the common prelude ahead
-    /// of all, for a module outside its closure.
-    fn imports_of(&self, name: &str, src: &str) -> Vec<(String, Option<Span>)> {
+    /// of all, for a module outside its closure, unless `implicit_common`
+    /// is false.
+    fn imports_of(&self, name: &str, src: &str, implicit_common: bool) -> Vec<(String, Option<Span>)> {
         if let Some(imports) = self.imports.get(name) {
             return imports.iter().map(|m| (m.clone(), None)).collect();
         }
@@ -410,7 +512,8 @@ impl Session {
             }
         }
         let common = heather_elab::COMMON_MODULE;
-        if name != common
+        if implicit_common
+            && name != common
             && self.known(common)
             && !imports.iter().any(|(m, _)| m == common)
             && !self.common_closure().contains(name)
@@ -441,15 +544,18 @@ impl Session {
 
     /// An elaborator that has checked the prelude and `imports`, from the
     /// cache when the imports are the ones it holds, and the diagnostics
-    /// those imports raised.
-    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<(Elaborator, Vec<Diagnostic>), Diagnostic> {
-        if let Some((key, elab, diagnostics, loads)) = &self.prefix
-            && key.as_slice() == imports
+    /// those imports raised. With `trust`, images replay without the
+    /// kernel's re-check ([`Self::set_trust_images`]); a prefix built
+    /// without it serves either way.
+    fn prefix_for(&mut self, imports: &[(String, String)], trust: bool) -> Result<(Elaborator, Vec<Diagnostic>), Diagnostic> {
+        if let Some(prefix) = &self.prefix
+            && prefix.imports.as_slice() == imports
+            && (trust || !prefix.trusted)
         {
-            self.loads = loads.clone();
-            let mut elab = elab.clone();
+            self.loads = prefix.loads.clone();
+            let mut elab = prefix.elab.clone();
             elab.set_interrupt(self.interrupt.clone());
-            return Ok((elab, diagnostics.clone()));
+            return Ok((elab, prefix.diagnostics.clone()));
         }
         let mut elab = Elaborator::with_prelude()
             .map_err(|e| plain("prelude", "", format!("the Heather prelude failed to check: {e}")))?;
@@ -464,19 +570,22 @@ impl Session {
             let start = elab.psi().bindings.len();
             let mut refused = None;
             if let Some(bytes) = self.images.get(name) {
-                match images::replay(&mut elab, name, src, bytes, prelude, &placed) {
+                let mut micros = [0; 3];
+                match images::replay(&mut elab, name, src, bytes, prelude, &placed, &mut micros, trust) {
                     Ok(interface) => {
                         let len = elab.psi().bindings.len() - start;
                         placed.insert(name.clone(), images::Placed { start, len, interface: Some(interface) });
-                        self.loads.push(ModuleLoad { module: name.clone(), replayed: true, refused: None });
+                        self.loads.push(ModuleLoad { module: name.clone(), replayed: true, refused: None, trusted: trust, micros });
                         continue;
                     }
                     Err(why) => refused = Some(why),
                 }
             }
-            self.loads.push(ModuleLoad { module: name.clone(), replayed: false, refused });
             elab.set_lint_profile(LintProfile::Default);
+            let clock = std::time::Instant::now();
             let errors = elab.check_module_source(name, src);
+            let micros = [0, 0, u64::try_from(clock.elapsed().as_micros()).unwrap_or(u64::MAX)];
+            self.loads.push(ModuleLoad { module: name.clone(), replayed: false, refused, trusted: false, micros });
             let len = elab.psi().bindings.len() - start;
             placed.insert(name.clone(), images::Placed { start, len, interface: None });
             // An import's warnings are its own author's business.
@@ -489,7 +598,8 @@ impl Session {
         }
         let mut kept = elab.clone();
         kept.set_interrupt(None);
-        self.prefix = Some((imports.to_vec(), kept, diagnostics.clone(), self.loads.clone()));
+        let trusted = self.loads.iter().any(|load| load.trusted);
+        self.prefix = Some(Prefix { imports: imports.to_vec(), trusted, elab: kept, diagnostics: diagnostics.clone(), loads: self.loads.clone() });
         Ok((elab, diagnostics))
     }
 }
@@ -498,6 +608,9 @@ impl Session {
 struct Walk {
     /// The modules being visited, the root first: an import of one is a cycle.
     stack: Vec<String>,
+    /// Whether the root imports the common prelude implicitly (every other
+    /// module of the walk does, by the loader's rules).
+    root_common: bool,
     done: BTreeSet<String>,
     order: Vec<(String, String)>,
     missing: Vec<String>,
@@ -640,6 +753,7 @@ impl Report {
             ("diagnostics", Json::Arr(self.diagnostics.iter().map(Diagnostic::to_json).collect())),
             ("interrupted", Json::Bool(self.interrupted)),
             ("missing", Json::Arr(self.missing.iter().map(Json::str).collect())),
+            ("trusted", Json::Arr(self.trusted.iter().map(Json::str).collect())),
         ])
     }
 }
