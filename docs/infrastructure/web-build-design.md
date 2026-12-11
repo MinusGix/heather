@@ -187,6 +187,8 @@ inductive MyNat { Z, S(MyNat) }             ← given code: everything outside a
 // @hint One hint per mark, shown one at a time; plain
 // lines right after it continue it.
 // @starter ?goal                           ← the body the editor opens with (default ?goal)
+// @introduces rewrite                     ← new here: no earlier level may write it
+// @forbid match                            ← not in this level
 theorem add_zero(a: MyNat): add(a, Z) = a { ← the statement: through the first line ending in {
     refl                                    ← the reference solution
 }                                           ← a line that is exactly } ends the level
@@ -214,9 +216,27 @@ type under the mouse on hover, with no new check (`goalAt`, `typeAt`). And a
 statement and context; the infoview lists those after the cursor's goal.
 Both render as hypotheses over `⊢ goal`.
 
+**Restrictions** are on the words a body writes, read by the lexer, so
+words in comments and strings don't count. A word is a form (`match`,
+`rewrite`, `calc`, `λ`, which `fun` and `⊢` also spell) or a name (a
+lemma, a constructor). A word a level `@introduces` is unavailable in every
+earlier level of the world. A level's `@forbid` holds for that level alone,
+as "No induction needed" forbids `match`. A body that writes such a word
+checks as usual, but it is not a solution: each use is an error at the word
+(`Level::restriction_errors`), and the error names the level that
+introduces it ("`match` is not available yet: the level "Induction"
+introduces it"). The page shows a level's words above the statement ("New
+here", "Not available here"). This is a check on the text, not on name
+resolution. A world that imports a library could still reach a forbidden
+lemma through a tactic that finds it by itself, so a world that restricts
+names should import no automation. Today none imports anything.
+
 `crates/web/tests/worlds.rs` gates every world: the whole file checks, every
 reference solution solves its level, every starter does not, and a `?`
-starter shows a goal inside the player's body. `web/test/smoke.mjs` checks the
+starter shows a goal inside the player's body. Every introduced word is one
+a solution from that level on writes, and every self-forbidden word is one
+the world writes, so a misspelled mark fails the test instead of forbidding
+nothing. `web/test/smoke.mjs` checks the
 same through the built module.
 
 ### Writing a world

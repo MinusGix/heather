@@ -18,13 +18,10 @@ proofs (`zero_add`, `succ_add`, `add_comm`, `add_assoc`).
 
 What a Natural-Number-Game-sized course needs beyond that:
 
-- **Restricting what a level allows.** NNG introduces tactics one at a
-  time and refuses the ones not yet introduced. Heather's analogue: a level
-  mark listing allowed (or forbidden) tactics and lemmas, enforced from the
-  parsed body (names a body mentions) or by the elaborator's name
-  resolution. Without it, a player can `omega` past an arithmetic world
-  once the library is available ([[wasm-library-bundle]], which a build
-  now ships with `scripts/web-build --library`).
+- **Restricting what a level allows.** Done for words (log 2026-12-11,
+  second entry). What remains is restricting by name resolution rather
+  than text, for a world that imports automation which could reach a
+  forbidden lemma by itself.
 - **A world graph.** Worlds that depend on worlds (addition before
   multiplication), with progress gating, and levels that unlock lemmas into
   an inventory shown with their statements (the page shows earlier levels'
@@ -80,3 +77,24 @@ What a Natural-Number-Game-sized course needs beyond that:
   Writing them turned up [[empty-inductive-displays-as-false]]: a world's
   `inductive Never {}` printed as `False` in goals, so the world uses
   `False`.
+
+- 2026-12-11: Per-level restrictions (`docs/infrastructure/web-build-design.md`
+  §4). `// @introduces w, …` makes the words unavailable in every earlier
+  level. `// @forbid w, …` rules them out of that level alone. A word is
+  what the lexer reads from the body: a form or a name, with `fun` and `⊢`
+  read as `λ`. A body that writes one is not a solution, and the error sits
+  at the word and names the level that introduces it. The page lists a
+  level's new and unavailable words above the statement.
+
+  The worlds use it:
+
+  - **natural_numbers**: `refl`, `rewrite`, `match` (at "Induction") and
+    `sym` are introduced. "No induction needed" forbids `match`.
+  - **propositions**: `λ`, `Both`, `This`/`That` and `match` are
+    introduced.
+  - **multiplication**: `mul_one` and `add_mul` forbid `match`.
+  - **lists**: `match` is introduced at `append_nil`.
+
+  The worlds test checks each mark against the words the world writes,
+  which catches typos. The node smoke checks that a held-back word is
+  refused at the word.
