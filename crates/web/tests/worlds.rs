@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use heather_web::inventory::{self, State};
 use heather_web::{Session, parse_world, words_of};
 
 fn worlds() -> Vec<(PathBuf, String)> {
@@ -176,4 +177,92 @@ fn the_worlds_form_a_graph_in_the_listed_order() {
             }
         }
     }
+}
+
+/// The inventory does not lie, level by level: a name it shows unlocked is
+/// in scope (a body that writes it alone gets no "unbound name" and no
+/// restriction), and a word it shows locked is refused there by the
+/// restriction it names.
+#[test]
+fn every_inventory_matches_what_its_level_accepts() {
+    let worlds = worlds();
+    let sources: BTreeMap<String, String> = worlds.iter().map(|(path, src)| (id(path), src.clone())).collect();
+    for (path, src) in &worlds {
+        let world = parse_world(src).expect("world");
+        let (imported, upstream) = inventory::worlds_under(&world, |id| sources.get(id).map(String::as_str));
+        let mut session = session_with_worlds(&worlds);
+        for (k, level) in world.levels.iter().enumerate() {
+            let at = format!("{} level `{}`", path.display(), level.name);
+            let inv = inventory::inventory(&world, k, &imported, &upstream);
+            let named = inv.lemmas.iter().chain(&inv.definitions);
+            for entry in named.clone().chain(&inv.moves) {
+                let refused = level.restriction_errors(&entry.word);
+                match &entry.state {
+                    State::Locked(by) => {
+                        let why = &refused.first().unwrap_or_else(|| panic!("{at}: `{}` is shown locked but accepted", entry.word)).1;
+                        match by {
+                            Some(title) => assert!(why.contains(&format!("\"{title}\"")), "{at}: {why}"),
+                            None => assert!(why.contains("not allowed in this level"), "{at}: {why}"),
+                        }
+                    }
+                    _ => assert!(refused.is_empty(), "{at}: `{}` is shown unlocked but refused", entry.word),
+                }
+            }
+            for entry in named.filter(|e| !matches!(e.state, State::Locked(_))) {
+                let report = session.check_level(level, &entry.word).report;
+                let unbound = report.errors().find(|d| d.message.contains("unbound"));
+                assert!(unbound.is_none(), "{at}: `{}` is in the inventory but not in scope: {unbound:#?}", entry.word);
+            }
+            // The negative control: the next level's lemma is in no
+            // inventory here, and the same probe finds it unbound.
+            if let Some(next) = world.levels.get(k + 1) {
+                assert!(inv.lemmas.iter().all(|e| e.word != next.name), "{at}: a later lemma in the inventory");
+                let report = session.check_level(level, &next.name).report;
+                assert!(report.errors().any(|d| d.message.contains("unbound")), "{at}: `{}` is not unbound: {report:#?}", next.name);
+            }
+        }
+    }
+}
+
+/// What the worlds' inventories hold at a few landmarks.
+#[test]
+fn the_worlds_unlock_what_they_teach() {
+    let worlds = worlds();
+    let sources: BTreeMap<String, String> = worlds.iter().map(|(path, src)| (id(path), src.clone())).collect();
+    let level = |world_id: &str, name: &str| {
+        let world = parse_world(&sources[world_id]).expect("world");
+        let (imported, upstream) = inventory::worlds_under(&world, |id| sources.get(id).map(String::as_str));
+        let k = world.levels.iter().position(|l| l.name == name).expect("level");
+        inventory::inventory(&world, k, &imported, &upstream)
+    };
+    let state = |entries: &[inventory::Entry], word: &str| {
+        entries.iter().find(|e| e.word == word).unwrap_or_else(|| panic!("no `{word}`: {entries:#?}")).state.clone()
+    };
+
+    // Propositions: `Both` is given code, locked until its level, where
+    // it is new; `Either` is in scope from the start, its constructors not.
+    let first = level("propositions", "exact");
+    assert_eq!(state(&first.definitions, "Both"), State::Locked(Some("Both".into())));
+    let either = first.definitions.iter().find(|e| e.word == "Either").expect("Either");
+    assert_eq!(either.state, State::Available);
+    assert_eq!(either.locked_words.iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>(), ["This", "That"]);
+    assert_eq!(state(&level("propositions", "both").definitions, "Both"), State::New);
+    assert_eq!(state(&level("propositions", "chain").moves, "λ"), State::New);
+
+    // Natural numbers, last level: the moves so far, `match` held back.
+    let last = level("natural_numbers", "add_right_comm");
+    let moves: Vec<_> = last.moves.iter().map(|m| (m.word.as_str(), m.state.clone())).collect();
+    assert_eq!(
+        moves,
+        [("refl", State::Available), ("rewrite", State::Available), ("match", State::Locked(None)), ("sym", State::Available)]
+    );
+    assert_eq!(state(&last.lemmas, "add_assoc"), State::New);
+
+    // Multiplication has addition from the start, from its world.
+    let first = level("multiplication", "mul_zero");
+    let add_comm = first.lemmas.iter().find(|e| e.word == "add_comm").expect("add_comm");
+    assert_eq!((add_comm.world.as_deref(), add_comm.state.clone()), (Some("natural_numbers"), State::Available));
+    assert_eq!(state(&first.definitions, "add"), State::Available);
+    assert_eq!(state(&first.definitions, "mul"), State::Available);
+    assert_eq!(state(&level("multiplication", "mul_one").moves, "match"), State::Locked(None));
 }

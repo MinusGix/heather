@@ -55,6 +55,28 @@ pub struct World {
     /// lemma of a world it imports.
     pub imports: Vec<String>,
     pub levels: Vec<Level>,
+    /// The declarations outside the levels, in file order: the given code.
+    pub given: Vec<Given>,
+}
+
+/// A declaration of a world's given code: what the player is handed rather
+/// than proves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    /// `theorem`, `axiom`, `fn`, `inductive` or `record`.
+    pub kind: &'static str,
+    pub name: String,
+    /// The words a body writes to use it: its name, and an inductive's
+    /// constructors.
+    pub words: Vec<String>,
+    /// One line: a lemma's statement; a definition whole when it is one
+    /// line, else its first line without the `{`.
+    pub signature: String,
+    /// The declaration as written (given code is at the top level).
+    pub source: String,
+    /// The first level it is in scope for (every level from there on): it
+    /// is in the code before that level's statement.
+    pub level: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,7 +265,55 @@ pub fn parse_world(src: &str) -> Result<World, WorldError> {
         .map(|i| i.module)
         .filter(|m| m != heather_elab::PRELUDE_MODULE)
         .collect();
-    Ok(World { title, intro: join_paragraph(&intro), imports, levels })
+    let given = given_code(src, &levels);
+    Ok(World { title, intro: join_paragraph(&intro), imports, levels, given })
+}
+
+/// The declarations of `src` that are not levels'. A file that does not
+/// parse has none here: the checker reports it.
+fn given_code(src: &str, levels: &[Level]) -> Vec<Given> {
+    let Ok(file) = parse_file(src) else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in &file.items {
+        // Where a declaration's body starts: a lemma is shown by its
+        // statement alone.
+        let mut body_at = None;
+        let (kind, name, words) = match item {
+            Item::Decl(d) => {
+                body_at = Some(d.body.span.start);
+                let kind = match d.kind {
+                    heather_syntax::ast::DeclKind::Fn => "fn",
+                    heather_syntax::ast::DeclKind::Theorem => "theorem",
+                    heather_syntax::ast::DeclKind::Axiom => "axiom",
+                };
+                (kind, d.name.clone(), vec![d.name.clone()])
+            }
+            Item::Inductive(i) => {
+                let mut words = vec![i.name.clone()];
+                words.extend(i.ctors.iter().map(|c| c.name.clone()).filter(|c| *c != i.name));
+                (if i.is_record { "record" } else { "inductive" }, i.name.clone(), words)
+            }
+            _ => continue,
+        };
+        if levels.iter().any(|l| l.name == name) {
+            continue;
+        }
+        let span = item.span();
+        // In scope for a level when it is in the code before the statement.
+        let level = levels.iter().position(|l| l.prefix.len() > span.start).unwrap_or(levels.len());
+        if level == levels.len() {
+            continue; // after the last level: no level sees it
+        }
+        let text = &src[span.start..span.end.min(src.len())];
+        let head = body_at.filter(|&b| b > span.start && b <= span.end).map(|b| src[span.start..b].trim_end());
+        let signature = match (kind, head, text.split_once('\n')) {
+            ("theorem" | "axiom", Some(head), _) => head.split_whitespace().collect::<Vec<_>>().join(" "),
+            (_, _, None) => text.trim().to_string(),
+            (_, _, Some((first, _))) => first.trim_end().trim_end_matches('{').trim_end().to_string(),
+        };
+        out.push(Given { kind, name, words, signature, source: text.to_string(), level });
+    }
+    out
 }
 
 /// The words of an `@introduces` or `@forbid` mark: comma-separated, each
@@ -383,12 +453,26 @@ impl Level {
     }
 }
 
+impl Given {
+    pub fn to_json(&self) -> Json {
+        Json::Obj(vec![
+            ("kind", Json::str(self.kind)),
+            ("name", Json::str(&self.name)),
+            ("words", Json::Arr(self.words.iter().map(Json::str).collect())),
+            ("signature", Json::str(&self.signature)),
+            ("source", Json::str(&self.source)),
+            ("level", Json::Num(self.level as u64)),
+        ])
+    }
+}
+
 impl World {
     pub fn to_json(&self) -> Json {
         Json::Obj(vec![
             ("title", Json::str(&self.title)),
             ("intro", Json::str(&self.intro)),
             ("imports", Json::Arr(self.imports.iter().map(Json::str).collect())),
+            ("given", Json::Arr(self.given.iter().map(Given::to_json).collect())),
             ("levels", Json::Arr(self.levels.iter().map(Level::to_json).collect())),
         ])
     }

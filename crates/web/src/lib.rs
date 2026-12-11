@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use heather_elab::{ElabError, Elaborator, GoalReport, InfoItem, LintProfile, Span, Warning};
 
 pub mod host;
+pub mod inventory;
 mod images;
 pub mod json;
 pub mod world;

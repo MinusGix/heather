@@ -127,13 +127,16 @@ impl Host {
         self.answer(report.to_json())
     }
 
-    /// Input: a world file. Output: the world, or `{"error": …}`. The world
-    /// is kept for [`Host::check_level`].
+    /// Input: a world file. Output: the world, each level with its
+    /// inventory, or `{"error": …}`. The world is kept for
+    /// [`Host::check_level`]. The worlds it imports are read from the
+    /// session's modules of their names, so set those first.
     pub fn load_world(&mut self) -> usize {
         let (src, _) = self.split(usize::MAX);
         match parse_world(&src) {
             Ok(world) => {
-                let json = world.to_json();
+                let (imported, upstream) = crate::inventory::worlds_under(&world, |id| self.session.file(id));
+                let json = crate::inventory::world_json(&world, &imported, &upstream);
                 self.world = Some(world);
                 self.answer(json)
             }
