@@ -4753,5 +4753,3 @@ fn prove_spec_total(name: string::String, prog: List<Func>) → tactic::Tac<List
 fn prove_spec_total_chunked(name: string::String, prog: List<Func>, chunk_size: Nat) → tactic::Tac<List<tactic::Decl>> {
     prove_spec_total_as(name ++ "_pres_total", name, prog, chunk_size, 1000000)
 }
-
-
