@@ -573,22 +573,53 @@ function renderLevels() {
   $('levels').querySelectorAll('li').forEach((li) => {
     li.onclick = () => (location.hash = `world=${app.world.id}&level=${Number(li.dataset.index) + 1}`);
   });
-  // This world's earlier levels, then every lemma of each world it
-  // imports, ticked where the player proved it there.
-  const earlier = app.world.levels.slice(0, app.levelIndex);
-  const lemma = (l, mine) => `<li class="${mine ? 'mine' : ''}" title="${mine ? 'you proved this' : ''}">${escapeHtml(statementOf(l.header))}</li>`;
-  const from = (worldById(app.world.id)?.requires ?? []).map(worldById).filter(Boolean);
-  $('inventory').innerHTML =
-    (earlier.length ? earlier.map((l) => lemma(l, false)).join('') : from.length ? '' : '<li class="none">None yet.</li>') +
-    from
-      .map((w) => {
-        const proved = solvedLevels(w.id);
-        return `<li class="from"><details open><summary>From ${escapeHtml(w.title)}</summary><ul>${w.levels.map((l) => lemma(l, proved.has(l.name))).join('')}</ul></details></li>`;
-      })
-      .join('');
+  renderInventory(app.world.levels[app.levelIndex].inventory);
 }
 
-const statementOf = (header) => header.replace(/\s*\{\s*$/, '').replace(/^theorem\s+/, '');
+// The level's inventory, as the session computed it: the moves the player
+// has, the lemmas unlocked (this world's, then each imported world's) and
+// the definitions in scope. A locked entry is in scope but held back until
+// the level named; a lemma the player proved is ticked.
+function renderInventory(inv) {
+  if (!inv) {
+    $('inventory').innerHTML = '';
+    return;
+  }
+  const worldTitle = (id) => worldById(id)?.title ?? id;
+  const why = (e) =>
+    e.state === 'locked' ? (e.unlocked_by ? `unlocked by the level "${e.unlocked_by}"` : 'not in this level') : e.state === 'new' ? 'new here' : '';
+  const proved = (e) => e.proved_in !== null && solvedLevels(e.world ?? app.world.id).has(e.word);
+  const item = (e, extra = '') => {
+    const note = [e.proved_in ? `proved in "${e.proved_in}"` : 'given', why(e)].filter(Boolean).join(', ');
+    const words = e.locked_words.map((w) => `${w.word} from "${w.unlocked_by ?? 'not here'}"`).join(', ');
+    const classes = [e.state, proved(e) ? 'mine' : ''].join(' ');
+    return `<li class="${classes}" title="${escapeHtml(e.source ?? note)}">${escapeHtml(e.text)}${extra}${
+      words ? `<span class="note">${escapeHtml(words)}</span>` : ''
+    }</li>`;
+  };
+  const grouped = (entries) => {
+    const own = entries.filter((e) => !e.world);
+    const others = [...new Set(entries.filter((e) => e.world).map((e) => e.world))];
+    return (
+      (own.length ? `<ul>${own.map((e) => item(e)).join('')}</ul>` : '') +
+      others
+        .map((id) => {
+          const from = entries.filter((e) => e.world === id);
+          return `<details open><summary>From ${escapeHtml(worldTitle(id))}</summary><ul>${from.map((e) => item(e)).join('')}</ul></details>`;
+        })
+        .join('')
+    );
+  };
+  const moves = inv.moves
+    .map((m) => `<code class="${m.state}" title="${escapeHtml(why(m))}">${escapeHtml(m.word)}</code>`)
+    .join('');
+  $('inventory').innerHTML =
+    (moves ? `<h3>Moves</h3><div class="moves">${moves}</div>` : '') +
+    `<h3>Lemmas</h3>${inv.lemmas.length ? grouped(inv.lemmas) : '<p class="none">None yet.</p>'}` +
+    (inv.definitions.length
+      ? `<h3>Definitions</h3><details${inv.definitions.some((d) => d.state === 'new') ? ' open' : ''}><summary>${inv.definitions.length} in scope</summary>${grouped(inv.definitions)}</details>`
+      : '');
+}
 
 // What a level adds to what a body may write, and what it holds back:
 // the words a body here may not write (a later level introduces them, or

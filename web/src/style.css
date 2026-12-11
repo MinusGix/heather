@@ -61,12 +61,25 @@ main.playground #statement-end, main.playground #controls, main.playground #hint
 #levels li.current { font-weight: 600; color: var(--accent); }
 #levels li.solved::marker { color: var(--ok); }
 #levels li.solved::after { content: " ✓"; color: var(--ok); }
-#inventory { list-style: none; padding: 0; margin: 0; font: 12px/1.4 var(--code); }
-#inventory li { padding: 0.15rem 0; color: var(--muted); white-space: pre-wrap; }
+#inventory h3 { font-size: 0.8rem; margin: 1rem 0 0.3rem; color: var(--muted); }
+#inventory ul { list-style: none; padding: 0; margin: 0; font: 12px/1.4 var(--code); }
+#inventory li { padding: 0.15rem 0 0.15rem 1em; text-indent: -1em; color: var(--muted); white-space: pre-wrap; }
+#inventory li.new { color: var(--ink); }
+#inventory li.new::before, #inventory .moves code.new::after {
+  content: "new"; font: 600 9px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.05em;
+  color: white; background: var(--ok); border-radius: 3px; padding: 1px 3px; margin-right: 0.35em; vertical-align: 1px;
+}
+#inventory .moves code.new::after { margin: 0 0 0 0.3em; }
+#inventory li.locked { opacity: 0.55; }
+#inventory li.locked::before { content: "🔒 "; }
 #inventory li.mine::after { content: " ✓"; color: var(--ok); }
-#inventory li.from { padding-top: 0.5rem; }
+#inventory li .note { color: var(--muted); font: 11px/1.3 system-ui, sans-serif; display: block; text-indent: 0; }
+#inventory details { margin-top: 0.4rem; }
 #inventory summary { cursor: pointer; font: 600 12px/1.4 system-ui, sans-serif; color: var(--ink); }
-#inventory ul { list-style: none; padding: 0; margin: 0; }
+#inventory .moves { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+#inventory .moves code { font: 12px/1.4 var(--code); background: #f0ede6; padding: 0 0.35em; border-radius: 3px; }
+#inventory .moves code.locked { opacity: 0.5; text-decoration: line-through; }
+#inventory .none { color: var(--muted); font-size: 0.85rem; }
 
 #notice:empty { display: none; }
 #notice { background: #fdf3e1; border: 1px solid #f0dcb4; color: #6b4a00; padding: 0.4rem 0.7rem; border-radius: 4px; font-size: 0.9rem; }
