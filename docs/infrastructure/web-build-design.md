@@ -228,8 +228,8 @@ reads the index before any world is opened, for these things:
   lemmas it uses are the reference solutions', so playing out of order
   loses nothing but the teaching order. A hard gate would also lock out a
   returning player on a new browser.
-- **The inventory**: a level lists its world's earlier lemmas, then every
-  lemma of each world its world imports, ticked where the player proved it.
+- **The inventory** (Unlocks, below) lists what the level unlocks. It ticks
+  the lemmas the player proved, in this world or the one they come from.
 
 The worlds test holds the graph to its rules. `order.txt` lists every world
 once, each after the worlds it imports, which also rules out cycles. A world
@@ -269,6 +269,43 @@ here", "Not available here"). This is a check on the text, not on name
 resolution. A world that imports a library could still reach a forbidden
 lemma through a tactic that finds it by itself, so a world that restricts
 names should import no automation. Today none imports anything.
+
+**Unlocks and the inventory.** A lemma is *unlocked* at a level when it is
+in scope there and the level does not hold it back. In scope means one of
+these:
+
+- an earlier level's lemma, from the next level on;
+- a given declaration, from the first level whose statement comes after it
+  in the file;
+- anything of a world the world imports.
+
+Holding back is the restrictions' own: a word a later level `@introduces`,
+or one this level `@forbid`s. So `// @introduces add_comm` on a level
+unlocks a given or imported `add_comm` there, and the lemma is locked
+before. This is how a world can hand out given lemmas one level at a time
+(propositions does the same with the given `Both` and the constructors of
+`Either`).
+
+`crates/web/src/inventory.rs` computes each level's inventory in three
+parts:
+
+- **moves**: the words introduced so far that are not declarations, such
+  as `refl`, `rewrite`, `match`, `λ` and `sym`, with those of every world
+  it builds on;
+- **lemmas**: this world's, then each imported world's;
+- **definitions**: the given code in scope, with an inductive's
+  constructors that are still held back.
+
+Each entry is new here, available, or locked (with the level that unlocks
+it). "New" means introduced here, the lemma of the level just before, or
+given code that comes into scope here. `Host::load_world` attaches the
+inventories to the world's JSON, reading the imported worlds from the
+session's modules, and the page renders them in the sidebar. Because locks
+are the restrictions, the inventory and the checker cannot disagree. The
+worlds test checks this level by level: every unlocked name, written alone
+as a body, gets no "unbound name" and no restriction, and every locked one
+is refused with the reason the inventory gives. As a negative control, the
+next level's lemma is absent and reported unbound.
 
 `crates/web/tests/worlds.rs` gates every world: the whole file checks, every
 reference solution solves its level, every starter does not, and a `?`

@@ -23,9 +23,8 @@ What a Natural-Number-Game-sized course needs beyond that:
   than text, for a world that imports automation which could reach a
   forbidden lemma by itself.
 - **A world graph.** Done: worlds import worlds, the page shows a map,
-  gates softly, and the inventory lists imported worlds' lemmas (log
-  2026-12-11, third entry). Still open: levels that unlock lemmas one at a
-  time (today a level has every earlier lemma), and a hard-gating option.
+  gates softly, and levels unlock lemmas into an inventory (log
+  2026-12-11, third and fourth entries). Still open: a hard-gating option.
 - **The player's own proofs.** Levels are checked after the *reference*
   solutions of earlier levels. Using the player's own instead is possible
   but makes a later level depend on an earlier proof's elaboration cost;
@@ -126,3 +125,19 @@ What a Natural-Number-Game-sized course needs beyond that:
   - No world may take a library module's name.
   - The browser e2e covers the map, the notice, the ticked inventory, and a
     multiplication level solved with addition lemmas.
+
+- 2026-12-11: Per-level lemma unlocks and an exact inventory
+  (`crates/web/src/inventory.rs`, design doc §4 "Unlocks"). A lemma is
+  unlocked where it is in scope and not held back. Holding back is the
+  restrictions' `@introduces`/`@forbid`, so `@introduces add_comm` unlocks
+  a given or imported lemma at that level. Worlds now carry their given
+  code (`World::given`: kind, words, signature, level in scope from). Each
+  level's JSON carries its inventory: moves, lemmas and definitions, each
+  new, available or locked with the level that unlocks it.
+
+  The sidebar renders it. Before, it listed earlier levels' statements and
+  missed the given code and the locks. The worlds test checks that every
+  unlocked name resolves in its level and every locked one is refused with
+  the stated reason, with a later lemma as negative control. No world
+  needed new marks: propositions' `Both`/`This`/`That` and the natural
+  numbers' `match` already exercise locked definitions and moves.
