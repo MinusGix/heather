@@ -27,9 +27,20 @@ for (const file of ['index.html', 'src/style.css']) {
   await copyFile(join(here, file), join(dist, file.replace(/^src\//, '')));
 }
 
-// The worlds, and an index of them by title (the `//! # ` line).
+// The worlds, and an index of them by title (the `//! # ` line), in the
+// order worlds/order.txt gives.
+const order = (await readFile(join(here, 'worlds/order.txt'), 'utf8').catch(() => ''))
+  .split('\n')
+  .map((line) => line.trim())
+  .filter((line) => line && !line.startsWith('#'));
+const rank = (file) => {
+  const at = order.indexOf(file.replace(/\.hthr$/, ''));
+  return at < 0 ? order.length : at;
+};
+const files = (await readdir(join(here, 'worlds'))).filter((f) => f.endsWith('.hthr')).sort();
+files.sort((a, b) => rank(a) - rank(b));
 const worlds = [];
-for (const file of (await readdir(join(here, 'worlds'))).filter((f) => f.endsWith('.hthr')).sort()) {
+for (const file of files) {
   const src = await readFile(join(here, 'worlds', file), 'utf8');
   const title = src.match(/^\/\/! # (.*)$/m)?.[1] ?? file;
   worlds.push({ id: file.replace(/\.hthr$/, ''), file: `worlds/${file}`, title });

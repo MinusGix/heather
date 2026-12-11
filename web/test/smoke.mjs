@@ -67,10 +67,11 @@ for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr'))
       const goals = start.diagnostics.flatMap((d) => d.goals);
       assert.ok(goals.length > 0, `${file} ${level.name}: no goal shown`);
       assert.ok(goals[0].start.utf16 >= start.body_at.utf16, `${file} ${level.name}: goal outside the body`);
-      // The info tree has the same goal at the start of the body.
+      // The info tree has a goal at the start of the body: the hole's own,
+      // when the starter is a bare hole (`λ p => ?goal` starts at the `λ`).
       const here = await host.goalAt(start.body_at.utf16);
       assert.ok(here, `${file} ${level.name}: no goal at the body's start`);
-      assert.equal(here.statement, goals[0].statement, `${file} ${level.name}`);
+      if (/^\?\w+$/.test(level.starter.trim())) assert.equal(here.statement, goals[0].statement, `${file} ${level.name}`);
     }
     console.log(`  ${level.name}: solved in ${solvedMs}`);
   }

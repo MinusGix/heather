@@ -1,0 +1,152 @@
+//! # Lists
+//! A list of `A`s is either empty, `Nil`, or an element in front of a
+//! list, `Cons(x, rest)`. Induction works on lists as it does on numbers:
+//! split on the list, and in the `Cons` case the proof may call itself on
+//! `rest`.
+//!
+//! This world proves the classic facts about joining lists (`append`),
+//! counting them (`len`) and turning them around (`reverse`), ending with
+//! reversing twice. The functions recurse on their *first* list, so that is
+//! the one to split on. Lengths are `Nat`s: `Zero`, `Succ(n)`, and `plus`
+//! adds them.
+
+inductive MyList<A> { Nil, Cons(A, MyList<A>) }
+
+fn append<A>(xs: MyList<A>, ys: MyList<A>) → MyList<A> {
+    match xs {
+        Nil => ys,
+        Cons(x, rest) => Cons(x, append(rest, ys)),
+    }
+}
+
+fn plus(m: Nat, n: Nat) → Nat {
+    match m {
+        Zero => n,
+        Succ(k) => Succ(plus(k, n)),
+    }
+}
+
+fn len<A>(xs: MyList<A>) → Nat {
+    match xs {
+        Nil => Zero,
+        Cons(_, rest) => Succ(len(rest)),
+    }
+}
+
+fn reverse<A>(xs: MyList<A>) → MyList<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => append(reverse(rest), Cons(x, Nil)),
+    }
+}
+
+// @level Nothing in front
+// `append` recurses on its first list, so with `Nil` in front it computes.
+// @hint `refl`.
+theorem nil_append<A>(ys: MyList<A>): append(Nil, ys) = ys {
+    refl
+}
+
+// @level One in front
+// The `Cons` line of `append`'s definition, as a lemma to rewrite with.
+// @hint It computes: `refl`.
+theorem cons_append<A>(x: A, xs: MyList<A>, ys: MyList<A>): append(Cons(x, xs), ys) = Cons(x, append(xs, ys)) {
+    refl
+}
+
+// @level Nothing behind
+// `append(xs, Nil)` does not compute: `xs` is unknown. Split on it.
+//
+// ```
+// match xs {
+//     Nil => ?empty,
+//     Cons(x, rest) => ?step,
+// }
+// ```
+// @hint The `Nil` case computes.
+// @hint In the `Cons(x, rest)` case: `rewrite cons_append(x, rest, Nil), append_nil(rest);`.
+theorem append_nil<A>(xs: MyList<A>): append(xs, Nil) = xs {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => {
+            rewrite cons_append(x, rest, Nil), append_nil(rest);
+        },
+    }
+}
+
+// @level Associativity
+// Joining three lists: the brackets do not matter.
+// @hint Split on `xs`. The `Nil` case computes.
+// @hint In the step, `cons_append` three times: once on the left with
+// `(x, rest, ys)`, once more on the left with `(x, append(rest, ys), zs)`,
+// and once on the right with `(x, rest, append(ys, zs))`. Then the
+// induction hypothesis.
+theorem append_assoc<A>(xs: MyList<A>, ys: MyList<A>, zs: MyList<A>): append(append(xs, ys), zs) = append(xs, append(ys, zs)) {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => {
+            rewrite cons_append(x, rest, ys), cons_append(x, append(rest, ys), zs), cons_append(x, rest, append(ys, zs)), append_assoc(rest, ys, zs);
+        },
+    }
+}
+
+// @level Length of a cons
+// `len` counts: a `Cons` is one more than its rest.
+// @hint `refl`.
+theorem len_cons<A>(x: A, xs: MyList<A>): len(Cons(x, xs)) = Succ(len(xs)) {
+    refl
+}
+
+// @level Length of a join
+// The length of two lists joined is the sum of their lengths. `plus`
+// recurses on its first number, so `plus(Succ(m), n)` computes to
+// `Succ(plus(m, n))`.
+// @hint Split on `xs`. The `Nil` case computes.
+// @hint The step: `rewrite cons_append(x, rest, ys), len_cons(x, append(rest, ys)), len_append(rest, ys), len_cons(x, rest);`.
+theorem len_append<A>(xs: MyList<A>, ys: MyList<A>): len(append(xs, ys)) = plus(len(xs), len(ys)) {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => {
+            rewrite cons_append(x, rest, ys), len_cons(x, append(rest, ys)), len_append(rest, ys), len_cons(x, rest);
+        },
+    }
+}
+
+// @level Reversing a cons
+// `reverse` puts the first element at the back.
+// @hint `refl`.
+theorem reverse_cons<A>(x: A, xs: MyList<A>): reverse(Cons(x, xs)) = append(reverse(xs), Cons(x, Nil)) {
+    refl
+}
+
+// @level Reversing a join
+// Reversing two lists joined is joining their reverses, the other way
+// round.
+// @hint Split on `xs`. In the `Nil` case the goal computes to
+// `reverse(ys) = append(reverse(ys), Nil)`: that is `append_nil` turned
+// around, `sym(append_nil(reverse(ys)))`.
+// @hint The step: `cons_append`, then `reverse_cons` on each side, the
+// induction hypothesis, and finally `append_assoc`.
+theorem reverse_append<A>(xs: MyList<A>, ys: MyList<A>): reverse(append(xs, ys)) = append(reverse(ys), reverse(xs)) {
+    match xs {
+        Nil => sym(append_nil(reverse(ys))),
+        Cons(x, rest) => {
+            rewrite cons_append(x, rest, ys), reverse_cons(x, append(rest, ys)), reverse_append(rest, ys), reverse_cons(x, rest), append_assoc(reverse(ys), reverse(rest), Cons(x, Nil));
+        },
+    }
+}
+
+// @level Reversing twice
+// The last level: reversing a list twice gives it back.
+// @hint Split on `xs`. The `Nil` case computes.
+// @hint The step: `reverse_cons(x, rest)`, then `reverse_append` at
+// `(reverse(rest), Cons(x, Nil))`, then the induction hypothesis. What is
+// left computes.
+theorem reverse_reverse<A>(xs: MyList<A>): reverse(reverse(xs)) = xs {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => {
+            rewrite reverse_cons(x, rest), reverse_append(reverse(rest), Cons(x, Nil)), reverse_reverse(rest);
+        },
+    }
+}
